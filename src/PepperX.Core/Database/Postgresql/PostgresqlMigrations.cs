@@ -193,7 +193,9 @@ namespace PepperX.Core.Database.Postgresql
 
                 new SchemaMigration(9, "Object attributes", ObjectAttributes()),
 
-                new SchemaMigration(10, "Container counter slots", ContainerCounterSlots())
+                new SchemaMigration(10, "Container counter slots", ContainerCounterSlots()),
+
+                new SchemaMigration(11, "Lua scripts", Scripts())
             };
         }
 
@@ -818,6 +820,25 @@ namespace PepperX.Core.Database.Postgresql
                     last_update_utc timestamptz NOT NULL DEFAULT now(),
                     PRIMARY KEY (container_id, slot)
                 ) WITH (fillfactor = 50);"
+            };
+        }
+
+        // The source of truth for EVALSHA on every node. A scope keeps the scripts of one tenant apart; the empty one is the
+        // server's own. A row without "loaded" comes from EVAL and is deleted when the scope has too many.
+        private static List<string> Scripts()
+        {
+            return new List<string>
+            {
+                @"CREATE TABLE IF NOT EXISTS scripts (
+                    scope varchar(128) NOT NULL,
+                    sha varchar(40) NOT NULL,
+                    body bytea NOT NULL,
+                    loaded boolean NOT NULL,
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    last_used_utc timestamptz NOT NULL DEFAULT now(),
+                    PRIMARY KEY (scope, sha)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_scripts_last_used ON scripts (scope, last_used_utc) WHERE NOT loaded;"
             };
         }
 

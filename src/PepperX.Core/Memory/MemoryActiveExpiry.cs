@@ -5,6 +5,7 @@ namespace PepperX.Core.Memory
     using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Memory.Engine;
     using PepperX.Core.Telemetry;
 
     /// <summary>
@@ -269,20 +270,15 @@ namespace PepperX.Core.Memory
                     if (entry.Removed || !entry.IsExpiredAt(nowMs)) continue;
                     MemoryContainer? container = _Store.GetContainer(entry.ContainerId);
                     if (container == null) continue;
-                    int stripe = _Store.Locks.GetStripe(entry.ContainerId, entry.Key);
-                    if (!_Store.Locks.TryWait(stripe))
+                    if (!_Store.TryLockKey(container, entry.Key, out MemoryKeyLock held))
                     {
                         result.Skipped++;
                         continue;
                     }
 
-                    try
+                    using (held)
                     {
                         if (_Store.ExpireActive(container, entry)) expired++;
-                    }
-                    finally
-                    {
-                        _Store.Locks.Release(stripe);
                     }
                 }
 
@@ -325,14 +321,13 @@ namespace PepperX.Core.Memory
                     if (hash == null && members == null) continue;
                     MemoryContainer? container = _Store.GetContainer(entry.ContainerId);
                     if (container == null) continue;
-                    int stripe = _Store.Locks.GetStripe(entry.ContainerId, entry.Key);
-                    if (!_Store.Locks.TryWait(stripe))
+                    if (!_Store.TryLockKey(container, entry.Key, out MemoryKeyLock held))
                     {
                         result.Skipped++;
                         continue;
                     }
 
-                    try
+                    using (held)
                     {
                         bool keyRemoved;
                         int removed;
@@ -349,10 +344,6 @@ namespace PepperX.Core.Memory
 
                         if (removed > 0) hit++;
                         if (keyRemoved) result.KeysRemovedByFields++;
-                    }
-                    finally
-                    {
-                        _Store.Locks.Release(stripe);
                     }
                 }
 

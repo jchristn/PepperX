@@ -95,6 +95,12 @@ namespace PepperX.Core.DataTypes.Engine
         /// <summary>Memory-mode admission failure (raised as <see cref="InsufficientStorageException"/>; RESP sends this text).</summary>
         public static string OutOfMemory => "OOM command not allowed when used memory > 'maxmemory'.";
 
+        /// <summary>A command that waited too long for a container a script holds (<see cref="ScriptBusyException"/>).</summary>
+        public static string ScriptBusy => "BUSY Redis is busy running a script. You can only call SCRIPT KILL or SHUTDOWN NOSAVE.";
+
+        /// <summary>A write command in a read-only script.</summary>
+        public static string WriteInReadOnlyScript => "ERR Write commands are not allowed from read-only scripts.";
+
         /// <summary>A blocking timeout that is not a number.</summary>
         public static string TimeoutNotFloat => "ERR timeout is not a float or out of range";
 

@@ -54,8 +54,21 @@ internal sealed class LuaBudget
     public long LiveBytes { get; private set; }
 
     /// <summary>Starts a run. The memory already in use by the state counts toward the limit.</summary>
-    public void Start(long memoryLimit, TimeSpan time, CancellationToken cancellationToken = default)
+    /// <param name="memoryLimit">Limit for this run.</param>
+    /// <param name="time">Time limit.</param>
+    /// <param name="cancellationToken">Stops the run.</param>
+    /// <param name="sharedPool">Memory of all scripts, of which the caller has reserved <see cref="FirstReservation"/> for this
+    /// run and releases it afterwards. The budget reserves what the script needs beyond that, until <see cref="End"/>.</param>
+    public void Start(
+        long memoryLimit,
+        TimeSpan time,
+        CancellationToken cancellationToken = default,
+        LuaMemoryPool? sharedPool = null
+    )
     {
+        End();
+        pool = sharedPool;
+        reserved = FirstReservation(memoryLimit);
         Reason = LuaAbortReason.None;
         requested = LuaAbortReason.None;
         token = cancellationToken;
@@ -77,8 +90,24 @@ internal sealed class LuaBudget
         reclaimed = 0;
         unwoundAt = baseline;
         Unwound = false;
-        threshold = limit / 4;
+        threshold = FirstReservation(limit);
     }
+
+    /// <summary>What a run may use before its memory is measured.</summary>
+    internal static long FirstReservation(long memoryLimit) => memoryLimit / 4;
+
+    /// <summary>Gives the memory that the run has reserved back to the shared pool.</summary>
+    public void End()
+    {
+        if (extra > 0)
+            pool!.Release(extra);
+        extra = 0;
+        pool = null;
+    }
+
+    LuaMemoryPool? pool;
+    long reserved;
+    long extra;
 
     long baseline;
     long reclaimed;
@@ -191,7 +220,7 @@ internal sealed class LuaBudget
             if (pending < limit)
                 Measure(pending);
             // Keep a margin of a tenth: near the limit each measurement then pays for itself.
-            if (pending >= limit || used > limit - (limit / 10))
+            if (pending >= limit || used > limit - (limit / 10) || (pool != null && !Reserve()))
                 Reason = LuaAbortReason.Memory;
         }
         if (Reason != LuaAbortReason.None)
@@ -201,6 +230,25 @@ internal sealed class LuaBudget
         }
         if (ticks < 0)
             CheckLimits();
+    }
+
+    /// <summary>
+    /// Reserves memory up to the threshold. When the shared pool is empty the script goes on with what it has, as long as that
+    /// leaves the margin that keeps measurements rare.
+    /// </summary>
+    bool Reserve()
+    {
+        var missing = threshold - reserved;
+        if (missing <= 0)
+            return true;
+        if (pool!.TryReserve(missing))
+        {
+            reserved += missing;
+            extra += missing;
+            return true;
+        }
+        threshold = reserved;
+        return used <= reserved - (reserved / 10);
     }
 
     /// <summary>Counts what the script can reach, instead of adding up what it has allocated.</summary>

@@ -215,6 +215,21 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// Lua scripts. On by default.
+        /// </summary>
+        public ScriptingSettings Scripting
+        {
+            get
+            {
+                return _Scripting;
+            }
+            set
+            {
+                _Scripting = value ?? new ScriptingSettings();
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -231,6 +246,7 @@ namespace PepperX.Core.Settings
         private int _StreamNodeMaxEntries = 100;
         private long _StreamNodeMaxBytes = 4096;
         private ProxyProtocolSettings _ProxyProtocol = new ProxyProtocolSettings();
+        private ScriptingSettings _Scripting = new ScriptingSettings();
 
         #endregion
 
@@ -272,6 +288,7 @@ namespace PepperX.Core.Settings
             }
 
             if (!_ProxyProtocol.Validate("Resp.ProxyProtocol", out error)) return false;
+            if (!_Scripting.Validate("Resp.Scripting", out error)) return false;
 
             error = null;
             return true;

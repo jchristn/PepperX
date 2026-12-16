@@ -63,16 +63,17 @@ namespace PepperX.Core.Scripting
         /// <param name="memoryLimit">Memory limit in bytes.</param>
         /// <param name="timeLimit">Time limit.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="pool">Memory of all scripts, see <see cref="LuaBudget.Start"/>, or null.</param>
         /// <returns>Compiled script.</returns>
         /// <exception cref="LuaCompileException">The source is not valid Lua.</exception>
         /// <exception cref="LuaAbortException">The compilation reached a limit.</exception>
-        internal CompiledScript Compile(ReadOnlySpan<byte> source, string name, long memoryLimit, TimeSpan timeLimit, CancellationToken token = default)
+        internal CompiledScript Compile(ReadOnlySpan<byte> source, string name, long memoryLimit, TimeSpan timeLimit, CancellationToken token = default, LuaMemoryPool? pool = null)
         {
             LuaState state = Rent();
             bool reusable = false;
             try
             {
-                state.Budget.Start(memoryLimit, timeLimit, token);
+                state.Budget.Start(memoryLimit, timeLimit, token, pool);
                 string text = Encoding.Latin1.GetString(source);
                 Prototype prototype = state.LoadCore(text.AsSpan(), "@" + name).Proto;
                 CompiledScript script = new CompiledScript(name, prototype, ScriptReachAnalyzer.Analyze(state, text));
@@ -86,6 +87,7 @@ namespace PepperX.Core.Scripting
             }
             finally
             {
+                state.Budget.End();
                 if (reusable) Return(state);
             }
         }

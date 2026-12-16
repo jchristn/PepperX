@@ -29,12 +29,12 @@ namespace PepperX.Core.Scripting.Host
         {
             get
             {
-                return _Context.ReplyProtocol == ReplyProtocolEnum.Resp3;
+                return _Session.Context.ReplyProtocol == ReplyProtocolEnum.Resp3;
             }
             set
             {
                 // Some commands build another reply for RESP3, not only another encoding.
-                _Context.ReplyProtocol = value ? ReplyProtocolEnum.Resp3 : ReplyProtocolEnum.Resp2;
+                _Session.Context.ReplyProtocol = value ? ReplyProtocolEnum.Resp3 : ReplyProtocolEnum.Resp2;
             }
         }
 
@@ -68,7 +68,7 @@ namespace PepperX.Core.Scripting.Host
         private readonly LuaBudget _Budget;
         private readonly bool _ReadOnly;
         private readonly bool _AllowOom;
-        private DataTypeContext _Context;
+        private readonly IScriptSession _Session;
 
         #endregion
 
@@ -78,10 +78,11 @@ namespace PepperX.Core.Scripting.Host
         /// Instantiate.
         /// </summary>
         /// <param name="request">The call.</param>
+        /// <param name="session">Runs the script's commands inside its isolation.</param>
         /// <param name="table">Command table.</param>
         /// <param name="server">Server.</param>
         /// <param name="budget">Budget of the Lua state.</param>
-        internal ScriptRun(ScriptCall request, RespCommandTable table, IScriptServerCommands server, LuaBudget budget)
+        internal ScriptRun(ScriptCall request, IScriptSession session, RespCommandTable table, IScriptServerCommands server, LuaBudget budget)
         {
             _Request = request ?? throw new ArgumentNullException(nameof(request));
             Table = table ?? throw new ArgumentNullException(nameof(table));
@@ -89,13 +90,10 @@ namespace PepperX.Core.Scripting.Host
             _Budget = budget ?? throw new ArgumentNullException(nameof(budget));
             _ReadOnly = request.ReadOnly || (request.Script.Flags & ScriptFlagsEnum.NoWrites) != 0;
             _AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0;
-            _Context = request.Context.Clone();
-            _Context.CanBlock = false;
-            _Context.ReplyProtocol = ReplyProtocolEnum.Resp2;
-            // Time stands still while a script runs, as in Redis. Replies are converted at once and arguments are new, so neither
-            // side keeps the other's buffers.
-            _Context.NowUtc = request.Context.NowUtc ?? DateTime.UtcNow;
-            _Context.SharesBuffers = true;
+            _Session = session ?? throw new ArgumentNullException(nameof(session));
+            _Session.Context.ReplyProtocol = ReplyProtocolEnum.Resp2;
+            // Replies are converted at once and arguments are new, so neither side keeps the other's buffers.
+            _Session.Context.SharesBuffers = true;
         }
 
         #endregion
@@ -123,7 +121,7 @@ namespace PepperX.Core.Scripting.Host
         /// <returns>True when allowed.</returns>
         internal bool IsAllowed(RespCommandSpec spec)
         {
-            return _Request.Policy == null || _Request.Policy.Allows(spec, _Context.Container);
+            return _Request.Policy == null || _Request.Policy.Allows(spec, _Session.Context.Container);
         }
 
         /// <summary>
@@ -154,7 +152,7 @@ namespace PepperX.Core.Scripting.Host
                     throw new InvalidOperationException("A script that was classed as staying in its database called " + spec.Name + ".");
                 if (spec.IsServerCommand) return await ServerAsync(spec, args, token).ConfigureAwait(false);
                 DataTypeCommand command = DataTypeCommandParser.Parse(ToMemory(args), true);
-                return await command.ExecuteAsync(_Request.Engine, _Context, token).ConfigureAwait(false);
+                return await _Session.ExecuteAsync(command, token).ConfigureAwait(false);
             }
             catch (CommandException e)
             {
@@ -167,6 +165,11 @@ namespace PepperX.Core.Scripting.Host
             catch (OperationCanceledException)
             {
                 throw;
+            }
+            catch (ScriptAbortedException e) when (e.InnerException is OperationCanceledException && token.IsCancellationRequested)
+            {
+                // The time limit or the caller ended a command that was waiting.
+                throw new ScriptStoppedException(e);
             }
             catch (Exception e)
             {
@@ -208,14 +211,14 @@ namespace PepperX.Core.Scripting.Host
                 case "echo":
                     return CommandReply.Bulk(args[1]);
                 case "time":
-                    long micros = (_Context.NowUtc!.Value.Ticks - DateTime.UnixEpoch.Ticks) / 10;
+                    long micros = (_Session.Context.NowUtc!.Value.Ticks - DateTime.UnixEpoch.Ticks) / 10;
                     return CommandReply.Arr(
                         CommandReply.Bulk((micros / 1_000_000).ToString(CultureInfo.InvariantCulture)),
                         CommandReply.Bulk((micros % 1_000_000).ToString(CultureInfo.InvariantCulture)));
                 case "select":
                     return await SelectAsync(args[1], token).ConfigureAwait(false);
                 default:
-                    return await Server.ExecuteAsync(spec, args, _Context, token).ConfigureAwait(false);
+                    return await Server.ExecuteAsync(spec, args, _Session.Context, token).ConfigureAwait(false);
             }
         }
 
@@ -223,10 +226,8 @@ namespace PepperX.Core.Scripting.Host
         {
             long index;
             if (!Int64.TryParse(Encoding.UTF8.GetString(argument), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out index)) return CommandReply.Error(RedisErrors.NotInteger);
-            if (index < 0 || index > Int32.MaxValue || _Context.ContainerResolver == null) return CommandReply.Error(RedisErrors.DatabaseIndexOutOfRange);
-            DataTypeContainer? container = await _Context.ContainerResolver.ResolveDatabaseAsync((int)index, token).ConfigureAwait(false);
-            if (container == null) return CommandReply.Error(RedisErrors.DatabaseIndexOutOfRange);
-            _Context = _Context.Clone(container);
+            if (index < 0 || index > Int32.MaxValue) return CommandReply.Error(RedisErrors.DatabaseIndexOutOfRange);
+            await _Session.SelectAsync((int)index, token).ConfigureAwait(false);
             return CommandReply.Ok;
         }
 

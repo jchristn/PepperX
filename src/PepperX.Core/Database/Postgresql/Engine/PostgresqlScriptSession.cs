@@ -7,13 +7,14 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Scripting;
     using PepperX.Core.Scripting.Host;
 
     /// <summary>
     /// One run of a script body in a Durable transaction. Keeps the first failure the script may not survive, so that a body
     /// which swallows it can neither run another command nor commit.
     /// </summary>
-    internal sealed class PostgresqlScriptCommands : IScriptCommands
+    internal sealed class PostgresqlScriptSession : IScriptSession
     {
         #region Public-Members
 
@@ -21,7 +22,16 @@ namespace PepperX.Core.Database.Postgresql
         public DataTypeContext Context { get; private set; }
 
         /// <inheritdoc/>
-        public DateTime NowUtc { get; }
+        public string ScriptId => _Request.ScriptId;
+
+        /// <inheritdoc/>
+        public bool ReachesOtherDatabases => _Request.ReachesOtherDatabases;
+
+        /// <inheritdoc/>
+        public DateTime? StartedUtc { get; }
+
+        /// <inheritdoc/>
+        public bool HasWritten { get; private set; } = false;
 
         /// <inheritdoc/>
         public int Attempt => _Session.Attempt;
@@ -38,7 +48,9 @@ namespace PepperX.Core.Database.Postgresql
         #region Private-Members
 
         private readonly PostgresqlEngineSession _Session;
+        private readonly ScriptExecutionRequest _Request;
         private readonly CancellationToken _Token;
+        private readonly DateTime _NowUtc;
         private Exception? _Fault;
         private int _Busy = 0;
         private volatile bool _Closed = false;
@@ -52,14 +64,19 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         /// <param name="session">The transaction.</param>
         /// <param name="context">The script's context.</param>
+        /// <param name="request">The script.</param>
         /// <param name="now">The script's clock.</param>
         /// <param name="token">The script's cancellation token.</param>
-        internal PostgresqlScriptCommands(PostgresqlEngineSession session, DataTypeContext context, DateTime now, CancellationToken token)
+        internal PostgresqlScriptSession(PostgresqlEngineSession session, DataTypeContext context, ScriptExecutionRequest request, DateTime now, CancellationToken token)
         {
             _Session = session;
             _Token = token;
-            NowUtc = now;
+            _Request = request;
+            _NowUtc = now;
+            StartedUtc = DateTime.UtcNow;
             Context = context.Clone();
+            Context.NowUtc = now;
+            Context.CanBlock = false;
         }
 
         #endregion
@@ -69,15 +86,27 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc/>
         public Task<CommandReply> ExecuteAsync(DataTypeCommand command, CancellationToken token = default)
         {
+            return ExecuteAsync(command, Context, token);
+        }
+
+        /// <inheritdoc/>
+        public Task<CommandReply> ExecuteAsync(DataTypeCommand command, DataTypeContext context, CancellationToken token = default)
+        {
             if (command == null) throw new ArgumentNullException(nameof(command));
+            if (context == null) throw new ArgumentNullException(nameof(context));
             return GuardAsync(async ct =>
             {
                 Commands++;
-                DataTypeContext context = Context.Clone();
-                context.NowUtc = NowUtc;
-                context.CanBlock = false;
+                if (command.Spec.IsWrite)
+                {
+                    if (_Request.ReadOnly) throw new CommandException(RedisErrors.WriteInReadOnlyScript);
+                    HasWritten = true;
+                }
+                DataTypeContext own = context.Clone();
+                own.NowUtc = _NowUtc;
+                own.CanBlock = false;
                 _Session.CommandIsReadOnly = command.Spec.IsReadOnly;
-                return await command.ExecuteAsync(_Session.Engine, context, ct).ConfigureAwait(false);
+                return await command.ExecuteAsync(_Session.Engine, own, ct).ConfigureAwait(false);
             }, token);
         }
 
@@ -94,11 +123,12 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <inheritdoc/>
-        public void AfterCommit(Func<Task> action)
+        public Task AfterCommitAsync(Func<Task> action, CancellationToken token = default)
         {
             if (action == null) throw new ArgumentNullException(nameof(action));
             if (_Closed) throw new InvalidOperationException("The script has ended.");
             _Session.AfterTransaction(action);
+            return Task.CompletedTask;
         }
 
         /// <inheritdoc/>

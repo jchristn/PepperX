@@ -719,7 +719,7 @@ namespace PepperX.Server.Api.Resp
                     {
                         retry = await command.ExecuteAsync(_Engine, context, ct).ConfigureAwait(false);
                     }
-                    catch (CommandException ex)
+                    catch (CommandException ex) when (!(ex is ScriptBusyException))
                     {
                         retry = CommandReply.Error(ex.Message);
                     }

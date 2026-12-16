@@ -597,7 +597,7 @@ namespace PepperX.Core.Storage.Memory
                         if (builder.Length + read > max) throw new ObjectTooLargeException("Payload exceeds the maximum object size of " + max + " bytes.");
 
                         long charge = read + (freshSegment ? MemoryAccountant.SegmentOverheadBytes : 0);
-                        result.ReservedBytes += _Store.ReserveBytes(charge);
+                        result.ReservedBytes += await _Store.ReserveBytesUnlockedAsync(charge, token).ConfigureAwait(false);
                         builder.Advance(read);
 
                         ReadOnlySpan<byte> written = buffer.Span.Slice(0, read);

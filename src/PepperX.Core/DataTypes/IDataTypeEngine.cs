@@ -81,6 +81,7 @@ namespace PepperX.Core.DataTypes
         IJsonEngine,
         PepperX.Core.DataTypes.Rdb.IDumpEngine,
         PepperX.Core.DataTypes.Search.ISearchEngine,
+        PepperX.Core.Scripting.IScriptEngine,
         IDisposable
     {
         /// <summary>

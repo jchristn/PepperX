@@ -15,6 +15,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Events;
     using PepperX.Core.Models;
     using PepperX.Core.Telemetry;
+    using PepperX.Core.Scripting;
     using PepperX.Core.Scripting.Host;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
@@ -33,7 +34,7 @@ namespace PepperX.Core.Database.Postgresql
     /// thread-safe; each call uses its own connection.
     /// </para>
     /// </summary>
-    public sealed partial class PostgresqlDataTypeEngine : IDataTypeEngine, IScriptEngine
+    public sealed partial class PostgresqlDataTypeEngine : IDataTypeEngine
     {
         #region Public-Members
 

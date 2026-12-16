@@ -12,6 +12,8 @@ namespace PepperX.Core.Services
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Memory;
     using PepperX.Core.Telemetry;
     using SyslogLogging;
 
@@ -319,6 +321,8 @@ namespace PepperX.Core.Services
 
         private async Task ServeKeyAsync(DataTypeLockKey key)
         {
+            // Started from a write that still holds its container; this pass waits for the container on its own.
+            MemoryGateAudit.Detach();
             while (true)
             {
                 List<Waiter> snapshot;
@@ -346,6 +350,16 @@ namespace PepperX.Core.Services
                     catch (OperationCanceledException) when (_Cts.IsCancellationRequested)
                     {
                         reply = null;
+                    }
+                    catch (ScriptBusyException)
+                    {
+                        // A script holds the container. As in Redis, a blocked client waits it out: try again.
+                        reply = null;
+                        lock (_Lock)
+                        {
+                            ServeState? state;
+                            if (_Serving.TryGetValue(key, out state)) state.Dirty = true;
+                        }
                     }
                     catch (Exception ex)
                     {

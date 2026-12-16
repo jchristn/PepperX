@@ -385,7 +385,7 @@ namespace PepperX.Core.Memory.Engine
                 ulong next;
                 List<MemoryEntry> page = MemoryScanCursor.Page(entries, EntryHash, request.Cursor, request.Count, out next);
                 result.NextCursor = next;
-                long now = _Core.Store.Clock.UnixTimeMilliseconds;
+                long now = _Core.ClockUnixMs;
                 foreach (MemoryEntry entry in page)
                 {
                     if (entry.Removed || entry.IsExpiredAt(now)) continue;
@@ -413,7 +413,7 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryMultiLock held = await _Core.LockContainerAsync(container, token).ConfigureAwait(false))
             {
                 bool all = request.Pattern.Length == 1 && request.Pattern[0] == (byte)'*';
-                long now = _Core.Store.Clock.UnixTimeMilliseconds;
+                long now = _Core.ClockUnixMs;
                 foreach (MemoryEntry entry in container.SnapshotByKey())
                 {
                     if (entry.Removed || entry.IsExpiredAt(now)) continue;
@@ -439,7 +439,7 @@ namespace PepperX.Core.Memory.Engine
             if (container == null) return result;
             using (MemoryMultiLock held = await _Core.LockContainerAsync(container, token).ConfigureAwait(false))
             {
-                long now = _Core.Store.Clock.UnixTimeMilliseconds;
+                long now = _Core.ClockUnixMs;
                 List<MemoryEntry> sample = new List<MemoryEntry>(_RandomSampleSize);
                 for (int round = 0; round < _RandomSampleRounds; round++)
                 {
@@ -530,6 +530,8 @@ namespace PepperX.Core.Memory.Engine
             }
 
             if (ids.Count == 0) ids.Add(context.Container.Id);
+            foreach (string id in ids) _Core.RequireInScope(id);
+            MemoryGateAudit.Begin();
             List<MemoryContainer> containers = new List<MemoryContainer>();
             using (MemoryMultiLock held = new MemoryMultiLock(_Core.Store, Array.Empty<int>()))
             {
@@ -541,7 +543,7 @@ namespace PepperX.Core.Memory.Engine
                     bool alreadyHeld = _Core.InTransaction;
                     if (!alreadyHeld)
                     {
-                        await container.Gate.EnterWriteAsync(token).ConfigureAwait(false);
+                        await _Core.EnterWriteAsync(container, token).ConfigureAwait(false);
                         held.AddWriteGate(container);
                     }
 
@@ -573,7 +575,7 @@ namespace PepperX.Core.Memory.Engine
                 if (entry == null) return result;
                 EvictionPolicyEnum policy = _Core.Store.EvictionPolicy;
                 bool lfu = policy == EvictionPolicyEnum.AllKeysLfu || policy == EvictionPolicyEnum.VolatileLfu;
-                long now = _Core.Store.Clock.UnixTimeMilliseconds;
+                long now = _Core.ClockUnixMs;
                 switch (request.Kind)
                 {
                     case ObjectInfoKindEnum.Encoding:
@@ -633,6 +635,7 @@ namespace PepperX.Core.Memory.Engine
 
             IReadOnlyList<string> keys = request.GetKeys();
             MemoryMultiLock held;
+            MemoryEngineCore core = _Core;
             if (NeedsOtherKeys(request))
             {
                 held = await _Core.LockContainerAsync(container, token).ConfigureAwait(false);
@@ -650,6 +653,8 @@ namespace PepperX.Core.Memory.Engine
                     }
 
                     held.SetStripes(stripes);
+                    // Tells eviction for the stored list that this command holds the container.
+                    core = _Core.ForTransaction(new MemoryWriteScope(new string[] { container.Id }, false, false));
                 }
             }
             else
@@ -685,7 +690,7 @@ namespace PepperX.Core.Memory.Engine
 
                 MemoryListValue list = new MemoryListValue();
                 foreach (byte[]? item in output) list.PushTail(item ?? Array.Empty<byte>());
-                MemoryEntry created = _Core.Replace(container, existing, request.Destination!, list, _Core.DefaultExpiry(container));
+                MemoryEntry created = core.Replace(container, existing, request.Destination!, list, _Core.DefaultExpiry(container));
                 _Core.PublishModified(container, created, "sortstore");
                 result.StoredCount = output.Count;
             }
@@ -776,7 +781,7 @@ namespace PepperX.Core.Memory.Engine
 
             long newBase = MemoryAccountant.EntryBaseBytes(newKey, metadata.LabelsIfAny, metadata.TagsIfAny, source.MetadataObjectBytes, metadata.Attributes);
             long growth = newBase - source.BaseBytes;
-            long reserved = growth > 0 ? store.ReserveBytes(growth) : 0;
+            long reserved = growth > 0 ? store.ReserveBytes(growth, _Core.Scope) : 0;
             long released = source.BaseBytes + (source.OwnsRecord ? 0 : source.ChargedValueBytes);
             long objectBytes = source.MetadataObjectBytes;
             object? metadataObject = source.MetadataObject;
@@ -784,7 +789,7 @@ namespace PepperX.Core.Memory.Engine
 
             store.RemoveEntry(from, source, MemoryRemovalReasonEnum.Deleted, false, true);
             store.Accountant.Charge(released);
-            MemoryEntry entry = store.PrepareEntry(metadata, value, objectBytes, released + reserved);
+            MemoryEntry entry = store.PrepareEntry(metadata, value, objectBytes, released + reserved, _Core.Scope);
             entry.MetadataObject = metadataObject;
             store.CommitEntry(to, entry);
             return entry;
@@ -811,7 +816,7 @@ namespace PepperX.Core.Memory.Engine
             metadata.VersionId = Constants.NullVersionId;
             metadata.State = ExtentStateEnum.Active;
             MemoryValue value = MemoryValueCloner.CloneForVersion(source.Value);
-            MemoryEntry entry = store.PrepareEntry(metadata, value, source.MetadataObjectBytes, 0);
+            MemoryEntry entry = store.PrepareEntry(metadata, value, source.MetadataObjectBytes, 0, _Core.Scope);
             entry.MetadataObject = source.MetadataObject;
             if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
             _Core.Remove(from, source);

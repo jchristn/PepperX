@@ -553,7 +553,12 @@ namespace Test.Shared.Suites
                 {
                     Check.Equal(extent.Id, e.Id, "callback sees the extent");
                     Check.Equal(target, expires!.Value, "callback sees the new expiry");
-                    overwrite = env.Driver.Extents.ReplaceAsync(DbTest.MakeExtent(c.Id, "k", 20), token);
+                    // Another client, not this caller, so it does not count as holding the container.
+                    overwrite = Task.Run(() =>
+                    {
+                        MemoryGateAudit.Detach();
+                        return env.Driver.Extents.ReplaceAsync(DbTest.MakeExtent(c.Id, "k", 20), token);
+                    }, token);
                     await Task.Delay(100, token).ConfigureAwait(false);
                     overwriteDoneDuringCallback = overwrite.IsCompleted;
                 }, ct).ConfigureAwait(false);

@@ -226,6 +226,15 @@ namespace PepperX.Core.Settings
             OverrideProxyProtocol("PEPPERX_RESP_PROXY_PROTOCOL", "PEPPERX_RESP_TRUSTED_PROXIES", settings.Resp.ProxyProtocol);
             OverrideProxyProtocol("PEPPERX_MCP_TCP_PROXY_PROTOCOL", "PEPPERX_MCP_TCP_TRUSTED_PROXIES", settings.Mcp.ProxyProtocol);
 
+            ScriptingSettings scripting = settings.Resp.Scripting;
+            scripting.Enabled = OverrideBool("PEPPERX_RESP_SCRIPTING_ENABLED", scripting.Enabled);
+            scripting.BusyReplyThresholdMs = OverrideInt("PEPPERX_RESP_SCRIPTING_BUSY_REPLY_THRESHOLD_MS", scripting.BusyReplyThresholdMs);
+            scripting.MaxDurationMs = OverrideInt("PEPPERX_RESP_SCRIPTING_MAX_DURATION_MS", scripting.MaxDurationMs);
+            scripting.MaxConcurrent = OverrideInt("PEPPERX_RESP_SCRIPTING_MAX_CONCURRENT", scripting.MaxConcurrent);
+            scripting.MaxCommandsPerScript = OverrideInt("PEPPERX_RESP_SCRIPTING_MAX_COMMANDS", scripting.MaxCommandsPerScript);
+            scripting.MaxMemoryBytes = OverrideLong("PEPPERX_RESP_SCRIPTING_MAX_MEMORY_BYTES", scripting.MaxMemoryBytes);
+            scripting.MaxTotalMemoryBytes = OverrideLong("PEPPERX_RESP_SCRIPTING_MAX_TOTAL_MEMORY_BYTES", scripting.MaxTotalMemoryBytes);
+
             settings.Rest.TrustedProxies = OverrideList("PEPPERX_REST_TRUSTED_PROXIES", settings.Rest.TrustedProxies);
             settings.S3.TrustedProxies = OverrideList("PEPPERX_S3_TRUSTED_PROXIES", settings.S3.TrustedProxies);
             settings.S3.BaseDomains = OverrideList("PEPPERX_S3_BASE_DOMAINS", settings.S3.BaseDomains);
@@ -273,6 +282,12 @@ namespace PepperX.Core.Settings
             if (String.IsNullOrEmpty(value)) return current;
             if (Int32.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed)) return parsed;
             return current;
+        }
+
+        private static long OverrideLong(string variable, long current)
+        {
+            string? value = Environment.GetEnvironmentVariable(variable);
+            return Int64.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed) ? parsed : current;
         }
 
         private static void OverrideProxyProtocol(string enabledVariable, string trustedVariable, ProxyProtocolSettings target)

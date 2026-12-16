@@ -57,7 +57,7 @@ namespace PepperX.Core.Memory.Engine
         /// <inheritdoc/>
         protected override async Task PrepareAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, CancellationToken token)
         {
-            List<string> due = handle.DueKeys(_Core.Store.Clock.UnixTimeMilliseconds);
+            List<string> due = handle.DueKeys(_Core.ClockUnixMs);
             if (due.Count == 0) return;
             MemoryContainer? container = _Core.FindContainer(context.Container);
             if (container == null) return;
@@ -66,7 +66,7 @@ namespace PepperX.Core.Memory.Engine
                 using (MemoryKeyLock held = await _Core.LockKeyAsync(context, key, false, token).ConfigureAwait(false))
                 {
                     MemoryEntry? entry = _Core.Lookup(container, key);
-                    SearchLoadedDocument? doc = entry == null ? null : Load(entry, _Core.Store.Clock.UnixTimeMilliseconds);
+                    SearchLoadedDocument? doc = entry == null ? null : Load(entry, _Core.ClockUnixMs);
                     Charge(handle, ApplyDocument(handle, key, doc));
                 }
             }
@@ -81,7 +81,7 @@ namespace PepperX.Core.Memory.Engine
             // Loading result documents reads them only: the stripes are shared unless a key needs lazy expiry.
             using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, keys, token).ConfigureAwait(false))
             {
-                long now = _Core.Store.Clock.UnixTimeMilliseconds;
+                long now = _Core.ClockUnixMs;
                 foreach (string key in keys)
                 {
                     MemoryEntry? entry = _Core.ReadLookup(held.Shared, container, key);
@@ -107,7 +107,7 @@ namespace PepperX.Core.Memory.Engine
             foreach (string f in hashFields) wanted.Add(new ByteKey(Encoding.UTF8.GetBytes(f)));
             using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, keys, token).ConfigureAwait(false))
             {
-                long now = _Core.Store.Clock.UnixTimeMilliseconds;
+                long now = _Core.ClockUnixMs;
                 foreach (string key in keys)
                 {
                     MemoryEntry? entry = _Core.ReadLookup(held.Shared, container, key);
@@ -187,7 +187,7 @@ namespace PepperX.Core.Memory.Engine
                 if (!handle.CoversKey(entry.Key)) continue;
                 if (!loaded)
                 {
-                    doc = removed ? null : Load(entry, _Core.Store.Clock.UnixTimeMilliseconds);
+                    doc = removed ? null : Load(entry, _Core.ClockUnixMs);
                     loaded = true;
                 }
                 try
@@ -332,6 +332,7 @@ namespace PepperX.Core.Memory.Engine
             DataTypeContext background = context;
             _ = Task.Run(async () =>
             {
+                MemoryGateAudit.Detach();
                 try
                 {
                     await IndexKeysAsync(background, container, handle, keys, generation, CancellationToken.None).ConfigureAwait(false);
@@ -358,15 +359,9 @@ namespace PepperX.Core.Memory.Engine
                 }
                 else
                 {
-                    int stripe = _Core.Store.Locks.GetStripe(container.Id, key);
-                    await _Core.Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
-                    try
+                    using (MemoryKeyLock held = await _Core.Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
                     {
                         IndexOne(container, handle, key);
-                    }
-                    finally
-                    {
-                        _Core.Store.Locks.Release(stripe);
                     }
                 }
                 handle.Progress(generation, 1);
@@ -379,7 +374,7 @@ namespace PepperX.Core.Memory.Engine
             if (present) return;
             MemoryEntry? entry = _Core.Store.GetEntryForWrite(container, key);
             if (entry == null) return;
-            SearchLoadedDocument? doc = Load(entry, _Core.Store.Clock.UnixTimeMilliseconds);
+            SearchLoadedDocument? doc = Load(entry, _Core.ClockUnixMs);
             if (doc == null) return;
             Charge(handle, ApplyDocument(handle, key, doc));
         }

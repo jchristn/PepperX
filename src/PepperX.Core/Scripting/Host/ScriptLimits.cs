@@ -1,6 +1,7 @@
 namespace PepperX.Core.Scripting.Host
 {
     using System;
+    using PepperX.Core.Scripting.Lua.Runtime;
 
     /// <summary>
     /// Limits of one run. A script cannot catch the error that stops it at one of the first three.
@@ -74,6 +75,11 @@ namespace PepperX.Core.Scripting.Host
                 _MaxReplyDepth = value;
             }
         }
+
+        /// <summary>
+        /// Memory that all scripts of the node share, or null for none. The caller has reserved the first part for this run.
+        /// </summary>
+        internal LuaMemoryPool? Pool { get; set; } = null;
 
         #endregion
 

@@ -81,7 +81,7 @@ namespace PepperX.Core.Scripting.Host
             ScriptShebang? shebang = ScriptShebang.Parse(source);
             try
             {
-                CompiledScript code = _States.Compile(source.Slice(shebang?.Length ?? 0), _ChunkName, limits.MaxMemoryBytes, limits.MaxDuration, token);
+                CompiledScript code = _States.Compile(source.Slice(shebang?.Length ?? 0), _ChunkName, limits.MaxMemoryBytes, limits.MaxDuration, token, limits.Pool);
                 return new ScriptDefinition(Sha(source), code, shebang);
             }
             catch (LuaCompileException e)
@@ -95,12 +95,56 @@ namespace PepperX.Core.Scripting.Host
         }
 
         /// <summary>
-        /// Run a script.
+        /// Run a script, isolated by an engine from every other operation.
         /// </summary>
+        /// <param name="engine">Engine.</param>
         /// <param name="request">The call.</param>
         /// <param name="token">Cancellation token. It stops the script, and the caller then gets an <see cref="OperationCanceledException"/>.</param>
         /// <returns>Reply and outcome. Errors of the script are replies, not exceptions.</returns>
-        internal async Task<ScriptResult> RunAsync(ScriptCall request, CancellationToken token = default)
+        /// <exception cref="ScriptBusyException">Another script has held the container longer than the busy threshold.</exception>
+        internal async Task<ScriptResult> ExecuteAsync(IDataTypeEngine engine, ScriptCall request, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(engine);
+            ArgumentNullException.ThrowIfNull(request);
+            DataTypeLockKey[] keys = new DataTypeLockKey[request.Keys.Count];
+            for (int i = 0; i < keys.Length; i++) keys[i] = new DataTypeLockKey(request.Context.Container.Id, RedisKeyCodec.Decode(request.Keys[i]));
+
+            ScriptResult? result = null;
+            ScriptExecutionRequest execution = new ScriptExecutionRequest(async (session, bodyToken) =>
+            {
+                result = null;
+                ScriptResult run = await RunAsync(request, session, bodyToken).ConfigureAwait(false);
+                result = run;
+                // A script that raised an error keeps what it wrote. One that was stopped is undone where the engine can do that.
+                if (run.Outcome != ScriptOutcomeEnum.Completed && run.Outcome != ScriptOutcomeEnum.Error) throw session.Abort(new OperationCanceledException(run.Reply.AsString()));
+                return run.Reply;
+            })
+            {
+                Keys = keys,
+                ScriptId = request.Script.Sha,
+                ReachesOtherDatabases = request.Script.Code.ReachReason != null,
+                ReadOnly = request.ReadOnly || (request.Script.Flags & ScriptFlagsEnum.NoWrites) != 0,
+                AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0
+            };
+            try
+            {
+                await engine.ScriptExecuteAsync(request.Context, execution, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (result != null && !token.IsCancellationRequested)
+            {
+                // Stopped at a limit: the result says which.
+            }
+            return result!;
+        }
+
+        /// <summary>
+        /// Run a script in a session that an engine has opened.
+        /// </summary>
+        /// <param name="request">The call.</param>
+        /// <param name="session">Session.</param>
+        /// <param name="token">Cancellation token. It stops the script, and the caller then gets an <see cref="OperationCanceledException"/>.</param>
+        /// <returns>Reply and outcome. Errors of the script are replies, not exceptions.</returns>
+        internal async Task<ScriptResult> RunAsync(ScriptCall request, IScriptSession session, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(request);
             token.ThrowIfCancellationRequested();
@@ -114,7 +158,7 @@ namespace PepperX.Core.Scripting.Host
             }
 
             LuaState state = _States.Rent();
-            ScriptRun run = new ScriptRun(request, _Table, _Server, state.Budget);
+            ScriptRun run = new ScriptRun(request, session, _Table, _Server, state.Budget);
             bool reusable = false;
             state.GlobalState.HostData = run;
             try
@@ -122,7 +166,7 @@ namespace PepperX.Core.Scripting.Host
                 // The budget stops Lua code. This stops a command that waits, such as one on a database lock.
                 using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(request.Limits.MaxDuration);
-                state.Budget.Start(request.Limits.MaxMemoryBytes, request.Limits.MaxDuration, token);
+                state.Budget.Start(request.Limits.MaxMemoryBytes, request.Limits.MaxDuration, token, request.Limits.Pool);
                 try
                 {
                     ScriptSandbox.SetArguments(state, ToTable(request.Keys, state.Budget), ToTable(request.Arguments, state.Budget));
@@ -148,6 +192,7 @@ namespace PepperX.Core.Scripting.Host
             finally
             {
                 state.GlobalState.HostData = null;
+                state.Budget.End();
                 if (reusable) _States.Return(state);
             }
         }

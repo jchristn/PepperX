@@ -11,6 +11,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
+    using PepperX.Core.Scripting;
     using PepperX.Core.Scripting.Host;
     using PepperX.Core.Telemetry;
 
@@ -63,7 +64,7 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <inheritdoc/>
-        public async Task<ScriptRunResult> ScriptExecuteAsync(DataTypeContext context, ScriptRunRequest request, CancellationToken token = default)
+        public async Task<ScriptExecutionResult> ScriptExecuteAsync(DataTypeContext context, ScriptExecutionRequest request, CancellationToken token = default)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
             if (request == null) throw new ArgumentNullException(nameof(request));
@@ -106,13 +107,13 @@ namespace PepperX.Core.Database.Postgresql
             }
         }
 
-        private async Task<TransactionOutcome<ScriptRunResult>> RunScriptAttemptAsync(PostgresqlEngineSession session, DataTypeContext context, ScriptRunRequest request, CancellationToken token)
+        private async Task<TransactionOutcome<ScriptExecutionResult>> RunScriptAttemptAsync(PostgresqlEngineSession session, DataTypeContext context, ScriptExecutionRequest request, CancellationToken token)
         {
             _Ambient.Value = session;
             try
             {
-                ScriptRunResult result = await RunScriptBodyAsync(session, context, request, token).ConfigureAwait(false);
-                return new TransactionOutcome<ScriptRunResult>(result, true);
+                ScriptExecutionResult result = await RunScriptBodyAsync(session, context, request, token).ConfigureAwait(false);
+                return new TransactionOutcome<ScriptExecutionResult>(result, true);
             }
             finally
             {
@@ -124,9 +125,9 @@ namespace PepperX.Core.Database.Postgresql
         /// Run a script body in an open transaction. Returning means its writes are to be kept; throwing means everything in
         /// the transaction must be undone.
         /// </summary>
-        private static async Task<ScriptRunResult> RunScriptBodyAsync(PostgresqlEngineSession session, DataTypeContext context, ScriptRunRequest request, CancellationToken token)
+        private static async Task<ScriptExecutionResult> RunScriptBodyAsync(PostgresqlEngineSession session, DataTypeContext context, ScriptExecutionRequest request, CancellationToken token)
         {
-            PostgresqlScriptCommands commands = new PostgresqlScriptCommands(session, context, context.NowUtc ?? session.Now, token);
+            PostgresqlScriptSession commands = new PostgresqlScriptSession(session, context, request, context.NowUtc ?? session.Now, token);
             CommandReply reply;
             bool raised = false;
             try
@@ -145,7 +146,7 @@ namespace PepperX.Core.Database.Postgresql
                 reply = CommandReply.Nil;
             }
             commands.Close();
-            return new ScriptRunResult(reply, raised, session.Attempt + 1, commands.Commands);
+            return new ScriptExecutionResult(reply, commands.HasWritten) { RaisedError = raised, Attempts = session.Attempt + 1, Commands = commands.Commands };
         }
 
         private Task<DataTypeTransactionResult> TransactionExecuteLockedAsync(DataTypeContext context, DataTypeTransactionRequest request, long[] ordered, CancellationToken token)

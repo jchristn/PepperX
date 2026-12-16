@@ -263,8 +263,8 @@ namespace Test.Shared.Suites
             };
             foreach (KeyValuePair<string, string> entry in cases)
             {
-                ScriptCall request = new ScriptCall(host.Compile(Encoding.UTF8.GetBytes(entry.Key), new ScriptLimits(), token), engine, databases.Context(0)) { Policy = policy };
-                Check.Equal(entry.Value, (await host.RunAsync(request, token).ConfigureAwait(false)).Reply.AsString(), entry.Key);
+                ScriptCall request = new ScriptCall(host.Compile(Encoding.UTF8.GetBytes(entry.Key), new ScriptLimits(), token), databases.Context(0)) { Policy = policy };
+                Check.Equal(entry.Value, (await host.ExecuteAsync(engine, request, token).ConfigureAwait(false)).Reply.AsString(), entry.Key);
             }
         }
 
@@ -392,8 +392,8 @@ namespace Test.Shared.Suites
                     string protocol = id % 2 == 0 ? "2" : "3";
                     for (int i = 0; i < 500; i++)
                     {
-                        ScriptCall request = new ScriptCall(script, engine, databases.Context(id % 4)) { Keys = new byte[][] { Encoding.UTF8.GetBytes("k" + id) }, Arguments = new byte[][] { Encoding.UTF8.GetBytes("v" + id + "-" + i), Encoding.UTF8.GetBytes(protocol) } };
-                        IReadOnlyList<CommandReply> items = (await host.RunAsync(request, token).ConfigureAwait(false)).Reply.Items!;
+                        ScriptCall request = new ScriptCall(script, databases.Context(id % 4)) { Keys = new byte[][] { Encoding.UTF8.GetBytes("k" + id) }, Arguments = new byte[][] { Encoding.UTF8.GetBytes("v" + id + "-" + i), Encoding.UTF8.GetBytes(protocol) } };
+                        IReadOnlyList<CommandReply> items = (await host.ExecuteAsync(engine, request, token).ConfigureAwait(false)).Reply.Items!;
                         Check.Equal("v" + id + "-" + i + " k" + id, items[0].AsString() + " " + items[1].AsString(), "run " + i);
                         Check.Equal(protocol == "3", items[2].Kind == PepperX.Core.Enums.CommandReplyKindEnum.Boolean, "protocol of run " + i);
                     }
@@ -415,7 +415,7 @@ namespace Test.Shared.Suites
         private static Task<ScriptResult> ResultAsync(ScriptHost host, IDataTypeEngine engine, string source, ScriptLimits limits, CancellationToken token)
         {
             ScriptDefinition script = host.Compile(Encoding.UTF8.GetBytes(source), new ScriptLimits(), token);
-            return host.RunAsync(new ScriptCall(script, engine, new TestDatabases().Context(0)) { Limits = limits }, token);
+            return host.ExecuteAsync(engine, new ScriptCall(script, new TestDatabases().Context(0)) { Limits = limits }, token);
         }
 
         private static async Task<CommandReply> RunAsync(ScriptHost host, IDataTypeEngine engine, DataTypeContext context, string source, bool readOnly, byte[][] keys, byte[][] arguments, CancellationToken token)
@@ -430,8 +430,8 @@ namespace Test.Shared.Suites
             {
                 return CommandReply.Error(e.Message);
             }
-            ScriptCall request = new ScriptCall(script, engine, context) { Keys = keys, Arguments = arguments, ReadOnly = readOnly, Limits = limits };
-            return (await host.RunAsync(request, token).ConfigureAwait(false)).Reply;
+            ScriptCall request = new ScriptCall(script, context) { Keys = keys, Arguments = arguments, ReadOnly = readOnly, Limits = limits };
+            return (await host.ExecuteAsync(engine, request, token).ConfigureAwait(false)).Reply;
         }
 
         private static string[] Strings(JsonElement array)

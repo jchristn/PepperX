@@ -14,6 +14,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Scripting;
     using PepperX.Core.Scripting.Host;
     using Touchstone.Core;
 
@@ -64,8 +65,8 @@ namespace Test.Shared.Suites
                     // Both hold their first key before either asks for its second, so the first attempts deadlock.
                     using (Barrier both = new Barrier(2))
                     {
-                        Task<ScriptRunResult> forward = Task.Run(() => RunAsync(n, 0, ct, (s, t) => AddBothAsync(s, "a", "b", both, t)), ct);
-                        Task<ScriptRunResult> backward = Task.Run(() => RunAsync(n, 1, ct, (s, t) => AddBothAsync(s, "b", "a", both, t)), ct);
+                        Task<ScriptExecutionResult> forward = Task.Run(() => RunAsync(n, 0, ct, (s, t) => AddBothAsync(s, "a", "b", both, t)), ct);
+                        Task<ScriptExecutionResult> backward = Task.Run(() => RunAsync(n, 1, ct, (s, t) => AddBothAsync(s, "b", "a", both, t)), ct);
                         retried += (await forward).Attempts + (await backward).Attempts - 2;
                     }
                 }
@@ -119,9 +120,9 @@ namespace Test.Shared.Suites
             {
                 List<DateTime> clocks = new List<DateTime>();
                 bool held = false;
-                ScriptRunResult result = await RunAsync(n, 0, ct, async (s, t) =>
+                ScriptExecutionResult result = await RunAsync(n, 0, ct, async (s, t) =>
                 {
-                    clocks.Add(s.NowUtc);
+                    clocks.Add(s.Context.NowUtc!.Value);
                     if (s.Attempt == 0)
                     {
                         await s.ExecuteAsync(Parse("SET", "undeclared", "lost"), t);
@@ -202,7 +203,7 @@ namespace Test.Shared.Suites
             {
                 Ok(await n.RunAsync(0, ct, "RPUSH", "list", "x"));
                 int messages = 0;
-                ScriptRunResult caught = await RunAsync(n, 0, ct, async (s, t) =>
+                ScriptExecutionResult caught = await RunAsync(n, 0, ct, async (s, t) =>
                 {
                     await s.ExecuteAsync(Parse("SET", "a", "1"), t);
                     await ExpectErrorAsync(() => s.ExecuteAsync(Parse("INCR", "list"), t), "WRONGTYPE");
@@ -210,9 +211,9 @@ namespace Test.Shared.Suites
                     return await s.ExecuteAsync(Parse("SET", "b", "2"), t);
                 });
                 Check.True(!caught.RaisedError && !caught.Reply.IsError && caught.Commands == 4, "the script went on after two failed commands");
-                ScriptRunResult raised = await RunAsync(n, 0, ct, async (s, t) =>
+                ScriptExecutionResult raised = await RunAsync(n, 0, ct, async (s, t) =>
                 {
-                    s.AfterCommit(() =>
+                    await s.AfterCommitAsync(() =>
                     {
                         messages++;
                         return Task.CompletedTask;
@@ -253,7 +254,7 @@ namespace Test.Shared.Suites
                         {
                             await RunAsync(n, 0, kill.Token, async (s, t) =>
                             {
-                                s.AfterCommit(() =>
+                                await s.AfterCommitAsync(() =>
                                 {
                                     messages++;
                                     return Task.CompletedTask;
@@ -322,7 +323,7 @@ namespace Test.Shared.Suites
             {
                 TaskCompletionSource holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 TaskCompletionSource release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                Task<ScriptRunResult> holder = RunAsync(n, 0, ct, async (s, t) =>
+                Task<ScriptExecutionResult> holder = RunAsync(n, 0, ct, async (s, t) =>
                 {
                     await s.ExecuteAsync(Parse("SET", "k", "holder"), t);
                     holding.TrySetResult();
@@ -336,7 +337,7 @@ namespace Test.Shared.Suites
                     {
                         using (CancellationTokenSource kill = CancellationTokenSource.CreateLinkedTokenSource(ct))
                         {
-                            Task<ScriptRunResult> waiting = RunAsync(n, 1, kill.Token, async (s, t) =>
+                            Task<ScriptExecutionResult> waiting = RunAsync(n, 1, kill.Token, async (s, t) =>
                             {
                                 await s.ExecuteAsync(Parse("SET", "mine", "x"), t);
                                 return await s.ExecuteAsync(Parse("GET", "k"), t);
@@ -359,7 +360,7 @@ namespace Test.Shared.Suites
 
             cases.Add(DurableNodePair.Case(SuiteId, "E5.4-Misuse", "Commands at once, or after the end, are refused", async (n, ct) =>
             {
-                IScriptCommands? kept = null;
+                IScriptSession? kept = null;
                 await Check.ThrowsAsync<InvalidOperationException>(() => RunAsync(n, 0, ct, async (s, t) =>
                 {
                     Task<CommandReply> first = s.ExecuteAsync(Waiting(200), t);
@@ -383,7 +384,7 @@ namespace Test.Shared.Suites
             }));
         }
 
-        private static async Task FailAsync(DurableNodePair n, IScriptCommands s, string fault, CancellationTokenSource kill, CancellationToken token)
+        private static async Task FailAsync(DurableNodePair n, IScriptSession s, string fault, CancellationTokenSource kill, CancellationToken token)
         {
             switch (fault)
             {
@@ -606,7 +607,7 @@ namespace Test.Shared.Suites
                 for (int i = 0; i < 10; i++) held += await GrantedAsync(n, KeyLockOrder.LockId(n.Container.Id, "declared" + i), ct);
                 using (CancellationTokenSource kill = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
-                    Task<ScriptRunResult> queued = RunAsync(n, 0, kill.Token, (s, t) => Task.FromResult(CommandReply.Ok));
+                    Task<ScriptExecutionResult> queued = RunAsync(n, 0, kill.Token, (s, t) => Task.FromResult(CommandReply.Ok));
                     kill.Cancel();
                     await Check.ThrowsAsync<OperationCanceledException>(() => queued, "a script waiting for its turn can be killed");
                 }
@@ -628,7 +629,7 @@ namespace Test.Shared.Suites
             {
                 foreach (bool abort in new bool[] { true, false })
                 {
-                    Func<IScriptCommands, CancellationToken, Task<CommandReply>> body = async (s, t) =>
+                    Func<IScriptSession, CancellationToken, Task<CommandReply>> body = async (s, t) =>
                     {
                         await s.ExecuteAsync(Parse("SET", "here", "0"), t);
                         await s.ExecuteAsync(Parse("COPY", "here", "copied", "DB", "1"), t);
@@ -658,7 +659,7 @@ namespace Test.Shared.Suites
                 List<string> files = Files(n.Root);
                 foreach (bool abort in new bool[] { true, false })
                 {
-                    Func<IScriptCommands, CancellationToken, Task<CommandReply>> body = async (s, t) =>
+                    Func<IScriptSession, CancellationToken, Task<CommandReply>> body = async (s, t) =>
                     {
                         await s.ExecuteAsync(Parse("FLUSHALL"), t);
                         Check.Equal(0L, (await s.ExecuteAsync(Parse("DBSIZE"), t)).Integer, "keys the script sees");
@@ -684,7 +685,7 @@ namespace Test.Shared.Suites
                 {
                     using (Barrier both = new Barrier(2))
                     {
-                        Task<ScriptRunResult>[] scripts = new Task<ScriptRunResult>[2];
+                        Task<ScriptExecutionResult>[] scripts = new Task<ScriptExecutionResult>[2];
                         for (int i = 0; i < 2; i++)
                         {
                             int first = i;
@@ -698,7 +699,7 @@ namespace Test.Shared.Suites
                                 return CommandReply.Ok;
                             }), ct);
                         }
-                        foreach (Task<ScriptRunResult> script in scripts) retried += (await script).Attempts - 1;
+                        foreach (Task<ScriptExecutionResult> script in scripts) retried += (await script).Attempts - 1;
                     }
                 }
                 Check.Equal("8", await n.GetAsync(0, 0, "k", ct), "database 0");
@@ -722,7 +723,7 @@ namespace Test.Shared.Suites
                     batch.Entries.Add(new DataTypeTransactionEntry(n.Context(), Parse("SET", key, "batch")));
                     batch.Entries.Add(new DataTypeTransactionEntry(n.Context(), Running("queued", async (engine, context, token) =>
                     {
-                        ScriptRunResult result = await ((IScriptEngine)engine).ScriptExecuteAsync(context, new ScriptRunRequest(new List<DataTypeLockKey>(), async (s, t) =>
+                        ScriptExecutionResult result = await engine.ScriptExecuteAsync(context, new ScriptExecutionRequest(async (s, t) =>
                         {
                             await s.ExecuteAsync(Parse("APPEND", key, "+script"), t);
                             if (ending == "error") throw new CommandException("ERR raised");
@@ -749,14 +750,14 @@ namespace Test.Shared.Suites
 
         #region Private-Methods
 
-        private static Task<ScriptRunResult> RunAsync(DurableNodePair n, int node, CancellationToken token, Func<IScriptCommands, CancellationToken, Task<CommandReply>> body, params string[] declared)
+        private static Task<ScriptExecutionResult> RunAsync(DurableNodePair n, int node, CancellationToken token, Func<IScriptSession, CancellationToken, Task<CommandReply>> body, params string[] declared)
         {
             List<DataTypeLockKey> keys = new List<DataTypeLockKey>();
             foreach (string key in declared) keys.Add(new DataTypeLockKey(n.Container.Id, key));
-            return n.Engine(node).ScriptExecuteAsync(n.Context(), new ScriptRunRequest(keys, body), token);
+            return n.Engine(node).ScriptExecuteAsync(n.Context(), new ScriptExecutionRequest(new ScriptBody(body)) { Keys = keys }, token);
         }
 
-        private static async Task<CommandReply> AddBothAsync(IScriptCommands script, string first, string second, Barrier? both, CancellationToken token)
+        private static async Task<CommandReply> AddBothAsync(IScriptSession script, string first, string second, Barrier? both, CancellationToken token)
         {
             await AddOneAsync(script, first, token);
             if (both != null && script.Attempt == 0) both.SignalAndWait(TimeSpan.FromSeconds(10), token);
@@ -764,7 +765,7 @@ namespace Test.Shared.Suites
             return CommandReply.Ok;
         }
 
-        private static async Task AddOneAsync(IScriptCommands script, string key, CancellationToken token)
+        private static async Task AddOneAsync(IScriptSession script, string key, CancellationToken token)
         {
             CommandReply value = await script.ExecuteAsync(Parse("GET", key), token);
             long next = value.IsNull ? 1 : Int64.Parse(Text(value), CultureInfo.InvariantCulture) + 1;

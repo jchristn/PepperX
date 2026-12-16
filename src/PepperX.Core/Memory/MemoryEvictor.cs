@@ -6,6 +6,7 @@ namespace PepperX.Core.Memory
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
+    using PepperX.Core.Memory.Engine;
     using PepperX.Core.Telemetry;
 
     /// <summary>
@@ -126,6 +127,32 @@ namespace PepperX.Core.Memory
         /// <returns>Entries evicted.</returns>
         public int EvictFor(long growthBytes)
         {
+            return EvictFor(growthBytes, null);
+        }
+
+        /// <summary>
+        /// Evict as <see cref="EvictFor(long)"/>, for a caller that holds container gates on the write side. A key in a
+        /// container whose gate another caller holds on the write side (a script, mostly) is passed over.
+        /// </summary>
+        /// <param name="growthBytes">Bytes the caller wants to add (zero to get back under the limit).</param>
+        /// <param name="scope">What the caller holds, or null.</param>
+        /// <returns>Entries evicted.</returns>
+        internal int EvictFor(long growthBytes, MemoryWriteScope? scope)
+        {
+            return EvictFor(growthBytes, scope, out MemoryContainer? _);
+        }
+
+        /// <summary>
+        /// Evict as <see cref="EvictFor(long, MemoryWriteScope)"/>, reporting what stood in the way.
+        /// </summary>
+        /// <param name="growthBytes">Bytes the caller wants to add (zero to get back under the limit).</param>
+        /// <param name="scope">What the caller holds, or null.</param>
+        /// <param name="held">A container whose keys were passed over because another caller holds it on the write side, or
+        /// null.</param>
+        /// <returns>Entries evicted.</returns>
+        internal int EvictFor(long growthBytes, MemoryWriteScope? scope, out MemoryContainer? held)
+        {
+            held = null;
             EvictionPolicyEnum policy = _Store.EvictionPolicy;
             if (policy == EvictionPolicyEnum.NoEviction) return 0;
             if (growthBytes < 0) growthBytes = 0;
@@ -141,7 +168,7 @@ namespace PepperX.Core.Memory
                 while (_Store.Accountant.UsedBytes + growthBytes > _Store.MaxMemoryBytes)
                 {
                     // Object versioning (D8): noncurrent versions are evicted, oldest first, before any current key.
-                    if (_Store.EvictOldestVersion())
+                    if (_Store.EvictOldestVersion(scope))
                     {
                         evicted++;
                         continue;
@@ -150,7 +177,7 @@ namespace PepperX.Core.Memory
                     MemoryEntry? victim = SelectVictim(policy, skipped);
                     if (victim == null) break;
                     bool gone;
-                    if (TryEvict(victim, policy, out gone))
+                    if (TryEvict(victim, policy, scope, out gone))
                     {
                         evicted++;
                     }
@@ -164,6 +191,12 @@ namespace PepperX.Core.Memory
                         // A busy key (held by a command or an EXEC) is passed over for the rest of this pass.
                         skipped.Add(victim);
                         failures++;
+                        if (held == null)
+                        {
+                            MemoryContainer? container = _Store.GetContainer(victim.ContainerId);
+                            if (container != null && container.Gate.WriterHeld && (scope == null || !scope.Holds(container.Id))) held = container;
+                        }
+
                         if (failures >= maxFailures) break;
                     }
                 }
@@ -258,6 +291,7 @@ namespace PepperX.Core.Memory
 
         private async Task RunBackgroundAsync(CancellationToken token)
         {
+            MemoryGateAudit.Detach();
             int retries = MaxBackgroundRetries;
             for (int i = 0; i < retries; i++)
             {
@@ -348,7 +382,7 @@ namespace PepperX.Core.Memory
             return null;
         }
 
-        private bool TryEvict(MemoryEntry victim, EvictionPolicyEnum policy, out bool gone)
+        private bool TryEvict(MemoryEntry victim, EvictionPolicyEnum policy, MemoryWriteScope? scope, out bool gone)
         {
             gone = false;
             MemoryContainer? container = _Store.GetContainer(victim.ContainerId);
@@ -357,9 +391,8 @@ namespace PepperX.Core.Memory
                 gone = true;
                 return false;
             }
-            int stripe = _Store.Locks.GetStripe(victim.ContainerId, victim.Key);
-            if (!_Store.Locks.TryWait(stripe)) return false;
-            try
+            if (!_Store.TryLockKeyForEviction(container, victim.Key, scope, out MemoryKeyLock held)) return false;
+            using (held)
             {
                 if (victim.Removed)
                 {
@@ -368,10 +401,6 @@ namespace PepperX.Core.Memory
                 }
                 if (IsVolatile(policy) && victim.ExpiresAtMs == 0) return false;
                 return _Store.RemoveEntry(container, victim, MemoryRemovalReasonEnum.Evicted, true, true);
-            }
-            finally
-            {
-                _Store.Locks.Release(stripe);
             }
         }
 

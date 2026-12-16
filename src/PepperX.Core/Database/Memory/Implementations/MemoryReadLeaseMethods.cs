@@ -53,9 +53,8 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (String.IsNullOrEmpty(nodeId)) throw new ArgumentNullException(nameof(nodeId));
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return null;
-            MemoryEntry? entry = await _Store.GetLiveEntryAsync(container, key, token).ConfigureAwait(false);
-            if (entry == null) return null;
-            Extent extent = entry.ToExtent();
+            Extent? extent = await _Store.ReadLiveExtentAsync(container, key, false, token).ConfigureAwait(false);
+            if (extent == null) return null;
             return new LeaseAcquisition(extent, IdGenerator.GenerateLeaseId());
         }
 
