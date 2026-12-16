@@ -51,12 +51,10 @@ class CoroutineCore(LuaState state, LuaFunction function, bool isProtectedMode)
     CancellationScope? cancellation;
     ManualResetValueTaskSourceCore<ResumeContext> resume;
     ManualResetValueTaskSourceCore<YieldContext> yield;
-    Traceback? traceback;
 
     public bool IsProtectedMode { get; } = isProtectedMode;
     public LuaFunction? Function { get; private set; } = function;
     public LuaState Thread { get; } = state;
-    public Traceback? Traceback => traceback;
 
     internal CancellationToken GetCancellationOrigin(CancellationToken token) =>
         cancellation == null ? token : cancellation.GetOrigin(token);
@@ -328,8 +326,6 @@ class CoroutineCore(LuaState state, LuaFunction function, bool isProtectedMode)
                         exception
                     )
                     : exception;
-            if (error is ILuaTracebackBuildable buildable)
-                traceback = buildable.BuildOrGet();
         }
         functionTask = default;
         var phase = Interlocked.Exchange(ref handoff, Completed);

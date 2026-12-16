@@ -133,3 +133,36 @@ readonly-loop	while true do pcall(rawset,_G,'x',1) end
 xpcall-abort	while true do xpcall(function() while true do end end, function(m) while true do end end) end
 tostring-loop	while true do tostring({}) end
 os-clock-wait	local t=os.clock() while os.clock()-t<100 do end
+# Found by the security review of E1. {{N|text}} stands for N copies of the text.
+ReviewChain	local t={} for i=1,98 do t=setmetatable({}, {__index=t}) end local a while true do {{60000|a=t.x }} end
+ReviewChainSet	local t={} for i=1,98 do t=setmetatable({}, {__newindex=t}) end while true do {{60000|t.x=nil }} end
+ReviewStraight	local a,b=1,2 while true do {{100000|a=b }} end
+ReviewStraightRepeat	local a,b=1,2 repeat {{100000|a=b }} until false
+ReviewStraightFor	local a,b=1,2 for i=1,1e15 do {{100000|a=b }} end
+ReviewStraightIterator	local a,b=1,2 for k in function() return 1 end do {{100000|a=b }} end
+ReviewStraightCall	local a,b=1,2 local function f() {{200000|a=b }} end while true do f() end
+ReviewStraightTail	local a,b=1,2 local f function f() {{100000|a=b }} return f() end f()
+ReviewStraightMod	local a,b,c=1e308,3e-308,0 while true do {{100000|c=a%b }} end
+ReviewStraightKey	local t,k,a={},('x'):rep(1000000) while true do {{60000|a=t[k] }} end
+ReviewStraightEqual	local a,b,c=('x'):rep(1000000),('x'):rep(500000)..('x'):rep(500000),0 while true do {{20000|c=a==b }} end
+ReviewStraightConcat	local a,b=('x'):rep(100000) while true do {{60000|b=a..a }} end
+ReviewStraightVarArg	local function f(...) while true do {{20000|local a=select('#',...) }} end end f(unpack({},1,7000))
+ReviewNumberKeys	local t={} local j=0 while true do t[4503599627370496+j*4294967297]=1 j=j+1 end
+ReviewNumberKeysRead	local t={} for j=0,12000 do t[4503599627370496+j*4294967297]=1 end local x,k=0,4503599627370496 while true do {{20000|x=t[k] }} end
+ReviewLoadReader	local s=('x'):rep(4000000) load(function() return s end)
+ReviewFindLongPattern	local p=('x'):rep(24000000) while true do string.find('a',p) end
+ReviewFindClass	local p='['..('b'):rep(3000000) while true do pcall(string.find,'a',p) end
+ReviewFormatPrecision	local s=('a'):rep(24000000) while true do string.format('{{80|%.1s}}'{{80|,s}}) end
+ReviewFormatZero	local s=('a'):rep(90)..'\0'..('a'):rep(24000000) while true do string.format('{{80|%1s}}'{{80|,s}}) end
+ReviewFormatError	local s=('x'):rep(5000000)..'%' while true do pcall(string.format,s) end
+ReviewMaxn	local t={} for i=1,2^20 do t[i]=1 end for i=1,2^20 do t[i]=nil end while true do table.maxn(t) end
+ReviewNext	local t={} local k={} for i=1,2^18 do k[i]='k'..i end for i=1,2^18 do t[k[i]]=1 end for i=1,2^18-1 do t[k[i]]=nil end while true do next(t) end
+ReviewRawEqual	local a=('a'):rep(5000000) local b=('a'):rep(2500000)..('a'):rep(2500000) while true do rawequal(a,b) end
+ReviewChunkName	local n='='..('x'):rep(5000000) while true do loadstring('=',n) end
+ReviewChunkNameText	local n=('x'):rep(5000000) while true do loadstring('=',n) end
+ReviewChunkNameError	local f=loadstring('error(1)','@'..('x'):rep(5000000)) while true do pcall(f) end
+ReviewGsubReplacement	local r=('x'):rep(20000000) while true do string.gsub('a','b',r) end
+ReviewArgument	local n=('x'):rep(24000000) while true do pcall(collectgarbage,n) end
+ReviewKeepChunkNames	local t={} for i=1,1e9 do t[i]=loadstring('return 1',('x'):rep(4000000)..i) end
+ReviewKeepTraces	local t={} for i=1,1e9 do local s=('x'):rep(4000000)..i local co=coroutine.create(function() local x=s error('e') end) coroutine.resume(co) t[i]=co end
+ReviewKeepSorts	local function go(n) if n==0 then while true do end end local s=('x'):rep(10000000)..n local t={1,2,3,s,5,6,7} s=nil table.sort(t,function(a,b) if type(b)=='string' or type(a)=='string' then a=nil b=nil for i=1,7 do t[i]=nil end go(n-1) end return false end) end go(90)

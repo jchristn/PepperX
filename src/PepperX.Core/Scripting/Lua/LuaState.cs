@@ -115,7 +115,7 @@ internal class LuaState : IDisposable
     public LuaState CreateCoroutine(LuaFunction function, bool isProtectedMode = false)
     {
         Budget.Spend(20);
-        Budget.Charge(LuaHeapTracer.ThreadSize);
+        Budget.Charge(LuaHeapTracer.NewThreadSize);
         var thread = new LuaState(GlobalState, function, isProtectedMode);
         return thread;
     }
@@ -305,7 +305,6 @@ internal class LuaState : IDisposable
     public LuaFunction? CoroutineFunction => coroutine?.Function;
     public bool CanResume => GetStatus() == LuaThreadStatus.Suspended;
     public LuaStack Stack => CoreData!.Stack;
-    internal Traceback? LuaTraceback => coroutine?.Traceback;
     public LuaTable Environment => GlobalState.Environment;
     public LuaTable Registry => GlobalState.Registry;
     public LuaState MainThread => GlobalState.MainThread;
@@ -638,12 +637,14 @@ internal class LuaState : IDisposable
         catch (Exception exception)
             when (ErrorHandlerIndex != 0 && exception is not OperationCanceledException)
         {
+            Budget.ThrowIfFatal(exception);
             var handled = await HandleErrorAsync(exception, cancellationToken);
             Stack.PopUntil(returnBase);
             throw handled;
         }
-        catch
+        catch (Exception exception)
         {
+            Budget.ThrowIfFatal(exception);
             Stack.PopUntil(returnBase);
             throw;
         }

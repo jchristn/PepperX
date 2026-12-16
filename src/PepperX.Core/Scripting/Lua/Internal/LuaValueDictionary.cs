@@ -88,7 +88,7 @@ sealed class LuaValueDictionary
             Debug.Assert(_buckets != null, "_buckets should be non-null");
             Debug.Assert(_entries != null, "_entries should be non-null");
 
-            budget?.Debit(_buckets.Length >> 3);
+            budget?.Spend(_buckets.Length >> 3);
             Array.Clear(_buckets, 0, _buckets.Length);
 
             _count = 0;
@@ -141,10 +141,18 @@ sealed class LuaValueDictionary
         if (key.TryReadString(out var text))
         {
             if (text.Length > 64)
-                budget?.Debit(text.Length >> 4);
+                budget?.Spend(text.Length >> 4);
             return (uint)text.GetHashCode();
         }
         return (uint)key.GetHashCode();
+    }
+
+    // A script that knows colliding keys must not get long searches for the price of one.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    void SpendChain(uint steps)
+    {
+        if (steps > 4)
+            budget?.Spend(steps);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -169,6 +177,7 @@ sealed class LuaValueDictionary
                     // Test in if to drop range check for following array access
                     if ((uint)i >= (uint)entriesLength)
                     {
+                        SpendChain(collisionCount);
                         goto ReturnNotFound;
                     }
 
@@ -176,6 +185,7 @@ sealed class LuaValueDictionary
                     if (entry.hashCode == hashCode && entry.KeyEquals(key))
                     {
                         index = i;
+                        SpendChain(collisionCount);
                         goto ReturnFound;
                     }
 
@@ -255,11 +265,13 @@ sealed class LuaValueDictionary
 
         {
             ref var entry = ref Unsafe.NullRef<Entry>();
+            // The caller has not looked up the key, so count the steps here as well.
             while ((uint)i < (uint)entries.Length)
             {
                 entry = ref entries[i];
                 if (entry.hashCode == hashCode && entry.KeyEquals(key))
                 {
+                    SpendChain(collisionCount);
                     if (entry.value.Type is LuaValueType.Nil)
                     {
                         _nilCount--;
@@ -281,6 +293,7 @@ sealed class LuaValueDictionary
             }
         }
 
+        SpendChain(collisionCount);
         int index;
         if (_freeCount > 0)
         {
@@ -330,7 +343,7 @@ sealed class LuaValueDictionary
         Debug.Assert(newSize >= _entries.Length);
 
         var reuse = newSize == _entries.Length;
-        budget?.Debit(_count >> 1);
+        budget?.Spend(_count >> 1);
         if (!reuse)
             budget?.Charge(newSize * (long)LuaHeapTracer.EntrySize);
         var entries = reuse ? _entries : new Entry[newSize];
@@ -488,10 +501,7 @@ sealed class LuaValueDictionary
 
             // Reuse the enumerator's scan when there are holes after the cursor.
             index++;
-            var start = index;
-            var found = MoveNext(this, _version, ref index, out pair);
-            budget?.Debit((index - start) >> 3);
-            return found ? LuaNextStatus.Found : LuaNextStatus.End;
+            return MoveNext(this, _version, ref index, out pair) ? LuaNextStatus.Found : LuaNextStatus.End;
         }
 
         pair = default;
@@ -506,6 +516,7 @@ sealed class LuaValueDictionary
         var entries = _entries!;
         for (var i = GetBucket(hashCode) - 1; i >= 0; i = entries[i].next)
         {
+            budget?.Spend(1);
             ref var entry = ref entries[i];
             if (entry.hashCode != hashCode)
                 continue;
@@ -591,6 +602,7 @@ sealed class LuaValueDictionary
         // Use unsigned comparison since we set index to dictionary.count+1 when the enumeration ends.
         // dictionary.count+1 could be negative if dictionary.count is int.MaxValue
         var end = dictionary.LiveCount == 0 ? 0 : dictionary._count;
+        var start = index;
         while ((uint)index < (uint)end)
         {
             ref var entry = ref dictionary._entries![index++];
@@ -598,10 +610,14 @@ sealed class LuaValueDictionary
             if (entry is { next: >= -1, value.Type: not LuaValueType.Nil })
             {
                 current = new(new(entry.keyType, entry.keyNumber, entry.keyObject), entry.value);
+                if (index - start >= 8)
+                    dictionary.budget?.Spend((index - start) >> 3);
                 return true;
             }
         }
 
+        if (index - start >= 8)
+            dictionary.budget?.Spend((index - start) >> 3);
         index = dictionary._count + 1;
         current = default;
         return false;

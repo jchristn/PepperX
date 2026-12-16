@@ -206,6 +206,7 @@ internal static class LuaVirtualMachine
             CurrentReturnFrameBase = frame.ReturnBase;
             VariableArgumentCount = frame.VariableArgumentCount;
             Stack.PopUntil(FrameBase + LuaClosure.Proto.MaxStackSize);
+            Budget.Spend(LuaClosure.Proto.Code.Length >> 3);
         }
 
         public void PopOnTopCallStackFrames()
@@ -271,6 +272,10 @@ internal static class LuaVirtualMachine
             return true;
         }
 
+        // Continues on another thread, or later on this one, after the frames below have returned.
+        internal static ConfiguredTaskAwaitable FreshStack() =>
+            System.Threading.Tasks.Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+
         [AsyncMethodBuilder(typeof(LightAsyncValueTaskMethodBuilder<>))]
         public async ValueTask<int> ExecuteClosureAsyncImpl()
         {
@@ -278,11 +283,16 @@ internal static class LuaVirtualMachine
             var toCatchFlag = false;
             try
             {
+                if (State.NativeDepth > 1 && Budget.TakeUnwind())
+                    await FreshStack();
                 while (MoveNext(this))
                 {
                     toCatchFlag = true;
                     await Task;
                     Task = default;
+                    // Nested calls that were suspended complete inside each other, so a long chain of them needs more stack.
+                    if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                        await FreshStack();
                     ref readonly var frame = ref State.GetCurrentFrame();
                     CurrentReturnFrameBase = frame.ReturnBase;
                     var variableArgumentCount = frame.VariableArgumentCount;
@@ -322,6 +332,8 @@ internal static class LuaVirtualMachine
             catch (Exception e)
             {
                 Exception exception = e;
+                if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                    await FreshStack();
                 if (
                     toCatchFlag
                     && e is not (LuaRuntimeException or LuaCanceledException)
@@ -357,6 +369,10 @@ internal static class LuaVirtualMachine
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void ThrowIfCancellationRequested() => Budget.Spend(1);
+
+        // A loop may have a very long body without a call, so each round costs as much as the body is long.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void SpendJump(int distance) => Budget.Spend(1 + (Math.Abs(distance) >> 3));
     }
 
     enum PostOperationType
@@ -636,6 +652,8 @@ internal static class LuaVirtualMachine
                             goto ArithmeticSlowPath;
                         }
 
+                        // The processor needs microseconds when the operands are far apart.
+                        context.ThrowIfCancellationRequested();
                         registers[iA] = Mod(
                             vb.UnsafeReadDouble(),
                             vc.UnsafeReadDouble()
@@ -750,7 +768,7 @@ internal static class LuaVirtualMachine
                             context.State.CloseUpValues(frameBase + iA - 1);
                         }
 
-                        context.ThrowIfCancellationRequested();
+                        context.SpendJump(instruction.SBx);
                         continue;
                     case OpCode.Eq:
 
@@ -920,7 +938,7 @@ internal static class LuaVirtualMachine
                             loop[0] = index;
                             loopVariable = index;
                             stack.NotifyTop(iA + frameBase + 4);
-                            context.ThrowIfCancellationRequested();
+                            context.SpendJump(instruction.SBx);
                             continue;
                         }
 
@@ -977,6 +995,7 @@ internal static class LuaVirtualMachine
                         {
                             loop[0] = loop[1];
                             context.Pc += instruction.SBx;
+                            context.SpendJump(instruction.SBx);
                         }
 
                         continue;
@@ -1017,6 +1036,7 @@ internal static class LuaVirtualMachine
                                 instruction.B == 0 ? frameVariableArgumentCount : instruction.B - 1;
                             var ra = iA + frameBase;
                             var stack = context.Stack;
+                            context.Budget.Spend(count >> 3);
                             stack.EnsureCapacity(ra + count);
                             var registers = stack.GetRegisters(0);
                             for (var i = 0; i < count; i++)
@@ -1341,6 +1361,9 @@ internal static class LuaVirtualMachine
             var stack = context.Stack;
             var newBase = stack.Count;
             var func = PrepareOperationMetamethod(context.State, metamethod, vb, vc, context);
+            // The stack has them now. An async method would keep its parameters until it ends, unseen by the memory limit.
+            vb = default;
+            vc = default;
             var (argCount, varArgCount) = PrepareForFunctionCall(context.State, func, newBase);
             newBase += varArgCount;
 
@@ -1840,6 +1863,7 @@ internal static class LuaVirtualMachine
         var skip = table.Type == LuaValueType.Table;
         for (var i = 0; i < MAX_LOOP; i++)
         {
+            context.Budget.Spend(1);
             var targetTable = table;
             if (table.TryReadTable(out var luaTable))
             {
@@ -1993,6 +2017,7 @@ internal static class LuaVirtualMachine
         var skip = table.Type == LuaValueType.Table;
         for (var i = 0; i < MAX_LOOP; i++)
         {
+            state.Budget.Spend(1);
             var targetTable = table;
             if (table.TryReadTable(out var luaTable))
             {
@@ -2056,6 +2081,9 @@ internal static class LuaVirtualMachine
         {
             stack.Push(table);
             stack.Push(key);
+            // The stack has them now. An async method would keep its parameters until it ends, unseen by the memory limit.
+            table = default;
+            key = default;
             var (argCount, varArgCount) = PrepareForFunctionCall(state, indexTable, top);
 
             var newFrame = new CallStackFrame
@@ -2109,6 +2137,7 @@ internal static class LuaVirtualMachine
         var skip = table.Type == LuaValueType.Table;
         for (var i = 0; i < MAX_LOOP; i++)
         {
+            context.Budget.Spend(1);
             var targetTable = table;
             if (table.TryReadTable(out var luaTable))
             {
@@ -2254,6 +2283,7 @@ internal static class LuaVirtualMachine
         var skip = table.Type == LuaValueType.Table;
         for (var i = 0; i < MAX_LOOP; i++)
         {
+            state.Budget.Spend(1);
             var targetTable = table;
             if (table.TryReadTable(out var luaTable))
             {
@@ -2324,6 +2354,10 @@ internal static class LuaVirtualMachine
             stack.Push(table);
             stack.Push(key);
             stack.Push(value);
+            // The stack has them now. An async method would keep its parameters until it ends, unseen by the memory limit.
+            table = default;
+            key = default;
+            value = default;
             var (argCount, varArgCount) = PrepareForFunctionCall(state, newIndexFunction, top);
 
             var newFrame = new CallStackFrame
@@ -2840,7 +2874,7 @@ internal static class LuaVirtualMachine
         ReCheck:
         if (TryGetCompareMetamethod(state.GlobalState, vb, vc, name, out var metamethod))
         {
-            var result = await InvokeOperationMetamethod(
+            var invocation = InvokeOperationMetamethod(
                 state,
                 metamethod,
                 vb,
@@ -2848,6 +2882,10 @@ internal static class LuaVirtualMachine
                 cancellationToken,
                 isHostCall
             );
+            // The stack has them now. An async method would keep its parameters until it ends, unseen by the memory limit.
+            vb = default;
+            vc = default;
+            var result = await invocation;
             return reverseLe ? !result.ToBoolean() : result.ToBoolean();
         }
 

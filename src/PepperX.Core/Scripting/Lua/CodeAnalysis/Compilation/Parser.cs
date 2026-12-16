@@ -63,9 +63,9 @@ class Parser : IPoolNode<Parser>, IDisposable
         Scanner.Buffer.Dispose();
         Scanner = default;
         Function = null!;
-        ActiveVariables.Clear();
-        PendingGotos.Clear();
-        ActiveLabels.Clear();
+        ActiveVariables.Reset();
+        PendingGotos.Reset();
+        ActiveLabels.Reset();
         pool.TryPush(this);
     }
 

@@ -10,6 +10,7 @@ using PepperX.Core.Scripting.Lua.Internal;
 using PepperX.Core.Scripting.Lua.Internal.CompilerServices;
 using PepperX.Core.Scripting.Lua.IO;
 using PepperX.Core.Scripting.Lua.Runtime;
+using PepperX.Core.Scripting.Lua.Standard.Internal;
 
 // ReSharper disable MethodHasAsyncOverloadWithCancellation
 
@@ -190,12 +191,13 @@ internal sealed class BasicLibrary
     )
     {
         var function = context.GetArgument<LuaFunction>(0);
-        var name = context.HasArgument(1) ? context.GetStringArgument(1) : "=(load)";
+        var name = ChunkName(context, context.HasArgument(1) ? context.GetStringArgument(1) : "=(load)");
         var previousHandler = context.State.ErrorHandlerIndex;
         context.State.ErrorHandlerIndex = 0;
         try
         {
-            using var source = new PooledList<char>(256);
+            // Held, not only charged: nothing else refers to the text that the reader has given so far.
+            using LuaTextBuilder source = new(context.State.Budget, 256);
             var stack = context.State.Stack;
             var top = stack.Count;
             context.State.NonYieldableCallCount++;
@@ -213,8 +215,7 @@ internal sealed class BasicLibrary
                     var text = piece.ToLuaString(context.State.Platform.NumberFormat);
                     if (text.Length == 0)
                         break;
-                    context.State.Budget.Charge(text.Length * 4L);
-                    source.AddRange(text);
+                    source.Append(text);
                 }
             }
             finally
@@ -239,7 +240,7 @@ internal sealed class BasicLibrary
     )
     {
         var source = context.GetStringArgument(0);
-        var name = context.HasArgument(1) ? context.GetStringArgument(1) : source;
+        var name = ChunkName(context, context.HasArgument(1) ? context.GetStringArgument(1) : source);
         try
         {
             return new(context.Return(context.State.LoadCore(source, name)));
@@ -248,6 +249,17 @@ internal sealed class BasicLibrary
         {
             return new(ReturnLoadError(context, ex));
         }
+    }
+
+    // Lua reads the name as a C string. Cutting it once here saves looking for the NUL in every error message.
+    static string ChunkName(LuaFunctionExecutionContext context, string name)
+    {
+        context.State.Budget.SpendLength(name.Length);
+        var end = name.IndexOf('\0');
+        if (end < 0)
+            return name;
+        context.State.Budget.ChargeString(end);
+        return name[..end];
     }
 
     static int ReturnLoadError(LuaFunctionExecutionContext context, Exception ex)
@@ -371,6 +383,8 @@ internal sealed class BasicLibrary
         var arg0 = context.GetArgument(0);
         var arg1 = context.GetArgument(1);
 
+        if (arg0.TryReadString(out var text) && arg1.TryReadString(out var other) && text.Length == other.Length)
+            context.State.Budget.SpendLength(text.Length);
         return new(context.Return(arg0 == arg1));
     }
 

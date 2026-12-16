@@ -84,9 +84,20 @@ internal static class LuaStateExtensions
         CancellationToken cancellationToken = default
     )
     {
-        var count = await state.RunAsync(closure, 0, cancellationToken);
-        using var results = state.ReadStack(count);
-        return results.AsSpan().ToArray();
+        try
+        {
+            var count = await state.RunAsync(closure, 0, cancellationToken);
+            using var results = state.ReadStack(count);
+            return results.AsSpan().ToArray();
+        }
+        finally
+        {
+            // The caller would otherwise continue on top of the calls that were unwound.
+            if (state.Budget.Unwound)
+                await System.Threading.Tasks.Task.CompletedTask.ConfigureAwait(
+                    ConfigureAwaitOptions.ForceYielding
+                );
+        }
     }
 
     public static void Push(this LuaState state, LuaValue value)

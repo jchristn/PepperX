@@ -561,6 +561,26 @@ internal readonly struct LuaValue : IEquatable<LuaValue>
         return new(value);
     }
 
+    static readonly ulong hashKey = NewHashKey();
+    static readonly ulong hashMultiplier = NewHashKey() | 1;
+
+    static ulong NewHashKey() =>
+        BitConverter.ToUInt64(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8));
+
+    // Double's own hash folds 64 bits into 32 in a known way, so a script could choose numbers that all collide.
+    // This one mixes every bit with keys that a script cannot know. Adding 0.0 makes -0 equal to 0.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static int HashNumber(double number)
+    {
+        var high = Math.BigMul(
+            BitConverter.DoubleToUInt64Bits(number + 0.0) ^ hashKey,
+            hashMultiplier,
+            out var low
+        );
+        var mixed = high ^ low;
+        return (int)(mixed ^ (mixed >> 32));
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override int GetHashCode()
     {
@@ -568,8 +588,7 @@ internal readonly struct LuaValue : IEquatable<LuaValue>
         {
             LuaValueType.Nil => 0,
             LuaValueType.Boolean => value.GetHashCode(),
-            // Double's hash leaves low bits constant for many integer keys.
-            LuaValueType.Number => HashCode.Combine(value),
+            LuaValueType.Number => HashNumber(value),
             LuaValueType.String => ((string)referenceValue!).GetHashCode(),
             _ => RuntimeHelpers.GetHashCode(referenceValue!),
         };
@@ -744,6 +763,9 @@ internal readonly struct LuaValue : IEquatable<LuaValue>
             {
                 stack.Push(metamethod);
                 stack.Push(value);
+                // The stack has them now. An async method would keep its parameters until it ends, unseen by the memory limit.
+                metamethod = default;
+                value = default;
                 var count = await LuaVirtualMachine.Call(state, top, top, cancellationToken);
                 var result = count > 0 ? stack.Get(top) : Nil;
                 stack.SetTop(top + 1);

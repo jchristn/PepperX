@@ -69,12 +69,12 @@ class PrototypeBuilder : IPoolNode<PrototypeBuilder>
     internal void Release()
     {
         Source = string.Empty;
-        ConstantsList.Clear();
-        CodeList.Clear();
-        PrototypeList.Clear();
-        LineInfoList.Clear();
-        LocalVariablesList.Clear();
-        UpValuesList.Clear();
+        ConstantsList.Reset();
+        CodeList.Reset();
+        PrototypeList.Reset();
+        LineInfoList.Reset();
+        LocalVariablesList.Reset();
+        UpValuesList.Reset();
         LineDefined = 0;
         LastLineDefined = 0;
         ParameterCount = 0;

@@ -17,9 +17,13 @@ sealed class LuaHeapTracer(LuaGlobalState global, List<LuaState> resumed)
     internal const int EntrySize = 56 + sizeof(int);
     internal const int TableSize = 152;
     internal const int ClosureSize = 72;
+    internal const int NativeClosureSize = 176;
     internal const int UpValueSize = 64;
     internal const int FrameSize = 48;
-    internal const int ThreadSize = 8192;
+    internal const int ThreadSize = 10240;
+
+    // With the stacks that a new thread starts with.
+    internal const int NewThreadSize = 17408;
 
     readonly HashSet<object> seen = new(ReferenceEqualityComparer.Instance);
     readonly Stack<object> work = new();
@@ -50,7 +54,7 @@ sealed class LuaHeapTracer(LuaGlobalState global, List<LuaState> resumed)
                         AddObject(upValue);
                     break;
                 case CSharpClosure closure:
-                    size += ClosureSize + (closure.UpValues.Length * ValueSize);
+                    size += NativeClosureSize + (closure.UpValues.Length * ValueSize);
                     AddRange(closure.UpValues);
                     break;
                 case UpValue upValue:
@@ -63,6 +67,13 @@ sealed class LuaHeapTracer(LuaGlobalState global, List<LuaState> resumed)
                 case Prototype prototype:
                     size += prototype.Size;
                     AddRange(prototype.Constants);
+                    // A script chooses these names, and each can be as long as its source.
+                    AddText(prototype.ChunkName);
+                    foreach (ref readonly var variable in prototype.LocalVariables)
+                        AddText(variable.Name);
+                    foreach (ref readonly var upValue in prototype.UpValues)
+                        AddText(upValue.Name);
+                    Visited += (prototype.LocalVariables.Length + prototype.UpValues.Length) / 4;
                     foreach (var child in prototype.ChildPrototypes)
                         AddObject(child);
                     break;
@@ -95,16 +106,20 @@ sealed class LuaHeapTracer(LuaGlobalState global, List<LuaState> resumed)
         AddReference(value);
     }
 
+    void AddText(string? text)
+    {
+        if (text != null && seen.Add(text))
+        {
+            Visited++;
+            size += 24 + (text.Length * 2L);
+        }
+    }
+
     void AddReference(in LuaValue value)
     {
         if (value.Type == LuaValueType.String)
         {
-            var text = value.UnsafeReadString();
-            if (seen.Add(text))
-            {
-                Visited++;
-                size += 24 + (text.Length * 2L);
-            }
+            AddText(value.UnsafeReadString());
         }
         else if (value.Type is LuaValueType.Table or LuaValueType.Function or LuaValueType.Thread)
             AddObject(value.UnsafeReadObject());

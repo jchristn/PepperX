@@ -52,15 +52,12 @@ struct PooledList<T> : IDisposable
         {
             buffer = ArrayPool<T>.Shared.Rent(items.Length);
         }
-        else if (buffer.Length < tail + items.Length)
+        else if (buffer.Length - tail < items.Length)
         {
-            var newSize = buffer.Length * 2;
-            while (newSize < tail + items.Length)
-            {
-                newSize *= 2;
-            }
-
-            var newArray = ArrayPool<T>.Shared.Rent(newSize);
+            // In 64 bits: doubling an int would reach 0 and never end.
+            var needed = (long)tail + items.Length;
+            var newSize = Math.Max(needed, Math.Min(buffer.Length * 2L, Array.MaxLength));
+            var newArray = ArrayPool<T>.Shared.Rent(checked((int)newSize));
             buffer.AsSpan(0, tail).CopyTo(newArray);
             items.CopyTo(newArray.AsSpan(tail));
             ArrayPool<T>.Shared.Return(buffer, RuntimeHelpers.IsReferenceOrContainsReferences<T>());

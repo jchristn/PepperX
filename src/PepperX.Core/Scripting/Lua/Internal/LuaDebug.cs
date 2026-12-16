@@ -533,9 +533,6 @@ readonly struct LuaDebug : IDisposable
 
     internal static int WriteShortSource(ReadOnlySpan<char> source, Span<char> dest)
     {
-        var end = source.IndexOf('\0');
-        if (end >= 0)
-            source = source[..end];
         var length = 0;
         if (source.Length > 0 && source[0] == '=')
         {
@@ -557,7 +554,8 @@ readonly struct LuaDebug : IDisposable
         }
 
         const int maxText = ShortSourceSize - 16;
-        var newLine = source.IndexOfAny('\r', '\n');
+        // Only the start matters, and the name can be megabytes long.
+        var newLine = source[..Math.Min(source.Length, maxText + 1)].IndexOfAny('\r', '\n');
         var shown = Math.Min(newLine < 0 ? source.Length : newLine, maxText);
         Write("[string \"", dest);
         Write(source[..shown], dest);

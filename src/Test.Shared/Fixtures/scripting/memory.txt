@@ -1,0 +1,47 @@
+# Scripts that keep memory where a budget could miss it. probe() compares the real heap with the counted memory.
+Keeps01	local t={} for i=1,50 do t[i]=loadstring('return 1',('x'):rep(1000000)..i) end probe() return t
+Keeps02	local t={} for i=1,50 do t[i]=loadstring('local '..('x'):rep(500000)..i) end probe() return t
+Keeps03	local t={} for i=1,50 do t[i]=loadstring('local '..('x'):rep(500000)..i..' return function() return '..('x'):rep(500000)..i..' end')() end probe() return t
+Keeps04	local t={} for i=1,50 do local s=('x'):rep(1000000)..i local co=coroutine.create(function() local x=s error('e') end) coroutine.resume(co) t[i]=co end probe() return t
+Keeps05	local t={} local function f(n) if n==0 then error('x') end return 1+f(n-1) end for i=1,50 do local co=coroutine.create(f) coroutine.resume(co,9000) t[i]=co end probe() return t
+Keeps06	local t={} local f=function() coroutine.yield() end for i=1,2000 do local c=coroutine.create(f) coroutine.resume(c) t[i]=c end probe() return t
+Keeps07	local t={} for i=1,200000 do t[i]=string.gmatch('a','b') end probe() return t
+Keeps08	local t={} for i=1,200000 do local a=i t[i]=function() return a end end probe() return t
+Keeps09	local t={} for i=1,300000 do t[i]={} end probe() return t
+Keeps10	local t={} for i=1,200000 do t[i]={a=1} end probe() return t
+Keeps11	local t={} for i=1,300000 do t[i]=tostring(i) end probe() return t
+Keeps12	local t={} for i=1,30000 do t[i]=loadstring('local a') end probe() return t
+Keeps13	local function go(n) if n==0 then probe() return end local t={[('x'):rep(1000000)..n]=1} table.foreach(t,function(k,v) t[k]=nil k=nil go(n-1) return 1 end) end go(50)
+Keeps14	local function go(n) if n==0 then probe() return end local s=('x'):rep(1000000)..n local t={1,2,3,s,5,6,7} s=nil local d table.sort(t,function(a,b) if not d and (type(b)=='string' or type(a)=='string') then d=true a=nil b=nil for i=1,7 do t[i]=nil end go(n-1) end return false end) end go(50)
+Keeps15	local s=('x'):rep(1000000) local n=0 load(function() n=n+1 if n==50 then probe() return nil end return s end)
+Keeps16	string.gsub(('a'):rep(60),'a',(function() local n=0 return function() n=n+1 if n==60 then probe() end return ('x'):rep(1000000) end end)())
+DropsArg	local function go(n,s) s=nil if n==0 then probe() return end pcall(go,n-1,('x'):rep(1000000)..n) end go(90)
+DropsArgtail	local function go(n,s) s=nil if n==0 then probe() return end return pcall(go,n-1,('x'):rep(1000000)..n) end go(90)
+DropsCompare	local function go(n) if n==0 then probe() return end local s=('x'):rep(1000000)..n local r=s<'a' s=nil pcall(go,n-1) end go(90)
+DropsConcat	local function go(n) if n==0 then probe() return end local s=('x'):rep(1000000)..n local r=s..'a' s=nil r=nil pcall(go,n-1) end go(90)
+DropsCowrap	local n=40 local function go(s) s=nil n=n-1 if n==0 then probe() return end coroutine.wrap(go)(('x'):rep(1000000)..n) end go()
+DropsCoyield	local n=40 local function go() n=n-1 if n==0 then probe() return end local c=coroutine.wrap(function() local s=('x'):rep(1000000)..n coroutine.yield(s) s=nil go() end) c() c() end go()
+DropsEq	local function go(n) if n==0 then probe() return end local s=('x'):rep(1000000)..n local r=s=='a' s=nil pcall(go,n-1) end go(90)
+DropsErrpcall	local n=90 local function go() n=n-1 if n==0 then probe() return end pcall(error,{('x'):rep(1000000)..n}) pcall(go) end go()
+DropsForeach	local n=90 local function go() n=n-1 if n==0 then probe() return end local t={[('x'):rep(1000000)..n]=1} table.foreach(t,function(k) t[k]=nil k=nil go() return 1 end) end go()
+DropsForeachi	local n=90 local function go() n=n-1 if n==0 then probe() return end local t={('x'):rep(1000000)..n} table.foreachi(t,function(k,v) t[1]=nil v=nil go() return 1 end) end go()
+DropsForeachv	local n=90 local function go() n=n-1 if n==0 then probe() return end local t={k=('x'):rep(1000000)..n} table.foreach(t,function(k,v) t.k=nil v=nil go() return 1 end) end go()
+DropsForin	local n=90 local function go() n=n-1 if n==0 then probe() return end for k,v in pairs({('x'):rep(1000000)..n}) do v=nil pcall(go) break end end go()
+DropsGmatch	local n=90 local function go() n=n-1 if n==0 then probe() return end for w in string.gmatch(('x'):rep(1000000)..n,'.*') do w=nil pcall(go) break end end go()
+DropsGsubcap	local n=90 local function go() n=n-1 if n==0 then probe() return end string.gsub(('x'):rep(1000000)..n,'^.*$',function(c) c=nil go() end) end go()
+DropsGsubfn	local n=90 local function go() n=n-1 if n==0 then probe() return end string.gsub(('x'):rep(1000000)..n,'^.',function() go() end) end go()
+DropsIndex	local function go(n) if n==0 then probe() return end local t={('x'):rep(1000000)..n} local x=t.x t=nil pcall(go,n-1) end go(90)
+DropsIndexfn	local go local mt={__index=function(t,k) t=nil k=nil go() end} local n=90 function go() n=n-1 if n==0 then probe() return end return rawget and pcall(function() local x=setmetatable({('x'):rep(1000000)..n},mt)[1 and 'q'] end) end go()
+DropsIndexlib	local n=90 local go local mt={__index=function(t,k) t=nil k=nil go() return 'z' end} function go() n=n-1 if n==0 then probe() return end table.concat({}) pcall(error,setmetatable({('x'):rep(1000000)..n},mt)) end go()
+DropsLoadr	local n=90 local function go() n=n-1 if n==0 then probe() return end load(function() go() return nil end) local s=('x'):rep(1000000)..n end go()
+DropsMethod	local function go(n) if n==0 then probe() return end local s=('x'):rep(1000000)..n local l=s:len() s=nil l=nil pcall(go,n-1) end go(90)
+DropsRet	local n=90 local function mk() return ('x'):rep(1000000)..n end local function go() n=n-1 if n==0 then probe() return end local s=mk() s=nil pcall(go) end go()
+DropsSelect	local n=90 local function go() n=n-1 if n==0 then probe() return end local s=select(1,('x'):rep(1000000)..n) s=nil pcall(go) end go()
+DropsSetindex	local function go(n) if n==0 then probe() return end local t={} t.x=('x'):rep(1000000)..n t=nil pcall(go,n-1) end go(90)
+DropsSort	local n=90 local function go() n=n-1 if n==0 then probe() return end local s=('x'):rep(1000000)..n local t={s,s} s=nil table.sort(t,function(a,b) a=nil b=nil t[1]=1 t[2]=1 go() return false end) end go()
+DropsSort3	local n=90 local function go() n=n-1 if n==0 then probe() return end local s=('x'):rep(1000000)..n local t={1,2,3,s,5,6,7} s=nil local d table.sort(t,function(a,b) if not d and (type(b)=='string' or type(a)=='string') then d=true a=nil b=nil for i=1,7 do t[i]=nil end go() end return false end) end go()
+DropsTostring	local n=90 local go local mt={__tostring=function(t) t=nil go() return 'z' end} function go() n=n-1 if n==0 then probe() return end tostring(setmetatable({('x'):rep(1000000)..n},mt)) end go()
+DropsType	local n=90 local function go() n=n-1 if n==0 then probe() return end local s=('x'):rep(1000000)..n type(s) tostring(s) s=nil pcall(go) end go()
+DropsUnpack	local n=90 local function go() n=n-1 if n==0 then probe() return end (function(a) a=nil pcall(go) end)(unpack({('x'):rep(1000000)..n})) end go()
+DropsUpval	local n=90 local function go() n=n-1 if n==0 then probe() return end local s=('x'):rep(1000000)..n local f=function() return s end f() s=nil f=nil pcall(go) end go()
+DropsXpcall	local n=90 local function go() n=n-1 if n==0 then probe() return end xpcall(function() error({('x'):rep(1000000)..n}) end,function(e) e=nil go() end) end go()

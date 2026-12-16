@@ -116,7 +116,7 @@ namespace PepperX.Core.Scripting
         internal void Return(LuaState state)
         {
             ArgumentNullException.ThrowIfNull(state);
-            if (!state.TryReset()) return;
+            if (state.Budget.Reason != LuaAbortReason.None || !state.TryReset()) return;
             ScriptSandbox.ClearArguments(state);
             state.GlobalState.Random.Seed(RandomNumberGenerator.GetInt32(Int32.MaxValue));
             if (Interlocked.Increment(ref _Idle) > _MaxIdle)

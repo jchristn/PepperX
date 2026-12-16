@@ -120,7 +120,8 @@ internal sealed class StringLibrary
     )
     {
         var format = context.GetStringArgument(0);
-        LuaTextBuilder builder = new(context.State.Budget, format.Length * 2);
+        context.State.Budget.Spend(format.Length >> 3);
+        using LuaTextBuilder builder = new(context.State.Budget, format.Length);
         var parameterIndex = 1;
 
         for (var i = 0; i < format.Length; i++)
@@ -230,9 +231,9 @@ internal sealed class StringLibrary
                             builder.Append(formattedValue);
                             continue;
                         }
-                        formattedValue = UntilNul(formattedValue);
                         if (precision >= 0 && precision < formattedValue.Length)
                             formattedValue = formattedValue[..precision];
+                        formattedValue = UntilNul(formattedValue);
                         break;
                     case 'q':
                     {
@@ -353,6 +354,7 @@ internal sealed class StringLibrary
     {
         var s = context.GetStringArgument(0);
         var pattern = context.GetStringArgument(1);
+        context.State.Budget.Charge(LuaHeapTracer.NativeClosureSize + 96);
 
         return new(
             context.Return(
@@ -492,7 +494,7 @@ internal sealed class StringLibrary
             MatchState matchState = new(context.State, s, pattern);
             var captures = matchState.Captures;
 
-            LuaTextBuilder builder = new(context.State.Budget, 16);
+            using LuaTextBuilder builder = new(context.State.Budget, 16);
             // Set up the scan before the first match.
             context.State.Budget.SpendLength(pattern.Length);
             var replacementText =
@@ -500,6 +502,7 @@ internal sealed class StringLibrary
                 : repl.Type == LuaValueType.Number
                     ? repl.ToLuaString(context.State.Platform.NumberFormat)
                 : null;
+            context.State.Budget.SpendLength(replacementText?.Length ?? 0);
             var hasEscapes = replacementText != null && replacementText.Contains('%');
             var lastIndex = 0;
             var replaceCount = 0;
@@ -689,6 +692,9 @@ internal sealed class StringLibrary
         var init = context.HasArgument(2) ? ReadStringIndex(context, 2) : 1;
         var offset = Math.Clamp(StringHelper.RelativePosition(init, s.Length) - 1, 0, s.Length);
 
+        // Looking for special characters and compiling a class both read the pattern.
+        context.State.Budget.Spend(pattern.Length >> 4);
+
         // Check for plain search mode (4th parameter = true) or if pattern has no special characters
         if (find && (context.GetArgumentOrDefault(3).ToBoolean() || MatchState.NoSpecials(pattern)))
         {
@@ -727,7 +733,7 @@ internal sealed class StringLibrary
             budget.Spend(1 + (length >> 5));
             var index = s.AsSpan(start, length).IndexOf(pattern, StringComparison.Ordinal);
             if (pattern.Length > 64)
-                budget.Debit(((long)positions * pattern.Length) >> 8);
+                budget.Spend(((long)positions * pattern.Length) >> 8);
             if (index >= 0)
                 return start - init + index;
         }

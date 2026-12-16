@@ -74,16 +74,39 @@ internal sealed class LuaBudget
             baseline = LiveBytes;
         }
         used = baseline;
+        reclaimed = 0;
+        unwoundAt = baseline;
+        Unwound = false;
         threshold = limit / 4;
     }
 
     long baseline;
+    long reclaimed;
+    long unwoundAt;
+
+    /// <summary>Whether this run has continued on a fresh stack at least once.</summary>
+    internal bool Unwound { get; private set; }
+
+    /// <summary>
+    /// Whether a nested call has to continue on a fresh native stack. Every native frame can keep values alive that the script has
+    /// dropped, and the tracer cannot see them. They were all allocated at some time, so unwinding the frames after each eighth
+    /// of the limit also bounds what they can hide. Ordinary scripts never allocate enough for it.
+    /// </summary>
+    internal bool TakeUnwind()
+    {
+        var allocated = used + reclaimed;
+        if (limit == long.MaxValue || allocated - unwoundAt < limit / 8)
+            return false;
+        unwoundAt = allocated;
+        Unwound = true;
+        return true;
+    }
 
     /// <summary>Stops the running script from another thread.</summary>
     public void RequestAbort() => requested = LuaAbortReason.Requested;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Spend(int units)
+    public void Spend(long units)
     {
         if ((ticks -= units) < 0)
             CheckLimits();
@@ -104,9 +127,10 @@ internal sealed class LuaBudget
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Charge(long bytes)
     {
-        ticks -= bytes >> 6;
         if ((used += bytes) > threshold)
             Exceeded(bytes);
+        if ((ticks -= bytes >> 6) < 0)
+            CheckLimits();
     }
 
     public void ChargeString(long length) => Charge(24 + (length * 2));
@@ -179,13 +203,16 @@ internal sealed class LuaBudget
             CheckLimits();
     }
 
-    void Measure(long pending)
+    /// <summary>Counts what the script can reach, instead of adding up what it has allocated.</summary>
+    internal void Measure(long pending)
     {
         LuaHeapTracer tracer = new(owner, Resumed);
         LiveBytes = tracer.Run();
+        reclaimed += used;
         Measurements++;
         ticks -= tracer.Visited / 2;
         used = LiveBytes + Math.Max(held, pending);
+        reclaimed -= used;
         threshold = limit == long.MaxValue ? long.MaxValue : Math.Min(limit, Math.Max(used * 2, limit / 4));
     }
 }

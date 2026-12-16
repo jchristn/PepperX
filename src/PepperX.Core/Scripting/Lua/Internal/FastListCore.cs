@@ -37,6 +37,18 @@ internal struct FastListCore<T>
         tailIndex++;
     }
 
+    /// <summary>Empties the list for a pool. A large array is dropped, or one huge script would keep its memory for good.</summary>
+    public void Reset()
+    {
+        if (array?.Length > 1024)
+        {
+            array = null;
+            tailIndex = 0;
+        }
+        else
+            Clear();
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Pop()
     {

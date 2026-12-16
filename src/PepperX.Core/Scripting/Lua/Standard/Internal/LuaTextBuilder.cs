@@ -6,10 +6,17 @@ using PepperX.Core.Scripting.Lua.Runtime;
 namespace PepperX.Core.Scripting.Lua.Standard.Internal;
 
 /// <summary>A text buffer whose growth is charged to the budget before it happens.</summary>
-sealed class LuaTextBuilder(LuaBudget budget, int capacity)
+sealed class LuaTextBuilder(LuaBudget budget, int capacity) : IDisposable
 {
-    char[] buffer = new char[Math.Max(16, capacity)];
+    char[] buffer = NewBuffer(budget, Math.Max(16, capacity));
     int length;
+    long held = Math.Max(16, capacity) * 2L;
+
+    static char[] NewBuffer(LuaBudget budget, int size)
+    {
+        budget.Hold(size * 2L);
+        return new char[size];
+    }
 
     public void Append(char value)
     {
@@ -44,13 +51,19 @@ sealed class LuaTextBuilder(LuaBudget budget, int capacity)
         Array.Resize(ref buffer, (int)size);
     }
 
-    long held;
+    public ReadOnlySpan<char> AsSpan() => buffer.AsSpan(0, length);
+
+    /// <summary>Gives the memory back to the budget, also after an error that a script can catch.</summary>
+    public void Dispose()
+    {
+        budget.Release(held);
+        held = 0;
+    }
 
     public string Build()
     {
         budget.ChargeString(length);
-        budget.Release(held);
-        held = 0;
+        Dispose();
         return new string(buffer, 0, length);
     }
 }

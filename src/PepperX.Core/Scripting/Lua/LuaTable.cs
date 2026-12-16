@@ -337,7 +337,7 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
             EnsureArrayCapacity(length + 1);
         }
         var arrayIndex = index - 1;
-        budget?.Debit((length - arrayIndex) >> 3);
+        budget?.Spend((length - arrayIndex) >> 3);
         array.AsSpan(arrayIndex, length - arrayIndex).CopyTo(array.AsSpan(arrayIndex + 1));
         array[arrayIndex] = value;
         return true;
@@ -354,7 +354,7 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
         ThrowIfReadOnly();
         var arrayIndex = index - 1;
         value = array[arrayIndex];
-        budget?.Debit((length - index) >> 3);
+        budget?.Spend((length - index) >> 3);
         array.AsSpan(index, length - index).CopyTo(array.AsSpan(arrayIndex));
         array[length - 1] = default;
         return true;
@@ -386,13 +386,13 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
             {
                 if (span[i].Type is not LuaValueType.Nil)
                 {
-                    budget?.Debit(i >> 3);
+                    budget?.Spend(i >> 3);
                     pair = new(index + i + 1, span[i]);
                     return LuaNextStatus.Found;
                 }
             }
 
-            budget?.Debit(span.Length >> 3);
+            budget?.Spend(span.Length >> 3);
             var hash = dictionary.GetEnumerator();
             if (hash.MoveNext())
             {
@@ -592,12 +592,14 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
                 {
                     if (span[i].Type is not LuaValueType.Nil)
                     {
+                        table.budget?.Spend(i >> 3);
                         current = new(arrayIndex + i + 1, span[i]);
                         index = -arrayIndex - i - 2;
                         return true;
                     }
                 }
 
+                table.budget?.Spend(span.Length >> 3);
                 index = 0;
             }
 

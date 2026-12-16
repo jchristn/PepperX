@@ -51,3 +51,8 @@ All types are internal.
 | Fixed: calling a value that is not a function reported "a nil value" for every type | Found by the probes | [Pull request 401](https://github.com/nuskey8/Lua-CSharp/pull/401) |
 | `tostring` of a table, function, coroutine, or userdata gives `<opaque>` instead of an address | As Redis does; also reveals nothing about the process | No, local |
 | `pcall` returns the text of an error table; an error remembers the line of the innermost Lua function; `LuaGlobalState.HostData` | For Redis's error texts and the script host | No, local |
+| Work is charged by size: jumps by distance, calls by the length of the function, each step of an `__index` chain and of a hash chain, and every scan of a string or table | Security review: long code without loops or calls could run for an hour between two checks | No, needs the budget |
+| Numbers are hashed with a secret key | Security review: the old hash let a script choose colliding keys | No, local |
+| The memory count includes chunk names, variable names, what callbacks are given, and text that `load` has read; coroutines keep no traceback | Security review: scripts could hold gigabytes that were not counted | No, local |
+| After each eighth of the memory limit, a nested call continues on a fresh native stack; suspended calls that complete inside each other do the same when the stack gets short | Native frames keep values alive that the script has dropped, and nothing can count them | No, local |
+| Compiler buffers above 1,024 elements are not pooled; buffers grow without integer overflow | Security review: they stayed in memory for good, or grew for ever | Possible later |

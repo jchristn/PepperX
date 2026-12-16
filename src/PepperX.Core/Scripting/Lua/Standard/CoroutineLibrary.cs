@@ -104,7 +104,7 @@ internal sealed class CoroutineLibrary
     )
     {
         var arg0 = GetLuaFunction(context);
-        context.State.Budget.Charge(LuaHeapTracer.ClosureSize + 24);
+        context.State.Budget.Charge(LuaHeapTracer.NativeClosureSize + 24);
         var state = context.State.CreateCoroutine(arg0, false);
         return new(context.Return(new CSharpClosure("wrap", [state], WrapResume)));
     }

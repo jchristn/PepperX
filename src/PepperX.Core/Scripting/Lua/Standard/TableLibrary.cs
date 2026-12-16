@@ -49,7 +49,7 @@ internal sealed class TableLibrary
         if (arg2 > arg3)
             return new(context.Return(""));
 
-        LuaTextBuilder builder = new(context.State.Budget, 64);
+        using LuaTextBuilder builder = new(context.State.Budget, 64);
         Span<char> numberBuffer = stackalloc char[32];
 
         for (var i = arg2; ; i++)
@@ -169,6 +169,10 @@ internal sealed class TableLibrary
         var table = context.GetTableArgument(0);
         var function = context.GetArgument<LuaFunction>(1);
         var key = LuaValue.Nil;
+        // The visitor can remove the key from the table. It stays on the stack, where the memory limit sees it.
+        var stack = context.State.Stack;
+        var keySlot = stack.Count;
+        stack.Push(key);
         while (true)
         {
             context.State.Budget.Spend(1);
@@ -182,7 +186,10 @@ internal sealed class TableLibrary
                     return context.Return();
             }
             key = pair.Key;
-            var result = await CallVisitorAsync(context.State, function, key, pair.Value, cancellationToken);
+            stack.Get(keySlot) = key;
+            var visit = CallVisitorAsync(context.State, function, key, pair.Value, cancellationToken);
+            pair = default;
+            var result = await visit;
             if (result.Type != LuaValueType.Nil)
                 return context.Return(result);
         }
@@ -223,6 +230,9 @@ internal sealed class TableLibrary
         {
             stack.Push(key);
             stack.Push(value);
+            // The stack has them now. An async method would keep its parameters until it ends, unseen by the memory limit.
+            key = default;
+            value = default;
             var count = await state.RunCoreAsync(function, 2, top, cancellationToken);
             return count > 0 ? stack.Get(top) : LuaValue.Nil;
         }
@@ -400,6 +410,10 @@ internal sealed class TableLibrary
     )
     {
         var pivot = table.GetIntegerValue(up);
+        // The comparer can remove the pivot from the table. It stays on the stack, where the memory limit sees it.
+        var stack = state.Stack;
+        var pivotSlot = stack.Count;
+        stack.Push(pivot);
         var i = lo;
         var j = up - 1;
 
@@ -440,6 +454,7 @@ internal sealed class TableLibrary
             if (j < i)
             {
                 Swap(table, up - 1, i);
+                stack.PopUntil(pivotSlot);
                 return i;
             }
 
