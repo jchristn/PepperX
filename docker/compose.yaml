@@ -49,11 +49,12 @@ services:
     restart: unless-stopped
     # Every node and Switchboard pool connections to this one server, and PostgreSQL's default limit of 100 is
     # below what they may open ("53300: sorry, too many clients already"). Sizing, at most:
-    #   nodes        PEPPERX_NODES (2) x Database.MaxPoolSize 100 (config/node.json)  200
+    #   nodes        PEPPERX_NODES (2) x 125: Database.MaxPoolSize 100 (config/node.json)
+    #                and a quarter of it again for write intents                     250
     #   Switchboard  its pool, the provider default of 100                           100
-    #                                                                     total     300
-    # 600 leaves room for two more nodes (200) and for psql, LISTEN connections, and the superuser reserve.
-    # Scaling further, raise it by 100 for each added node.
+    #                                                                     total     350
+    # 600 leaves room for one more node (125), and for psql, LISTEN connections, and the superuser reserve.
+    # Scaling further, raise it by 125 for each added node.
     command: ["postgres", "-c", "max_connections=600"]
     environment:
       POSTGRES_USER: pepperx
@@ -116,7 +117,7 @@ services:
   # Switchboard v7: one listener per PepperX port (four HTTP, two TCP), three for the web UIs, and the
   # management API. Origins, endpoints, and TCP endpoints are in switchboard/sb.json.
   switchboard:
-    image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.2.2}
+    image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.6.1}
     container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-switchboard
     restart: unless-stopped
     depends_on:
@@ -151,7 +152,7 @@ services:
   # Switchboard's dashboard, served through Switchboard on 3002. Sign in with the management URL
   # (http://127.0.0.1:9000) and the admin token.
   switchboard-ui:
-    image: ${SWITCHBOARD_UI_IMAGE:-jchristn77/switchboard-ui}:${SWITCHBOARD_VERSION:-v7.2.2}
+    image: ${SWITCHBOARD_UI_IMAGE:-jchristn77/switchboard-ui}:${SWITCHBOARD_VERSION:-v7.6.1}
     container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-switchboard-ui
     restart: unless-stopped
     networks:

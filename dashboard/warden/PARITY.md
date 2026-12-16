@@ -1,7 +1,7 @@
 # Parity log: PepperX dashboard to Warden dashboard
 
 The Warden dashboard started as a copy of the PepperX dashboard (`dashboard/`) rather than a shared package
-(`WARDEN_PLAN.md`, Q5). A copy drifts unless someone watches it, so this file records where the copy came from and
+(`archive/WARDEN_PLAN.md`, Q5). A copy drifts unless someone watches it, so this file records where the copy came from and
 every PepperX dashboard change since, with what happened to it here.
 
 ## Source

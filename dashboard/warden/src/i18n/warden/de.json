@@ -535,6 +535,8 @@
       "empty": "Noch keine Administratoren."
     },
     "users": {
+      "adminsElsewhere": "Systemadministratoren, etwa das Konto, mit dem Sie angemeldet sind, gehören zu keinem Mandanten und werden hier nicht aufgeführt.",
+      "openAdmins": "Administratoren öffnen",
       "title": "Benutzer",
       "summary": "Personen, die sich mit E-Mail und Passwort bei diesem Mandanten anmelden.",
       "noun": "Benutzer",

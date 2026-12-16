@@ -179,6 +179,23 @@ describe('users (D18 flags and nuke)', () => {
   });
 });
 
+describe('users page and administrator records', () => {
+  it('tells a signed-in administrator record where it is listed', async () => {
+    vi.stubGlobal('fetch', mockServer());
+    window.localStorage.setItem(TENANT_KEY, 'ten_acme');
+    renderAt('/dashboard/access/users', ADMIN);
+    expect(await screen.findByText(/belong to no tenant and are not listed here/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open Administrators' })).toHaveAttribute('href', '/dashboard/system/administrators');
+  });
+
+  it('says nothing to a tenant administrator', async () => {
+    vi.stubGlobal('fetch', mockServer({ whoami: TENANT_ADMIN }));
+    renderAt('/dashboard/access/users', TENANT_ADMIN);
+    expect(await screen.findByText('ed@acme.test')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open Administrators' })).not.toBeInTheDocument();
+  });
+});
+
 describe('remembered tenant', () => {
   it('forgets a tenant that no longer exists, so tenant pages ask for one', async () => {
     window.localStorage.setItem(TENANT_KEY, JSON.stringify('ten_gone'));

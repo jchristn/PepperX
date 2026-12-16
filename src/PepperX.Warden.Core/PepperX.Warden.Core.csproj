@@ -7,12 +7,14 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Microsoft.Data.SqlClient 8.0.0 brings 10.0.15, which has a known high severity vulnerability (NU1903). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
     <PackageReference Include="MySqlConnector" Version="3.0.0" />
     <PackageReference Include="Npgsql" Version="11.0.0" />
     <PackageReference Include="PrettyId" Version="2.0.3" />
-    <PackageReference Include="SwitchboardApplicationProxy" Version="7.3.1" />
+    <PackageReference Include="SwitchboardApplicationProxy" Version="7.6.1" />
     <PackageReference Include="SyslogLogging" Version="2.4.2" />
   </ItemGroup>
 

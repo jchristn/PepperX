@@ -1,6 +1,6 @@
 # PepperX.Warden Dashboard
 
-The administrative console for PepperX.Warden (`WARDEN_PLAN.md`, W16): sign in against Warden's management API,
+The administrative console for PepperX.Warden (`archive/WARDEN_PLAN.md`, W16): sign in against Warden's management API,
 provision tenants, users, and credentials, govern roles and permissions, and observe requests, audit, and the proxy.
 The default sign-in is `admin@pepperx` with password `password` (public development defaults; change them before the
 server is reachable by others).

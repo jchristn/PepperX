@@ -535,6 +535,8 @@
       "empty": "No administrators yet."
     },
     "users": {
+      "adminsElsewhere": "System administrators, such as the account you signed in with, belong to no tenant and are not listed here.",
+      "openAdmins": "Open Administrators",
       "title": "Users",
       "summary": "People who sign in to this tenant with an email and password.",
       "noun": "user",

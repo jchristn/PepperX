@@ -5,13 +5,14 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@components/Badges.jsx';
 import { CopyableId } from '@components/CopyButton.jsx';
 import DataTable from '@components/DataTable.jsx';
 import EmptyState, { LoadingState } from '@components/EmptyState.jsx';
+import { InfoIcon } from '@components/Icons.jsx';
 import Modal from '@components/Modal.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import { useApp } from '@context/AppContext.jsx';
@@ -43,7 +44,29 @@ export { default as ProxyView } from './ProxyView.jsx';
 export const TenantsView = () => <ResourcePage config={tenantsConfig} />;
 export const AccountsView = () => <ResourcePage config={accountsConfig} />;
 export const AdministratorsView = () => <ResourcePage config={administratorsConfig} />;
-export const UsersView = () => <ResourcePage config={usersConfig} />;
+
+/**
+ * Users: the active tenant's users. A system administrator (an `adm_` record) belongs to no tenant, so someone signed in
+ * as one is told where that account is listed.
+ */
+export function UsersView() {
+  const { t } = useTranslation();
+  const { whoami } = useAuth();
+  return (
+    <>
+      {whoami?.principalType === 'Administrator' ? (
+        <div className="banner banner-info" role="note">
+          <InfoIcon size={16} />
+          <span>
+            {t('warden.pages.users.adminsElsewhere')} <Link to="/dashboard/system/administrators">{t('warden.pages.users.openAdmins')}</Link>
+          </span>
+        </div>
+      ) : null}
+      <ResourcePage config={usersConfig} />
+    </>
+  );
+}
+
 export const CredentialsView = () => <ResourcePage config={credentialsConfig} />;
 export const RolesView = () => <ResourcePage config={rolesConfig} />;
 export const PermissionsView = () => <ResourcePage config={permissionsConfig} />;

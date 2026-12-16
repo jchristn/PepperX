@@ -38,9 +38,9 @@ services:
       timeout: 3s
       retries: 20
 
-  # Warden's provider matrix (WARDEN_PLAN.md W2.8, W21.5): Warden's suites run against MySQL and SQL Server as well
-  # as SQLite and the PostgreSQL above. Select one with `Test.Automated --provider <name>`. The password is the one
-  # the CI provider job uses (Test_Passw0rd), and the suites' defaults match it, so no variables are needed.
+  # Warden's provider matrix (archive/WARDEN_PLAN.md W2.8, W21.5): Warden's suites run against MySQL and SQL Server as well
+  # as SQLite and the PostgreSQL above. Select one with `Test.Automated --provider <name>`. The suites'
+  # defaults match the password here (Test_Passw0rd), so no variables are needed.
   mysql:
     image: mysql:8.4
     container_name: pepperx-test-mysql

@@ -535,6 +535,8 @@
       "empty": "Aún no hay administradores."
     },
     "users": {
+      "adminsElsewhere": "Los administradores del sistema, como la cuenta con la que inició sesión, no pertenecen a ningún inquilino y no aparecen aquí.",
+      "openAdmins": "Abrir Administradores",
       "title": "Usuarios",
       "summary": "Personas que inician sesión en este inquilino con un correo electrónico y una contraseña.",
       "noun": "usuario",

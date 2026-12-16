@@ -142,12 +142,12 @@ Host ports are the defaults in `.env`. Every one of them is a Switchboard listen
 
 | Container | Image | Host port(s), through Switchboard | Inside the network | What it is |
 |---|---|---|---|---|
-| `pepperx-switchboard` | `jchristn77/switchboard:v7.2.2` | all of those below | | Load balancer and the only published container |
+| `pepperx-switchboard` | `jchristn77/switchboard:v7.6.1` | all of those below | | Load balancer and the only published container |
 | `pepperx-node-<n>` | `jchristn77/pepperx-server:v0.3.0` | `8000` REST (Swagger UI at `/swagger`), `8001` S3, `8002` WebSockets, `8003` MCP over HTTP (`/mcp`), `8004` MCP over TCP, `6379` RESP | `node:8000` to `node:8004`, `node:6379` | PepperX nodes (`PEPPERX_NODES`, 2 by default) |
 | `pepperx-switchboard` | | `9000` management API | `switchboard:9000` | Switchboard's management API (`/_sb/v1.0/`) |
 | `pepperx-dashboard` | `jchristn77/pepperx-dashboard:v0.3.0` | `3000` | `dashboard:80` | PepperX dashboard (connect it to `http://127.0.0.1:8000`) |
 | `pepperx-grafana` | `grafana/grafana:11.4.0` | `3001` | `grafana:3000` | Grafana (`telemetry` profile) |
-| `pepperx-switchboard-ui` | `jchristn77/switchboard-ui:v7.2.2` | `3002` | `switchboard-ui:80` | Switchboard dashboard (sign in to `http://127.0.0.1:9000`) |
+| `pepperx-switchboard-ui` | `jchristn77/switchboard-ui:v7.6.1` | `3002` | `switchboard-ui:80` | Switchboard dashboard (sign in to `http://127.0.0.1:9000`) |
 | `pepperx-postgres` | `postgres:17` | none | `postgres:5432` | Databases `pepperx` and `switchboard`; `max_connections` 600 |
 | `pepperx-otel-collector` | `otel/opentelemetry-collector-contrib:0.115.1` | none | `otel-collector:4317` (gRPC), `:4318` (HTTP) | OTLP collector (`telemetry`) |
 | `pepperx-prometheus` | `prom/prometheus:v3.1.0` | none | `prometheus:9090` | Metrics, kept 15 days (`telemetry`) |
@@ -176,8 +176,8 @@ else; see [Security](../docs/OPERATIONS.md#security). PepperX itself has none.
 |---|---|
 | `node` | `jchristn77/pepperx-server:v0.3.0` (`PEPPERX_SERVER_IMAGE`:`PEPPERX_VERSION`) |
 | `dashboard` | `jchristn77/pepperx-dashboard:v0.3.0` (`PEPPERX_DASHBOARD_IMAGE`:`PEPPERX_VERSION`) |
-| `switchboard` | `jchristn77/switchboard:v7.2.2` (`SWITCHBOARD_IMAGE`:`SWITCHBOARD_VERSION`) |
-| `switchboard-ui` | `jchristn77/switchboard-ui:v7.2.2` (`SWITCHBOARD_UI_IMAGE`:`SWITCHBOARD_VERSION`) |
+| `switchboard` | `jchristn77/switchboard:v7.6.1` (`SWITCHBOARD_IMAGE`:`SWITCHBOARD_VERSION`) |
+| `switchboard-ui` | `jchristn77/switchboard-ui:v7.6.1` (`SWITCHBOARD_UI_IMAGE`:`SWITCHBOARD_VERSION`) |
 
 The stack pulls published images, so this directory works from a bare checkout of just `docker/`. To run your own
 build, see [Running a local build](#running-a-local-build).
@@ -254,7 +254,7 @@ ships as container images and compose files only; there are no native installers
 describes Warden itself.
 
 > **New in 0.3.0.** All six data planes, the management API, and the dashboard work, and the stack starts,
-> seeds, and reports ready. The failover drills (`smoke.py load --warden --failover`) have not been run yet.
+> seeds, and reports ready. The failover drills have been run: [results](../docs/WARDEN.md#failover-drills).
 
 ### Warden images
 
@@ -365,13 +365,13 @@ Host ports are the defaults in `.env`. Every port but Prometheus's and Tempo's i
 
 | Container | Image | Host port(s) | Inside the network | What it is |
 |---|---|---|---|---|
-| `pepperx-warden-edge` | `jchristn77/switchboard:v7.2.2` | all of those below, except Prometheus and Tempo | `edge:9001` (its management API) | The edge, and the published entry point |
+| `pepperx-warden-edge` | `jchristn77/switchboard:v7.6.1` | all of those below, except Prometheus and Tempo | `edge:9001` (its management API) | The edge, and the published entry point |
 | `pepperx-warden-warden-<n>` | `jchristn77/pepperx-warden` (`WARDEN_VERSION`) | `8000` REST, `8001` S3, `8002` WebSockets, `8003` MCP over HTTP, `8004` MCP over TCP, `6379` RESP, `9000` Warden management API | `warden:8000` to `warden:8004`, `warden:6379`, `warden:9000` | Warden replicas (`WARDEN_REPLICAS`) |
 | `pepperx-warden-node-<n>` | `jchristn77/pepperx-server` (`WARDEN_NODE_VERSION`) | none | `node:8000` to `node:8004`, `node:6379` | PepperX nodes (`WARDEN_NODES`) |
 | `pepperx-warden-edge` | | `9001` edge management API | `edge:9001` | Switchboard's management API (`/_sb/v1.0/`) |
 | `pepperx-warden-dashboard` | `jchristn77/pepperx-warden-dashboard` (`WARDEN_VERSION`) | `3000` | `warden-dashboard:80` | Warden dashboard |
 | `pepperx-warden-grafana` | `grafana/grafana:11.4.0` | `3001` | `grafana:3000` | Grafana (`telemetry` profile) |
-| `pepperx-warden-edge-ui` | `jchristn77/switchboard-ui:v7.2.2` | `3002` | `edge-ui:80` | The edge's dashboard (sign in to `http://127.0.0.1:9001`) |
+| `pepperx-warden-edge-ui` | `jchristn77/switchboard-ui:v7.6.1` | `3002` | `edge-ui:80` | The edge's dashboard (sign in to `http://127.0.0.1:9001`) |
 | `pepperx-warden-postgres` | `postgres:17` | none | `postgres:5432` | Databases `pepperx`, `warden`, and `edge`; `max_connections` 600 |
 | `pepperx-warden-prometheus` | `prom/prometheus:v3.1.0` | `127.0.0.1:9090`, directly (not through the edge) | `prometheus:9090` | Metrics, kept 15 days (`telemetry` profile), linked from the dashboard's Home |
 | `pepperx-warden-tempo` | `grafana/tempo:2.7.0` | `127.0.0.1:3200`, directly (not through the edge) | `tempo:3200` | Traces (`telemetry` profile); its HTTP API, linked from the dashboard's Home |
@@ -476,7 +476,7 @@ The Memory stack's variables are in [Memory mode](#memory-mode), the Warden stac
 | `PEPPERX_NODES` | `2` | Node replicas. `--scale node=N` changes it at run time |
 | `PEPPERX_VERSION` | `v0.3.0` | Tag of `pepperx-server` and `pepperx-dashboard` |
 | `PEPPERX_SERVER_IMAGE`, `PEPPERX_DASHBOARD_IMAGE` | `jchristn77/pepperx-server`, `jchristn77/pepperx-dashboard` | Image repositories, for running a local build |
-| `SWITCHBOARD_VERSION` | `v7.2.2` | Tag of `switchboard` and `switchboard-ui` (both stacks) |
+| `SWITCHBOARD_VERSION` | `v7.6.1` | Tag of `switchboard` and `switchboard-ui` (both stacks) |
 | `SWITCHBOARD_IMAGE`, `SWITCHBOARD_UI_IMAGE` | `jchristn77/switchboard`, `jchristn77/switchboard-ui` | |
 | `PEPPERX_PROXY_PROTOCOL` | `true` | Nodes accept a PROXY protocol v2 header on RESP and MCP over TCP |
 | `PEPPERX_TRUSTED_PROXIES` | `172.16.0.0/12,192.168.0.0/16,10.0.0.0/8` | Addresses allowed to send the header |
@@ -781,8 +781,7 @@ More in [docs/OPERATIONS.md](../docs/OPERATIONS.md#troubleshooting).
 need: a throwaway PostgreSQL (`127.0.0.1:5433`, data in tmpfs) for the Durable-mode suites, and a pinned
 Redis 8.12.1 (`127.0.0.1:6391`) that the RESP parity suites compare PepperX's replies against. The PostgreSQL data lives in tmpfs, so it is limited to
 about half of Docker's memory; each test run drops databases that earlier runs left behind (nothing connected and
-more than 12 hours old), so crashed runs do not fill it up. The CI
-workflow (`.github/workflows/tests.yaml`) starts the same two services.
+more than 12 hours old), so crashed runs do not fill it up.
 
 | Container | Image | Host port | Credentials |
 |---|---|---|---|
@@ -800,7 +799,7 @@ Suites that need either one skip themselves when it is not running. `PEPPERX_TES
 `PEPPERX_TEST_REDIS` point the tests elsewhere.
 
 MySQL 8.4 and SQL Server 2022 (`linux/amd64`, emulated on Apple silicon) are for Warden's database provider runs,
-with the password the CI provider job uses. Warden's suites use SQLite unless a provider is named:
+with the password `Test_Passw0rd`. Warden's suites use SQLite unless a provider is named:
 
 ```bash
 docker compose -f docker/compose.test.yaml up -d postgres mysql sqlserver
@@ -810,8 +809,7 @@ cd src/Test.Automated && dotnet run -- --provider mysql        # or postgresql, 
 `PEPPERX_WARDEN_TEST_PROVIDER` selects the provider too, and `PEPPERX_WARDEN_TEST_MYSQL_*` and
 `PEPPERX_WARDEN_TEST_SQLSERVER_*` (`HOST`, `PORT`, `USER`, `PASSWORD`) point the suites elsewhere
 (`src/Test.Shared/Suites/Warden/WardenTestDatabase.cs`).
-A named provider that is not running fails the run rather than falling back to SQLite. The CI provider job
-runs every suite this way against PostgreSQL 16, MySQL 8.4, and SQL Server 2022 service containers.
+A named provider that is not running fails the run rather than falling back to SQLite.
 
 ---
 

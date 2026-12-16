@@ -535,6 +535,8 @@
       "empty": "Aucun administrateur pour l'instant."
     },
     "users": {
+      "adminsElsewhere": "Les administrateurs système, comme le compte avec lequel vous êtes connecté, n'appartiennent à aucun locataire et ne figurent pas ici.",
+      "openAdmins": "Ouvrir Administrateurs",
       "title": "Utilisateurs",
       "summary": "Les personnes qui se connectent à ce locataire avec un e-mail et un mot de passe.",
       "noun": "utilisateur",

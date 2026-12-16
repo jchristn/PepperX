@@ -6,7 +6,7 @@
 #   curl http://127.0.0.1:8000/v1.0/api/ready
 #
 # Only the edge publishes ports, and the edge reaches only Warden. The nodes publish nothing: in this
-# stack a PepperX node is reachable only through Warden (WARDEN_PLAN.md D12).
+# stack a PepperX node is reachable only through Warden (archive/WARDEN_PLAN.md D12).
 #
 #   8000  REST                     8004  MCP over TCP             3000  Warden dashboard
 #   8001  S3                       6379  RESP                     3001  Grafana (telemetry profile)
@@ -54,11 +54,12 @@ services:
     restart: unless-stopped
     # Every process in the stack pools connections to this one server, and PostgreSQL's default limit of 100 ran
     # out under load ("53300: sorry, too many clients already", the node answering 500). Sizing, at most:
-    #   nodes    WARDEN_NODES (2) x Database.MaxPoolSize 100 (warden/node.json)      200
+    #   nodes    WARDEN_NODES (2) x 125: Database.MaxPoolSize 100 (warden/node.json)
+    #            and a quarter of it again for write intents                         250
     #   Warden   WARDEN_REPLICAS (2) x database.maxPoolSize 50 (warden/warden.json)  100
     #   edge     Switchboard's pool, the provider default of 100                    100
-    #                                                                       total   400
-    # 600 leaves room for a third node and a third replica (150) and for psql, LISTEN connections, and the
+    #                                                                       total   450
+    # 600 leaves room for a third node (125) or two more replicas (100), and for psql, LISTEN connections, and the
     # superuser reserve. Scaling further, raise it by each added process's pool size.
     command: ["postgres", "-c", "max_connections=600"]
     environment:
@@ -77,7 +78,7 @@ services:
       - pepperx-warden
 
   # PepperX nodes (Durable mode), reachable only by Warden. Container names are chosen by compose:
-  # <project>-node-<n>. Warden needs a PepperX server with WARDEN_PLAN.md P1 to P6 (0.3.0 or later):
+  # <project>-node-<n>. Warden needs a PepperX server with archive/WARDEN_PLAN.md P1 to P6 (0.3.0 or later):
   # container selection by name over RESP, and PROXY v2 and forwarded addresses from Warden.
   node:
     image: ${WARDEN_NODE_IMAGE:-jchristn77/pepperx-server}:${WARDEN_NODE_VERSION:-v0.3.0}
@@ -161,7 +162,7 @@ services:
   # pass through to "warden" (health-checked at /v1.0/api/ready); RESP and MCP over TCP are TCP
   # endpoints that send PROXY v2 to Warden. Configuration in warden/edge/sb.json.
   edge:
-    image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.2.2}
+    image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.6.1}
     container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-edge
     restart: unless-stopped
     depends_on:
@@ -201,7 +202,7 @@ services:
   # The edge Switchboard's dashboard, served through the edge on 3002. Sign in with the edge management
   # URL (http://127.0.0.1:9001) and the edge admin token.
   edge-ui:
-    image: ${SWITCHBOARD_UI_IMAGE:-jchristn77/switchboard-ui}:${SWITCHBOARD_VERSION:-v7.2.2}
+    image: ${SWITCHBOARD_UI_IMAGE:-jchristn77/switchboard-ui}:${SWITCHBOARD_VERSION:-v7.6.1}
     container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-edge-ui
     restart: unless-stopped
     healthcheck:
@@ -238,7 +239,7 @@ services:
       - pepperx-warden
 
   # ---------------------------------------------------------------------------------------------------
-  # Benchmark (the "bench" profile, WARDEN_PLAN.md W19; bench/warden.sh starts and removes these). A
+  # Benchmark (the "bench" profile, archive/WARDEN_PLAN.md W19; bench/warden.sh starts and removes these). A
   # vanilla Switchboard in front of the same nodes, configured as compose.yaml's (warden/bench/sb.json,
   # its configuration in memory), for the "today's stack" arm, and the harness that runs
   # Test.Performance --mode warden on the compose network. Neither publishes a port.
@@ -246,7 +247,7 @@ services:
 
   bench-switchboard:
     profiles: ["bench"]
-    image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.2.2}
+    image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.6.1}
     container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-bench-switchboard
     depends_on:
       node:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Rolling restart of the Warden stack (compose.warden.yaml, WARDEN_PLAN.md W14.6): every PepperX node, then
+# Rolling restart of the Warden stack (compose.warden.yaml, archive/WARDEN_PLAN.md W14.6): every PepperX node, then
 # every Warden replica, one at a time, without failing requests that are not in flight.
 #
 #   ./rolling-restart.sh                  restart the nodes, then the Warden replicas

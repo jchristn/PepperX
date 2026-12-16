@@ -169,6 +169,9 @@ namespace PepperX.Warden.Core.Database.Postgresql
             builder.CommandTimeout = settings.CommandTimeoutSeconds;
             builder.MaxPoolSize = settings.MaxPoolSize;
             builder.SslMode = settings.RequireTls ? SslMode.Require : SslMode.Prefer;
+            // Tried on every new connection by default, and on Alpine the Kerberos library crashes the process when several
+            // connections open at once.
+            builder.GssEncryptionMode = GssEncryptionMode.Disable;
             return builder;
         }
     }

@@ -33,7 +33,6 @@ perf-baseline.json
 
 # Not read by this image
 .git/
-.github/
 .gitignore
 .dockerignore
 sdk/

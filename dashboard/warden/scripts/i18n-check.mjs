@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * `npm run i18n:check`: missing keys, orphan keys, catalog drift, and catalog encoding (W16.9).
- * Exits 1 on any finding so CI fails. The same checks run in Vitest (`src/warden/__tests__/i18n.test.js`).
+ * Exits 1 on any finding. The same checks run in Vitest (`src/warden/__tests__/i18n.test.js`).
  */
 
 import path from 'node:path';

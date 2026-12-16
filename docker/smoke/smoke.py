@@ -25,7 +25,7 @@ WARDEN_*_PORT variables. The breach checks, per protocol: no credentials and a w
 the monitoring credential cannot write, and neither tenant can see the other's containers, objects, keys,
 or messages, including under the same container, key, and channel names.
 
---failover (load mode, Warden stack) runs the WARDEN_PLAN.md W14.7 drills with docker while the load runs:
+--failover (load mode, Warden stack) runs the archive/WARDEN_PLAN.md W14.7 drills with docker while the load runs:
 stop and start one node, then one Warden replica, then the node that holds the shared state container,
 then restart PostgreSQL. Each drill is reported as an event; failures beyond in-flight requests and RESP
 clients that do not reconnect show up in the per-surface counts.

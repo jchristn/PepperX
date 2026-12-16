@@ -1,7 +1,7 @@
 namespace PepperX.Warden.Core.Enums
 {
     /// <summary>
-    /// Resource types Warden authorizes: identity types from <c>AUTHENTICATION.md</c> and the PepperX types from <c>WARDEN_PLAN.md</c> (Resource types and operations).
+    /// Resource types Warden authorizes: identity types from <c>AUTHENTICATION.md</c> and the PepperX types from <c>archive/WARDEN_PLAN.md</c> (Resource types and operations).
     /// </summary>
     public enum ResourceTypeEnum
     {
