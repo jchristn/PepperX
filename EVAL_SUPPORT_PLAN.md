@@ -54,7 +54,7 @@ relative (S, M, L, XL) and are not time estimates.
 | ID | Item | Depends on | Size | Status |
 |---|---|---|---|---|
 | E0 | Decisions, interpreter gate, and parity corpus | | M | Done on branch |
-| E1 | Interpreter: vendored managed Lua with the 5.1 dialect | E0 | XL | Not started |
+| E1 | Interpreter: vendored managed Lua with the 5.1 dialect | E0 | XL | In progress: security review and upstream pull request |
 | E2 | Runtime libraries: cjson, cmsgpack, struct, bit | E1 | L | Not started |
 | E3 | Script host: `redis` API, conversions, sandbox, errors | E1 | L | Not started |
 | E4 | Memory mode isolation | E0 | L | Not started |
@@ -1014,21 +1014,37 @@ and ignored, which is a new difference for the maintainer to accept or refuse in
 
 ### E1. Interpreter
 
-Status: Not started · Depends on: E0 · Size: XL
+Status: In progress · Depends on: E0 · Size: XL
 
-- [ ] E1.1 Vendor the source with its licence, commit, notices, links, and change list, as
+- [x] E1.1 Vendor the source with its licence, commit, notices, links, and change list, as
       [Recommendation](#recommendation) says; remove file, module, and process support. Decide whether it follows repository code style or stays close to upstream, and record it.
-- [ ] E1.2 Lua 5.1 syntax, library functions, coercions, number formatting, and error text.
-- [ ] E1.3 Read-only tables, and weak tables if the corpus needs them.
-- [ ] E1.4 Budget checks, memory accounting, depth limits, and uncatchable abort, including inside library loops.
-- [ ] E1.5 Compiled prototypes shared across states, and a state pool with reset.
-- [ ] E1.6 `LuaConformanceSuite` and `LuaLimitsSuite`.
+- [x] E1.2 Lua 5.1 syntax, library functions, coercions, number formatting, and error text.
+- [x] E1.3 Read-only tables, and weak tables if the corpus needs them.
+- [x] E1.4 Budget checks, memory accounting, depth limits, and uncatchable abort, including inside library loops.
+- [x] E1.5 Compiled prototypes shared across states, and a state pool with reset.
+- [x] E1.6 `LuaConformanceSuite` and `LuaLimitsSuite`.
 - [ ] E1.7 Open pull requests upstream for the general fixes, and record their links in the change list.
 
 Acceptance: the conformance suite passes apart from listed skips; no hostile script in the suite runs more than 250 ms
 past its limit or allocates more than 1.5 times its memory limit; no input crashes the process in an extended fuzz run.
 
 Log:
+
+- 2026-12-16. Vendored from commit `0fb05ff0`, internal, without host access or unsafe code. It keeps upstream's code style, so that
+  upstream fixes can still be compared; its `README.md` records that and lists every change.
+- *Conformance.* All 655 corpus scripts compile. 968 probes (353 added in this item) were captured from Redis 8.12.1 on x86-64
+  and arm64; 962 give the same answer. `LuaConformanceSuite` lists the skips and why. Four concern depth, the platform's
+  `tan`, `string.dump` (accepted difference 2), and a table address that the capture hides; one waits for the libraries of E2.
+  Besides that, 24,000 random expressions and library calls gave Redis's answer, apart from table addresses.
+- *Limits.* 133 hostile scripts end within 250 ms of a 300 ms limit, inside 64 MiB of reachable memory. `pcall`, `xpcall`,
+  coroutines, and library callbacks cannot catch a limit. 3 million changed scripts caused no crash and no internal .NET
+  error, after two bugs that this fuzzing found were fixed (`xpcall` with extra arguments; `for` with more than three
+  expressions).
+- *Speed* against unmodified upstream: table fields about 25% slower, everything else equal or faster. Array access is
+  no longer slower.
+- *For the maintainer to accept or refuse:* the length of a table with holes can differ after it has grown, because it
+  depends on the size of Redis's hash part. Constructors, `unpack`, and tables that only lose elements agree. Lua calls every
+  such length valid. No script in the corpus relies on it. Also `__mode` (weak tables) is accepted and ignored.
 
 ### E2. Runtime libraries
 

@@ -24,15 +24,28 @@ All types are internal.
 | Change | Why | Upstream |
 |---|---|---|
 | Namespace `Lua` became `PepperX.Core.Scripting.Lua`; types are internal; explicit `using` lines; code for older frameworks removed | Fits PepperX.Core | No, local |
-| Removed files, modules, `io`, `os`, `debug`, hooks, the debugger, the syntax tree, bytecode loading, and `string.dump` | Scripts must not reach the host, and bytecode can break the VM's assumptions | No, local |
+| Removed files, modules, `io`, `debug`, hooks, the debugger, the syntax tree, and bytecode loading. `string.dump` raises an error, and `os` has only `clock` | Scripts must not reach the host, and bytecode can break the VM's assumptions | No, local |
 | Removed unchecked memory access (`Unsafe.Add`, `Unsafe.As`, pointers). The project compiles without unsafe code | A mistake in the VM must raise an exception, not corrupt memory | Not yet |
 | `LuaBudget`: limits on time, work, and memory, checked in the VM, the parser, and library loops. An abort cannot be caught | Scripts come from tenants | Not yet |
 | `LuaHeapTracer`: measures the memory a script can reach | Memory limit | Not yet |
 | The pattern matcher checks the budget, and plain `string.find` searches in pieces | Patterns can take exponential time | Not yet |
-| Nested entries into the interpreter are limited to 200, and calls to 20,000 | .NET cannot catch a stack overflow | Not yet |
+| Nested entries into the interpreter are limited to 199, and calls to 19,999 | .NET cannot catch a stack overflow | Not yet |
 | A resumed task leaves the thread when its stack runs low | An error that unwound through nested `pcall`s after a suspended call overflowed the stack | Not yet |
 | Coroutines do not register on the host's cancellation token | Abandoned coroutines stayed in memory until the host's token was disposed | Not yet |
 | Running out of memory cannot be caught by a script | The state may be inconsistent afterwards | Not yet |
 | `collectgarbage` does not run the .NET collector | A script could stall the whole process | No, local |
 | String table hashing uses .NET's randomized hash | Chosen collisions | Not yet |
 | Large coroutine stacks are not kept in the pool | Memory held after a script ends | No, local |
+| Lua 5.1 syntax: no `goto`, `\x`, `\z`, hexadecimal fractions, or empty statements; `break` ends a block; the local table `arg`; the ambiguous call check; 60 upvalues; 262,143 constants; 200 levels of nesting; compile error texts | Redis scripts are Lua 5.1 | No, local |
+| Lua 5.1 libraries: `loadstring`, `unpack`, `gcinfo`, `table.getn`, `maxn`, `foreach`, `foreachi`, `setn`, `math.mod`, `log10`, `string.gfind`; no `rawlen`, `table.pack`, `bit32`; argument rules and error texts | As above | No, local |
+| Lua 5.1 metamethods: `__len` is ignored for tables, and comparisons need two values of one type with the same metamethod | As above | No, local |
+| A coroutine cannot yield through `pcall`, a metamethod, or an iterator | As above | No, local |
+| Error messages name the operand as Lua 5.1 does, and their position is found when the error is raised. A library function called with `return f()` keeps its caller on the stack | As above | No, local |
+| The length of a table with holes follows Lua 5.1's search, and arrays grow by its rule of half-full powers of two | `#{a, nil, b}` and `unpack` depend on it | No, local |
+| `LuaNumber`: numbers are read as `strtod` does and converted to integers as x86-64 does, on every processor | Redis answers differ by processor, and most servers are x86-64 | No, local |
+| `LuaRandom`: `math.random` gives the sequence of POSIX `lrand48`, as Redis does | Same numbers for the same seed | No, local |
+| The hidden variable that holds the globals cannot be named in a script (upstream uses `_ENV`) | `_ENV` is an ordinary name in Lua 5.1 | No, local |
+| Tables have a read-only flag that the host can lift; `LuaState.TryReset` clears a state for the next script | Shared states | No, local |
+| Fixed: a `for` loop with more than three expressions left registers reserved | Found by fuzzing | Not yet |
+| Fixed: an error in a function reached by a tail call lost its position, because a flag mask was written `0 ^ flag` instead of `~flag` | Found by the probes | Not yet |
+| Fixed: calling a value that is not a function reported "a nil value" for every type | Found by the probes | Not yet |

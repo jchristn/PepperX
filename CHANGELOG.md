@@ -10,9 +10,18 @@ PepperX 0.4.0 adds **Lua scripting and functions** (`EVAL`, `EVALSHA`, `SCRIPT`,
 Memory and Durable mode. The design, the progress, and the evidence are in `EVAL_SUPPORT_PLAN.md`. This section is
 filled in as each item lands.
 
+### Added
+
+- **A Lua 5.1 interpreter** in `src/PepperX.Core/Scripting/Lua/`, vendored from
+  [Lua-CSharp](https://github.com/nuskey8/Lua-CSharp) (MIT) and changed to behave like the one in Redis: syntax, libraries,
+  error texts, number formatting, and `math.random`. It limits the time, memory, and call depth of a script, and a script
+  cannot catch those limits. No command uses it yet. The changes are listed in that folder's `README.md`.
+
 ### Tests
 
-- A corpus of 655 Redis scripts from 11 client libraries, and 615 Lua language probes with the answers of Redis 8.12.1 on
+- `LuaConformanceSuite` compares the interpreter with Redis, and `LuaLimitsSuite` runs 133 scripts that try to escape the
+  limits, plus random changes to real scripts (`LUA_FUZZ_SECONDS` sets how long).
+- A corpus of 655 Redis scripts from 11 client libraries, and 968 Lua language probes with the answers of Redis 8.12.1 on
   x86-64 and arm64, in `src/Test.Shared/Fixtures/scripting/`. The tools that rebuild them are in `tests/scripting/`.
 
 ## [0.3.0] - 2026-12-13
