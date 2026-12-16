@@ -59,3 +59,4 @@ All types are internal.
 | The memory count includes chunk names, variable names, what callbacks are given, and text that `load` has read; coroutines keep no traceback | Security review: scripts could hold gigabytes that were not counted | No, local |
 | After each eighth of the memory limit, a nested call continues on a fresh native stack; suspended calls that complete inside each other do the same when the stack gets short | Native frames keep values alive that the script has dropped, and nothing can count them | No, local |
 | Compiler buffers above 1,024 elements are not pooled; buffers grow without integer overflow | Security review: they stayed in memory for good, or grew for ever | Possible later |
+| Suspended calls keep the caller's `ExecutionContext` | The Durable engine keeps a script's transaction in an `AsyncLocal` | Possible later |

@@ -111,6 +111,7 @@ struct LightAsyncValueTaskMethodBuilder
             LightAsyncValueTask<TStateMachine>.SetStateMachine(ref stateMachine, ref runnerPromise);
         }
 
+        runnerPromise!.CaptureContext();
         awaiter.OnCompleted(runnerPromise!.MoveNext);
     }
 
@@ -130,6 +131,7 @@ struct LightAsyncValueTaskMethodBuilder
             LightAsyncValueTask<TStateMachine>.SetStateMachine(ref stateMachine, ref runnerPromise);
         }
 
+        runnerPromise!.CaptureContext();
         awaiter.UnsafeOnCompleted(runnerPromise!.MoveNext);
     }
 
@@ -236,6 +238,7 @@ struct LightAsyncValueTaskMethodBuilder<T>
             );
         }
 
+        runnerPromise!.CaptureContext();
         awaiter.OnCompleted(runnerPromise!.MoveNext);
     }
 
@@ -258,6 +261,7 @@ struct LightAsyncValueTaskMethodBuilder<T>
             );
         }
 
+        runnerPromise!.CaptureContext();
         awaiter.UnsafeOnCompleted(runnerPromise!.MoveNext);
     }
 

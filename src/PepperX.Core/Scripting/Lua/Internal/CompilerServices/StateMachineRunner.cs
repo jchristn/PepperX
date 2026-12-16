@@ -42,6 +42,7 @@ namespace PepperX.Core.Scripting.Lua.Internal.CompilerServices;
 interface IStateMachineRunnerPromise : IValueTaskSource
 {
     Action MoveNext { get; }
+    void CaptureContext();
     ValueTask Task { get; }
     void SetResult();
     void SetException(Exception exception);
@@ -50,6 +51,7 @@ interface IStateMachineRunnerPromise : IValueTaskSource
 interface IStateMachineRunnerPromise<T> : IValueTaskSource<T>
 {
     Action MoveNext { get; }
+    void CaptureContext();
     ValueTask<T> Task { get; }
     void SetResult(T result);
     void SetException(Exception exception);
@@ -100,11 +102,25 @@ sealed class LightAsyncValueTask<TStateMachine>
         pool.TryPush(this);
     }
 
+    ExecutionContext? context;
+
+    // Async-local values belong to the method that awaits, and whoever completes the awaited task may have others. The host's
+    // database transaction is one, so losing them would run a script's commands outside it.
+    public void CaptureContext() => context = ExecutionContext.Capture();
+
     [DebuggerHidden]
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     void Run()
     {
-        stateMachine!.MoveNext();
+        var captured = context;
+        context = null;
+        if (captured == null)
+            stateMachine!.MoveNext();
+        else
+            ExecutionContext.Run(
+                captured,
+                static self => ((LightAsyncValueTask<TStateMachine>)self!).stateMachine!.MoveNext(),
+                this
+            );
     }
 
     public ValueTask Task
@@ -207,11 +223,25 @@ sealed class LightAsyncValueTask<TStateMachine, T>
         pool.TryPush(this);
     }
 
+    ExecutionContext? context;
+
+    // Async-local values belong to the method that awaits, and whoever completes the awaited task may have others. The host's
+    // database transaction is one, so losing them would run a script's commands outside it.
+    public void CaptureContext() => context = ExecutionContext.Capture();
+
     [DebuggerHidden]
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     void Run()
     {
-        stateMachine!.MoveNext();
+        var captured = context;
+        context = null;
+        if (captured == null)
+            stateMachine!.MoveNext();
+        else
+            ExecutionContext.Run(
+                captured,
+                static self => ((LightAsyncValueTask<TStateMachine, T>)self!).stateMachine!.MoveNext(),
+                this
+            );
     }
 
     public ValueTask<T> Task

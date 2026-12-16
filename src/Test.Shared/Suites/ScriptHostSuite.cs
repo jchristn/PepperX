@@ -71,6 +71,7 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(Suite, "Limits", "Time, memory, commands, and reply depth are limited, and no script catches a limit", LimitsAsync),
                 new TestCaseDescriptor(Suite, "Waiting", "The time limit also ends a command that waits", WaitingAsync),
                 new TestCaseDescriptor(Suite, "Failure", "A failure of the engine reaches the caller and no script", FailureAsync),
+                new TestCaseDescriptor(Suite, "AsyncLocal", "Commands keep the caller's async-local values after the script was suspended", AsyncLocalAsync),
                 new TestCaseDescriptor(Suite, "Cancelled", "Cancelling the caller's token ends the script", CancelledAsync),
                 new TestCaseDescriptor(Suite, "Databases", "SELECT lasts for the script and does not move the caller", DatabasesAsync),
                 new TestCaseDescriptor(Suite, "Policy", "A policy refuses commands by name and container", PolicyAsync),
@@ -183,6 +184,38 @@ namespace Test.Shared.Suites
                     message = e.Message;
                 }
                 Check.Equal("secret connection text", message, "the original exception: " + source);
+            }
+        }
+
+        // The Durable engine finds the script's transaction through an AsyncLocal. A command that lost it would write outside.
+        private static async Task AsyncLocalAsync(CancellationToken token)
+        {
+            AsyncLocal<string?> ambient = new AsyncLocal<string?>();
+            List<string?> seen = new List<string?>();
+            TestScriptServer server = new TestScriptServer();
+            server.OnInfo = async ct =>
+            {
+                seen.Add(ambient.Value);
+                await Task.Delay(1, ct).ConfigureAwait(false);
+                seen.Add(ambient.Value);
+            };
+            using IDataTypeEngine engine = MemoryTestHelper.NewEngine();
+            foreach (string source in new string[]
+            {
+                "redis.call('info') redis.call('info') redis.call('info')",
+                "pcall(redis.call, 'info') pcall(function() redis.call('info') redis.call('info') end) redis.call('info')",
+                "local c = coroutine.wrap(function() redis.call('info') coroutine.yield() redis.call('info') end) c() redis.call('info') c() redis.call('info')",
+                "table.sort({3, 2, 1}, function(a, b) redis.call('info') return a < b end) string.gsub('ab', '.', function() redis.call('info') end) redis.call('info')",
+                "local function go(n) if n == 0 then redis.call('info') return end local s = ('x'):rep(1000000) .. n s = nil pcall(go, n - 1) redis.call('info') end go(40)",
+                "pcall(function() redis.call('info') error('x') end) redis.call('info')"
+            })
+            {
+                seen.Clear();
+                ambient.Value = "transaction";
+                ScriptResult result = await ResultAsync(NewHost(server), engine, source, new ScriptLimits(), token).ConfigureAwait(false);
+                ambient.Value = null;
+                Check.Equal(ScriptOutcomeEnum.Completed, result.Outcome, result.Reply + ": " + source);
+                Check.True(seen.Count >= 4 && seen.All(v => v == "transaction"), "seen " + String.Join(",", seen.Select(v => v ?? "null")) + ": " + source);
             }
         }
 
