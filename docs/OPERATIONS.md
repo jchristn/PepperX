@@ -317,18 +317,19 @@ older node does not know the newer data, and would serve it incorrectly.
 
 ### Upgrading to 0.3.0
 
-0.3.0 brings two schema migrations: 8 ("Object versioning") and 9 ("Object attributes", the S3 user
-metadata, content headers, checksum, and multipart part layout of each object). Both run when the first
-0.3.0 node starts, and both only add columns and tables. Every existing container comes up
+0.3.0 brings three schema migrations: 8 ("Object versioning"), 9 ("Object attributes", the S3 user
+metadata, content headers, checksum, and multipart part layout of each object), and 10 ("Container counter
+slots"). They run when the first 0.3.0 node starts, and only add columns and tables. Every existing container comes up
 unversioned, and every existing object reads as version `null` with empty attributes. Coming from
 0.2.0, migration 8 fills `version_seq` for every existing row, so the first start on a large database
 takes longer than usual.
 
 The `v0.3.0` images were first published on 2026-12-11 with migration 8 only, and republished on
-2026-12-13 with migration 9 as well, and on 2026-12-16 with fixes and no schema change.
+2026-12-13 with migration 9 as well, and twice on 2026-12-16: first with fixes, then with migration 10 and
+the fix for Durable nodes that crashed under their first load.
 The tag did not change, so `docker compose pull` fetches the new
 images with `PEPPERX_VERSION` still at `v0.3.0`, and a node that has not been recreated since keeps
-running the old one. Check that `schema_migrations` lists version 9.
+running the old one. Check that `schema_migrations` lists version 10.
 
 Upgrade every Durable node together, as above. A node still on an image from before this release,
 the 2026-12-11 `v0.3.0` images included, starts against the upgraded database without complaint but

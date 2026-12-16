@@ -260,12 +260,13 @@ All are configurable in `pepperx.json`; these are the defaults.
 ## Upgrading from 0.2.0, or from the first 0.3.0 images
 
 Stop every Durable node, then start every node on `v0.3.0`; do not run different images against the same
-database. The first node to start applies schema migration 8 (object versioning) and migration 9 (object
-attributes: user metadata, content headers, checksums, part layout). From 0.1.x the same steps apply, and the first
-node runs migrations 7, 8, and 9 together. Copy the PostgreSQL and extent volumes first: there is no downgrade. See
+database. The first node to start applies schema migrations 8 (object versioning), 9 (object
+attributes: user metadata, content headers, checksums, part layout), and 10 (container counters). From 0.1.x the same steps apply, and the first
+node runs migrations 7 to 10 together. Copy the PostgreSQL and extent volumes first: there is no downgrade. See
 [Upgrading a Durable stack](https://github.com/jchristn/PepperX/blob/main/docker/README.md#upgrading-a-durable-stack-to-030).
 
-If you pulled `v0.3.0` before 2026-12-16, pull it again. Behind Warden, upgrade Warden before its nodes or together
+If you pulled `v0.3.0` on or before 2026-12-16, pull it again and restart every Durable node together: the last
+images add migration 10 and fix Durable nodes that crashed under their first load. Behind Warden, upgrade Warden before its nodes or together
 with them, and set `PEPPERX_S3_BEHIND_WARDEN=true` on every node. If you pulled it before 2026-12-13, restart every
 Durable node together. The new image runs migration 9; a node left on the old image that changes an object's tags or metadata
 drops the object's new fields. A few S3 answers changed on purpose (`DeleteObject` of a missing key is `204`, headers

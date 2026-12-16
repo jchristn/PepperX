@@ -652,8 +652,8 @@ use `docker build` as above; [`docker/README.md`](docker/README.md#running-a-loc
 
 **Upgrading.** Read the release's CHANGELOG entry. A release that changes the schema (0.1.x to 0.2.0,
 0.2.0 to 0.3.0) needs every node stopped first; do not mix versions against one database. If you pulled the 0.3.0
-images first published on 2026-12-11, pull again: the republished images add schema migration 9, and every Durable
-node must move to them together. See
+images on or before 2026-12-16, pull again: the republished images add schema migrations 9 and 10 and fix a crash of
+Durable nodes under their first load, and every Durable node must move to them together. See
 [Operations: Upgrading](docs/OPERATIONS.md#upgrading) and `docker/update.sh`.
 
 ---

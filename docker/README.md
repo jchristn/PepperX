@@ -622,8 +622,9 @@ it stops before touching the stack. Update a local build as in [Running a local 
 
 ### Upgrading a Durable stack to 0.3.0
 
-0.3.0 changes the database schema twice: migration 8 (object versioning) and migration 9 (object attributes: each
-object's S3 user metadata, content headers, checksum, and multipart part layout). Both run on the first 0.3.0 node
+0.3.0 changes the database schema three times: migration 8 (object versioning), migration 9 (object attributes: each
+object's S3 user metadata, content headers, checksum, and multipart part layout), and migration 10 (container counter
+slots). All run on the first 0.3.0 node
 to start and only add columns and tables. Stop every node first and do not run older and 0.3.0 nodes against one
 database at the same time. Copy both volumes first; there is no downgrade.
 
@@ -646,10 +647,12 @@ nodes follow the same steps with `docker compose -f compose.warden.yaml`, `WARDE
 images without any change to `.env`, but a node keeps running the old image until it is recreated. Upgrade every node
 before clients rely on the new fields: a node still on the 2026-12-11 image starts against the migrated database, and
 when it updates an object's tags or metadata it writes the object back without them. The check above should list
-version 9.
+versions 9 and 10.
 
-**If you installed 0.3.0 before 2026-12-16.** The images were republished again on 2026-12-16 under the same tag, with
-no schema change. Pull and recreate. In the Warden stack, upgrade Warden before its nodes or together with them, and
+**If you installed 0.3.0 before the end of 2026-12-16.** The images were republished twice on 2026-12-16 under the same
+tag. The second publication adds migration 10 and fixes Durable nodes that crashed under their first load. Stop every
+node, pull, and recreate them all: an older node running beside the new ones reports wrong object counts. The check
+above should list version 10. In the Warden stack, upgrade Warden before its nodes or together with them, and
 make sure `warden/node.json` has `"BehindWarden": true` in its `S3` section.
 
 The Memory stack has no database and needs no migration; its node starts empty on the new image, as on every

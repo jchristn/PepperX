@@ -34,8 +34,8 @@ otherwise.
 The 0.3.0 images were first published on 2026-12-11 and republished on 2026-12-13 with the S3 work and schema
 migration 9; the version number did not change. The fixes of 2026-12-16 (S3Server 8.6.0, `S3.BehindWarden`, headers in
 presigned URLs, and the others that come with them) are part of 0.3.0 too, and the images were republished with them on
-that date. The durability work after it (schema migration 10, and the crash fix under Fixed) is in 0.3.0 as well and
-reaches the images with their next publication. If you run earlier images, pull again and read the upgrade notes. The
+that date. A second publication later the same day brought the durability work (schema migration 10) and the fix for
+Durable nodes that crashed under their first load (under Fixed). If you run earlier images, pull again and read the upgrade notes. The
 release is alpha.
 
 ### Upgrade notes
