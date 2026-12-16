@@ -631,11 +631,11 @@ internal readonly struct LuaValue : IEquatable<LuaValue>
             LuaValueType.Boolean => Read<bool>() ? "true" : "false",
             LuaValueType.String => Read<string>(),
             LuaValueType.Number => Read<double>().ToString(CultureInfo.InvariantCulture),
-            LuaValueType.Function => $"function: {referenceValue!.GetHashCode()}",
-            LuaValueType.Thread => $"thread: {referenceValue!.GetHashCode()}",
-            LuaValueType.Table => $"table: {referenceValue!.GetHashCode()}",
-            LuaValueType.LightUserData => $"userdata: {referenceValue!.GetHashCode()}",
-            LuaValueType.UserData => $"userdata: {referenceValue!.GetHashCode()}",
+            LuaValueType.Function => $"function: 0x{referenceValue!.GetHashCode():x12}",
+            LuaValueType.Thread => $"thread: 0x{referenceValue!.GetHashCode():x12}",
+            LuaValueType.Table => $"table: 0x{referenceValue!.GetHashCode():x12}",
+            LuaValueType.LightUserData => $"userdata: 0x{referenceValue!.GetHashCode():x12}",
+            LuaValueType.UserData => $"userdata: 0x{referenceValue!.GetHashCode():x12}",
             _ => "",
         };
     }

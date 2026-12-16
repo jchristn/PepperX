@@ -151,16 +151,25 @@ class Function : IPoolNode<Function>
         Assert(FreeRegisterCount == ActiveVariableCount);
     }
 
-    public void UndefinedGotoError(Label g)
+    public bool IsInLoop()
     {
-        if (Scanner.IsReserved(g.Name))
+        for (Block? b = Block; b != null; b = b.Previous)
         {
-            SemanticError($"<{g.Name}> at line {g.Line} not inside a loop");
+            if (b.IsLoop)
+                return true;
         }
-        else
-        {
-            SemanticError($"no visible label '{g.Name}' for <goto> at line {g.Line}");
-        }
+        return false;
+    }
+
+    /// <summary>The function uses "...", so its local "arg" stays nil.</summary>
+    public void DropArgumentTable()
+    {
+        // The main function has no "arg".
+        if (Previous == null)
+            return;
+        ref var first = ref Proto.CodeList[0];
+        if (first.OpCode == OpCode.VarArg && first.C == 1)
+            first = CreateABC(OpCode.LoadNil, first.A, 0, 0);
     }
 
     public ref LocalVariable LocalVariable(int i)
@@ -338,7 +347,7 @@ class Function : IPoolNode<Function>
         }
         else if (b.FirstGoto < P.PendingGotos.Length) // pending gotos in outer block
         {
-            UndefinedGotoError(P.PendingGotos[b.FirstGoto]);
+            throw new InvalidOperationException("A break has no loop.");
         }
 
         b.Release();
@@ -696,7 +705,8 @@ class Function : IPoolNode<Function>
 
     public int NumberConstant(double n)
     {
-        if (n == 0.0 || double.IsNaN(n))
+        // As in Lua 5.1, 0 and -0 share one constant: the first in the function.
+        if (double.IsNaN(n))
         {
             return AddConstant(BitConverter.DoubleToInt64Bits(n), n);
         }
@@ -1570,7 +1580,7 @@ class Function : IPoolNode<Function>
         var (e, found) = SingleVariableHelper(this, name, true);
         if (!found)
         {
-            (e, found) = SingleVariableHelper(this, "_ENV", true);
+            (e, found) = SingleVariableHelper(this, EnvironmentName, true);
             Assert(found && (e.Kind == Kind.Local || e.Kind == Kind.UpValue));
             e = Indexed(e, EncodeString(name));
         }
@@ -1674,7 +1684,7 @@ class Function : IPoolNode<Function>
     public void OpenMainFunction()
     {
         EnterBlock(false);
-        MakeUpValue("_ENV", MakeExpression(Kind.Local, 0));
+        MakeUpValue(EnvironmentName, MakeExpression(Kind.Local, 0));
     }
 
     public Function CloseMainFunction()

@@ -96,7 +96,7 @@ class Parser : IPoolNode<Parser>, IDisposable
                 where = $"function at line {line}";
             }
 
-            Scanner.SyntaxError($"too many {what} (limit is {limit}) in {where}");
+            Scanner.LimitError($"{where} has more than {limit} {what}");
         }
     }
 
@@ -125,10 +125,11 @@ class Parser : IPoolNode<Parser>, IDisposable
     {
         if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
-            Scanner.SyntaxError("too many syntax levels");
+            Scanner.LimitError("chunk has too many syntax levels");
         }
 
-        CheckLimit(Scanner.L.CallCount + 1, MaxCallCount, "Go levels");
+        if (Scanner.L.CallCount + 1 > MaxCallCount)
+            Scanner.LimitError("chunk has too many syntax levels");
         Scanner.L.CallCount++;
         return new(Scanner.L);
     }
@@ -208,6 +209,8 @@ class Parser : IPoolNode<Parser>, IDisposable
         switch (T)
         {
             case '(':
+                if (Scanner.LineNumber != Scanner.LastLine)
+                    Scanner.SyntaxError("ambiguous syntax (function call x new statement)");
                 Next();
                 if (T == ')')
                 {
@@ -327,6 +330,7 @@ class Parser : IPoolNode<Parser>, IDisposable
                     Function.Proto.IsVarArg,
                     "cannot use '...' outside a vararg function"
                 );
+                Function.DropArgumentTable();
                 e = MakeExpression(Kind.VarArg, Function.EncodeABC(OpCode.VarArg, 0, 1, 0));
                 break;
             case '{':
@@ -455,15 +459,12 @@ class Parser : IPoolNode<Parser>, IDisposable
 
     public void StatementList()
     {
-        while (!BlockFollow(true))
+        // return and break must be the last statement of a block.
+        for (var last = false; !last && !BlockFollow(true); )
         {
-            if (T == TkReturn)
-            {
-                Statement();
-                return;
-            }
-
+            last = T is TkReturn or TkBreak;
             Statement();
+            TestNext(';');
         }
     }
 
@@ -493,7 +494,7 @@ class Parser : IPoolNode<Parser>, IDisposable
                 Function.CheckConflict(t, e);
             }
 
-            CheckLimit(variableCount + Scanner.L.CallCount, MaxCallCount, "Go levels");
+            CheckLimit(variableCount, MaxCallCount - Scanner.L.CallCount, "variables in assignment");
             Assignment(new(t, e), variableCount + 1);
         }
         else
@@ -612,19 +613,14 @@ class Parser : IPoolNode<Parser>, IDisposable
         Next();
         var e = Expression();
         CheckNext(TkThen);
-        if (T is TkGoto or TkBreak)
+        if (T == TkBreak)
         {
             e = Function.GoIfFalse(e);
             Function.EnterBlock(false);
-            GotoStatement(e.T);
-            SkipEmptyStatements();
-            if (BlockFollow(false))
-            {
-                Function.LeaveBlock();
-                return escapes;
-            }
-
-            jumpFalse = Function.Jump();
+            BreakStatement(e.T);
+            TestNext(';');
+            Function.LeaveBlock();
+            return escapes;
         }
         else
         {
@@ -712,40 +708,13 @@ class Parser : IPoolNode<Parser>, IDisposable
         return Function.GoIfTrue(e).F;
     }
 
-    public void GotoStatement(int pc)
+    public void BreakStatement(int pc)
     {
         var line = Scanner.LineNumber;
-        if (TestNext(TkGoto))
-        {
-            Function.MakeGoto(CheckName(), line, pc);
-        }
-        else
-        {
-            Next();
-            Function.MakeGoto("break", line, pc);
-        }
-    }
-
-    public void SkipEmptyStatements()
-    {
-        while (T == ';' || T == TkDoubleColon)
-        {
-            Statement();
-        }
-    }
-
-    public void LabelStatement(string label, int line)
-    {
-        Function.CheckRepeatedLabel(label);
-        CheckNext(TkDoubleColon);
-        var l = Function.MakeLabel(label, line);
-        SkipEmptyStatements();
-        if (BlockFollow(false))
-        {
-            ActiveLabels[l].ActiveVariableCount = Function.Block.ActiveVariableCount;
-        }
-
-        Function.FindGotos(l);
+        Next();
+        if (!Function.IsInLoop())
+            Scanner.SyntaxError("no loop to break");
+        Function.MakeGoto("break", line, pc);
     }
 
     public void ParameterList()
@@ -778,6 +747,14 @@ class Parser : IPoolNode<Parser>, IDisposable
         Function.AdjustLocalVariables(n);
         Function.Proto.ParameterCount = Function.ActiveVariableCount;
         Function.ReserveRegisters(Function.ActiveVariableCount);
+        if (isVarArg)
+        {
+            // Lua 5.1 puts the extra arguments in a local table "arg", unless the function uses "...".
+            Function.MakeLocalVariable("arg");
+            Function.EncodeABC(OpCode.VarArg, Function.FreeRegisterCount, 1, 1);
+            Function.ReserveRegisters(1);
+            Function.AdjustLocalVariables(1);
+        }
     }
 
     public ExprDesc Body(bool isMethod, int line)
@@ -859,15 +836,10 @@ class Parser : IPoolNode<Parser>, IDisposable
     public void ExpressionStatement()
     {
         var e = SuffixedExpression();
-        if (T == '=' || T == ',')
-        {
-            Assignment(new(null, e), 1);
-        }
-        else
-        {
-            CheckCondition(e.Kind == Kind.Call, "syntax error");
+        if (e.Kind == Kind.Call)
             Function.Instruction(e).C = 1; // call statement uses no results
-        }
+        else
+            Assignment(new(null, e), 1);
     }
 
     public void ReturnStatement()
@@ -883,7 +855,6 @@ class Parser : IPoolNode<Parser>, IDisposable
             f.Return(e, n);
         }
 
-        TestNext(';');
     }
 
     public void Statement()
@@ -892,9 +863,6 @@ class Parser : IPoolNode<Parser>, IDisposable
         using var _ = EnterLevel();
         switch (T)
         {
-            case ';':
-                Next();
-                break;
             case TkIf:
                 IfStatement(line);
                 break;
@@ -927,17 +895,12 @@ class Parser : IPoolNode<Parser>, IDisposable
                 }
 
                 break;
-            case TkDoubleColon:
-                Next();
-                LabelStatement(CheckName(), line);
-                break;
             case TkReturn:
                 Next();
                 ReturnStatement();
                 break;
             case TkBreak:
-            case TkGoto:
-                GotoStatement(Function.Jump());
+                BreakStatement(Function.Jump());
                 break;
             default:
                 ExpressionStatement();

@@ -26,12 +26,28 @@ internal sealed class CoroutineLibrary
 
     public readonly LibraryFunction[] Functions;
 
+    static LuaFunction GetLuaFunction(LuaFunctionExecutionContext context)
+    {
+        if (context.HasArgument(0) && context.Arguments[0].TryRead<LuaClosure>(out var function))
+            return function;
+        LuaRuntimeException.BadArgument(context.State, 1, "Lua function expected");
+        return null!;
+    }
+
+    static LuaState GetCoroutine(LuaFunctionExecutionContext context)
+    {
+        if (context.HasArgument(0) && context.Arguments[0].TryRead<LuaState>(out var state))
+            return state;
+        LuaRuntimeException.BadArgument(context.State, 1, "coroutine expected");
+        return null!;
+    }
+
     public ValueTask<int> Create(
         LuaFunctionExecutionContext context,
         CancellationToken cancellationToken
     )
     {
-        var arg0 = context.GetArgument<LuaFunction>(0);
+        var arg0 = GetLuaFunction(context);
         return new(context.Return(context.State.CreateCoroutine(arg0, true)));
     }
 
@@ -40,7 +56,7 @@ internal sealed class CoroutineLibrary
         CancellationToken cancellationToken
     )
     {
-        var state = context.GetArgument<LuaState>(0);
+        var state = GetCoroutine(context);
         return state.ResumeAsync(
             context with
             {
@@ -55,7 +71,11 @@ internal sealed class CoroutineLibrary
         CancellationToken cancellationToken
     )
     {
-        return new(context.Return(context.State, context.State == context.GlobalState.MainThread));
+        return new(
+            context.State == context.GlobalState.MainThread
+                ? context.Return(LuaValue.Nil)
+                : context.Return(context.State)
+        );
     }
 
     public ValueTask<int> Status(
@@ -63,7 +83,7 @@ internal sealed class CoroutineLibrary
         CancellationToken cancellationToken
     )
     {
-        var state = context.GetArgument<LuaState>(0);
+        var state = GetCoroutine(context);
         return new(
             context.Return(
                 state.GetStatus() switch
@@ -83,7 +103,7 @@ internal sealed class CoroutineLibrary
         CancellationToken cancellationToken
     )
     {
-        var arg0 = context.GetArgument<LuaFunction>(0);
+        var arg0 = GetLuaFunction(context);
         context.State.Budget.Charge(LuaHeapTracer.ClosureSize + 24);
         var state = context.State.CreateCoroutine(arg0, false);
         return new(context.Return(new CSharpClosure("wrap", [state], WrapResume)));

@@ -32,7 +32,7 @@ internal sealed class LuaAbortException(LuaAbortReason reason)
 /// </summary>
 internal sealed class LuaBudget
 {
-    internal const int MaxNativeDepth = 200;
+    internal const int MaxNativeDepth = 199;
     const int Slice = 20_000;
 
     long ticks = Slice;

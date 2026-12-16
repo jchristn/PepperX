@@ -1033,6 +1033,11 @@ internal static class LuaVirtualMachine
                             var iA = instruction.A;
                             var frameBase = context.FrameBase;
                             var frameVariableArgumentCount = context.VariableArgumentCount;
+                            if (instruction.C == 1)
+                            {
+                                CreateArgumentTable(context, iA);
+                                return;
+                            }
                             var count =
                                 instruction.B == 0 ? frameVariableArgumentCount : instruction.B - 1;
                             var ra = iA + frameBase;
@@ -1074,12 +1079,29 @@ internal static class LuaVirtualMachine
                         context.State.GetCancellationOrigin(cancelled.CancellationToken),
                         e
                     )
-                    : new LuaRuntimeException(context.State, e);
+                    : new LuaRuntimeException(
+                        context.State.GetCurrentFrame().Function is LuaClosure
+                            ? GetstateWithCurrentPc(context)
+                            : context.State,
+                        e
+                    );
                 throw newException;
             }
 
             throw;
         }
+    }
+
+    // Builds the local "arg" that Lua 5.1 gives a function with "..." in its parameters.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void CreateArgumentTable(VirtualMachineExecutionContext context, int register)
+    {
+        var count = context.VariableArgumentCount;
+        LuaTable table = new(count, 1, context.State.Budget);
+        for (var i = 0; i < count; i++)
+            table[i + 1] = context.Stack.Get(context.FrameBase - count + i);
+        table["n"] = count;
+        context.Stack.Get(context.FrameBase + register) = table;
     }
 
     // Comparing a long string, or converting it to a number, takes time in proportion to its length.
@@ -1375,11 +1397,13 @@ internal static class LuaVirtualMachine
             }
         }
 
-        LuaRuntimeException.AttemptInvalidOperation(
+        var register = context.Stack.Count - 2 - context.FrameBase;
+        LuaRuntimeException.AttemptInvalidOperationOnLuaStack(
             GetstateWithCurrentPc(context),
             description,
-            vb,
-            vc
+            context.Pc,
+            register,
+            register + 1
         );
         return;
     }
@@ -1500,8 +1524,8 @@ internal static class LuaVirtualMachine
         if (!va.TryReadFunction(out var func))
         {
             if (
-                va.TryGetMetamethod(state.GlobalState, Metamethods.Call, out va)
-                && va.TryReadFunction(out func)
+                va.TryGetMetamethod(state.GlobalState, Metamethods.Call, out var metamethod)
+                && metamethod.TryReadFunction(out func)
             )
             {
                 newBase--;
@@ -1612,10 +1636,11 @@ internal static class LuaVirtualMachine
             }
             else
             {
-                LuaRuntimeException.AttemptInvalidOperation(
+                LuaRuntimeException.AttemptInvalidOperationOnLuaStack(
                     GetstateWithCurrentPc(context),
                     "call",
-                    metamethod
+                    context.Pc,
+                    instruction.A
                 );
             }
         }
@@ -1719,7 +1744,7 @@ internal static class LuaVirtualMachine
                 LuaRuntimeException.AttemptInvalidOperation(
                     GetstateWithCurrentPc(context),
                     "call",
-                    metamethod
+                    iteratorRaw
                 );
             }
         }
@@ -2518,6 +2543,15 @@ internal static class LuaVirtualMachine
         var (name, description) = opCode.GetNameAndDescription();
         doRestart = false;
         var stack = context.Stack;
+        // Lua 5.1 does not call __len for a table.
+        if (opCode == OpCode.Len && vb.TryReadTable(out var table))
+        {
+            var RA = context.Instruction.A + context.FrameBase;
+            stack.Get(RA) = table.ArrayLength;
+            stack.NotifyTop(RA + 1);
+            return true;
+        }
+
         if (vb.TryGetMetamethod(context.GlobalState, name, out var metamethod))
         {
             var newBase = stack.Count;
@@ -2570,14 +2604,6 @@ internal static class LuaVirtualMachine
             return true;
         }
 
-        if (opCode == OpCode.Len && vb.TryReadTable(out var table))
-        {
-            var RA = context.Instruction.A + context.FrameBase;
-            stack.Get(RA) = table.ArrayLength;
-            stack.NotifyTop(RA + 1);
-            return true;
-        }
-
         LuaRuntimeException.AttemptInvalidOperationOnLuaStack(
             GetstateWithCurrentPc(context),
             description,
@@ -2602,6 +2628,9 @@ internal static class LuaVirtualMachine
 
             var (name, description) = opCode.GetNameAndDescription();
 
+            if (opCode == OpCode.Len && vb.TryReadTable(out var table))
+                return new(table.ArrayLength);
+
             if (vb.TryGetMetamethod(state.GlobalState, name, out var metamethod))
             {
                 return InvokeOperationMetamethod(
@@ -2613,9 +2642,6 @@ internal static class LuaVirtualMachine
                     isHostCall
                 );
             }
-
-            if (opCode == OpCode.Len && vb.TryReadTable(out var table))
-                return new(table.ArrayLength);
 
             LuaRuntimeException.AttemptInvalidOperation(state, description, vb);
             return default;
@@ -2647,7 +2673,7 @@ internal static class LuaVirtualMachine
                 LuaRuntimeException.AttemptInvalidOperation(
                     context == null ? state : GetstateWithCurrentPc(context),
                     "call",
-                    metamethod
+                    callable
                 );
             stack.PushRange(callable, left, right);
         }
@@ -2752,8 +2778,12 @@ internal static class LuaVirtualMachine
                 );
         }
 
-        return left.TryGetMetamethod(state, name, out metamethod)
-            || right.TryGetMetamethod(state, name, out metamethod);
+        // Lua 5.1 orders two values of one type, and only when both have the same metamethod.
+        metamethod = default;
+        return left.Type == right.Type
+            && left.TryGetMetamethod(state, name, out metamethod)
+            && right.TryGetMetamethod(state, name, out var rightMetamethod)
+            && metamethod == rightMetamethod;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -3081,14 +3111,7 @@ internal static class LuaVirtualMachine
 
     static void GetstateWithCurrentPc(LuaState state, int pc)
     {
-        var frame = state.GetCurrentFrame();
-        state.PushCallStackFrame(
-            frame with
-            {
-                CallerInstructionIndex = pc,
-                Flags = frame.Flags & (0 ^ CallStackFrameFlags.TailCall),
-            }
-        );
+        state.PushErrorFrame(pc);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

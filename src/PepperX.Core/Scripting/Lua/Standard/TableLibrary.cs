@@ -177,7 +177,7 @@ internal sealed class TableLibrary
                 case LuaNextStatus.Found:
                     break;
                 case LuaNextStatus.InvalidKey:
-                    throw new LuaRuntimeException(context.State, "invalid key to 'next'");
+                    throw new LuaRuntimeException(context.State, "invalid key to 'next'", 0);
                 default:
                     return context.Return();
             }

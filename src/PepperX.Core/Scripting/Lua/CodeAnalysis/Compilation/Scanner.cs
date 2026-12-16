@@ -123,6 +123,12 @@ struct Scanner
         ScanError(R.Position, message, Token.T);
     }
 
+    /// <summary>An error that does not name a token.</summary>
+    public void LimitError(string message)
+    {
+        ScanError(R.Position, message, 0);
+    }
+
     public void ErrorExpected(int position, int t)
     {
         SyntaxError(position, TokenToString(t) + " expected");
@@ -159,21 +165,7 @@ struct Scanner
         return t is >= ' ' and <= '~' ? $"{(char)t}" : $"char({t})";
     }
 
-    static string QuoteNearToken(string token)
-    {
-        return token.StartsWith('<') || token.StartsWith("char(") ? token : $"'{token}'";
-    }
-
-    static bool IsQuotedStringLiteral(string token)
-    {
-        return token.Length >= 2
-            && ((token[0] == '\'' && token[^1] == '\'') || (token[0] == '"' && token[^1] == '"'));
-    }
-
-    static string FormatStringNearToken(string token)
-    {
-        return IsQuotedStringLiteral(token) && token.Contains('\\') ? token : QuoteNearToken(token);
-    }
+    static string QuoteNearToken(string token) => $"'{token}'";
 
     string? GetTokenRawText()
     {
@@ -200,8 +192,7 @@ struct Scanner
         {
             < FirstReserved when t is >= ' ' and <= '~' => $"'{(char)t}'",
             < FirstReserved => CharTokenToLiteral(t),
-            < TkEos => $"'{tokens[t - FirstReserved]}'",
-            _ => tokens[t - FirstReserved],
+            _ => $"'{tokens[t - FirstReserved]}'",
         };
     }
 
@@ -212,17 +203,16 @@ struct Scanner
         return t switch
         {
             TkName => QuoteNearToken(raw ?? Token.S),
-            TkString => FormatStringNearToken(raw ?? Token.S),
+            TkString => QuoteNearToken(raw ?? Token.S),
             TkNumber => $"'{raw ?? Token.N.ToString(CultureInfo.InvariantCulture)}'",
             < FirstReserved => QuoteNearToken(CharTokenToLiteral(t)),
-            < TkEos => QuoteNearToken(tokens[t - FirstReserved]),
-            _ => tokens[t - FirstReserved],
+            _ => QuoteNearToken(tokens[t - FirstReserved]),
         };
     }
 
     public void ScanError(int pos, string message, int token)
     {
-        var shortSourceBuffer = (stackalloc char[59]);
+        var shortSourceBuffer = (stackalloc char[LuaDebug.ShortSourceSize]);
         var len = LuaDebug.WriteShortSource(Source, shortSourceBuffer);
         var buff = Intern(shortSourceBuffer[..len]);
         string? nearToken = null;
@@ -377,106 +367,22 @@ struct Scanner
 
     public Token ReadNumber(int pos)
     {
-        var first = Current;
-        Assert(IsDecimal(first));
-        Advance();
-        var hexadecimal = first == '0' && Current is 'x' or 'X';
-        if (hexadecimal)
+        Assert(IsDecimal(Current));
+        while (IsDecimal(Current) || Current == '.')
             Advance();
-
-        // Lua 5.2 collects hex digits and dots even for decimal numerals, then
-        // validates the complete token. For example, "1and" is malformed "1a".
-        for (; ; )
+        if (Current is 'e' or 'E')
         {
-            if (hexadecimal ? Current is 'p' or 'P' : Current is 'e' or 'E')
-            {
-                Advance();
-                if (Current is '+' or '-')
-                    Advance();
-            }
-
-            if (!IsHexadecimal(Current) && Current != '.')
-                break;
             Advance();
+            if (Current is '+' or '-')
+                Advance();
         }
+        while (IsDigit(Current) || IsLetter(Current))
+            Advance();
 
         var length = RawTokenLength(pos);
-        var text = R.Span.Slice(pos - 1, length);
-        if (hexadecimal)
-        {
-            try
-            {
-                return new(pos, HexConverter.ToDouble(text), length);
-            }
-            catch (FormatException)
-            {
-                NumberError(pos - 1, pos + length);
-            }
-        }
-
-        if (text.Length == 1 && text[0] == '0')
-            return new(pos, 0d, length);
-        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+        if (!LuaNumber.TryParse(R.Span.Slice(pos - 1, length), out var value))
             NumberError(pos - 1, pos + length);
         return new(pos, value, length);
-    }
-
-    public void EscapeError(int pos, int c, string message)
-    {
-        EscapeError(pos, stackalloc int[1] { c }, message);
-    }
-
-    public void EscapeError(int pos, ReadOnlySpan<int> c, string message)
-    {
-        Buffer.Clear();
-        Save('\'');
-        Save('\\');
-        foreach (var r in c)
-        {
-            if (r == EndOfStream)
-            {
-                break;
-            }
-
-            Save(r);
-        }
-
-        Save('\'');
-
-        Token = new(pos - Buffer.Length, TkString, Intern(Buffer.AsSpan()));
-        Buffer.Clear();
-        ScanError(pos, message, TkString);
-    }
-
-    public int ReadHexEscape()
-    {
-        Advance();
-        var r = 0;
-        var b = (stackalloc int[3] { 'x', 0, 0 });
-        var (i, c) = (1, Current);
-        for (; i < b.Length; (i, c, r) = (i + 1, Current, (r << 4) + c))
-        {
-            b[i] = c;
-            switch (c)
-            {
-                case >= '0' and <= '9':
-                    c -= '0';
-                    break;
-                case >= 'a' and <= 'f':
-                    c -= 'a' - 10;
-                    break;
-                case >= 'A' and <= 'F':
-                    c -= 'A' - 10;
-                    break;
-                default:
-                    EscapeError(R.Position - 1, b.Slice(0, i + 1), "hexadecimal digit expected");
-                    break;
-            }
-
-            Advance();
-        }
-
-        return r;
     }
 
     public int ReadDecimalEscape()
@@ -495,7 +401,8 @@ struct Scanner
 
         if (r > 255)
         {
-            EscapeError(pos - 1, b, "decimal escape too large");
+            Token = new(R.Position - Buffer.Length, TkString, Intern(Buffer.AsSpan()));
+            ScanError(pos - 1, "escape sequence too large", TkString);
         }
 
         return r;
@@ -556,31 +463,14 @@ struct Scanner
                     }
                     else if (c == EndOfStream) // do nothing
                     { }
-                    else if (c == 'x')
-                    {
-                        Save(ReadHexEscape());
-                    }
-                    else if (c == 'z')
-                    {
-                        for (Advance(); IsWhiteSpace(Current); )
-                        {
-                            if (IsNewLine(Current))
-                            {
-                                IncrementLineNumber();
-                            }
-                            else
-                            {
-                                Advance();
-                            }
-                        }
-                    }
                     else if (IsDecimal(c))
                     {
                         Save(ReadDecimalEscape());
                     }
                     else
                     {
-                        EscapeError(R.Position - 1, c, "invalid escape sequence");
+                        // Lua 5.1 has no other escapes: the character stands for itself.
+                        SaveAndAdvance();
                     }
 
                     break;
@@ -611,7 +501,6 @@ struct Scanner
             "false" => TkFalse,
             "for" => TkFor,
             "function" => TkFunction,
-            "goto" => TkGoto,
             "if" => TkIf,
             "in" => TkIn,
             "local" => TkLocal,
@@ -630,7 +519,6 @@ struct Scanner
             ">=" => TkGe,
             "<=" => TkLe,
             "~=" => TkNe,
-            "::" => TkDoubleColon,
             "<eof>" => TkEos,
             "<number>" => TkNumber,
             "<name>" => TkName,
@@ -749,13 +637,7 @@ struct Scanner
                     return new(pos, TkNe);
                 case ':':
                     Advance();
-                    if (Current != ':')
-                    {
-                        return new(pos, ':');
-                    }
-
-                    Advance();
-                    return new(pos, TkDoubleColon);
+                    return new(pos, ':');
                 case '"':
                 case '\'':
                     return ReadString();

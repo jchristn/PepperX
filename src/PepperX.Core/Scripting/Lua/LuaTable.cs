@@ -34,12 +34,7 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
 
     LuaValue[] array;
 
-    // A lower bound on the non-nil prefix, not a cached table length. Reusing it
-    // avoids rescanning earlier elements on append; nil writes and moves may shorten it.
-    int knownArrayPrefixLength;
-
-    // Callers can retain a Span, Memory or ref and mutate the array without updating the prefix.
-    // Once exposed, length queries use a linear scan until the backing array is replaced.
+    // Callers can retain a Span, Memory or ref, so freezing must detach the array first.
     bool hasWritableArrayReferences;
     readonly LuaValueDictionary dictionary;
     LuaTable? metatable;
@@ -112,10 +107,6 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
                             EnsureArrayCapacity(index);
                         }
                         array[index - 1] = value;
-                        if (value.Type is LuaValueType.Nil && index <= knownArrayPrefixLength)
-                        {
-                            knownArrayPrefixLength = index - 1;
-                        }
                         return;
                     }
                 }
@@ -131,29 +122,44 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
     {
         get
         {
-            // Lua 5.2 leaves the length of tables with holes undefined. Finding the first nil
-            // is this implementation's choice, not an additional Lua-facing guarantee.
-            var start = hasWritableArrayReferences ? 0 : knownArrayPrefixLength;
-            for (var i = start; i < array.Length; i++)
+            // Any n with t[n] set and t[n + 1] nil is a valid length. Scripts depend on which one they
+            // get, for example for {a, nil, b}, so this makes the same choice as Lua 5.1: the end of
+            // the array if it is in use, else a binary search.
+            var high = array.Length;
+            var low = 0;
+            if (high == 0 || array[high - 1].Type is not LuaValueType.Nil)
             {
-                if (array[i].Type is LuaValueType.Nil)
+                if (dictionary.Count == 0 || !ContainsKey(high + 1))
+                    return high;
+                low = high + 1;
+                high = low * 2;
+                while (ContainsKey(high))
                 {
-                    budget?.Debit((i - start) >> 3);
-                    if (!hasWritableArrayReferences)
-                    {
-                        knownArrayPrefixLength = i;
-                    }
-                    return i;
+                    if (high > int.MaxValue / 2)
+                        return high;
+                    low = high;
+                    high *= 2;
                 }
+                while (high - low > 1)
+                {
+                    var middle = low + ((high - low) >> 1);
+                    if (ContainsKey(middle))
+                        low = middle;
+                    else
+                        high = middle;
+                }
+                return low;
             }
 
-            budget?.Debit((array.Length - start) >> 3);
-            if (!hasWritableArrayReferences)
+            while (high - low > 1)
             {
-                knownArrayPrefixLength = array.Length;
+                var middle = (low + high) >> 1;
+                if (array[middle - 1].Type is LuaValueType.Nil)
+                    high = middle;
+                else
+                    low = middle;
             }
-
-            return array.Length;
+            return low;
         }
     }
 
@@ -167,11 +173,17 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
         }
     }
 
-    /// <summary>Whether this table's entries and metatable can no longer be changed.</summary>
+    /// <summary>Whether a script can change this table's entries and metatable.</summary>
     public bool IsReadOnly { get; private set; }
 
     /// <summary>
-    /// Permanently prevents changes to this table's entries and metatable.
+    /// Lets the host change a frozen table, for example to set the globals of the next script.
+    /// No script may run until the table is frozen again.
+    /// </summary>
+    internal void Unfreeze() => IsReadOnly = false;
+
+    /// <summary>
+    /// Prevents changes to this table's entries and metatable.
     /// Referenced tables and userdata are not frozen.
     /// </summary>
     public void Freeze()
@@ -180,7 +192,6 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
         {
             // Detach writable views obtained before freezing.
             array = (LuaValue[])array.Clone();
-            knownArrayPrefixLength = 0;
             hasWritableArrayReferences = false;
         }
         IsReadOnly = true;
@@ -245,7 +256,6 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
         }
 
         array[^1] = default;
-        knownArrayPrefixLength = Math.Min(knownArrayPrefixLength, arrayIndex);
 
         return value;
     }
@@ -278,11 +288,6 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
         }
 
         array[arrayIndex] = value;
-        if (!hasWritableArrayReferences)
-        {
-            knownArrayPrefixLength =
-                value.Type is LuaValueType.Nil ? arrayIndex : luaArrayLength + 1;
-        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -310,14 +315,6 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
         {
             ThrowIfReadOnly();
             (array[i - 1], array[j - 1]) = (array[j - 1], array[i - 1]);
-            if (array[i - 1].Type is LuaValueType.Nil)
-            {
-                knownArrayPrefixLength = Math.Min(knownArrayPrefixLength, i - 1);
-            }
-            if (array[j - 1].Type is LuaValueType.Nil)
-            {
-                knownArrayPrefixLength = Math.Min(knownArrayPrefixLength, j - 1);
-            }
         }
         else
         {
@@ -343,13 +340,6 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
         budget?.Debit((length - arrayIndex) >> 3);
         array.AsSpan(arrayIndex, length - arrayIndex).CopyTo(array.AsSpan(arrayIndex + 1));
         array[arrayIndex] = value;
-        if (knownArrayPrefixLength >= arrayIndex)
-        {
-            knownArrayPrefixLength =
-                value.Type is LuaValueType.Nil
-                    ? arrayIndex
-                    : Math.Min(knownArrayPrefixLength, length) + 1;
-        }
         return true;
     }
 
@@ -367,11 +357,6 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
         budget?.Debit((length - index) >> 3);
         array.AsSpan(index, length - index).CopyTo(array.AsSpan(arrayIndex));
         array[length - 1] = default;
-        knownArrayPrefixLength = Math.Min(knownArrayPrefixLength, length);
-        if (arrayIndex < knownArrayPrefixLength)
-        {
-            knownArrayPrefixLength--;
-        }
         return true;
     }
 
@@ -427,7 +412,6 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
         ThrowIfReadOnly();
         array.AsSpan().Clear();
         dictionary.Clear();
-        knownArrayPrefixLength = 0;
         // Keep hasWritableArrayReferences: Clear does not detach retained writable views.
     }
 
@@ -452,7 +436,6 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
         ThrowIfReadOnly();
         EnsureArrayCapacity(start + values.Length);
         values.CopyTo(array.AsSpan(start));
-        knownArrayPrefixLength = Math.Min(knownArrayPrefixLength, start);
     }
 
     void EnsureArrayCapacity(int newCapacity)
@@ -478,9 +461,6 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
         Array.Resize(ref array, newLength);
         if (hasWritableArrayReferences)
         {
-            // Retained views now refer only to the old array. Recompute the prefix because
-            // values copied from that array may have been changed through those views.
-            knownArrayPrefixLength = 0;
             hasWritableArrayReferences = false;
         }
 

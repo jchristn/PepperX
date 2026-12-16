@@ -27,7 +27,7 @@ sealed class LuaGlobalState
     internal int ActiveExecutions;
 
     // Coroutines share this policy so Lua code cannot reset the limit by creating a new thread.
-    internal int MaxCallDepth = 20_000;
+    internal int MaxCallDepth = 19_999;
 
     internal ref FastStackCore<LuaDebug.LuaDebugBuffer> DebugBufferPool => ref debugBufferPool;
 

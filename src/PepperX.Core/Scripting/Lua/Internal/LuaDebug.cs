@@ -186,7 +186,7 @@ readonly struct LuaDebug : IDisposable
         public int ParameterCount;
         public bool IsVarArg;
         public bool IsTailCall;
-        public readonly char[] ShortSource = new char[59];
+        public readonly char[] ShortSource = new char[ShortSourceSize];
         public int ShortSourceLength;
 
         internal void Return(uint version)
@@ -437,7 +437,7 @@ readonly struct LuaDebug : IDisposable
         return setReg;
     }
 
-    static void GetConstantName(Prototype p, int pc, int c, out string name)
+    static void GetConstantName(Prototype p, int c, out string name)
     {
         if (c >= 256)
         {
@@ -448,17 +448,6 @@ readonly struct LuaDebug : IDisposable
                 /* literal constant? */
                 /* it is its own name */
                 return;
-            }
-            /* else no reasonable name found */
-        }
-        else
-        {
-            /* 'c' is a register */
-            var what = GetName(p, pc, c, out name!); /* search for 'c' */
-            if (what != null && what[0] == 'c')
-            {
-                /* found a constant name? */
-                return; /* 'name' already filled */
             }
             /* else no reasonable name found */
         }
@@ -502,29 +491,18 @@ readonly struct LuaDebug : IDisposable
                         op == OpCode.GetTable /* name of indexed variable */
                             ? GetLocalName(prototype, t, pc)
                             : prototype.UpValues[t].Name.ToString();
-                    GetConstantName(prototype, pc, k, out name);
-                    return vn is "_ENV" ? "global" : "field";
+                    GetConstantName(prototype, k, out name);
+                    return vn is Constants.EnvironmentName ? "global" : "field";
                 }
                 case OpCode.GetUpVal:
                 {
                     name = prototype.UpValues[i.B].Name.ToString();
                     return "upvalue";
                 }
-                case OpCode.LoadK:
-                case OpCode.LoadKX:
-                {
-                    var b = op != OpCode.LoadKX ? i.Bx : prototype.Code[pc + 1].Ax;
-                    if (prototype.Constants[b].TryReadString(out name))
-                    {
-                        return "constant";
-                    }
-
-                    break;
-                }
                 case OpCode.Self:
                 {
                     var k = i.C; /* key index */
-                    GetConstantName(prototype, pc, k, out name);
+                    GetConstantName(prototype, k, out name);
                     return "method";
                 }
                 default:
@@ -602,90 +580,48 @@ readonly struct LuaDebug : IDisposable
         return "metamethod";
     }
 
+    /// <summary>Room for the name of a chunk in an error. The size that Redis uses, without the final NUL.</summary>
+    internal const int ShortSourceSize = 79;
+
     internal static int WriteShortSource(ReadOnlySpan<char> source, Span<char> dest)
     {
-        const string PRE = "[string \"";
-        const int PRE_LEN = 9;
-        const string POS = "\"]";
-        const int POS_LEN = 2;
-        const string RETS = "...";
-        const int RETS_LEN = 3;
-        const string PREPOS = "[string \"\"]";
-
-        const int BUFFER_LEN = 59;
-        if (dest.Length != BUFFER_LEN)
+        var end = source.IndexOf('\0');
+        if (end >= 0)
+            source = source[..end];
+        var length = 0;
+        if (source.Length > 0 && source[0] == '=')
         {
-            throw new ArgumentException("dest must be 60 chars long");
+            Write(source[1..Math.Min(source.Length, ShortSourceSize + 1)], dest);
+            return length;
         }
 
-        if (source.Length == 0)
+        if (source.Length > 0 && source[0] == '@')
         {
-            PREPOS.AsSpan().CopyTo(dest);
-            return PREPOS.Length;
+            const int max = ShortSourceSize - 7;
+            source = source[1..];
+            if (source.Length > max)
+            {
+                Write("...", dest);
+                source = source[^max..];
+            }
+            Write(source, dest);
+            return length;
         }
 
-        if (source[0] == '=')
+        const int maxText = ShortSourceSize - 16;
+        var newLine = source.IndexOfAny('\r', '\n');
+        var shown = Math.Min(newLine < 0 ? source.Length : newLine, maxText);
+        Write("[string \"", dest);
+        Write(source[..shown], dest);
+        if (shown < source.Length)
+            Write("...", dest);
+        Write("\"]", dest);
+        return length;
+
+        void Write(ReadOnlySpan<char> text, Span<char> target)
         {
-            source = source[1..]; /* skip the '=' */
-            /* 'literal' source */
-            if (source.Length < BUFFER_LEN) /* small enough? */
-            {
-                source.CopyTo(dest);
-                return source.Length;
-            }
-            else
-            {
-                /* truncate it */
-                source[..BUFFER_LEN].CopyTo(dest);
-                return BUFFER_LEN;
-            }
-        }
-        else if (source[0] == '@')
-        {
-            /* file name */
-            source = source[1..]; /* skip the '@' */
-            if (source.Length <= BUFFER_LEN) /* small enough? */
-            {
-                source.CopyTo(dest);
-                return source.Length;
-            }
-            else
-            {
-                /* add '...' before rest of name */
-                RETS.AsSpan().CopyTo(dest);
-                source[^(BUFFER_LEN - RETS_LEN)..].CopyTo(dest[RETS_LEN..]);
-
-                return BUFFER_LEN;
-            }
-        }
-        else
-        {
-            /* string; format as [string "source"] */
-
-            PRE.AsSpan().CopyTo(dest);
-            var newLine = source.IndexOfAny("\r\n");
-            if (newLine == -1 && source.Length < BUFFER_LEN - (PRE_LEN + RETS_LEN + POS_LEN))
-            {
-                source.CopyTo(dest[PRE_LEN..]);
-                POS.AsSpan().CopyTo(dest[(PRE_LEN + source.Length)..]);
-                return PRE_LEN + source.Length + POS_LEN;
-            }
-
-            if (newLine != -1)
-            {
-                source = source[..newLine]; /* stop at first newline */
-            }
-
-            if (BUFFER_LEN - (PRE_LEN + RETS_LEN + POS_LEN) < source.Length)
-            {
-                source = source[..(BUFFER_LEN - PRE_LEN - RETS_LEN - POS_LEN)];
-            }
-
-            /* add '...' before rest of name */
-            source.CopyTo(dest[PRE_LEN..]);
-            RETS.AsSpan().CopyTo(dest[(PRE_LEN + source.Length)..]);
-            POS.AsSpan().CopyTo(dest[(PRE_LEN + source.Length + RETS_LEN)..]);
-            return PRE_LEN + source.Length + RETS_LEN + POS_LEN;
+            text.CopyTo(target[length..]);
+            length += text.Length;
         }
     }
 

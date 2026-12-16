@@ -26,6 +26,7 @@ internal sealed class StringLibrary
         [
             new(libraryName, "byte", Byte),
             new(libraryName, "char", Char),
+            new(libraryName, "dump", Dump),
             new(libraryName, "find", Find),
             new(libraryName, "format", Format),
             new(libraryName, "gfind", GMatch),
@@ -95,6 +96,16 @@ internal sealed class StringLibrary
         }
     }
 
+    public ValueTask<int> Dump(
+        LuaFunctionExecutionContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        // Compiled code can neither be written nor loaded.
+        _ = context.GetArgument<LuaFunction>(0);
+        throw new LuaRuntimeException(context.State, "unable to dump given function");
+    }
+
     public ValueTask<int> Find(
         LuaFunctionExecutionContext context,
         CancellationToken cancellationToken
@@ -117,17 +128,15 @@ internal sealed class StringLibrary
             if (format[i] == '%')
             {
                 i++;
-                if (i == format.Length)
-                {
-                    throw new LuaRuntimeException(context.State, "invalid option '%' to 'format'");
-                }
-
                 // escape
-                if (format[i] == '%')
+                if (i < format.Length && format[i] == '%')
                 {
                     builder.Append('%');
                     continue;
                 }
+
+                if (parameterIndex >= context.ArgumentCount)
+                    LuaRuntimeException.BadArgument(context.State, parameterIndex + 1, "no value");
 
                 var leftJustify = false;
                 var plusSign = false;

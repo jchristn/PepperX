@@ -276,7 +276,7 @@ internal sealed class BasicLibrary
             case LuaNextStatus.InvalidKey:
                 // Lua 5.2 to 5.4 all reject a key that is not in the table, while a field cleared
                 // during the traversal remains a valid cursor.
-                throw new LuaRuntimeException(context.State, "invalid key to 'next'");
+                throw new LuaRuntimeException(context.State, "invalid key to 'next'", 0);
             default:
                 return new(context.Return(LuaValue.Nil));
         }

@@ -53,7 +53,7 @@ internal class LuaState : IDisposable
     internal void EnterNative()
     {
         if (nativeBase + nativeDepth >= LuaBudget.MaxNativeDepth)
-            throw new LuaStackOverflowException();
+            throw new LuaStackOverflowException("C stack overflow");
         nativeDepth++;
     }
 
@@ -166,8 +166,8 @@ internal class LuaState : IDisposable
         CancellationToken cancellationToken = default
     )
     {
-        if (NonYieldableCallCount != 0)
-            throw new LuaRuntimeException(this, "attempt to yield across a C-call boundary");
+        if (!CanYield())
+            throw YieldError();
         if (coroutine is not null)
         {
             return coroutine.YieldAsyncCore(
@@ -179,19 +179,44 @@ internal class LuaState : IDisposable
             );
         }
 
-        throw new LuaRuntimeException(context.State, "attempt to yield from outside a coroutine");
+        throw YieldError();
     }
 
     public ValueTask<int> YieldAsync(LuaStack stack, CancellationToken cancellationToken = default)
     {
         if (NonYieldableCallCount != 0)
-            throw new LuaRuntimeException(this, "attempt to yield across a C-call boundary");
+            throw YieldError();
         if (coroutine is not null)
         {
             return coroutine.YieldAsyncCore(stack, stack.Count, 0, null, cancellationToken);
         }
 
-        throw new LuaRuntimeException(null, "attempt to yield from outside a coroutine");
+        throw YieldError();
+    }
+
+    LuaRuntimeException YieldError() =>
+        new(this, "attempt to yield across metamethod/C-call boundary", 0);
+
+    // Lua 5.1 can suspend only plain calls: no library function, metamethod, or iterator in between.
+    bool CanYield()
+    {
+        if (NonYieldableCallCount != 0)
+            return false;
+        var frames = GetCallStackFrames();
+        Budget.Debit(frames.Length >> 2);
+        for (var index = 1; index < frames.Length; index++)
+        {
+            if (frames[index - 1].Function is not LuaClosure caller)
+                return false;
+            var pc = frames[index].CallerInstructionIndex;
+            var code = caller.Proto.Code;
+            if (
+                (uint)pc >= (uint)code.Length
+                || code[pc].OpCode is not (OpCode.Call or OpCode.TailCall)
+            )
+                return false;
+        }
+        return true;
     }
 
     class ThreadCoreData : IPoolNode<ThreadCoreData>
@@ -375,6 +400,18 @@ internal class LuaState : IDisposable
         callStack.Push(frame);
     }
 
+    /// <summary>Records where the running function is, for the position in an error. Not limited: it is never called.</summary>
+    internal void PushErrorFrame(int pc)
+    {
+        ref var callStack = ref CoreData!.CallStack;
+        var frame = callStack.Peek();
+        frame.CallerInstructionIndex = pc;
+        frame.Flags &= ~CallStackFrameFlags.TailCall;
+        CurrentException?.BuildOrGet();
+        CurrentException = null;
+        callStack.Push(frame);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void ReplaceCallStackFrame(in CallStackFrame frame)
     {
@@ -480,7 +517,7 @@ internal class LuaState : IDisposable
             var descriptions = closure.Proto.UpValues;
             for (var index = 0; index < descriptions.Length; index++)
             {
-                if (descriptions[index].Name == "_ENV")
+                if (descriptions[index].Name == Internal.Constants.EnvironmentName)
                     return closure.UpValues[index].GetValue().Read<LuaTable>();
             }
         }

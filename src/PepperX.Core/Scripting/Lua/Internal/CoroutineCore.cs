@@ -122,7 +122,10 @@ class CoroutineCore(LuaState state, LuaFunction function, bool isProtectedMode)
                     baseThread,
                     phase is Completed or Closed or Cancelling
                         ? "cannot resume dead coroutine"
-                        : "cannot resume non-suspended coroutine",
+                        : !ReferenceEquals(Thread, baseThread)
+                            && Volatile.Read(ref status) == (byte)LuaThreadStatus.Normal
+                            ? "cannot resume normal coroutine"
+                            : "cannot resume running coroutine",
                     includeStatus
                 );
             try
@@ -155,7 +158,7 @@ class CoroutineCore(LuaState state, LuaFunction function, bool isProtectedMode)
                         stack,
                         returnBase,
                         baseThread,
-                        "too many arguments to resume",
+                        native ? "too many arguments to resume" : error.Message,
                         includeStatus
                     );
                 throw;
@@ -219,14 +222,17 @@ class CoroutineCore(LuaState state, LuaFunction function, bool isProtectedMode)
                     Thread.Budget.ThrowIfFatal(error);
                     if (cancellationFailure != null)
                         ExceptionDispatchInfo.Capture(cancellationFailure).Throw();
-                    if (!IsProtectedMode || error is OperationCanceledException)
+                    if (error is OperationCanceledException)
                         throw;
-                    stack.PopUntil(returnBase);
-                    var value = error is LuaRuntimeException { InnerException: null } luaError
-                        ? luaError.ErrorObject
+                    var value = error is LuaRuntimeException luaError
+                        ? luaError.GetErrorValue(Thread.Platform)
                         : new LuaValue(error.Message);
                     if (value.TryReadString(out var errorText))
                         Thread.Budget.ChargeString(errorText.Length);
+                    // A wrapped coroutine passes its error on, with the position of its caller in front.
+                    if (!IsProtectedMode)
+                        throw new LuaRuntimeException(baseThread, value);
+                    stack.PopUntil(returnBase);
                     if (includeStatus)
                         stack.PushRange(false, value);
                     else
@@ -471,15 +477,6 @@ class CoroutineCore(LuaState state, LuaFunction function, bool isProtectedMode)
     {
         if (Volatile.Read(ref status) != (byte)LuaThreadStatus.Running)
             throw new LuaRuntimeException(baseThread, "cannot yield from a non-running coroutine");
-        if (baseThread != null)
-        {
-            var frames = baseThread.GetCallStackFrames();
-            if (frames.Length > 1 && frames[^2].Function is not LuaClosure)
-                throw new LuaRuntimeException(
-                    baseThread,
-                    "attempt to yield across a C#-call boundary"
-                );
-        }
         cancellationToken.ThrowIfCancellationRequested();
         Thread.ThrowIfCancellationRequested(executionToken);
         CancellationTokenRegistration registration = default;

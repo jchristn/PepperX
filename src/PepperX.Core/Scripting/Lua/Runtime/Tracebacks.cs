@@ -17,35 +17,55 @@ internal class Traceback(LuaState state, ReadOnlySpan<CallStackFrame> stackFrame
     public LuaFunction RootFunc => StackFrames[0].Function;
     public ReadOnlySpan<CallStackFrame> StackFrames => stackFramesArray;
 
-    internal static void WriteLastLuaTrace(
-        ReadOnlySpan<CallStackFrame> stackFrames,
-        ref PooledList<char> list,
-        int level = 1
-    )
+    /// <summary>
+    /// Finds the instruction that a level of the stack is running. Level 1 is the caller of the current
+    /// function. As in Lua 5.1, library functions and callers replaced by a tail call have no position.
+    /// </summary>
+    internal static (Prototype? Prototype, int Pc) FindPosition(LuaState state, int level)
     {
         if (level < 1)
+            return default;
+        var frames = state.GetCallStackFrames();
+        for (var index = frames.Length - 1; index >= 0; index--)
         {
-            return;
+            ref readonly var frame = ref frames[index];
+            if (frame.IsTailCall)
+            {
+                if (frame.Function is LuaClosure || index != frames.Length - 1)
+                {
+                    if (--level == 0)
+                        return default;
+                }
+                else
+                {
+                    // A library function replaced its caller here, but Lua 5.1 keeps that caller.
+                    var caller = state.GetNativeTailCaller();
+                    if (--level == 0)
+                        return Check(caller.Prototype, caller.Pc);
+                    if (caller.IsTailCall && --level == 0)
+                        return default;
+                }
+            }
+
+            if (index == 0)
+                break;
+            if (--level == 0)
+                return Check(
+                    (frames[index - 1].Function as LuaClosure)?.Proto,
+                    frame.CallerInstructionIndex
+                );
         }
 
-        for (var index = stackFrames.Length - level; index >= 1; index--)
-        {
-            var frame = stackFrames[index];
-            if (!frame.IsTailCall && stackFrames[index - 1].Function is LuaClosure closure)
-            {
-                var p = closure.Proto;
-                if ((uint)frame.CallerInstructionIndex >= (uint)p.LineInfo.Length)
-                    return;
-                WritePosition(ref list, p, frame.CallerInstructionIndex);
-                return;
-            }
-        }
+        return default;
+
+        static (Prototype? Prototype, int Pc) Check(Prototype? prototype, int pc) =>
+            prototype != null && (uint)pc < (uint)prototype.LineInfo.Length ? (prototype, pc) : default;
     }
 
     internal static void WritePosition(ref PooledList<char> list, Prototype prototype, int pc)
     {
         var intFormatBuffer = (stackalloc char[15]);
-        var shortSourceBuffer = (stackalloc char[59]);
+        var shortSourceBuffer = (stackalloc char[LuaDebug.ShortSourceSize]);
         var len = LuaDebug.WriteShortSource(prototype.ChunkName, shortSourceBuffer);
         list.AddRange(shortSourceBuffer[..len]);
         list.AddRange(":");
@@ -164,7 +184,7 @@ internal class Traceback(LuaState state, ReadOnlySpan<CallStackFrame> stackFrame
 
         list.AddRange("stack traceback:\n");
         var intFormatBuffer = (stackalloc char[15]);
-        var shortSourceBuffer = (stackalloc char[59]);
+        var shortSourceBuffer = (stackalloc char[LuaDebug.ShortSourceSize]);
 
         const int firstPartSize = 12;
         const int lastPartSize = 10;

@@ -43,11 +43,11 @@ internal class LuaCompileException(
     }
 }
 
-internal class LuaStackOverflowException() : Exception("stack overflow")
+internal class LuaStackOverflowException(string message = "stack overflow") : Exception(message)
 {
     public override string ToString()
     {
-        return "stack overflow";
+        return Message;
     }
 }
 
@@ -70,6 +70,9 @@ internal class LuaRuntimeException : Exception, ILuaTracebackBuildable
             state.Budget.Debit(
                 200 + (state.GetCurrentFrame().Function is LuaClosure closure ? closure.Proto.Code.Length >> 2 : 0)
             );
+            // An error inside a library function has no position, as in Lua 5.1.
+            if (state.GetCurrentFrame().Function is LuaClosure)
+                (positionPrototype, positionPc) = Traceback.FindPosition(state, 1);
         }
     }
 
@@ -84,33 +87,15 @@ internal class LuaRuntimeException : Exception, ILuaTracebackBuildable
             state.Budget.Debit(
                 200 + (state.GetCurrentFrame().Function is LuaClosure closure ? closure.Proto.Code.Length >> 2 : 0)
             );
-            if (level == 1)
-                CaptureTailCallSite(state);
+            (positionPrototype, positionPc) = Traceback.FindPosition(state, level);
         }
 
         ErrorObject = errorObject;
-        this.level = level;
     }
 
-    readonly int level = 1;
-
-    // Where the discarded caller of a native tail call made the call. Captured when the exception
-    // is created, while the tail call still sits on the stack; the frame itself is released so the
-    // caller's values stay collectable while the native callee is suspended.
-    Prototype? tailCallSitePrototype;
-    int tailCallSitePc;
-
-    void CaptureTailCallSite(LuaState state)
-    {
-        var caller = state.GetNativeTailCaller();
-        if (
-            caller.Prototype is not { } prototype
-            || (uint)caller.Pc >= (uint)prototype.LineInfo.Length
-        )
-            return;
-        tailCallSitePrototype = prototype;
-        tailCallSitePc = caller.Pc;
-    }
+    // Where the error happened. Found when the exception is created, while every frame is on the stack.
+    readonly Prototype? positionPrototype;
+    readonly int positionPc;
 
     Traceback? luaTraceback;
 
@@ -139,8 +124,16 @@ internal class LuaRuntimeException : Exception, ILuaTracebackBuildable
         }
 
         var culprit = IsOperand(op, a) ? b : a;
-        throw new LuaRuntimeException(state, $"attempt to {Describe(op)} a {culprit.TypeToString()} value");
+        throw new LuaRuntimeException(
+            state,
+            $"attempt to {Describe(op)} a {culprit.TypeToString()} value",
+            LevelOf(state)
+        );
     }
+
+    // The position belongs to the running Lua function; a library function has none.
+    static int LevelOf(LuaState? state) =>
+        state is { IsRunning: true } && state.GetCurrentFrame().Function is LuaClosure ? 1 : 0;
 
     // Lua 5.1 names the second operand only when the first is valid.
     static bool IsOperand(string op, LuaValue value) =>
@@ -162,15 +155,23 @@ internal class LuaRuntimeException : Exception, ILuaTracebackBuildable
         var typeB = LuaValue.ToString(b.Type);
         if (a.Type == b.Type)
         {
-            throw new LuaRuntimeException(state, $"attempt to compare two {typeA} values");
+            throw new LuaRuntimeException(state, $"attempt to compare two {typeA} values", LevelOf(state));
         }
 
-        throw new LuaRuntimeException(state, $"attempt to compare {typeA} with {typeB}");
+        throw new LuaRuntimeException(
+            state,
+            $"attempt to compare {typeA} with {typeB}",
+            LevelOf(state)
+        );
     }
 
     public static void AttemptInvalidOperation(LuaState? state, string op, LuaValue a)
     {
-        throw new LuaRuntimeException(state, $"attempt to {Describe(op)} a {a.TypeToString()} value");
+        throw new LuaRuntimeException(
+            state,
+            $"attempt to {Describe(op)} a {a.TypeToString()} value",
+            LevelOf(state)
+        );
     }
 
     internal static void AttemptInvalidOperationOnLuaStack(
@@ -398,17 +399,15 @@ internal class LuaRuntimeException : Exception, ILuaTracebackBuildable
         }
     }
 
-    string FormatMessage(ReadOnlySpan<CallStackFrame> frames, string message, string prefix = "")
+    string FormatMessage(string message)
     {
+        if (positionPrototype is not { } prototype)
+            return message;
         var pooledList = new PooledList<char>(64);
         pooledList.Clear();
         try
         {
-            pooledList.AddRange(prefix);
-            if (tailCallSitePrototype is { } prototype)
-                Traceback.WritePosition(ref pooledList, prototype, tailCallSitePc);
-            else
-                Traceback.WriteLastLuaTrace(frames, ref pooledList, level);
+            Traceback.WritePosition(ref pooledList, prototype, positionPc);
             pooledList.AddRange(message);
             return pooledList.AsSpan().ToString();
         }
@@ -460,26 +459,14 @@ internal class LuaRuntimeException : Exception, ILuaTracebackBuildable
                 ? platform.GetErrorMessage(inner)
                 : inner.ToString()
             : ErrorObject.ToString();
-        if (level <= 0)
-        {
-            return message;
-        }
-
-        ReadOnlySpan<CallStackFrame> frames = default;
-        if (luaTraceback is { } traceback)
-        {
-            frames = traceback.StackFrames;
-        }
-        else if (State is { } state)
-        {
-            frames = state.ExceptionTrace.AsSpan();
-            if (frames.IsEmpty)
-                frames = state.GetCallStackFrames();
-        }
-        return frames.IsEmpty && tailCallSitePrototype == null
-            ? message
-            : FormatMessage(frames, message);
+        return FormatMessage(message);
     }
+
+    /// <summary>What <c>pcall</c> returns for this error: the raised value, or a text with its position.</summary>
+    internal LuaValue GetErrorValue(LuaPlatform platform) =>
+        InnerException == null && ErrorObject.Type != LuaValueType.String
+            ? ErrorObject
+            : MinimalMessage(platform);
 
     public override string Message
     {
@@ -490,10 +477,7 @@ internal class LuaRuntimeException : Exception, ILuaTracebackBuildable
                 return InnerException.Message;
             }
 
-            var traceback = LuaTraceback;
-            return traceback == null
-                ? ErrorObject.ToString()
-                : FormatMessage(traceback.StackFrames, ErrorObject.ToString(), "");
+            return FormatMessage(ErrorObject.ToString());
         }
     }
 
