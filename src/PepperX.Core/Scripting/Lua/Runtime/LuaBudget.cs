@@ -1,0 +1,191 @@
+// Vendored from Lua-CSharp (MIT) and modified for PepperX. See README.md in Scripting/Lua.
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using PepperX.Core.Scripting.Lua.Internal;
+
+namespace PepperX.Core.Scripting.Lua.Runtime;
+
+/// <summary>Why a script was stopped from outside.</summary>
+internal enum LuaAbortReason
+{
+    None,
+    Deadline,
+    Memory,
+    Requested,
+}
+
+/// <summary>Raised when a limit stops a script. Scripts cannot catch it.</summary>
+internal sealed class LuaAbortException(LuaAbortReason reason)
+    : OperationCanceledException($"The script was stopped: {reason}.")
+{
+    public LuaAbortReason Reason { get; } = reason;
+}
+
+/// <summary>
+/// Work and memory limits for one global state, shared by its coroutines.
+/// The interpreter and every library loop call <see cref="Spend"/>; everything that allocates
+/// calls <see cref="Charge"/> before allocating. After an abort every later call throws again,
+/// so no code path can continue running a stopped script.
+/// </summary>
+internal sealed class LuaBudget
+{
+    internal const int MaxNativeDepth = 200;
+    const int Slice = 20_000;
+
+    long ticks = Slice;
+    long used;
+    long held;
+    long threshold = long.MaxValue;
+    long limit = long.MaxValue;
+    long deadline = long.MaxValue;
+    CancellationToken token;
+    volatile LuaAbortReason requested;
+    internal readonly List<LuaState> Resumed = [];
+    readonly LuaGlobalState owner;
+
+    internal LuaBudget(LuaGlobalState owner) => this.owner = owner;
+
+    public LuaAbortReason Reason { get; private set; }
+    public long UsedBytes => used;
+    public int Measurements { get; private set; }
+    public long LiveBytes { get; private set; }
+
+    /// <summary>Starts a run. The memory already in use by the state counts toward the limit.</summary>
+    public void Start(long memoryLimit, TimeSpan time, CancellationToken cancellationToken = default)
+    {
+        Reason = LuaAbortReason.None;
+        requested = LuaAbortReason.None;
+        token = cancellationToken;
+        limit = memoryLimit;
+        deadline =
+            time == Timeout.InfiniteTimeSpan
+                ? long.MaxValue
+                : Stopwatch.GetTimestamp() + (long)(time.TotalSeconds * Stopwatch.Frequency);
+        held = 0;
+        ticks = Slice;
+        Resumed.Clear();
+        // A pooled state holds only its libraries between runs, so one measurement serves every run.
+        if (baseline == 0)
+        {
+            Measure(0);
+            baseline = LiveBytes;
+        }
+        used = baseline;
+        threshold = limit / 4;
+    }
+
+    long baseline;
+
+    /// <summary>Stops the running script from another thread.</summary>
+    public void RequestAbort() => requested = LuaAbortReason.Requested;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Spend(int units)
+    {
+        if ((ticks -= units) < 0)
+            CheckLimits();
+    }
+
+    /// <summary>Records work in a place that must not throw. The next <see cref="Spend"/> acts on it.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Debit(long units) => ticks -= units;
+
+    /// <summary>Records work that scales with a number of characters or bytes.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void SpendLength(int length)
+    {
+        if (length >= 32 && (ticks -= length >> 5) < 0)
+            CheckLimits();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Charge(long bytes)
+    {
+        ticks -= bytes >> 6;
+        if ((used += bytes) > threshold)
+            Exceeded(bytes);
+    }
+
+    public void ChargeString(long length) => Charge(24 + (length * 2));
+
+    /// <summary>Charges a buffer that only a library function references, until <see cref="Release"/>.</summary>
+    public void Hold(long bytes)
+    {
+        held += bytes;
+        Charge(bytes);
+    }
+
+    public void Release(long bytes) => held -= bytes;
+
+    /// <summary>
+    /// Stops the script when an error belongs to the process, such as running out of memory. A script must not
+    /// catch it: the state may be inconsistent, and the script could cause it again.
+    /// </summary>
+    internal void ThrowIfFatal(Exception error)
+    {
+        for (Exception? e = error; e != null; e = e.InnerException)
+        {
+            if (e is OutOfMemoryException or InsufficientExecutionStackException)
+            {
+                if (Reason == LuaAbortReason.None)
+                    Reason = LuaAbortReason.Memory;
+                ticks = -1;
+                throw new LuaAbortException(Reason);
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void CheckLimits()
+    {
+        if (Reason == LuaAbortReason.None)
+        {
+            if (requested != LuaAbortReason.None)
+                Reason = requested;
+            else if (token.IsCancellationRequested)
+                Reason = LuaAbortReason.Requested;
+            else if (Stopwatch.GetTimestamp() >= deadline)
+                Reason = LuaAbortReason.Deadline;
+        }
+        if (Reason != LuaAbortReason.None)
+        {
+            // Stay exhausted, so that the next check fails as well.
+            ticks = -1;
+            throw new LuaAbortException(Reason);
+        }
+        ticks = Slice;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void Exceeded(long pending)
+    {
+        if (Reason == LuaAbortReason.None)
+        {
+            if (pending < limit)
+                Measure(pending);
+            // Keep a margin of a tenth: near the limit each measurement then pays for itself.
+            if (pending >= limit || used > limit - (limit / 10))
+                Reason = LuaAbortReason.Memory;
+        }
+        if (Reason != LuaAbortReason.None)
+        {
+            ticks = -1;
+            throw new LuaAbortException(Reason);
+        }
+        if (ticks < 0)
+            CheckLimits();
+    }
+
+    void Measure(long pending)
+    {
+        LuaHeapTracer tracer = new(owner, Resumed);
+        LiveBytes = tracer.Run();
+        Measurements++;
+        ticks -= tracer.Visited / 2;
+        used = LiveBytes + Math.Max(held, pending);
+        threshold = limit == long.MaxValue ? long.MaxValue : Math.Min(limit, Math.Max(used * 2, limit / 4));
+    }
+}

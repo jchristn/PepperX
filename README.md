@@ -854,3 +854,6 @@ changes should also pass `npm test` and `npm run lint`.
 ## License
 
 [MIT](LICENSE.md), © 2026 Joel Christner
+
+The Lua interpreter in `src/PepperX.Core/Scripting/Lua/` is a vendored and modified copy of
+[Lua-CSharp](https://github.com/nuskey8/Lua-CSharp) (MIT). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
