@@ -12,9 +12,9 @@ namespace PepperX.Core.Memory
         #region Public-Members
 
         /// <summary>
-        /// The running script, or the script that holds this gate while it waits for others.
+        /// The running script, or the script that holds this gate while it waits for others. Null for a transaction with scripts.
         /// </summary>
-        public IScriptSession Session { get; }
+        public IScriptSession? Session { get; }
 
         /// <summary>
         /// How long the script has held the gate.
@@ -40,11 +40,10 @@ namespace PepperX.Core.Memory
         /// <summary>
         /// Instantiate, starting the time held.
         /// </summary>
-        /// <param name="session">Script session.</param>
-        /// <exception cref="ArgumentNullException">The session is null.</exception>
-        public MemoryScriptHold(IScriptSession session)
+        /// <param name="session">Script session, or null for a transaction with scripts.</param>
+        public MemoryScriptHold(IScriptSession? session)
         {
-            Session = session ?? throw new ArgumentNullException(nameof(session));
+            Session = session;
         }
 
         #endregion

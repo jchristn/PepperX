@@ -1,0 +1,357 @@
+namespace PepperX.Core.Scripting.Host
+{
+    using System;
+    using System.Collections.Concurrent;
+    using System.Collections.Generic;
+    using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Scripting.Cache;
+    using PepperX.Core.Settings;
+
+    /// <summary>
+    /// The scripts of a node: finds and stores them, waits for a slot, runs them, and stops them. Thread-safe.
+    /// </summary>
+    internal sealed class ScriptService
+    {
+        #region Internal-Members
+
+        /// <summary>Reply to a SHA-1 that is not known.</summary>
+        internal const string NoScript = "NOSCRIPT No matching script. Please use EVAL.";
+
+        /// <summary>Compiled scripts.</summary>
+        internal ScriptCache Cache { get; }
+
+        /// <summary>Running and waiting scripts.</summary>
+        internal ScriptAdmission Admission { get; }
+
+        /// <summary>
+        /// How long this node uses a script without telling the shared store. The store needs to know which scripts are in use,
+        /// and the node notices then that another one has flushed them. Default: 5 minutes. Minimum: 0.
+        /// </summary>
+        internal TimeSpan StoreInterval
+        {
+            get
+            {
+                return _StoreInterval;
+            }
+            set
+            {
+                ArgumentOutOfRangeException.ThrowIfLessThan(value, TimeSpan.Zero, nameof(StoreInterval));
+                _StoreInterval = value;
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        private readonly ScriptHost _Host;
+        private readonly ScriptingSettings _Settings;
+        private readonly IScriptMethods? _Store;
+        private readonly ConcurrentDictionary<ScriptControl, bool> _Running = new ConcurrentDictionary<ScriptControl, bool>();
+        private readonly ScriptCluster? _Cluster;
+        private TimeSpan _StoreInterval = TimeSpan.FromMinutes(5);
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="host">Compiles and runs scripts.</param>
+        /// <param name="settings">Settings. Changes apply to the next script.</param>
+        /// <param name="store">Scripts of all nodes, or null when this process has the only copy.</param>
+        /// <param name="cluster">The other nodes, or null when there are none. This object does not dispose it.</param>
+        internal ScriptService(ScriptHost host, ScriptingSettings settings, IScriptMethods? store, ScriptCluster? cluster)
+        {
+            _Host = host ?? throw new ArgumentNullException(nameof(host));
+            _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _Store = store;
+            _Cluster = cluster;
+            Cache = new ScriptCache(store == null);
+            Admission = new ScriptAdmission(Concurrency(settings), settings.MaxTotalMemoryBytes);
+            if (_Cluster != null)
+            {
+                _Cluster.Flushed = Cache.Flush;
+                _Cluster.Kill = KillLocal;
+            }
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// Wait for the right to run scripts. A transaction takes one slot for all its scripts, before its locks.
+        /// </summary>
+        /// <param name="access">Caller.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The slot.</returns>
+        /// <exception cref="ScriptBusyException">No slot became free within the busy threshold.</exception>
+        internal Task<ScriptSlot> EnterAsync(ScriptAccess access, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(access);
+            Admission.MaxConcurrent = Concurrency(_Settings);
+            return Admission.EnterAsync(access.Scope, 0, Lua.Runtime.LuaBudget.FirstReservation(_Settings.MaxMemoryBytes), TimeSpan.FromMilliseconds(_Settings.BusyReplyThresholdMs), token);
+        }
+
+        /// <summary>
+        /// Run a script for a caller.
+        /// </summary>
+        /// <param name="engine">Engine, or its view inside a transaction.</param>
+        /// <param name="context">The caller's context.</param>
+        /// <param name="command">Command.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Reply.</returns>
+        /// <exception cref="CommandException">The script did not start.</exception>
+        internal async Task<CommandReply> RunAsync(IDataTypeEngine engine, DataTypeContext context, ScriptCommand command, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(engine);
+            ArgumentNullException.ThrowIfNull(context);
+            ArgumentNullException.ThrowIfNull(command);
+            ScriptAccess access = context.Scripts ?? throw new CommandException("ERR scripts cannot run here");
+            if (command.Prepared != null) return await RunAsync(engine, context, command, command.Prepared, true, token).ConfigureAwait(false);
+            using (ScriptSlot slot = await EnterAsync(access, token).ConfigureAwait(false))
+            {
+                ScriptDefinition script = await ResolveAsync(access, command, null, token).ConfigureAwait(false);
+                return await RunAsync(engine, context, command, script, false, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Find or compile the script of a command. The caller has a slot.
+        /// </summary>
+        /// <param name="access">Caller.</param>
+        /// <param name="command">Command.</param>
+        /// <param name="batch">Scripts that earlier commands of the same transaction load, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Script.</returns>
+        /// <exception cref="CommandException">The script is not valid or not known.</exception>
+        internal async Task<ScriptDefinition> ResolveAsync(ScriptAccess access, ScriptCommand command, ScriptBatch? batch, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(access);
+            ArgumentNullException.ThrowIfNull(command);
+            byte[] text = command.Script.Script;
+            if (!command.IsSha)
+            {
+                ScriptDefinition evaluated = await StoreAsync(access.Scope, text, false, token).ConfigureAwait(false);
+                batch?.Add(evaluated);
+                return evaluated;
+            }
+
+            string? sha = NormalizeSha(text);
+            if (sha == null) throw new CommandException(NoScript);
+            ScriptDefinition? script = batch?.Find(sha);
+            if (script != null) return script;
+            if (batch != null && batch.IsFlushed) throw new CommandException(NoScript);
+
+            script = Cache.Find(access.Scope, sha, _StoreInterval, out bool stale);
+            if (script != null && (_Store == null || !stale)) return script;
+            if (_Store == null) throw new CommandException(NoScript);
+            byte[]? source = await _Store.ReadAsync(access.Scope, sha, token).ConfigureAwait(false);
+            if (source == null)
+            {
+                Cache.Remove(access.Scope, sha);
+                throw new CommandException(NoScript);
+            }
+            script ??= Compile(source, token);
+            Cache.Add(access.Scope, script, false, _Settings.MaxCachedScripts, _Settings.MaxCacheBytes);
+            return script;
+        }
+
+        /// <summary>
+        /// <c>SCRIPT LOAD</c>.
+        /// </summary>
+        /// <param name="access">Caller.</param>
+        /// <param name="source">Source.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The script.</returns>
+        /// <exception cref="CommandException">The script is not valid, or there is no room for it.</exception>
+        internal async Task<ScriptDefinition> LoadAsync(ScriptAccess access, byte[] source, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(access);
+            ArgumentNullException.ThrowIfNull(source);
+            using (ScriptSlot slot = await EnterAsync(access, token).ConfigureAwait(false))
+            {
+                return await StoreAsync(access.Scope, source, true, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Compile a script without storing it. The caller has a slot.
+        /// </summary>
+        /// <param name="source">Source.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Script.</returns>
+        /// <exception cref="CommandException">The script is not valid.</exception>
+        internal ScriptDefinition Compile(byte[] source, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            if (source.Length > _Settings.MaxScriptBytes) throw new CommandException("ERR the script has " + source.Length + " bytes; the limit is " + _Settings.MaxScriptBytes + " (Resp.Scripting.MaxScriptBytes)");
+            return _Host.Compile(source, Limits(), token);
+        }
+
+        /// <summary>
+        /// <c>SCRIPT EXISTS</c>.
+        /// </summary>
+        /// <param name="access">Caller.</param>
+        /// <param name="shas">SHA-1s as the caller wrote them.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Whether each exists, in order.</returns>
+        internal async Task<List<bool>> ExistsAsync(ScriptAccess access, IReadOnlyList<byte[]> shas, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(access);
+            ArgumentNullException.ThrowIfNull(shas);
+            List<string?> names = new List<string?>(shas.Count);
+            HashSet<string> wanted = new HashSet<string>(StringComparer.Ordinal);
+            foreach (byte[] text in shas)
+            {
+                string? sha = NormalizeSha(text);
+                names.Add(sha);
+                if (sha != null) wanted.Add(sha);
+            }
+
+            HashSet<string>? stored = _Store == null || wanted.Count == 0 ? null : await _Store.ExistingAsync(access.Scope, wanted, token).ConfigureAwait(false);
+            List<bool> exist = new List<bool>(names.Count);
+            foreach (string? sha in names) exist.Add(sha != null && (stored != null ? stored.Contains(sha) : Cache.Contains(access.Scope, sha)));
+            return exist;
+        }
+
+        /// <summary>
+        /// <c>SCRIPT FLUSH</c>.
+        /// </summary>
+        /// <param name="access">Caller.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task FlushAsync(ScriptAccess access, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(access);
+            if (_Store != null) await _Store.FlushAsync(access.Scope, token).ConfigureAwait(false);
+            Cache.Flush(access.Scope);
+            if (_Cluster != null) await _Cluster.SendFlushAsync(access.Scope, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// <c>SCRIPT KILL</c> and <c>FUNCTION KILL</c>, on every node.
+        /// </summary>
+        /// <param name="access">Caller.</param>
+        /// <param name="containerId">The container that the caller has selected.</param>
+        /// <param name="functions">Whether to stop functions instead of scripts.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The most important result.</returns>
+        internal async Task<ScriptKillResultEnum> KillAsync(ScriptAccess access, string containerId, bool functions, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(access);
+            ScriptKillResultEnum here = KillLocal(access.Scope, containerId, functions);
+            if (_Cluster == null) return here;
+            ScriptKillResultEnum elsewhere = await _Cluster.KillAsync(access.Scope, containerId, functions, token).ConfigureAwait(false);
+            return elsewhere > here ? elsewhere : here;
+        }
+
+        /// <summary>
+        /// Stop the scripts of a scope that run in a container, or may reach it, and have passed the busy threshold.
+        /// </summary>
+        /// <param name="scope">Script scope.</param>
+        /// <param name="containerId">Container.</param>
+        /// <param name="functions">Whether to stop functions instead of scripts.</param>
+        /// <returns>The most important result.</returns>
+        internal ScriptKillResultEnum KillLocal(string scope, string containerId, bool functions)
+        {
+            ArgumentNullException.ThrowIfNull(scope);
+            ArgumentNullException.ThrowIfNull(containerId);
+            TimeSpan threshold = TimeSpan.FromMilliseconds(_Settings.BusyReplyThresholdMs);
+            ScriptKillResultEnum result = ScriptKillResultEnum.None;
+            foreach (KeyValuePair<ScriptControl, bool> entry in _Running)
+            {
+                ScriptControl script = entry.Key;
+                if (!String.Equals(script.Scope, scope, StringComparison.Ordinal) || script.FunctionName != null != functions) continue;
+                if (!script.ReachesOtherDatabases && !String.Equals(script.ContainerId, containerId, StringComparison.Ordinal)) continue;
+                if (script.Elapsed < threshold) continue;
+                ScriptKillResultEnum one = script.Kill();
+                if (one > result) result = one;
+            }
+            return result;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static int Concurrency(ScriptingSettings settings)
+        {
+            return settings.MaxConcurrent == 0 ? Environment.ProcessorCount : settings.MaxConcurrent;
+        }
+
+        private static string? NormalizeSha(byte[] text)
+        {
+            if (text.Length != 40) return null;
+            foreach (byte b in text)
+            {
+                if (!Char.IsAsciiHexDigit((char)b)) return null;
+            }
+            return Encoding.ASCII.GetString(text).ToLowerInvariant();
+        }
+
+        private ScriptLimits Limits()
+        {
+            return new ScriptLimits
+            {
+                MaxDuration = _Settings.MaxDurationMs == 0 ? TimeSpan.MaxValue : TimeSpan.FromMilliseconds(_Settings.MaxDurationMs),
+                MaxMemoryBytes = _Settings.MaxMemoryBytes,
+                MaxCommands = _Settings.MaxCommandsPerScript,
+                MaxReplyDepth = _Settings.MaxReplyDepth,
+                Pool = Admission.Memory
+            };
+        }
+
+        private async Task<ScriptDefinition> StoreAsync(string scope, byte[] source, bool loaded, CancellationToken token)
+        {
+            string sha = ScriptHost.Sha(source);
+            ScriptDefinition? script = Cache.Find(scope, sha, _StoreInterval, out bool stale);
+            if (script != null && !loaded && (_Store == null || !stale)) return script;
+
+            script ??= Compile(source, token);
+            bool stored = _Store == null || await _Store.StoreAsync(scope, sha, source, loaded, _Settings.MaxCachedScripts, _Settings.MaxCacheBytes, token).ConfigureAwait(false);
+            if (stored) stored = Cache.Add(scope, script, loaded, _Settings.MaxCachedScripts, _Settings.MaxCacheBytes);
+            if (!stored) throw new CommandException("ERR there is no room for another script; the loaded scripts use " + _Settings.MaxCacheBytes + " bytes (Resp.Scripting.MaxCacheBytes). Use SCRIPT FLUSH");
+            return script;
+        }
+
+        private async Task<CommandReply> RunAsync(IDataTypeEngine engine, DataTypeContext context, ScriptCommand command, ScriptDefinition script, bool inTransaction, CancellationToken token)
+        {
+            ScriptControl control = new ScriptControl(context.Scripts!.Scope, context.Container.Id, null, command.Command, engine.Mode == ServerModeEnum.Durable)
+            {
+                ReachesOtherDatabases = script.Code.ReachReason != null
+            };
+            ScriptCall call = new ScriptCall(script, context)
+            {
+                Keys = command.Script.Keys,
+                Arguments = command.Script.Arguments,
+                ReadOnly = command.IsReadOnly,
+                Limits = Limits(),
+                Policy = context.Scripts.Policy,
+                Control = control,
+                InTransaction = inTransaction
+            };
+            _Running[control] = true;
+            try
+            {
+                ScriptResult result = await _Host.ExecuteAsync(engine, call, token).ConfigureAwait(false);
+                return result.Reply;
+            }
+            finally
+            {
+                _Running.TryRemove(control, out bool _);
+            }
+        }
+
+        #endregion
+    }
+}

@@ -5,6 +5,7 @@ namespace PepperX.Core.DataTypes
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Enums;
     using PepperX.Core.Resp;
+    using PepperX.Core.Scripting;
 
     /// <summary>
     /// Every command PepperX accepts over RESP, with its metadata, available without PepperX.Server: the data-type
@@ -47,7 +48,7 @@ namespace PepperX.Core.DataTypes
 
         #region Private-Members
 
-        private static readonly Lazy<RespCommandTable> _Table = new Lazy<RespCommandTable>(() => new RespCommandTable(RespServerCommandNames.All, DataTypeCommandParser.Specs, null, RespServerCommandNames.Extensions));
+        private static readonly Lazy<RespCommandTable> _Table = new Lazy<RespCommandTable>(() => new RespCommandTable(RespServerCommandNames.All, Specs(), null, RespServerCommandNames.Extensions));
         private static readonly Lazy<IReadOnlyList<RespCommandSpec>> _AllWithSubcommands = new Lazy<IReadOnlyList<RespCommandSpec>>(() => _Table.Value.AllWithSubcommands());
 
         #endregion
@@ -135,6 +136,13 @@ namespace PepperX.Core.DataTypes
         #endregion
 
         #region Private-Methods
+
+        private static List<DataTypeCommandSpec> Specs()
+        {
+            List<DataTypeCommandSpec> specs = new List<DataTypeCommandSpec>(DataTypeCommandParser.Specs);
+            specs.AddRange(ScriptCommandParser.Specs);
+            return specs;
+        }
 
         private static int LowerAscii(int c)
         {

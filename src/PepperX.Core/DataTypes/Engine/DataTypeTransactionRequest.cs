@@ -72,7 +72,7 @@ namespace PepperX.Core.DataTypes.Engine
             List<string> ids = new List<string>();
             foreach (DataTypeTransactionEntry e in Entries)
             {
-                if (e.Command.Spec.IsContainerWide && !ids.Contains(e.Context.Container.Id)) ids.Add(e.Context.Container.Id);
+                if (e.Command.IsContainerWide && !ids.Contains(e.Context.Container.Id)) ids.Add(e.Context.Container.Id);
             }
             return ids;
         }

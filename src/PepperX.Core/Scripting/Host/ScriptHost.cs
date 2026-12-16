@@ -130,8 +130,9 @@ namespace PepperX.Core.Scripting.Host
             {
                 await engine.ScriptExecuteAsync(request.Context, execution, token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (result != null && !token.IsCancellationRequested)
+            catch (OperationCanceledException e) when (result != null && !token.IsCancellationRequested)
             {
+                if (request.InTransaction && engine.Mode == ServerModeEnum.Durable) throw new ScriptLimitException(result.Reply.AsString() ?? String.Empty, e);
                 // Stopped at a limit: the result says which.
             }
             return result!;
@@ -165,8 +166,13 @@ namespace PepperX.Core.Scripting.Host
             {
                 // The budget stops Lua code. This stops a command that waits, such as one on a database lock.
                 using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-                deadline.CancelAfter(request.Limits.MaxDuration);
+                if (request.Limits.MaxDuration != TimeSpan.MaxValue) deadline.CancelAfter(request.Limits.MaxDuration);
                 state.Budget.Start(request.Limits.MaxMemoryBytes, request.Limits.MaxDuration, token, request.Limits.Pool);
+                request.Control?.Start(() =>
+                {
+                    state.Budget.RequestAbort();
+                    _ = deadline.CancelAsync();
+                });
                 try
                 {
                     ScriptSandbox.SetArguments(state, ToTable(request.Keys, state.Budget), ToTable(request.Arguments, state.Budget));
@@ -179,15 +185,21 @@ namespace PepperX.Core.Scripting.Host
                 {
                     string message = await DescribeAsync(state, e, deadline.Token).ConfigureAwait(false);
                     reusable = true;
-                    return new ScriptResult(Error(message + Suffix(script, e)), ScriptOutcomeEnum.Error, run.Commands, run.Wrote);
+                    return new ScriptResult(Error(message + Suffix(script, e.OriginSource, e.OriginLine)), ScriptOutcomeEnum.Error, run.Commands, run.Wrote);
+                }
+                finally
+                {
+                    // Before the state serves another script.
+                    request.Control?.End();
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException e)
             {
                 if (run.Failure != null) ExceptionDispatchInfo.Throw(run.Failure);
                 token.ThrowIfCancellationRequested();
-                ScriptOutcomeEnum outcome = run.Stopped ?? (state.Budget.Reason == LuaAbortReason.Memory ? ScriptOutcomeEnum.MemoryLimit : ScriptOutcomeEnum.TimeLimit);
-                return new ScriptResult(Error(StopMessage(outcome, request.Limits) + " script: " + script.Sha), outcome, run.Commands, run.Wrote);
+                LuaCanceledException? stopped = e as LuaCanceledException;
+                ScriptOutcomeEnum outcome = run.Stopped ?? (request.Control != null && request.Control.IsKilled ? ScriptOutcomeEnum.Killed : state.Budget.Reason == LuaAbortReason.Memory ? ScriptOutcomeEnum.MemoryLimit : ScriptOutcomeEnum.TimeLimit);
+                return new ScriptResult(Error(StopMessage(outcome, request.Limits) + Suffix(script, stopped?.OriginSource, stopped?.OriginLine ?? -1)), outcome, run.Commands, run.Wrote);
             }
             finally
             {
@@ -249,11 +261,11 @@ namespace PepperX.Core.Scripting.Host
             return "ERR " + value.ToLuaString(state.Platform.NumberFormat);
         }
 
-        private static string Suffix(ScriptDefinition script, LuaRuntimeException error)
+        private static string Suffix(ScriptDefinition script, string? source, int line)
         {
             string suffix = " script: " + script.Sha;
-            if (error.OriginSource == null) return suffix;
-            return suffix + ", on " + error.OriginSource + ":" + error.OriginLine.ToString(CultureInfo.InvariantCulture) + ".";
+            if (source == null) return suffix;
+            return suffix + ", on " + source + ":" + line.ToString(CultureInfo.InvariantCulture) + ".";
         }
 
         private static string StopMessage(ScriptOutcomeEnum outcome, ScriptLimits limits)

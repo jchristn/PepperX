@@ -60,11 +60,16 @@ namespace PepperX.Server.Api.Resp
             for (int i = 2; i < args.Count; i++)
             {
                 byte[] pattern = args[i];
+                bool literal = pattern.AsSpan().IndexOfAny((byte)'*', (byte)'?', (byte)'[') < 0;
                 foreach (Parameter p in _Parameters)
                 {
-                    if (!GlobPattern.IsMatch(pattern, Encoding.ASCII.GetBytes(p.Name), true)) continue;
-                    if (!seen.Add(p.Name)) continue;
-                    entries.Add(new KeyValuePair<CommandReply, CommandReply>(CommandReply.Bulk(p.Name), CommandReply.Bulk(p.Get())));
+                    foreach (string? name in new string?[] { p.Name, p.Alias })
+                    {
+                        if (name == null || !GlobPattern.IsMatch(pattern, Encoding.ASCII.GetBytes(name), true)) continue;
+                        if (!seen.Add(name)) continue;
+                        // Redis repeats a name without wildcards as the caller wrote it.
+                        entries.Add(new KeyValuePair<CommandReply, CommandReply>(literal ? CommandReply.Bulk(pattern) : CommandReply.Bulk(name), CommandReply.Bulk(p.Get())));
+                    }
                 }
             }
             return CommandReply.MapOf(entries);
@@ -81,14 +86,16 @@ namespace PepperX.Server.Api.Resp
 
             List<Parameter> targets = new List<Parameter>();
             List<string> values = new List<string>();
+            List<string> names = new List<string>();
             HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 2; i + 1 < args.Count; i += 2)
             {
                 string name = Encoding.UTF8.GetString(args[i]).ToLowerInvariant();
                 Parameter? p = Find(name);
                 if (p == null) return CommandReply.Error("ERR Unknown option or number of arguments for CONFIG SET - '" + Encoding.UTF8.GetString(args[i]) + "'");
-                if (!seen.Add(p.Name)) return Failed(p.Name, "duplicate parameter");
+                if (!seen.Add(p.Name)) return Failed(name, "duplicate parameter");
                 targets.Add(p);
+                names.Add(name);
                 values.Add(Encoding.UTF8.GetString(args[i + 1]));
             }
 
@@ -96,9 +103,9 @@ namespace PepperX.Server.Api.Resp
             {
                 for (int i = 0; i < targets.Count; i++)
                 {
-                    if (targets[i].Validate == null) return Failed(targets[i].Name, "can't set immutable config");
+                    if (targets[i].Validate == null) return Failed(names[i], "can't set immutable config");
                     string? error = targets[i].Validate!(values[i]);
-                    if (error != null) return Failed(targets[i].Name, error);
+                    if (error != null) return Failed(names[i], error);
                 }
                 for (int i = 0; i < targets.Count; i++) targets[i].Apply!(values[i]);
             }
@@ -275,6 +282,19 @@ namespace PepperX.Server.Api.Resp
                     _Handler.Settings.Resp.MaxValueBytes = bytes;
                 });
 
+            Add("busy-reply-threshold", () => _Handler.Settings.Resp.Scripting.BusyReplyThresholdMs.ToString(CultureInfo.InvariantCulture),
+                (string v) =>
+                {
+                    string? error = IntegerInRange(v, 0, Int64.MaxValue);
+                    if (error != null) return error;
+                    return Int64.Parse(v, CultureInfo.InvariantCulture) > Int32.MaxValue ? "argument must be at most " + Int32.MaxValue.ToString(CultureInfo.InvariantCulture) : null;
+                },
+                (string v) =>
+                {
+                    _Handler.Settings.Resp.Scripting.BusyReplyThresholdMs = Int32.Parse(v, CultureInfo.InvariantCulture);
+                    if (store != null) store.BusyReplyThresholdMs = _Handler.Settings.Resp.Scripting.BusyReplyThresholdMs;
+                }, "lua-time-limit");
+
             Add("timeout", () => _Timeout, (string v) => IntegerInRange(v, 0, Int32.MaxValue), (string v) => _Timeout = v);
             Add("maxclients", () => _MaxClients, (string v) => IntegerInRange(v, 1, Int32.MaxValue), (string v) => _MaxClients = v);
             Add("hz", () => _Hz, (string v) => IntegerInRange(v, 0, Int32.MaxValue), (string v) => _Hz = Math.Clamp(Int32.Parse(v, CultureInfo.InvariantCulture), 1, 500).ToString(CultureInfo.InvariantCulture));
@@ -330,9 +350,9 @@ namespace PepperX.Server.Api.Resp
             return null;
         }
 
-        private void Add(string name, Func<string> get, Func<string, string?> validate, Action<string> apply)
+        private void Add(string name, Func<string> get, Func<string, string?> validate, Action<string> apply, string? alias = null)
         {
-            _Parameters.Add(new Parameter(name, null, get, validate, apply));
+            _Parameters.Add(new Parameter(name, alias, get, validate, apply));
         }
 
         private void ReadOnly(string name, Func<string> get, string? alias = null)

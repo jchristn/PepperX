@@ -22,6 +22,8 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Resp;
+    using PepperX.Core.Scripting;
+    using PepperX.Core.Scripting.Host;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
@@ -107,6 +109,11 @@ namespace PepperX.Server.Api.Resp
         internal BlockingRegistry Blocking => _Blocking;
 
         /// <summary>
+        /// Scripts of this node, or null when <c>Resp.Scripting.Enabled</c> is false.
+        /// </summary>
+        internal ScriptService? Scripts => _Scripts?.Service;
+
+        /// <summary>
         /// The marker a command returns when it wrote its own frames (subscribe and unsubscribe) or a raw reply.
         /// </summary>
         internal static readonly CommandReply NoReply = CommandReply.Simple("PEPPERX-NO-REPLY");
@@ -154,10 +161,18 @@ namespace PepperX.Server.Api.Resp
         private readonly bool _OwnsBlocking;
         private readonly TransactionCoordinator _Transactions;
         private readonly RespPubSubCommands _PubSub;
+        private readonly RespScriptCommands _ScriptCommands;
+        private readonly ScriptAccess? _Scripts = null;
+        private readonly ScriptCluster? _ScriptCluster = null;
 
         private static readonly HashSet<string> _ImmediateInMulti = new HashSet<string>(StringComparer.Ordinal)
         {
             "exec", "discard", "multi", "watch", "quit", "reset"
+        };
+
+        private static readonly HashSet<string> _ScriptCommandNames = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "eval", "eval_ro", "evalsha", "evalsha_ro", "script"
         };
 
         private readonly ConcurrentDictionary<Guid, RespConnectionState> _States = new ConcurrentDictionary<Guid, RespConnectionState>();
@@ -204,11 +219,25 @@ namespace PepperX.Server.Api.Resp
             _Store = store;
             _Logging = logging;
             _NodeId = nodeId ?? String.Empty;
-            _Table = new RespCommandTable(RespServerCommands.Names, DataTypeCommandParser.Specs, null, RespServerCommands.Extensions);
+            List<DataTypeCommandSpec> specs = new List<DataTypeCommandSpec>(DataTypeCommandParser.Specs);
+            specs.AddRange(ScriptCommandParser.Specs);
+            _Table = new RespCommandTable(RespServerCommands.Names, specs, _RespSettings.Scripting.Enabled ? null : _ScriptCommandNames, RespServerCommands.Extensions);
             _Server = new RespServerCommands(this);
             _Resolver = new RespContainerResolver(this);
             _Transactions = new TransactionCoordinator(engine, settings.Resp);
             _PubSub = new RespPubSubCommands(this);
+            _ScriptCommands = new RespScriptCommands(this);
+            if (!_RespSettings.Scripting.Enabled) return;
+
+            if (db.Scripts != null) _ScriptCluster = new ScriptCluster(db.Events, db.Nodes, _NodeId, logging);
+            int states = Math.Max(Environment.ProcessorCount, _RespSettings.Scripting.MaxConcurrent);
+            ScriptHost host = new ScriptHost(_Table, new RespScriptServer(this, _Server, _PubSub, logging), RespInfoBuilder.RedisVersion, states);
+            _Scripts = new ScriptAccess(new ScriptService(host, _RespSettings.Scripting, db.Scripts, _ScriptCluster), String.Empty, null);
+            // A script keeps its thread while it computes. With this many more threads at once, scripts cannot hold up the
+            // commands of other clients, and the operating system divides the processors between them.
+            ThreadPool.GetMinThreads(out int workers, out int completions);
+            ThreadPool.SetMinThreads(Math.Max(workers, Environment.ProcessorCount + states), completions);
+            if (store != null) store.BusyReplyThresholdMs = _RespSettings.Scripting.BusyReplyThresholdMs;
         }
 
         #endregion
@@ -259,6 +288,7 @@ namespace PepperX.Server.Api.Resp
         public void Start()
         {
             _Cts = new CancellationTokenSource();
+            _ScriptCluster?.Start();
             PepperX.Core.Settings.ProxyProtocolSettings proxy = _RespSettings.ProxyProtocol;
 
             // RedisRespServer's listener with Redis framing. Bulk terminators are validated and the argument count is
@@ -302,6 +332,7 @@ namespace PepperX.Server.Api.Resp
             {
                 try { state.Closing.Cancel(); } catch (ObjectDisposedException) { }
             }
+            _ScriptCluster?.Dispose();
             if (_OwnsBlocking) _Blocking.Dispose();
             if (_OwnsBroker) _Broker.Dispose();
             try { _Listener?.Stop(); } catch (Exception) { }
@@ -440,6 +471,7 @@ namespace PepperX.Server.Api.Resp
             context.NoTouch = state.NoTouch;
             context.ContainerResolver = _Resolver;
             context.SharesBuffers = true;
+            context.Scripts = _Scripts;
             return context;
         }
 
@@ -502,6 +534,18 @@ namespace PepperX.Server.Api.Resp
         }
 
         /// <summary>
+        /// What a connection may do with scripts.
+        /// </summary>
+        /// <param name="state">Connection.</param>
+        /// <returns>Access.</returns>
+        /// <exception cref="InvalidOperationException">Scripts are off, so no script command can get here.</exception>
+        internal ScriptAccess ScriptAccessFor(RespConnectionState state)
+        {
+            ArgumentNullException.ThrowIfNull(state);
+            return _Scripts ?? throw new InvalidOperationException("Scripts are off.");
+        }
+
+        /// <summary>
         /// The pub/sub side of a connection, created (with queued output) on first use.
         /// </summary>
         /// <param name="state">Connection.</param>
@@ -548,6 +592,7 @@ namespace PepperX.Server.Api.Resp
             context.NoTouch = state.NoTouch;
             context.ContainerResolver = _Resolver;
             context.SharesBuffers = true;
+            context.Scripts = _Scripts;
             return context;
         }
 
@@ -664,6 +709,15 @@ namespace PepperX.Server.Api.Resp
                         ResetConnection(state);
                         reply = await _Server.ExecuteAsync(target, args, state, token).ConfigureAwait(false);
                         break;
+                    case "script":
+                    case "script|load":
+                    case "script|exists":
+                    case "script|flush":
+                    case "script|kill":
+                    case "script|debug":
+                    case "script|help":
+                        reply = await _ScriptCommands.ExecuteAsync(target, args, state, token).ConfigureAwait(false);
+                        break;
                     default:
                         if (target.IsServerCommand)
                         {
@@ -671,7 +725,7 @@ namespace PepperX.Server.Api.Resp
                         }
                         else
                         {
-                            reply = await RunDataTypeAsync(args, state, inExec, token).ConfigureAwait(false);
+                            reply = await RunDataTypeAsync(target, args, state, inExec, token).ConfigureAwait(false);
                         }
                         break;
                 }
@@ -693,11 +747,12 @@ namespace PepperX.Server.Api.Resp
             return reply;
         }
 
-        private async ValueTask<CommandReply> RunDataTypeAsync(IReadOnlyList<byte[]> args, RespConnectionState state, bool inExec, CancellationToken token)
+        private async ValueTask<CommandReply> RunDataTypeAsync(RespCommandSpec spec, IReadOnlyList<byte[]> args, RespConnectionState state, bool inExec, CancellationToken token)
         {
-            DataTypeCommand command = DataTypeCommandParser.Parse(ToMemory(args), true);
+            DataTypeCommand command = Parse(spec, args);
             DataTypeContext context = await ContextAsync(state, token).ConfigureAwait(false);
             context.CanBlock = !inExec;
+            if (command is ScriptCommand) return await RunScriptAsync(command, context, state, token).ConfigureAwait(false);
             CommandReply reply = await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
             if (inExec || !command.IsBlockingMiss(reply)) return reply;
             return await BlockAsync(command, context, state, token).ConfigureAwait(false);
@@ -843,6 +898,25 @@ namespace PepperX.Server.Api.Resp
             return CommandReply.Ok;
         }
 
+        private static DataTypeCommand Parse(RespCommandSpec spec, IReadOnlyList<byte[]> args)
+        {
+            // The scripts' table entries are not in the parser's own table, which REST, WebSockets, and MCP use too.
+            if (spec.DataTypeSpec != null && spec.DataTypeSpec.Family == DataTypeFamilyEnum.Script) return spec.DataTypeSpec.Parse(new CommandArguments(ToMemory(args), true));
+            return DataTypeCommandParser.Parse(ToMemory(args), true);
+        }
+
+        private async Task<CommandReply> RunScriptAsync(DataTypeCommand command, DataTypeContext context, RespConnectionState state, CancellationToken token)
+        {
+            // Redis makes room before every command. The script itself cannot, because it holds its container.
+            if (_Store != null) HasMemoryFor();
+            using (CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, state.Closing.Token))
+            {
+                // The connection's reader goes on, so that it notices when the client leaves.
+                await Task.Yield();
+                return await command.ExecuteAsync(_Engine, context, linked.Token).ConfigureAwait(false);
+            }
+        }
+
         private async Task<CommandReply> WatchAsync(IReadOnlyList<byte[]> args, RespConnectionState state, CancellationToken token)
         {
             if (state.Transaction.InMulti) return CommandReply.Error("ERR WATCH inside MULTI is not allowed");
@@ -893,6 +967,7 @@ namespace PepperX.Server.Api.Resp
             List<RespCommandSpec?> slotSpec = new List<RespCommandSpec?>(queued.Count);
             int database = state.DatabaseIndex;
             string? containerName = state.ContainerName;
+            bool hasScripts = false;
             foreach (IReadOnlyList<byte[]> q in queued)
             {
                 RespCommandSpec? spec;
@@ -930,9 +1005,10 @@ namespace PepperX.Server.Api.Resp
 
                 try
                 {
-                    DataTypeCommand command = DataTypeCommandParser.Parse(ToMemory(q), true);
+                    DataTypeCommand command = Parse(spec, q);
                     DataTypeContext context = await ContextAsync(state, database, containerName, token).ConfigureAwait(false);
                     context.CanBlock = false;
+                    if (command is ScriptCommand) hasScripts = true;
                     slotEntry.Add(entries.Count);
                     slotReply.Add(null);
                     slotSpec.Add(spec);
@@ -950,7 +1026,20 @@ namespace PepperX.Server.Api.Resp
             DataTypeTransactionResult result;
             if (entries.Count > 0)
             {
-                result = await _Transactions.ExecuteAsync(state.Transaction, own, entries, token).ConfigureAwait(false);
+                try
+                {
+                    result = hasScripts
+                        ? await ExecScriptsAsync(state, own, queued, slotSpec, slotEntry, entries, token).ConfigureAwait(false)
+                        : await _Transactions.ExecuteAsync(state.Transaction, own, entries, token).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is ScriptBusyException || e is ScriptLimitException)
+                {
+                    state.Transaction.EndMulti();
+                    state.Transaction.Unwatch();
+                    DataTypeTelemetry.RecordTransaction(DataTypeTelemetry.OutcomeExecAborted);
+                    string reason = e.Message.StartsWith("ERR ", StringComparison.Ordinal) ? e.Message.Substring(4) : e.Message;
+                    return CommandReply.Error("EXECABORT Transaction discarded because of: " + reason);
+                }
             }
             else
             {
@@ -1017,6 +1106,40 @@ namespace PepperX.Server.Api.Resp
             }
             state.RawReply = buffer.WrittenSpan.ToArray();
             return NoReply;
+        }
+
+        private async Task<DataTypeTransactionResult> ExecScriptsAsync(RespConnectionState state, DataTypeContext own, List<IReadOnlyList<byte[]>> queued, List<RespCommandSpec?> specs, List<int> slotEntry, List<DataTypeTransactionEntry> entries, CancellationToken token)
+        {
+            ScriptAccess access = ScriptAccessFor(state);
+            if (_Store != null) HasMemoryFor();
+            using (CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, state.Closing.Token))
+            {
+                // The connection's reader goes on, so that it notices when the client leaves.
+                await Task.Yield();
+
+                // One slot and every compiled script first, so that the transaction waits for neither while it holds locks.
+                using (ScriptSlot slot = await access.Service.EnterAsync(access, linked.Token).ConfigureAwait(false))
+                {
+                    ScriptBatch batch = new ScriptBatch();
+                    for (int i = 0; i < queued.Count; i++)
+                    {
+                        ScriptCommand? script = slotEntry[i] >= 0 ? entries[slotEntry[i]].Command as ScriptCommand : null;
+                        try
+                        {
+                            if (script != null) script.Prepared = await access.Service.ResolveAsync(access, script, batch, linked.Token).ConfigureAwait(false);
+                            else if (specs[i]?.Name == "script|load") batch.Add(access.Service.Compile(queued[i][2], linked.Token));
+                            else if (specs[i]?.Name == "script|flush") batch.Flush();
+                        }
+                        catch (CommandException e)
+                        {
+                            // The command answers it in its place. SCRIPT LOAD compiles again when its turn comes.
+                            if (script != null) script.PreparationError = e;
+                        }
+                    }
+
+                    return await _Transactions.ExecuteAsync(state.Transaction, own, entries, linked.Token).ConfigureAwait(false);
+                }
+            }
         }
 
         private void ResetConnection(RespConnectionState state)

@@ -89,6 +89,15 @@ namespace PepperX.Core.DataTypes.Engine
 
         #endregion
 
+        #region Internal-Members
+
+        /// <summary>
+        /// What the caller may do with scripts, or null when it may not run any.
+        /// </summary>
+        internal PepperX.Core.Scripting.Host.ScriptAccess? Scripts { get; set; } = null;
+
+        #endregion
+
         #region Private-Members
 
         private DateTime? _NowUtc = null;
@@ -126,6 +135,7 @@ namespace PepperX.Core.DataTypes.Engine
             copy.BlockTimedOut = BlockTimedOut;
             copy.ContainerResolver = ContainerResolver;
             copy.SharesBuffers = SharesBuffers;
+            copy.Scripts = Scripts;
             return copy;
         }
 

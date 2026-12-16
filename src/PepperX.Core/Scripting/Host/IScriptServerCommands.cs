@@ -1,10 +1,10 @@
 namespace PepperX.Core.Scripting.Host
 {
+    using System;
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes;
-    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Resp;
 
     /// <summary>
@@ -25,10 +25,18 @@ namespace PepperX.Core.Scripting.Host
         /// </summary>
         /// <param name="spec">The command, or the subcommand when it has one.</param>
         /// <param name="args">Arguments, index 0 being the command name.</param>
-        /// <param name="context">The script's context, with the container that it has selected.</param>
+        /// <param name="session">The running script, whose context has the container that it has selected.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Reply.</returns>
-        Task<CommandReply> ExecuteAsync(RespCommandSpec spec, IReadOnlyList<byte[]> args, DataTypeContext context, CancellationToken token = default);
+        Task<CommandReply> ExecuteAsync(RespCommandSpec spec, IReadOnlyList<byte[]> args, IScriptSession session, CancellationToken token = default);
+
+        /// <summary>
+        /// Count a command that a script has called.
+        /// </summary>
+        /// <param name="spec">The command, or the subcommand when it has one.</param>
+        /// <param name="elapsed">How long it took, or null when it was refused before it ran.</param>
+        /// <param name="reply">Its reply.</param>
+        void Record(RespCommandSpec spec, TimeSpan? elapsed, CommandReply reply);
 
         /// <summary>
         /// Write a message of <c>redis.log</c> to the server's log. The text is already shortened and has no control characters.

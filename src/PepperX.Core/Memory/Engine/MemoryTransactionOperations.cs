@@ -8,6 +8,7 @@ namespace PepperX.Core.Memory.Engine
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.KeySpace;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Scripting;
 
     /// <summary>
     /// Memory-mode transactions (<see cref="IDataTypeTransactionEngine"/>, D10): the batch takes the gates of every
@@ -64,52 +65,28 @@ namespace PepperX.Core.Memory.Engine
             List<string> touched = new List<string>();
             foreach (DataTypeTransactionEntry entry in request.Entries)
             {
-                if (entry.Command.Spec.IsWrite) _Core.EnsureContainer(entry.Context.Container);
+                if (entry.Command.MayWrite) _Core.EnsureContainer(entry.Context.Container);
                 if (!touched.Contains(entry.Context.Container.Id)) touched.Add(entry.Context.Container.Id);
             }
 
-            MemoryDataTypeEngine view = _Core.InTransaction ? _Engine : _Engine.CreateTransactionView(new MemoryWriteScope(wide, false, false));
             MemoryGateAudit.Begin();
+            if (!_Core.InTransaction && ReachesOtherDatabases(request))
+            {
+                // A script that may use any database needs every gate, and then no command needs a lock of its own.
+                MemoryDataTypeEngine all = _Engine.CreateTransactionView(new MemoryWriteScope(Array.Empty<string>(), false, true));
+                using (MemoryAllContainersLock held = await MemoryAllContainersLock.AcquireAsync(_Core.Store, null, token).ConfigureAwait(false))
+                {
+                    await RunAsync(all, request, result, token).ConfigureAwait(false);
+                }
+
+                return result;
+            }
+
+            MemoryDataTypeEngine view = _Core.InTransaction ? _Engine : _Engine.CreateTransactionView(new MemoryWriteScope(wide, false, false));
             using (MemoryMultiLock held = await LockAsync(request, keys, wide, touched, token).ConfigureAwait(false))
             {
-                foreach (DataTypeWatch watch in request.Watches)
-                {
-                    KeyVersionResult current = CurrentVersion(watch.Container, watch.Key);
-                    if (!watch.IsUnchanged(current))
-                    {
-                        result.Executed = false;
-                        return result;
-                    }
-                }
-
-                result.Executed = true;
-                DateTime now = _Core.ClockUtc;
-                foreach (DataTypeTransactionEntry entry in request.Entries)
-                {
-                    // One clock for the whole EXEC, as Redis freezes time for a transaction.
-                    DataTypeContext entryContext = entry.Context;
-                    if (!entryContext.NowUtc.HasValue)
-                    {
-                        entryContext = entry.Context.Clone();
-                        entryContext.NowUtc = now;
-                    }
-
-                    CommandReply reply;
-                    try
-                    {
-                        reply = await entry.Command.ExecuteAsync(view, entryContext, token).ConfigureAwait(false);
-                    }
-                    catch (CommandException e)
-                    {
-                        reply = CommandReply.Error(e.Message);
-                    }
-                    catch (InsufficientStorageException)
-                    {
-                        reply = CommandReply.Error(RedisErrors.OutOfMemory);
-                    }
-
-                    result.Replies.Add(reply);
-                }
+                if (!_Core.InTransaction) MarkScripts(request);
+                await RunAsync(view, request, result, token).ConfigureAwait(false);
             }
 
             return result;
@@ -118,6 +95,70 @@ namespace PepperX.Core.Memory.Engine
         #endregion
 
         #region Private-Methods
+
+        private async Task RunAsync(MemoryDataTypeEngine view, DataTypeTransactionRequest request, DataTypeTransactionResult result, CancellationToken token)
+        {
+            foreach (DataTypeWatch watch in request.Watches)
+            {
+                KeyVersionResult current = CurrentVersion(watch.Container, watch.Key);
+                if (!watch.IsUnchanged(current))
+                {
+                    result.Executed = false;
+                    return;
+                }
+            }
+
+            result.Executed = true;
+            DateTime now = _Core.ClockUtc;
+            foreach (DataTypeTransactionEntry entry in request.Entries)
+            {
+                // One clock for the whole EXEC, as Redis freezes time for a transaction.
+                DataTypeContext entryContext = entry.Context;
+                if (!entryContext.NowUtc.HasValue)
+                {
+                    entryContext = entry.Context.Clone();
+                    entryContext.NowUtc = now;
+                }
+
+                CommandReply reply;
+                try
+                {
+                    reply = await entry.Command.ExecuteAsync(view, entryContext, token).ConfigureAwait(false);
+                }
+                catch (CommandException e)
+                {
+                    reply = CommandReply.Error(e.Message);
+                }
+                catch (InsufficientStorageException)
+                {
+                    reply = CommandReply.Error(RedisErrors.OutOfMemory);
+                }
+
+                result.Replies.Add(reply);
+            }
+        }
+
+        private static bool ReachesOtherDatabases(DataTypeTransactionRequest request)
+        {
+            foreach (DataTypeTransactionEntry entry in request.Entries)
+            {
+                if (entry.Command.ReachesOtherDatabases) return true;
+            }
+
+            return false;
+        }
+
+        private void MarkScripts(DataTypeTransactionRequest request)
+        {
+            // Callers that wait for this container then get BUSY, as they do for a script on its own.
+            MemoryScriptHold? hold = null;
+            foreach (DataTypeTransactionEntry entry in request.Entries)
+            {
+                if (entry.Command is not ScriptCommand) continue;
+                hold ??= new MemoryScriptHold(null);
+                _Core.FindContainer(entry.Context.Container)?.Gate.SetScriptHold(hold);
+            }
+        }
 
         private async Task<MemoryMultiLock> LockAsync(DataTypeTransactionRequest request, List<DataTypeLockKey> keys, List<string> wide, List<string> touched, CancellationToken token)
         {
@@ -131,7 +172,7 @@ namespace PepperX.Core.Memory.Engine
                 held.Dispose();
                 foreach (DataTypeTransactionEntry entry in request.Entries)
                 {
-                    if (entry.Command.Spec.IsWrite) _Core.EnsureContainer(entry.Context.Container);
+                    if (entry.Command.MayWrite) _Core.EnsureContainer(entry.Context.Container);
                 }
             }
         }
@@ -140,7 +181,7 @@ namespace PepperX.Core.Memory.Engine
         {
             foreach (DataTypeTransactionEntry entry in request.Entries)
             {
-                if (entry.Command.Spec.IsWrite && _Core.FindContainer(entry.Context.Container) == null) return true;
+                if (entry.Command.MayWrite && _Core.FindContainer(entry.Context.Container) == null) return true;
             }
 
             return false;

@@ -2,6 +2,7 @@ namespace PepperX.Core.Scripting.Host
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Globalization;
     using System.Text;
     using System.Threading;
@@ -137,6 +138,25 @@ namespace PepperX.Core.Scripting.Host
 
             RespCommandSpec? spec = Find(args);
             if (spec == null) return CommandReply.Error("ERR Unknown Redis command called from script");
+            CommandReply? refused = Refuse(spec, args);
+            if (refused != null)
+            {
+                Server.Record(spec, null, refused);
+                return refused;
+            }
+
+            long start = Stopwatch.GetTimestamp();
+            CommandReply reply = await RunAsync(spec, args, token).ConfigureAwait(false);
+            Server.Record(spec, Stopwatch.GetElapsedTime(start), reply);
+            return reply;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private CommandReply? Refuse(RespCommandSpec spec, IReadOnlyList<byte[]> args)
+        {
             if (!spec.AcceptsArgumentCount(args.Count)) return CommandReply.Error("ERR Wrong number of args calling Redis command from script");
             if (spec.HasFlag("noscript") || spec.Name.StartsWith("pepperx.", StringComparison.Ordinal)) return CommandReply.Error("ERR This Redis command is not allowed from script");
             if (!IsAllowed(spec)) return CommandReply.Error(Denied(spec));
@@ -144,8 +164,16 @@ namespace PepperX.Core.Scripting.Host
             if (writes && _ReadOnly) return CommandReply.Error("ERR Write commands are not allowed from read-only scripts.");
             // After its first write a script may finish, so that it does not stop halfway.
             if (spec.IsDenyOom && !Wrote && !_AllowOom && Server.IsOverMemoryLimit()) return CommandReply.Error(RedisErrors.OutOfMemory);
-            if (writes) Wrote = true;
+            if (writes)
+            {
+                if (_Request.Control != null && !_Request.Control.TryWrite()) Stop(ScriptOutcomeEnum.Killed);
+                Wrote = true;
+            }
+            return null;
+        }
 
+        private async Task<CommandReply> RunAsync(RespCommandSpec spec, IReadOnlyList<byte[]> args, CancellationToken token)
+        {
             try
             {
                 if (Script.Code.ReachReason == null && _ReachesDatabases.Contains(spec.Name))
@@ -177,10 +205,6 @@ namespace PepperX.Core.Scripting.Host
                 throw new ScriptStoppedException(e);
             }
         }
-
-        #endregion
-
-        #region Private-Methods
 
         private static string Denied(RespCommandSpec spec)
         {
@@ -218,7 +242,7 @@ namespace PepperX.Core.Scripting.Host
                 case "select":
                     return await SelectAsync(args[1], token).ConfigureAwait(false);
                 default:
-                    return await Server.ExecuteAsync(spec, args, _Session.Context, token).ConfigureAwait(false);
+                    return await Server.ExecuteAsync(spec, args, _Session, token).ConfigureAwait(false);
             }
         }
 

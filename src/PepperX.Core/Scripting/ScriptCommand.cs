@@ -1,0 +1,98 @@
+namespace PepperX.Core.Scripting
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Parsing;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Scripting.Host;
+
+    /// <summary>
+    /// <c>EVAL</c>, <c>EVALSHA</c>, and their read-only forms. It is a data-type command so that a script in <c>MULTI</c> runs
+    /// inside the transaction, as its other commands do.
+    /// </summary>
+    public sealed class ScriptCommand : DataTypeCommand
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// The arguments.
+        /// </summary>
+        public ScriptCommandRequest Script { get; }
+
+        /// <summary>
+        /// Whether <see cref="ScriptCommandRequest.Script"/> is a SHA-1.
+        /// </summary>
+        public bool IsSha { get; }
+
+        /// <summary>
+        /// Whether the caller used a read-only form, whose scripts may not write.
+        /// </summary>
+        public bool IsReadOnly { get; }
+
+        /// <inheritdoc />
+        public override bool IsContainerWide => true;
+
+        /// <inheritdoc />
+        public override bool MayWrite => true;
+
+        /// <inheritdoc />
+        public override bool ReachesOtherDatabases => Prepared != null && Prepared.Code.ReachReason != null;
+
+        #endregion
+
+        #region Internal-Members
+
+        /// <summary>The whole command, for <c>FUNCTION STATS</c>.</summary>
+        internal IReadOnlyList<byte[]> Command { get; }
+
+        /// <summary>
+        /// The compiled script of a command in a transaction, which holds its slot and compiles its scripts before it takes locks.
+        /// Null for a command on its own.
+        /// </summary>
+        internal ScriptDefinition? Prepared { get; set; } = null;
+
+        /// <summary>Why a command in a transaction has no script to run, or null. Running the command throws it.</summary>
+        internal CommandException? PreparationError { get; set; } = null;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="spec">Table entry.</param>
+        /// <param name="request">Arguments.</param>
+        /// <param name="command">The whole command.</param>
+        /// <param name="isSha">Whether the script is given by its SHA-1.</param>
+        /// <param name="isReadOnly">Whether the script may not write.</param>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        internal ScriptCommand(DataTypeCommandSpec spec, ScriptCommandRequest request, IReadOnlyList<byte[]> command, bool isSha, bool isReadOnly) : base(spec, request)
+        {
+            Script = request;
+            Command = command ?? throw new ArgumentNullException(nameof(command));
+            IsSha = isSha;
+            IsReadOnly = isReadOnly;
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <inheritdoc />
+        public override Task<CommandReply> ExecuteAsync(IDataTypeEngine engine, DataTypeContext context, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(engine);
+            ArgumentNullException.ThrowIfNull(context);
+            if (PreparationError != null) throw PreparationError;
+            if (context.Scripts == null) throw new CommandException("ERR scripts cannot run here");
+            return context.Scripts.Service.RunAsync(engine, context, this, token);
+        }
+
+        #endregion
+    }
+}

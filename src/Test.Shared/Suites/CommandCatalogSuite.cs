@@ -61,6 +61,7 @@ namespace Test.Shared.Suites
                     {
                         HashSet<string> expected = new HashSet<string>(StringComparer.Ordinal);
                         foreach (DataTypeCommandSpec spec in DataTypeCommandParser.Specs) expected.Add(spec.Name.ToLowerInvariant());
+                        foreach (DataTypeCommandSpec spec in PepperX.Core.Scripting.ScriptCommandParser.Specs) expected.Add(spec.Name.ToLowerInvariant());
                         foreach (string name in RespServerCommandNames.All.Keys) expected.Add(name);
                         HashSet<string> actual = new HashSet<string>(StringComparer.Ordinal);
                         foreach (RespCommandSpec spec in DataTypeCommandCatalog.All) actual.Add(spec.Name);
@@ -141,6 +142,8 @@ namespace Test.Shared.Suites
                             // A container command (OBJECT, XGROUP, FT.CONFIG) is classified by the subcommand a
                             // request resolves to (TryResolve), not by the parent.
                             if (spec.IsServerCommand || spec.Subcommands.Count > 0) continue;
+                            // As in Redis, what EVAL does depends on the script.
+                            if (spec.DataTypeSpec != null && spec.DataTypeSpec.Family == DataTypeFamilyEnum.Script) continue;
                             DataTypeCommandFlagsEnum kind = DataTypeCommandFlagsEnum.Write | DataTypeCommandFlagsEnum.ReadOnly | DataTypeCommandFlagsEnum.NoEngine;
                             if ((spec.CommandFlags & kind) == 0 && !spec.IsWrite && !spec.IsReadOnly) unclassified.Add(spec.Name);
                         }

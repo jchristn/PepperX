@@ -82,6 +82,7 @@ namespace PepperX.Core.Resp
             foreach (KeyValuePair<string, IReadOnlyList<string>> entry in serverCommands)
             {
                 string name = entry.Key.ToLowerInvariant();
+                if (excluded != null && excluded.Contains(name)) continue;
                 if (_ByName.ContainsKey(name)) continue;
                 RespExtensionCommand? extension;
                 if (extensions != null && !RedisHasCommand(name) && extensions.TryGetValue(name, out extension) && extension != null)

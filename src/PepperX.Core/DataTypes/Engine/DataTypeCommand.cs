@@ -49,6 +49,21 @@ namespace PepperX.Core.DataTypes.Engine
         /// </summary>
         public double? BlockTimeoutSeconds { get; set; } = null;
 
+        /// <summary>
+        /// Whether the command needs its whole container (<c>FLUSHDB</c>, a script), and not only its keys.
+        /// </summary>
+        public virtual bool IsContainerWide => Spec.IsContainerWide;
+
+        /// <summary>
+        /// Whether the command can write.
+        /// </summary>
+        public virtual bool MayWrite => Spec.IsWrite;
+
+        /// <summary>
+        /// Whether the command can touch a database that its arguments do not name (a script that calls <c>SELECT</c>).
+        /// </summary>
+        public virtual bool ReachesOtherDatabases => false;
+
         #endregion
 
         #region Constructors-and-Factories

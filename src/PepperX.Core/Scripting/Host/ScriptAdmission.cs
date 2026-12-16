@@ -1,0 +1,187 @@
+namespace PepperX.Core.Scripting.Host
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Scripting.Lua.Runtime;
+
+    /// <summary>
+    /// Limits how many scripts run at once and how much memory they reserve. Callers wait here before they take any lock, so a
+    /// waiting script never holds one. Scopes take turns, so one with many callers does not keep the others waiting. Thread-safe.
+    /// </summary>
+    internal sealed class ScriptAdmission
+    {
+        #region Internal-Members
+
+        /// <summary>Most scripts at once. Applied when a script starts or ends.</summary>
+        internal int MaxConcurrent
+        {
+            get
+            {
+                return _MaxConcurrent;
+            }
+            set
+            {
+                _MaxConcurrent = Math.Max(1, value);
+            }
+        }
+
+        /// <summary>Scripts that have a slot.</summary>
+        internal int Running
+        {
+            get
+            {
+                lock (_Sync) return _Running;
+            }
+        }
+
+        /// <summary>Memory of all scripts.</summary>
+        internal LuaMemoryPool Memory { get; }
+
+        #endregion
+
+        #region Private-Members
+
+        private readonly object _Sync = new object();
+        private readonly Dictionary<string, ScriptAdmissionScope> _Scopes = new Dictionary<string, ScriptAdmissionScope>(StringComparer.Ordinal);
+        // Scopes with waiting callers; the first one is next.
+        private readonly LinkedList<string> _Turns = new LinkedList<string>();
+        private volatile int _MaxConcurrent;
+        private int _Running = 0;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="maxConcurrent">Most scripts at once.</param>
+        /// <param name="memoryBytes">Memory of all scripts, in bytes.</param>
+        internal ScriptAdmission(int maxConcurrent, long memoryBytes)
+        {
+            MaxConcurrent = maxConcurrent;
+            Memory = new LuaMemoryPool(memoryBytes);
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// Wait for a slot.
+        /// </summary>
+        /// <param name="scope">Script scope.</param>
+        /// <param name="scopeLimit">Most scripts that the scope may run at once, or 0 for no limit.</param>
+        /// <param name="bytes">Memory to reserve until the slot is disposed, in bytes.</param>
+        /// <param name="patience">Longest wait, or zero to wait without end.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The slot.</returns>
+        /// <exception cref="ScriptBusyException">No slot became free in time.</exception>
+        internal async Task<ScriptSlot> EnterAsync(string scope, int scopeLimit, long bytes, TimeSpan patience, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(scope);
+            token.ThrowIfCancellationRequested();
+            ScriptAdmissionWaiter waiter = new ScriptAdmissionWaiter(bytes, scopeLimit);
+            LinkedListNode<ScriptAdmissionWaiter> node;
+            lock (_Sync)
+            {
+                if (!_Scopes.TryGetValue(scope, out ScriptAdmissionScope? owner))
+                {
+                    owner = new ScriptAdmissionScope();
+                    _Scopes[scope] = owner;
+                }
+                if (owner.Waiting.Count == 0) _Turns.AddLast(scope);
+                node = owner.Waiting.AddLast(waiter);
+                Admit();
+            }
+
+            if (!waiter.Admitted.Task.IsCompleted)
+            {
+                try
+                {
+                    await waiter.Admitted.Task.WaitAsync(patience == TimeSpan.Zero ? Timeout.InfiniteTimeSpan : patience, token).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is TimeoutException || e is OperationCanceledException)
+                {
+                    lock (_Sync)
+                    {
+                        if (node.List != null)
+                        {
+                            ScriptAdmissionScope owner = _Scopes[scope];
+                            owner.Waiting.Remove(node);
+                            if (owner.Waiting.Count == 0) _Turns.Remove(scope);
+                            Forget(scope, owner);
+                            // The caller at the front may have been the only one that did not fit.
+                            Admit();
+                            if (e is TimeoutException) throw new ScriptBusyException();
+                            throw;
+                        }
+                    }
+
+                    // The slot came at the same moment.
+                    if (e is OperationCanceledException)
+                    {
+                        Leave(scope, bytes);
+                        throw;
+                    }
+                }
+            }
+
+            return new ScriptSlot(() => Leave(scope, bytes));
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private void Leave(string scope, long bytes)
+        {
+            lock (_Sync)
+            {
+                Memory.Release(bytes);
+                _Running--;
+                ScriptAdmissionScope owner = _Scopes[scope];
+                owner.Running--;
+                Forget(scope, owner);
+                Admit();
+            }
+        }
+
+        private void Forget(string scope, ScriptAdmissionScope owner)
+        {
+            if (owner.Running == 0 && owner.Waiting.Count == 0) _Scopes.Remove(scope);
+        }
+
+        private void Admit()
+        {
+            LinkedListNode<string>? turn = _Turns.First;
+            while (turn != null && _Running < _MaxConcurrent)
+            {
+                LinkedListNode<string>? next = turn.Next;
+                ScriptAdmissionScope owner = _Scopes[turn.Value];
+                ScriptAdmissionWaiter waiter = owner.Waiting.First!.Value;
+                if (waiter.ScopeLimit == 0 || owner.Running < waiter.ScopeLimit)
+                {
+                    // Running scripts may use the memory for a moment. Nobody overtakes then, so a caller cannot starve.
+                    if (!Memory.TryReserve(waiter.Bytes)) return;
+                    owner.Waiting.RemoveFirst();
+                    owner.Running++;
+                    _Running++;
+                    _Turns.Remove(turn);
+                    if (owner.Waiting.Count > 0)
+                    {
+                        _Turns.AddLast(turn);
+                        next ??= turn;
+                    }
+                    waiter.Admitted.SetResult(true);
+                }
+                turn = next;
+            }
+        }
+
+        #endregion
+    }
+}

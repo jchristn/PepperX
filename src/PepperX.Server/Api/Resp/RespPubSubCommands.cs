@@ -8,6 +8,7 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Enums;
+    using PepperX.Core.Scripting;
     using PepperX.Core.Services;
     using PepperX.Core.Telemetry;
 
@@ -90,6 +91,24 @@ namespace PepperX.Server.Api.Resp
                 case "pubsub|help": return Help();
                 default: return CommandReply.Error("ERR unknown command '" + name + "'");
             }
+        }
+
+        /// <summary>
+        /// <c>PUBLISH</c> or <c>SPUBLISH</c> in a script. The message leaves when the script's writes are final, so a script that
+        /// is undone or runs again publishes nothing twice. Receivers are counted now.
+        /// </summary>
+        /// <param name="args">Command, channel, and message.</param>
+        /// <param name="shard">Whether it is <c>SPUBLISH</c>.</param>
+        /// <param name="session">The running script.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The number of receivers on this node.</returns>
+        internal async Task<CommandReply> PublishFromScriptAsync(IReadOnlyList<byte[]> args, bool shard, IScriptSession session, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(session);
+            if (_Handler.Broker.MaxMessageBytes.HasValue && args[2].Length > _Handler.Broker.MaxMessageBytes.Value) return await PublishAsync(args, shard, token).ConfigureAwait(false);
+            long receivers = _Handler.Broker.ReceiverCount(args[1], shard);
+            await session.AfterCommitAsync(() => PublishAsync(args, shard, CancellationToken.None), token).ConfigureAwait(false);
+            return CommandReply.Int(receivers);
         }
 
         /// <summary>

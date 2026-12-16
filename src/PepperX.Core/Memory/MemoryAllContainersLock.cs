@@ -17,7 +17,7 @@ namespace PepperX.Core.Memory
         #region Private-Members
 
         private readonly MemoryStore _Store;
-        private readonly IScriptSession _Session;
+        private readonly IScriptSession? _Session;
 
         // Changed by the acquiring caller until the lock is registered with the store, then only under the store's
         // container lock.
@@ -30,7 +30,7 @@ namespace PepperX.Core.Memory
 
         #region Constructors-and-Factories
 
-        private MemoryAllContainersLock(MemoryStore store, IScriptSession session)
+        private MemoryAllContainersLock(MemoryStore store, IScriptSession? session)
         {
             _Store = store;
             _Session = session;
@@ -44,11 +44,11 @@ namespace PepperX.Core.Memory
         /// Take every container's gate.
         /// </summary>
         /// <param name="store">Store.</param>
-        /// <param name="session">The script the gates are held for.</param>
+        /// <param name="session">The script the gates are held for, or null for a transaction with scripts.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The lock; dispose it.</returns>
         /// <exception cref="ScriptBusyException">Another script held a gate for too long; nothing is held.</exception>
-        internal static async Task<MemoryAllContainersLock> AcquireAsync(MemoryStore store, IScriptSession session, CancellationToken token)
+        internal static async Task<MemoryAllContainersLock> AcquireAsync(MemoryStore store, IScriptSession? session, CancellationToken token)
         {
             MemoryAllContainersLock held = new MemoryAllContainersLock(store, session);
             try

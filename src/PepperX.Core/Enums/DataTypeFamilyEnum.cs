@@ -98,6 +98,11 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// The Query Engine (<c>FT.*</c>): search indexes, queries, aggregations, dictionaries, suggestions.
         /// </summary>
-        Search
+        Search,
+
+        /// <summary>
+        /// Lua scripts.
+        /// </summary>
+        Script
     }
 }

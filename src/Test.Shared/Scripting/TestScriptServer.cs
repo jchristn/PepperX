@@ -5,7 +5,7 @@ namespace Test.Shared.Scripting
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes;
-    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.Scripting;
     using PepperX.Core.Resp;
     using PepperX.Core.Scripting.Host;
 
@@ -36,7 +36,7 @@ namespace Test.Shared.Scripting
         }
 
         /// <inheritdoc/>
-        public async Task<CommandReply> ExecuteAsync(RespCommandSpec spec, IReadOnlyList<byte[]> args, DataTypeContext context, CancellationToken token = default)
+        public async Task<CommandReply> ExecuteAsync(RespCommandSpec spec, IReadOnlyList<byte[]> args, IScriptSession session, CancellationToken token = default)
         {
             switch (spec.Name)
             {
@@ -60,6 +60,11 @@ namespace Test.Shared.Scripting
                 default:
                     throw new NotSupportedException(spec.Name);
             }
+        }
+
+        /// <inheritdoc/>
+        public void Record(RespCommandSpec spec, TimeSpan? elapsed, CommandReply reply)
+        {
         }
 
         /// <inheritdoc/>

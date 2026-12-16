@@ -151,6 +151,19 @@ namespace PepperX.Core.Services
         }
 
         /// <inheritdoc />
+        public long ReceiverCount(byte[] channel, bool shard)
+        {
+            ArgumentNullException.ThrowIfNull(channel);
+            long count = SubscriberCount(channel, shard);
+            if (shard) return count;
+            foreach (Entry pattern in Volatile.Read(ref _PatternList))
+            {
+                if (GlobPattern.IsMatch(pattern.Name, channel)) count += pattern.Subscribers.Length;
+            }
+            return count;
+        }
+
+        /// <inheritdoc />
         public bool MayHaveReceivers(byte[] channel)
         {
             if (Volatile.Read(ref _PatternList).Length > 0) return true;

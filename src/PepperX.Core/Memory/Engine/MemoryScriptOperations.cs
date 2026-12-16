@@ -108,9 +108,9 @@ namespace PepperX.Core.Memory.Engine
         {
             MemoryWriteScope? outer = _Core.Scope;
             if (outer != null && outer.IsScript) throw new InvalidOperationException("A script cannot run another script.");
-            if (request.ReachesOtherDatabases || outer == null || !outer.Holds(context.Container.Id))
+            if (outer == null || !outer.Holds(context.Container.Id) || (request.ReachesOtherDatabases && !outer.HoldsEverything))
                 throw new InvalidOperationException("A script in a transaction needs the write gate of every container it may touch, and the transaction does not hold it.");
-            return await RunAsync(request, session, new MemoryWriteScope(new string[] { context.Container.Id }, true, false), token).ConfigureAwait(false);
+            return await RunAsync(request, session, new MemoryWriteScope(new string[] { context.Container.Id }, true, request.ReachesOtherDatabases), token).ConfigureAwait(false);
         }
 
         private async Task<ScriptExecutionResult> RunAsync(ScriptExecutionRequest request, MemoryScriptSession session, MemoryWriteScope scope, CancellationToken token)

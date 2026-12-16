@@ -32,6 +32,15 @@ namespace PepperX.Core.Scripting.Host
         /// <summary>Further rules for commands, or null.</summary>
         internal IScriptCommandPolicy? Policy { get; set; } = null;
 
+        /// <summary>Stops the script from outside, or null when nothing can.</summary>
+        internal ScriptControl? Control { get; set; } = null;
+
+        /// <summary>
+        /// Whether the script is part of a transaction. Where the engine can undo writes, a script that is stopped then undoes the
+        /// whole transaction.
+        /// </summary>
+        internal bool InTransaction { get; set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

@@ -14,6 +14,7 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.Enums;
     using PepperX.Core.Helpers;
     using PepperX.Core.Memory;
+    using PepperX.Core.Scripting.Host;
 
     /// <summary>
     /// Builds <c>INFO</c> with Redis's section names, field names, and layout, filled with PepperX's real values:
@@ -254,6 +255,24 @@ namespace PepperX.Server.Api.Resp
             }
             Line(sb, "total_system_memory", total.ToString(CultureInfo.InvariantCulture));
             Line(sb, "total_system_memory_human", Human(total));
+            // PepperX keeps no Lua state between scripts that counts as a script's own memory, so the VM fields show what running
+            // scripts have reserved.
+            ScriptService? scripts = _Handler.Scripts;
+            long vm = scripts != null ? scripts.Admission.Memory.ReservedBytes : 0;
+            long cached = scripts != null ? scripts.Cache.Bytes : 0;
+            Line(sb, "used_memory_lua", vm.ToString(CultureInfo.InvariantCulture));
+            Line(sb, "used_memory_vm_eval", vm.ToString(CultureInfo.InvariantCulture));
+            Line(sb, "used_memory_lua_human", Human(vm));
+            Line(sb, "used_memory_scripts_eval", cached.ToString(CultureInfo.InvariantCulture));
+            Line(sb, "number_of_cached_scripts", (scripts != null ? scripts.Cache.Count : 0).ToString(CultureInfo.InvariantCulture));
+            Line(sb, "number_of_functions", "0");
+            Line(sb, "number_of_libraries", "0");
+            Line(sb, "used_memory_vm_functions", "0");
+            Line(sb, "used_memory_vm_total", vm.ToString(CultureInfo.InvariantCulture));
+            Line(sb, "used_memory_vm_total_human", Human(vm));
+            Line(sb, "used_memory_functions", "0");
+            Line(sb, "used_memory_scripts", cached.ToString(CultureInfo.InvariantCulture));
+            Line(sb, "used_memory_scripts_human", Human(cached));
             Line(sb, "maxmemory", max.ToString(CultureInfo.InvariantCulture));
             Line(sb, "maxmemory_human", Human(max));
             Line(sb, "maxmemory_policy", policy);
@@ -313,6 +332,7 @@ namespace PepperX.Server.Api.Resp
             Line(sb, "expired_keys", (store != null ? store.Statistics.ExpiredKeys : 0).ToString(CultureInfo.InvariantCulture));
             Line(sb, "evicted_keys", (store != null ? store.Statistics.EvictedKeys : 0).ToString(CultureInfo.InvariantCulture));
             Line(sb, "evicted_clients", "0");
+            Line(sb, "evicted_scripts", (_Handler.Scripts != null ? _Handler.Scripts.Cache.Evicted : 0).ToString(CultureInfo.InvariantCulture));
             Line(sb, "keyspace_hits", (store != null ? store.Statistics.KeyspaceHits : 0).ToString(CultureInfo.InvariantCulture));
             Line(sb, "keyspace_misses", (store != null ? store.Statistics.KeyspaceMisses : 0).ToString(CultureInfo.InvariantCulture));
             Line(sb, "pubsub_channels", _Handler.Broker.ChannelCount(false).ToString(CultureInfo.InvariantCulture));

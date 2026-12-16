@@ -499,7 +499,7 @@ namespace PepperX.Server.Api.Resp
                 }
             }
 
-            if (keys.Count == 0) return CommandReply.Error("ERR Invalid arguments specified for command");
+            if (keys.Count == 0 && !spec.HasFlag("no_mandatory_keys")) return CommandReply.Error("ERR Invalid arguments specified for command");
             IReadOnlyList<string>? variable = VariableFlags(spec.Name, command);
             if (withFlags && variable != null)
             {

@@ -63,6 +63,14 @@ namespace PepperX.Core.Services
         Task<long> PublishAsync(byte[] channel, byte[] message, bool shard, CancellationToken token = default);
 
         /// <summary>
+        /// How many subscriptions on this node a message would reach now, as <see cref="PublishAsync"/> counts them.
+        /// </summary>
+        /// <param name="channel">Channel.</param>
+        /// <param name="shard">Whether it is a shard channel.</param>
+        /// <returns>The number of receivers.</returns>
+        long ReceiverCount(byte[] channel, bool shard);
+
+        /// <summary>
         /// Deliver a message to this node's subscribers only (keyspace notifications, whose events already reach
         /// every node).
         /// </summary>

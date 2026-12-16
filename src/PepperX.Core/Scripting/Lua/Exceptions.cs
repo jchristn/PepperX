@@ -477,6 +477,16 @@ internal sealed class LuaCanceledException : OperationCanceledException, ILuaTra
 
     internal LuaState? State { get; private set; }
 
+    // The innermost Lua function when the script was stopped.
+    readonly Prototype? originPrototype;
+    readonly int originPc;
+
+    /// <summary>The full name of the chunk that was running, such as <c>@user_script</c>, or null.</summary>
+    internal string? OriginSource => originPrototype?.ChunkName;
+
+    /// <summary>The line that was running, or -1.</summary>
+    internal int OriginLine => originPrototype?.LineInfo[originPc] ?? -1;
+
     internal LuaCanceledException(
         LuaState state,
         CancellationToken cancellationToken,
@@ -498,6 +508,11 @@ internal sealed class LuaCanceledException : OperationCanceledException, ILuaTra
                 200 + (state.GetCurrentFrame().Function is LuaClosure closure ? closure.Proto.Code.Length >> 2 : 0)
             );
         }
+
+        if (innerException is LuaCanceledException { originPrototype: not null } inner)
+            (originPrototype, originPc) = (inner.originPrototype, inner.originPc);
+        else if (state.IsRunning)
+            (originPrototype, originPc) = Traceback.FindOrigin(state);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

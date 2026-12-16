@@ -762,13 +762,13 @@ internal static class LuaVirtualMachine
                         return true;
                     case OpCode.Jmp:
 
+                        context.SpendJump(instruction.SBx);
                         context.Pc += instruction.SBx;
                         if (iA != 0)
                         {
                             context.State.CloseUpValues(frameBase + iA - 1);
                         }
 
-                        context.SpendJump(instruction.SBx);
                         continue;
                     case OpCode.Eq:
 
@@ -934,11 +934,11 @@ internal static class LuaVirtualMachine
 
                         if (step > 0 ? index <= limit : limit <= index)
                         {
+                            context.SpendJump(instruction.SBx);
                             context.Pc += instruction.SBx;
                             loop[0] = index;
                             loopVariable = index;
                             stack.NotifyTop(iA + frameBase + 4);
-                            context.SpendJump(instruction.SBx);
                             continue;
                         }
 
@@ -993,9 +993,9 @@ internal static class LuaVirtualMachine
 
                         if (loop[1].Type is not LuaValueType.Nil)
                         {
+                            context.SpendJump(instruction.SBx);
                             loop[0] = loop[1];
                             context.Pc += instruction.SBx;
-                            context.SpendJump(instruction.SBx);
                         }
 
                         continue;
@@ -1070,7 +1070,9 @@ internal static class LuaVirtualMachine
             {
                 Exception newException = e is OperationCanceledException cancelled
                     ? new LuaCanceledException(
-                        context.State,
+                        context.State.GetCurrentFrame().Function is LuaClosure
+                            ? GetstateWithCurrentPc(context)
+                            : context.State,
                         context.State.GetCancellationOrigin(cancelled.CancellationToken),
                         e
                     )
