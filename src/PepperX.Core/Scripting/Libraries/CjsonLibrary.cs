@@ -217,10 +217,11 @@ namespace PepperX.Core.Scripting.Libraries
         private static int GetInteger(LuaFunctionExecutionContext context, int index, int current, int minimum, int maximum)
         {
             if (!context.HasArgument(index)) return current;
-            long value = LibraryHelper.GetInt64(context, index);
+            // Redis keeps the low 32 bits, so infinity and NaN become 0.
+            int value = unchecked((int)LibraryHelper.GetInt64(context, index));
             // Redis names the first argument whichever one is out of range.
             if (value < minimum || value > maximum) LuaRuntimeException.BadArgument(context.State, 1, "expected integer between " + minimum + " and " + maximum);
-            return (int)value;
+            return value;
         }
 
         #endregion

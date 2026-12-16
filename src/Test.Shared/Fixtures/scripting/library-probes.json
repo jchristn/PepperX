@@ -1,5 +1,5 @@
 {
- "processor": "arm64",
+ "processor": "x86-64",
  "wrapper": "local function s(v) local t = type(v) if t == 'string' then return 's:' .. v elseif t == 'number' then return 'n:' .. string.format('%.17g', v) elseif t == 'boolean' or t == 'nil' then return tostring(v) else return t end end local function p(...) return {n = select('#', ...), ...} end local r = p(pcall(function() PROBE end)) local o = {} for i = 1, r.n do if i > 12 then o[i] = '...' break end o[i] = s(r[i]) end return o",
  "results": [
   {
@@ -8039,8 +8039,8 @@
   {
    "probe": "return cjson.encode({[1e15]=1})",
    "reply": [
-    "false",
-    "s:user_script:1: Cannot serialise table: excessively sparse array"
+    "true",
+    "s:{\"1e+15\":1}"
    ],
    "processorDependent": true
   },
@@ -8048,7 +8048,7 @@
    "probe": "return cjson.encode({[0.1]=1}), cjson.encode({[1e100]=1}), cjson.encode({[1/0]=1}), cjson.encode({[-1/0]=1})",
    "reply": [
     "false",
-    "s:user_script:1: Cannot serialise table: excessively sparse array"
+    "s:user_script:1: Cannot serialise number: must not be NaN or Inf"
    ],
    "processorDependent": true
   },
@@ -8056,55 +8056,55 @@
    "probe": "return cjson.encode({[1/0]=1})",
    "reply": [
     "false",
-    "s:user_script:1: Cannot serialise table: excessively sparse array"
+    "s:user_script:1: Cannot serialise number: must not be NaN or Inf"
    ],
    "processorDependent": true
   },
   {
    "probe": "return cjson.encode({[2^31]=1})",
    "reply": [
-    "false",
-    "s:user_script:1: Cannot serialise table: excessively sparse array"
+    "true",
+    "s:{\"2147483648\":1}"
    ],
    "processorDependent": true
   },
   {
    "probe": "return cjson.encode({[2^32+1]=1})",
    "reply": [
-    "false",
-    "s:user_script:1: Cannot serialise table: excessively sparse array"
+    "true",
+    "s:{\"4294967297\":1}"
    ],
    "processorDependent": true
   },
   {
    "probe": "return cjson.encode({[2^32]=1})",
    "reply": [
-    "false",
-    "s:user_script:1: Cannot serialise table: excessively sparse array"
+    "true",
+    "s:{\"4294967296\":1}"
    ],
    "processorDependent": true
   },
   {
    "probe": "return cjson.encode({[2^32+2]=1})",
    "reply": [
-    "false",
-    "s:user_script:1: Cannot serialise table: excessively sparse array"
+    "true",
+    "s:{\"4294967298\":1}"
    ],
    "processorDependent": true
   },
   {
    "probe": "return cjson.encode({[1e100]=1})",
    "reply": [
-    "false",
-    "s:user_script:1: Cannot serialise table: excessively sparse array"
+    "true",
+    "s:{\"1e+100\":1}"
    ],
    "processorDependent": true
   },
   {
    "probe": "return cjson.encode({[2^63]=1})",
    "reply": [
-    "false",
-    "s:user_script:1: Cannot serialise table: excessively sparse array"
+    "true",
+    "s:{\"9.2233720368548e+18\":1}"
    ],
    "processorDependent": true
   },
@@ -8112,17 +8112,15 @@
    "probe": "return struct.unpack('','abc',1e300)",
    "reply": [
     "true",
-    "n:9.2233720368547758e+18"
+    "n:-9.2233720368547758e+18"
    ],
    "processorDependent": true
   },
   {
    "probe": "return cmsgpack.unpack_limit('\\1\\2', 1e300)",
    "reply": [
-    "true",
-    "n:-1",
-    "n:1",
-    "n:2"
+    "false",
+    "s:user_script:1: Invalid request to unpack with offset of 0 and limit of 2."
    ],
    "processorDependent": true
   },
@@ -8130,16 +8128,15 @@
    "probe": "return cmsgpack.unpack_one('\\1\\2', 1e300)",
    "reply": [
     "false",
-    "s:user_script:1: Start offset -1 greater than input length 2."
+    "s:user_script:1: Invalid request to unpack with offset of 0 and limit of 2."
    ],
    "processorDependent": true
   },
   {
    "probe": "return cmsgpack.unpack_one('\\1\\2', 0/0)",
    "reply": [
-    "true",
-    "n:1",
-    "n:1"
+    "false",
+    "s:user_script:1: Invalid request to unpack with offset of 0 and limit of 2."
    ],
    "processorDependent": true
   },
@@ -8147,7 +8144,7 @@
    "probe": "return cmsgpack.pack(2^53,2^62,2^63,2^64,-2^63,-2^64,1e100)",
    "reply": [
     "true",
-    "s:\u00cf\u0000 \u0000\u0000\u0000\u0000\u0000\u0000\u00cf@\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00cf\u007f\u00ff\u00ff\u00ff\u00ff\u00ff\u00ff\u00ff\u00ca_\u0080\u0000\u0000\u00d3\u0080\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00ca\u00df\u0080\u0000\u0000\u00cbT\u00b2I\u00ad%\u0094\u00c3}"
+    "s:\u00cf\u0000 \u0000\u0000\u0000\u0000\u0000\u0000\u00cf@\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00ca_\u0000\u0000\u0000\u00ca_\u0080\u0000\u0000\u00d3\u0080\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00ca\u00df\u0080\u0000\u0000\u00cbT\u00b2I\u00ad%\u0094\u00c3}"
    ],
    "processorDependent": true
   },
@@ -8155,7 +8152,7 @@
    "probe": "return cmsgpack.pack(2^63)",
    "reply": [
     "true",
-    "s:\u00cf\u007f\u00ff\u00ff\u00ff\u00ff\u00ff\u00ff\u00ff"
+    "s:\u00ca_\u0000\u0000\u0000"
    ],
    "processorDependent": true
   },
@@ -8171,7 +8168,7 @@
    "probe": "return cmsgpack.pack(0/0)",
    "reply": [
     "true",
-    "s:\u00cb\u007f\u00f8\u0000\u0000\u0000\u0000\u0000\u0000"
+    "s:\u00cb\u00ff\u00f8\u0000\u0000\u0000\u0000\u0000\u0000"
    ],
    "processorDependent": true
   },
@@ -8179,7 +8176,7 @@
    "probe": "return cmsgpack.pack(-(0/0))",
    "reply": [
     "true",
-    "s:\u00cb\u00ff\u00f8\u0000\u0000\u0000\u0000\u0000\u0000"
+    "s:\u00cb\u007f\u00f8\u0000\u0000\u0000\u0000\u0000\u0000"
    ],
    "processorDependent": true
   },
@@ -8201,9 +8198,9 @@
     "true",
     "s:\u00cd\u00cc\u00cc=",
     "s:\u0000\u0000\u0080\u007f",
-    "s:\u007f\u00c0\u0000\u0000",
-    "s:\u007f\u00f8\u0000\u0000\u0000\u0000\u0000\u0000",
+    "s:\u00ff\u00c0\u0000\u0000",
     "s:\u00ff\u00f8\u0000\u0000\u0000\u0000\u0000\u0000",
+    "s:\u007f\u00f8\u0000\u0000\u0000\u0000\u0000\u0000",
     "s:\u007f\u00f0\u0000\u0000\u0000\u0000\u0000\u0000",
     "s:\u00ff\u0080\u0000\u0000"
    ],
@@ -8213,7 +8210,7 @@
    "probe": "return struct.pack('L',2^64)",
    "reply": [
     "true",
-    "s:\u00ff\u00ff\u00ff\u00ff\u00ff\u00ff\u00ff\u00ff"
+    "s:\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
    ],
    "processorDependent": true
   },
@@ -8237,7 +8234,7 @@
    "probe": "return struct.pack('i',2^64)",
    "reply": [
     "true",
-    "s:\u00ff\u00ff\u00ff\u00ff"
+    "s:\u0000\u0000\u0000\u0000"
    ],
    "processorDependent": true
   },
@@ -8261,7 +8258,7 @@
    "probe": "return struct.pack('i',1/0)",
    "reply": [
     "true",
-    "s:\u00ff\u00ff\u00ff\u00ff"
+    "s:\u0000\u0000\u0000\u0000"
    ],
    "processorDependent": true
   },
@@ -8269,21 +8266,12 @@
    "probe": "return struct.pack('L',1/0)",
    "reply": [
     "true",
-    "s:\u00ff\u00ff\u00ff\u00ff\u00ff\u00ff\u00ff\u00ff"
+    "s:\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
    ],
    "processorDependent": true
   },
   {
    "probe": "return struct.unpack('bc0','\\255abcd')",
-   "reply": [
-    "true",
-    "s:",
-    "n:2"
-   ],
-   "processorDependent": true
-  },
-  {
-   "probe": "return struct.unpack('>dc0','\\127\\240\\0\\0\\0\\0\\0\\0abcd')",
    "reply": [
     "false",
     "s:user_script:1: bad argument #2 to 'unpack' (data string too short)"
@@ -8291,11 +8279,19 @@
    "processorDependent": true
   },
   {
-   "probe": "return struct.unpack('>dc0','\\255\\248\\0\\0\\0\\0\\0\\0abcd')",
+   "probe": "return struct.unpack('>dc0','\\127\\240\\0\\0\\0\\0\\0\\0abcd')",
    "reply": [
     "true",
     "s:",
     "n:9"
+   ],
+   "processorDependent": true
+  },
+  {
+   "probe": "return struct.unpack('>dc0','\\255\\248\\0\\0\\0\\0\\0\\0abcd')",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'unpack' (data string too short)"
    ],
    "processorDependent": true
   },
@@ -8334,23 +8330,13 @@
   {
    "probe": "return struct.unpack('>lc0','\\255\\255\\255\\255\\255\\255\\255\\254abcd')",
    "reply": [
-    "true",
-    "s:",
-    "n:9"
+    "false",
+    "s:user_script:1: bad argument #2 to 'unpack' (data string too short)"
    ],
    "processorDependent": true
   },
   {
    "probe": "return struct.unpack('c2c0','-1abcd')",
-   "reply": [
-    "true",
-    "s:",
-    "n:3"
-   ],
-   "processorDependent": true
-  },
-  {
-   "probe": "return struct.unpack('c3c0','infabcd')",
    "reply": [
     "false",
     "s:user_script:1: bad argument #2 to 'unpack' (data string too short)"
@@ -8358,11 +8344,19 @@
    "processorDependent": true
   },
   {
-   "probe": "return struct.unpack('c3c0','nanabcd')",
+   "probe": "return struct.unpack('c3c0','infabcd')",
    "reply": [
     "true",
     "s:",
     "n:4"
+   ],
+   "processorDependent": true
+  },
+  {
+   "probe": "return struct.unpack('c3c0','nanabcd')",
+   "reply": [
+    "false",
+    "s:user_script:1: bad argument #2 to 'unpack' (data string too short)"
    ],
    "processorDependent": true
   },
@@ -8379,8 +8373,10 @@
   {
    "probe": "return cjson.encode_sparse_array(true, 1, 1e300)",
    "reply": [
-    "false",
-    "s:user_script:1: bad argument #1 to 'encode_sparse_array' (expected integer between 0 and 2147483647)"
+    "true",
+    "true",
+    "n:1",
+    "n:0"
    ],
    "processorDependent": true
   },
@@ -8403,8 +8399,8 @@
   {
    "probe": "return cjson.encode({[1]=1,[2^32]=1})",
    "reply": [
-    "false",
-    "s:user_script:1: Cannot serialise table: excessively sparse array"
+    "true",
+    "s:{\"1\":1,\"4294967296\":1}"
    ],
    "processorDependent": true
   },
@@ -8429,34 +8425,31 @@
    "probe": "return cmsgpack.pack(2^63,-2^63,2^64,-2^64,2^63-1024)",
    "reply": [
     "true",
-    "s:\u00cf\u007f\u00ff\u00ff\u00ff\u00ff\u00ff\u00ff\u00ff\u00d3\u0080\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00ca_\u0080\u0000\u0000\u00ca\u00df\u0080\u0000\u0000\u00cf\u007f\u00ff\u00ff\u00ff\u00ff\u00ff\u00fc\u0000"
+    "s:\u00ca_\u0000\u0000\u0000\u00d3\u0080\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00ca_\u0080\u0000\u0000\u00ca\u00df\u0080\u0000\u0000\u00cf\u007f\u00ff\u00ff\u00ff\u00ff\u00ff\u00fc\u0000"
    ],
    "processorDependent": true
   },
   {
    "probe": "return cmsgpack.unpack_limit('\\1\\2', 0/0)",
    "reply": [
-    "true",
-    "n:1",
-    "n:2"
+    "false",
+    "s:user_script:1: Invalid request to unpack with offset of 0 and limit of 2."
    ],
    "processorDependent": true
   },
   {
    "probe": "return cmsgpack.unpack_limit('\\1\\2', 1/0)",
    "reply": [
-    "true",
-    "n:-1",
-    "n:1",
-    "n:2"
+    "false",
+    "s:user_script:1: Invalid request to unpack with offset of 0 and limit of 2."
    ],
    "processorDependent": true
   },
   {
    "probe": "return struct.unpack('','abc',0/0)",
    "reply": [
-    "false",
-    "s:user_script:1: bad argument #3 to 'unpack' (offset must be 1 or greater)"
+    "true",
+    "n:-9.2233720368547758e+18"
    ],
    "processorDependent": true
   },
@@ -8464,7 +8457,7 @@
    "probe": "return struct.pack('l',0/0)",
    "reply": [
     "true",
-    "s:\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+    "s:\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0080"
    ],
    "processorDependent": true
   },
@@ -8500,8 +8493,12 @@
   {
    "probe": "return cjson.encode({[0]=1}), cjson.encode({[-1]=1}), cjson.encode({[1.5]=1}), cjson.encode({[1e15]=1}), cjson.encode({['1']=1})",
    "reply": [
-    "false",
-    "s:user_script:1: Cannot serialise table: excessively sparse array"
+    "true",
+    "s:{\"0\":1}",
+    "s:{\"-1\":1}",
+    "s:{\"1.5\":1}",
+    "s:{\"1e+15\":1}",
+    "s:{\"1\":1}"
    ],
    "processorDependent": true
   },
