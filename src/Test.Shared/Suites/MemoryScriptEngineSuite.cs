@@ -397,6 +397,17 @@ namespace Test.Shared.Suites
                     await append.WaitAsync(_Wait, ct).ConfigureAwait(false);
                     Check.Equal("script+resp", EngineHarness.Text(await harness.RunAsync(fresh, ct, "GET", "k").ConfigureAwait(false)), "in order");
                     Check.False(harness.Store.CreateContainer(new Container { Id = "1-new", Name = "1-new" }).Gate.WriterActive, "later containers are born free");
+
+                    harness.Context.ContainerResolver = new ListedContainerResolver(new List<DataTypeContainer> { harness.Context.Container, fresh.Container }, true);
+                    await harness.OkAsync("SET", "own", "1").ConfigureAwait(false);
+                    ScriptExecutionRequest flush = new ScriptExecutionRequest(async (s, t) =>
+                    {
+                        Check.Equal("1", EngineHarness.Text(await Run(s, "COPY", "own", "copied", "DB", "1").ConfigureAwait(false)), "COPY to another database");
+                        Check.Equal("1", EngineHarness.Text(await s.ExecuteAsync(DataTypeCommandParser.Parse(new string[] { "GET", "copied" }), fresh, t).ConfigureAwait(false)), "copied");
+                        return await Run(s, "FLUSHALL").ConfigureAwait(false);
+                    }) { ReachesOtherDatabases = true };
+                    await harness.Engine.ScriptExecuteAsync(harness.Context, flush, ct).ConfigureAwait(false);
+                    Check.Equal("(nil)", EngineHarness.Text(await harness.RunAsync(fresh, ct, "GET", "k").ConfigureAwait(false)), "FLUSHALL emptied every database");
                     CheckFree(harness.Store);
                 }
             }));

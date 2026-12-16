@@ -760,7 +760,9 @@ namespace PepperX.Core.Memory
         internal ValueTask<MemoryKeyLock> LockKeyAsync(MemoryContainer container, string key, CancellationToken token)
         {
             MemoryGateAudit.Begin();
-            return LockKeyCoreAsync(container, key, token);
+            MemoryGateAudit.AssertNotHeld(container.Gate);
+            if (TryLockKey(container, key, out MemoryKeyLock held)) return new ValueTask<MemoryKeyLock>(held);
+            return LockKeyWaitAsync(container, key, token);
         }
 
         /// <summary>
@@ -826,7 +828,8 @@ namespace PepperX.Core.Memory
             await container.Gate.EnterReadAsync(token).ConfigureAwait(false);
             try
             {
-                MemoryEntry? entry = await GetLiveEntryInGateAsync(container, key, token).ConfigureAwait(false);
+                MemoryEntry? entry;
+                if (!container.TryGetEntry(key, out entry) || entry.IsExpiredAt(_Clock.UtcNow)) entry = await GetLiveEntryInGateAsync(container, key, token).ConfigureAwait(false);
                 if (entry == null) return null;
                 if (touch) TouchEntry(entry);
                 return entry.ToExtent();
@@ -2244,7 +2247,7 @@ namespace PepperX.Core.Memory
             return ReserveBytes(growthBytes);
         }
 
-        private async ValueTask<MemoryKeyLock> LockKeyCoreAsync(MemoryContainer container, string key, CancellationToken token)
+        private async ValueTask<MemoryKeyLock> LockKeyWaitAsync(MemoryContainer container, string key, CancellationToken token)
         {
             await container.Gate.EnterReadAsync(token).ConfigureAwait(false);
             int stripe = _Locks.GetStripe(container.Id, key);

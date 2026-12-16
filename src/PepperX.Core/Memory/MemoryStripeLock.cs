@@ -137,12 +137,19 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Take the lock shared only when no writer holds or waits for it.
+        /// Take the lock shared only when no writer holds or waits for it. For a lock that many callers share and few
+        /// take exclusively: it adds to the reader count at once and takes the addition back when a writer is there,
+        /// which under contention costs far less than a compare-and-swap loop.
         /// </summary>
         /// <returns>True when taken.</returns>
         internal bool TryWaitRead()
         {
-            return TryEnterReadFast();
+            if ((Volatile.Read(ref _State) & _BlocksReaders) != 0) return false;
+            if ((Interlocked.Increment(ref _State) & _BlocksReaders) == 0) return true;
+
+            // Counted as a reader for a moment, which may have kept a waiting writer out: leaving as a reader lets it in.
+            ReleaseRead();
+            return false;
         }
 
         /// <summary>

@@ -174,6 +174,13 @@ namespace Test.Shared.Suites
                 {
                     await Task.Yield();
                     await Check.ThrowsAsync<InvalidOperationException>(() => store.GetLiveEntryAsync(container, "b", ct), "entering again").ConfigureAwait(false);
+                    using (MemoryDataTypeEngine engine = new MemoryDataTypeEngine(store))
+                    {
+                        DataTypeContext context = new DataTypeContext(new DataTypeContainer(container.Id, container.GetName(), null));
+                        foreach (string[] args in new string[][] { new string[] { "GET", "b" }, new string[] { "SET", "b", "1" }, new string[] { "INCR", "b" }, new string[] { "MGET", "a", "b" }, new string[] { "DBSIZE" } })
+                            await Check.ThrowsAsync<InvalidOperationException>(() => PepperX.Core.DataTypes.Parsing.DataTypeCommandParser.Parse(args).ExecuteAsync(engine, context, ct), args[0]).ConfigureAwait(false);
+                    }
+
                     Task<MemoryEntry?> detached = Task.Run(() =>
                     {
                         MemoryGateAudit.Detach();

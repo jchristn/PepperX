@@ -317,6 +317,7 @@ namespace PepperX.Core.Memory.Engine
             if (InTransaction) return new ValueTask<MemoryKeyLock>(new MemoryKeyLock(container, null, -1, false));
 
             MemoryGateAudit.Begin();
+            MemoryGateAudit.AssertNotHeld(container.Gate);
             if (!container.Gate.TryEnterRead()) return LockKeySlowAsync(context, container, key, create, token);
 
             int stripe = Store.Locks.GetStripe(container.Id, key);
@@ -357,6 +358,7 @@ namespace PepperX.Core.Memory.Engine
             MemoryContainer container = EnsureContainer(context.Container);
             if (InTransaction) return new ValueTask<TResult>(body(container, state));
 
+            MemoryGateAudit.AssertNotHeld(container.Gate);
             if (!container.Gate.TryEnterRead()) return RunKeyWriteSlowAsync(context, container, key, state, body, token);
 
             int stripe = Store.Locks.GetStripe(container.Id, key);
@@ -388,6 +390,7 @@ namespace PepperX.Core.Memory.Engine
             if (container == null) return new ValueTask<MemoryKeyLock>(_NoLock);
 
             MemoryGateAudit.Begin();
+            MemoryGateAudit.AssertNotHeld(container.Gate);
             if (!container.Gate.TryEnterRead()) return LockKeyReadSlowAsync(context, container, key, token);
 
             int stripe = Store.Locks.GetStripe(container.Id, key);
