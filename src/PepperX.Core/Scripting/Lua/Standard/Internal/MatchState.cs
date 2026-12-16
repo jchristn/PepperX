@@ -399,7 +399,7 @@ sealed class MatchState(LuaState state, string source, string pattern)
     {
         if (l < 0 || l >= Level || Captures[l].Len == CapUnfinished)
         {
-            throw new LuaRuntimeException(State, $"invalid capture index %{l + 1}");
+            throw new LuaRuntimeException(State, "invalid capture index");
         }
 
         return l;
@@ -409,7 +409,7 @@ sealed class MatchState(LuaState state, string source, string pattern)
     {
         if (pIdx + 1 >= Pattern.Length)
         {
-            throw new LuaRuntimeException(State, "malformed pattern (missing arguments to '%b')");
+            throw new LuaRuntimeException(State, "unbalanced pattern");
         }
 
         if (sIdx >= Source.Length || Source[sIdx] != Pattern[pIdx])
@@ -506,9 +506,6 @@ sealed class MatchState(LuaState state, string source, string pattern)
             case 'd':
                 res = char.IsDigit(c);
                 break;
-            case 'g':
-                res = !char.IsControl(c) && !char.IsWhiteSpace(c);
-                break;
             case 'l':
                 res = char.IsLower(c);
                 break;
@@ -556,9 +553,6 @@ sealed class MatchState(LuaState state, string source, string pattern)
                 break;
             case 'd':
                 res = c >= '0' && c <= '9';
-                break;
-            case 'g':
-                res = c > ' ' && c < 127;
                 break;
             case 'l':
                 res = c >= 'a' && c <= 'z';

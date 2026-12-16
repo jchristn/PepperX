@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using PepperX.Core.Scripting.Lua.Internal;
 using PepperX.Core.Scripting.Lua.Platforms;
 using PepperX.Core.Scripting.Lua.Runtime;
+using PepperX.Core.Scripting.Lua.Standard.Internal;
 
 namespace PepperX.Core.Scripting.Lua;
 
@@ -16,6 +17,7 @@ sealed class LuaGlobalState
     readonly LuaTable environment;
     readonly LuaTable registry;
     internal readonly LuaBudget Budget;
+    internal readonly LuaRandom Random = new(0);
 
     FastStackCore<LuaDebug.LuaDebugBuffer> debugBufferPool;
 

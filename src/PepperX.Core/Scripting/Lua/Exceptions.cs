@@ -138,18 +138,23 @@ internal class LuaRuntimeException : Exception, ILuaTracebackBuildable
             ThrowComparisonFailed(state, a, b);
         }
 
-        var typeA = a.TypeToString();
-        var typeB = b.TypeToString();
-        if (typeA == typeB)
-        {
-            throw new LuaRuntimeException(state, $"attempt to {op} two {typeA} values");
-        }
-
-        throw new LuaRuntimeException(
-            state,
-            $"attempt to {op} a {typeA} value with a {typeB} value"
-        );
+        var culprit = IsOperand(op, a) ? b : a;
+        throw new LuaRuntimeException(state, $"attempt to {Describe(op)} a {culprit.TypeToString()} value");
     }
+
+    // Lua 5.1 names the second operand only when the first is valid.
+    static bool IsOperand(string op, LuaValue value) =>
+        op == "concat" || op == "concatenate"
+            ? value.Type is LuaValueType.String or LuaValueType.Number
+            : value.TryReadDouble(out _);
+
+    static string Describe(string op) =>
+        op switch
+        {
+            "add" or "sub" or "mul" or "div" or "mod" or "pow" or "unm" => "perform arithmetic on",
+            "concat" => "concatenate",
+            _ => op,
+        };
 
     static void ThrowComparisonFailed(LuaState? state, LuaValue a, LuaValue b)
     {
@@ -165,7 +170,7 @@ internal class LuaRuntimeException : Exception, ILuaTracebackBuildable
 
     public static void AttemptInvalidOperation(LuaState? state, string op, LuaValue a)
     {
-        throw new LuaRuntimeException(state, $"attempt to {op} a {a.TypeToString()} value");
+        throw new LuaRuntimeException(state, $"attempt to {Describe(op)} a {a.TypeToString()} value");
     }
 
     internal static void AttemptInvalidOperationOnLuaStack(
@@ -192,30 +197,7 @@ internal class LuaRuntimeException : Exception, ILuaTracebackBuildable
             ThrowComparisonFailed(state, luaValueA, luaValueB);
         }
 
-        var tA = LuaDebug.GetName(((LuaClosure)function).Proto, lastPc, regA, out var nameA);
-        var tB = LuaDebug.GetName(((LuaClosure)function).Proto, lastPc, regB, out var nameB);
-
-        using var builder = new PooledList<char>(64);
-        builder.Clear();
-        builder.AddRange("attempt to ");
-        builder.AddRange(op);
-        builder.AddRange(" a ");
-        builder.AddRange(luaValueA.TypeToString());
-        builder.AddRange(" value");
-        if (tA != null && nameA != null)
-        {
-            builder.AddRange($" ({tA} '{nameA}')");
-        }
-
-        builder.AddRange(" with a ");
-        builder.AddRange(luaValueB.TypeToString());
-        builder.AddRange(" value");
-        if (tB != null && nameB != null)
-        {
-            builder.AddRange($" ({tB} '{nameB}')");
-        }
-
-        throw new LuaRuntimeException(state, builder.AsSpan().ToString());
+        AttemptInvalidOperationOnLuaStack(state, op, lastPc, IsOperand(op, luaValueA) ? regB : regA);
     }
 
     internal static void AttemptInvalidOperationOnLuaStack(
@@ -233,19 +215,13 @@ internal class LuaRuntimeException : Exception, ILuaTracebackBuildable
         var function = caller.Function;
         var t = LuaDebug.GetName(((LuaClosure)function).Proto, lastPc, reg, out var name);
 
-        using var builder = new PooledList<char>(64);
-        builder.Clear();
-        builder.AddRange("attempt to ");
-        builder.AddRange(op);
-        builder.AddRange(" a ");
-        builder.AddRange(luaValue.TypeToString());
-        builder.AddRange(" value");
-        if (t != null && name != null)
-        {
-            builder.AddRange($" ({t} '{name}')");
-        }
-
-        throw new LuaRuntimeException(state, builder.AsSpan().ToString());
+        var type = luaValue.TypeToString();
+        throw new LuaRuntimeException(
+            state,
+            t != null && name != null
+                ? $"attempt to {Describe(op)} {t} '{name}' (a {type} value)"
+                : $"attempt to {Describe(op)} a {type} value"
+        );
     }
 
     internal static void AttemptInvalidOperationOnUpValues(LuaState state, string op, int reg)
@@ -260,7 +236,7 @@ internal class LuaRuntimeException : Exception, ILuaTracebackBuildable
 
         throw new LuaRuntimeException(
             state,
-            $"attempt to {op} a {luaValue.TypeToString()} value (upvalue '{name}')"
+            $"attempt to {Describe(op)} upvalue '{name}' (a {luaValue.TypeToString()} value)"
         );
     }
 
@@ -517,7 +493,7 @@ internal class LuaRuntimeException : Exception, ILuaTracebackBuildable
             var traceback = LuaTraceback;
             return traceback == null
                 ? ErrorObject.ToString()
-                : FormatMessage(traceback.StackFrames, ErrorObject.ToString(), "Lua-CSharp: ");
+                : FormatMessage(traceback.StackFrames, ErrorObject.ToString(), "");
         }
     }
 

@@ -39,16 +39,13 @@ static class StringHelper
                 builder.Append('\\');
                 builder.Append(c);
             }
-            else if (c < 32 || c == 127)
+            else if (c == '\r')
             {
-                // A following digit must not become part of this decimal escape.
-                var pad = i + 1 < str.Length && IsNumber(str[i + 1]);
-                builder.Append('\\');
-                if (c >= 100 || pad)
-                    builder.Append((char)('0' + c / 100));
-                if (c >= 10 || pad)
-                    builder.Append((char)('0' + c / 10 % 10));
-                builder.Append((char)('0' + c % 10));
+                builder.Append("\\r");
+            }
+            else if (c == '\0')
+            {
+                builder.Append("\\000");
             }
             else
             {

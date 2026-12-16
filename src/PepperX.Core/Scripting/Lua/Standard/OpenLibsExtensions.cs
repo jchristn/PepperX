@@ -10,7 +10,7 @@ internal static class OpenLibsExtensions
     {
         var globalState = state.GlobalState;
         globalState.Environment["_G"] = globalState.Environment;
-        globalState.Environment["_VERSION"] = "Lua 5.2";
+        globalState.Environment["_VERSION"] = "Lua 5.1";
         foreach (var func in BasicLibrary.Instance.Functions)
         {
             globalState.Environment[func.Name] = func;
@@ -32,10 +32,6 @@ internal static class OpenLibsExtensions
     public static void OpenMathLibrary(this LuaState state)
     {
         var globalState = state.GlobalState;
-        globalState.Environment[MathematicsLibrary.RandomInstanceKey] = new(
-            new MathematicsLibrary.RandomUserData(new())
-        );
-
         LuaTable math = new(0, MathematicsLibrary.Instance.Functions.Length, globalState.Budget);
         foreach (var func in MathematicsLibrary.Instance.Functions)
         {
@@ -67,15 +63,7 @@ internal static class OpenLibsExtensions
             globalState.SetMetatable(key, metatable);
         }
 
-        metatable[Metamethods.Index] = new LuaFunction(
-            "index",
-            (context, cancellationToken) =>
-            {
-                context.GetStringArgument(0);
-                var key = context.GetArgument(1);
-                return new(context.Return(@string[key]));
-            }
-        );
+        metatable[Metamethods.Index] = @string;
     }
 
     public static void OpenTableLibrary(this LuaState state)

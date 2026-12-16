@@ -45,7 +45,7 @@ static class NumberFormatter
         string text;
         if (format == LuaNumberFormat.Lua)
         {
-            var negative = BitConverter.DoubleToInt64Bits(value) < 0;
+            var negative = double.IsNaN(value) ? LuaNumber.IsNegativeNaN(value) : value < 0;
             text = double.IsNaN(value) ? (negative ? "-nan" : "nan") : (negative ? "-inf" : "inf");
         }
         else

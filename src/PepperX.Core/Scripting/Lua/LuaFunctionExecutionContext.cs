@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using PepperX.Core.Scripting.Lua.Internal;
 using PepperX.Core.Scripting.Lua.Runtime;
 
 namespace PepperX.Core.Scripting.Lua;
@@ -102,13 +103,20 @@ internal readonly record struct LuaFunctionExecutionContext
         return null!;
     }
 
+    // Lua 5.1 converts any number to an integer without an error, as C does.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal int GetIntegerArgument(int index)
+    internal int GetIntegerArgument(int index) => LuaNumber.ToInt32(GetArgument<double>(index));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal int GetIntegerArgument(int index, int defaultValue) =>
+        HasArgument(index) ? GetIntegerArgument(index) : defaultValue;
+
+    internal LuaTable GetTableArgument(int index) => GetArgument<LuaTable>(index);
+
+    internal void RequireArgument(int index)
     {
-        var number = Math.Truncate(GetArgument<double>(index));
-        if (double.IsNaN(number) || number < int.MinValue || number > int.MaxValue)
-            LuaRuntimeException.BadArgumentNumberIsNotInteger(State, index + 1);
-        return (int)number;
+        if (ArgumentCount <= index)
+            LuaRuntimeException.BadArgument(State, index + 1, "value expected");
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -136,8 +144,6 @@ internal readonly record struct LuaFunctionExecutionContext
         // error formatting into every standard library function.
         if (typeof(T) == typeof(double))
         {
-            if (arg.Type == LuaValueType.String)
-                State.Budget.SpendLength(arg.UnsafeReadString().Length);
             State.Budget.Spend(arg.TextLength >> 2);
             if (arg.TryReadDouble(out var number))
             {

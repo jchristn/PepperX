@@ -28,10 +28,6 @@ internal sealed class BasicLibrary
         "step",
         "setpause",
         "setstepmul",
-        "setmajorinc",
-        "isrunning",
-        "incremental",
-        "generational",
     };
 
     public BasicLibrary()
@@ -41,21 +37,23 @@ internal sealed class BasicLibrary
             new("assert", Assert),
             new("collectgarbage", CollectGarbage),
             new("error", Error),
+            new("gcinfo", GarbageInfo),
             new("getmetatable", GetMetatable),
             new("ipairs", IPairs),
             new("load", Load),
+            new("loadstring", LoadString),
             new("next", Next),
             new("pairs", Pairs),
             new("pcall", PCall),
             new("rawequal", RawEqual),
             new("rawget", RawGet),
-            new("rawlen", RawLen),
             new("rawset", RawSet),
             new("select", Select),
             new("setmetatable", SetMetatable),
             new("tonumber", ToNumber),
             new("tostring", ToString),
             new("type", Type),
+            new("unpack", TableLibrary.Instance.Unpack),
             new("xpcall", XPCall),
         ];
 
@@ -111,26 +109,29 @@ internal sealed class BasicLibrary
         CancellationToken cancellationToken
     )
     {
-        if (context.HasArgument(0))
-        {
-            var option = context.GetStringArgument(0);
-            if (!KnownCollectGarbageOptions.Contains(option))
-            {
-                throw new LuaRuntimeException(
-                    context.State,
-                    $"bad argument #1 to 'collectgarbage' (invalid option '{option}')"
-                );
-            }
-        }
+        var option = context.HasArgument(0) ? context.GetStringArgument(0) : "collect";
+        if (!KnownCollectGarbageOptions.Contains(option))
+            context.ThrowBadArgument(1, $"invalid option '{option}'");
 
         // A script must not be able to start a collection of the whole process.
         return new(
             context.Return(
-                context.HasArgument(0) && context.GetStringArgument(0) == "count"
-                    ? context.State.Budget.UsedBytes / 1024d
-                    : 0
+                option switch
+                {
+                    "count" => context.State.Budget.UsedBytes / 1024d,
+                    "step" => false,
+                    _ => 0,
+                }
             )
         );
+    }
+
+    public ValueTask<int> GarbageInfo(
+        LuaFunctionExecutionContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        return new(context.Return(Math.Floor(context.State.Budget.UsedBytes / 1024d)));
     }
 
     public ValueTask<int> Error(
@@ -170,49 +171,12 @@ internal sealed class BasicLibrary
         }
     }
 
-    [AsyncMethodBuilder(typeof(LightAsyncValueTaskMethodBuilder<>))]
-    public async ValueTask<int> IPairs(
+    public ValueTask<int> IPairs(
         LuaFunctionExecutionContext context,
         CancellationToken cancellationToken
     )
     {
-        var arg0 = context.GetArgument(0);
-
-        // If table has a metamethod __ipairs, calls it with table as argument and returns the first three results from the call.
-        if (
-            context.State.GlobalState.TryGetMetatable(arg0, out var metaTable)
-            && metaTable.TryGetValue(Metamethods.IPairs, out var metamethod)
-        )
-        {
-            var stack = context.State.Stack;
-            var top = stack.Count;
-            stack.Push(metamethod);
-            stack.Push(arg0);
-
-            context.State.NonYieldableCallCount++;
-            try
-            {
-                await LuaVirtualMachine.Call(
-                    context.State,
-                    top,
-                    context.ReturnFrameBase,
-                    cancellationToken
-                );
-            }
-            finally
-            {
-                context.State.NonYieldableCallCount--;
-            }
-            stack.SetTop(context.ReturnFrameBase + 3);
-            return 3;
-        }
-
-        if (arg0.Type != LuaValueType.Table)
-        {
-            LuaRuntimeException.BadArgument(context.State, 1, LuaValueType.Table, arg0.Type);
-        }
-
-        return context.Return(IPairsIterator, arg0, 0);
+        return new(context.Return(IPairsIterator, context.GetTableArgument(0), 0));
     }
 
     [AsyncMethodBuilder(typeof(LightAsyncValueTaskMethodBuilder<>))]
@@ -221,89 +185,43 @@ internal sealed class BasicLibrary
         CancellationToken cancellationToken
     )
     {
-        var arg0 = context.GetArgument(0);
-
-        var name = context.HasArgument(1) ? context.GetStringArgument(1) : null;
-
-        var mode = context.HasArgument(2) ? context.GetStringArgument(2) : "bt";
-
-        var hasEnvironment = context.ArgumentCount > 3;
-        var environment = hasEnvironment ? context.GetArgument(3) : LuaValue.Nil;
-        if (arg0.Type is not (LuaValueType.String or LuaValueType.Number or LuaValueType.Function))
-            context.ThrowBadArgument(1, "function expected");
+        var function = context.GetArgument<LuaFunction>(0);
+        var name = context.HasArgument(1) ? context.GetStringArgument(1) : "=(load)";
         var previousHandler = context.State.ErrorHandlerIndex;
         context.State.ErrorHandlerIndex = 0;
-
-        // do not use LuaState.DoFileAsync as it uses the newExecutionContext
         try
         {
-            LuaClosure closure;
-            if (arg0.Type is LuaValueType.String or LuaValueType.Number)
+            using var source = new PooledList<char>(256);
+            var stack = context.State.Stack;
+            var top = stack.Count;
+            context.State.NonYieldableCallCount++;
+            try
             {
-                var source = context.GetStringArgument(0);
-                closure = LoadSource(context.State, source, name ?? source, mode);
+                while (true)
+                {
+                    var count = await context.State.RunCoreAsync(function, 0, top, cancellationToken);
+                    var piece = count == 0 ? LuaValue.Nil : stack.Get(top);
+                    stack.PopUntil(top);
+                    if (piece.Type == LuaValueType.Nil)
+                        break;
+                    if (piece.Type is not (LuaValueType.String or LuaValueType.Number))
+                        throw new LuaRuntimeException(context.State, "reader function must return a string");
+                    var text = piece.ToLuaString(context.State.Platform.NumberFormat);
+                    if (text.Length == 0)
+                        break;
+                    context.State.Budget.Charge(text.Length * 4L);
+                    source.AddRange(text);
+                }
             }
-            else
+            finally
             {
-                var function = arg0.Read<LuaFunction>();
-                using var source = new PooledList<char>(256);
-                var stack = context.State.Stack;
-                var top = stack.Count;
-                context.State.NonYieldableCallCount++;
-                try
-                {
-                    while (true)
-                    {
-                        var count = await context.State.RunCoreAsync(
-                            function,
-                            0,
-                            top,
-                            cancellationToken
-                        );
-                        var piece = count == 0 ? LuaValue.Nil : stack.Get(top);
-                        stack.PopUntil(top);
-                        if (piece.Type == LuaValueType.Nil)
-                            break;
-                        if (piece.Type is not (LuaValueType.String or LuaValueType.Number))
-                            throw new LuaRuntimeException(
-                                context.State,
-                                "reader function must return a string"
-                            );
-                        var text = piece.ToLuaString(context.State.Platform.NumberFormat);
-                        if (text.Length == 0)
-                            break;
-                        if (source.Count == 0)
-                            CheckLoadMode(text[0] == '\e', mode);
-                        context.State.Budget.Charge(text.Length * 4L);
-                        source.AddRange(text);
-                    }
-                }
-                finally
-                {
-                    context.State.NonYieldableCallCount--;
-                }
-                closure = LoadSource(context.State, source.AsSpan(), name ?? "=(load)", mode);
+                context.State.NonYieldableCallCount--;
             }
-            if (hasEnvironment)
-                closure.SetEnvironment(environment);
-            return context.Return(closure);
+            return context.Return(context.State.LoadCore(source.AsSpan(), name));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            context.State.Budget.ThrowIfFatal(ex);
-            if (ex is LuaRuntimeException luaException)
-            {
-                var error =
-                    luaException.InnerException == null
-                    && luaException.ErrorObject.Type != LuaValueType.String
-                        ? luaException.ErrorObject
-                        : luaException.MinimalMessage(context.State.Platform);
-                luaException.Forget();
-                if (error.TryReadString(out var errorText))
-                    context.State.Budget.ChargeString(errorText.Length);
-                return context.Return(LuaValue.Nil, error);
-            }
-            return context.Return(LuaValue.Nil, context.State.Platform.GetErrorMessage(ex));
+            return ReturnLoadError(context, ex);
         }
         finally
         {
@@ -311,25 +229,36 @@ internal sealed class BasicLibrary
         }
     }
 
-    static void CheckLoadMode(bool binary, string mode)
-    {
-        if (!mode.Contains(binary ? 'b' : 't'))
-            throw new Exception(
-                $"attempt to load a {(binary ? "binary" : "text")} chunk (mode is '{mode}')"
-            );
-    }
-
-    static LuaClosure LoadSource(
-        LuaState state,
-        ReadOnlySpan<char> source,
-        string name,
-        string mode
+    public ValueTask<int> LoadString(
+        LuaFunctionExecutionContext context,
+        CancellationToken cancellationToken
     )
     {
-        CheckLoadMode(!source.IsEmpty && source[0] == '\e', mode);
-        if (!source.IsEmpty && source[0] == '\e')
-            throw new Exception("attempt to load a binary chunk (mode is 't')");
-        return state.LoadCore(source, name);
+        var source = context.GetStringArgument(0);
+        var name = context.HasArgument(1) ? context.GetStringArgument(1) : source;
+        try
+        {
+            return new(context.Return(context.State.LoadCore(source, name)));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new(ReturnLoadError(context, ex));
+        }
+    }
+
+    static int ReturnLoadError(LuaFunctionExecutionContext context, Exception ex)
+    {
+        context.State.Budget.ThrowIfFatal(ex);
+        if (ex is not LuaRuntimeException luaException)
+            return context.Return(LuaValue.Nil, context.State.Platform.GetErrorMessage(ex));
+        var error =
+            luaException.InnerException == null && luaException.ErrorObject.Type != LuaValueType.String
+                ? luaException.ErrorObject
+                : luaException.MinimalMessage(context.State.Platform);
+        luaException.Forget();
+        if (error.TryReadString(out var errorText))
+            context.State.Budget.ChargeString(errorText.Length);
+        return context.Return(LuaValue.Nil, error);
     }
 
     public ValueTask<int> Next(
@@ -353,49 +282,12 @@ internal sealed class BasicLibrary
         }
     }
 
-    [AsyncMethodBuilder(typeof(LightAsyncValueTaskMethodBuilder<>))]
-    public async ValueTask<int> Pairs(
+    public ValueTask<int> Pairs(
         LuaFunctionExecutionContext context,
         CancellationToken cancellationToken
     )
     {
-        var arg0 = context.GetArgument(0);
-
-        // If table has a metamethod __pairs, calls it with table as argument and returns the first three results from the call.
-        if (
-            context.State.GlobalState.TryGetMetatable(arg0, out var metaTable)
-            && metaTable.TryGetValue(Metamethods.Pairs, out var metamethod)
-        )
-        {
-            var stack = context.State.Stack;
-            var top = stack.Count;
-            stack.Push(metamethod);
-            stack.Push(arg0);
-
-            context.State.NonYieldableCallCount++;
-            try
-            {
-                await LuaVirtualMachine.Call(
-                    context.State,
-                    top,
-                    context.ReturnFrameBase,
-                    cancellationToken
-                );
-            }
-            finally
-            {
-                context.State.NonYieldableCallCount--;
-            }
-            stack.SetTop(context.ReturnFrameBase + 3);
-            return 3;
-        }
-
-        if (arg0.Type != LuaValueType.Table)
-        {
-            LuaRuntimeException.BadArgument(context.State, 1, LuaValueType.Table, arg0.Type);
-        }
-
-        return context.Return(PairsIterator, arg0, LuaValue.Nil);
+        return new(context.Return(PairsIterator, context.GetTableArgument(0), LuaValue.Nil));
     }
 
     [AsyncMethodBuilder(typeof(LightAsyncValueTaskMethodBuilder<>))]
@@ -404,7 +296,9 @@ internal sealed class BasicLibrary
         CancellationToken cancellationToken
     )
     {
-        context.GetArgument(0);
+        // Redis's pcall puts its result flag first, so without a function it calls the flag.
+        if (context.ArgumentCount == 0)
+            return context.Return(false, "attempt to call a boolean value");
         var frameCount = context.State.CallStackFrameCount;
         var previousHandler = context.State.ErrorHandlerIndex;
         context.State.ErrorHandlerIndex = 0;
@@ -440,7 +334,13 @@ internal sealed class BasicLibrary
                     luaEx.Forget();
                     if (error.TryReadString(out var errorText))
                         context.State.Budget.ChargeString(errorText.Length);
-                    return context.Return(false, error);
+                    // Redis's pcall returns the text of an error table, or the table and the missing text.
+                    if (!error.TryRead<LuaTable>(out var errorTable))
+                        return context.Return(false, error);
+                    var err = errorTable["err"];
+                    return err.Type == LuaValueType.Nil
+                        ? context.Return(false, error, LuaValue.Nil)
+                        : context.Return(false, err);
                 }
                 default:
                     return context.Return(false, context.State.Platform.GetErrorMessage(ex));
@@ -471,33 +371,6 @@ internal sealed class BasicLibrary
         var arg0 = context.GetArgument<LuaTable>(0);
         var arg1 = context.GetArgument(1);
         return new(context.Return(arg0[arg1]));
-    }
-
-    public ValueTask<int> RawLen(
-        LuaFunctionExecutionContext context,
-        CancellationToken cancellationToken
-    )
-    {
-        var arg0 = context.GetArgument(0);
-
-        if (arg0.TryRead<LuaTable>(out var table))
-        {
-            return new(context.Return(table.ArrayLength));
-        }
-        else if (arg0.TryRead<string>(out var str))
-        {
-            return new(context.Return(str.Length));
-        }
-        else
-        {
-            LuaRuntimeException.BadArgument(
-                context.State,
-                2,
-                [LuaValueType.String, LuaValueType.Table],
-                arg0.Type
-            );
-            return default;
-        }
     }
 
     public ValueTask<int> RawSet(
@@ -544,17 +417,10 @@ internal sealed class BasicLibrary
     )
     {
         var arg0 = context.GetArgument<LuaTable>(0);
-        var arg1 = context.GetArgument(1);
+        var arg1 = context.GetArgumentOrDefault(1);
 
-        if (arg1.Type is not (LuaValueType.Nil or LuaValueType.Table))
-        {
-            LuaRuntimeException.BadArgument(
-                context.State,
-                2,
-                [LuaValueType.Nil, LuaValueType.Table],
-                arg1.Type
-            );
-        }
+        if (arg1.Type is not (LuaValueType.Nil or LuaValueType.Table) || context.ArgumentCount < 2)
+            context.ThrowBadArgument(2, "nil or table expected");
 
         if (arg0.Metatable != null && arg0.Metatable.TryGetValue(Metamethods.Metatable, out _))
         {
@@ -585,58 +451,20 @@ internal sealed class BasicLibrary
                 return new(context.Return(value));
             return new(
                 context.Return(
-                    value.TryReadDouble(out var number) && !double.IsNaN(number)
+                    value.TryReadDouble(out var number)
                         ? new LuaValue(number)
                         : LuaValue.Nil
                 )
             );
         }
 
-        // Lua coerces numeric inputs to text before interpreting an explicit base.
-        string text;
-        if (value.Type == LuaValueType.String)
-            text = value.UnsafeReadString();
-        else if (value.Type == LuaValueType.Number)
-            text = value.ToLuaString(context.State.Platform.NumberFormat);
-        else
-        {
-            LuaRuntimeException.BadArgument(context.State, 1, LuaValueType.String, value.Type);
-            return default;
-        }
-
-        var toBase = (int)context.GetArgument<double>(1);
-        if (toBase is < 2 or > 36)
+        var radix = context.GetIntegerArgument(1);
+        if (radix == 10)
+            return new(context.Return(value.TryReadDouble(out var plain) ? plain : LuaValue.Nil));
+        var text = context.GetStringArgument(0);
+        if (radix is < 2 or > 36)
             context.ThrowBadArgument(2, "base out of range");
-        var parsed = StringToDouble(text.AsSpan(), toBase);
-        return new(context.Return(parsed.HasValue ? new LuaValue(parsed.Value) : LuaValue.Nil));
-    }
-
-    static double? StringToDouble(ReadOnlySpan<char> text, int toBase)
-    {
-        text = text.Trim(" \f\n\r\t\v");
-        if (text.IsEmpty)
-            return null;
-        var negative = text[0] == '-';
-        if (text[0] is '+' or '-')
-            text = text[1..];
-        if (text.IsEmpty)
-            return null;
-
-        double value = 0;
-        foreach (var c in text)
-        {
-            var digit = c switch
-            {
-                >= '0' and <= '9' => c - '0',
-                >= 'A' and <= 'Z' => c - 'A' + 10,
-                >= 'a' and <= 'z' => c - 'a' + 10,
-                _ => 36,
-            };
-            if (digit >= toBase)
-                return null;
-            value = value * toBase + digit;
-        }
-        return negative ? -value : value;
+        return new(context.Return(LuaNumber.TryParse(text, radix, out var parsed) ? parsed : LuaValue.Nil));
     }
 
     public ValueTask<int> ToString(
@@ -683,10 +511,13 @@ internal sealed class BasicLibrary
     {
         var state = context.State;
         var frameCount = state.CallStackFrameCount;
+        context.RequireArgument(1);
         var arg0 = context.GetArgument(0);
         var arg1 = context.GetArgument(1);
         var previousHandler = state.ErrorHandlerIndex;
-        var functionBase = context.FrameBase + 1;
+        // Lua 5.1 passes no arguments to the function.
+        state.Stack.SetTop(context.FrameBase + 2);
+        var functionBase = state.Stack.Count - 1;
         // Keep the handler below the forwarded arguments and the result range.
         var handlerIndex = Math.Min(context.ReturnFrameBase, context.FrameBase);
         state.Stack.Get(handlerIndex) = arg1;

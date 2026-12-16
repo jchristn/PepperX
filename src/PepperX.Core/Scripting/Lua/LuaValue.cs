@@ -376,62 +376,7 @@ internal readonly struct LuaValue : IEquatable<LuaValue>
             return false;
         }
 
-        var str = ((string)referenceValue!);
-        var span = str.AsSpan();
-        if (!span.IsEmpty && (span[0] <= ' ' || span[^1] <= ' '))
-            span = span.Trim(" \f\n\r\t\v");
-        // .NET's parser accepts trailing NULs, Unicode whitespace and named
-        // infinities/NaNs. A Lua numeral must end with a hex digit or decimal point.
-        if (span.Length == 0 || !(StringHelper.IsDigit(span[^1]) || span[^1] == '.'))
-        {
-            result = default!;
-            return false;
-        }
-
-        var numberText = span;
-        var sign = 1;
-        var first = span[0];
-        if (first is '+')
-        {
-            sign = 1;
-            span = span[1..];
-        }
-        else if (first is '-')
-        {
-            sign = -1;
-            span = span[1..];
-        }
-
-        if (span.IsEmpty || !(span[0] is >= '0' and <= '9' or '.'))
-        {
-            result = default;
-            return false;
-        }
-
-        if (span.Length > 2 && span[0] is '0' && span[1] is 'x' or 'X')
-        {
-            // TODO: optimize
-            try
-            {
-                var d = HexConverter.ToDouble(span) * sign;
-                result = d;
-                return true;
-            }
-            catch (FormatException)
-            {
-                result = default!;
-                return false;
-            }
-        }
-        else
-        {
-            return double.TryParse(
-                numberText,
-                NumberStyles.Float,
-                CultureInfo.InvariantCulture,
-                out result
-            );
-        }
+        return LuaNumber.TryParse((string)referenceValue!, out result);
     }
 
     public T Read<T>()
@@ -802,11 +747,8 @@ internal readonly struct LuaValue : IEquatable<LuaValue>
                 var count = await LuaVirtualMachine.Call(state, top, top, cancellationToken);
                 var result = count > 0 ? stack.Get(top) : Nil;
                 stack.SetTop(top + 1);
-                // Lua 5.2 converts a numeric __tostring result to text.
-                stack.FastGet(top) =
-                    result.Type == LuaValueType.Number
-                        ? new LuaValue(result.ToLuaString(state.Platform.NumberFormat))
-                        : result;
+                // Lua 5.1 returns whatever __tostring returns.
+                stack.FastGet(top) = result;
                 return 1;
             }
             catch

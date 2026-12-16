@@ -28,6 +28,7 @@ internal sealed class StringLibrary
             new(libraryName, "char", Char),
             new(libraryName, "find", Find),
             new(libraryName, "format", Format),
+            new(libraryName, "gfind", GMatch),
             new(libraryName, "gmatch", GMatch),
             new(libraryName, "gsub", GSub),
             new(libraryName, "len", Len),
@@ -71,17 +72,15 @@ internal sealed class StringLibrary
             return new(context.Return(""));
         }
 
-        var byteStrings = context.State.Platform.StringMode == LuaStringMode.Bytes;
         ValueStringBuilder builder = new(context.ArgumentCount);
         try
         {
             for (var i = 0; i < context.ArgumentCount; i++)
             {
-                var arg = Math.Truncate(context.GetArgument<double>(i));
-                LuaRuntimeException.ThrowBadArgumentIfNumberIsNotInteger(context.State, i + 1, arg);
-                if (byteStrings && (arg < 0 || arg > 255))
+                var arg = context.GetIntegerArgument(i);
+                if (arg is < 0 or > 255)
                 {
-                    LuaRuntimeException.BadArgument(context.State, i + 1, "value out of range");
+                    LuaRuntimeException.BadArgument(context.State, i + 1, "invalid value");
                 }
 
                 builder.Append((char)arg);
@@ -104,14 +103,12 @@ internal sealed class StringLibrary
         return FindAux(context, true);
     }
 
-    [AsyncMethodBuilder(typeof(LightAsyncValueTaskMethodBuilder<>))]
-    public async ValueTask<int> Format(
+    public ValueTask<int> Format(
         LuaFunctionExecutionContext context,
         CancellationToken cancellationToken
     )
     {
         var format = context.GetStringArgument(0);
-        var stack = context.State.Stack;
         LuaTextBuilder builder = new(context.State.Budget, format.Length * 2);
         var parameterIndex = 1;
 
@@ -122,14 +119,6 @@ internal sealed class StringLibrary
                 i++;
                 if (i == format.Length)
                 {
-                    // Lua reads the missing conversion as '\0' and, when no argument is left,
-                    // reports the missing value for that argument instead of an invalid option.
-                    if (parameterIndex >= context.ArgumentCount)
-                        LuaRuntimeException.BadArgument(
-                            context.State,
-                            parameterIndex + 1,
-                            "no value"
-                        );
                     throw new LuaRuntimeException(context.State, "invalid option '%' to 'format'");
                 }
 
@@ -199,221 +188,96 @@ internal sealed class StringLibrary
                 // Process conversion specifier
                 var specifier = format[i];
 
-                if (context.ArgumentCount <= parameterIndex)
-                {
-                    LuaRuntimeException.BadArgument(context.State, parameterIndex + 1, "no value");
-                }
-
-                var parameter = context.GetArgument(parameterIndex++);
-
-                // TODO: reduce allocation
-                string formattedValue = default!;
+                var parameter = parameterIndex++;
+                string formattedValue;
                 switch (specifier)
                 {
-                    case 'a':
-                    case 'A':
-                        if (!parameter.TryRead<double>(out var a))
-                            LuaRuntimeException.BadArgument(
-                                context.State,
-                                parameterIndex,
-                                LuaValueType.Number,
-                                parameter.Type
-                            );
-
-                        formattedValue = HexConverter.FormatDouble(
-                            a,
-                            precision,
-                            alternateForm,
-                            specifier == 'A',
-                            context.State.Platform.NumberFormat
-                        );
-                        if (BitConverter.DoubleToInt64Bits(a) >= 0)
-                        {
-                            if (plusSign)
-                                formattedValue = "+" + formattedValue;
-                            else if (blank)
-                                formattedValue = " " + formattedValue;
-                        }
-                        if (double.IsNaN(a) || double.IsInfinity(a))
-                            zeroPadding = false;
-                        break;
-                    case 'o':
-                        if (!parameter.TryRead<double>(out var octal))
-                            LuaRuntimeException.BadArgument(
-                                context.State,
-                                parameterIndex,
-                                LuaValueType.Number,
-                                parameter.Type
-                            );
-                        if (!(octal > -1 && octal < 18446744073709551616d))
-                            LuaRuntimeException.BadArgument(
-                                context.State,
-                                parameterIndex,
-                                "not a non-negative number in proper range"
-                            );
-
-                        var unsigned = (ulong)Math.Truncate(octal);
-                        formattedValue =
-                            unsigned == 0 && precision == 0
-                                ? ""
-                                : Convert.ToString(unchecked((long)unsigned), 8);
-                        if (precision > formattedValue.Length)
-                            formattedValue = formattedValue.PadLeft(precision, '0');
-                        if (
-                            alternateForm
-                            && (formattedValue.Length == 0 || formattedValue[0] != '0')
-                        )
-                            formattedValue = "0" + formattedValue;
-                        if (precision >= 0)
-                            zeroPadding = false;
-                        break;
                     case 'f':
                     case 'e':
                     case 'E':
                     case 'g':
                     case 'G':
-                        if (!parameter.TryRead<double>(out var f))
-                            LuaRuntimeException.BadArgument(
-                                context.State,
-                                parameterIndex,
-                                LuaValueType.Number,
-                                parameter.Type
-                            );
+                    {
+                        var number = context.GetArgument<double>(parameter);
                         formattedValue = FormatFloat(
-                            f,
+                            number,
                             specifier,
                             precision,
                             alternateForm,
                             context.State.Platform.NumberFormat
                         );
-                        if (double.IsNaN(f) || double.IsInfinity(f))
+                        if (!MathEx.IsFinite(number))
                             zeroPadding = false;
-                        if (BitConverter.DoubleToInt64Bits(f) >= 0)
-                        {
-                            if (plusSign)
-                                formattedValue = "+" + formattedValue;
-                            else if (blank)
-                                formattedValue = " " + formattedValue;
-                        }
+                        if (formattedValue[0] != '-')
+                            formattedValue = (plusSign ? "+" : blank ? " " : "") + formattedValue;
                         break;
+                    }
                     case 's':
+                        formattedValue = context.GetStringArgument(parameter);
+                        // Lua hands the text to C's sprintf, which stops at a NUL, unless it is long and
+                        // has no precision.
+                        if (precision < 0 && formattedValue.Length >= 100)
                         {
-                            await parameter.CallToStringAsync(context, cancellationToken);
-                            formattedValue = stack.Pop().Read<string>();
+                            builder.Append(formattedValue);
+                            continue;
                         }
-
+                        formattedValue = UntilNul(formattedValue);
                         if (precision >= 0 && precision < formattedValue.Length)
-                        {
-                            context.State.Budget.ChargeString(precision);
-                        formattedValue = formattedValue[..precision];
-                        }
-
+                            formattedValue = formattedValue[..precision];
                         break;
                     case 'q':
-                        switch (parameter.Type)
-                        {
-                            case LuaValueType.String:
-                            case LuaValueType.Number:
-                                // Quoting can write four characters for one.
-                            if (parameter.TryReadString(out var quoted))
-                                context.State.Budget.ChargeString(quoted.Length * 4L);
-                            formattedValue = StringHelper.Quote(
-                                    parameter.ToLuaString(context.State.Platform.NumberFormat)
-                                );
-                                break;
-                            default:
-                                LuaRuntimeException.BadArgument(
-                                    context.State,
-                                    parameterIndex,
-                                    LuaValueType.String,
-                                    parameter.Type
-                                );
-                                break;
-                        }
-
-                        width = 0; // Lua ignores width/precision/flags for %q.
+                    {
+                        var quoted = context.GetStringArgument(parameter);
+                        // Quoting can write four characters for one.
+                        context.State.Budget.ChargeString(quoted.Length * 4L);
+                        // Lua ignores width, precision, and flags for %q.
+                        builder.Append(StringHelper.Quote(quoted));
+                        continue;
+                    }
+                    case 'c':
+                        formattedValue = ((char)(byte)context.GetIntegerArgument(parameter)).ToString();
+                        zeroPadding = false;
                         break;
                     case 'i':
                     case 'd':
+                    {
+                        var integer = LuaNumber.ToInt64(context.GetArgument<double>(parameter));
+                        formattedValue =
+                            integer == 0 && precision == 0
+                                ? ""
+                                : integer.ToString(
+                                    precision < 0 ? "D" : $"D{precision}",
+                                    CultureInfo.InvariantCulture
+                                );
+                        if (integer >= 0)
+                            formattedValue = (plusSign ? "+" : blank ? " " : "") + formattedValue;
+                        if (precision >= 0)
+                            zeroPadding = false;
+                        break;
+                    }
                     case 'u':
-                    case 'c':
+                    case 'o':
                     case 'x':
                     case 'X':
-                        if (!parameter.TryRead<double>(out var x))
-                            LuaRuntimeException.BadArgument(
-                                context.State,
-                                parameterIndex,
-                                LuaValueType.Number,
-                                parameter.Type
+                    {
+                        var integer = LuaNumber.ToUInt64(context.GetArgument<double>(parameter));
+                        formattedValue =
+                            integer == 0 && precision == 0 ? ""
+                            : specifier == 'o' ? Convert.ToString(unchecked((long)integer), 8)
+                            : integer.ToString(
+                                specifier == 'u' ? "D" : specifier.ToString(),
+                                CultureInfo.InvariantCulture
                             );
-                        x = Math.Truncate(x);
-                        var signed = specifier is 'i' or 'd';
-                        if (
-                            !MathEx.IsFinite(x)
-                            || (
-                                specifier != 'c'
-                                && (
-                                    signed
-                                        ? x < long.MinValue || x >= 9223372036854775808d
-                                        : x < 0 || x >= 18446744073709551616d
-                                )
-                            )
-                        )
-                            LuaRuntimeException.BadArgument(
-                                context.State,
-                                parameterIndex,
-                                signed || specifier == 'c'
-                                    ? "not a number in proper range"
-                                    : "not a non-negative number in proper range"
-                            );
-                        if (specifier == 'c')
-                        {
-                            formattedValue = (
-                                context.State.Platform.StringMode == LuaStringMode.Bytes
-                                    ? (char)((int)x & 0xFF)
-                                    : (char)(int)x
-                            ).ToString();
-                        }
-                        else
-                        {
-                            if (signed)
-                            {
-                                var integer = (long)x;
-                                formattedValue =
-                                    integer == 0 && precision == 0
-                                        ? ""
-                                        : integer.ToString(
-                                            precision < 0 ? "D" : $"D{precision}",
-                                            CultureInfo.InvariantCulture
-                                        );
-                                if (integer >= 0)
-                                {
-                                    if (plusSign)
-                                        formattedValue = "+" + formattedValue;
-                                    else if (blank)
-                                        formattedValue = " " + formattedValue;
-                                }
-                            }
-                            else
-                            {
-                                var integer = (ulong)x;
-                                formattedValue =
-                                    integer == 0 && precision == 0
-                                        ? ""
-                                        : integer.ToString(
-                                            specifier is 'x' or 'X' ? specifier.ToString() : "D",
-                                            CultureInfo.InvariantCulture
-                                        );
-                                if (precision > formattedValue.Length)
-                                    formattedValue = formattedValue.PadLeft(precision, '0');
-                                if (alternateForm && integer != 0 && specifier is 'x' or 'X')
-                                    formattedValue =
-                                        (specifier == 'x' ? "0x" : "0X") + formattedValue;
-                            }
-                            if (precision >= 0)
-                                zeroPadding = false;
-                        }
+                        if (precision > formattedValue.Length)
+                            formattedValue = formattedValue.PadLeft(precision, '0');
+                        if (alternateForm && specifier == 'o' && !formattedValue.StartsWith('0'))
+                            formattedValue = "0" + formattedValue;
+                        if (alternateForm && integer != 0 && specifier is 'x' or 'X')
+                            formattedValue = (specifier == 'x' ? "0x" : "0X") + formattedValue;
+                        if (precision >= 0)
+                            zeroPadding = false;
                         break;
+                    }
                     default:
                         throw new LuaRuntimeException(
                             context.State,
@@ -439,7 +303,7 @@ internal sealed class StringLibrary
                                     ? 1
                                     : 0;
                             if (
-                                specifier is 'a' or 'A' or 'x' or 'X'
+                                specifier is 'x' or 'X'
                                 && formattedValue
                                     .AsSpan(prefix)
                                     .StartsWith("0x", StringComparison.OrdinalIgnoreCase)
@@ -455,7 +319,7 @@ internal sealed class StringLibrary
                     }
                 }
 
-                builder.Append(formattedValue);
+                builder.Append(specifier == 'c' ? UntilNul(formattedValue) : formattedValue);
                 context.State.Budget.Spend(4);
             }
             else
@@ -464,7 +328,13 @@ internal sealed class StringLibrary
             }
         }
 
-        return context.Return(builder.Build());
+        return new(context.Return(builder.Build()));
+    }
+
+    static string UntilNul(string text)
+    {
+        var end = text.IndexOf('\0');
+        return end < 0 ? text : text[..end];
     }
 
     public ValueTask<int> GMatch(
@@ -550,15 +420,15 @@ internal sealed class StringLibrary
 
             i++;
             var next = i < replacement.Length ? replacement[i] : '\0';
-            if (next == '%')
+            if (next is < '0' or > '9')
             {
-                builder.Append('%');
+                builder.Append(next);
             }
             else if (next == '0')
             {
                 builder.Append(source, matchStart, matchEnd - matchStart);
             }
-            else if (next >= '1' && next <= '9')
+            else
             {
                 var index = next - '1';
                 if (index >= matchState.Level)
@@ -581,13 +451,6 @@ internal sealed class StringLibrary
                     builder.Append(source, capture.Init, capture.Len);
                 }
             }
-            else
-            {
-                throw new LuaRuntimeException(
-                    matchState.State,
-                    "invalid use of '%' in replacement string"
-                );
-            }
         }
     }
 
@@ -599,12 +462,7 @@ internal sealed class StringLibrary
     {
         var s = context.GetStringArgument(0);
         var pattern = context.GetStringArgument(1);
-        var repl = context.GetArgument(2);
-        var n_arg = context.HasArgument(3) ? context.GetArgument<double>(3) : s.Length + 1;
-
-        n_arg = Math.Truncate(n_arg);
-        if (!MathEx.IsFinite(n_arg))
-            LuaRuntimeException.BadArgumentNumberIsNotInteger(context.State, 4);
+        var repl = context.GetArgumentOrDefault(2);
         if (
             repl.Type
             is not (
@@ -615,9 +473,8 @@ internal sealed class StringLibrary
             )
         )
             LuaRuntimeException.BadArgument(context.State, 3, "string/function/table expected");
-        // Lua 5.2 stores the limit as size_t; a negative integer means no practical limit.
-        var n = n_arg < 0 || n_arg > int.MaxValue ? int.MaxValue : (int)n_arg;
-        if (n == 0)
+        var n = context.GetIntegerArgument(3, int.MaxValue);
+        if (n <= 0)
             return context.Return(s, 0);
 
         context.State.NonYieldableCallCount++;
@@ -821,13 +678,7 @@ internal sealed class StringLibrary
         var s = context.GetStringArgument(0);
         var pattern = context.GetStringArgument(1);
         var init = context.HasArgument(2) ? ReadStringIndex(context, 2) : 1;
-        var offset = Math.Max(1, StringHelper.RelativePosition(init, s.Length)) - 1;
-
-        // Check if init is beyond string bounds
-        if (offset > s.Length)
-        {
-            return new(context.Return(LuaValue.Nil));
-        }
+        var offset = Math.Clamp(StringHelper.RelativePosition(init, s.Length) - 1, 0, s.Length);
 
         // Check for plain search mode (4th parameter = true) or if pattern has no special characters
         if (find && (context.GetArgumentOrDefault(3).ToBoolean() || MatchState.NoSpecials(pattern)))
@@ -944,54 +795,25 @@ internal sealed class StringLibrary
     )
     {
         var s = context.GetStringArgument(0);
-        var n_arg = context.GetArgument<double>(1);
-        var sep = context.HasArgument(2) ? context.GetStringArgument(2) : null;
-
-        if (!MathEx.IsFinite(n_arg))
-        {
-            LuaRuntimeException.BadArgumentNumberIsNotInteger(context.State, 2);
-        }
-
-        // Lua 5.2 converts fractional counts to integers instead of rejecting
-        // them. Truncate before the range checks and result-length calculation.
-        n_arg = Math.Truncate(n_arg);
-
-        if (n_arg <= 0 || (s.Length == 0 && string.IsNullOrEmpty(sep)))
-        {
+        var n = context.GetIntegerArgument(1);
+        if (n <= 0 || s.Length == 0)
             return new(context.Return(""));
-        }
-
-        // Validate before converting: out-of-range conversions can saturate
-        // on newer runtimes rather than producing a non-positive count.
-        if (n_arg > int.MaxValue)
-        {
-            throw new LuaRuntimeException(context.State, "resulting string too large");
-        }
-
-        var n = (int)n_arg;
         if (n == 1)
-        {
             return new(context.Return(s));
-        }
 
-        var length = (long)s.Length * n + (long)(sep?.Length ?? 0) * (n - 1);
-        if (length > int.MaxValue)
-        {
+        var length = (long)s.Length * n;
+        if (length > Array.MaxLength)
             throw new LuaRuntimeException(context.State, "resulting string too large");
-        }
 
         context.State.Budget.ChargeString(length);
         var result = string.Create(
             (int)length,
-            (s, sep),
-            static (destination, state) =>
+            s,
+            static (destination, source) =>
             {
-                var (source, separator) = state;
                 source.AsSpan().CopyTo(destination);
-                separator.AsSpan().CopyTo(destination[source.Length..]);
-                var written = source.Length + (separator?.Length ?? 0);
+                var written = source.Length;
                 // Copy the initialized prefix to double the number of repetitions.
-                // The final copy stops before the trailing separator.
                 while (written < destination.Length)
                 {
                     var count = Math.Min(written, destination.Length - written);
@@ -1058,16 +880,9 @@ internal sealed class StringLibrary
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static int ReadStringIndex(in LuaFunctionExecutionContext context, int index)
     {
-        var number = context.GetArgument<double>(index);
-        if (!MathEx.IsFinite(number))
-            LuaRuntimeException.BadArgumentNumberIsNotInteger(context.State, index + 1);
-        // Indices outside Int32 cannot address a CLR string. Saturate before
-        // relative indexing, including on targets predating saturating casts.
-#if NET10_0_OR_GREATER
-        return (int)number;
-#else
-        return (int)Math.Min(int.MaxValue, Math.Max(int.MinValue, number));
-#endif
+        // No string is longer than Int32 can count, so saturate.
+        var position = LuaNumber.ToInt64(context.GetArgument<double>(index));
+        return (int)Math.Clamp(position, int.MinValue + 1, int.MaxValue);
     }
 
     static void AppendNumber(LuaTextBuilder builder, double value, LuaNumberFormat format)

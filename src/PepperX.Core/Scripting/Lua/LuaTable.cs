@@ -520,12 +520,12 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
 
     static void ThrowIndexIsNil()
     {
-        throw new ArgumentException("the table index is nil");
+        throw new ArgumentException("table index is nil");
     }
 
     static void ThrowIndexIsNaN()
     {
-        throw new ArgumentException("the table index is NaN");
+        throw new ArgumentException("table index is NaN");
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -539,7 +539,7 @@ internal sealed class LuaTable : IEnumerable<KeyValuePair<LuaValue, LuaValue>>
 
     static void ThrowReadOnly()
     {
-        throw new InvalidOperationException("attempt to modify a read-only table");
+        throw new InvalidOperationException("Attempt to modify a readonly table");
     }
 
     public LuaTableEnumerator GetEnumerator()

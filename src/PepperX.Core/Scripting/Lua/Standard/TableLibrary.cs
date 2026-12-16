@@ -21,87 +21,33 @@ internal sealed class TableLibrary
         Functions =
         [
             new(libraryName, "concat", Concat),
+            new(libraryName, "foreach", ForEach),
+            new(libraryName, "foreachi", ForEachInteger),
+            new(libraryName, "getn", GetLength),
             new(libraryName, "insert", Insert),
-            new(libraryName, "pack", Pack),
+            new(libraryName, "maxn", MaxNumber),
             new(libraryName, "remove", Remove),
+            new(libraryName, "setn", SetLength),
             new(libraryName, "sort", Sort),
-            new(libraryName, "unpack", Unpack),
         ];
     }
 
     public readonly LibraryFunction[] Functions;
 
-    static long ToInteger(double value)
-    {
-#if !NET10_0_OR_GREATER
-        // Match .NET 10's saturating conversion on the older targets as well.
-        if (double.IsNaN(value))
-            return 0;
-        if (value >= long.MaxValue)
-            return long.MaxValue;
-        if (value <= long.MinValue)
-            return long.MinValue;
-#endif
-        return (long)value;
-    }
+    const int MaxResults = 8000;
 
-    [AsyncMethodBuilder(typeof(LightAsyncValueTaskMethodBuilder<>))]
-    static async ValueTask<int> GetLengthAsync(
-        LuaState state,
-        LuaTable table,
-        CancellationToken cancellationToken
-    )
-    {
-        LuaValue value = table;
-        if (!value.TryGetMetamethod(state.GlobalState, Metamethods.Len, out _))
-        {
-            return table.ArrayLength;
-        }
-
-        LuaValue result;
-        state.NonYieldableCallCount++;
-        try
-        {
-            result = await LuaVirtualMachine.ExecuteUnaryOperationMetaMethod(
-                state,
-                value,
-                OpCode.Len,
-                cancellationToken,
-                isHostCall: false
-            );
-        }
-        finally
-        {
-            state.NonYieldableCallCount--;
-        }
-        if (!result.TryReadDouble(out var length))
-        {
-            throw new LuaRuntimeException(state, "object length is not a number");
-        }
-
-        if (double.IsNaN(length) || length < int.MinValue || length > int.MaxValue)
-        {
-            throw new LuaRuntimeException(state, "object length is out of range");
-        }
-
-        return (int)length;
-    }
-
-    [AsyncMethodBuilder(typeof(LightAsyncValueTaskMethodBuilder<>))]
-    public async ValueTask<int> Concat(
+    public ValueTask<int> Concat(
         LuaFunctionExecutionContext context,
         CancellationToken cancellationToken
     )
     {
         var arg0 = context.GetArgument<LuaTable>(0);
         var arg1 = context.HasArgument(1) ? context.GetStringArgument(1) : "";
-        var arg2 = context.HasArgument(2) ? ToInteger(context.GetArgument<double>(2)) : 1;
-        var arg3 = context.HasArgument(3)
-            ? ToInteger(context.GetArgument<double>(3))
-            : await GetLengthAsync(context.State, arg0, cancellationToken);
+        var arg2 = (long)context.GetIntegerArgument(2, 1);
+        var arg3 = context.HasArgument(3) ? context.GetIntegerArgument(3) : arg0.ArrayLength;
 
         if (arg2 > arg3)
-            return context.Return("");
+            return new(context.Return(""));
 
         LuaTextBuilder builder = new(context.State.Budget, 64);
         Span<char> numberBuffer = stackalloc char[32];
@@ -137,7 +83,7 @@ internal sealed class TableLibrary
             {
                 throw new LuaRuntimeException(
                     context.State,
-                    $"invalid value ({value.Type}) at index {i} in table for 'concat'"
+                    $"invalid value ({LuaValue.ToString(value.Type)}) at index {i} in table for 'concat'"
                 );
             }
 
@@ -146,103 +92,159 @@ internal sealed class TableLibrary
             builder.Append(arg1);
         }
 
-        return context.Return(builder.Build());
+        return new(context.Return(builder.Build()));
     }
 
-    [AsyncMethodBuilder(typeof(LightAsyncValueTaskMethodBuilder<>))]
-    public async ValueTask<int> Insert(
+    public ValueTask<int> Insert(
         LuaFunctionExecutionContext context,
         CancellationToken cancellationToken
     )
     {
-        var table = context.GetArgument<LuaTable>(0);
-
-        var length = await GetLengthAsync(context.State, table, cancellationToken);
-        if (length == int.MaxValue)
+        var table = context.GetTableArgument(0);
+        var end = table.ArrayLength + 1L;
+        long index;
+        switch (context.ArgumentCount)
         {
-            throw new LuaRuntimeException(context.State, "table length is out of range");
+            case 2:
+                index = end;
+                break;
+            case 3:
+                index = context.GetIntegerArgument(1);
+                break;
+            default:
+                throw new LuaRuntimeException(context.State, "wrong number of arguments to 'insert'");
         }
 
-        if (context.ArgumentCount is not (2 or 3))
-        {
-            throw new LuaRuntimeException(context.State, "wrong number of arguments to 'insert'");
-        }
-        var value = context.ArgumentCount == 3 ? context.GetArgument(2) : context.GetArgument(1);
-        var position =
-            context.ArgumentCount == 3 ? Math.Truncate(context.GetArgument<double>(1)) : length + 1;
-        if (!MathEx.IsFinite(position))
-            LuaRuntimeException.BadArgumentNumberIsNotInteger(context.State, 2);
-        if (context.ArgumentCount == 3 && (position < 1 || position > length + 1))
-        {
-            throw new LuaRuntimeException(
-                context.State,
-                "bad argument #2 to 'insert' (position out of bounds)"
-            );
-        }
-
-        // Lua 5.2 uses the logical length but raw element reads and writes.
-        var index = (int)position;
-        if (table.TryInsertWithinArray(index, length, value))
-        {
-            return context.Return();
-        }
-        for (var i = length; i >= index; i--)
+        var value = context.Arguments[^1];
+        if (index >= 1 && index <= end && table.TryInsertWithinArray((int)index, (int)(end - 1), value))
+            return new(context.Return());
+        // Any position is valid. The elements from it up to the end move one place.
+        for (var i = end; i > index; i--)
         {
             context.State.Budget.Spend(1);
-            table[i + 1] = table[i];
+            table[i] = table[i - 1];
         }
         table[index] = value;
+        return new(context.Return());
+    }
+
+    public ValueTask<int> GetLength(
+        LuaFunctionExecutionContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        return new(context.Return(context.GetTableArgument(0).ArrayLength));
+    }
+
+    public ValueTask<int> SetLength(
+        LuaFunctionExecutionContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        context.GetTableArgument(0);
+        throw new LuaRuntimeException(context.State, "'setn' is obsolete");
+    }
+
+    public ValueTask<int> MaxNumber(
+        LuaFunctionExecutionContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        var max = 0d;
+        foreach (var pair in context.GetTableArgument(0))
+        {
+            context.State.Budget.Spend(1);
+            if (pair.Key.Type == LuaValueType.Number)
+                max = Math.Max(max, pair.Key.UnsafeReadDouble());
+        }
+        return new(context.Return(max));
+    }
+
+    [AsyncMethodBuilder(typeof(LightAsyncValueTaskMethodBuilder<>))]
+    public async ValueTask<int> ForEach(
+        LuaFunctionExecutionContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        var table = context.GetTableArgument(0);
+        var function = context.GetArgument<LuaFunction>(1);
+        var key = LuaValue.Nil;
+        while (true)
+        {
+            context.State.Budget.Spend(1);
+            switch (table.TryGetNextStatus(key, out var pair))
+            {
+                case LuaNextStatus.Found:
+                    break;
+                case LuaNextStatus.InvalidKey:
+                    throw new LuaRuntimeException(context.State, "invalid key to 'next'");
+                default:
+                    return context.Return();
+            }
+            key = pair.Key;
+            var result = await CallVisitorAsync(context.State, function, key, pair.Value, cancellationToken);
+            if (result.Type != LuaValueType.Nil)
+                return context.Return(result);
+        }
+    }
+
+    [AsyncMethodBuilder(typeof(LightAsyncValueTaskMethodBuilder<>))]
+    public async ValueTask<int> ForEachInteger(
+        LuaFunctionExecutionContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        var table = context.GetTableArgument(0);
+        var length = table.ArrayLength;
+        var function = context.GetArgument<LuaFunction>(1);
+        for (var i = 1; i <= length; i++)
+        {
+            context.State.Budget.Spend(1);
+            var result = await CallVisitorAsync(context.State, function, i, table[i], cancellationToken);
+            if (result.Type != LuaValueType.Nil)
+                return context.Return(result);
+        }
         return context.Return();
     }
 
-    public ValueTask<int> Pack(
-        LuaFunctionExecutionContext context,
+    [AsyncMethodBuilder(typeof(LightAsyncValueTaskMethodBuilder<>))]
+    static async ValueTask<LuaValue> CallVisitorAsync(
+        LuaState state,
+        LuaFunction function,
+        LuaValue key,
+        LuaValue value,
         CancellationToken cancellationToken
     )
     {
-        LuaTable table = new(context.ArgumentCount, 1, context.State.Budget);
-
-        var span = context.Arguments;
-        for (var i = 0; i < span.Length; i++)
+        var stack = state.Stack;
+        var top = stack.Count;
+        state.NonYieldableCallCount++;
+        try
         {
-            table[i + 1] = span[i];
+            stack.Push(key);
+            stack.Push(value);
+            var count = await state.RunCoreAsync(function, 2, top, cancellationToken);
+            return count > 0 ? stack.Get(top) : LuaValue.Nil;
         }
-
-        table["n"] = span.Length;
-
-        return new(context.Return(table));
+        finally
+        {
+            stack.PopUntil(top);
+            state.NonYieldableCallCount--;
+        }
     }
 
-    [AsyncMethodBuilder(typeof(LightAsyncValueTaskMethodBuilder<>))]
-    public async ValueTask<int> Remove(
+    public ValueTask<int> Remove(
         LuaFunctionExecutionContext context,
         CancellationToken cancellationToken
     )
     {
-        var table = context.GetArgument<LuaTable>(0);
-        var length = await GetLengthAsync(context.State, table, cancellationToken);
-        var position = context.HasArgument(1)
-            ? Math.Truncate(context.GetArgument<double>(1))
-            : length;
-        if (!MathEx.IsFinite(position))
-            LuaRuntimeException.BadArgumentNumberIsNotInteger(context.State, 2);
-        if (position != length && (position < 1 || position > (long)length + 1))
-        {
-            throw new LuaRuntimeException(
-                context.State,
-                "bad argument #2 to 'remove' (position out of bounds)"
-            );
-        }
-
-        var index = (long)position;
-        if (
-            index >= 1
-            && index <= length
-            && table.TryRemoveWithinArray((int)index, length, out var removed)
-        )
-        {
-            return context.Return(removed);
-        }
+        var table = context.GetTableArgument(0);
+        var length = table.ArrayLength;
+        var index = context.GetIntegerArgument(1, length);
+        if (index < 1 || index > length)
+            return new(context.Return());
+        if (table.TryRemoveWithinArray(index, length, out var removed))
+            return new(context.Return(removed));
         var value = table[index];
         for (; index < length; index++)
         {
@@ -250,7 +252,7 @@ internal sealed class TableLibrary
             table[index] = table[index + 1];
         }
         table[index] = LuaValue.Nil;
-        return context.Return(value);
+        return new(context.Return(value));
     }
 
     [AsyncMethodBuilder(typeof(LightAsyncValueTaskMethodBuilder<>))]
@@ -261,7 +263,7 @@ internal sealed class TableLibrary
     {
         var table = context.GetArgument<LuaTable>(0);
 
-        var length = await GetLengthAsync(context.State, table, cancellationToken);
+        var length = table.ArrayLength;
         var comparer = context.HasArgument(1) ? context.GetArgument<LuaFunction>(1) : null;
         // A __len result can extend beyond the backing array; use raw table keys.
         if (length > 1)
@@ -498,33 +500,29 @@ internal sealed class TableLibrary
         table.SwapIntegerValues(i + 1, j + 1);
     }
 
-    [AsyncMethodBuilder(typeof(LightAsyncValueTaskMethodBuilder<>))]
-    public async ValueTask<int> Unpack(
+    public ValueTask<int> Unpack(
         LuaFunctionExecutionContext context,
         CancellationToken cancellationToken
     )
     {
-        var arg0 = context.GetArgument<LuaTable>(0);
-        var arg1 = context.HasArgument(1) ? ToInteger(context.GetArgument<double>(1)) : 1;
-        var arg2 = context.HasArgument(2)
-            ? ToInteger(context.GetArgument<double>(2))
-            : await GetLengthAsync(context.State, arg0, cancellationToken);
-
-        if (arg1 > arg2)
-            return context.Return();
-        var distance = unchecked((ulong)arg2 - (ulong)arg1);
-        if (distance >= (ulong)(LuaStack.MaxCapacity - context.ReturnFrameBase))
+        var table = context.GetTableArgument(0);
+        var first = (long)context.GetIntegerArgument(1, 1);
+        var last = (long)(context.HasArgument(2) ? context.GetIntegerArgument(2) : table.ArrayLength);
+        if (first > last)
+            return new(context.Return());
+        var count = last - first + 1;
+        // Lua 5.1 allows a C function 8,000 stack slots, arguments included.
+        if (count + context.ArgumentCount > MaxResults)
             throw new LuaRuntimeException(context.State, "too many results to unpack");
-        var count = (int)distance + 1;
+        context.State.Budget.Spend((int)count);
         try
         {
-            context.State.Budget.Spend(count);
-            arg0.CopyIntegerValues(arg1, context.GetReturnBuffer(count));
+            table.CopyIntegerValues(first, context.GetReturnBuffer((int)count));
         }
         catch (LuaStackOverflowException)
         {
             throw new LuaRuntimeException(context.State, "too many results to unpack");
         }
-        return count;
+        return new((int)count);
     }
 }

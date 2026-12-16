@@ -9,7 +9,6 @@ namespace PepperX.Core.Scripting.Lua.Standard;
 internal sealed class MathematicsLibrary
 {
     public static readonly MathematicsLibrary Instance = new();
-    public const string RandomInstanceKey = "__lua_mathematics_library_random_instance";
 
     public MathematicsLibrary()
     {
@@ -31,8 +30,10 @@ internal sealed class MathematicsLibrary
             new(libraryName, "frexp", Frexp),
             new(libraryName, "ldexp", Ldexp),
             new(libraryName, "log", Log),
+            new(libraryName, "log10", Log10),
             new(libraryName, "max", Max),
             new(libraryName, "min", Min),
+            new(libraryName, "mod", Fmod),
             new(libraryName, "modf", Modf),
             new(libraryName, "pow", Pow),
             new(libraryName, "rad", Rad),
@@ -47,19 +48,6 @@ internal sealed class MathematicsLibrary
     }
 
     public readonly LibraryFunction[] Functions;
-
-    public sealed class RandomUserData(Random random) : ILuaUserData
-    {
-        LuaTable? SharedMetatable;
-
-        public LuaTable? Metatable
-        {
-            get => SharedMetatable;
-            set => SharedMetatable = value;
-        }
-
-        public Random Random { get; } = random;
-    }
 
     public ValueTask<int> Abs(
         LuaFunctionExecutionContext context,
@@ -199,20 +187,15 @@ internal sealed class MathematicsLibrary
         CancellationToken cancellationToken
     )
     {
-        var arg0 = context.GetArgument<double>(0);
+        return new(context.Return(Math.Log(context.GetArgument<double>(0))));
+    }
 
-        if (!context.HasArgument(1))
-        {
-            return new(context.Return(Math.Log(arg0)));
-        }
-        else
-        {
-            var arg1 = context.GetArgument<double>(1);
-            // Match Lua 5.2's formula, including signed zero for base zero.
-            return new(
-                context.Return(arg1 == 10 ? Math.Log10(arg0) : Math.Log(arg0) / Math.Log(arg1))
-            );
-        }
+    public ValueTask<int> Log10(
+        LuaFunctionExecutionContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        return new(context.Return(Math.Log10(context.GetArgument<double>(0))));
     }
 
     public ValueTask<int> Max(
@@ -286,37 +269,29 @@ internal sealed class MathematicsLibrary
         CancellationToken cancellationToken
     )
     {
-        var rand = context.GlobalState.Environment[RandomInstanceKey].Read<RandomUserData>().Random;
-
-        if (context.ArgumentCount == 0)
+        var draw = context.GlobalState.Random.NextDouble();
+        switch (context.ArgumentCount)
         {
-            return new(context.Return(rand.NextDouble()));
-        }
-
-        if (context.ArgumentCount == 1)
-        {
-            var arg0 = context.GetArgument<double>(0);
-            if (!(arg0 >= 1))
+            case 0:
+                return new(context.Return(draw));
+            case 1:
             {
-                context.ThrowBadArgument(1, "interval is empty");
+                var max = context.GetIntegerArgument(0);
+                if (max < 1)
+                    context.ThrowBadArgument(1, "interval is empty");
+                return new(context.Return(Math.Floor(draw * max) + 1));
             }
-
-            return new(context.Return(Math.Floor(rand.NextDouble() * arg0) + 1));
+            case 2:
+            {
+                var min = context.GetIntegerArgument(0);
+                var max = context.GetIntegerArgument(1);
+                if (min > max)
+                    context.ThrowBadArgument(2, "interval is empty");
+                return new(context.Return(Math.Floor(draw * ((double)max - min + 1)) + min));
+            }
+            default:
+                throw new LuaRuntimeException(context.State, "wrong number of arguments");
         }
-
-        if (context.ArgumentCount != 2)
-            throw new LuaRuntimeException(context.State, "wrong number of arguments");
-
-        var arg0Min = context.GetArgument<double>(0);
-        var arg1Max = context.GetArgument<double>(1);
-        if (!(arg0Min <= arg1Max))
-        {
-            context.ThrowBadArgument(2, "interval is empty");
-        }
-
-        return new(
-            context.Return(Math.Floor(rand.NextDouble() * ((arg1Max - arg0Min) + 1)) + arg0Min)
-        );
     }
 
     public ValueTask<int> RandomSeed(
@@ -324,10 +299,7 @@ internal sealed class MathematicsLibrary
         CancellationToken cancellationToken
     )
     {
-        var arg0 = context.GetArgument<double>(0);
-        context.GlobalState.Environment[RandomInstanceKey] = new(
-            new RandomUserData(new(unchecked((int)Bit32Helper.ToUInt32(arg0))))
-        );
+        context.GlobalState.Random.Seed(context.GetIntegerArgument(0));
         return new(context.Return());
     }
 
