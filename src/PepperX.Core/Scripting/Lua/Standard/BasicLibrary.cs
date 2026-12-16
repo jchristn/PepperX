@@ -338,13 +338,20 @@ internal sealed class BasicLibrary
                     luaEx.Forget();
                     if (error.TryReadString(out var errorText))
                         context.State.Budget.ChargeString(errorText.Length);
-                    // Redis's pcall returns the text of an error table, or the table and the missing text.
+                    // Redis's pcall returns the text of an error table, or the table and what it has as text.
                     if (!error.TryRead<LuaTable>(out var errorTable))
                         return context.Return(false, error);
-                    var err = errorTable["err"];
-                    return err.Type == LuaValueType.Nil
-                        ? context.Return(false, error, LuaValue.Nil)
-                        : context.Return(false, err);
+                    if (!errorTable.TryGetValue("err", out var err))
+                        err = await LuaVirtualMachine.ExecuteGetTableSlowPath(
+                            context.State,
+                            error,
+                            "err",
+                            cancellationToken,
+                            true
+                        );
+                    return err.Type is LuaValueType.String or LuaValueType.Number
+                        ? context.Return(false, err)
+                        : context.Return(false, error, err);
                 }
                 default:
                     return context.Return(false, context.State.Platform.GetErrorMessage(ex));

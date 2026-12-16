@@ -23,6 +23,9 @@ sealed class LuaGlobalState
 
     public LuaPlatform Platform { get; set; }
 
+    /// <summary>What the host keeps for this state, shared by its coroutines.</summary>
+    internal object? HostData;
+
     // Active host entries and coroutine resumes; yielded frames do not count.
     internal int ActiveExecutions;
 

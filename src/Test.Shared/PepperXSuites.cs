@@ -42,6 +42,7 @@ namespace Test.Shared
                     DataTypeAlgorithmSuite.Build(),
                     LuaConformanceSuite.Build(),
                     LuaLimitsSuite.Build(),
+                    ScriptHostSuite.Build(),
                     AnalyticsHistogramSuite.Build(),
                     AnalyticsRecorderSuite.Build(),
                     AnalyticsRollupSuite.Build(),

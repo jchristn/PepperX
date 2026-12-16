@@ -1,0 +1,658 @@
+# Scripts that use the redis object, one per line. tests/scripting/capture_host_probes.py runs each on the pinned Redis
+# under RESP2 and RESP3, after SETUP has filled an empty database 0, and stores the raw replies in host-probes.json.
+# KEYS is {k1, k2} and ARGV is {a1, a2}. A line that starts with EVAL_RO: or OOM: runs with that command, or over the
+# memory limit. A line that ends in a backslash continues on the next line, newline included.
+# Conversions, command reply to Lua
+return redis.call('incr', 'n')
+return redis.call('get', 's')
+return redis.call('get', 'missing')
+return type(redis.call('get', 'missing'))
+return redis.call('set', 'a', 'b')
+return redis.call('set', 'a', 'b')['ok']
+return redis.call('set', 's', 'b', 'nx')
+return type(redis.call('set', 's', 'b', 'nx'))
+return redis.call('lrange', 'l', 0, -1)
+return redis.call('hgetall', 'h')
+return #redis.call('hgetall', 'h')
+return redis.call('smembers', 'one')
+return redis.call('mget', 's', 'missing', 's')
+return #redis.call('mget', 's', 'missing', 's')
+return redis.call('zscore', 'z', 'a')
+return type(redis.call('zscore', 'z', 'a'))
+return redis.call('zrange', 'z', 0, -1, 'withscores')
+return redis.call('blpop', 'missing', 0)
+return type(redis.call('blpop', 'missing', 0))
+return redis.call('exec')
+return redis.call('lpop', 'missing', 2)
+return redis.call('type', 's')
+return redis.call('ping')
+return redis.call('ping', 'x')
+return redis.call('echo', 'x')
+return redis.call('config', 'get', 'maxmemory')
+redis.setresp(3) return redis.call('incr', 'n')
+redis.setresp(3) return redis.call('get', 'missing')
+redis.setresp(3) return type(redis.call('get', 'missing'))
+redis.setresp(3) return redis.call('hgetall', 'h')
+redis.setresp(3) local r = redis.call('hgetall', 'h') return {type(r.map), r.map.f, r.map.g, #r}
+redis.setresp(3) return redis.call('smembers', 'one')
+redis.setresp(3) local r = redis.call('smembers', 'one') return {type(r.set), tostring(r.set.m)}
+redis.setresp(3) return redis.call('zscore', 'z', 'a')
+redis.setresp(3) local r = redis.call('zscore', 'z', 'a') return {type(r), type(r.double), tostring(r.double)}
+redis.setresp(3) return redis.call('zrange', 'z', 0, -1, 'withscores')
+redis.setresp(3) return redis.call('debug', 'protocol', 'true')
+redis.setresp(3) return redis.call('mget', 's', 'missing', 's')
+redis.setresp(3) return #redis.call('mget', 's', 'missing', 's')
+redis.setresp(3) return redis.call('blpop', 'missing', 0)
+redis.setresp(3) return redis.call('config', 'get', 'maxmemory')
+redis.setresp(3) local r = redis.call('info', 'server') return type(r) == 'table' and {type(r.verbatim_string), r.verbatim_string.format} or type(r)
+return type(redis.call('info', 'server'))
+redis.setresp(3) redis.setresp(2) return redis.call('hgetall', 'h')
+# Conversions, Lua to reply
+return 3
+return 3.99
+return -3.99
+return -0.5
+return 1e15
+return 2^53
+return 2^63
+return -2^63
+return 1e300
+return 0/0
+return 1/0
+return 'abc'
+return ''
+return 'a\0b\255'
+return true
+return false
+return nil
+return
+return {}
+return {1, 2, 3}
+return {1, nil, 3}
+return {1, 'a', true, false, {2}}
+return {a = 1}
+return {1, 2, a = 3}
+return {ok = 'fine'}
+return {ok = 'a\r\nb'}
+return {err = 'bad'}
+return {err = 'ERR bad'}
+return {err = '-bad'}
+return {err = 'a\r\nb'}
+return {err = ''}
+return {ok = ''}
+return {ok = 1}
+return {err = 1}
+return {ok = true, 1}
+return {err = {}, 1}
+return {ok = 'a', err = 'b'}
+return {double = 1.5}
+return {double = 3}
+return {double = 1e300}
+return {double = 1/0}
+return {double = 0.1}
+return {double = 'x', 7}
+return {double = '1.5'}
+return {map = {a = 1}}
+return {map = {}}
+return {map = {[1] = 'x'}}
+return {map = {a = {map = {b = 2}}}}
+return {map = 'x', 7}
+return {set = {a = true}}
+return {set = {}}
+return {set = {a = false}}
+return {set = {[5] = 1}}
+return {set = 'x', 7}
+return {big_number = '12345678901234567890'}
+return {big_number = 12}
+return {big_number = '1\r\n2'}
+return {verbatim_string = {format = 'txt', string = 'abc'}}
+return {verbatim_string = {format = 'text', string = 'abc'}}
+return {verbatim_string = {string = 'abc'}}
+return {verbatim_string = {format = 'txt'}}
+return {verbatim_string = 'abc', 7}
+return {{ok = 'a'}, {err = 'b'}, {double = 2.5}}
+return function() end
+return {function() end, 2}
+return {1, redis.call, 3}
+return setmetatable({}, {__index = function() return 1 end})
+return setmetatable({}, {__index = {ok = 'meta'}})
+return setmetatable({1}, {__index = {2, 3, 4}})
+return 1, 2
+return cjson.null
+return {cjson.null, 1}
+return coroutine.create(function() end)
+return {coroutine.create(function() end), 1}
+# KEYS and ARGV
+return KEYS
+return ARGV
+return {KEYS[1], ARGV[2], #KEYS, #ARGV}
+KEYS[1] = 'x' return KEYS
+KEYS = 1
+return KEYS[3]
+return type(KEYS[3])
+# Errors raised by the script
+error('str')
+error('str', 0)
+error('str', 2)
+error({err = 'oops'})
+error({err = 'ERR oops'})
+error({err = '-oops'})
+error({err = 'a\r\nb'})
+error({err = 'oops', ignore_error_stats_update = true})
+error({err = 'oops', source = '@x', line = '7'})
+error({err = 'oops', source = '@x', line = 7})
+error({err = 1})
+error({err = {}})
+error({ok = 'oops'})
+error({})
+error()
+error(nil)
+error(12)
+error(1.5)
+error(true)
+error(false)
+error(function() end)
+error('a\r\nb')
+error('')
+local x = nil x.y = 1
+local function f() error('deep') end f()
+local function f() error({err = 'deep'}) end \
+f()
+\
+\
+error('line 3')
+return x
+x = 1
+return redis.nope
+redis.x = 1
+redis.call = 1
+return {pcall(error, 'x')}
+return {pcall(error, {err = 'x'})}
+return {pcall(redis.call, 'nope')}
+return {pcall(redis.call, 'lpush', 's', 1)}
+local ok, e = pcall(redis.call, 'lpush', 's', 1) return {type(e), tostring(e.err), tostring(e.source), tostring(e.line), tostring(e.ignore_error_stats_update)}
+local ok, e = pcall(redis.call, 'lpush', 's', 1) return e
+local ok, e = pcall(redis.call, 'lpush', 's', 1) error(e)
+local ok, e = pcall(redis.call, 'lpush', 's', 1) return {err = e.err}
+local ok, e = pcall(redis.call) return {type(e), type(e) == 'table' and e.err or e}
+local ok, e = pcall(redis.call, {}) return {type(e), type(e) == 'table' and e.err or e}
+local ok, e = pcall(function() redis.call('lpush', 's', 1) end) return {e.err, e.source, e.line}
+local ok, e = pcall(function() return nope end) return {type(e), e}
+xpcall(function() redis.call('lpush', 's', 1) end, function(e) redis.call('set', 'h1', type(e)) end) return redis.call('get', 'h1')
+# redis.call and redis.pcall errors
+return redis.call('lpush', 's', 1)
+return redis.pcall('lpush', 's', 1)
+return {redis.pcall('lpush', 's', 1)}
+local e = redis.pcall('lpush', 's', 1) return {type(e), tostring(e.err), tostring(e.source), tostring(e.line), tostring(e.ignore_error_stats_update)}
+local e = redis.pcall('lpush', 's', 1) return {err = e.err}
+redis.pcall('lpush', 's', 1) return 'after'
+\
+return redis.call('lpush', 's', 1)
+redis.call()
+redis.pcall()
+return redis.pcall()
+local e = redis.pcall() return {type(e), tostring(e.err), tostring(e.source), tostring(e.line)}
+redis.call('')
+return redis.pcall('')
+redis.call('nope')
+return redis.pcall('nope')
+redis.call('nope', 'a', 'b')
+redis.call('get')
+return redis.pcall('get')
+redis.call('get', 'a', 'b')
+redis.call('GeT', 's')
+return redis.call('GeT', 's')
+redis.call({})
+return redis.pcall({})
+redis.call('get', {})
+redis.call('get', nil)
+redis.call('get', true)
+redis.call('get', function() end)
+redis.call(nil)
+return redis.call(1)
+redis.call('set', 'a', 'b', 'nope')
+redis.call('incr', 's')
+redis.call('object')
+redis.call('object', 'nope')
+redis.call('object', 'encoding')
+return redis.call('object', 'encoding', 'n')
+redis.call('xgroup', 'nope', 'a')
+redis.call('xgroup', 'create', 'a')
+redis.call('config', 'nope')
+redis.call('config')
+redis.call('client', 'id')
+redis.call('client', 'nope')
+redis.call('blpop', 'l', 'x')
+return redis.call('blpop', 'l', 0)
+return redis.call('xread', 'block', 0, 'streams', 'x', '$')
+return redis.call('brpoplpush', 'missing', 'y', 0)
+return redis.call('wait', 0, 0)
+redis.call('waitaof', 0, 0, 0)
+# Number arguments
+return redis.call('echo', 3)
+return redis.call('echo', -0)
+return redis.call('echo', 0.1 + 0.2)
+return redis.call('echo', 0.1)
+return redis.call('echo', 1e15)
+return redis.call('echo', 1e17)
+return redis.call('echo', 123456789012345678)
+return redis.call('echo', 1e18)
+return redis.call('echo', 1e19)
+return redis.call('echo', 1e20)
+return redis.call('echo', 1e21)
+return redis.call('echo', 1e100)
+return redis.call('echo', 2^63)
+return redis.call('echo', -2^63)
+return redis.call('echo', 2^64)
+return redis.call('echo', 1e-5)
+return redis.call('echo', 1e-6)
+return redis.call('echo', 1e-7)
+return redis.call('echo', 1.5e-10)
+return redis.call('echo', 1/0)
+return redis.call('echo', -1/0)
+return redis.call('echo', 100000.5)
+return redis.call('echo', 'a\0b')
+return redis.call(string.char(112, 105, 110, 103))
+# Commands that scripts may not run
+redis.call('multi')
+redis.call('exec')
+redis.call('discard')
+redis.call('watch', 'a')
+redis.call('unwatch')
+redis.call('subscribe', 'a')
+redis.call('unsubscribe')
+redis.call('psubscribe', 'a')
+redis.call('ssubscribe', 'a')
+redis.call('monitor')
+redis.call('auth', 'x')
+redis.call('hello', 3)
+redis.call('reset')
+redis.call('quit')
+redis.call('save')
+redis.call('bgsave')
+redis.call('shutdown')
+redis.call('eval', 'return 1', 0)
+redis.call('eval')
+redis.call('evalsha', 'x', 0)
+redis.call('eval_ro', 'return 1', 0)
+redis.call('fcall', 'f', 0)
+redis.call('fcall_ro', 'f', 0)
+redis.call('script', 'load', 'return 1')
+redis.call('script', 'nope')
+redis.call('function', 'list')
+redis.call('latency', 'doctor')
+redis.call('acl', 'whoami')
+redis.call('config', 'set', 'maxmemory', '0')
+redis.call('client', 'setname', 'a')
+redis.call('client', 'kill', 'a')
+redis.call('slowlog', 'get')
+redis.call('role')
+redis.call('lolwut')
+redis.call('replicaof', 'no', 'one')
+redis.call('cluster', 'info')
+redis.call('keys', '*', 'x')
+return redis.pcall('multi')
+local e = redis.pcall('multi') return {tostring(e.err), tostring(e.source), tostring(e.line)}
+# Server commands
+return redis.call('keys', 'on*')
+return redis.call('dbsize')
+return redis.call('publish', 'c', 'm')
+return redis.call('spublish', 'c', 'm')
+return redis.call('pubsub', 'numpat')
+return redis.call('pubsub', 'channels')
+return redis.call('pubsub', 'numsub', 'a')
+return redis.call('command', 'count') > 100
+return redis.call('command', 'getkeys', 'get', 'a')
+return redis.call('flushdb')
+return {redis.call('flushdb'), redis.call('dbsize')}
+return {redis.call('flushall'), redis.call('dbsize')}
+return #redis.call('time')
+local a = redis.call('time') for i = 1, 1e5 do end local b = redis.call('time') return {a[1] == b[1], a[2] == b[2]}
+return redis.call('lastsave') > 0
+return redis.call('memory', 'usage', 'missing')
+return redis.call('randomkey') ~= false
+# Other databases
+return redis.call('select', 1)
+redis.call('select', 1) return redis.call('get', 's')
+redis.call('select', 1) redis.call('set', 'q', 'v') redis.call('select', 0) return {redis.call('get', 'q'), redis.call('get', 's')}
+redis.call('select', 99)
+redis.call('select', -1)
+redis.call('select', 'x')
+redis.call('select')
+return redis.call('move', 's', 1)
+return redis.call('move', 'missing', 1)
+redis.call('move', 's', 0)
+redis.call('move', 's', 99)
+return {redis.call('copy', 's', 's', 'db', 1), redis.call('select', 1), redis.call('get', 's')}
+redis.call('copy', 's', 'x', 'db', 99)
+redis.call('copy', 's', 's')
+redis.call('swapdb', 0, 1)
+# The redis object
+local t = {} for k in pairs(redis) do t[#t + 1] = k end table.sort(t) return t
+return {redis.LOG_DEBUG, redis.LOG_VERBOSE, redis.LOG_NOTICE, redis.LOG_WARNING}
+return {redis.REPL_NONE, redis.REPL_AOF, redis.REPL_SLAVE, redis.REPL_REPLICA, redis.REPL_ALL}
+return type(redis.REDIS_VERSION)
+return type(redis.REDIS_VERSION_NUM)
+return redis.REDIS_VERSION
+return redis.REDIS_VERSION_NUM
+return redis.error_reply('My Err')
+return redis.error_reply('-My Err')
+return redis.error_reply('ERR')
+return redis.error_reply('')
+return redis.error_reply('a\r\nb')
+return redis.error_reply('x').err
+return redis.error_reply('My Err').err
+return redis.error_reply(1)
+return redis.error_reply()
+return redis.error_reply({})
+return redis.error_reply('a', 'b')
+return redis.status_reply('My Status')
+return redis.status_reply('')
+return redis.status_reply(1)
+return redis.status_reply()
+return redis.status_reply('a', 'b')
+error(redis.error_reply('My Err'))
+return redis.sha1hex('abc')
+return redis.sha1hex('')
+return redis.sha1hex(1)
+return redis.sha1hex(0.1)
+return redis.sha1hex()
+return redis.sha1hex('a', 'b')
+return redis.sha1hex({})
+return redis.sha1hex(nil)
+return redis.log(redis.LOG_DEBUG, 'x')
+redis.log()
+redis.log(1)
+redis.log('x', 'y')
+redis.log(10, 'y')
+redis.log(-1, 'y')
+redis.log('1', 'y')
+return redis.log(0, 'a', 1, {}, nil)
+redis.setresp()
+redis.setresp(1)
+redis.setresp(4)
+redis.setresp(2, 3)
+redis.setresp('x')
+redis.setresp('3') return redis.call('hgetall', 'h')
+redis.setresp(2.5) return redis.call('hgetall', 'h')
+return redis.setresp(3)
+return redis.set_repl(redis.REPL_ALL)
+redis.set_repl()
+redis.set_repl(99)
+redis.set_repl('x')
+redis.set_repl(1, 2)
+return redis.replicate_commands()
+return redis.breakpoint()
+return redis.debug('x')
+return redis.acl_check_cmd('get', 'a')
+return redis.acl_check_cmd('set', 'a', 'b')
+return redis.acl_check_cmd('nope')
+return redis.acl_check_cmd()
+return redis.acl_check_cmd('get')
+return redis.acl_check_cmd('multi')
+return redis.acl_check_cmd('config', 'get')
+return redis.acl_check_cmd({})
+redis.register_function('f', function() end)
+return tostring(redis)  ~= nil
+return redis == redis
+redis.call('set', 'a', 1) error('after write')
+# Shebang and flags
+#!lua\nreturn 1
+#!lua flags=no-writes\nreturn redis.call('get', 's')
+#!lua flags=no-writes\nreturn redis.call('set', 's', 1)
+#!lua flags=no-writes\nreturn redis.pcall('set', 's', 1)
+#!lua flags=no-writes\nreturn redis.call('publish', 'a', 'b')
+#!lua flags=no-writes\nreturn redis.call('spublish', 'a', 'b')
+#!lua flags=no-writes\nreturn redis.call('pfcount', 'a')
+#!lua flags=no-writes\nreturn redis.call('flushdb')
+#!lua flags=no-writes\nreturn redis.call('nope')
+#!lua flags=no-writes\nreturn redis.call('multi')
+#!lua flags=no-writes,allow-oom\nreturn 1
+#!lua flags=allow-oom,allow-stale,no-cluster,allow-cross-slot-keys\nreturn 1
+#!lua flags=xx\nreturn 1
+#!lua flags=no-writes,xx\nreturn 1
+#!lua flags=\nreturn 1
+#!lua flags=,\nreturn 1
+#!lua flags= no-writes\nreturn 1
+#!lua  flags=no-writes\nreturn redis.call('set', 's', 1)
+#!lua flags=no-writes flags=allow-oom\nreturn redis.call('set', 's', 1)
+#!lua x=1\nreturn 1
+#!lua name=a\nreturn 1
+#!lua nope\nreturn 1
+#!\nreturn 1
+#! lua\nreturn 1
+#!LUA\nreturn 1
+#!python\nreturn 1
+#!lua
+#!lua flags=no-writes
+#!lua\nerror('line 2')
+#!lua\n\nreturn (
+#!lua\r\nreturn 1
+ #!lua\nreturn 1
+#!lua 'flags=no-writes'\nreturn redis.call('set', 's', 1)
+#!lua "flags=no-writes\nreturn 1
+#nope\nreturn 1
+# Compile errors
+return (
+return 1 1
+x = = 1
+local a = 'abc
+\
+\
+return +
+goto x
+# How pcall and coroutines pass errors on
+return {pcall(error, {err = 1})}
+return {pcall(error, {err = {}})}
+local ok, e = pcall(error, {ok = 'x'}) return {type(e), type(e) == 'table' and e.ok or e}
+local ok, e = pcall(error, {}) return type(e)
+local ok, e = pcall(error) return type(e)
+local ok, e = pcall(error, {err = 'x', a = 1}) return type(e)
+local ok, e = pcall(error, setmetatable({}, {__index = {err = 'x'}})) return type(e)
+local ok, e = pcall(redis.pcall, 'nope') return {tostring(ok), type(e), e}
+local ok, e = pcall(function() return redis.call('lpush', 's', 1) end) return {type(e), e}
+local ok, e = xpcall(function() redis.call('lpush', 's', 1) end, function(e) return {type(e), tostring(e.err), tostring(e.source), tostring(e.line), tostring(e.ignore_error_stats_update)} end) return e
+local ok, e = xpcall(function() redis.call() end, function(e) return {type(e), tostring(e.err), tostring(e.source), tostring(e.line), tostring(e.ignore_error_stats_update)} end) return e
+local ok, e = xpcall(function() redis.log() end, function(e) return {type(e), tostring(e.err), tostring(e.source), tostring(e.line), tostring(e.ignore_error_stats_update)} end) return e
+local ok, e = xpcall(function() redis.setresp(9) end, function(e) return {type(e), tostring(e.err), tostring(e.source), tostring(e.line), tostring(e.ignore_error_stats_update)} end) return e
+local ok, e = xpcall(function() redis.sha1hex() end, function(e) return {type(e), type(e) == 'table' and tostring(e.err) or e} end) return e
+local ok, e = xpcall(function() error('x') end, function(e) return e end) return e
+local ok, e = xpcall(function() redis.call('nope') end, function(e) return e end) return {type(e), e}
+local ok, e = xpcall(function() redis.call('nope') end, function(e) return e end) error(e)
+local e = redis.sha1hex and redis.error_reply() return {type(e), tostring(e.err), tostring(e.source), tostring(e.line), tostring(e.ignore_error_stats_update)}
+local e = redis.error_reply('x') return {tostring(e.err), tostring(e.source), tostring(e.line), tostring(e.ignore_error_stats_update)}
+local ok, e = coroutine.resume(coroutine.create(function() redis.call('nope') end)) return {type(e), type(e) == 'table' and e.err or e}
+coroutine.wrap(function() redis.call('nope') end)()
+coroutine.wrap(function() error('x') end)()
+return coroutine.wrap(function() return redis.call('get', 's') end)()
+local f = coroutine.wrap(function() local v = redis.call('get', 's') coroutine.yield(v) return redis.call('get', 'n') end) return {f(), f()}
+local t = {3, 1, 2} table.sort(t, function(a, b) redis.call('incr', 'n') return a < b end) return {t, redis.call('get', 'n') + 0 > 10}
+return (('abc'):gsub('%w', function(c) return redis.call('echo', c .. c) end))
+return tostring(setmetatable({}, {__tostring = function() return redis.call('get', 's') end}))
+local t = setmetatable({}, {__index = function(_, k) return redis.call('get', k) end}) return {t.s, t.n}
+table.sort({2, 1}, function(a, b) redis.call('nope') end)
+('a'):gsub('a', function() redis.call('nope') end)
+return select('#', pcall(error, {ok = 'x'}))
+return select('#', pcall(error, {err = {}}))
+return select('#', pcall(error, {err = true}))
+return select('#', pcall(error, {err = 'x'}))
+return select('#', pcall(error, {err = 1}))
+return {select(2, pcall(error, {ok = 'x'}))}
+local a, b, c = pcall(error, {err = true}) return {type(b), type(c)}
+local a, b, c = pcall(error, {err = 1}) return {type(b), type(c)}
+local t = {err = {}} local a, b, c = pcall(error, t) return {b == t, c == t.err}
+return {pcall(function() return 1, nil, 3 end)}
+return select('#', pcall(function() return 1, nil, 3, nil end))
+return {pcall()}
+return {type(pcall), tostring(pcall) == tostring(pcall)}
+# The line in the last part of an error
+\
+local f = coroutine.wrap(function() \
+error('x') end) \
+\
+f()
+\
+local f = coroutine.wrap(function() \
+redis.call('nope') end) \
+\
+f()
+\
+local co = coroutine.create(function() \
+error({err = 'x'}) end) \
+local ok, e = coroutine.resume(co) \
+error(e)
+\
+local x = setmetatable({}, {__index = function(t, k) \
+return t.y.z end, __tostring = 1}) \
+pcall(tostring, x) \
+error(setmetatable({}, {__tostring = function() return 'text' end}))
+error(setmetatable({err = 'x'}, {__tostring = function() return 'text' end}))
+error(setmetatable({}, {__index = {err = 'x'}}))
+error({err = ''})
+error({err = true})
+error({err = 1.5})
+error(redis.status_reply('x'))
+error(coroutine.create(function() end)) return 1
+local function f() \
+error('x') end \
+f()
+local function f() \
+error('x', 2) end \
+f()
+local function f() \
+error('x', 0) end \
+\
+f()
+local function f() \
+return redis.call('nope') end \
+return f()
+local function f() \
+redis.call('nope') end \
+f()
+local ok, e = pcall(function() \
+redis.call('nope') end) \
+error(e)
+local ok, e = pcall(function() \
+error({err = 'x'}) end) \
+error(e, 0)
+loadstring("error('x')")()
+loadstring("error('x')", 'name')()
+loadstring("error('x')", '@name')()
+loadstring("\n\nredis.call('nope')", '@name')()
+local t = setmetatable({}, {__add = function() \
+error('x') end}) \
+return t + 1
+string.rep()
+\
+string.rep()
+\
+return string.rep()
+\
+table.sort({2, 1}, function() \
+error('x') end)
+\
+return #nil
+local e = redis.pcall('nope') \
+error(e)
+return error(redis.pcall('nope'))
+# Replies that are hard to convert
+return {map = {[{}] = 1}}
+return {map = {[true] = 1}}
+return {map = {[1.5] = 1}}
+return {map = {a = {ok = 'x'}}}
+return {map = {a = function() end}}
+return {set = {[{}] = 1}}
+return {set = {[true] = 1}}
+return {double = 0.1 + 0.2}
+return {double = 1e15}
+return {double = 1e17}
+return {double = 1e19}
+return {double = 2^64}
+return {double = -0.0}
+return {double = 0/0}
+return {double = 1e-7}
+return {double = 123456789.123}
+return {err = 'a', 1}
+return {double = 1, ok = 'x'}
+return {map = {a = 1}, set = {b = 1}}
+return {set = {b = 1}, double = 1}
+return {big_number = '1', double = 1}
+return {map = {a = 1}, double = 1}
+return {big_number = '1', set = {b = 1}}
+return {big_number = '1', map = {a = 1}}
+return {verbatim_string = {format = 'txt', string = 'a'}, map = {a = 1}}
+return {verbatim_string = {format = 'txt', string = 'a'}, set = {a = 1}}
+return {verbatim_string = {format = 'txt', string = 'a'}, double = 1}
+return {tostring({}), tostring(redis.call), tostring(error), tostring(coroutine.create(error))}
+return {big_number = 1.5}
+return {double = true, map = {a = 1}}
+return {ok = false, double = 1}
+return {verbatim_string = {format = 'txt', string = 'a'}, big_number = '2'}
+return {verbatim_string = {format = 'tx', string = 'abc'}}
+return {verbatim_string = {format = '', string = 'abc'}}
+return {verbatim_string = {format = 'txt', string = 'a\r\nb'}}
+return {verbatim_string = {format = 1, string = 2}}
+return {[0] = 'a', 'b'}
+return {false}
+return {nil, 1}
+redis.setresp(3) return {true, false, nil}
+redis.setresp(3) return true
+redis.setresp(3) return false
+redis.setresp(3) return redis.call('zrange', 'z', 0, -1, 'withscores')[1]
+redis.setresp(3) return redis.call('hello', 2)
+# Number arguments near the limits
+return redis.call('echo', 9007199254740993)
+return redis.call('echo', 9223372036854774784)
+return redis.call('echo', -9223372036854774784)
+return redis.call('echo', 1.5e18)
+return redis.call('echo', 1.5e19)
+return redis.call('echo', 1.234567e19)
+return redis.call('echo', 1.2345678901234567e19)
+return redis.call('echo', 1.2345678901234567e22)
+return redis.call('echo', 1.2345678901234567e23)
+return redis.call('echo', 1.2345678901234567e24)
+return redis.call('echo', 0.00123)
+return redis.call('echo', 0.0000123456789)
+return redis.call('echo', 1.23456789e-6)
+return redis.call('echo', 1.23456789e-7)
+return redis.call('echo', 1/3)
+return redis.call('echo', -1/3)
+return redis.call('echo', 1e16 / 3)
+return redis.call('echo', 4.9e-324)
+return redis.call('echo', 1.7976931348623157e308)
+return redis.call('echo', 0/0)
+return redis.call('echo', -(0/0))
+return redis.call('echo', 4611686018427387904)
+return redis.call('echo', 4611686018427388928)
+return redis.call('echo', -4611686018427387904)
+return redis.call('echo', -4611686018427388928)
+return redis.call('echo', 3e18)
+return redis.call('echo', 5e18)
+return redis.call('echo', 7e17)
+return redis.call('echo', -0.0)
+return redis.call('echo', -0.5)
+return redis.call('echo', 123456.789e3)
+# Read-only commands
+EVAL_RO:return redis.call('get', 's')
+EVAL_RO:return redis.call('set', 's', 1)
+EVAL_RO:return redis.pcall('set', 's', 1)
+EVAL_RO:#!lua\nreturn 1
+EVAL_RO:#!lua flags=allow-oom\nreturn 1
+EVAL_RO:#!lua flags=no-writes\nreturn redis.call('get', 's')
+EVAL_RO:return redis.call('publish', 'a', 'b')
+EVAL_RO:return redis.call('select', 1)
+EVAL_RO:return redis.call('flushall')
+# Over the memory limit
+OOM:return 1
+OOM:return redis.call('get', 's')
+OOM:return redis.call('set', 's', 1)
+OOM:return redis.pcall('set', 's', 1)
+OOM:return redis.call('del', 's')
+OOM:redis.call('del', 's') return redis.call('set', 's', 1)
+OOM:redis.call('set', 's')
+OOM:redis.call('multi')
+OOM:#!lua\nreturn 1
+OOM:#!lua\nreturn redis.call('set', 's', 1)
+OOM:#!lua flags=no-writes\nreturn redis.call('get', 's')
+OOM:#!lua flags=allow-oom\nreturn redis.call('set', 's', 1)
+OOM:#!lua flags=allow-oom,no-writes\nreturn redis.call('set', 's', 1)

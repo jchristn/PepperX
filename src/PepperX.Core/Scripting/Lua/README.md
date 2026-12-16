@@ -46,6 +46,8 @@ All types are internal.
 | `LuaRandom`: `math.random` gives the sequence of POSIX `lrand48`, as Redis does | Same numbers for the same seed | No, local |
 | The hidden variable that holds the globals cannot be named in a script (upstream uses `_ENV`) | `_ENV` is an ordinary name in Lua 5.1 | No, local |
 | Tables have a read-only flag that the host can lift; `LuaState.TryReset` clears a state for the next script | Shared states | No, local |
-| Fixed: a `for` loop with more than three expressions left registers reserved | Found by fuzzing | Not yet |
-| Fixed: an error in a function reached by a tail call lost its position, because a flag mask was written `0 ^ flag` instead of `~flag` | Found by the probes | Not yet |
-| Fixed: calling a value that is not a function reported "a nil value" for every type | Found by the probes | Not yet |
+| Fixed: a `for` loop with more than three expressions left registers reserved | Found by fuzzing | [Pull request 401](https://github.com/nuskey8/Lua-CSharp/pull/401) |
+| Fixed: an error in a function reached by a tail call lost its position, because a flag mask was written `0 ^ flag` instead of `~flag` | Found by the probes | [Pull request 401](https://github.com/nuskey8/Lua-CSharp/pull/401) |
+| Fixed: calling a value that is not a function reported "a nil value" for every type | Found by the probes | [Pull request 401](https://github.com/nuskey8/Lua-CSharp/pull/401) |
+| `tostring` of a table, function, coroutine, or userdata gives `<opaque>` instead of an address | As Redis does; also reveals nothing about the process | No, local |
+| `pcall` returns the text of an error table; an error remembers the line of the innermost Lua function; `LuaGlobalState.HostData` | For Redis's error texts and the script host | No, local |

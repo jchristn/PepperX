@@ -19,6 +19,9 @@ namespace PepperX.Core.Scripting
         /// <summary>Approximate size of the compiled code in memory, in bytes.</summary>
         internal long Size { get; }
 
+        /// <summary>Why the script may leave the database that it starts in, or null when it cannot.</summary>
+        internal string? ReachReason { get; }
+
         #endregion
 
         #region Constructors-and-Factories
@@ -28,13 +31,15 @@ namespace PepperX.Core.Scripting
         /// </summary>
         /// <param name="name">Name in error messages.</param>
         /// <param name="prototype">Compiled code.</param>
-        internal CompiledScript(string name, Prototype prototype)
+        /// <param name="reachReason">Why the script may leave its database, or null when it cannot.</param>
+        internal CompiledScript(string name, Prototype prototype, string? reachReason)
         {
             ArgumentException.ThrowIfNullOrEmpty(name);
             ArgumentNullException.ThrowIfNull(prototype);
             Name = name;
             Prototype = prototype;
             Size = prototype.Size;
+            ReachReason = reachReason;
         }
 
         #endregion

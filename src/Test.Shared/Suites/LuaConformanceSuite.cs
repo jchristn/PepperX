@@ -26,7 +26,6 @@ namespace Test.Shared.Suites
         // Probes that PepperX answers differently, by a distinctive part of their source, and why.
         private static readonly Dictionary<string, string> _Skips = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            { "return (tostring({}):gsub('0x%x+', 'ADDR'))", "the capture replaced the address before the probe could" },
             { "math.asin(1), math.acos(1)", "the last digit of tan depends on the C library of the platform" },
             { "return coroutine.wrap(f)()", "nested coroutines stop at a lower depth" },
             { "m.__index = function(t, k) d = d + 1 return t[k] end", "nested metamethods count as Lua calls, so they stop at a greater depth" },

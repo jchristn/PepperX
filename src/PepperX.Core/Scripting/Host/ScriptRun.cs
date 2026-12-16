@@ -1,0 +1,235 @@
+namespace PepperX.Core.Scripting.Host
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Globalization;
+    using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Parsing;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Resp;
+    using PepperX.Core.Scripting.Lua.Runtime;
+
+    /// <summary>
+    /// One running script: the database it has selected, what it has done so far, and the checks for each command it calls.
+    /// </summary>
+    internal sealed class ScriptRun
+    {
+        #region Internal-Members
+
+        /// <summary>The script.</summary>
+        internal ScriptDefinition Script => _Request.Script;
+
+        /// <summary>Whether the script chose RESP3.</summary>
+        internal bool Resp3
+        {
+            get
+            {
+                return _Context.ReplyProtocol == ReplyProtocolEnum.Resp3;
+            }
+            set
+            {
+                // Some commands build another reply for RESP3, not only another encoding.
+                _Context.ReplyProtocol = value ? ReplyProtocolEnum.Resp3 : ReplyProtocolEnum.Resp2;
+            }
+        }
+
+        /// <summary>Commands that the script has called.</summary>
+        internal int Commands { get; private set; } = 0;
+
+        /// <summary>Whether the script has called a command that can write.</summary>
+        internal bool Wrote { get; private set; } = false;
+
+        /// <summary>Why the host stopped the script, or null.</summary>
+        internal ScriptOutcomeEnum? Stopped { get; private set; } = null;
+
+        /// <summary>The failure of the engine that stopped the script, or null.</summary>
+        internal Exception? Failure { get; private set; } = null;
+
+        /// <summary>The command table.</summary>
+        internal RespCommandTable Table { get; }
+
+        /// <summary>The server.</summary>
+        internal IScriptServerCommands Server { get; }
+
+        #endregion
+
+        #region Private-Members
+
+        // Commands that Redis counts as writes in a read-only script although they have no write flag.
+        private static readonly HashSet<string> _Replicated = new HashSet<string>(StringComparer.Ordinal) { "publish", "spublish", "pfcount" };
+        private static readonly HashSet<string> _ReachesDatabases = new HashSet<string>(StringComparer.Ordinal) { "select", "move", "flushall" };
+
+        private readonly ScriptRunRequest _Request;
+        private readonly LuaBudget _Budget;
+        private readonly bool _ReadOnly;
+        private readonly bool _AllowOom;
+        private DataTypeContext _Context;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="request">The call.</param>
+        /// <param name="table">Command table.</param>
+        /// <param name="server">Server.</param>
+        /// <param name="budget">Budget of the Lua state.</param>
+        internal ScriptRun(ScriptRunRequest request, RespCommandTable table, IScriptServerCommands server, LuaBudget budget)
+        {
+            _Request = request ?? throw new ArgumentNullException(nameof(request));
+            Table = table ?? throw new ArgumentNullException(nameof(table));
+            Server = server ?? throw new ArgumentNullException(nameof(server));
+            _Budget = budget ?? throw new ArgumentNullException(nameof(budget));
+            _ReadOnly = request.ReadOnly || (request.Script.Flags & ScriptFlagsEnum.NoWrites) != 0;
+            _AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0;
+            _Context = request.Context.Clone();
+            _Context.CanBlock = false;
+            _Context.ReplyProtocol = ReplyProtocolEnum.Resp2;
+            // Time stands still while a script runs, as in Redis. Replies are converted at once and arguments are new, so neither
+            // side keeps the other's buffers.
+            _Context.NowUtc = request.Context.NowUtc ?? DateTime.UtcNow;
+            _Context.SharesBuffers = true;
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// Find a command by its arguments, with its subcommand.
+        /// </summary>
+        /// <param name="args">Arguments, index 0 being the command name.</param>
+        /// <returns>The command, or null when PepperX does not have it.</returns>
+        internal RespCommandSpec? Find(IReadOnlyList<byte[]> args)
+        {
+            RespCommandSpec? spec = Table.Find(args[0]);
+            // A subcommand's full name (object|encoding) is in the table too, but is not a command.
+            if (spec == null || spec.Name.Contains('|')) return null;
+            if (spec.Subcommands.Count == 0 || args.Count < 2) return spec;
+            return spec.FindSubcommand(Encoding.UTF8.GetString(args[1]));
+        }
+
+        /// <summary>
+        /// Whether the rules for this caller allow a command.
+        /// </summary>
+        /// <param name="spec">Command.</param>
+        /// <returns>True when allowed.</returns>
+        internal bool IsAllowed(RespCommandSpec spec)
+        {
+            return _Request.Policy == null || _Request.Policy.Allows(spec, _Context.Container);
+        }
+
+        /// <summary>
+        /// Run a command. The checks come in Redis's order, because the first one that fails gives the error.
+        /// </summary>
+        /// <param name="args">Arguments, index 0 being the command name. The caller does not use them again.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Reply, which can be an error.</returns>
+        /// <exception cref="OperationCanceledException">The script has to stop.</exception>
+        internal async Task<CommandReply> ExecuteAsync(IReadOnlyList<byte[]> args, CancellationToken token)
+        {
+            if (++Commands > _Request.Limits.MaxCommands) Stop(ScriptOutcomeEnum.CommandLimit);
+
+            RespCommandSpec? spec = Find(args);
+            if (spec == null) return CommandReply.Error("ERR Unknown Redis command called from script");
+            if (!spec.AcceptsArgumentCount(args.Count)) return CommandReply.Error("ERR Wrong number of args calling Redis command from script");
+            if (spec.HasFlag("noscript") || spec.Name.StartsWith("pepperx.", StringComparison.Ordinal)) return CommandReply.Error("ERR This Redis command is not allowed from script");
+            if (!IsAllowed(spec)) return CommandReply.Error(Denied(spec));
+            bool writes = spec.IsWrite || _Replicated.Contains(spec.Name);
+            if (writes && _ReadOnly) return CommandReply.Error("ERR Write commands are not allowed from read-only scripts.");
+            // After its first write a script may finish, so that it does not stop halfway.
+            if (spec.IsDenyOom && !Wrote && !_AllowOom && Server.IsOverMemoryLimit()) return CommandReply.Error(RedisErrors.OutOfMemory);
+            if (writes) Wrote = true;
+
+            try
+            {
+                if (Script.Code.ReachReason == null && _ReachesDatabases.Contains(spec.Name))
+                    throw new InvalidOperationException("A script that was classed as staying in its database called " + spec.Name + ".");
+                if (spec.IsServerCommand) return await ServerAsync(spec, args, token).ConfigureAwait(false);
+                DataTypeCommand command = DataTypeCommandParser.Parse(ToMemory(args), true);
+                return await command.ExecuteAsync(_Request.Engine, _Context, token).ConfigureAwait(false);
+            }
+            catch (CommandException e)
+            {
+                return CommandReply.Error(e.Message);
+            }
+            catch (InsufficientStorageException)
+            {
+                return CommandReply.Error(RedisErrors.OutOfMemory);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception e)
+            {
+                Failure = e;
+                throw new ScriptAbortedException(e);
+            }
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static string Denied(RespCommandSpec spec)
+        {
+            return "ERR ACL failure in script: User default has no permissions to run the '" + spec.Name + "' command";
+        }
+
+        private static IReadOnlyList<ReadOnlyMemory<byte>> ToMemory(IReadOnlyList<byte[]> args)
+        {
+            ReadOnlyMemory<byte>[] memory = new ReadOnlyMemory<byte>[args.Count];
+            for (int i = 0; i < memory.Length; i++) memory[i] = args[i];
+            return memory;
+        }
+
+        private void Stop(ScriptOutcomeEnum outcome)
+        {
+            Stopped = outcome;
+            _Budget.RequestAbort();
+            _Budget.Spend(Int32.MaxValue);
+        }
+
+        private async Task<CommandReply> ServerAsync(RespCommandSpec spec, IReadOnlyList<byte[]> args, CancellationToken token)
+        {
+            switch (spec.Name)
+            {
+                case "ping":
+                    if (args.Count > 2) return CommandReply.Error(RedisErrors.WrongArgumentCount("ping"));
+                    return args.Count > 1 ? CommandReply.Bulk(args[1]) : CommandReply.Simple("PONG");
+                case "echo":
+                    return CommandReply.Bulk(args[1]);
+                case "time":
+                    long micros = (_Context.NowUtc!.Value.Ticks - DateTime.UnixEpoch.Ticks) / 10;
+                    return CommandReply.Arr(
+                        CommandReply.Bulk((micros / 1_000_000).ToString(CultureInfo.InvariantCulture)),
+                        CommandReply.Bulk((micros % 1_000_000).ToString(CultureInfo.InvariantCulture)));
+                case "select":
+                    return await SelectAsync(args[1], token).ConfigureAwait(false);
+                default:
+                    return await Server.ExecuteAsync(spec, args, _Context, token).ConfigureAwait(false);
+            }
+        }
+
+        private async Task<CommandReply> SelectAsync(byte[] argument, CancellationToken token)
+        {
+            long index;
+            if (!Int64.TryParse(Encoding.UTF8.GetString(argument), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out index)) return CommandReply.Error(RedisErrors.NotInteger);
+            if (index < 0 || index > Int32.MaxValue || _Context.ContainerResolver == null) return CommandReply.Error(RedisErrors.DatabaseIndexOutOfRange);
+            DataTypeContainer? container = await _Context.ContainerResolver.ResolveDatabaseAsync((int)index, token).ConfigureAwait(false);
+            if (container == null) return CommandReply.Error(RedisErrors.DatabaseIndexOutOfRange);
+            _Context = _Context.Clone(container);
+            return CommandReply.Ok;
+        }
+
+        #endregion
+    }
+}

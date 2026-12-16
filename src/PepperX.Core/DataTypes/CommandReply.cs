@@ -143,6 +143,30 @@ namespace PepperX.Core.DataTypes
             }
         }
 
+        /// <summary>
+        /// A reply whose value is bytes that the caller has already checked: a simple string or an error without CR or LF, a bulk
+        /// string, or a big number. Scripts can put any bytes in them.
+        /// </summary>
+        /// <param name="kind">Kind.</param>
+        /// <param name="bytes">Bytes.</param>
+        /// <returns>Reply.</returns>
+        internal static CommandReply FromBytes(CommandReplyKindEnum kind, byte[] bytes)
+        {
+            return new CommandReply(kind, bytes ?? throw new ArgumentNullException(nameof(bytes)));
+        }
+
+        /// <summary>
+        /// A verbatim string from bytes.
+        /// </summary>
+        /// <param name="format">Format, three characters.</param>
+        /// <param name="bytes">Text.</param>
+        /// <returns>Reply.</returns>
+        internal static CommandReply VerbatimBytes(string format, byte[] bytes)
+        {
+            if (format == null || format.Length != 3) throw new ArgumentException("A verbatim format has three characters.", nameof(format));
+            return new CommandReply(CommandReplyKindEnum.Verbatim, bytes ?? throw new ArgumentNullException(nameof(bytes))) { VerbatimFormat = format };
+        }
+
         /// <summary>An integer.</summary>
         /// <param name="value">Value.</param>
         /// <returns>Reply.</returns>

@@ -1,0 +1,226 @@
+namespace PepperX.Core.Scripting.Host
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Globalization;
+    using System.Runtime.ExceptionServices;
+    using System.Security.Cryptography;
+    using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Resp;
+    using PepperX.Core.Scripting.Lua;
+    using PepperX.Core.Scripting.Lua.Runtime;
+
+    /// <summary>
+    /// Compiles scripts and runs them against an engine: the globals, the <c>redis</c> object, conversions, limits, and error texts.
+    /// The engine isolates the script before it calls <see cref="RunAsync"/>. This type is thread-safe.
+    /// </summary>
+    internal sealed class ScriptHost
+    {
+        #region Private-Members
+
+        private const string _ChunkName = "user_script";
+
+        private readonly RespCommandTable _Table;
+        private readonly IScriptServerCommands _Server;
+        private readonly LuaStatePool _States;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="table">Command table.</param>
+        /// <param name="server">Commands and state of the server.</param>
+        /// <param name="redisVersion">The version that <c>INFO</c> reports.</param>
+        /// <param name="maxIdleStates">Most Lua states to keep for later scripts.</param>
+        internal ScriptHost(RespCommandTable table, IScriptServerCommands server, string redisVersion, int maxIdleStates)
+        {
+            _Table = table ?? throw new ArgumentNullException(nameof(table));
+            _Server = server ?? throw new ArgumentNullException(nameof(server));
+            _States = new LuaStatePool(maxIdleStates, new RedisLibrary(redisVersion).Open);
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// SHA-1 of a script's source, as Redis names it.
+        /// </summary>
+        /// <param name="source">Source.</param>
+        /// <returns>Lowercase hexadecimal.</returns>
+        internal static string Sha(ReadOnlySpan<byte> source)
+        {
+            return Convert.ToHexStringLower(SHA1.HashData(source));
+        }
+
+        /// <summary>
+        /// Compile a script.
+        /// </summary>
+        /// <param name="source">Source.</param>
+        /// <param name="limits">Limits for the compilation.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The script.</returns>
+        /// <exception cref="CommandException">The source is not valid, or it is too large to compile within the limits.</exception>
+        internal ScriptDefinition Compile(ReadOnlySpan<byte> source, ScriptLimits limits, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(limits);
+            ScriptShebang? shebang = ScriptShebang.Parse(source);
+            try
+            {
+                CompiledScript code = _States.Compile(source.Slice(shebang?.Length ?? 0), _ChunkName, limits.MaxMemoryBytes, limits.MaxDuration, token);
+                return new ScriptDefinition(Sha(source), code, shebang);
+            }
+            catch (LuaCompileException e)
+            {
+                throw new CommandException("ERR Error compiling script (new function): " + e.Message);
+            }
+            catch (LuaAbortException e) when (e.Reason != LuaAbortReason.Requested)
+            {
+                throw new CommandException("ERR Error compiling script (new function): the script is too large to compile");
+            }
+        }
+
+        /// <summary>
+        /// Run a script.
+        /// </summary>
+        /// <param name="request">The call.</param>
+        /// <param name="token">Cancellation token. It stops the script, and the caller then gets an <see cref="OperationCanceledException"/>.</param>
+        /// <returns>Reply and outcome. Errors of the script are replies, not exceptions.</returns>
+        internal async Task<ScriptResult> RunAsync(ScriptRunRequest request, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            token.ThrowIfCancellationRequested();
+            ScriptDefinition script = request.Script;
+            if (script.HasShebang)
+            {
+                ScriptFlagsEnum flags = script.Flags;
+                bool noWrites = (flags & ScriptFlagsEnum.NoWrites) != 0;
+                if (request.ReadOnly && !noWrites) return Refuse("ERR Can not execute a script with write flag using *_ro command.");
+                if (!noWrites && (flags & ScriptFlagsEnum.AllowOom) == 0 && _Server.IsOverMemoryLimit()) return Refuse(RedisErrors.OutOfMemory);
+            }
+
+            LuaState state = _States.Rent();
+            ScriptRun run = new ScriptRun(request, _Table, _Server, state.Budget);
+            bool reusable = false;
+            state.GlobalState.HostData = run;
+            try
+            {
+                // The budget stops Lua code. This stops a command that waits, such as one on a database lock.
+                using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                deadline.CancelAfter(request.Limits.MaxDuration);
+                state.Budget.Start(request.Limits.MaxMemoryBytes, request.Limits.MaxDuration, token);
+                try
+                {
+                    ScriptSandbox.SetArguments(state, ToTable(request.Keys, state.Budget), ToTable(request.Arguments, state.Budget));
+                    LuaValue[] values = await state.ExecuteAsync(new LuaClosure(state, script.Code.Prototype), deadline.Token).ConfigureAwait(false);
+                    CommandReply reply = ScriptReplies.ToReply(values.Length == 0 ? LuaValue.Nil : values[0], run.Resp3, request.Limits.MaxReplyDepth, state.Budget);
+                    reusable = true;
+                    return new ScriptResult(reply, ScriptOutcomeEnum.Completed, run.Commands, run.Wrote);
+                }
+                catch (LuaRuntimeException e)
+                {
+                    string message = await DescribeAsync(state, e, deadline.Token).ConfigureAwait(false);
+                    reusable = true;
+                    return new ScriptResult(Error(message + Suffix(script, e)), ScriptOutcomeEnum.Error, run.Commands, run.Wrote);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                if (run.Failure != null) ExceptionDispatchInfo.Throw(run.Failure);
+                token.ThrowIfCancellationRequested();
+                ScriptOutcomeEnum outcome = run.Stopped ?? (state.Budget.Reason == LuaAbortReason.Memory ? ScriptOutcomeEnum.MemoryLimit : ScriptOutcomeEnum.TimeLimit);
+                return new ScriptResult(Error(StopMessage(outcome, request.Limits) + " script: " + script.Sha), outcome, run.Commands, run.Wrote);
+            }
+            finally
+            {
+                state.GlobalState.HostData = null;
+                if (reusable) _States.Return(state);
+            }
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static ScriptResult Refuse(string message)
+        {
+            return new ScriptResult(CommandReply.Error(message), ScriptOutcomeEnum.Error);
+        }
+
+        private static CommandReply Error(string message)
+        {
+            return CommandReply.FromBytes(CommandReplyKindEnum.Error, ScriptReplies.Line(message));
+        }
+
+        private static LuaTable ToTable(IReadOnlyList<byte[]> values, LuaBudget budget)
+        {
+            LuaTable table = new LuaTable(values.Count, 0, budget);
+            for (int i = 0; i < values.Count; i++)
+            {
+                budget.ChargeString(values[i].Length);
+                table[i + 1] = Encoding.Latin1.GetString(values[i]);
+            }
+            return table;
+        }
+
+        // Redis prints the text of an error table as it is, and puts ERR before any other value.
+        private static async Task<string> DescribeAsync(LuaState state, LuaRuntimeException error, CancellationToken token)
+        {
+            LuaValue value = error.GetErrorValue(state.Platform);
+            error.Forget();
+            if (value.TryRead(out LuaTable table))
+            {
+                LuaValue text;
+                if (!table.TryGetValue("err", out text))
+                {
+                    try
+                    {
+                        text = await LuaVirtualMachine.ExecuteGetTableSlowPath(state, value, "err", token, true).ConfigureAwait(false);
+                    }
+                    catch (LuaRuntimeException e)
+                    {
+                        // An __index function of the error table failed. It has no text then.
+                        e.Forget();
+                        text = LuaValue.Nil;
+                    }
+                }
+                if (text.Type == LuaValueType.String || text.Type == LuaValueType.Number) return text.ToLuaString(state.Platform.NumberFormat);
+                return "ERR unknown error";
+            }
+            return "ERR " + value.ToLuaString(state.Platform.NumberFormat);
+        }
+
+        private static string Suffix(ScriptDefinition script, LuaRuntimeException error)
+        {
+            string suffix = " script: " + script.Sha;
+            if (error.OriginSource == null) return suffix;
+            return suffix + ", on " + error.OriginSource + ":" + error.OriginLine.ToString(CultureInfo.InvariantCulture) + ".";
+        }
+
+        private static string StopMessage(ScriptOutcomeEnum outcome, ScriptLimits limits)
+        {
+            switch (outcome)
+            {
+                case ScriptOutcomeEnum.CommandLimit:
+                    return "ERR Script stopped: it called more than " + limits.MaxCommands.ToString(CultureInfo.InvariantCulture) + " commands.";
+                case ScriptOutcomeEnum.MemoryLimit:
+                    return "ERR Script stopped: it used more than " + limits.MaxMemoryBytes.ToString(CultureInfo.InvariantCulture) + " bytes of memory.";
+                case ScriptOutcomeEnum.Killed:
+                    return "ERR Script killed by user with SCRIPT KILL...";
+                default:
+                    return "ERR Script stopped: it ran longer than " + ((long)limits.MaxDuration.TotalMilliseconds).ToString(CultureInfo.InvariantCulture) + " ms.";
+            }
+        }
+
+        #endregion
+    }
+}

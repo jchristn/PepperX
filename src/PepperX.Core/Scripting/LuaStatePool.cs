@@ -5,6 +5,7 @@ namespace PepperX.Core.Scripting
     using System.Security.Cryptography;
     using System.Text;
     using System.Threading;
+    using PepperX.Core.Scripting.Host;
     using PepperX.Core.Scripting.Lua;
     using PepperX.Core.Scripting.Lua.Platforms;
     using PepperX.Core.Scripting.Lua.Runtime;
@@ -71,7 +72,9 @@ namespace PepperX.Core.Scripting
             try
             {
                 state.Budget.Start(memoryLimit, timeLimit, token);
-                CompiledScript script = new CompiledScript(name, state.LoadCore(Encoding.Latin1.GetString(source).AsSpan(), "@" + name).Proto);
+                string text = Encoding.Latin1.GetString(source);
+                Prototype prototype = state.LoadCore(text.AsSpan(), "@" + name).Proto;
+                CompiledScript script = new CompiledScript(name, prototype, ScriptReachAnalyzer.Analyze(state, text));
                 reusable = true;
                 return script;
             }

@@ -1,0 +1,2985 @@
+{
+ "setup": [
+  [
+   "FLUSHALL"
+  ],
+  [
+   "SET",
+   "s",
+   "v"
+  ],
+  [
+   "SET",
+   "n",
+   "10"
+  ],
+  [
+   "RPUSH",
+   "l",
+   "a",
+   "b",
+   "c"
+  ],
+  [
+   "HSET",
+   "h",
+   "f",
+   "1",
+   "g",
+   "2"
+  ],
+  [
+   "SADD",
+   "one",
+   "m"
+  ],
+  [
+   "ZADD",
+   "z",
+   "1.5",
+   "a",
+   "2",
+   "b"
+  ]
+ ],
+ "keys": [
+  "k1",
+  "k2"
+ ],
+ "arguments": [
+  "a1",
+  "a2"
+ ],
+ "results": [
+  {
+   "script": "return redis.call('incr', 'n')",
+   "resp2": ":11\r\n",
+   "resp3": ":11\r\n"
+  },
+  {
+   "script": "return redis.call('get', 's')",
+   "resp2": "$1\r\nv\r\n",
+   "resp3": "$1\r\nv\r\n"
+  },
+  {
+   "script": "return redis.call('get', 'missing')",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return type(redis.call('get', 'missing'))",
+   "resp2": "$7\r\nboolean\r\n",
+   "resp3": "$7\r\nboolean\r\n"
+  },
+  {
+   "script": "return redis.call('set', 'a', 'b')",
+   "resp2": "+OK\r\n",
+   "resp3": "+OK\r\n"
+  },
+  {
+   "script": "return redis.call('set', 'a', 'b')['ok']",
+   "resp2": "$2\r\nOK\r\n",
+   "resp3": "$2\r\nOK\r\n"
+  },
+  {
+   "script": "return redis.call('set', 's', 'b', 'nx')",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return type(redis.call('set', 's', 'b', 'nx'))",
+   "resp2": "$7\r\nboolean\r\n",
+   "resp3": "$7\r\nboolean\r\n"
+  },
+  {
+   "script": "return redis.call('lrange', 'l', 0, -1)",
+   "resp2": "*3\r\n$1\r\na\r\n$1\r\nb\r\n$1\r\nc\r\n",
+   "resp3": "*3\r\n$1\r\na\r\n$1\r\nb\r\n$1\r\nc\r\n"
+  },
+  {
+   "script": "return redis.call('hgetall', 'h')",
+   "resp2": "*4\r\n$1\r\nf\r\n$1\r\n1\r\n$1\r\ng\r\n$1\r\n2\r\n",
+   "resp3": "*4\r\n$1\r\nf\r\n$1\r\n1\r\n$1\r\ng\r\n$1\r\n2\r\n"
+  },
+  {
+   "script": "return #redis.call('hgetall', 'h')",
+   "resp2": ":4\r\n",
+   "resp3": ":4\r\n"
+  },
+  {
+   "script": "return redis.call('smembers', 'one')",
+   "resp2": "*1\r\n$1\r\nm\r\n",
+   "resp3": "*1\r\n$1\r\nm\r\n"
+  },
+  {
+   "script": "return redis.call('mget', 's', 'missing', 's')",
+   "resp2": "*3\r\n$1\r\nv\r\n$-1\r\n$1\r\nv\r\n",
+   "resp3": "*3\r\n$1\r\nv\r\n_\r\n$1\r\nv\r\n"
+  },
+  {
+   "script": "return #redis.call('mget', 's', 'missing', 's')",
+   "resp2": ":3\r\n",
+   "resp3": ":3\r\n"
+  },
+  {
+   "script": "return redis.call('zscore', 'z', 'a')",
+   "resp2": "$3\r\n1.5\r\n",
+   "resp3": "$3\r\n1.5\r\n"
+  },
+  {
+   "script": "return type(redis.call('zscore', 'z', 'a'))",
+   "resp2": "$6\r\nstring\r\n",
+   "resp3": "$6\r\nstring\r\n"
+  },
+  {
+   "script": "return redis.call('zrange', 'z', 0, -1, 'withscores')",
+   "resp2": "*4\r\n$1\r\na\r\n$3\r\n1.5\r\n$1\r\nb\r\n$1\r\n2\r\n",
+   "resp3": "*4\r\n$1\r\na\r\n$3\r\n1.5\r\n$1\r\nb\r\n$1\r\n2\r\n"
+  },
+  {
+   "script": "return redis.call('blpop', 'missing', 0)",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return type(redis.call('blpop', 'missing', 0))",
+   "resp2": "$7\r\nboolean\r\n",
+   "resp3": "$7\r\nboolean\r\n"
+  },
+  {
+   "script": "return redis.call('exec')",
+   "resp2": "-ERR This Redis command is not allowed from script script: cfd06730c41ba24d30327b6d49d1ebf96a001298, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: cfd06730c41ba24d30327b6d49d1ebf96a001298, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.call('lpop', 'missing', 2)",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return redis.call('type', 's')",
+   "resp2": "+string\r\n",
+   "resp3": "+string\r\n"
+  },
+  {
+   "script": "return redis.call('ping')",
+   "resp2": "+PONG\r\n",
+   "resp3": "+PONG\r\n"
+  },
+  {
+   "script": "return redis.call('ping', 'x')",
+   "resp2": "$1\r\nx\r\n",
+   "resp3": "$1\r\nx\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 'x')",
+   "resp2": "$1\r\nx\r\n",
+   "resp3": "$1\r\nx\r\n"
+  },
+  {
+   "script": "return redis.call('config', 'get', 'maxmemory')",
+   "resp2": "-ERR This Redis command is not allowed from script script: 0980669769efeb6079a5a3c93e7ca4e95eedfa17, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 0980669769efeb6079a5a3c93e7ca4e95eedfa17, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return redis.call('incr', 'n')",
+   "resp2": ":11\r\n",
+   "resp3": ":11\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return redis.call('get', 'missing')",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return type(redis.call('get', 'missing'))",
+   "resp2": "$3\r\nnil\r\n",
+   "resp3": "$3\r\nnil\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return redis.call('hgetall', 'h')",
+   "resp2": "*4\r\n$1\r\ng\r\n$1\r\n2\r\n$1\r\nf\r\n$1\r\n1\r\n",
+   "resp3": "%2\r\n$1\r\ng\r\n$1\r\n2\r\n$1\r\nf\r\n$1\r\n1\r\n"
+  },
+  {
+   "script": "redis.setresp(3) local r = redis.call('hgetall', 'h') return {type(r.map), r.map.f, r.map.g, #r}",
+   "resp2": "*4\r\n$5\r\ntable\r\n$1\r\n1\r\n$1\r\n2\r\n:0\r\n",
+   "resp3": "*4\r\n$5\r\ntable\r\n$1\r\n1\r\n$1\r\n2\r\n:0\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return redis.call('smembers', 'one')",
+   "resp2": "*1\r\n$1\r\nm\r\n",
+   "resp3": "~1\r\n$1\r\nm\r\n"
+  },
+  {
+   "script": "redis.setresp(3) local r = redis.call('smembers', 'one') return {type(r.set), tostring(r.set.m)}",
+   "resp2": "*2\r\n$5\r\ntable\r\n$4\r\ntrue\r\n",
+   "resp3": "*2\r\n$5\r\ntable\r\n$4\r\ntrue\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return redis.call('zscore', 'z', 'a')",
+   "resp2": "$3\r\n1.5\r\n",
+   "resp3": ",1.5\r\n"
+  },
+  {
+   "script": "redis.setresp(3) local r = redis.call('zscore', 'z', 'a') return {type(r), type(r.double), tostring(r.double)}",
+   "resp2": "*3\r\n$5\r\ntable\r\n$6\r\nnumber\r\n$3\r\n1.5\r\n",
+   "resp3": "*3\r\n$5\r\ntable\r\n$6\r\nnumber\r\n$3\r\n1.5\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return redis.call('zrange', 'z', 0, -1, 'withscores')",
+   "resp2": "*2\r\n*2\r\n$1\r\na\r\n$3\r\n1.5\r\n*2\r\n$1\r\nb\r\n$1\r\n2\r\n",
+   "resp3": "*2\r\n*2\r\n$1\r\na\r\n,1.5\r\n*2\r\n$1\r\nb\r\n,2\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return redis.call('debug', 'protocol', 'true')",
+   "resp2": "-ERR This Redis command is not allowed from script script: c67cae4fbc226a465241ff4136c6f2038e74847c, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: c67cae4fbc226a465241ff4136c6f2038e74847c, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return redis.call('mget', 's', 'missing', 's')",
+   "resp2": "*1\r\n$1\r\nv\r\n",
+   "resp3": "*1\r\n$1\r\nv\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return #redis.call('mget', 's', 'missing', 's')",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return redis.call('blpop', 'missing', 0)",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return redis.call('config', 'get', 'maxmemory')",
+   "resp2": "-ERR This Redis command is not allowed from script script: 7b5d8f1197dd31931ecb2bd0144c59434991dd48, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 7b5d8f1197dd31931ecb2bd0144c59434991dd48, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.setresp(3) local r = redis.call('info', 'server') return type(r) == 'table' and {type(r.verbatim_string), r.verbatim_string.format} or type(r)",
+   "resp2": "*2\r\n$5\r\ntable\r\n$3\r\ntxt\r\n",
+   "resp3": "*2\r\n$5\r\ntable\r\n$3\r\ntxt\r\n"
+  },
+  {
+   "script": "return type(redis.call('info', 'server'))",
+   "resp2": "$6\r\nstring\r\n",
+   "resp3": "$6\r\nstring\r\n"
+  },
+  {
+   "script": "redis.setresp(3) redis.setresp(2) return redis.call('hgetall', 'h')",
+   "resp2": "*4\r\n$1\r\nf\r\n$1\r\n1\r\n$1\r\ng\r\n$1\r\n2\r\n",
+   "resp3": "*4\r\n$1\r\nf\r\n$1\r\n1\r\n$1\r\ng\r\n$1\r\n2\r\n"
+  },
+  {
+   "script": "return 3",
+   "resp2": ":3\r\n",
+   "resp3": ":3\r\n"
+  },
+  {
+   "script": "return 3.99",
+   "resp2": ":3\r\n",
+   "resp3": ":3\r\n"
+  },
+  {
+   "script": "return -3.99",
+   "resp2": ":-3\r\n",
+   "resp3": ":-3\r\n"
+  },
+  {
+   "script": "return -0.5",
+   "resp2": ":0\r\n",
+   "resp3": ":0\r\n"
+  },
+  {
+   "script": "return 1e15",
+   "resp2": ":1000000000000000\r\n",
+   "resp3": ":1000000000000000\r\n"
+  },
+  {
+   "script": "return 2^53",
+   "resp2": ":9007199254740992\r\n",
+   "resp3": ":9007199254740992\r\n"
+  },
+  {
+   "script": "return 2^63",
+   "resp2": ":-9223372036854775808\r\n",
+   "resp3": ":-9223372036854775808\r\n"
+  },
+  {
+   "script": "return -2^63",
+   "resp2": ":-9223372036854775808\r\n",
+   "resp3": ":-9223372036854775808\r\n"
+  },
+  {
+   "script": "return 1e300",
+   "resp2": ":-9223372036854775808\r\n",
+   "resp3": ":-9223372036854775808\r\n"
+  },
+  {
+   "script": "return 0/0",
+   "resp2": ":-9223372036854775808\r\n",
+   "resp3": ":-9223372036854775808\r\n"
+  },
+  {
+   "script": "return 1/0",
+   "resp2": ":-9223372036854775808\r\n",
+   "resp3": ":-9223372036854775808\r\n"
+  },
+  {
+   "script": "return 'abc'",
+   "resp2": "$3\r\nabc\r\n",
+   "resp3": "$3\r\nabc\r\n"
+  },
+  {
+   "script": "return ''",
+   "resp2": "$0\r\n\r\n",
+   "resp3": "$0\r\n\r\n"
+  },
+  {
+   "script": "return 'a\\0b\\255'",
+   "resp2": "$4\r\na\u0000b\u00ff\r\n",
+   "resp3": "$4\r\na\u0000b\u00ff\r\n"
+  },
+  {
+   "script": "return true",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "return false",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return nil",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return {}",
+   "resp2": "*0\r\n",
+   "resp3": "*0\r\n"
+  },
+  {
+   "script": "return {1, 2, 3}",
+   "resp2": "*3\r\n:1\r\n:2\r\n:3\r\n",
+   "resp3": "*3\r\n:1\r\n:2\r\n:3\r\n"
+  },
+  {
+   "script": "return {1, nil, 3}",
+   "resp2": "*1\r\n:1\r\n",
+   "resp3": "*1\r\n:1\r\n"
+  },
+  {
+   "script": "return {1, 'a', true, false, {2}}",
+   "resp2": "*5\r\n:1\r\n$1\r\na\r\n:1\r\n$-1\r\n*1\r\n:2\r\n",
+   "resp3": "*5\r\n:1\r\n$1\r\na\r\n:1\r\n_\r\n*1\r\n:2\r\n"
+  },
+  {
+   "script": "return {a = 1}",
+   "resp2": "*0\r\n",
+   "resp3": "*0\r\n"
+  },
+  {
+   "script": "return {1, 2, a = 3}",
+   "resp2": "*2\r\n:1\r\n:2\r\n",
+   "resp3": "*2\r\n:1\r\n:2\r\n"
+  },
+  {
+   "script": "return {ok = 'fine'}",
+   "resp2": "+fine\r\n",
+   "resp3": "+fine\r\n"
+  },
+  {
+   "script": "return {ok = 'a\\r\\nb'}",
+   "resp2": "+a  b\r\n",
+   "resp3": "+a  b\r\n"
+  },
+  {
+   "script": "return {err = 'bad'}",
+   "resp2": "-bad\r\n",
+   "resp3": "-bad\r\n"
+  },
+  {
+   "script": "return {err = 'ERR bad'}",
+   "resp2": "-ERR bad\r\n",
+   "resp3": "-ERR bad\r\n"
+  },
+  {
+   "script": "return {err = '-bad'}",
+   "resp2": "--bad\r\n",
+   "resp3": "--bad\r\n"
+  },
+  {
+   "script": "return {err = 'a\\r\\nb'}",
+   "resp2": "-a  b\r\n",
+   "resp3": "-a  b\r\n"
+  },
+  {
+   "script": "return {err = ''}",
+   "resp2": "-\r\n",
+   "resp3": "-\r\n"
+  },
+  {
+   "script": "return {ok = ''}",
+   "resp2": "+\r\n",
+   "resp3": "+\r\n"
+  },
+  {
+   "script": "return {ok = 1}",
+   "resp2": "*0\r\n",
+   "resp3": "*0\r\n"
+  },
+  {
+   "script": "return {err = 1}",
+   "resp2": "*0\r\n",
+   "resp3": "*0\r\n"
+  },
+  {
+   "script": "return {ok = true, 1}",
+   "resp2": "*1\r\n:1\r\n",
+   "resp3": "*1\r\n:1\r\n"
+  },
+  {
+   "script": "return {err = {}, 1}",
+   "resp2": "*1\r\n:1\r\n",
+   "resp3": "*1\r\n:1\r\n"
+  },
+  {
+   "script": "return {ok = 'a', err = 'b'}",
+   "resp2": "-b\r\n",
+   "resp3": "-b\r\n"
+  },
+  {
+   "script": "return {double = 1.5}",
+   "resp2": "$3\r\n1.5\r\n",
+   "resp3": ",1.5\r\n"
+  },
+  {
+   "script": "return {double = 3}",
+   "resp2": "$1\r\n3\r\n",
+   "resp3": ",3\r\n"
+  },
+  {
+   "script": "return {double = 1e300}",
+   "resp2": "$6\r\n1e+300\r\n",
+   "resp3": ",1e+300\r\n"
+  },
+  {
+   "script": "return {double = 1/0}",
+   "resp2": "$3\r\ninf\r\n",
+   "resp3": ",inf\r\n"
+  },
+  {
+   "script": "return {double = 0.1}",
+   "resp2": "$3\r\n0.1\r\n",
+   "resp3": ",0.1\r\n"
+  },
+  {
+   "script": "return {double = 'x', 7}",
+   "resp2": "*1\r\n:7\r\n",
+   "resp3": "*1\r\n:7\r\n"
+  },
+  {
+   "script": "return {double = '1.5'}",
+   "resp2": "*0\r\n",
+   "resp3": "*0\r\n"
+  },
+  {
+   "script": "return {map = {a = 1}}",
+   "resp2": "*2\r\n$1\r\na\r\n:1\r\n",
+   "resp3": "%1\r\n$1\r\na\r\n:1\r\n"
+  },
+  {
+   "script": "return {map = {}}",
+   "resp2": "*0\r\n",
+   "resp3": "%0\r\n"
+  },
+  {
+   "script": "return {map = {[1] = 'x'}}",
+   "resp2": "*2\r\n:1\r\n$1\r\nx\r\n",
+   "resp3": "%1\r\n:1\r\n$1\r\nx\r\n"
+  },
+  {
+   "script": "return {map = {a = {map = {b = 2}}}}",
+   "resp2": "*2\r\n$1\r\na\r\n*2\r\n$1\r\nb\r\n:2\r\n",
+   "resp3": "%1\r\n$1\r\na\r\n%1\r\n$1\r\nb\r\n:2\r\n"
+  },
+  {
+   "script": "return {map = 'x', 7}",
+   "resp2": "*1\r\n:7\r\n",
+   "resp3": "*1\r\n:7\r\n"
+  },
+  {
+   "script": "return {set = {a = true}}",
+   "resp2": "*1\r\n$1\r\na\r\n",
+   "resp3": "~1\r\n$1\r\na\r\n"
+  },
+  {
+   "script": "return {set = {}}",
+   "resp2": "*0\r\n",
+   "resp3": "~0\r\n"
+  },
+  {
+   "script": "return {set = {a = false}}",
+   "resp2": "*1\r\n$1\r\na\r\n",
+   "resp3": "~1\r\n$1\r\na\r\n"
+  },
+  {
+   "script": "return {set = {[5] = 1}}",
+   "resp2": "*1\r\n:5\r\n",
+   "resp3": "~1\r\n:5\r\n"
+  },
+  {
+   "script": "return {set = 'x', 7}",
+   "resp2": "*1\r\n:7\r\n",
+   "resp3": "*1\r\n:7\r\n"
+  },
+  {
+   "script": "return {big_number = '12345678901234567890'}",
+   "resp2": "$20\r\n12345678901234567890\r\n",
+   "resp3": "(12345678901234567890\r\n"
+  },
+  {
+   "script": "return {big_number = 12}",
+   "resp2": "*0\r\n",
+   "resp3": "*0\r\n"
+  },
+  {
+   "script": "return {big_number = '1\\r\\n2'}",
+   "resp2": "$4\r\n1  2\r\n",
+   "resp3": "(1  2\r\n"
+  },
+  {
+   "script": "return {verbatim_string = {format = 'txt', string = 'abc'}}",
+   "resp2": "$3\r\nabc\r\n",
+   "resp3": "=7\r\ntxt:abc\r\n"
+  },
+  {
+   "script": "return {verbatim_string = {format = 'text', string = 'abc'}}",
+   "resp2": "$3\r\nabc\r\n",
+   "resp3": "=7\r\ntex:abc\r\n"
+  },
+  {
+   "script": "return {verbatim_string = {string = 'abc'}}",
+   "resp2": "*0\r\n",
+   "resp3": "*0\r\n"
+  },
+  {
+   "script": "return {verbatim_string = {format = 'txt'}}",
+   "resp2": "*0\r\n",
+   "resp3": "*0\r\n"
+  },
+  {
+   "script": "return {verbatim_string = 'abc', 7}",
+   "resp2": "*1\r\n:7\r\n",
+   "resp3": "*1\r\n:7\r\n"
+  },
+  {
+   "script": "return {{ok = 'a'}, {err = 'b'}, {double = 2.5}}",
+   "resp2": "*3\r\n+a\r\n-b\r\n$3\r\n2.5\r\n",
+   "resp3": "*3\r\n+a\r\n-b\r\n,2.5\r\n"
+  },
+  {
+   "script": "return function() end",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return {function() end, 2}",
+   "resp2": "*2\r\n$-1\r\n:2\r\n",
+   "resp3": "*2\r\n_\r\n:2\r\n"
+  },
+  {
+   "script": "return {1, redis.call, 3}",
+   "resp2": "*3\r\n:1\r\n$-1\r\n:3\r\n",
+   "resp3": "*3\r\n:1\r\n_\r\n:3\r\n"
+  },
+  {
+   "script": "return setmetatable({}, {__index = function() return 1 end})",
+   "resp2": "*0\r\n",
+   "resp3": "*0\r\n"
+  },
+  {
+   "script": "return setmetatable({}, {__index = {ok = 'meta'}})",
+   "resp2": "*0\r\n",
+   "resp3": "*0\r\n"
+  },
+  {
+   "script": "return setmetatable({1}, {__index = {2, 3, 4}})",
+   "resp2": "*1\r\n:1\r\n",
+   "resp3": "*1\r\n:1\r\n"
+  },
+  {
+   "script": "return 1, 2",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "return cjson.null",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return {cjson.null, 1}",
+   "resp2": "*2\r\n$-1\r\n:1\r\n",
+   "resp3": "*2\r\n_\r\n:1\r\n"
+  },
+  {
+   "script": "return coroutine.create(function() end)",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return {coroutine.create(function() end), 1}",
+   "resp2": "*2\r\n$-1\r\n:1\r\n",
+   "resp3": "*2\r\n_\r\n:1\r\n"
+  },
+  {
+   "script": "return KEYS",
+   "resp2": "*2\r\n$2\r\nk1\r\n$2\r\nk2\r\n",
+   "resp3": "*2\r\n$2\r\nk1\r\n$2\r\nk2\r\n"
+  },
+  {
+   "script": "return ARGV",
+   "resp2": "*2\r\n$2\r\na1\r\n$2\r\na2\r\n",
+   "resp3": "*2\r\n$2\r\na1\r\n$2\r\na2\r\n"
+  },
+  {
+   "script": "return {KEYS[1], ARGV[2], #KEYS, #ARGV}",
+   "resp2": "*4\r\n$2\r\nk1\r\n$2\r\na2\r\n:2\r\n:2\r\n",
+   "resp3": "*4\r\n$2\r\nk1\r\n$2\r\na2\r\n:2\r\n:2\r\n"
+  },
+  {
+   "script": "KEYS[1] = 'x' return KEYS",
+   "resp2": "*2\r\n$1\r\nx\r\n$2\r\nk2\r\n",
+   "resp3": "*2\r\n$1\r\nx\r\n$2\r\nk2\r\n"
+  },
+  {
+   "script": "KEYS = 1",
+   "resp2": "-ERR user_script:1: Attempt to modify a readonly table script: 8726473c55e0c4527ed3b82564a764667277b20e, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1: Attempt to modify a readonly table script: 8726473c55e0c4527ed3b82564a764667277b20e, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return KEYS[3]",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return type(KEYS[3])",
+   "resp2": "$3\r\nnil\r\n",
+   "resp3": "$3\r\nnil\r\n"
+  },
+  {
+   "script": "error('str')",
+   "resp2": "-ERR user_script:1: str script: 9b9ff72854600ebb39da4c738e973c23c28f86aa, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1: str script: 9b9ff72854600ebb39da4c738e973c23c28f86aa, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error('str', 0)",
+   "resp2": "-ERR str script: b907eb11ee6223401c513d42a02b5d8acf8ce2a1, on @user_script:1.\r\n",
+   "resp3": "-ERR str script: b907eb11ee6223401c513d42a02b5d8acf8ce2a1, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error('str', 2)",
+   "resp2": "-ERR str script: f2f7f7ca28aaef291cb71dd5d7f8e07b6ac73bb2, on @user_script:1.\r\n",
+   "resp3": "-ERR str script: f2f7f7ca28aaef291cb71dd5d7f8e07b6ac73bb2, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error({err = 'oops'})",
+   "resp2": "-oops script: 1889a51f1860e7bec3023fd126e3a4db51997634, on @user_script:1.\r\n",
+   "resp3": "-oops script: 1889a51f1860e7bec3023fd126e3a4db51997634, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error({err = 'ERR oops'})",
+   "resp2": "-ERR oops script: 604431c607e40da5134f5dfb362eebf739044424, on @user_script:1.\r\n",
+   "resp3": "-ERR oops script: 604431c607e40da5134f5dfb362eebf739044424, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error({err = '-oops'})",
+   "resp2": "--oops script: c80624d8b62a76461903fa288f91182405d00c60, on @user_script:1.\r\n",
+   "resp3": "--oops script: c80624d8b62a76461903fa288f91182405d00c60, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error({err = 'a\\r\\nb'})",
+   "resp2": "-a  b script: 00da3577b1057fe12dea4f90972af2d969a2b408, on @user_script:1.\r\n",
+   "resp3": "-a  b script: 00da3577b1057fe12dea4f90972af2d969a2b408, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error({err = 'oops', ignore_error_stats_update = true})",
+   "resp2": "-oops script: 0a28ead6149ee647cbdf6ae9d31b8f501c7c6401, on @user_script:1.\r\n",
+   "resp3": "-oops script: 0a28ead6149ee647cbdf6ae9d31b8f501c7c6401, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error({err = 'oops', source = '@x', line = '7'})",
+   "resp2": "-oops script: 7c52be7f771c08900301b6ea6e0323a253dbe2dc, on @user_script:1.\r\n",
+   "resp3": "-oops script: 7c52be7f771c08900301b6ea6e0323a253dbe2dc, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error({err = 'oops', source = '@x', line = 7})",
+   "resp2": "-oops script: 8442229f42819aec5fa1f19c12d0359bea6c570c, on @user_script:1.\r\n",
+   "resp3": "-oops script: 8442229f42819aec5fa1f19c12d0359bea6c570c, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error({err = 1})",
+   "resp2": "-1 script: dbcf947597d23d68bb812683409f52093a314679, on @user_script:1.\r\n",
+   "resp3": "-1 script: dbcf947597d23d68bb812683409f52093a314679, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error({err = {}})",
+   "resp2": "-ERR unknown error script: dc30d6601d6569e65c71b652dca3d0dccce0fb6d, on @user_script:1.\r\n",
+   "resp3": "-ERR unknown error script: dc30d6601d6569e65c71b652dca3d0dccce0fb6d, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error({ok = 'oops'})",
+   "resp2": "-ERR unknown error script: fb749ac222a4ffb4d68c6f04d7e5ce5c18b1f1ca, on @user_script:1.\r\n",
+   "resp3": "-ERR unknown error script: fb749ac222a4ffb4d68c6f04d7e5ce5c18b1f1ca, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error({})",
+   "resp2": "-ERR unknown error script: 367bf7fe449ba40e54d99d9086aa3c2164008136, on @user_script:1.\r\n",
+   "resp3": "-ERR unknown error script: 367bf7fe449ba40e54d99d9086aa3c2164008136, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error()",
+   "resp2": "-ERR nil script: aca90d914519fdb9825352bdc0befb59f7c8510f, on @user_script:1.\r\n",
+   "resp3": "-ERR nil script: aca90d914519fdb9825352bdc0befb59f7c8510f, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error(nil)",
+   "resp2": "-ERR nil script: c402aa49952c86c38f35fb311d54977d08f3bf01, on @user_script:1.\r\n",
+   "resp3": "-ERR nil script: c402aa49952c86c38f35fb311d54977d08f3bf01, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error(12)",
+   "resp2": "-ERR user_script:1: 12 script: 531d78cb0a3022f46aa8fcca247caa61d303b321, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1: 12 script: 531d78cb0a3022f46aa8fcca247caa61d303b321, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error(1.5)",
+   "resp2": "-ERR user_script:1: 1.5 script: 660bab571284196b0f42ea4388a3e08ee28cff0b, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1: 1.5 script: 660bab571284196b0f42ea4388a3e08ee28cff0b, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error(true)",
+   "resp2": "-ERR true script: 4fafe2149f68a1618a3eef40aeef55f5af6951da, on @user_script:1.\r\n",
+   "resp3": "-ERR true script: 4fafe2149f68a1618a3eef40aeef55f5af6951da, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error(false)",
+   "resp2": "-ERR false script: cd88597c169df81a965d638cda3ccb1b59ac56c2, on @user_script:1.\r\n",
+   "resp3": "-ERR false script: cd88597c169df81a965d638cda3ccb1b59ac56c2, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error(function() end)",
+   "resp2": "-ERR function: <opaque> script: fa438f8670e3932b4fe4dfd4fcdffd0456e89d7b, on @user_script:1.\r\n",
+   "resp3": "-ERR function: <opaque> script: fa438f8670e3932b4fe4dfd4fcdffd0456e89d7b, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error('a\\r\\nb')",
+   "resp2": "-ERR user_script:1: a  b script: 9651526a9f202dabbb853951a21a9aa00e6d7e2e, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1: a  b script: 9651526a9f202dabbb853951a21a9aa00e6d7e2e, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error('')",
+   "resp2": "-ERR user_script:1:  script: 368930858d8b06664e98c921528da17b7eb3ec3b, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1:  script: 368930858d8b06664e98c921528da17b7eb3ec3b, on @user_script:1.\r\n"
+  },
+  {
+   "script": "local x = nil x.y = 1",
+   "resp2": "-ERR user_script:1: attempt to index local 'x' (a nil value) script: a499e75fc207f9363cc60a0d6624e39bdc8386ea, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1: attempt to index local 'x' (a nil value) script: a499e75fc207f9363cc60a0d6624e39bdc8386ea, on @user_script:1.\r\n"
+  },
+  {
+   "script": "local function f() error('deep') end f()",
+   "resp2": "-ERR user_script:1: deep script: 6e55e4c7eeab6079f3ae18f9557aa936b9ac4ec8, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1: deep script: 6e55e4c7eeab6079f3ae18f9557aa936b9ac4ec8, on @user_script:1.\r\n"
+  },
+  {
+   "script": "local function f() error({err = 'deep'}) end \nf()",
+   "resp2": "-deep script: 8bf39cc498f5379f381b32defcad932b69aad382, on @user_script:1.\r\n",
+   "resp3": "-deep script: 8bf39cc498f5379f381b32defcad932b69aad382, on @user_script:1.\r\n"
+  },
+  {
+   "script": "\n\nerror('line 3')",
+   "resp2": "-ERR user_script:3: line 3 script: 732009c4bba8ab8021a50a67797421a796514a4d, on @user_script:3.\r\n",
+   "resp3": "-ERR user_script:3: line 3 script: 732009c4bba8ab8021a50a67797421a796514a4d, on @user_script:3.\r\n"
+  },
+  {
+   "script": "return x",
+   "resp2": "-ERR user_script:1: Script attempted to access nonexistent global variable 'x' script: 03c387736bb5cc009ff35151572cee04677aa374, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1: Script attempted to access nonexistent global variable 'x' script: 03c387736bb5cc009ff35151572cee04677aa374, on @user_script:1.\r\n"
+  },
+  {
+   "script": "x = 1",
+   "resp2": "-ERR user_script:1: Attempt to modify a readonly table script: 34bce5f775de97f557a34088509c8bfe1ea17e52, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1: Attempt to modify a readonly table script: 34bce5f775de97f557a34088509c8bfe1ea17e52, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.nope",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "redis.x = 1",
+   "resp2": "-ERR user_script:1: Attempt to modify a readonly table script: 0e3b052f72a1147275fd3ab2c8c15d4453b9010f, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1: Attempt to modify a readonly table script: 0e3b052f72a1147275fd3ab2c8c15d4453b9010f, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call = 1",
+   "resp2": "-ERR user_script:1: Attempt to modify a readonly table script: 69f883616b1814e2dc95cf801f324e38c5cc5ed2, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1: Attempt to modify a readonly table script: 69f883616b1814e2dc95cf801f324e38c5cc5ed2, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return {pcall(error, 'x')}",
+   "resp2": "*2\r\n$-1\r\n$1\r\nx\r\n",
+   "resp3": "*2\r\n_\r\n$1\r\nx\r\n"
+  },
+  {
+   "script": "return {pcall(error, {err = 'x'})}",
+   "resp2": "*2\r\n$-1\r\n$1\r\nx\r\n",
+   "resp3": "*2\r\n_\r\n$1\r\nx\r\n"
+  },
+  {
+   "script": "return {pcall(redis.call, 'nope')}",
+   "resp2": "*2\r\n$-1\r\n$44\r\nERR Unknown Redis command called from script\r\n",
+   "resp3": "*2\r\n_\r\n$44\r\nERR Unknown Redis command called from script\r\n"
+  },
+  {
+   "script": "return {pcall(redis.call, 'lpush', 's', 1)}",
+   "resp2": "*2\r\n$-1\r\n$65\r\nWRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+   "resp3": "*2\r\n_\r\n$65\r\nWRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(redis.call, 'lpush', 's', 1) return {type(e), tostring(e.err), tostring(e.source), tostring(e.line), tostring(e.ignore_error_stats_update)}",
+   "resp2": "*5\r\n$6\r\nstring\r\n$3\r\nnil\r\n$3\r\nnil\r\n$3\r\nnil\r\n$3\r\nnil\r\n",
+   "resp3": "*5\r\n$6\r\nstring\r\n$3\r\nnil\r\n$3\r\nnil\r\n$3\r\nnil\r\n$3\r\nnil\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(redis.call, 'lpush', 's', 1) return e",
+   "resp2": "$65\r\nWRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+   "resp3": "$65\r\nWRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(redis.call, 'lpush', 's', 1) error(e)",
+   "resp2": "-ERR user_script:1: WRONGTYPE Operation against a key holding the wrong kind of value script: 0c3335c797096bff98b985f0a95a339bd37da257, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1: WRONGTYPE Operation against a key holding the wrong kind of value script: 0c3335c797096bff98b985f0a95a339bd37da257, on @user_script:1.\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(redis.call, 'lpush', 's', 1) return {err = e.err}",
+   "resp2": "*0\r\n",
+   "resp3": "*0\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(redis.call) return {type(e), type(e) == 'table' and e.err or e}",
+   "resp2": "*2\r\n$6\r\nstring\r\n$64\r\nERR Please specify at least one argument for this redis lib call\r\n",
+   "resp3": "*2\r\n$6\r\nstring\r\n$64\r\nERR Please specify at least one argument for this redis lib call\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(redis.call, {}) return {type(e), type(e) == 'table' and e.err or e}",
+   "resp2": "*2\r\n$6\r\nstring\r\n$63\r\nERR Lua redis lib command arguments must be strings or integers\r\n",
+   "resp3": "*2\r\n$6\r\nstring\r\n$63\r\nERR Lua redis lib command arguments must be strings or integers\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(function() redis.call('lpush', 's', 1) end) return {e.err, e.source, e.line}",
+   "resp2": "*0\r\n",
+   "resp3": "*0\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(function() return nope end) return {type(e), e}",
+   "resp2": "*2\r\n$6\r\nstring\r\n$76\r\nuser_script:1: Script attempted to access nonexistent global variable 'nope'\r\n",
+   "resp3": "*2\r\n$6\r\nstring\r\n$76\r\nuser_script:1: Script attempted to access nonexistent global variable 'nope'\r\n"
+  },
+  {
+   "script": "xpcall(function() redis.call('lpush', 's', 1) end, function(e) redis.call('set', 'h1', type(e)) end) return redis.call('get', 'h1')",
+   "resp2": "$5\r\ntable\r\n",
+   "resp3": "$5\r\ntable\r\n"
+  },
+  {
+   "script": "return redis.call('lpush', 's', 1)",
+   "resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value script: d8542109061bc82efdfca6330ffbf792c1590de5, on @user_script:1.\r\n",
+   "resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value script: d8542109061bc82efdfca6330ffbf792c1590de5, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.pcall('lpush', 's', 1)",
+   "resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+   "resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+  },
+  {
+   "script": "return {redis.pcall('lpush', 's', 1)}",
+   "resp2": "*1\r\n-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+   "resp3": "*1\r\n-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+  },
+  {
+   "script": "local e = redis.pcall('lpush', 's', 1) return {type(e), tostring(e.err), tostring(e.source), tostring(e.line), tostring(e.ignore_error_stats_update)}",
+   "resp2": "*5\r\n$5\r\ntable\r\n$65\r\nWRONGTYPE Operation against a key holding the wrong kind of value\r\n$3\r\nnil\r\n$3\r\nnil\r\n$4\r\ntrue\r\n",
+   "resp3": "*5\r\n$5\r\ntable\r\n$65\r\nWRONGTYPE Operation against a key holding the wrong kind of value\r\n$3\r\nnil\r\n$3\r\nnil\r\n$4\r\ntrue\r\n"
+  },
+  {
+   "script": "local e = redis.pcall('lpush', 's', 1) return {err = e.err}",
+   "resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+   "resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+  },
+  {
+   "script": "redis.pcall('lpush', 's', 1) return 'after'",
+   "resp2": "$5\r\nafter\r\n",
+   "resp3": "$5\r\nafter\r\n"
+  },
+  {
+   "script": "\nreturn redis.call('lpush', 's', 1)",
+   "resp2": "-WRONGTYPE Operation against a key holding the wrong kind of value script: 72f7a28edefedd1f933889bd6afc6eb92dc15eae, on @user_script:2.\r\n",
+   "resp3": "-WRONGTYPE Operation against a key holding the wrong kind of value script: 72f7a28edefedd1f933889bd6afc6eb92dc15eae, on @user_script:2.\r\n"
+  },
+  {
+   "script": "redis.call()",
+   "resp2": "-ERR Please specify at least one argument for this redis lib call script: 23251039f40992dadef496cbfe3f3d23a6d314ce, on @user_script:1.\r\n",
+   "resp3": "-ERR Please specify at least one argument for this redis lib call script: 23251039f40992dadef496cbfe3f3d23a6d314ce, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.pcall()",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return redis.pcall()",
+   "resp2": "-ERR Please specify at least one argument for this redis lib call\r\n",
+   "resp3": "-ERR Please specify at least one argument for this redis lib call\r\n"
+  },
+  {
+   "script": "local e = redis.pcall() return {type(e), tostring(e.err), tostring(e.source), tostring(e.line)}",
+   "resp2": "*4\r\n$5\r\ntable\r\n$64\r\nERR Please specify at least one argument for this redis lib call\r\n$3\r\nnil\r\n$3\r\nnil\r\n",
+   "resp3": "*4\r\n$5\r\ntable\r\n$64\r\nERR Please specify at least one argument for this redis lib call\r\n$3\r\nnil\r\n$3\r\nnil\r\n"
+  },
+  {
+   "script": "redis.call('')",
+   "resp2": "-ERR Unknown Redis command called from script script: f4d0a53fc578cc01c472d1c82286e97a92f138ec, on @user_script:1.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: f4d0a53fc578cc01c472d1c82286e97a92f138ec, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.pcall('')",
+   "resp2": "-ERR Unknown Redis command called from script\r\n",
+   "resp3": "-ERR Unknown Redis command called from script\r\n"
+  },
+  {
+   "script": "redis.call('nope')",
+   "resp2": "-ERR Unknown Redis command called from script script: 868b70254c94f2e77a6a74713a770118b59f817d, on @user_script:1.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: 868b70254c94f2e77a6a74713a770118b59f817d, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.pcall('nope')",
+   "resp2": "-ERR Unknown Redis command called from script\r\n",
+   "resp3": "-ERR Unknown Redis command called from script\r\n"
+  },
+  {
+   "script": "redis.call('nope', 'a', 'b')",
+   "resp2": "-ERR Unknown Redis command called from script script: 31aee46696f0af7007b32d9aef8dc0db4ba2381a, on @user_script:1.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: 31aee46696f0af7007b32d9aef8dc0db4ba2381a, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('get')",
+   "resp2": "-ERR Wrong number of args calling Redis command from script script: b43ccfd3bfa95deb6c05db45c4a6ff1e793c5791, on @user_script:1.\r\n",
+   "resp3": "-ERR Wrong number of args calling Redis command from script script: b43ccfd3bfa95deb6c05db45c4a6ff1e793c5791, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.pcall('get')",
+   "resp2": "-ERR Wrong number of args calling Redis command from script\r\n",
+   "resp3": "-ERR Wrong number of args calling Redis command from script\r\n"
+  },
+  {
+   "script": "redis.call('get', 'a', 'b')",
+   "resp2": "-ERR Wrong number of args calling Redis command from script script: 31b538918f9c01accbf529b883162e72a5544241, on @user_script:1.\r\n",
+   "resp3": "-ERR Wrong number of args calling Redis command from script script: 31b538918f9c01accbf529b883162e72a5544241, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('GeT', 's')",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return redis.call('GeT', 's')",
+   "resp2": "$1\r\nv\r\n",
+   "resp3": "$1\r\nv\r\n"
+  },
+  {
+   "script": "redis.call({})",
+   "resp2": "-ERR Lua redis lib command arguments must be strings or integers script: 2c79b56ef55f7dc96da28dddb6ba551017fb1480, on @user_script:1.\r\n",
+   "resp3": "-ERR Lua redis lib command arguments must be strings or integers script: 2c79b56ef55f7dc96da28dddb6ba551017fb1480, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.pcall({})",
+   "resp2": "-ERR Lua redis lib command arguments must be strings or integers\r\n",
+   "resp3": "-ERR Lua redis lib command arguments must be strings or integers\r\n"
+  },
+  {
+   "script": "redis.call('get', {})",
+   "resp2": "-ERR Lua redis lib command arguments must be strings or integers script: c8b25edcc181081c7d93f75af1e3e16a13342d7d, on @user_script:1.\r\n",
+   "resp3": "-ERR Lua redis lib command arguments must be strings or integers script: c8b25edcc181081c7d93f75af1e3e16a13342d7d, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('get', nil)",
+   "resp2": "-ERR Lua redis lib command arguments must be strings or integers script: 826c57848f8904e0adefc3f8f26004414f767ac5, on @user_script:1.\r\n",
+   "resp3": "-ERR Lua redis lib command arguments must be strings or integers script: 826c57848f8904e0adefc3f8f26004414f767ac5, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('get', true)",
+   "resp2": "-ERR Lua redis lib command arguments must be strings or integers script: cbb88381801f00c112b5cafeba86d8760f8342ef, on @user_script:1.\r\n",
+   "resp3": "-ERR Lua redis lib command arguments must be strings or integers script: cbb88381801f00c112b5cafeba86d8760f8342ef, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('get', function() end)",
+   "resp2": "-ERR Lua redis lib command arguments must be strings or integers script: 5be0602902f4c5c0b3f102e06ce0e212918d1ddc, on @user_script:1.\r\n",
+   "resp3": "-ERR Lua redis lib command arguments must be strings or integers script: 5be0602902f4c5c0b3f102e06ce0e212918d1ddc, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call(nil)",
+   "resp2": "-ERR Lua redis lib command arguments must be strings or integers script: d188b2b820a3c38f7f0505c2644ae3e6af2022ea, on @user_script:1.\r\n",
+   "resp3": "-ERR Lua redis lib command arguments must be strings or integers script: d188b2b820a3c38f7f0505c2644ae3e6af2022ea, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.call(1)",
+   "resp2": "-ERR Unknown Redis command called from script script: 9bdfc0557e68d76a6a10c85f455de0f93ee495a7, on @user_script:1.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: 9bdfc0557e68d76a6a10c85f455de0f93ee495a7, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('set', 'a', 'b', 'nope')",
+   "resp2": "-ERR syntax error script: 33594d7e6ad1e4e034c67e1752c4d7fa951316cf, on @user_script:1.\r\n",
+   "resp3": "-ERR syntax error script: 33594d7e6ad1e4e034c67e1752c4d7fa951316cf, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('incr', 's')",
+   "resp2": "-ERR value is not an integer or out of range script: a0e8822bfa65e98eb175d461833e093fbc9037cb, on @user_script:1.\r\n",
+   "resp3": "-ERR value is not an integer or out of range script: a0e8822bfa65e98eb175d461833e093fbc9037cb, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('object')",
+   "resp2": "-ERR Wrong number of args calling Redis command from script script: cddbe38688dbecba7f52f3fb2a913d524e11f84e, on @user_script:1.\r\n",
+   "resp3": "-ERR Wrong number of args calling Redis command from script script: cddbe38688dbecba7f52f3fb2a913d524e11f84e, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('object', 'nope')",
+   "resp2": "-ERR Unknown Redis command called from script script: d36ecb5ffa3026ecfe97be4a3f3366c04ad8d07b, on @user_script:1.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: d36ecb5ffa3026ecfe97be4a3f3366c04ad8d07b, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('object', 'encoding')",
+   "resp2": "-ERR Wrong number of args calling Redis command from script script: 147d1dc8466e7fb911bb05fa011b30d6eaf4fc6b, on @user_script:1.\r\n",
+   "resp3": "-ERR Wrong number of args calling Redis command from script script: 147d1dc8466e7fb911bb05fa011b30d6eaf4fc6b, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.call('object', 'encoding', 'n')",
+   "resp2": "$3\r\nint\r\n",
+   "resp3": "$3\r\nint\r\n"
+  },
+  {
+   "script": "redis.call('xgroup', 'nope', 'a')",
+   "resp2": "-ERR Unknown Redis command called from script script: d8e984c23ec5bb5dcda2e36a2c85aefe5cc37729, on @user_script:1.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: d8e984c23ec5bb5dcda2e36a2c85aefe5cc37729, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('xgroup', 'create', 'a')",
+   "resp2": "-ERR Wrong number of args calling Redis command from script script: 5d852690f6f6f5632b6aa7d2912d2fc1153c61f5, on @user_script:1.\r\n",
+   "resp3": "-ERR Wrong number of args calling Redis command from script script: 5d852690f6f6f5632b6aa7d2912d2fc1153c61f5, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('config', 'nope')",
+   "resp2": "-ERR Unknown Redis command called from script script: 820779391f610724114c32d0749d59f2cf1ae02f, on @user_script:1.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: 820779391f610724114c32d0749d59f2cf1ae02f, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('config')",
+   "resp2": "-ERR Wrong number of args calling Redis command from script script: 4bc5de0e7d929f2494e2cb43676b210719e98371, on @user_script:1.\r\n",
+   "resp3": "-ERR Wrong number of args calling Redis command from script script: 4bc5de0e7d929f2494e2cb43676b210719e98371, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('client', 'id')",
+   "resp2": "-ERR This Redis command is not allowed from script script: 0d3114e6a3e89f2e8519aac603cafeb5f6253874, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 0d3114e6a3e89f2e8519aac603cafeb5f6253874, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('client', 'nope')",
+   "resp2": "-ERR Unknown Redis command called from script script: 6a7c4b80ed3c676a54fe2e1a2cd7e3050f7d2852, on @user_script:1.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: 6a7c4b80ed3c676a54fe2e1a2cd7e3050f7d2852, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('blpop', 'l', 'x')",
+   "resp2": "-ERR timeout is not a float or out of range script: 91368c7e92aff1cbb2782007f4736fc6ca0b262c, on @user_script:1.\r\n",
+   "resp3": "-ERR timeout is not a float or out of range script: 91368c7e92aff1cbb2782007f4736fc6ca0b262c, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.call('blpop', 'l', 0)",
+   "resp2": "*2\r\n$1\r\nl\r\n$1\r\na\r\n",
+   "resp3": "*2\r\n$1\r\nl\r\n$1\r\na\r\n"
+  },
+  {
+   "script": "return redis.call('xread', 'block', 0, 'streams', 'x', '$')",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return redis.call('brpoplpush', 'missing', 'y', 0)",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return redis.call('wait', 0, 0)",
+   "resp2": ":0\r\n",
+   "resp3": ":0\r\n"
+  },
+  {
+   "script": "redis.call('waitaof', 0, 0, 0)",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 3)",
+   "resp2": "$1\r\n3\r\n",
+   "resp3": "$1\r\n3\r\n"
+  },
+  {
+   "script": "return redis.call('echo', -0)",
+   "resp2": "$1\r\n0\r\n",
+   "resp3": "$1\r\n0\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 0.1 + 0.2)",
+   "resp2": "$19\r\n0.30000000000000004\r\n",
+   "resp3": "$19\r\n0.30000000000000004\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 0.1)",
+   "resp2": "$3\r\n0.1\r\n",
+   "resp3": "$3\r\n0.1\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1e15)",
+   "resp2": "$16\r\n1000000000000000\r\n",
+   "resp3": "$16\r\n1000000000000000\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1e17)",
+   "resp2": "$18\r\n100000000000000000\r\n",
+   "resp3": "$18\r\n100000000000000000\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 123456789012345678)",
+   "resp2": "$18\r\n123456789012345680\r\n",
+   "resp3": "$18\r\n123456789012345680\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1e18)",
+   "resp2": "$19\r\n1000000000000000000\r\n",
+   "resp3": "$19\r\n1000000000000000000\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1e19)",
+   "resp2": "$5\r\n1e+19\r\n",
+   "resp3": "$5\r\n1e+19\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1e20)",
+   "resp2": "$5\r\n1e+20\r\n",
+   "resp3": "$5\r\n1e+20\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1e21)",
+   "resp2": "$5\r\n1e+21\r\n",
+   "resp3": "$5\r\n1e+21\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1e100)",
+   "resp2": "$6\r\n1e+100\r\n",
+   "resp3": "$6\r\n1e+100\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 2^63)",
+   "resp2": "$19\r\n9223372036854776000\r\n",
+   "resp3": "$19\r\n9223372036854776000\r\n"
+  },
+  {
+   "script": "return redis.call('echo', -2^63)",
+   "resp2": "$20\r\n-9223372036854776000\r\n",
+   "resp3": "$20\r\n-9223372036854776000\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 2^64)",
+   "resp2": "$20\r\n18446744073709552000\r\n",
+   "resp3": "$20\r\n18446744073709552000\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1e-5)",
+   "resp2": "$7\r\n0.00001\r\n",
+   "resp3": "$7\r\n0.00001\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1e-6)",
+   "resp2": "$8\r\n0.000001\r\n",
+   "resp3": "$8\r\n0.000001\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1e-7)",
+   "resp2": "$4\r\n1e-7\r\n",
+   "resp3": "$4\r\n1e-7\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1.5e-10)",
+   "resp2": "$7\r\n1.5e-10\r\n",
+   "resp3": "$7\r\n1.5e-10\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1/0)",
+   "resp2": "$3\r\ninf\r\n",
+   "resp3": "$3\r\ninf\r\n"
+  },
+  {
+   "script": "return redis.call('echo', -1/0)",
+   "resp2": "$4\r\n-inf\r\n",
+   "resp3": "$4\r\n-inf\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 100000.5)",
+   "resp2": "$8\r\n100000.5\r\n",
+   "resp3": "$8\r\n100000.5\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 'a\\0b')",
+   "resp2": "$3\r\na\u0000b\r\n",
+   "resp3": "$3\r\na\u0000b\r\n"
+  },
+  {
+   "script": "return redis.call(string.char(112, 105, 110, 103))",
+   "resp2": "+PONG\r\n",
+   "resp3": "+PONG\r\n"
+  },
+  {
+   "script": "redis.call('multi')",
+   "resp2": "-ERR This Redis command is not allowed from script script: def2e0239549b300d870f6dea60827c0d5ec1b62, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: def2e0239549b300d870f6dea60827c0d5ec1b62, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('exec')",
+   "resp2": "-ERR This Redis command is not allowed from script script: aa4817ce623365abc9a6337b0a908dca4038503c, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: aa4817ce623365abc9a6337b0a908dca4038503c, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('discard')",
+   "resp2": "-ERR This Redis command is not allowed from script script: fee3ad842684352bb68a0491ce293877faed3725, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: fee3ad842684352bb68a0491ce293877faed3725, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('watch', 'a')",
+   "resp2": "-ERR This Redis command is not allowed from script script: 53c75b1c63a08c7011625298a1aaa19b527a0bbe, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 53c75b1c63a08c7011625298a1aaa19b527a0bbe, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('unwatch')",
+   "resp2": "-ERR This Redis command is not allowed from script script: 0e3a345adc0250e312af7cdd4ae9220ba049d746, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 0e3a345adc0250e312af7cdd4ae9220ba049d746, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('subscribe', 'a')",
+   "resp2": "-ERR This Redis command is not allowed from script script: ef03d35953b9723dbbe80126cad64a5b6b58a23e, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: ef03d35953b9723dbbe80126cad64a5b6b58a23e, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('unsubscribe')",
+   "resp2": "-ERR This Redis command is not allowed from script script: c23986ecdbdb0a46005182b2510553934a9925d6, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: c23986ecdbdb0a46005182b2510553934a9925d6, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('psubscribe', 'a')",
+   "resp2": "-ERR This Redis command is not allowed from script script: 924588e1b5744d1b6d2f4dc1e92206a23bdabc1e, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 924588e1b5744d1b6d2f4dc1e92206a23bdabc1e, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('ssubscribe', 'a')",
+   "resp2": "-ERR This Redis command is not allowed from script script: 7e13ed7618b6920bef78a56950dbe42d71475193, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 7e13ed7618b6920bef78a56950dbe42d71475193, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('monitor')",
+   "resp2": "-ERR This Redis command is not allowed from script script: 0a3d1748f1f1e1c914bc073bf92f8f3329dc8c51, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 0a3d1748f1f1e1c914bc073bf92f8f3329dc8c51, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('auth', 'x')",
+   "resp2": "-ERR This Redis command is not allowed from script script: ff1b33e287037f4803ce4fe273f2863b29eed434, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: ff1b33e287037f4803ce4fe273f2863b29eed434, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('hello', 3)",
+   "resp2": "-ERR This Redis command is not allowed from script script: 7895dc7b79b5b41c3de7b60bb5f872d06f250100, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 7895dc7b79b5b41c3de7b60bb5f872d06f250100, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('reset')",
+   "resp2": "-ERR This Redis command is not allowed from script script: 7927b0d816e74a058f4821edda34276bf3d41025, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 7927b0d816e74a058f4821edda34276bf3d41025, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('quit')",
+   "resp2": "-ERR This Redis command is not allowed from script script: 69f1b7902b18efc9823b00ff879062174466a421, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 69f1b7902b18efc9823b00ff879062174466a421, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('save')",
+   "resp2": "-ERR This Redis command is not allowed from script script: 91b57d429a152e060ae0c4702ab27cbd94f18d37, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 91b57d429a152e060ae0c4702ab27cbd94f18d37, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('bgsave')",
+   "resp2": "-ERR This Redis command is not allowed from script script: 885b741f37208f999309210df4f056b703782042, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 885b741f37208f999309210df4f056b703782042, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('shutdown')",
+   "resp2": "-ERR This Redis command is not allowed from script script: cdb5184be0f53f08a17009f409630498804bd128, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: cdb5184be0f53f08a17009f409630498804bd128, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('eval', 'return 1', 0)",
+   "resp2": "-ERR This Redis command is not allowed from script script: 2a7a8bc23c422f1d5731d1c9a8ab6f04f099c015, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 2a7a8bc23c422f1d5731d1c9a8ab6f04f099c015, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('eval')",
+   "resp2": "-ERR Wrong number of args calling Redis command from script script: 2665d3ba608809f42c2e725ef45b07d1a25ce8d5, on @user_script:1.\r\n",
+   "resp3": "-ERR Wrong number of args calling Redis command from script script: 2665d3ba608809f42c2e725ef45b07d1a25ce8d5, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('evalsha', 'x', 0)",
+   "resp2": "-ERR This Redis command is not allowed from script script: 5cbb669aaa8e64bc1948aa6234e3e6032fd88391, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 5cbb669aaa8e64bc1948aa6234e3e6032fd88391, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('eval_ro', 'return 1', 0)",
+   "resp2": "-ERR This Redis command is not allowed from script script: 98f4e19fbfb93380ff26af2bc64228a18e018ece, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 98f4e19fbfb93380ff26af2bc64228a18e018ece, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('fcall', 'f', 0)",
+   "resp2": "-ERR This Redis command is not allowed from script script: 473744b0e3f97d67f520347f7081035515782669, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 473744b0e3f97d67f520347f7081035515782669, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('fcall_ro', 'f', 0)",
+   "resp2": "-ERR This Redis command is not allowed from script script: 08cc00ec67ea90b9cd739a9f9a7924610750a853, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 08cc00ec67ea90b9cd739a9f9a7924610750a853, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('script', 'load', 'return 1')",
+   "resp2": "-ERR This Redis command is not allowed from script script: d642a8f4700b3f2c65a589bd7d610a6573bd03e0, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: d642a8f4700b3f2c65a589bd7d610a6573bd03e0, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('script', 'nope')",
+   "resp2": "-ERR Unknown Redis command called from script script: ed22c1807e093a4ae49373f4aef3c73adf91980c, on @user_script:1.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: ed22c1807e093a4ae49373f4aef3c73adf91980c, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('function', 'list')",
+   "resp2": "-ERR This Redis command is not allowed from script script: e2be56edc0b8af97dc2a8fdf3fcf67e405a65e6b, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: e2be56edc0b8af97dc2a8fdf3fcf67e405a65e6b, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('latency', 'doctor')",
+   "resp2": "-ERR This Redis command is not allowed from script script: d373f811bb96a7990a72b666f8a208c00ca3713f, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: d373f811bb96a7990a72b666f8a208c00ca3713f, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('acl', 'whoami')",
+   "resp2": "-ERR This Redis command is not allowed from script script: 07b42ae1d333d7cb2d9f31ebc95ca48d0dbb46f7, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 07b42ae1d333d7cb2d9f31ebc95ca48d0dbb46f7, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('config', 'set', 'maxmemory', '0')",
+   "resp2": "-ERR This Redis command is not allowed from script script: 094f1c45219d27ec7dd379dbe1efe3f128b5ae18, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 094f1c45219d27ec7dd379dbe1efe3f128b5ae18, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('client', 'setname', 'a')",
+   "resp2": "-ERR This Redis command is not allowed from script script: 69377208f119a5e77fae724273b559f2d67ff2f4, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 69377208f119a5e77fae724273b559f2d67ff2f4, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('client', 'kill', 'a')",
+   "resp2": "-ERR This Redis command is not allowed from script script: 3714c7c1814338f841b523e58984f66ab41a2ae4, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: 3714c7c1814338f841b523e58984f66ab41a2ae4, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('slowlog', 'get')",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "redis.call('role')",
+   "resp2": "-ERR This Redis command is not allowed from script script: da002dccd64841b160d3feac9687e2fab024574c, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: da002dccd64841b160d3feac9687e2fab024574c, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('lolwut')",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "redis.call('replicaof', 'no', 'one')",
+   "resp2": "-ERR This Redis command is not allowed from script script: ba12a24a91ebeb1d24fcfeddcf09e490c133d98d, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: ba12a24a91ebeb1d24fcfeddcf09e490c133d98d, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('cluster', 'info')",
+   "resp2": "-ERR This instance has cluster support disabled script: 270e3af03ff66a439c4f065d8bd2a3f144c129c1, on @user_script:1.\r\n",
+   "resp3": "-ERR This instance has cluster support disabled script: 270e3af03ff66a439c4f065d8bd2a3f144c129c1, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('keys', '*', 'x')",
+   "resp2": "-ERR Wrong number of args calling Redis command from script script: 4ba5171c85e6e27157b72708f9e1f69da9fcaeb9, on @user_script:1.\r\n",
+   "resp3": "-ERR Wrong number of args calling Redis command from script script: 4ba5171c85e6e27157b72708f9e1f69da9fcaeb9, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.pcall('multi')",
+   "resp2": "-ERR This Redis command is not allowed from script\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script\r\n"
+  },
+  {
+   "script": "local e = redis.pcall('multi') return {tostring(e.err), tostring(e.source), tostring(e.line)}",
+   "resp2": "*3\r\n$49\r\nERR This Redis command is not allowed from script\r\n$3\r\nnil\r\n$3\r\nnil\r\n",
+   "resp3": "*3\r\n$49\r\nERR This Redis command is not allowed from script\r\n$3\r\nnil\r\n$3\r\nnil\r\n"
+  },
+  {
+   "script": "return redis.call('keys', 'on*')",
+   "resp2": "*1\r\n$3\r\none\r\n",
+   "resp3": "*1\r\n$3\r\none\r\n"
+  },
+  {
+   "script": "return redis.call('dbsize')",
+   "resp2": ":6\r\n",
+   "resp3": ":6\r\n"
+  },
+  {
+   "script": "return redis.call('publish', 'c', 'm')",
+   "resp2": ":0\r\n",
+   "resp3": ":0\r\n"
+  },
+  {
+   "script": "return redis.call('spublish', 'c', 'm')",
+   "resp2": ":0\r\n",
+   "resp3": ":0\r\n"
+  },
+  {
+   "script": "return redis.call('pubsub', 'numpat')",
+   "resp2": ":0\r\n",
+   "resp3": ":0\r\n"
+  },
+  {
+   "script": "return redis.call('pubsub', 'channels')",
+   "resp2": "*0\r\n",
+   "resp3": "*0\r\n"
+  },
+  {
+   "script": "return redis.call('pubsub', 'numsub', 'a')",
+   "resp2": "*2\r\n$1\r\na\r\n:0\r\n",
+   "resp3": "*2\r\n$1\r\na\r\n:0\r\n"
+  },
+  {
+   "script": "return redis.call('command', 'count') > 100",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "return redis.call('command', 'getkeys', 'get', 'a')",
+   "resp2": "*1\r\n$1\r\na\r\n",
+   "resp3": "*1\r\n$1\r\na\r\n"
+  },
+  {
+   "script": "return redis.call('flushdb')",
+   "resp2": "+OK\r\n",
+   "resp3": "+OK\r\n"
+  },
+  {
+   "script": "return {redis.call('flushdb'), redis.call('dbsize')}",
+   "resp2": "*2\r\n+OK\r\n:0\r\n",
+   "resp3": "*2\r\n+OK\r\n:0\r\n"
+  },
+  {
+   "script": "return {redis.call('flushall'), redis.call('dbsize')}",
+   "resp2": "*2\r\n+OK\r\n:0\r\n",
+   "resp3": "*2\r\n+OK\r\n:0\r\n"
+  },
+  {
+   "script": "return #redis.call('time')",
+   "resp2": ":2\r\n",
+   "resp3": ":2\r\n"
+  },
+  {
+   "script": "local a = redis.call('time') for i = 1, 1e5 do end local b = redis.call('time') return {a[1] == b[1], a[2] == b[2]}",
+   "resp2": "*2\r\n:1\r\n:1\r\n",
+   "resp3": "*2\r\n:1\r\n:1\r\n"
+  },
+  {
+   "script": "return redis.call('lastsave') > 0",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "return redis.call('memory', 'usage', 'missing')",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return redis.call('randomkey') ~= false",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "return redis.call('select', 1)",
+   "resp2": "+OK\r\n",
+   "resp3": "+OK\r\n"
+  },
+  {
+   "script": "redis.call('select', 1) return redis.call('get', 's')",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "redis.call('select', 1) redis.call('set', 'q', 'v') redis.call('select', 0) return {redis.call('get', 'q'), redis.call('get', 's')}",
+   "resp2": "*2\r\n$-1\r\n$1\r\nv\r\n",
+   "resp3": "*2\r\n_\r\n$1\r\nv\r\n"
+  },
+  {
+   "script": "redis.call('select', 99)",
+   "resp2": "-ERR DB index is out of range script: 6d2f0607a673731c4486f766a3c917fbd4d76601, on @user_script:1.\r\n",
+   "resp3": "-ERR DB index is out of range script: 6d2f0607a673731c4486f766a3c917fbd4d76601, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('select', -1)",
+   "resp2": "-ERR DB index is out of range script: c3a4e6700d5560a75ea9117d6113551ca91e66ff, on @user_script:1.\r\n",
+   "resp3": "-ERR DB index is out of range script: c3a4e6700d5560a75ea9117d6113551ca91e66ff, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('select', 'x')",
+   "resp2": "-ERR value is not an integer or out of range script: cb7e47662ee76ef5a64034d0fff8eaf985befa9e, on @user_script:1.\r\n",
+   "resp3": "-ERR value is not an integer or out of range script: cb7e47662ee76ef5a64034d0fff8eaf985befa9e, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('select')",
+   "resp2": "-ERR Wrong number of args calling Redis command from script script: 42fb877c9e30415208281d4140513d108c83e15b, on @user_script:1.\r\n",
+   "resp3": "-ERR Wrong number of args calling Redis command from script script: 42fb877c9e30415208281d4140513d108c83e15b, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.call('move', 's', 1)",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "return redis.call('move', 'missing', 1)",
+   "resp2": ":0\r\n",
+   "resp3": ":0\r\n"
+  },
+  {
+   "script": "redis.call('move', 's', 0)",
+   "resp2": "-ERR source and destination objects are the same script: f897ccb6b892b671669eebb96c6cb8e71972081f, on @user_script:1.\r\n",
+   "resp3": "-ERR source and destination objects are the same script: f897ccb6b892b671669eebb96c6cb8e71972081f, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('move', 's', 99)",
+   "resp2": "-ERR DB index is out of range script: 9497f8a631d77b95acfd9b255d4455b7bcd2db38, on @user_script:1.\r\n",
+   "resp3": "-ERR DB index is out of range script: 9497f8a631d77b95acfd9b255d4455b7bcd2db38, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return {redis.call('copy', 's', 's', 'db', 1), redis.call('select', 1), redis.call('get', 's')}",
+   "resp2": "*3\r\n:1\r\n+OK\r\n$1\r\nv\r\n",
+   "resp3": "*3\r\n:1\r\n+OK\r\n$1\r\nv\r\n"
+  },
+  {
+   "script": "redis.call('copy', 's', 'x', 'db', 99)",
+   "resp2": "-ERR DB index is out of range script: 835b6a6c21320c88810c64e84a57cb0cca90f007, on @user_script:1.\r\n",
+   "resp3": "-ERR DB index is out of range script: 835b6a6c21320c88810c64e84a57cb0cca90f007, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('copy', 's', 's')",
+   "resp2": "-ERR source and destination objects are the same script: 628da9372e853243ca498818e65ce185d0a86fca, on @user_script:1.\r\n",
+   "resp3": "-ERR source and destination objects are the same script: 628da9372e853243ca498818e65ce185d0a86fca, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.call('swapdb', 0, 1)",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "local t = {} for k in pairs(redis) do t[#t + 1] = k end table.sort(t) return t",
+   "resp2": "*23\r\n$9\r\nLOG_DEBUG\r\n$10\r\nLOG_NOTICE\r\n$11\r\nLOG_VERBOSE\r\n$11\r\nLOG_WARNING\r\n$13\r\nREDIS_VERSION\r\n$17\r\nREDIS_VERSION_NUM\r\n$8\r\nREPL_ALL\r\n$8\r\nREPL_AOF\r\n$9\r\nREPL_NONE\r\n$12\r\nREPL_REPLICA\r\n$10\r\nREPL_SLAVE\r\n$13\r\nacl_check_cmd\r\n$10\r\nbreakpoint\r\n$4\r\ncall\r\n$5\r\ndebug\r\n$11\r\nerror_reply\r\n$3\r\nlog\r\n$5\r\npcall\r\n$18\r\nreplicate_commands\r\n$8\r\nset_repl\r\n$7\r\nsetresp\r\n$7\r\nsha1hex\r\n$12\r\nstatus_reply\r\n",
+   "resp3": "*23\r\n$9\r\nLOG_DEBUG\r\n$10\r\nLOG_NOTICE\r\n$11\r\nLOG_VERBOSE\r\n$11\r\nLOG_WARNING\r\n$13\r\nREDIS_VERSION\r\n$17\r\nREDIS_VERSION_NUM\r\n$8\r\nREPL_ALL\r\n$8\r\nREPL_AOF\r\n$9\r\nREPL_NONE\r\n$12\r\nREPL_REPLICA\r\n$10\r\nREPL_SLAVE\r\n$13\r\nacl_check_cmd\r\n$10\r\nbreakpoint\r\n$4\r\ncall\r\n$5\r\ndebug\r\n$11\r\nerror_reply\r\n$3\r\nlog\r\n$5\r\npcall\r\n$18\r\nreplicate_commands\r\n$8\r\nset_repl\r\n$7\r\nsetresp\r\n$7\r\nsha1hex\r\n$12\r\nstatus_reply\r\n"
+  },
+  {
+   "script": "return {redis.LOG_DEBUG, redis.LOG_VERBOSE, redis.LOG_NOTICE, redis.LOG_WARNING}",
+   "resp2": "*4\r\n:0\r\n:1\r\n:2\r\n:3\r\n",
+   "resp3": "*4\r\n:0\r\n:1\r\n:2\r\n:3\r\n"
+  },
+  {
+   "script": "return {redis.REPL_NONE, redis.REPL_AOF, redis.REPL_SLAVE, redis.REPL_REPLICA, redis.REPL_ALL}",
+   "resp2": "*5\r\n:0\r\n:1\r\n:2\r\n:2\r\n:3\r\n",
+   "resp3": "*5\r\n:0\r\n:1\r\n:2\r\n:2\r\n:3\r\n"
+  },
+  {
+   "script": "return type(redis.REDIS_VERSION)",
+   "resp2": "$6\r\nstring\r\n",
+   "resp3": "$6\r\nstring\r\n"
+  },
+  {
+   "script": "return type(redis.REDIS_VERSION_NUM)",
+   "resp2": "$6\r\nnumber\r\n",
+   "resp3": "$6\r\nnumber\r\n"
+  },
+  {
+   "script": "return redis.REDIS_VERSION",
+   "resp2": "$6\r\n8.12.1\r\n",
+   "resp3": "$6\r\n8.12.1\r\n"
+  },
+  {
+   "script": "return redis.REDIS_VERSION_NUM",
+   "resp2": ":527361\r\n",
+   "resp3": ":527361\r\n"
+  },
+  {
+   "script": "return redis.error_reply('My Err')",
+   "resp2": "-My Err\r\n",
+   "resp3": "-My Err\r\n"
+  },
+  {
+   "script": "return redis.error_reply('-My Err')",
+   "resp2": "-My Err\r\n",
+   "resp3": "-My Err\r\n"
+  },
+  {
+   "script": "return redis.error_reply('ERR')",
+   "resp2": "-ERR ERR\r\n",
+   "resp3": "-ERR ERR\r\n"
+  },
+  {
+   "script": "return redis.error_reply('')",
+   "resp2": "-ERR \r\n",
+   "resp3": "-ERR \r\n"
+  },
+  {
+   "script": "return redis.error_reply('a\\r\\nb')",
+   "resp2": "-ERR a  b\r\n",
+   "resp3": "-ERR a  b\r\n"
+  },
+  {
+   "script": "return redis.error_reply('x').err",
+   "resp2": "$5\r\nERR x\r\n",
+   "resp3": "$5\r\nERR x\r\n"
+  },
+  {
+   "script": "return redis.error_reply('My Err').err",
+   "resp2": "$6\r\nMy Err\r\n",
+   "resp3": "$6\r\nMy Err\r\n"
+  },
+  {
+   "script": "return redis.error_reply(1)",
+   "resp2": "-ERR wrong number or type of arguments\r\n",
+   "resp3": "-ERR wrong number or type of arguments\r\n"
+  },
+  {
+   "script": "return redis.error_reply()",
+   "resp2": "-ERR wrong number or type of arguments\r\n",
+   "resp3": "-ERR wrong number or type of arguments\r\n"
+  },
+  {
+   "script": "return redis.error_reply({})",
+   "resp2": "-ERR wrong number or type of arguments\r\n",
+   "resp3": "-ERR wrong number or type of arguments\r\n"
+  },
+  {
+   "script": "return redis.error_reply('a', 'b')",
+   "resp2": "-ERR wrong number or type of arguments\r\n",
+   "resp3": "-ERR wrong number or type of arguments\r\n"
+  },
+  {
+   "script": "return redis.status_reply('My Status')",
+   "resp2": "+My Status\r\n",
+   "resp3": "+My Status\r\n"
+  },
+  {
+   "script": "return redis.status_reply('')",
+   "resp2": "+\r\n",
+   "resp3": "+\r\n"
+  },
+  {
+   "script": "return redis.status_reply(1)",
+   "resp2": "-ERR wrong number or type of arguments\r\n",
+   "resp3": "-ERR wrong number or type of arguments\r\n"
+  },
+  {
+   "script": "return redis.status_reply()",
+   "resp2": "-ERR wrong number or type of arguments\r\n",
+   "resp3": "-ERR wrong number or type of arguments\r\n"
+  },
+  {
+   "script": "return redis.status_reply('a', 'b')",
+   "resp2": "-ERR wrong number or type of arguments\r\n",
+   "resp3": "-ERR wrong number or type of arguments\r\n"
+  },
+  {
+   "script": "error(redis.error_reply('My Err'))",
+   "resp2": "-My Err script: afb5477577bb4d50a5fdec3cacbc2618bb7bbe09, on @user_script:1.\r\n",
+   "resp3": "-My Err script: afb5477577bb4d50a5fdec3cacbc2618bb7bbe09, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.sha1hex('abc')",
+   "resp2": "$40\r\na9993e364706816aba3e25717850c26c9cd0d89d\r\n",
+   "resp3": "$40\r\na9993e364706816aba3e25717850c26c9cd0d89d\r\n"
+  },
+  {
+   "script": "return redis.sha1hex('')",
+   "resp2": "$40\r\nda39a3ee5e6b4b0d3255bfef95601890afd80709\r\n",
+   "resp3": "$40\r\nda39a3ee5e6b4b0d3255bfef95601890afd80709\r\n"
+  },
+  {
+   "script": "return redis.sha1hex(1)",
+   "resp2": "$40\r\n356a192b7913b04c54574d18c28d46e6395428ab\r\n",
+   "resp3": "$40\r\n356a192b7913b04c54574d18c28d46e6395428ab\r\n"
+  },
+  {
+   "script": "return redis.sha1hex(0.1)",
+   "resp2": "$40\r\n180505679cfe0cca79bae51fdda0296b7cd9c493\r\n",
+   "resp3": "$40\r\n180505679cfe0cca79bae51fdda0296b7cd9c493\r\n"
+  },
+  {
+   "script": "return redis.sha1hex()",
+   "resp2": "-ERR wrong number of arguments script: 3c7ce947ae74a835cc575b6ee87fb27503cb7ba4, on @user_script:1.\r\n",
+   "resp3": "-ERR wrong number of arguments script: 3c7ce947ae74a835cc575b6ee87fb27503cb7ba4, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.sha1hex('a', 'b')",
+   "resp2": "-ERR wrong number of arguments script: 168a80c1fc9ccc2a1035122eae7afa0f638ba5b5, on @user_script:1.\r\n",
+   "resp3": "-ERR wrong number of arguments script: 168a80c1fc9ccc2a1035122eae7afa0f638ba5b5, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.sha1hex({})",
+   "resp2": "$40\r\nda39a3ee5e6b4b0d3255bfef95601890afd80709\r\n",
+   "resp3": "$40\r\nda39a3ee5e6b4b0d3255bfef95601890afd80709\r\n"
+  },
+  {
+   "script": "return redis.sha1hex(nil)",
+   "resp2": "$40\r\nda39a3ee5e6b4b0d3255bfef95601890afd80709\r\n",
+   "resp3": "$40\r\nda39a3ee5e6b4b0d3255bfef95601890afd80709\r\n"
+  },
+  {
+   "script": "return redis.log(redis.LOG_DEBUG, 'x')",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "redis.log()",
+   "resp2": "-ERR redis.log() requires two arguments or more. script: 832b44eaff8743413d7a371df1c038871278515a, on @user_script:1.\r\n",
+   "resp3": "-ERR redis.log() requires two arguments or more. script: 832b44eaff8743413d7a371df1c038871278515a, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.log(1)",
+   "resp2": "-ERR redis.log() requires two arguments or more. script: 3f3f405a68f1629d40734c03d5bbba6b55824cf9, on @user_script:1.\r\n",
+   "resp3": "-ERR redis.log() requires two arguments or more. script: 3f3f405a68f1629d40734c03d5bbba6b55824cf9, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.log('x', 'y')",
+   "resp2": "-ERR First argument must be a number (log level). script: f9e85f1a2c33bc0169e818179bf0154a5facc03a, on @user_script:1.\r\n",
+   "resp3": "-ERR First argument must be a number (log level). script: f9e85f1a2c33bc0169e818179bf0154a5facc03a, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.log(10, 'y')",
+   "resp2": "-ERR Invalid log level. script: b480a2e11a9c78c997bb86a3b0c9973628c970bb, on @user_script:1.\r\n",
+   "resp3": "-ERR Invalid log level. script: b480a2e11a9c78c997bb86a3b0c9973628c970bb, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.log(-1, 'y')",
+   "resp2": "-ERR Invalid log level. script: 1d43b6e34dc0d5827025b48b00674d2d563073a6, on @user_script:1.\r\n",
+   "resp3": "-ERR Invalid log level. script: 1d43b6e34dc0d5827025b48b00674d2d563073a6, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.log('1', 'y')",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return redis.log(0, 'a', 1, {}, nil)",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "redis.setresp()",
+   "resp2": "-ERR redis.setresp() requires one argument. script: 42aacaf580759e59c97e8b1974d08a62f960014f, on @user_script:1.\r\n",
+   "resp3": "-ERR redis.setresp() requires one argument. script: 42aacaf580759e59c97e8b1974d08a62f960014f, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.setresp(1)",
+   "resp2": "-ERR RESP version must be 2 or 3. script: c7b902a2c3928d46426d230692867f2c99b55bcc, on @user_script:1.\r\n",
+   "resp3": "-ERR RESP version must be 2 or 3. script: c7b902a2c3928d46426d230692867f2c99b55bcc, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.setresp(4)",
+   "resp2": "-ERR RESP version must be 2 or 3. script: 68e72e4d8a428b9f599dce492315f2455a425a82, on @user_script:1.\r\n",
+   "resp3": "-ERR RESP version must be 2 or 3. script: 68e72e4d8a428b9f599dce492315f2455a425a82, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.setresp(2, 3)",
+   "resp2": "-ERR redis.setresp() requires one argument. script: 572defd933d67500478b711c7fa9e34b7534b0ca, on @user_script:1.\r\n",
+   "resp3": "-ERR redis.setresp() requires one argument. script: 572defd933d67500478b711c7fa9e34b7534b0ca, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.setresp('x')",
+   "resp2": "-ERR RESP version must be 2 or 3. script: c2a797a9752572869ec889597b789377db40332b, on @user_script:1.\r\n",
+   "resp3": "-ERR RESP version must be 2 or 3. script: c2a797a9752572869ec889597b789377db40332b, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.setresp('3') return redis.call('hgetall', 'h')",
+   "resp2": "*4\r\n$1\r\ng\r\n$1\r\n2\r\n$1\r\nf\r\n$1\r\n1\r\n",
+   "resp3": "%2\r\n$1\r\ng\r\n$1\r\n2\r\n$1\r\nf\r\n$1\r\n1\r\n"
+  },
+  {
+   "script": "redis.setresp(2.5) return redis.call('hgetall', 'h')",
+   "resp2": "*4\r\n$1\r\nf\r\n$1\r\n1\r\n$1\r\ng\r\n$1\r\n2\r\n",
+   "resp3": "*4\r\n$1\r\nf\r\n$1\r\n1\r\n$1\r\ng\r\n$1\r\n2\r\n"
+  },
+  {
+   "script": "return redis.setresp(3)",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return redis.set_repl(redis.REPL_ALL)",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "redis.set_repl()",
+   "resp2": "-ERR redis.set_repl() requires one argument. script: e39b47fd8e0d5dc1c7155bbafcefaf48cf163f82, on @user_script:1.\r\n",
+   "resp3": "-ERR redis.set_repl() requires one argument. script: e39b47fd8e0d5dc1c7155bbafcefaf48cf163f82, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.set_repl(99)",
+   "resp2": "-ERR Invalid replication flags. Use REPL_AOF, REPL_REPLICA, REPL_ALL or REPL_NONE. script: d771ce5945d8966ba7b2527e297070ef439fb0b8, on @user_script:1.\r\n",
+   "resp3": "-ERR Invalid replication flags. Use REPL_AOF, REPL_REPLICA, REPL_ALL or REPL_NONE. script: d771ce5945d8966ba7b2527e297070ef439fb0b8, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.set_repl('x')",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "redis.set_repl(1, 2)",
+   "resp2": "-ERR redis.set_repl() requires one argument. script: 1bbd1e3dd18ab31789e7b904151af774df3a474d, on @user_script:1.\r\n",
+   "resp3": "-ERR redis.set_repl() requires one argument. script: 1bbd1e3dd18ab31789e7b904151af774df3a474d, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.replicate_commands()",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "return redis.breakpoint()",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return redis.debug('x')",
+   "resp2": "$-1\r\n",
+   "resp3": "_\r\n"
+  },
+  {
+   "script": "return redis.acl_check_cmd('get', 'a')",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "return redis.acl_check_cmd('set', 'a', 'b')",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "return redis.acl_check_cmd('nope')",
+   "resp2": "-ERR Invalid command passed to redis.acl_check_cmd() script: 77c8b6c32d6c843f504d60c41ae0922f76f44378, on @user_script:1.\r\n",
+   "resp3": "-ERR Invalid command passed to redis.acl_check_cmd() script: 77c8b6c32d6c843f504d60c41ae0922f76f44378, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.acl_check_cmd()",
+   "resp2": "-ERR Please specify at least one argument for this redis lib call script: 1124f33ad66e7866b4e0c1499a4c20fb5eb9c180, on @user_script:1.\r\n",
+   "resp3": "-ERR Please specify at least one argument for this redis lib call script: 1124f33ad66e7866b4e0c1499a4c20fb5eb9c180, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.acl_check_cmd('get')",
+   "resp2": "-ERR Wrong number of args for redis.acl_check_cmd() script: d331b30a0c471f76be7d7c22f790c3751b9ab678, on @user_script:1.\r\n",
+   "resp3": "-ERR Wrong number of args for redis.acl_check_cmd() script: d331b30a0c471f76be7d7c22f790c3751b9ab678, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.acl_check_cmd('multi')",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "return redis.acl_check_cmd('config', 'get')",
+   "resp2": "-ERR Wrong number of args for redis.acl_check_cmd() script: b5fe40fc17789ce830373191e4f9f9bb4b8458db, on @user_script:1.\r\n",
+   "resp3": "-ERR Wrong number of args for redis.acl_check_cmd() script: b5fe40fc17789ce830373191e4f9f9bb4b8458db, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.acl_check_cmd({})",
+   "resp2": "-ERR Lua redis lib command arguments must be strings or integers script: 8b3d233cc233d15538b743edd3bc4603509e4325, on @user_script:1.\r\n",
+   "resp3": "-ERR Lua redis lib command arguments must be strings or integers script: 8b3d233cc233d15538b743edd3bc4603509e4325, on @user_script:1.\r\n"
+  },
+  {
+   "script": "redis.register_function('f', function() end)",
+   "resp2": "-ERR user_script:1: attempt to call field 'register_function' (a nil value) script: 1d73cc797a996fca9d479d113dbcec2fa4704b45, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1: attempt to call field 'register_function' (a nil value) script: 1d73cc797a996fca9d479d113dbcec2fa4704b45, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return tostring(redis)  ~= nil",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "return redis == redis",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "redis.call('set', 'a', 1) error('after write')",
+   "resp2": "-ERR user_script:1: after write script: daaf2269bf09421392e46124c45530b8a63426df, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1: after write script: daaf2269bf09421392e46124c45530b8a63426df, on @user_script:1.\r\n"
+  },
+  {
+   "script": "#!lua\nreturn 1",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "#!lua flags=no-writes\nreturn redis.call('get', 's')",
+   "resp2": "$1\r\nv\r\n",
+   "resp3": "$1\r\nv\r\n"
+  },
+  {
+   "script": "#!lua flags=no-writes\nreturn redis.call('set', 's', 1)",
+   "resp2": "-ERR Write commands are not allowed from read-only scripts. script: 395feeea16413e08ec9b066b6d5634c40964a5c8, on @user_script:2.\r\n",
+   "resp3": "-ERR Write commands are not allowed from read-only scripts. script: 395feeea16413e08ec9b066b6d5634c40964a5c8, on @user_script:2.\r\n"
+  },
+  {
+   "script": "#!lua flags=no-writes\nreturn redis.pcall('set', 's', 1)",
+   "resp2": "-ERR Write commands are not allowed from read-only scripts.\r\n",
+   "resp3": "-ERR Write commands are not allowed from read-only scripts.\r\n"
+  },
+  {
+   "script": "#!lua flags=no-writes\nreturn redis.call('publish', 'a', 'b')",
+   "resp2": "-ERR Write commands are not allowed from read-only scripts. script: b55351ed15d5ff3d4d4f22b8e3f08ca6f52edade, on @user_script:2.\r\n",
+   "resp3": "-ERR Write commands are not allowed from read-only scripts. script: b55351ed15d5ff3d4d4f22b8e3f08ca6f52edade, on @user_script:2.\r\n"
+  },
+  {
+   "script": "#!lua flags=no-writes\nreturn redis.call('spublish', 'a', 'b')",
+   "resp2": "-ERR Write commands are not allowed from read-only scripts. script: 15a649df4892cda00efd7f956d5842f8bb25cb48, on @user_script:2.\r\n",
+   "resp3": "-ERR Write commands are not allowed from read-only scripts. script: 15a649df4892cda00efd7f956d5842f8bb25cb48, on @user_script:2.\r\n"
+  },
+  {
+   "script": "#!lua flags=no-writes\nreturn redis.call('pfcount', 'a')",
+   "resp2": "-ERR Write commands are not allowed from read-only scripts. script: 6e56ecaa91dc1b20e87a6b859bfae078666bdfb0, on @user_script:2.\r\n",
+   "resp3": "-ERR Write commands are not allowed from read-only scripts. script: 6e56ecaa91dc1b20e87a6b859bfae078666bdfb0, on @user_script:2.\r\n"
+  },
+  {
+   "script": "#!lua flags=no-writes\nreturn redis.call('flushdb')",
+   "resp2": "-ERR Write commands are not allowed from read-only scripts. script: 8b6233872f7529b4f672ab7b75b17282d12cafcc, on @user_script:2.\r\n",
+   "resp3": "-ERR Write commands are not allowed from read-only scripts. script: 8b6233872f7529b4f672ab7b75b17282d12cafcc, on @user_script:2.\r\n"
+  },
+  {
+   "script": "#!lua flags=no-writes\nreturn redis.call('nope')",
+   "resp2": "-ERR Unknown Redis command called from script script: 7c7dadeaa07215209765ad5c7f7682a44113cc1d, on @user_script:2.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: 7c7dadeaa07215209765ad5c7f7682a44113cc1d, on @user_script:2.\r\n"
+  },
+  {
+   "script": "#!lua flags=no-writes\nreturn redis.call('multi')",
+   "resp2": "-ERR This Redis command is not allowed from script script: b2b892af098e7d604483a71baaa9c0fd753ad196, on @user_script:2.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: b2b892af098e7d604483a71baaa9c0fd753ad196, on @user_script:2.\r\n"
+  },
+  {
+   "script": "#!lua flags=no-writes,allow-oom\nreturn 1",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "#!lua flags=allow-oom,allow-stale,no-cluster,allow-cross-slot-keys\nreturn 1",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "#!lua flags=xx\nreturn 1",
+   "resp2": "-ERR Unexpected flag in script shebang: xx\r\n",
+   "resp3": "-ERR Unexpected flag in script shebang: xx\r\n"
+  },
+  {
+   "script": "#!lua flags=no-writes,xx\nreturn 1",
+   "resp2": "-ERR Unexpected flag in script shebang: xx\r\n",
+   "resp3": "-ERR Unexpected flag in script shebang: xx\r\n"
+  },
+  {
+   "script": "#!lua flags=\nreturn 1",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "#!lua flags=,\nreturn 1",
+   "resp2": "-ERR Unexpected flag in script shebang: \r\n",
+   "resp3": "-ERR Unexpected flag in script shebang: \r\n"
+  },
+  {
+   "script": "#!lua flags= no-writes\nreturn 1",
+   "resp2": "-ERR Unknown lua shebang option: no-writes\r\n",
+   "resp3": "-ERR Unknown lua shebang option: no-writes\r\n"
+  },
+  {
+   "script": "#!lua  flags=no-writes\nreturn redis.call('set', 's', 1)",
+   "resp2": "-ERR Write commands are not allowed from read-only scripts. script: 7c8fbb7687e2b1a20dcd55aafbcbb14cb8e72a33, on @user_script:2.\r\n",
+   "resp3": "-ERR Write commands are not allowed from read-only scripts. script: 7c8fbb7687e2b1a20dcd55aafbcbb14cb8e72a33, on @user_script:2.\r\n"
+  },
+  {
+   "script": "#!lua flags=no-writes flags=allow-oom\nreturn redis.call('set', 's', 1)",
+   "resp2": "-ERR Write commands are not allowed from read-only scripts. script: 811ba54927ff0229befc68f52d0170ba984f065e, on @user_script:2.\r\n",
+   "resp3": "-ERR Write commands are not allowed from read-only scripts. script: 811ba54927ff0229befc68f52d0170ba984f065e, on @user_script:2.\r\n"
+  },
+  {
+   "script": "#!lua x=1\nreturn 1",
+   "resp2": "-ERR Unknown lua shebang option: x=1\r\n",
+   "resp3": "-ERR Unknown lua shebang option: x=1\r\n"
+  },
+  {
+   "script": "#!lua name=a\nreturn 1",
+   "resp2": "-ERR Unknown lua shebang option: name=a\r\n",
+   "resp3": "-ERR Unknown lua shebang option: name=a\r\n"
+  },
+  {
+   "script": "#!lua nope\nreturn 1",
+   "resp2": "-ERR Unknown lua shebang option: nope\r\n",
+   "resp3": "-ERR Unknown lua shebang option: nope\r\n"
+  },
+  {
+   "script": "#!\nreturn 1",
+   "resp2": "-ERR Unexpected engine in script shebang: #!\r\n",
+   "resp3": "-ERR Unexpected engine in script shebang: #!\r\n"
+  },
+  {
+   "script": "#! lua\nreturn 1",
+   "resp2": "-ERR Unexpected engine in script shebang: #!\r\n",
+   "resp3": "-ERR Unexpected engine in script shebang: #!\r\n"
+  },
+  {
+   "script": "#!LUA\nreturn 1",
+   "resp2": "-ERR Unexpected engine in script shebang: #!LUA\r\n",
+   "resp3": "-ERR Unexpected engine in script shebang: #!LUA\r\n"
+  },
+  {
+   "script": "#!python\nreturn 1",
+   "resp2": "-ERR Unexpected engine in script shebang: #!python\r\n",
+   "resp3": "-ERR Unexpected engine in script shebang: #!python\r\n"
+  },
+  {
+   "script": "#!lua",
+   "resp2": "-ERR Invalid script shebang\r\n",
+   "resp3": "-ERR Invalid script shebang\r\n"
+  },
+  {
+   "script": "#!lua flags=no-writes",
+   "resp2": "-ERR Invalid script shebang\r\n",
+   "resp3": "-ERR Invalid script shebang\r\n"
+  },
+  {
+   "script": "#!lua\nerror('line 2')",
+   "resp2": "-ERR user_script:2: line 2 script: 75dc4a505429a92ebf98441c58ee62ceb5fdced8, on @user_script:2.\r\n",
+   "resp3": "-ERR user_script:2: line 2 script: 75dc4a505429a92ebf98441c58ee62ceb5fdced8, on @user_script:2.\r\n"
+  },
+  {
+   "script": "#!lua\n\nreturn (",
+   "resp2": "-ERR Error compiling script (new function): user_script:3: unexpected symbol near '<eof>'\r\n",
+   "resp3": "-ERR Error compiling script (new function): user_script:3: unexpected symbol near '<eof>'\r\n"
+  },
+  {
+   "script": "#!lua\r\nreturn 1",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": " #!lua\nreturn 1",
+   "resp2": "-ERR Error compiling script (new function): user_script:1: unexpected symbol near '#'\r\n",
+   "resp3": "-ERR Error compiling script (new function): user_script:1: unexpected symbol near '#'\r\n"
+  },
+  {
+   "script": "#!lua 'flags=no-writes'\nreturn redis.call('set', 's', 1)",
+   "resp2": "-ERR Write commands are not allowed from read-only scripts. script: 810c3ec8d4d7d8575fbfcbeb1091c14c5f883a39, on @user_script:2.\r\n",
+   "resp3": "-ERR Write commands are not allowed from read-only scripts. script: 810c3ec8d4d7d8575fbfcbeb1091c14c5f883a39, on @user_script:2.\r\n"
+  },
+  {
+   "script": "#!lua \"flags=no-writes\nreturn 1",
+   "resp2": "-ERR Invalid engine in script shebang\r\n",
+   "resp3": "-ERR Invalid engine in script shebang\r\n"
+  },
+  {
+   "script": "#nope\nreturn 1",
+   "resp2": "-ERR Error compiling script (new function): user_script:1: unexpected symbol near '#'\r\n",
+   "resp3": "-ERR Error compiling script (new function): user_script:1: unexpected symbol near '#'\r\n"
+  },
+  {
+   "script": "return (",
+   "resp2": "-ERR Error compiling script (new function): user_script:1: unexpected symbol near '<eof>'\r\n",
+   "resp3": "-ERR Error compiling script (new function): user_script:1: unexpected symbol near '<eof>'\r\n"
+  },
+  {
+   "script": "return 1 1",
+   "resp2": "-ERR Error compiling script (new function): user_script:1: '<eof>' expected near '1'\r\n",
+   "resp3": "-ERR Error compiling script (new function): user_script:1: '<eof>' expected near '1'\r\n"
+  },
+  {
+   "script": "x = = 1",
+   "resp2": "-ERR Error compiling script (new function): user_script:1: unexpected symbol near '='\r\n",
+   "resp3": "-ERR Error compiling script (new function): user_script:1: unexpected symbol near '='\r\n"
+  },
+  {
+   "script": "local a = 'abc",
+   "resp2": "-ERR Error compiling script (new function): user_script:1: unfinished string near '<eof>'\r\n",
+   "resp3": "-ERR Error compiling script (new function): user_script:1: unfinished string near '<eof>'\r\n"
+  },
+  {
+   "script": "\n\nreturn +",
+   "resp2": "-ERR Error compiling script (new function): user_script:3: unexpected symbol near '+'\r\n",
+   "resp3": "-ERR Error compiling script (new function): user_script:3: unexpected symbol near '+'\r\n"
+  },
+  {
+   "script": "goto x",
+   "resp2": "-ERR Error compiling script (new function): user_script:1: '=' expected near 'x'\r\n",
+   "resp3": "-ERR Error compiling script (new function): user_script:1: '=' expected near 'x'\r\n"
+  },
+  {
+   "script": "return {pcall(error, {err = 1})}",
+   "resp2": "*2\r\n$-1\r\n:1\r\n",
+   "resp3": "*2\r\n_\r\n:1\r\n"
+  },
+  {
+   "script": "return {pcall(error, {err = {}})}",
+   "resp2": "*3\r\n$-1\r\n*0\r\n*0\r\n",
+   "resp3": "*3\r\n_\r\n*0\r\n*0\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(error, {ok = 'x'}) return {type(e), type(e) == 'table' and e.ok or e}",
+   "resp2": "*2\r\n$5\r\ntable\r\n$1\r\nx\r\n",
+   "resp3": "*2\r\n$5\r\ntable\r\n$1\r\nx\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(error, {}) return type(e)",
+   "resp2": "$5\r\ntable\r\n",
+   "resp3": "$5\r\ntable\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(error) return type(e)",
+   "resp2": "$3\r\nnil\r\n",
+   "resp3": "$3\r\nnil\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(error, {err = 'x', a = 1}) return type(e)",
+   "resp2": "$6\r\nstring\r\n",
+   "resp3": "$6\r\nstring\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(error, setmetatable({}, {__index = {err = 'x'}})) return type(e)",
+   "resp2": "$6\r\nstring\r\n",
+   "resp3": "$6\r\nstring\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(redis.pcall, 'nope') return {tostring(ok), type(e), e}",
+   "resp2": "*3\r\n$4\r\ntrue\r\n$5\r\ntable\r\n-ERR Unknown Redis command called from script\r\n",
+   "resp3": "*3\r\n$4\r\ntrue\r\n$5\r\ntable\r\n-ERR Unknown Redis command called from script\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(function() return redis.call('lpush', 's', 1) end) return {type(e), e}",
+   "resp2": "*2\r\n$6\r\nstring\r\n$65\r\nWRONGTYPE Operation against a key holding the wrong kind of value\r\n",
+   "resp3": "*2\r\n$6\r\nstring\r\n$65\r\nWRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+  },
+  {
+   "script": "local ok, e = xpcall(function() redis.call('lpush', 's', 1) end, function(e) return {type(e), tostring(e.err), tostring(e.source), tostring(e.line), tostring(e.ignore_error_stats_update)} end) return e",
+   "resp2": "*5\r\n$5\r\ntable\r\n$65\r\nWRONGTYPE Operation against a key holding the wrong kind of value\r\n$3\r\nnil\r\n$3\r\nnil\r\n$4\r\ntrue\r\n",
+   "resp3": "*5\r\n$5\r\ntable\r\n$65\r\nWRONGTYPE Operation against a key holding the wrong kind of value\r\n$3\r\nnil\r\n$3\r\nnil\r\n$4\r\ntrue\r\n"
+  },
+  {
+   "script": "local ok, e = xpcall(function() redis.call() end, function(e) return {type(e), tostring(e.err), tostring(e.source), tostring(e.line), tostring(e.ignore_error_stats_update)} end) return e",
+   "resp2": "*5\r\n$5\r\ntable\r\n$64\r\nERR Please specify at least one argument for this redis lib call\r\n$3\r\nnil\r\n$3\r\nnil\r\n$3\r\nnil\r\n",
+   "resp3": "*5\r\n$5\r\ntable\r\n$64\r\nERR Please specify at least one argument for this redis lib call\r\n$3\r\nnil\r\n$3\r\nnil\r\n$3\r\nnil\r\n"
+  },
+  {
+   "script": "local ok, e = xpcall(function() redis.log() end, function(e) return {type(e), tostring(e.err), tostring(e.source), tostring(e.line), tostring(e.ignore_error_stats_update)} end) return e",
+   "resp2": "*5\r\n$5\r\ntable\r\n$47\r\nERR redis.log() requires two arguments or more.\r\n$3\r\nnil\r\n$3\r\nnil\r\n$3\r\nnil\r\n",
+   "resp3": "*5\r\n$5\r\ntable\r\n$47\r\nERR redis.log() requires two arguments or more.\r\n$3\r\nnil\r\n$3\r\nnil\r\n$3\r\nnil\r\n"
+  },
+  {
+   "script": "local ok, e = xpcall(function() redis.setresp(9) end, function(e) return {type(e), tostring(e.err), tostring(e.source), tostring(e.line), tostring(e.ignore_error_stats_update)} end) return e",
+   "resp2": "*5\r\n$5\r\ntable\r\n$32\r\nERR RESP version must be 2 or 3.\r\n$3\r\nnil\r\n$3\r\nnil\r\n$3\r\nnil\r\n",
+   "resp3": "*5\r\n$5\r\ntable\r\n$32\r\nERR RESP version must be 2 or 3.\r\n$3\r\nnil\r\n$3\r\nnil\r\n$3\r\nnil\r\n"
+  },
+  {
+   "script": "local ok, e = xpcall(function() redis.sha1hex() end, function(e) return {type(e), type(e) == 'table' and tostring(e.err) or e} end) return e",
+   "resp2": "*2\r\n$5\r\ntable\r\n$29\r\nERR wrong number of arguments\r\n",
+   "resp3": "*2\r\n$5\r\ntable\r\n$29\r\nERR wrong number of arguments\r\n"
+  },
+  {
+   "script": "local ok, e = xpcall(function() error('x') end, function(e) return e end) return e",
+   "resp2": "$16\r\nuser_script:1: x\r\n",
+   "resp3": "$16\r\nuser_script:1: x\r\n"
+  },
+  {
+   "script": "local ok, e = xpcall(function() redis.call('nope') end, function(e) return e end) return {type(e), e}",
+   "resp2": "*2\r\n$5\r\ntable\r\n-ERR Unknown Redis command called from script\r\n",
+   "resp3": "*2\r\n$5\r\ntable\r\n-ERR Unknown Redis command called from script\r\n"
+  },
+  {
+   "script": "local ok, e = xpcall(function() redis.call('nope') end, function(e) return e end) error(e)",
+   "resp2": "-ERR Unknown Redis command called from script script: 4b29d2453ede91c1458e7587082878bb4635ad38, on @user_script:1.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: 4b29d2453ede91c1458e7587082878bb4635ad38, on @user_script:1.\r\n"
+  },
+  {
+   "script": "local e = redis.sha1hex and redis.error_reply() return {type(e), tostring(e.err), tostring(e.source), tostring(e.line), tostring(e.ignore_error_stats_update)}",
+   "resp2": "*5\r\n$5\r\ntable\r\n$37\r\nERR wrong number or type of arguments\r\n$3\r\nnil\r\n$3\r\nnil\r\n$3\r\nnil\r\n",
+   "resp3": "*5\r\n$5\r\ntable\r\n$37\r\nERR wrong number or type of arguments\r\n$3\r\nnil\r\n$3\r\nnil\r\n$3\r\nnil\r\n"
+  },
+  {
+   "script": "local e = redis.error_reply('x') return {tostring(e.err), tostring(e.source), tostring(e.line), tostring(e.ignore_error_stats_update)}",
+   "resp2": "*4\r\n$5\r\nERR x\r\n$3\r\nnil\r\n$3\r\nnil\r\n$3\r\nnil\r\n",
+   "resp3": "*4\r\n$5\r\nERR x\r\n$3\r\nnil\r\n$3\r\nnil\r\n$3\r\nnil\r\n"
+  },
+  {
+   "script": "local ok, e = coroutine.resume(coroutine.create(function() redis.call('nope') end)) return {type(e), type(e) == 'table' and e.err or e}",
+   "resp2": "*2\r\n$5\r\ntable\r\n$44\r\nERR Unknown Redis command called from script\r\n",
+   "resp3": "*2\r\n$5\r\ntable\r\n$44\r\nERR Unknown Redis command called from script\r\n"
+  },
+  {
+   "script": "coroutine.wrap(function() redis.call('nope') end)()",
+   "resp2": "-ERR Unknown Redis command called from script script: 5e94d7236e50b5dbcf1fb83870b45ce7b9e1eba0, on @user_script:1.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: 5e94d7236e50b5dbcf1fb83870b45ce7b9e1eba0, on @user_script:1.\r\n"
+  },
+  {
+   "script": "coroutine.wrap(function() error('x') end)()",
+   "resp2": "-ERR user_script:1: user_script:1: x script: a2eee6b2c1f51a66aaa7e7ffd52f6774287f6e8e, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1: user_script:1: x script: a2eee6b2c1f51a66aaa7e7ffd52f6774287f6e8e, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return coroutine.wrap(function() return redis.call('get', 's') end)()",
+   "resp2": "$1\r\nv\r\n",
+   "resp3": "$1\r\nv\r\n"
+  },
+  {
+   "script": "local f = coroutine.wrap(function() local v = redis.call('get', 's') coroutine.yield(v) return redis.call('get', 'n') end) return {f(), f()}",
+   "resp2": "*2\r\n$1\r\nv\r\n$2\r\n10\r\n",
+   "resp3": "*2\r\n$1\r\nv\r\n$2\r\n10\r\n"
+  },
+  {
+   "script": "local t = {3, 1, 2} table.sort(t, function(a, b) redis.call('incr', 'n') return a < b end) return {t, redis.call('get', 'n') + 0 > 10}",
+   "resp2": "*2\r\n*3\r\n:1\r\n:2\r\n:3\r\n:1\r\n",
+   "resp3": "*2\r\n*3\r\n:1\r\n:2\r\n:3\r\n:1\r\n"
+  },
+  {
+   "script": "return (('abc'):gsub('%w', function(c) return redis.call('echo', c .. c) end))",
+   "resp2": "$6\r\naabbcc\r\n",
+   "resp3": "$6\r\naabbcc\r\n"
+  },
+  {
+   "script": "return tostring(setmetatable({}, {__tostring = function() return redis.call('get', 's') end}))",
+   "resp2": "$1\r\nv\r\n",
+   "resp3": "$1\r\nv\r\n"
+  },
+  {
+   "script": "local t = setmetatable({}, {__index = function(_, k) return redis.call('get', k) end}) return {t.s, t.n}",
+   "resp2": "*2\r\n$1\r\nv\r\n$2\r\n10\r\n",
+   "resp3": "*2\r\n$1\r\nv\r\n$2\r\n10\r\n"
+  },
+  {
+   "script": "table.sort({2, 1}, function(a, b) redis.call('nope') end)",
+   "resp2": "-ERR Unknown Redis command called from script script: 480ccb9299559289cd4681faeaa7af1829227bba, on @user_script:1.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: 480ccb9299559289cd4681faeaa7af1829227bba, on @user_script:1.\r\n"
+  },
+  {
+   "script": "('a'):gsub('a', function() redis.call('nope') end)",
+   "resp2": "-ERR Unknown Redis command called from script script: 4dfb5dc1bc1a5ec5f237ae6e6e356d30bb16858b, on @user_script:1.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: 4dfb5dc1bc1a5ec5f237ae6e6e356d30bb16858b, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return select('#', pcall(error, {ok = 'x'}))",
+   "resp2": ":3\r\n",
+   "resp3": ":3\r\n"
+  },
+  {
+   "script": "return select('#', pcall(error, {err = {}}))",
+   "resp2": ":3\r\n",
+   "resp3": ":3\r\n"
+  },
+  {
+   "script": "return select('#', pcall(error, {err = true}))",
+   "resp2": ":3\r\n",
+   "resp3": ":3\r\n"
+  },
+  {
+   "script": "return select('#', pcall(error, {err = 'x'}))",
+   "resp2": ":2\r\n",
+   "resp3": ":2\r\n"
+  },
+  {
+   "script": "return select('#', pcall(error, {err = 1}))",
+   "resp2": ":2\r\n",
+   "resp3": ":2\r\n"
+  },
+  {
+   "script": "return {select(2, pcall(error, {ok = 'x'}))}",
+   "resp2": "*1\r\n+x\r\n",
+   "resp3": "*1\r\n+x\r\n"
+  },
+  {
+   "script": "local a, b, c = pcall(error, {err = true}) return {type(b), type(c)}",
+   "resp2": "*2\r\n$5\r\ntable\r\n$7\r\nboolean\r\n",
+   "resp3": "*2\r\n$5\r\ntable\r\n$7\r\nboolean\r\n"
+  },
+  {
+   "script": "local a, b, c = pcall(error, {err = 1}) return {type(b), type(c)}",
+   "resp2": "*2\r\n$6\r\nnumber\r\n$3\r\nnil\r\n",
+   "resp3": "*2\r\n$6\r\nnumber\r\n$3\r\nnil\r\n"
+  },
+  {
+   "script": "local t = {err = {}} local a, b, c = pcall(error, t) return {b == t, c == t.err}",
+   "resp2": "*2\r\n:1\r\n:1\r\n",
+   "resp3": "*2\r\n:1\r\n:1\r\n"
+  },
+  {
+   "script": "return {pcall(function() return 1, nil, 3 end)}",
+   "resp2": "*2\r\n:1\r\n:1\r\n",
+   "resp3": "*2\r\n:1\r\n:1\r\n"
+  },
+  {
+   "script": "return select('#', pcall(function() return 1, nil, 3, nil end))",
+   "resp2": ":5\r\n",
+   "resp3": ":5\r\n"
+  },
+  {
+   "script": "return {pcall()}",
+   "resp2": "*2\r\n$-1\r\n$31\r\nattempt to call a boolean value\r\n",
+   "resp3": "*2\r\n_\r\n$31\r\nattempt to call a boolean value\r\n"
+  },
+  {
+   "script": "return {type(pcall), tostring(pcall) == tostring(pcall)}",
+   "resp2": "*2\r\n$8\r\nfunction\r\n:1\r\n",
+   "resp3": "*2\r\n$8\r\nfunction\r\n:1\r\n"
+  },
+  {
+   "script": "\nlocal f = coroutine.wrap(function() \nerror('x') end) \n\nf()",
+   "resp2": "-ERR user_script:5: user_script:3: x script: 6a2680e7ac4162a0114af381a52c9bfa7fe5d448, on @user_script:5.\r\n",
+   "resp3": "-ERR user_script:5: user_script:3: x script: 6a2680e7ac4162a0114af381a52c9bfa7fe5d448, on @user_script:5.\r\n"
+  },
+  {
+   "script": "\nlocal f = coroutine.wrap(function() \nredis.call('nope') end) \n\nf()",
+   "resp2": "-ERR Unknown Redis command called from script script: 8bb7e59e255896d17a8f56273edaa0103285f35f, on @user_script:5.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: 8bb7e59e255896d17a8f56273edaa0103285f35f, on @user_script:5.\r\n"
+  },
+  {
+   "script": "\nlocal co = coroutine.create(function() \nerror({err = 'x'}) end) \nlocal ok, e = coroutine.resume(co) \nerror(e)",
+   "resp2": "-x script: e92f9a0a82bb767cb21099ad04c7832f4e5f705c, on @user_script:5.\r\n",
+   "resp3": "-x script: e92f9a0a82bb767cb21099ad04c7832f4e5f705c, on @user_script:5.\r\n"
+  },
+  {
+   "script": "\nlocal x = setmetatable({}, {__index = function(t, k) \nreturn t.y.z end, __tostring = 1}) \npcall(tostring, x) \nerror(setmetatable({}, {__tostring = function() return 'text' end}))",
+   "resp2": "-ERR unknown error script: b7fac58e66ca68a56419b809697e6daf4f12302f, on @user_script:5.\r\n",
+   "resp3": "-ERR unknown error script: b7fac58e66ca68a56419b809697e6daf4f12302f, on @user_script:5.\r\n"
+  },
+  {
+   "script": "error(setmetatable({err = 'x'}, {__tostring = function() return 'text' end}))",
+   "resp2": "-x script: a0db4b501ce3d804614671f0f68b9488bf4dc515, on @user_script:1.\r\n",
+   "resp3": "-x script: a0db4b501ce3d804614671f0f68b9488bf4dc515, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error(setmetatable({}, {__index = {err = 'x'}}))",
+   "resp2": "-x script: 7058cb2faff92b5315b640a78c244a42d233a12d, on @user_script:1.\r\n",
+   "resp3": "-x script: 7058cb2faff92b5315b640a78c244a42d233a12d, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error({err = ''})",
+   "resp2": "- script: 6a91d2d4907c48949fd8cf8a72cbf875eda9c988, on @user_script:1.\r\n",
+   "resp3": "- script: 6a91d2d4907c48949fd8cf8a72cbf875eda9c988, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error({err = true})",
+   "resp2": "-ERR unknown error script: f4e1fbcac1e2246f00d2ae6eb9d80c60953a48b6, on @user_script:1.\r\n",
+   "resp3": "-ERR unknown error script: f4e1fbcac1e2246f00d2ae6eb9d80c60953a48b6, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error({err = 1.5})",
+   "resp2": "-1.5 script: 0537e194466a1e70a04ee9795d1cd48f7a2272cf, on @user_script:1.\r\n",
+   "resp3": "-1.5 script: 0537e194466a1e70a04ee9795d1cd48f7a2272cf, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error(redis.status_reply('x'))",
+   "resp2": "-ERR unknown error script: 5bd6f1dd8e7f355a3b4fe3d108d33bea128c9b35, on @user_script:1.\r\n",
+   "resp3": "-ERR unknown error script: 5bd6f1dd8e7f355a3b4fe3d108d33bea128c9b35, on @user_script:1.\r\n"
+  },
+  {
+   "script": "error(coroutine.create(function() end)) return 1",
+   "resp2": "-ERR thread: <opaque> script: e3ca750317d0936ae2e1d25d039d59473eca78fd, on @user_script:1.\r\n",
+   "resp3": "-ERR thread: <opaque> script: e3ca750317d0936ae2e1d25d039d59473eca78fd, on @user_script:1.\r\n"
+  },
+  {
+   "script": "local function f() \nerror('x') end \nf()",
+   "resp2": "-ERR user_script:2: x script: 18e18171a9c5759e40fa54dbafd723880986e3e0, on @user_script:2.\r\n",
+   "resp3": "-ERR user_script:2: x script: 18e18171a9c5759e40fa54dbafd723880986e3e0, on @user_script:2.\r\n"
+  },
+  {
+   "script": "local function f() \nerror('x', 2) end \nf()",
+   "resp2": "-ERR user_script:3: x script: 388b9b49fa84e5d7779b12d39293e4ecd709eb0e, on @user_script:2.\r\n",
+   "resp3": "-ERR user_script:3: x script: 388b9b49fa84e5d7779b12d39293e4ecd709eb0e, on @user_script:2.\r\n"
+  },
+  {
+   "script": "local function f() \nerror('x', 0) end \n\nf()",
+   "resp2": "-ERR x script: a187eb8a8d2d19902795fb1b1327b085ab2c063b, on @user_script:2.\r\n",
+   "resp3": "-ERR x script: a187eb8a8d2d19902795fb1b1327b085ab2c063b, on @user_script:2.\r\n"
+  },
+  {
+   "script": "local function f() \nreturn redis.call('nope') end \nreturn f()",
+   "resp2": "-ERR Unknown Redis command called from script script: 590d465a4bcd154986ef756f9e0e027d0d868276, on @user_script:2.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: 590d465a4bcd154986ef756f9e0e027d0d868276, on @user_script:2.\r\n"
+  },
+  {
+   "script": "local function f() \nredis.call('nope') end \nf()",
+   "resp2": "-ERR Unknown Redis command called from script script: c47746bcba49921864223b4438b67b51235f4f03, on @user_script:2.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: c47746bcba49921864223b4438b67b51235f4f03, on @user_script:2.\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(function() \nredis.call('nope') end) \nerror(e)",
+   "resp2": "-ERR user_script:3: ERR Unknown Redis command called from script script: 0ebb0a7f6bd229523619ba3dbd334c6769174f45, on @user_script:3.\r\n",
+   "resp3": "-ERR user_script:3: ERR Unknown Redis command called from script script: 0ebb0a7f6bd229523619ba3dbd334c6769174f45, on @user_script:3.\r\n"
+  },
+  {
+   "script": "local ok, e = pcall(function() \nerror({err = 'x'}) end) \nerror(e, 0)",
+   "resp2": "-ERR x script: 9c7bf1807e65ad142219dab2ab09d7f91049c505, on @user_script:3.\r\n",
+   "resp3": "-ERR x script: 9c7bf1807e65ad142219dab2ab09d7f91049c505, on @user_script:3.\r\n"
+  },
+  {
+   "script": "loadstring(\"error('x')\")()",
+   "resp2": "-ERR [string \"error('x')\"]:1: x script: 800d377a2875d334bd556ed10eb399d4b8f563bb, on error('x'):1.\r\n",
+   "resp3": "-ERR [string \"error('x')\"]:1: x script: 800d377a2875d334bd556ed10eb399d4b8f563bb, on error('x'):1.\r\n"
+  },
+  {
+   "script": "loadstring(\"error('x')\", 'name')()",
+   "resp2": "-ERR [string \"name\"]:1: x script: fe12f14a472f6cd84647513237d409843753afcc, on name:1.\r\n",
+   "resp3": "-ERR [string \"name\"]:1: x script: fe12f14a472f6cd84647513237d409843753afcc, on name:1.\r\n"
+  },
+  {
+   "script": "loadstring(\"error('x')\", '@name')()",
+   "resp2": "-ERR name:1: x script: 45992e4f413e0a7ebe53ef6a9ce4f5057de42db5, on @name:1.\r\n",
+   "resp3": "-ERR name:1: x script: 45992e4f413e0a7ebe53ef6a9ce4f5057de42db5, on @name:1.\r\n"
+  },
+  {
+   "script": "loadstring(\"\\n\\nredis.call('nope')\", '@name')()",
+   "resp2": "-ERR Unknown Redis command called from script script: 37107a433e56b2dd0fbb6409027cf6dabc163caf, on @name:3.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: 37107a433e56b2dd0fbb6409027cf6dabc163caf, on @name:3.\r\n"
+  },
+  {
+   "script": "local t = setmetatable({}, {__add = function() \nerror('x') end}) \nreturn t + 1",
+   "resp2": "-ERR user_script:2: x script: 91a9f2c3fb933c67755d0818966b932b1b6d7183, on @user_script:2.\r\n",
+   "resp3": "-ERR user_script:2: x script: 91a9f2c3fb933c67755d0818966b932b1b6d7183, on @user_script:2.\r\n"
+  },
+  {
+   "script": "string.rep()",
+   "resp2": "-ERR user_script:1: bad argument #1 to 'rep' (string expected, got no value) script: 2ec92a5bc2be10279b788c84861101755037b120, on @user_script:1.\r\n",
+   "resp3": "-ERR user_script:1: bad argument #1 to 'rep' (string expected, got no value) script: 2ec92a5bc2be10279b788c84861101755037b120, on @user_script:1.\r\n"
+  },
+  {
+   "script": "\nstring.rep()",
+   "resp2": "-ERR user_script:2: bad argument #1 to 'rep' (string expected, got no value) script: 1876a6fad8c6c4c12e1bcf9d37834d50c29f3d6d, on @user_script:2.\r\n",
+   "resp3": "-ERR user_script:2: bad argument #1 to 'rep' (string expected, got no value) script: 1876a6fad8c6c4c12e1bcf9d37834d50c29f3d6d, on @user_script:2.\r\n"
+  },
+  {
+   "script": "\nreturn string.rep()",
+   "resp2": "-ERR user_script:2: bad argument #1 to 'rep' (string expected, got no value) script: 5982bb3e3c2ec3aa9d04ad56abd4928d2208392b, on @user_script:2.\r\n",
+   "resp3": "-ERR user_script:2: bad argument #1 to 'rep' (string expected, got no value) script: 5982bb3e3c2ec3aa9d04ad56abd4928d2208392b, on @user_script:2.\r\n"
+  },
+  {
+   "script": "\ntable.sort({2, 1}, function() \nerror('x') end)",
+   "resp2": "-ERR user_script:3: x script: 622856a218416643cc77dbbac3160e66eb862924, on @user_script:3.\r\n",
+   "resp3": "-ERR user_script:3: x script: 622856a218416643cc77dbbac3160e66eb862924, on @user_script:3.\r\n"
+  },
+  {
+   "script": "\nreturn #nil",
+   "resp2": "-ERR user_script:2: attempt to get length of a nil value script: 9102efb3ebed39f2c9e363bf49665a089f481f9b, on @user_script:2.\r\n",
+   "resp3": "-ERR user_script:2: attempt to get length of a nil value script: 9102efb3ebed39f2c9e363bf49665a089f481f9b, on @user_script:2.\r\n"
+  },
+  {
+   "script": "local e = redis.pcall('nope') \nerror(e)",
+   "resp2": "-ERR Unknown Redis command called from script script: 1e6edeef0711ed9e9b3731c991974b53a957b589, on @user_script:2.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: 1e6edeef0711ed9e9b3731c991974b53a957b589, on @user_script:2.\r\n"
+  },
+  {
+   "script": "return error(redis.pcall('nope'))",
+   "resp2": "-ERR Unknown Redis command called from script script: 77eea64f57f91ea1f4af4958e2c78f09e7a7168f, on @user_script:1.\r\n",
+   "resp3": "-ERR Unknown Redis command called from script script: 77eea64f57f91ea1f4af4958e2c78f09e7a7168f, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return {map = {[{}] = 1}}",
+   "resp2": "*2\r\n*0\r\n:1\r\n",
+   "resp3": "%1\r\n*0\r\n:1\r\n"
+  },
+  {
+   "script": "return {map = {[true] = 1}}",
+   "resp2": "*2\r\n:1\r\n:1\r\n",
+   "resp3": "%1\r\n:1\r\n:1\r\n"
+  },
+  {
+   "script": "return {map = {[1.5] = 1}}",
+   "resp2": "*2\r\n:1\r\n:1\r\n",
+   "resp3": "%1\r\n:1\r\n:1\r\n"
+  },
+  {
+   "script": "return {map = {a = {ok = 'x'}}}",
+   "resp2": "*2\r\n$1\r\na\r\n+x\r\n",
+   "resp3": "%1\r\n$1\r\na\r\n+x\r\n"
+  },
+  {
+   "script": "return {map = {a = function() end}}",
+   "resp2": "*2\r\n$1\r\na\r\n$-1\r\n",
+   "resp3": "%1\r\n$1\r\na\r\n_\r\n"
+  },
+  {
+   "script": "return {set = {[{}] = 1}}",
+   "resp2": "*1\r\n*0\r\n",
+   "resp3": "~1\r\n*0\r\n"
+  },
+  {
+   "script": "return {set = {[true] = 1}}",
+   "resp2": "*1\r\n:1\r\n",
+   "resp3": "~1\r\n:1\r\n"
+  },
+  {
+   "script": "return {double = 0.1 + 0.2}",
+   "resp2": "$19\r\n0.30000000000000004\r\n",
+   "resp3": ",0.30000000000000004\r\n"
+  },
+  {
+   "script": "return {double = 1e15}",
+   "resp2": "$16\r\n1000000000000000\r\n",
+   "resp3": ",1000000000000000\r\n"
+  },
+  {
+   "script": "return {double = 1e17}",
+   "resp2": "$18\r\n100000000000000000\r\n",
+   "resp3": ",100000000000000000\r\n"
+  },
+  {
+   "script": "return {double = 1e19}",
+   "resp2": "$5\r\n1e+19\r\n",
+   "resp3": ",1e+19\r\n"
+  },
+  {
+   "script": "return {double = 2^64}",
+   "resp2": "$20\r\n18446744073709552000\r\n",
+   "resp3": ",18446744073709552000\r\n"
+  },
+  {
+   "script": "return {double = -0.0}",
+   "resp2": "$2\r\n-0\r\n",
+   "resp3": ",-0\r\n"
+  },
+  {
+   "script": "return {double = 0/0}",
+   "resp2": "$3\r\nnan\r\n",
+   "resp3": ",nan\r\n"
+  },
+  {
+   "script": "return {double = 1e-7}",
+   "resp2": "$4\r\n1e-7\r\n",
+   "resp3": ",1e-7\r\n"
+  },
+  {
+   "script": "return {double = 123456789.123}",
+   "resp2": "$13\r\n123456789.123\r\n",
+   "resp3": ",123456789.123\r\n"
+  },
+  {
+   "script": "return {err = 'a', 1}",
+   "resp2": "-a\r\n",
+   "resp3": "-a\r\n"
+  },
+  {
+   "script": "return {double = 1, ok = 'x'}",
+   "resp2": "+x\r\n",
+   "resp3": "+x\r\n"
+  },
+  {
+   "script": "return {map = {a = 1}, set = {b = 1}}",
+   "resp2": "*2\r\n$1\r\na\r\n:1\r\n",
+   "resp3": "%1\r\n$1\r\na\r\n:1\r\n"
+  },
+  {
+   "script": "return {set = {b = 1}, double = 1}",
+   "resp2": "$1\r\n1\r\n",
+   "resp3": ",1\r\n"
+  },
+  {
+   "script": "return {big_number = '1', double = 1}",
+   "resp2": "$1\r\n1\r\n",
+   "resp3": ",1\r\n"
+  },
+  {
+   "script": "return {map = {a = 1}, double = 1}",
+   "resp2": "$1\r\n1\r\n",
+   "resp3": ",1\r\n"
+  },
+  {
+   "script": "return {big_number = '1', set = {b = 1}}",
+   "resp2": "$1\r\n1\r\n",
+   "resp3": "(1\r\n"
+  },
+  {
+   "script": "return {big_number = 1.5}",
+   "resp2": "*0\r\n",
+   "resp3": "*0\r\n"
+  },
+  {
+   "script": "return {double = true, map = {a = 1}}",
+   "resp2": "*2\r\n$1\r\na\r\n:1\r\n",
+   "resp3": "%1\r\n$1\r\na\r\n:1\r\n"
+  },
+  {
+   "script": "return {ok = false, double = 1}",
+   "resp2": "$1\r\n1\r\n",
+   "resp3": ",1\r\n"
+  },
+  {
+   "script": "return {verbatim_string = {format = 'txt', string = 'a'}, big_number = '2'}",
+   "resp2": "$1\r\n2\r\n",
+   "resp3": "(2\r\n"
+  },
+  {
+   "script": "return {verbatim_string = {format = 'tx', string = 'abc'}}",
+   "resp2": "$3\r\nabc\r\n",
+   "resp3": "=7\r\ntx :abc\r\n"
+  },
+  {
+   "script": "return {verbatim_string = {format = '', string = 'abc'}}",
+   "resp2": "$3\r\nabc\r\n",
+   "resp3": "=7\r\n   :abc\r\n"
+  },
+  {
+   "script": "return {verbatim_string = {format = 'txt', string = 'a\\r\\nb'}}",
+   "resp2": "$4\r\na\r\nb\r\n",
+   "resp3": "=8\r\ntxt:a\r\nb\r\n"
+  },
+  {
+   "script": "return {verbatim_string = {format = 1, string = 2}}",
+   "resp2": "*0\r\n",
+   "resp3": "*0\r\n"
+  },
+  {
+   "script": "return {[0] = 'a', 'b'}",
+   "resp2": "*1\r\n$1\r\nb\r\n",
+   "resp3": "*1\r\n$1\r\nb\r\n"
+  },
+  {
+   "script": "return {false}",
+   "resp2": "*1\r\n$-1\r\n",
+   "resp3": "*1\r\n_\r\n"
+  },
+  {
+   "script": "return {nil, 1}",
+   "resp2": "*0\r\n",
+   "resp3": "*0\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return {true, false, nil}",
+   "resp2": "*2\r\n:1\r\n:0\r\n",
+   "resp3": "*2\r\n#t\r\n#f\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return true",
+   "resp2": ":1\r\n",
+   "resp3": "#t\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return false",
+   "resp2": ":0\r\n",
+   "resp3": "#f\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return redis.call('zrange', 'z', 0, -1, 'withscores')[1]",
+   "resp2": "*2\r\n$1\r\na\r\n$3\r\n1.5\r\n",
+   "resp3": "*2\r\n$1\r\na\r\n,1.5\r\n"
+  },
+  {
+   "script": "redis.setresp(3) return redis.call('hello', 2)",
+   "resp2": "-ERR This Redis command is not allowed from script script: bf4e4758f2c99cf0b764e9adb1d2b9319da52559, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: bf4e4758f2c99cf0b764e9adb1d2b9319da52559, on @user_script:1.\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 9007199254740993)",
+   "resp2": "$16\r\n9007199254740992\r\n",
+   "resp3": "$16\r\n9007199254740992\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 9223372036854774784)",
+   "resp2": "$19\r\n9223372036854775000\r\n",
+   "resp3": "$19\r\n9223372036854775000\r\n"
+  },
+  {
+   "script": "return redis.call('echo', -9223372036854774784)",
+   "resp2": "$20\r\n-9223372036854775000\r\n",
+   "resp3": "$20\r\n-9223372036854775000\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1.5e18)",
+   "resp2": "$19\r\n1500000000000000000\r\n",
+   "resp3": "$19\r\n1500000000000000000\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1.5e19)",
+   "resp2": "$7\r\n1.5e+19\r\n",
+   "resp3": "$7\r\n1.5e+19\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1.234567e19)",
+   "resp2": "$12\r\n1.234567e+19\r\n",
+   "resp3": "$12\r\n1.234567e+19\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1.2345678901234567e19)",
+   "resp2": "$20\r\n12345678901234567000\r\n",
+   "resp3": "$20\r\n12345678901234567000\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1.2345678901234567e22)",
+   "resp2": "$23\r\n12345678901234568000000\r\n",
+   "resp3": "$23\r\n12345678901234568000000\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1.2345678901234567e23)",
+   "resp2": "$24\r\n123456789012345670000000\r\n",
+   "resp3": "$24\r\n123456789012345670000000\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1.2345678901234567e24)",
+   "resp2": "$22\r\n1.2345678901234568e+24\r\n",
+   "resp3": "$22\r\n1.2345678901234568e+24\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 0.00123)",
+   "resp2": "$7\r\n0.00123\r\n",
+   "resp3": "$7\r\n0.00123\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 0.0000123456789)",
+   "resp2": "$13\r\n1.23456789e-5\r\n",
+   "resp3": "$13\r\n1.23456789e-5\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1.23456789e-6)",
+   "resp2": "$13\r\n1.23456789e-6\r\n",
+   "resp3": "$13\r\n1.23456789e-6\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1.23456789e-7)",
+   "resp2": "$13\r\n1.23456789e-7\r\n",
+   "resp3": "$13\r\n1.23456789e-7\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1/3)",
+   "resp2": "$18\r\n0.3333333333333333\r\n",
+   "resp3": "$18\r\n0.3333333333333333\r\n"
+  },
+  {
+   "script": "return redis.call('echo', -1/3)",
+   "resp2": "$19\r\n-0.3333333333333333\r\n",
+   "resp3": "$19\r\n-0.3333333333333333\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1e16 / 3)",
+   "resp2": "$18\r\n3333333333333333.5\r\n",
+   "resp3": "$18\r\n3333333333333333.5\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 4.9e-324)",
+   "resp2": "$6\r\n5e-324\r\n",
+   "resp3": "$6\r\n5e-324\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 1.7976931348623157e308)",
+   "resp2": "$23\r\n1.7976931348623157e+308\r\n",
+   "resp3": "$23\r\n1.7976931348623157e+308\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 0/0)",
+   "resp2": "$4\r\n-nan\r\n",
+   "resp3": "$4\r\n-nan\r\n"
+  },
+  {
+   "script": "return redis.call('echo', -(0/0))",
+   "resp2": "$3\r\nnan\r\n",
+   "resp3": "$3\r\nnan\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 4611686018427387904)",
+   "resp2": "$19\r\n4611686018427387904\r\n",
+   "resp3": "$19\r\n4611686018427387904\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 4611686018427388928)",
+   "resp2": "$19\r\n4611686018427389000\r\n",
+   "resp3": "$19\r\n4611686018427389000\r\n"
+  },
+  {
+   "script": "return redis.call('echo', -4611686018427387904)",
+   "resp2": "$20\r\n-4611686018427387904\r\n",
+   "resp3": "$20\r\n-4611686018427387904\r\n"
+  },
+  {
+   "script": "return redis.call('echo', -4611686018427388928)",
+   "resp2": "$20\r\n-4611686018427389000\r\n",
+   "resp3": "$20\r\n-4611686018427389000\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 3e18)",
+   "resp2": "$19\r\n3000000000000000000\r\n",
+   "resp3": "$19\r\n3000000000000000000\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 5e18)",
+   "resp2": "$5\r\n5e+18\r\n",
+   "resp3": "$5\r\n5e+18\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 7e17)",
+   "resp2": "$18\r\n700000000000000000\r\n",
+   "resp3": "$18\r\n700000000000000000\r\n"
+  },
+  {
+   "script": "return redis.call('echo', -0.0)",
+   "resp2": "$1\r\n0\r\n",
+   "resp3": "$1\r\n0\r\n"
+  },
+  {
+   "script": "return redis.call('echo', -0.5)",
+   "resp2": "$4\r\n-0.5\r\n",
+   "resp3": "$4\r\n-0.5\r\n"
+  },
+  {
+   "script": "return redis.call('echo', 123456.789e3)",
+   "resp2": "$9\r\n123456789\r\n",
+   "resp3": "$9\r\n123456789\r\n"
+  },
+  {
+   "script": "EVAL_RO:return redis.call('get', 's')",
+   "resp2": "$1\r\nv\r\n",
+   "resp3": "$1\r\nv\r\n"
+  },
+  {
+   "script": "EVAL_RO:return redis.call('set', 's', 1)",
+   "resp2": "-ERR Write commands are not allowed from read-only scripts. script: 5d03d5d193fbdb7f29236edc6a1f61d7fbfb1e53, on @user_script:1.\r\n",
+   "resp3": "-ERR Write commands are not allowed from read-only scripts. script: 5d03d5d193fbdb7f29236edc6a1f61d7fbfb1e53, on @user_script:1.\r\n"
+  },
+  {
+   "script": "EVAL_RO:return redis.pcall('set', 's', 1)",
+   "resp2": "-ERR Write commands are not allowed from read-only scripts.\r\n",
+   "resp3": "-ERR Write commands are not allowed from read-only scripts.\r\n"
+  },
+  {
+   "script": "EVAL_RO:#!lua\nreturn 1",
+   "resp2": "-ERR Can not execute a script with write flag using *_ro command.\r\n",
+   "resp3": "-ERR Can not execute a script with write flag using *_ro command.\r\n"
+  },
+  {
+   "script": "EVAL_RO:#!lua flags=allow-oom\nreturn 1",
+   "resp2": "-ERR Can not execute a script with write flag using *_ro command.\r\n",
+   "resp3": "-ERR Can not execute a script with write flag using *_ro command.\r\n"
+  },
+  {
+   "script": "EVAL_RO:#!lua flags=no-writes\nreturn redis.call('get', 's')",
+   "resp2": "$1\r\nv\r\n",
+   "resp3": "$1\r\nv\r\n"
+  },
+  {
+   "script": "EVAL_RO:return redis.call('publish', 'a', 'b')",
+   "resp2": "-ERR Write commands are not allowed from read-only scripts. script: a992f947df2e811012c8275a9381945de7d94d36, on @user_script:1.\r\n",
+   "resp3": "-ERR Write commands are not allowed from read-only scripts. script: a992f947df2e811012c8275a9381945de7d94d36, on @user_script:1.\r\n"
+  },
+  {
+   "script": "EVAL_RO:return redis.call('select', 1)",
+   "resp2": "+OK\r\n",
+   "resp3": "+OK\r\n"
+  },
+  {
+   "script": "EVAL_RO:return redis.call('flushall')",
+   "resp2": "-ERR Write commands are not allowed from read-only scripts. script: d530a22111e074618d24a380340dd3d8bc48af4a, on @user_script:1.\r\n",
+   "resp3": "-ERR Write commands are not allowed from read-only scripts. script: d530a22111e074618d24a380340dd3d8bc48af4a, on @user_script:1.\r\n"
+  },
+  {
+   "script": "OOM:return 1",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "OOM:return redis.call('get', 's')",
+   "resp2": "$1\r\nv\r\n",
+   "resp3": "$1\r\nv\r\n"
+  },
+  {
+   "script": "OOM:return redis.call('set', 's', 1)",
+   "resp2": "-OOM command not allowed when used memory > 'maxmemory'. script: 5d03d5d193fbdb7f29236edc6a1f61d7fbfb1e53, on @user_script:1.\r\n",
+   "resp3": "-OOM command not allowed when used memory > 'maxmemory'. script: 5d03d5d193fbdb7f29236edc6a1f61d7fbfb1e53, on @user_script:1.\r\n"
+  },
+  {
+   "script": "OOM:return redis.pcall('set', 's', 1)",
+   "resp2": "-OOM command not allowed when used memory > 'maxmemory'.\r\n",
+   "resp3": "-OOM command not allowed when used memory > 'maxmemory'.\r\n"
+  },
+  {
+   "script": "OOM:return redis.call('del', 's')",
+   "resp2": ":1\r\n",
+   "resp3": ":1\r\n"
+  },
+  {
+   "script": "OOM:redis.call('del', 's') return redis.call('set', 's', 1)",
+   "resp2": "+OK\r\n",
+   "resp3": "+OK\r\n"
+  },
+  {
+   "script": "OOM:redis.call('set', 's')",
+   "resp2": "-ERR Wrong number of args calling Redis command from script script: edc3773baab1bf0b39e4ed62095b4862d06fe2c7, on @user_script:1.\r\n",
+   "resp3": "-ERR Wrong number of args calling Redis command from script script: edc3773baab1bf0b39e4ed62095b4862d06fe2c7, on @user_script:1.\r\n"
+  },
+  {
+   "script": "OOM:redis.call('multi')",
+   "resp2": "-ERR This Redis command is not allowed from script script: def2e0239549b300d870f6dea60827c0d5ec1b62, on @user_script:1.\r\n",
+   "resp3": "-ERR This Redis command is not allowed from script script: def2e0239549b300d870f6dea60827c0d5ec1b62, on @user_script:1.\r\n"
+  },
+  {
+   "script": "OOM:#!lua\nreturn 1",
+   "resp2": "-OOM command not allowed when used memory > 'maxmemory'.\r\n",
+   "resp3": "-OOM command not allowed when used memory > 'maxmemory'.\r\n"
+  },
+  {
+   "script": "OOM:#!lua\nreturn redis.call('set', 's', 1)",
+   "resp2": "-OOM command not allowed when used memory > 'maxmemory'.\r\n",
+   "resp3": "-OOM command not allowed when used memory > 'maxmemory'.\r\n"
+  },
+  {
+   "script": "OOM:#!lua flags=no-writes\nreturn redis.call('get', 's')",
+   "resp2": "$1\r\nv\r\n",
+   "resp3": "$1\r\nv\r\n"
+  },
+  {
+   "script": "OOM:#!lua flags=allow-oom\nreturn redis.call('set', 's', 1)",
+   "resp2": "+OK\r\n",
+   "resp3": "+OK\r\n"
+  },
+  {
+   "script": "OOM:#!lua flags=allow-oom,no-writes\nreturn redis.call('set', 's', 1)",
+   "resp2": "-ERR Write commands are not allowed from read-only scripts. script: 311b82a559c250701c9b90447f00078eaa29170c, on @user_script:2.\r\n",
+   "resp3": "-ERR Write commands are not allowed from read-only scripts. script: 311b82a559c250701c9b90447f00078eaa29170c, on @user_script:2.\r\n"
+  }
+ ]
+}

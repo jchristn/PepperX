@@ -6,6 +6,7 @@ namespace PepperX.Server.Api.Resp
     using System.Collections.Generic;
     using PepperX.Core.DataTypes;
     using PepperX.Core.Enums;
+    using PepperX.Core.Resp;
 
     /// <summary>
     /// Writes a <see cref="CommandReply"/> as RESP2 or RESP3 wire bytes. RESP3 kinds are downgraded for RESP2
@@ -49,7 +50,8 @@ namespace PepperX.Server.Api.Resp
             if (buffer == null) throw new ArgumentNullException(nameof(buffer));
             if (reply == null) throw new ArgumentNullException(nameof(reply));
 
-            switch (reply.Kind)
+            CommandReplyKindEnum kind = RespReplyShape.WireKind(reply, resp3);
+            switch (kind)
             {
                 case CommandReplyKindEnum.SimpleString:
                     Line(buffer, (byte)'+', reply.Bytes!);
@@ -58,15 +60,13 @@ namespace PepperX.Server.Api.Resp
                     Line(buffer, (byte)'-', reply.Bytes!);
                     return;
                 case CommandReplyKindEnum.BulkString:
-                    Bulk(buffer, (byte)'$', reply.Bytes!);
+                    Bulk(buffer, (byte)'$', RespReplyShape.Text(reply));
                     return;
                 case CommandReplyKindEnum.Integer:
-                    Header(buffer, (byte)':', reply.Integer);
+                    Header(buffer, (byte)':', reply.AsInteger());
                     return;
                 case CommandReplyKindEnum.Double:
-                    byte[] digits = System.Text.Encoding.ASCII.GetBytes(RedisDouble.Format(reply.Double));
-                    if (resp3) Line(buffer, (byte)',', digits);
-                    else Bulk(buffer, (byte)'$', digits);
+                    Line(buffer, (byte)',', RespReplyShape.Text(reply));
                     return;
                 case CommandReplyKindEnum.Null:
                     if (resp3) Raw(buffer, "_\r\n"u8);
@@ -74,46 +74,35 @@ namespace PepperX.Server.Api.Resp
                     else Raw(buffer, "$-1\r\n"u8);
                     return;
                 case CommandReplyKindEnum.Boolean:
-                    if (resp3) Raw(buffer, reply.Boolean ? "#t\r\n"u8 : "#f\r\n"u8);
-                    else Raw(buffer, reply.Boolean ? ":1\r\n"u8 : ":0\r\n"u8);
+                    Raw(buffer, reply.Boolean ? "#t\r\n"u8 : "#f\r\n"u8);
                     return;
                 case CommandReplyKindEnum.BigNumber:
-                    if (resp3) Line(buffer, (byte)'(', reply.Bytes!);
-                    else Bulk(buffer, (byte)'$', reply.Bytes!);
+                    Line(buffer, (byte)'(', reply.Bytes!);
                     return;
                 case CommandReplyKindEnum.Verbatim:
-                    if (resp3)
-                    {
-                        byte[] format = System.Text.Encoding.ASCII.GetBytes(reply.VerbatimFormat + ":");
-                        Header(buffer, (byte)'=', format.Length + reply.Bytes!.Length);
-                        Raw(buffer, format);
-                        Raw(buffer, reply.Bytes);
-                        Raw(buffer, _Crlf);
-                    }
-                    else
-                    {
-                        Bulk(buffer, (byte)'$', reply.Bytes!);
-                    }
+                    byte[] format = System.Text.Encoding.ASCII.GetBytes(reply.VerbatimFormat + ":");
+                    Header(buffer, (byte)'=', format.Length + reply.Bytes!.Length);
+                    Raw(buffer, format);
+                    Raw(buffer, reply.Bytes);
+                    Raw(buffer, _Crlf);
+                    return;
+                case CommandReplyKindEnum.Array when reply.Kind == CommandReplyKindEnum.Map:
+                    Header(buffer, (byte)'*', reply.Entries!.Count * 2L);
+                    WriteEntries(buffer, reply.Entries!, resp3);
+                    return;
+                case CommandReplyKindEnum.Map:
+                    Header(buffer, (byte)'%', reply.Entries!.Count);
+                    WriteEntries(buffer, reply.Entries!, resp3);
                     return;
                 case CommandReplyKindEnum.Array:
                 case CommandReplyKindEnum.Set:
                 case CommandReplyKindEnum.Push:
                     byte head = (byte)'*';
-                    if (resp3 && reply.Kind == CommandReplyKindEnum.Set) head = (byte)'~';
-                    if (resp3 && reply.Kind == CommandReplyKindEnum.Push) head = (byte)'>';
+                    if (kind == CommandReplyKindEnum.Set) head = (byte)'~';
+                    if (kind == CommandReplyKindEnum.Push) head = (byte)'>';
                     IReadOnlyList<CommandReply> items = reply.Items!;
                     Header(buffer, head, items.Count);
                     for (int i = 0; i < items.Count; i++) Write(buffer, items[i], resp3);
-                    return;
-                case CommandReplyKindEnum.Map:
-                    IReadOnlyList<KeyValuePair<CommandReply, CommandReply>> entries = reply.Entries!;
-                    if (resp3) Header(buffer, (byte)'%', entries.Count);
-                    else Header(buffer, (byte)'*', entries.Count * 2L);
-                    for (int i = 0; i < entries.Count; i++)
-                    {
-                        Write(buffer, entries[i].Key, resp3);
-                        Write(buffer, entries[i].Value, resp3);
-                    }
                     return;
                 default:
                     throw new InvalidOperationException("Unknown reply kind " + reply.Kind + ".");
@@ -123,6 +112,15 @@ namespace PepperX.Server.Api.Resp
         #endregion
 
         #region Private-Methods
+
+        private static void WriteEntries(IBufferWriter<byte> buffer, IReadOnlyList<KeyValuePair<CommandReply, CommandReply>> entries, bool resp3)
+        {
+            for (int i = 0; i < entries.Count; i++)
+            {
+                Write(buffer, entries[i].Key, resp3);
+                Write(buffer, entries[i].Value, resp3);
+            }
+        }
 
         private static void Raw(IBufferWriter<byte> buffer, ReadOnlySpan<byte> bytes)
         {

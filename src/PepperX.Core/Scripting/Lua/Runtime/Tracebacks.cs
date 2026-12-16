@@ -46,6 +46,22 @@ internal class Traceback(LuaState state, ReadOnlySpan<CallStackFrame> stackFrame
             prototype != null && (uint)pc < (uint)prototype.LineInfo.Length ? (prototype, pc) : default;
     }
 
+    /// <summary>Finds the instruction that the innermost Lua function is running.</summary>
+    internal static (Prototype? Prototype, int Pc) FindOrigin(LuaState state)
+    {
+        var frames = state.GetCallStackFrames();
+        for (var index = frames.Length - 1; index > 0; index--)
+        {
+            if (frames[index - 1].Function is LuaClosure closure)
+            {
+                var pc = frames[index].CallerInstructionIndex;
+                return (uint)pc < (uint)closure.Proto.LineInfo.Length ? (closure.Proto, pc) : default;
+            }
+        }
+
+        return default;
+    }
+
     internal static void WritePosition(ref PooledList<char> list, Prototype prototype, int pc)
     {
         var intFormatBuffer = (stackalloc char[15]);

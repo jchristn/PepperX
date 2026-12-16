@@ -73,6 +73,7 @@ internal class LuaRuntimeException : Exception, ILuaTracebackBuildable
             // An error inside a library function has no position, as in Lua 5.1.
             if (state.GetCurrentFrame().Function is LuaClosure)
                 (positionPrototype, positionPc) = Traceback.FindPosition(state, 1);
+            (originPrototype, originPc) = Traceback.FindOrigin(state);
         }
     }
 
@@ -88,6 +89,7 @@ internal class LuaRuntimeException : Exception, ILuaTracebackBuildable
                 200 + (state.GetCurrentFrame().Function is LuaClosure closure ? closure.Proto.Code.Length >> 2 : 0)
             );
             (positionPrototype, positionPc) = Traceback.FindPosition(state, level);
+            (originPrototype, originPc) = Traceback.FindOrigin(state);
         }
 
         ErrorObject = errorObject;
@@ -96,6 +98,16 @@ internal class LuaRuntimeException : Exception, ILuaTracebackBuildable
     // Where the error happened. Found when the exception is created, while every frame is on the stack.
     readonly Prototype? positionPrototype;
     readonly int positionPc;
+
+    // The innermost Lua function at that moment, which can differ from the position above.
+    readonly Prototype? originPrototype;
+    readonly int originPc;
+
+    /// <summary>The full name of the chunk that was running, such as <c>@user_script</c>, or null.</summary>
+    internal string? OriginSource => originPrototype?.ChunkName;
+
+    /// <summary>The line that was running, or -1.</summary>
+    internal int OriginLine => originPrototype?.LineInfo[originPc] ?? -1;
 
     Traceback? luaTraceback;
 
