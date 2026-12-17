@@ -96,10 +96,14 @@ namespace PepperX.Core.Database.Postgresql
                 try
                 {
                     return await ScriptSlots.RunAsync(
-                        () =>
+                        release =>
                         {
                             request.Starting?.Invoke();
-                            return RunTransactionAttemptsAsync(context, ordered, true, true, session => RunScriptAttemptAsync(session, context, request, token), request.Committing, request.CommitFailed, token, token);
+                            return RunTransactionAttemptsAsync(context, ordered, true, true, session => RunScriptAttemptAsync(session, context, request, token), request.Committing, request.CommitFailed, () =>
+                            {
+                                release();
+                                request.Slot?.Dispose();
+                            }, token, token);
                         },
                         token).ConfigureAwait(false);
                 }
@@ -165,12 +169,12 @@ namespace PepperX.Core.Database.Postgresql
             {
                 if (entry.Command is ScriptCommand) scripts ??= entry.Context.Scripts?.Service;
             }
-            if (scripts == null) return RunTransactionAttemptsAsync(context, ordered, false, false, session => RunEntriesAsync(session, request, token, token), null, null, token, token);
+            if (scripts == null) return RunTransactionAttemptsAsync(context, ordered, false, false, session => RunEntriesAsync(session, request, token, token), null, null, null, token, token);
             return scripts.RunBatchAsync(request, run => RunTransactionAttemptsAsync(context, ordered, false, true, session =>
             {
                 run.Effects.Clear();
                 return RunEntriesAsync(session, request, run.Caller, run.Token);
-            }, run.TryCommit, run.CommitFailed, run.WaitToken, run.Token), token);
+            }, run.TryCommit, run.CommitFailed, () => request.Slot?.Dispose(), run.WaitToken, run.Token), token);
         }
 
         /// <summary>
@@ -230,9 +234,10 @@ namespace PepperX.Core.Database.Postgresql
         /// <param name="body">What to run once the locks are held and the clock is fixed.</param>
         /// <param name="committing">Asked just before the commit, or null. False means that the transaction has to be undone.</param>
         /// <param name="commitFailed">Called when a commit failed after <paramref name="committing"/> answered true, before the next attempt. Or null.</param>
+        /// <param name="committed">Called after the commit, before the work that follows it. Gives back the places of its scripts. Or null.</param>
         /// <param name="waitToken">Cancellation token for what the transaction waits for between and before its attempts.</param>
         /// <param name="token">Cancellation token.</param>
-        private async Task<T> RunTransactionAttemptsAsync<T>(DataTypeContext context, long[] declared, bool script, bool hasScripts, Func<PostgresqlEngineSession, Task<TransactionOutcome<T>>> body, Func<bool>? committing, Action? commitFailed, CancellationToken waitToken, CancellationToken token)
+        private async Task<T> RunTransactionAttemptsAsync<T>(DataTypeContext context, long[] declared, bool script, bool hasScripts, Func<PostgresqlEngineSession, Task<TransactionOutcome<T>>> body, Func<bool>? committing, Action? commitFailed, Action? committed, CancellationToken waitToken, CancellationToken token)
         {
             HashSet<long> known = new HashSet<long>(declared);
             // Conflicts other than a lost lock. The script lock does not prevent those.
@@ -252,7 +257,7 @@ namespace PepperX.Core.Database.Postgresql
                         Memory = hasScripts ? new ScriptTransactionMemory() : null
                     };
                     bool locked = false;
-                    bool committed = false;
+                    bool isCommitted = false;
                     try
                     {
                         if (hasScripts) await session.LimitLocksAsync(_ScriptLocks, waitToken).ConfigureAwait(false);
@@ -273,10 +278,15 @@ namespace PepperX.Core.Database.Postgresql
                         if (hasScripts) token.ThrowIfCancellationRequested();
                         if (committing != null && !committing()) throw new OperationCanceledException("The script was killed before its commit.");
                         await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
-                        committed = true;
+                        isCommitted = true;
                         done = session;
+                        // Nothing that follows is the script's any more, and it can take long.
+                        session.Memory?.End();
+                        session.ReturnLocks();
+                        committed?.Invoke();
+                        await session.ReadBackAfterCommitAsync().ConfigureAwait(false);
                     }
-                    catch (Exception ex) when (!committed && attempt < (hasScripts ? ScriptLockRetries() : RetriesAfter(locked)) && IsTransient(ex) && (!hasScripts || IsLockConflict(ex) || others < _ConflictRetries))
+                    catch (Exception ex) when (!isCommitted && attempt < (hasScripts ? ScriptLockRetries() : RetriesAfter(locked)) && IsTransient(ex) && (!hasScripts || IsLockConflict(ex) || others < _ConflictRetries))
                     {
                         if (!IsLockConflict(ex)) others++;
                         known.UnionWith(session.RequestedLocks);
@@ -287,8 +297,8 @@ namespace PepperX.Core.Database.Postgresql
                     }
                     catch (Exception ex)
                     {
-                        if (!committed) await RollbackAsync(tx, session).ConfigureAwait(false);
-                        if (hasScripts && !committed && IsTransient(ex)) throw new CommandException(_ScriptConflict);
+                        if (!isCommitted) await RollbackAsync(tx, session).ConfigureAwait(false);
+                        if (hasScripts && !isCommitted && IsTransient(ex)) throw new CommandException(_ScriptConflict);
                         if (script && ex is PostgresException { SqlState: _OutOfSharedMemory }) throw new CommandException(_ScriptTooManyKeys);
                         ScriptLocksException? locks = ex as ScriptLocksException ?? ex.InnerException as ScriptLocksException;
                         if (locks != null) throw new CommandException(locks.Message);
@@ -297,21 +307,13 @@ namespace PepperX.Core.Database.Postgresql
                     finally
                     {
                         session.ReturnLocks();
-                        // After a commit the values are still needed for a moment.
-                        if (done == null) session.Memory?.End();
+                        session.Memory?.End();
                     }
                 }
                 if (done != null && outcome != null)
                 {
                     // After the connection is back in the pool (see RunLockedAttemptsAsync).
-                    try
-                    {
-                        await done.AfterCommitAsync().ConfigureAwait(false);
-                    }
-                    finally
-                    {
-                        done.Memory?.End();
-                    }
+                    await done.AfterCommitAsync().ConfigureAwait(false);
                     return outcome.Value;
                 }
                 await Task.Delay(5 * Math.Min(attempt + 1, 10), waitToken).ConfigureAwait(false);

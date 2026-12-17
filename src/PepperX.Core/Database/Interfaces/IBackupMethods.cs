@@ -33,13 +33,31 @@ namespace PepperX.Core.Database.Interfaces
 
         /// <summary>
         /// Reclaim several extents in one transaction, under their rows' locks, when nothing about them needs more than
-        /// that: dead strings with a file of their own that nothing references.
+        /// that: dead extents that share no file and that nothing references.
         /// </summary>
         /// <param name="extentIds">Extent identifiers.</param>
-        /// <param name="destroyFiles">Deletes the files a locked row owns.</param>
+        /// <param name="destroyFiles">Deletes the files a locked row owns. Called for several rows at once.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>The destroyed rows; every other extent is left as it was, for <see cref="ReclaimAsync"/>.</returns>
-        Task<IReadOnlyList<Extent>> ReclaimSimpleAsync(IReadOnlyCollection<string> extentIds, Func<Extent, CancellationToken, Task> destroyFiles, CancellationToken token = default);
+        /// <returns>What became of them. Extents that are not mentioned are gone already, live, or held by another session.</returns>
+        Task<ExtentReclaimBatch> ReclaimSimpleAsync(IReadOnlyCollection<string> extentIds, Func<Extent, CancellationToken, Task> destroyFiles, CancellationToken token = default);
+
+        /// <summary>
+        /// The containers with extents that wait to be destroyed.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Container identifiers.</returns>
+        Task<IReadOnlyList<string>> ListTombstoneContainersAsync(CancellationToken token = default);
+
+        /// <summary>
+        /// Extents of a container that wait to be destroyed, by key and then identifier, from a position on.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="after">The last extent of the page before, or null for the first page.</param>
+        /// <param name="limit">Most rows to return.</param>
+        /// <param name="leased">Whether to return extents that somebody reads at the moment.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Rows.</returns>
+        Task<IReadOnlyList<Extent>> ListTombstonesAsync(string containerId, Extent? after, int limit, bool leased, CancellationToken token = default);
 
         /// <summary>
         /// Whether a backup or a restored object references an extent.

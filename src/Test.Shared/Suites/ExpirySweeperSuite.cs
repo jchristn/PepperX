@@ -79,6 +79,32 @@ namespace Test.Shared.Suites
                         Check.Equal(0L, after.TotalBytes, "byte count zero");
                     }),
 
+                    ExpiryTestHelper.IsolatedCase(SuiteId, "JanitorFinishesMany", "The janitor destroys all that a stopped node left deleted, but not what is being read", async (driver, stack, ct) =>
+                    {
+                        stack.Settings.Cluster.DeleteDrainTimeoutSeconds = 1;
+                        string root = stack.Settings.Storage.Disk.RootDirectory;
+                        foreach (DeleteCoordinationModeEnum mode in new DeleteCoordinationModeEnum[] { DeleteCoordinationModeEnum.Cluster, DeleteCoordinationModeEnum.Local })
+                        {
+                            stack.Settings.Cluster.DeleteCoordinationMode = mode;
+                            string c = await ExpiryTestHelper.NewContainerAsync(stack, null, ct);
+                            Container container = await stack.Containers.RequireAsync(c, ct);
+                            for (int i = 0; i < 700; i++) await ExpiryTestHelper.WriteAsync(stack, c, "k" + i, "payload", null, ct);
+                            Extent read = (await driver.Extents.ReadActiveAsync(container.Id, "k300", ct))!;
+                            Extent other = (await driver.Extents.ReadActiveAsync(container.Id, "k301", ct))!;
+                            ObjectReadHandle? reader = mode == DeleteCoordinationModeEnum.Cluster ? await stack.Reads.ReadAsync(c, "k300", null, null, ct) : null;
+                            for (int i = 0; i < 700; i++) await driver.Extents.MarkDeletingAsync(container.Id, "k" + i, ct);
+
+                            await stack.Janitor.RunOnceAsync(ct);
+                            Check.Equal(reader == null ? 0 : 1, (await driver.Extents.ListDeletingAsync(1000, ct)).Count, mode + ": rows left after one pass");
+                            Check.False(File.Exists(ExpiryTestHelper.ExtentPath(root, other.StorageLocation)), mode + ": a file is gone");
+                            Check.Equal(reader != null, File.Exists(ExpiryTestHelper.ExtentPath(root, read.StorageLocation)), mode + ": the file that is being read");
+                            if (reader == null) continue;
+                            await reader.DisposeAsync();
+                            await stack.Janitor.RunOnceAsync(ct);
+                            Check.Equal(0, (await driver.Extents.ListDeletingAsync(1000, ct)).Count, mode + ": rows left once it was read");
+                        }
+                    }),
+
                     ExpiryTestHelper.IsolatedCase(SuiteId, "DefersToActiveReader", "A reader that opened the object before it expired keeps streaming; the janitor finishes later", async (driver, stack, ct) =>
                     {
                         string c = await ExpiryTestHelper.NewContainerAsync(stack, null, ct);

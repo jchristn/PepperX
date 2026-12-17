@@ -562,9 +562,10 @@ front PepperX, leave it off.
   key; in Durable mode it is an estimate.
 - **`FLUSHDB [ASYNC|SYNC]`** deletes every key in the current container. `FLUSHALL [ASYNC|SYNC]`
   deletes every key in every container that maps to a RESP database. Both drop the container's search
-  indexes too, as Redis does. In Durable mode this is a real delete through the usual delete path, so
-  it takes time proportional to the number of keys; `ASYNC` is accepted and the flush still finishes
-  before the reply.
+  indexes too, as Redis does. In Durable mode it takes time proportional to the number of keys, about 10 to 20
+  seconds for a million. When the reply comes, all keys are gone and their events are sent. Their files and rows
+  are then removed in the background, about 4,000 a second, so disk space becomes free a little later. That holds with
+  `ASYNC`, with `SYNC`, in scripts, and in `MULTI`. In a script the flush counts toward `MaxDurationMs`.
 - **`LASTSAVE`** returns the node's start time. There is no `SAVE` or `BGSAVE`.
 
 ### Strings
@@ -1037,12 +1038,12 @@ Things to know when you write scripts:
   kind of conflict, such as a changed key, for the fourth time; lost locks do not count for that.
 - `PUBLISH` in a script sends the message when the script's writes are final. In Durable mode a stopped script sends nothing.
 - In Durable mode, what a script writes stays in memory until the commit, so it counts toward `MaxMemoryBytes` and
-  `MaxTotalMemoryBytes` until then: string values, published messages, and about 500 to 3,000 bytes for each write, deletion, or
-  flushed key. Elements of hashes, lists, and the other structured types go to PostgreSQL at once and do not count. Only
+  `MaxTotalMemoryBytes` until then: string values, published messages, and about 500 to 3,000 bytes for each write or
+  deletion. `FLUSHDB` and `FLUSHALL` need no memory for the keys that they delete. Elements of hashes, lists, and the other structured types go to PostgreSQL at once and do not count. Only
   what is still needed counts: a string that the script replaces or deletes again is freed, unless the container keeps versions. In
   `MULTI`, all scripts share one `MaxMemoryBytes` for this. Plain commands in the `MULTI` do not count. Over the limit, the script is
   stopped, `pcall` cannot catch that, and everything is undone. With the default of 64 MiB, a script can write about 50 MiB of strings.
-  To write more, use several scripts or raise `MaxMemoryBytes`. To empty a large database, send `FLUSHDB` outside of scripts. In
+  To write more, use several scripts or raise `MaxMemoryBytes`. In
   Memory mode the values are data of the database at once and count toward `maxmemory` instead.
 - `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every node. In Durable
   mode it works until the commit, also while a script waits for keys or is about to run again. The same holds for `FUNCTION KILL`, and

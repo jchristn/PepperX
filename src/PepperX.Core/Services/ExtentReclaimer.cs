@@ -148,6 +148,42 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Reclaim many extents, most of them in one transaction. Those another session holds are left to it.
+        /// </summary>
+        /// <param name="backups">Backup methods.</param>
+        /// <param name="extents">Extents.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Extents destroyed.</returns>
+        internal async Task<int> ReclaimBatchAsync(IBackupMethods backups, IReadOnlyList<Extent> extents, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(backups);
+            ArgumentNullException.ThrowIfNull(extents);
+            int destroyed = 0;
+            IReadOnlyList<Extent> next = extents;
+            // Each round reclaims the snapshots that the one before released. They have none of their own.
+            for (int round = 0; next.Count > 0 && round < 3; round++)
+            {
+                Dictionary<string, Extent> byId = new Dictionary<string, Extent>(StringComparer.Ordinal);
+                foreach (Extent extent in next) byId[extent.Id] = extent;
+                ExtentReclaimBatch batch;
+                try
+                {
+                    batch = await backups.ReclaimSimpleAsync(byId.Keys, DestroyFilesAsync, token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested)
+                {
+                    // Nothing was committed. One of them may be the reason.
+                    _Logging?.Debug(_Header + "reclaiming " + byId.Count + " extents one at a time after " + ex.Message);
+                    return destroyed + await ReclaimManyAsync(next, token).ConfigureAwait(false);
+                }
+                destroyed += batch.Destroyed.Count;
+                destroyed += await ReclaimManyAsync(batch.Declined.ConvertAll(id => byId[id]), token).ConfigureAwait(false);
+                next = batch.Released;
+            }
+            return destroyed;
+        }
+
+        /// <summary>
         /// Whether a row owns the file at its storage location (and so may delete it). A row sharing another
         /// extent's file never does; a live structured value owns only a pre-v0.2.0 snapshot named after itself.
         /// </summary>
@@ -202,13 +238,15 @@ namespace PepperX.Core.Services
                 }
 
                 Dictionary<string, Extent> destroyed = new Dictionary<string, Extent>(StringComparer.Ordinal);
+                ExtentReclaimBatch? together = null;
                 if (batch.Count > 1)
                 {
                     try
                     {
                         HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
                         foreach (KeyValuePair<string, TaskCompletionSource<ExtentReclaimResult>> item in batch) ids.Add(item.Key);
-                        foreach (Extent row in await backups.ReclaimSimpleAsync(ids, DestroyFilesAsync, CancellationToken.None).ConfigureAwait(false)) destroyed[row.Id] = row;
+                        together = await backups.ReclaimSimpleAsync(ids, DestroyFilesAsync, CancellationToken.None).ConfigureAwait(false);
+                        foreach (Extent row in together.Destroyed) destroyed[row.Id] = row;
                     }
                     catch (Exception ex)
                     {
@@ -221,7 +259,9 @@ namespace PepperX.Core.Services
                 {
                     if (destroyed.Remove(item.Key, out Extent? row))
                     {
-                        item.Value.TrySetResult(new ExtentReclaimResult { Extent = row, Outcome = ExtentReclaimOutcomeEnum.Destroyed });
+                        ExtentReclaimResult result = new ExtentReclaimResult { Extent = row, Outcome = ExtentReclaimOutcomeEnum.Destroyed };
+                        result.Released.AddRange(together!.Released.FindAll(r => r.SourceExtentId == row.Id));
+                        item.Value.TrySetResult(result);
                         continue;
                     }
                     try

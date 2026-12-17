@@ -192,7 +192,9 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc/>
         public void Dispose()
         {
-            // The engine owns no connections between calls; the drivers and services belong to the server.
+            // The engine owns no connections between calls; the drivers and services belong to the server. Only what it left to be
+            // destroyed is still at work.
+            Deletes.Sweeper.Dispose();
         }
 
         #endregion
@@ -303,6 +305,7 @@ namespace PepperX.Core.Database.Postgresql
                         await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         committed = true;
                         done = session;
+                        await session.ReadBackAfterCommitAsync().ConfigureAwait(false);
                     }
                     catch (Exception ex) when (!committed && attempt < RetriesAfter(locked) && IsTransient(ex))
                     {
@@ -347,6 +350,11 @@ namespace PepperX.Core.Database.Postgresql
         {
             return Deletes.FinishTombstonedAsync(tomb, CancellationToken.None);
         }
+
+        /// <summary>
+        /// Whether anybody gets events.
+        /// </summary>
+        internal bool PublishesEvents => _Events != null && _Events.Active;
 
         /// <summary>
         /// Publish an event.
