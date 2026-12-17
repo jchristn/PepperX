@@ -547,7 +547,7 @@ namespace PepperX.Server.Api.Resp
                     state.Transaction.QueueFailed = true;
                     return Reject(name, limit);
                 }
-                if (target.IsDenyOom && _Store != null && !HasMemoryFor())
+                if (target.IsDenyOom && _Store != null && !await HasMemoryForAsync(token).ConfigureAwait(false))
                 {
                     _Store.Statistics.RecordOomRejection();
                     state.Transaction.QueueFailed = true;
@@ -716,7 +716,7 @@ namespace PepperX.Server.Api.Resp
             state.LastCommandUtc = DateTime.UtcNow;
             state.CommandCount++;
 
-            if (!inExec && target.IsDenyOom && _Store != null && !HasMemoryFor())
+            if (!inExec && target.IsDenyOom && _Store != null && !await HasMemoryForAsync(token).ConfigureAwait(false))
             {
                 _Store.Statistics.RecordOomRejection();
                 return Reject(target.Name, RedisErrors.OutOfMemory);
@@ -1161,7 +1161,7 @@ namespace PepperX.Server.Api.Resp
                 foreach (IReadOnlyList<byte[]> q in queued)
                 {
                     RespCommandSpec? spec;
-                    if (Resolve(q, out spec) == null && spec != null && spec.IsDenyOom && !HasMemoryFor())
+                    if (Resolve(q, out spec) == null && spec != null && spec.IsDenyOom && !await HasMemoryForAsync(token).ConfigureAwait(false))
                     {
                         _Store.Statistics.RecordOomRejection();
                         state.Transaction.EndMulti();
@@ -1446,6 +1446,21 @@ namespace PepperX.Server.Api.Resp
                 // MCP's command source does not say which of its two listeners the request came to.
                 case CommandSourceEnum.Mcp: return AnalyticsProtocolEnum.McpHttp;
                 default: return AnalyticsProtocolEnum.Resp;
+            }
+        }
+
+        private async ValueTask<bool> HasMemoryForAsync(CancellationToken token)
+        {
+            if (HasMemoryFor()) return true;
+            if (_Store!.EvictionPolicy == EvictionPolicyEnum.NoEviction) return false;
+
+            // Redis never meets a key in use. Here a script can hold those that could be evicted, so wait for it, without locks.
+            MemoryRoomWait room = new MemoryRoomWait(_Store.Evictor);
+            while (true)
+            {
+                MemoryRoomEnum settled = room.TrySettle(null);
+                if (settled != MemoryRoomEnum.Busy) return settled == MemoryRoomEnum.Available;
+                await room.WaitAsync(token).ConfigureAwait(false);
             }
         }
 

@@ -1044,6 +1044,8 @@ Things to know when you write scripts:
 - In Memory mode, memory is compared with `maxmemory` once, after the eviction that comes before a script, as in Redis. For a `MULTI`
   with scripts that happens once for the whole transaction. A script that starts below the limit may go above it. One that starts above it gets
   `OOM` at its first write, unless it has the flag `allow-oom`. With an eviction policy that finds keys to evict it does not get `OOM`.
+  When all keys that could be evicted are in use, for example by a long script in another database, a script, an `EXEC` with a script,
+  and any command that adds data wait for up to a second, without holding locks, and only then get `OOM`.
 - `SCRIPT DEBUG YES` and `SYNC` are refused. There is no debugger.
 - Upgrade every node before applications start to use scripts. Older nodes do not know the commands.
 
