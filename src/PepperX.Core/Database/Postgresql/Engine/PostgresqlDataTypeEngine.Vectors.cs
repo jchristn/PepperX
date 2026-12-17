@@ -439,12 +439,13 @@ namespace PepperX.Core.Database.Postgresql
 
             string version = e.Id + ":" + e.Version.ToString(CultureInfo.InvariantCulture);
             TaskCompletionSource<VectorSet?> mine = new TaskCompletionSource<VectorSet?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            TaskCompletionSource<VectorSet?> first = _VectorRebuilds.GetOrAdd(version, mine);
-            if (!ReferenceEquals(first, mine))
+            while (true)
             {
+                TaskCompletionSource<VectorSet?> first = _VectorRebuilds.GetOrAdd(version, mine);
+                if (ReferenceEquals(first, mine)) break;
                 VectorSet? shared = await first.Task.WaitAsync(token).ConfigureAwait(false);
-                // Null when the other caller failed or gave up.
-                return shared ?? await RebuildVectorSetAsync(s, e, token).ConfigureAwait(false);
+                if (shared != null) return shared;
+                // The other caller failed or gave up. One of those that waited is the next.
             }
 
             VectorSet? set = null;

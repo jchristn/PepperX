@@ -14,10 +14,12 @@ namespace Test.Shared.Suites
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Vectors;
     using PepperX.Core.Database.Postgresql;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
+    using PepperX.Core.Models;
     using Test.Shared.Scripting;
     using Touchstone.Core;
 
@@ -47,7 +49,8 @@ namespace Test.Shared.Suites
             { "T-SRAC-14", "Durable only (commit)" },
             { "T-SRAC-15", "Durable only (commit)" },
             { "T-SRAC-16", "Durable only (graph cache)" },
-            { "T-SRAC-17", "Durable only (extent files)" }
+            { "T-SRAC-17", "Durable only (extent files)" },
+            { "T-SRAC-18", "Durable only (graph cache)" }
         };
 
         #endregion
@@ -97,7 +100,8 @@ namespace Test.Shared.Suites
                 Case("T-SRAC-14", "FLUSHDB and FLUSHALL of very many keys in a script and in MULTI: no memory for each key, a quick reply, events in order", FlushManyAsync),
                 Case("T-SRAC-15", "The places and the memory of a script are free at its commit, and what it deleted goes afterwards", FreeAtCommitAsync),
                 Case("T-SRAC-16", "A transaction keeps one graph of each vector set, right after every undo, and readers share one rebuild", VectorGraphsAsync),
-                Case("T-SRAC-17", "Large values that plain commands make in MULTI go to their files early, and an undo takes the files away", EarlyFilesAsync)
+                Case("T-SRAC-17", "Large values that plain commands make in MULTI go to their files early, and an undo takes the files away", EarlyFilesAsync),
+                Case("T-SRAC-18", "A graph that a transaction only read is not shared again after its commit, also between nodes, and a lost rebuild has one successor", GraphsOfOthersAsync)
             });
         }
 
@@ -1054,6 +1058,112 @@ namespace Test.Shared.Suites
                 Check.Equal(rebuilds + 1, engine.VectorRebuildCount, "rebuilds for 16 readers");
             }
             foreach (RespPushClient reader in readers) reader.Dispose();
+        }
+
+        private static async Task GraphsOfOthersAsync(CancellationToken token)
+        {
+            await using TwoNodeCluster cluster = await TwoNodeCluster.StartAsync(null, token).ConfigureAwait(false);
+            PostgresqlDataTypeEngine[] engines = new PostgresqlDataTypeEngine[] { cluster.NodeA.DurableEngine!, cluster.NodeB.DurableEngine! };
+            foreach (PostgresqlDataTypeEngine each in engines) each.VectorExactScanThreshold = 0;
+            PostgresqlDataTypeEngine engine = engines[0];
+            using RespPushClient client = await ConnectAsync(cluster.RespPortA, 9, token).ConfigureAwait(false);
+            for (int i = 0; i < 20; i++) await client.CommandAsync(VectorCommand("v", "e" + i, i, 4)).ConfigureAwait(false);
+
+            // A transaction has read the graph and commits. Before it gets on, another command takes the graph, changes it, and fails.
+            Extent row = new Extent { Id = "shared", Version = 7, ValueType = ValueTypeEnum.VectorSet };
+            foreach (bool undone in new bool[] { false, true })
+            {
+                VectorSet graph = new VectorSet(2, VectorQuantizationEnum.NoQuant, 16);
+                graph.Upsert(new float[] { 1, 2 }, new byte[] { 1 }, null, 200);
+                engine.VectorGraphs.Put(row.Id, row.Version, graph);
+                TransactionVectorGraphs reader = new PostgresqlEngineSession(engine, null!, null!, true).VectorGraphs;
+                Check.True(ReferenceEquals(graph, reader.Find(row, false)), "the shared graph");
+                reader.EndCommand(false);
+                if (undone)
+                {
+                    // It wanted to write, and did not.
+                    Check.True(ReferenceEquals(graph, reader.Find(row, true)), "the shared graph, to write");
+                    Check.False(engine.VectorGraphs.TryGet(row.Id, row.Version, out VectorSet? _), "nobody finds a graph that may change");
+                    reader.Unchanged(row);
+                    reader.EndCommand(false);
+                    reader.Publish();
+                    Check.True(engine.VectorGraphs.TryGet(row.Id, row.Version, out VectorSet? _), "a graph that did not change is shared again");
+                    continue;
+                }
+                engine.VectorGraphs.Remove(row.Id);
+                graph.Upsert(new float[] { 3, 4 }, new byte[] { 2 }, null, 200);
+                reader.Publish();
+                Check.False(engine.VectorGraphs.TryGet(row.Id, row.Version, out VectorSet? _), "a graph of somebody else is shared");
+            }
+
+            // The first of the readers that wait for a rebuild gives up. The others still need only one.
+            List<RespPushClient> clients = new List<RespPushClient>();
+            for (int i = 0; i < 8; i++) clients.Add(await ConnectAsync(i % 2 == 0 ? cluster.RespPortA : cluster.RespPortB, 9, token).ConfigureAwait(false));
+            DataTypeContainer container = new DataTypeContainer(await ContainerIdAsync(engine, "v", token).ConfigureAwait(false), "db9");
+            DataTypeContext context = new DataTypeContext(container);
+            VectorSimilarityRequest near = new VectorSimilarityRequest { Key = "v", Element = Encoding.UTF8.GetBytes("e1") };
+            int cancelled = 0;
+            for (int round = 0; round < 60; round++)
+            {
+                engine.VectorGraphs.Clear();
+                long rebuilds = engine.VectorRebuildCount;
+                using CancellationTokenSource first = new CancellationTokenSource();
+                Task<VectorSimilarityResult> leaving = engine.VectorSimilarityAsync(context, near, first.Token);
+                List<Task<VectorSimilarityResult>> staying = new List<Task<VectorSimilarityResult>>();
+                for (int i = 0; i < 12; i++) staying.Add(engine.VectorSimilarityAsync(context, near, token));
+                SpinWait.SpinUntil(() => engine.VectorRebuildCount > rebuilds, 1000);
+                first.Cancel();
+                try
+                {
+                    await leaving.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    cancelled++;
+                }
+                foreach (Task<VectorSimilarityResult> each in staying) Check.Equal(10, (await each.ConfigureAwait(false)).Items.Count, "answers");
+                Check.True(engine.VectorRebuildCount - rebuilds <= 2, "rebuilds after the first gave up: " + (engine.VectorRebuildCount - rebuilds));
+            }
+            Console.WriteLine("T-SRAC-18: the first reader gave up in " + cancelled + " of 60 rounds");
+
+            // Both nodes read, write, and fail.
+            string add = "redis.call('vadd', 'v', 'VALUES', 4, ARGV[1], 1, 2, 3, ARGV[2], 'NOQUANT') ";
+            DateTime end = DateTime.UtcNow.AddSeconds(8);
+            await Task.WhenAll(clients.Select((each, n) => Task.Run(async () =>
+            {
+                Random random = new Random(n);
+                while (DateTime.UtcNow < end)
+                {
+                    string element = "e" + random.Next(30);
+                    string number = random.Next(100).ToString(CultureInfo.InvariantCulture);
+                    switch (random.Next(6))
+                    {
+                        case 0: await each.CommandAsync("EVAL", "redis.call('vsim', 'v', 'ELE', 'e1') return redis.call('incr', 'n')", "0").ConfigureAwait(false); break;
+                        case 1: await each.CommandAsync("EVAL", add + "redis.call('setrange', 'big', 100000000, 'x')", "0", number, "ghost" + n).ConfigureAwait(false); break;
+                        case 2: await each.CommandAsync("EVAL", add, "0", number, element).ConfigureAwait(false); break;
+                        case 3: await each.CommandAsync(VectorCommand("v", element, random.Next(), 4)).ConfigureAwait(false); break;
+                        case 4: if (element != "e1") await each.CommandAsync("VREM", "v", element).ConfigureAwait(false); break;
+                        default:
+                            string found = await each.CommandAsync("VSIM", "v", "VALUES", "4", "1", "2", "3", "4", "COUNT", "50").ConfigureAwait(false);
+                            Check.False(found.Contains("ghost", StringComparison.Ordinal), "an element that was never written: " + found);
+                            break;
+                    }
+                }
+            }, token))).ConfigureAwait(false);
+            foreach (PostgresqlDataTypeEngine each in engines)
+            {
+                using RespPushClient last = await ConnectAsync(each == engine ? cluster.RespPortA : cluster.RespPortB, 9, token).ConfigureAwait(false);
+                await last.CommandAsync("VSIM", "v", "VALUES", "4", "1", "2", "3", "4").ConfigureAwait(false);
+                await GraphMatchesAsync(each, "v", true, "both nodes", token).ConfigureAwait(false);
+            }
+            foreach (RespPushClient each in clients) each.Dispose();
+        }
+
+        private static async Task<string> ContainerIdAsync(PostgresqlDataTypeEngine engine, string key, CancellationToken token)
+        {
+            await using NpgsqlCommand find = engine.Pg.DataSource.CreateCommand("SELECT container_id FROM extents WHERE state = 'Active' AND object_key = convert_to(@key, 'UTF8');");
+            find.Parameters.AddWithValue("key", key);
+            return (string)(await find.ExecuteScalarAsync(token).ConfigureAwait(false))!;
         }
 
         private static async Task EarlyFilesAsync(CancellationToken token)

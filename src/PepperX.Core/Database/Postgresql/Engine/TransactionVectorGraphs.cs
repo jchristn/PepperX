@@ -60,11 +60,13 @@ namespace PepperX.Core.Database.Postgresql
                 if (entry.Extent.Version == extent.Version) set = entry.Set;
                 else Drop(extent.Id);
             }
-            if (set == null && _Shared.TryGet(extent.Id, extent.Version, out set) && set != null) Keep(extent, set);
+            if (set == null && _Shared.TryGet(extent.Id, extent.Version, out set) && set != null) KeepAs(extent, set, true);
             if (set != null && forWrite)
             {
+                // Nobody else can find it from here on, and nobody else has it: the key is locked.
                 _Shared.Remove(extent.Id);
                 _CommandUsed.Add(extent.Id);
+                if (_Entries.TryGetValue(extent.Id, out entry)) entry.IsShared = false;
             }
             return set;
         }
@@ -76,29 +78,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <param name="set">Graph.</param>
         internal void Keep(Extent extent, VectorSet set)
         {
-            _CommandUsed.Add(extent.Id);
-            if (_Refused.Contains(extent.Id)) return;
-            long bytes = set.AccountedBytes + (set.Count * _ElementBytes);
-            if (!_Entries.TryGetValue(extent.Id, out Entry? entry))
-            {
-                entry = new Entry(extent, set);
-                _Entries[extent.Id] = entry;
-            }
-            entry.Extent = extent;
-            entry.Set = set;
-            _Bytes += bytes - entry.Bytes;
-            entry.Bytes = bytes;
-            if (_Bytes > _MaxBytes) DropOthers(extent.Id);
-
-            if (_Session.Memory == null || !_Session.RunsScript) return;
-            if (bytes > entry.Held && !_Session.Memory.TryAdd(bytes - entry.Held))
-            {
-                Drop(extent.Id);
-                _Refused.Add(extent.Id);
-                return;
-            }
-            if (bytes < entry.Held) _Session.Memory.Release(entry.Held - bytes);
-            entry.Held = bytes;
+            KeepAs(extent, set, false);
         }
 
         /// <summary>
@@ -144,13 +124,14 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Share the graphs with other callers. Call after the commit.
+        /// Share the graphs that this transaction has loaded or changed. Call after the commit. The keys may be unlocked by then, so a
+        /// graph that others could find all the time is left out: somebody may be changing it right now.
         /// </summary>
         internal void Publish()
         {
             foreach (Entry entry in _Entries.Values)
             {
-                if (entry.Set.Count > 0) _Shared.Put(entry.Extent.Id, entry.Extent.Version, entry.Set);
+                if (!entry.IsShared && entry.Set.Count > 0) _Shared.Put(entry.Extent.Id, entry.Extent.Version, entry.Set);
             }
             _Entries.Clear();
         }
@@ -158,6 +139,34 @@ namespace PepperX.Core.Database.Postgresql
         #endregion
 
         #region Private-Methods
+
+        private void KeepAs(Extent extent, VectorSet set, bool isShared)
+        {
+            _CommandUsed.Add(extent.Id);
+            if (_Refused.Contains(extent.Id)) return;
+            long bytes = set.AccountedBytes + (set.Count * _ElementBytes);
+            if (!_Entries.TryGetValue(extent.Id, out Entry? entry))
+            {
+                entry = new Entry(extent, set);
+                _Entries[extent.Id] = entry;
+            }
+            entry.Extent = extent;
+            entry.Set = set;
+            entry.IsShared = isShared;
+            _Bytes += bytes - entry.Bytes;
+            entry.Bytes = bytes;
+            if (_Bytes > _MaxBytes) DropOthers(extent.Id);
+
+            if (_Session.Memory == null || !_Session.RunsScript) return;
+            if (bytes > entry.Held && !_Session.Memory.TryAdd(bytes - entry.Held))
+            {
+                Drop(extent.Id);
+                _Refused.Add(extent.Id);
+                return;
+            }
+            if (bytes < entry.Held) _Session.Memory.Release(entry.Held - bytes);
+            entry.Held = bytes;
+        }
 
         private void DropOthers(string extentId)
         {
@@ -182,6 +191,9 @@ namespace PepperX.Core.Database.Postgresql
             internal long Held { get; set; } = 0;
 
             internal bool IsNew { get; set; } = true;
+
+            // Others can find the graph too.
+            internal bool IsShared { get; set; } = false;
 
             internal Entry(Extent extent, VectorSet set)
             {
