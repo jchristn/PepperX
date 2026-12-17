@@ -202,7 +202,7 @@ A few environment variables override the file at startup:
 | `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` | `S3.DefaultChecksumAlgorithm`: `CRC64NVME` (default) or `None`, the checksum stored for a write that sends none |
 | `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES` | `S3.VerifyChunkSignatures`: `true` (default) checks streamed uploads' chunk and trailer signatures when `S3.AllowAnonymous` is false |
 | `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST` | `S3.AttestEncryptionAtRest`: `true` only when the extent volume is encrypted; then `x-amz-server-side-encryption: AES256` is accepted instead of refused |
-| `PEPPERX_RESP_SCRIPTING_*` | `Resp.Scripting.*`: `PEPPERX_RESP_SCRIPTING_ENABLED` (default `true`) runs Lua scripts over RESP; `_ALLOW_ON_COMMAND_INTERFACE` and `_ALLOW_ON_MCP` (both `false`) also over REST and WebSockets, and over MCP; `_FUNCTION_DIRECTORY` names a directory of libraries for Memory mode; the others are limits |
+| `PEPPERX_RESP_SCRIPTING_*` | `Resp.Scripting.*` (from v0.4.0): `PEPPERX_RESP_SCRIPTING_ENABLED` (default `true`) runs [Lua scripts](https://github.com/jchristn/PepperX/blob/main/docs/SCRIPTING.md) over RESP; `_ALLOW_ON_COMMAND_INTERFACE` and `_ALLOW_ON_MCP` (both `false`) also over REST and WebSockets, and over MCP; `_FUNCTION_DIRECTORY` names a directory of libraries for Memory mode; the others are limits |
 | `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`, `PEPPERX_MCP_HTTP_TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For` is trusted (addresses or CIDR ranges). Behind Warden, browser POST uploads need `S3.TrustedProxies` to include Warden and `PEPPERX_S3_BEHIND_WARDEN=true` |
 | `PEPPERX_TELEMETRY_ENABLED`, `PEPPERX_TELEMETRY_OTLP_ENDPOINT`, `PEPPERX_TELEMETRY_OTLP_PROTOCOL` | OpenTelemetry export |
 
@@ -257,6 +257,12 @@ object. Memory mode writes nothing to disk.
 All are configurable in `pepperx.json`; these are the defaults.
 
 ---
+
+## Upgrading to 0.4.0
+
+Copy the volumes, stop every Durable node, then start every node on `v0.4.0`. The first one applies schema migrations 11 to 13 (Lua
+scripts and function libraries). Let applications use scripts only when every node runs `v0.4.0`. See
+[Upgrading to 0.4.0](https://github.com/jchristn/PepperX/blob/main/docs/OPERATIONS.md#upgrading-to-040).
 
 ## Upgrading from 0.2.0, or from the first 0.3.0 images
 

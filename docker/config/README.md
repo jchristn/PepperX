@@ -97,7 +97,7 @@ function libraries) come on top of the node's other memory, so leave room for th
 `FunctionDirectory` is for Memory mode: mount a directory of `.lua` files and give its path inside the container. Every node of a
 cluster must have the same values.
 
-[docs/RESP_API.md](../../docs/RESP_API.md#lua-scripts) explains every setting and lists the environment variables
+[docs/RESP_API.md](../../docs/RESP_API.md#settings-and-limits) explains every setting and lists the environment variables
 (`PEPPERX_RESP_SCRIPTING_*`), which override the file.
 
 ## What not to put here

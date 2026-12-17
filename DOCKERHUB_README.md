@@ -85,7 +85,8 @@ schedule. See [VERSIONING.md](https://github.com/jchristn/PepperX/blob/main/docs
 **A fast single-node cache.** Memory mode keeps everything in RAM on one node, with Redis's eviction policies and a
 memory limit you can change without a restart.
 
-PepperX is not all of Redis (no Lua, ACLs, modules, Cluster protocol, or replication) and not all of S3 (no bucket
+PepperX runs Lua scripts and functions from v0.4.0
+([SCRIPTING.md](https://github.com/jchristn/PepperX/blob/main/docs/SCRIPTING.md)). It is not all of Redis (no ACLs, modules, Cluster protocol, or replication) and not all of S3 (no bucket
 policies or real ACLs, no KMS or customer-key encryption, no object lock, and no lifecycle rules beyond expiring old
 versions and incomplete uploads). A request that asks for one of those is refused rather than quietly ignored. The
 [README](https://github.com/jchristn/PepperX#what-it-is-not) lists the gaps.

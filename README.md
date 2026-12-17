@@ -52,7 +52,7 @@ copy, so there is nothing to synchronize.
 |---|---|---|
 | [**REST**](docs/REST_API.md) | 8000 | The complete surface. Application backends, admin tooling, and anything that speaks HTTP and JSON. Reads and writes every data type as JSON, and runs data-type commands and transactions without a Redis client. Ships an OpenAPI document and Swagger UI. |
 | [**S3**](docs/S3_API.md) | 8001 | Object storage for anything already built on S3 (data pipelines, backup and archive targets, sync tools, browser uploads), using the AWS CLI and SDKs at their default settings: streamed downloads of any size, multipart upload, checksums, conditional requests, user metadata, presigned URLs and POST uploads, path-style or virtual-hosted addressing, and bucket versioning. |
-| [**Redis RESP**](docs/RESP_API.md) | 6379 | Code that already speaks Redis: strings, every core and Redis 8 data type, the Query Engine, transactions, pub/sub, keyspace notifications, and blocking commands. |
+| [**Redis RESP**](docs/RESP_API.md) | 6379 | Code that already speaks Redis: strings, every core and Redis 8 data type, the Query Engine, transactions, Lua scripts and functions, pub/sub, keyspace notifications, and blocking commands. |
 | [**WebSockets**](docs/WEBSOCKETS_API.md) | 8002 | REST-equivalent operations over one long-lived connection, plus change notifications, for services doing high request volume without per-call HTTP overhead. |
 | [**MCP**](docs/MCP_API.md) | 8003 (HTTP), 8004 (TCP) | Tool access for LLM agents: store, read, search, and run data-type commands as discoverable tool calls, each with a full JSON Schema. |
 
@@ -313,9 +313,9 @@ access control and business logic. PepperX.Warden is that layer, built in this r
   its own access control: your application, or [PepperX.Warden](#pepperxwarden). See [Security](#security).
 - **Not all of Redis.** Durable mode pays a PostgreSQL transaction per command, so it is slower than
   Redis and is chosen for persistence and multiple nodes, not latency. Memory mode is the low-latency
-  mode, but it is one node with no persistence. Both run Lua scripts
-  and functions (`EVAL`, `FUNCTION`). Neither supports ACLs, loading third-party modules (`MODULE LOAD`), the Redis Cluster protocol,
-  replication, sharded pub/sub, `MONITOR`, or `WAIT`. Memory-mode persistence is not available. [RESP_API.md](docs/RESP_API.md) lists every command and every known difference.
+  mode, but it is one node with no persistence. Both run Lua scripts and functions
+  ([SCRIPTING.md](docs/SCRIPTING.md)). Neither supports ACLs, loading third-party modules (`MODULE LOAD`), the Redis Cluster
+  protocol, replication, `MONITOR`, or `WAIT`. Memory-mode persistence is not available. [RESP_API.md](docs/RESP_API.md) lists every command and every known difference.
 - **Not a full S3.** PepperX implements the parts of S3 that object clients use every day, and refuses the rest
   rather than pretend. There are no bucket policies, no real ACLs (every bucket reports Object Ownership
   `BucketOwnerEnforced`, and an ACL other than the owner's full control is `400 AccessControlListNotSupported`),
@@ -336,6 +336,7 @@ access control and business logic. PepperX.Warden is that layer, built in this r
 | **Redis 8 types** | JSON documents (JSONPath and legacy paths), Bloom and Cuckoo filters, Count-min sketches, Top-K, t-digest, time series with labels and compaction rules, and vector sets with quantization and filtered similarity search. `DUMP` and `RESTORE` use Redis's format for every type, so values move between Redis and PepperX. |
 | **Query Engine** | `FT.CREATE`, `FT.SEARCH`, `FT.AGGREGATE`, and the rest of `FT.*` over hashes and JSON documents: text, tag, numeric, geo, and vector fields. The index is updated in the same atomic step as the write that changes a key, on every protocol. See [SEARCH.md](docs/SEARCH.md). |
 | **Server features** | `MULTI`/`EXEC`/`WATCH` transactions, pub/sub, keyspace notifications (also fired by REST, S3, WebSocket, and MCP writes, expiry, and eviction), and blocking commands. In Durable mode all four work across nodes. |
+| **Lua scripts and functions** | `EVAL`, `EVALSHA`, `SCRIPT`, `FCALL`, and `FUNCTION` as in Redis 8.12, in both modes, with limits for time and memory. BullMQ, Redisson, asynq, Sidekiq, redis-py's locks, and node-redlock are tested against it. In Durable mode a script is atomic across nodes, and one that is stopped is undone. On by default over RESP, off over REST, WebSockets, and MCP. See [SCRIPTING.md](docs/SCRIPTING.md). |
 | **Binary-safe keys** | A key is a byte string, as in Redis: keys that are not valid UTF-8 and the empty key work over RESP and the command interface in both modes, and the JSON protocols carry such keys as `KeyBase64`. See [RESP_API.md](docs/RESP_API.md#keys-and-values). |
 | **JSON on every protocol** | REST, S3, WebSockets, and MCP read any structured value as a JSON envelope and write one by sending the same envelope. REST, WebSockets, and MCP also run single commands and atomic transactions through a command interface. |
 | **Memory mode** | One node, everything in memory, with `Storage.Memory.MaxMemoryBytes` and Redis's eviction policies (`noeviction`, `allkeys-lru`, `allkeys-lfu`, `allkeys-random`, `volatile-lru`, `volatile-lfu`, `volatile-random`, `volatile-ttl`), changeable without a restart. |
@@ -397,7 +398,7 @@ Only Switchboard publishes ports, on PepperX's usual layout.
 ```bash
 docker compose up -d
 curl http://127.0.0.1:8000/v1.0/api/health
-# {"Status":"Healthy","Product":"PepperX","Version":"0.3.0","Mode":"Durable"}
+# {"Status":"Healthy","Product":"PepperX","Version":"0.4.0","Mode":"Durable"}
 ```
 
 | | |
@@ -641,7 +642,7 @@ Want a populated stack? `./factory/reset.sh --warden` deletes everything, restar
 images (`linux/amd64` and `linux/arm64/v8`) to Docker Hub with Docker Build Cloud:
 
 ```bash
-./build-all.sh v0.3.0          # build-all.bat on Windows
+./build-all.sh v0.4.0          # build-all.bat on Windows
 ```
 
 That builds `jchristn77/pepperx-server`, `jchristn77/pepperx-dashboard`, `jchristn77/pepperx-warden`, and
@@ -650,7 +651,7 @@ That builds `jchristn77/pepperx-server`, `jchristn77/pepperx-dashboard`, `jchris
 use `docker build` as above; [`docker/README.md`](docker/README.md#running-a-local-build) shows how to run it.
 
 **Upgrading.** Read the release's CHANGELOG entry. A release that changes the schema (0.1.x to 0.2.0,
-0.2.0 to 0.3.0) needs every node stopped first; do not mix versions against one database. If you pulled the 0.3.0
+0.2.0 to 0.3.0, 0.3.0 to 0.4.0) needs every node stopped first; do not mix versions against one database. If you pulled the 0.3.0
 images on or before 2026-12-16, pull again: the republished images add schema migrations 9 and 10 and fix a crash of
 Durable nodes under their first load, and every Durable node must move to them together. See
 [Operations: Upgrading](docs/OPERATIONS.md#upgrading) and `docker/update.sh`.
@@ -776,6 +777,7 @@ See [WARDEN.md](docs/WARDEN.md#authentication) and [Operations: Security](docs/O
 | [REST API](docs/REST_API.md) | The complete surface |
 | [S3](docs/S3_API.md), [RESP](docs/RESP_API.md), [WebSockets](docs/WEBSOCKETS_API.md), [MCP](docs/MCP_API.md) | Per-protocol references, each with a "Through Warden" section |
 | [Data types](docs/DATA_TYPES.md) | Every type, the JSON envelope, how each protocol reads and writes it, and the command interface |
+| [Scripting](docs/SCRIPTING.md) | Lua scripts and functions for application developers: examples, client libraries, job queues, limits, errors |
 | [Search](docs/SEARCH.md) | The Query Engine (`FT.*`) |
 | [Memory mode](docs/MEMORY_MODE.md) | Choosing a mode, memory limits and eviction, sizing, and moving from Redis |
 | [Versioning](docs/VERSIONING.md) | Object versioning: versions, delete markers, retention, and how each protocol reads them |
