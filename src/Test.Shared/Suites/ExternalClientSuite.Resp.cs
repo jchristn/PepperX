@@ -246,6 +246,28 @@ namespace Test.Shared.Suites
                 Same("0 failed, 0 skipped", LastLine(result.Output), "interop.mjs summary");
             });
 
+            add("T-EXT-170", "redis-py: tests/redis-py/locks.py, Lock and registered scripts under RESP2 and RESP3", Tools(ExternalToolEnum.Python), async c =>
+            {
+                ExternalTool python = await InteropPackages.RedisPyAsync(c.Token);
+                string script = ClientPins.RepositoryPath("tests", "redis-py", "locks.py") ?? throw new InvalidOperationException("tests/redis-py/locks.py not found");
+                ExternalRunRequest request = new ExternalRunRequest("-I", script, "--port", c.Server.RespPort.ToString(CultureInfo.InvariantCulture), "--db", "12");
+                request.Timeout = TimeSpan.FromMinutes(5);
+                ExternalRunResult result = await python.RunAsync(request, c.Token);
+                Ok(result, "locks.py");
+                Same("8 passed, 0 failed", LastLine(result.Output), "locks.py summary");
+            });
+
+            add("T-EXT-171", "BullMQ and node-redlock: tests/script-clients/check.mjs", Tools(ExternalToolEnum.Node, ExternalToolEnum.Npm), async c =>
+            {
+                string dir = await InteropPackages.ScriptClientsAsync(c.Token);
+                ExternalRunRequest request = new ExternalRunRequest(Path.Combine(dir, "check.mjs"), "--port", c.Server.RespPort.ToString(CultureInfo.InvariantCulture), "--db", "12");
+                request.WorkDirectory = dir;
+                request.Timeout = TimeSpan.FromMinutes(5);
+                ExternalRunResult result = await Tool(ExternalToolEnum.Node).RunAsync(request, c.Token);
+                Ok(result, "check.mjs");
+                Same("7 passed, 0 failed", LastLine(result.Output), "check.mjs summary");
+            });
+
             add("T-EXT-54", "Newman: the Postman collection runs with no failed request or assertion", Tools(ExternalToolEnum.Newman), async c =>
             {
                 string collection = ClientPins.RepositoryPath("postman", "PepperX.postman_collection.json") ?? throw new InvalidOperationException("postman collection not found");

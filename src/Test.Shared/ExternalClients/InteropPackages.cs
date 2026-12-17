@@ -160,12 +160,31 @@ namespace Test.Shared.ExternalClients
         /// </summary>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Directory.</returns>
-        public static async Task<string> IoredisAsync(CancellationToken token)
+        public static Task<string> IoredisAsync(CancellationToken token)
         {
-            string source = ClientPins.RepositoryPath("tests", "ioredis") ?? throw new InvalidOperationException("tests/ioredis not found");
+            return NodeAsync("ioredis", "interop.mjs", token);
+        }
+
+        /// <summary>
+        /// A directory holding <c>check.mjs</c> with BullMQ and node-redlock installed beside it.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Directory.</returns>
+        public static Task<string> ScriptClientsAsync(CancellationToken token)
+        {
+            return NodeAsync("script-clients", "check.mjs", token);
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static async Task<string> NodeAsync(string folder, string script, CancellationToken token)
+        {
+            string source = ClientPins.RepositoryPath("tests", folder) ?? throw new InvalidOperationException("tests/" + folder + " not found");
             string lockFile = Path.Combine(source, "package-lock.json");
             string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(lockFile))).Substring(0, 12).ToLowerInvariant();
-            string dir = Path.Combine(CacheRoot, "ioredis-" + hash);
+            string dir = Path.Combine(CacheRoot, folder + "-" + hash);
 
             await _Gate.WaitAsync(token).ConfigureAwait(false);
             try
@@ -173,14 +192,14 @@ namespace Test.Shared.ExternalClients
                 Directory.CreateDirectory(dir);
                 File.Copy(Path.Combine(source, "package.json"), Path.Combine(dir, "package.json"), true);
                 File.Copy(lockFile, Path.Combine(dir, "package-lock.json"), true);
-                File.Copy(Path.Combine(source, "interop.mjs"), Path.Combine(dir, "interop.mjs"), true);
+                File.Copy(Path.Combine(source, script), Path.Combine(dir, script), true);
                 if (!Directory.Exists(Path.Combine(dir, "node_modules", "ioredis")))
                 {
                     ExternalTool npm = ExternalToolResolver.Resolve(ExternalToolEnum.Npm);
                     if (!npm.IsAvailable) throw new InvalidOperationException(npm.SkipReason);
                     ExternalRunRequest ci = new ExternalRunRequest("ci", "--no-audit", "--no-fund", "--loglevel=error") { WorkDirectory = dir, Timeout = TimeSpan.FromMinutes(5) };
                     ExternalRunResult result = await npm.RunAsync(ci, token).ConfigureAwait(false);
-                    if (result.ExitCode != 0) throw new InvalidOperationException("ioredis: npm ci failed: " + result.Describe());
+                    if (result.ExitCode != 0) throw new InvalidOperationException(folder + ": npm ci failed: " + result.Describe());
                 }
                 return dir;
             }

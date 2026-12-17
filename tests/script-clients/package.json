@@ -1,0 +1,15 @@
+{
+  "name": "pepperx-script-clients",
+  "version": "0.4.0",
+  "private": true,
+  "description": "BullMQ and node-redlock checks for PepperX: libraries that are built on Lua scripts.",
+  "type": "module",
+  "scripts": {
+    "check": "node check.mjs"
+  },
+  "dependencies": {
+    "bullmq": "6.7.15",
+    "ioredis": "5.11.1",
+    "redlock": "5.0.0-beta.2"
+  }
+}
