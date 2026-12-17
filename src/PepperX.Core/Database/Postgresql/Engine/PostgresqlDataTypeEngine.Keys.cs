@@ -670,6 +670,7 @@ namespace PepperX.Core.Database.Postgresql
         private Task QueueFlushEventsAsync(PostgresqlEngineSession s, DataTypeContainer container, string writer, NpgsqlTid first, NpgsqlTid last, CancellationToken token)
         {
             DateTime now = s.Now;
+            NpgsqlTid after = new NpgsqlTid(0, 0);
             return s.ReadBackAsync((cmd, prefix) =>
             {
                 cmd.CommandText = prefix + EngineQueries.TombstonedBy;
@@ -677,6 +678,7 @@ namespace PepperX.Core.Database.Postgresql
                 cmd.Parameters.AddWithValue("writer", writer);
                 cmd.Parameters.AddWithValue("first", NpgsqlDbType.Tid, first);
                 cmd.Parameters.AddWithValue("last", NpgsqlDbType.Tid, last);
+                cmd.Parameters.AddWithValue("after", NpgsqlDbType.Tid, after);
             }, row =>
             {
                 Extent gone = new Extent
@@ -689,6 +691,7 @@ namespace PepperX.Core.Database.Postgresql
                     Version = row.GetInt64(4),
                     ExpiresUtc = row.IsDBNull(5) ? null : Converters.AsUtc(row.GetDateTime(5))
                 };
+                after = row.GetFieldValue<NpgsqlTid>(6);
                 Publish(PostgresqlEngineSession.NewEvent(FlushEvent(gone, now), container, gone, "flushdb", null));
             }, token);
         }

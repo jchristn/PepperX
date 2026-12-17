@@ -1,6 +1,7 @@
 namespace Test.Shared.Suites
 {
     using System;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Data;
     using System.Diagnostics;
@@ -52,7 +53,8 @@ namespace Test.Shared.Suites
             { "T-SRAC-17", "Durable only (extent files)" },
             { "T-SRAC-18", "Durable only (graph cache)" },
             { "T-SRAC-19", "Durable only (commit)" },
-            { "T-SRAC-20", "Durable only (tables)" }
+            { "T-SRAC-20", "Durable only (tables)" },
+            { "T-SRAC-21", "Durable only (connections)" }
         };
 
         #endregion
@@ -105,7 +107,8 @@ namespace Test.Shared.Suites
                 Case("T-SRAC-17", "Large values that plain commands make in MULTI go to their files early, and an undo takes the files away", EarlyFilesAsync),
                 Case("T-SRAC-18", "A graph that a transaction only read is not shared again after its commit, also between nodes, and a lost rebuild has one successor", GraphsOfOthersAsync),
                 Case("T-SRAC-19", "After its commit a script keeps no value that it wrote, and does not wait for those who read what it deleted", ValuesGoAsync),
-                Case("T-SRAC-20", "FLUSHDB of a few keys takes no longer while very many deleted ones wait to be destroyed", FlushBesideAsync)
+                Case("T-SRAC-20", "FLUSHDB of a few keys takes no longer while very many deleted ones wait to be destroyed", FlushBesideAsync),
+                Case("T-SRAC-21", "Every event of FLUSHDB arrives once, also when PostgreSQL ends the connection meanwhile", FlushEventsSurviveAsync)
             });
         }
 
@@ -1349,6 +1352,39 @@ namespace Test.Shared.Suites
             Console.WriteLine("T-SRAC-20: FLUSHDB of 1 key " + one.ToString("F0", CultureInfo.InvariantCulture) + " ms, of 200 " + more.ToString("F0", CultureInfo.InvariantCulture) + " ms; beside " + left + " deleted rows " + oneBeside.ToString("F0", CultureInfo.InvariantCulture) + " and " + moreBeside.ToString("F0", CultureInfo.InvariantCulture) + " ms");
             Check.True(left > 200000, "rows left to destroy: " + left);
             Check.True(oneBeside < (one * 3) + 30 && moreBeside < (more * 3) + 30, "FLUSHDB takes longer: " + oneBeside + " and " + moreBeside + " ms");
+        }
+
+        private static async Task FlushEventsSurviveAsync(CancellationToken token)
+        {
+            const int rows = 5000;
+            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            NpgsqlDataSource database = server.Server.DurableEngine!.Pg.DataSource;
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            client.ReplyTimeout = TimeSpan.FromSeconds(60);
+            foreach (string way in new string[] { "plain", "EVAL" })
+            {
+                await OkAsync(client, "SET", "seed", "x").ConfigureAwait(false);
+                await SeedAsync(server, rows, token).ConfigureAwait(false);
+                ConcurrentDictionary<string, int> seen = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+                int count = 0;
+                int ended = 0;
+                Action<ObjectEvent> observer = evt =>
+                {
+                    if (evt.EventType != ObjectEventTypeEnum.Deleted) return;
+                    seen.AddOrUpdate(evt.Key, 1, (_, n) => n + 1);
+                    if (Interlocked.Increment(ref count) != 1500) return;
+                    // The connection that reads the rows is the one that has just run FETCH.
+                    using NpgsqlCommand end = database.CreateCommand("SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND query LIKE 'FETCH %';");
+                    ended = (int)(long)end.ExecuteScalar()!;
+                };
+                server.Server.Events!.AddObserver(observer);
+                await OkAsync(client, way == "plain" ? new string[] { "FLUSHDB" } : new string[] { "EVAL", "return redis.call('flushdb')", "0" }).ConfigureAwait(false);
+                server.Server.Events!.RemoveObserver(observer);
+                Check.Equal(1, ended, way + ": connections ended");
+                Check.Equal(rows + 1, seen.Count, way + ": keys with an event");
+                Check.Equal(rows + 1, count, way + ": events");
+                Check.Equal(0L, await LeftAsync(server, token).ConfigureAwait(false), way + ": rows left");
+            }
         }
 
         private static async Task ValuesGoAsync(CancellationToken token)
