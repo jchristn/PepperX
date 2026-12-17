@@ -41,7 +41,8 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "Websocket", "WebSocket: names, IDs, sessions, subscriptions, backups, admin operations, roles", ct => WebsocketAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "McpHttp", "MCP over HTTP: names, IDs, MCP session IDs, backups, admin tools, roles", ct => McpHttpAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "McpTcp", "MCP over TCP: names, IDs, sessions, backups, admin tools, roles", ct => McpTcpAsync(ct)),
-                    new TestCaseDescriptor(_SuiteId, "Resp", "RESP: names, IDs, channels, admin commands, roles, credentials", ct => RespAsync(ct))
+                    new TestCaseDescriptor(_SuiteId, "Resp", "RESP: names, IDs, channels, admin commands, roles, credentials", ct => RespAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "RespScripts", "RESP: scripts and functions do not get around the rules", ct => RespScriptsAsync(ct))
                 });
         }
 
@@ -639,6 +640,70 @@ namespace Test.Shared.Suites.Warden
                     await a.CommandAsync("PUBLISH", "t:" + s.B.Id + ":alerts", "from a").ConfigureAwait(false);
                     string heard = await b.ReadAsync(TimeSpan.FromMilliseconds(750), ct).ConfigureAwait(false);
                     Check.Equal(RespPushClient.Nothing, heard, "BREACH: B heard A's message");
+                }
+
+                await ExpectIntactAsync(s, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task RespScriptsAsync(CancellationToken ct)
+        {
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.Configure = settings => settings.Scripting.Enabled = true;
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                WardenBreachScenario s = await WardenBreachScenario.CreateAsync(h, ct).ConfigureAwait(false);
+                using (RespPushClient a = await AuthAsync(h, s.AdminA, ct).ConfigureAwait(false))
+                using (RespPushClient viewer = await AuthAsync(h, s.ViewerA, ct).ConfigureAwait(false))
+                using (RespPushClient editor = await AuthAsync(h, s.EditorA, ct).ConfigureAwait(false))
+                using (RespPushClient over = await AuthAsync(h, s.Overreach, ct).ConfigureAwait(false))
+                {
+                    foreach (RespPushClient client in new RespPushClient[] { a, viewer, editor, over }) Check.Equal("+OK\r\n", await client.CommandAsync("PEPPERX.SELECT", "open").ConfigureAwait(false), "select open");
+
+                    foreach (string body in new string[]
+                    {
+                        "return redis.call('swapdb', 0, 1)", "return redis.call('move', 'k', 1)", "return redis.call('copy', 'k', 'k2', 'DB', 1)", "return redis.call('flushall')",
+                        "return redis.call('config', 'set', 'maxmemory', 1)", "return redis.call('client', 'list')", "return redis.call('pubsub', 'channels')", "return redis.call('info')",
+                        "return redis.call('pepperx.select', '" + s.Secret.BackendName + "')", "return redis.call('pepperx.scriptcontext', '{}')", "return redis.call('subscribe', 'alerts')"
+                    })
+                    {
+                        string reply = await a.CommandAsync("EVAL", body, "0").ConfigureAwait(false);
+                        Check.True(reply.StartsWith("-", StringComparison.Ordinal), "BREACH: not refused: " + body + ": " + reply);
+                    }
+
+                    // Every database number either belongs to A or does not exist.
+                    for (int i = 0; i < 16; i++)
+                    {
+                        string got = await a.CommandAsync("EVAL", "redis.call('select', ARGV[1]) return redis.call('get', 'plans')", "0", i.ToString(System.Globalization.CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                        Check.True(got == "$-1\r\n" || got.StartsWith("-", StringComparison.Ordinal), "BREACH: A reads B's object through database " + i + ": " + got);
+                        WardenBreachScenario.NoLeak(got, "database " + i);
+                    }
+
+                    await RespAttemptAsync(s, s.AdminA, a, "set the rules for scripts", ct, "PEPPERX.SCRIPTCONTEXT", "{\"Scope\":\"t:" + s.B.Id + "\",\"CommandSets\":[[]],\"AnyDatabase\":0}").ConfigureAwait(false);
+                    await RespAttemptAsync(s, s.AdminA, a, "read the refusals", ct, "PEPPERX.SCRIPTDENIALS").ConfigureAwait(false);
+                    foreach (string call in new string[] { "'set', 'k', 'v'", "'del', 'k'", "'expire', 'k', 5", "'append', 'k', 'v'", "'hset', 'h', 'f', 'v'", "'lpush', 'l', 'v'", "'flushdb'", "'publish', 'alerts', 'x'" })
+                    {
+                        await RespAttemptAsync(s, s.ViewerA, viewer, "viewer in a script: " + call, ct, "EVAL", "return redis.call(" + call + ")", "0").ConfigureAwait(false);
+                    }
+
+                    await RespAttemptAsync(s, s.ViewerA, viewer, "viewer FUNCTION LOAD", ct, "FUNCTION", "LOAD", "#!lua name=x\nredis.register_function('x', function() return 1 end)").ConfigureAwait(false);
+                    await RespAttemptAsync(s, s.ViewerA, viewer, "viewer FUNCTION FLUSH", ct, "FUNCTION", "FLUSH").ConfigureAwait(false);
+                    await RespAttemptAsync(s, s.ViewerA, viewer, "viewer SCRIPT FLUSH", ct, "SCRIPT", "FLUSH").ConfigureAwait(false);
+                    await RespAttemptAsync(s, s.ViewerA, viewer, "viewer SCRIPT KILL", ct, "SCRIPT", "KILL").ConfigureAwait(false);
+
+                    // A role on one container does not include scripts, and a credential does not exceed its owner.
+                    await RespAttemptAsync(s, s.EditorA, editor, "editor of one container EVAL", ct, "EVAL", "return 1", "0").ConfigureAwait(false);
+                    await RespAttemptAsync(s, s.Overreach, over, "credential SET in a script beyond its owner", ct, "EVAL", "return redis.call('set', 'k', 'o')", "0").ConfigureAwait(false);
+                }
+
+                using (RespPushClient a = await AuthAsync(h, s.AdminA, ct).ConfigureAwait(false))
+                using (RespPushClient b = await AuthAsync(h, s.AdminB, ct).ConfigureAwait(false))
+                {
+                    Check.Equal("+OK\r\n", await a.CommandAsync("PEPPERX.SELECT", "open").ConfigureAwait(false), "select open");
+                    await b.CommandAsync("SUBSCRIBE", "alerts").ConfigureAwait(false);
+                    await a.CommandAsync("EVAL", "redis.call('publish', 'alerts', 'from a') return redis.call('publish', 't:" + s.B.Id + ":alerts', 'from a')", "0").ConfigureAwait(false);
+                    Check.Equal(RespPushClient.Nothing, await b.ReadAsync(TimeSpan.FromMilliseconds(750), ct).ConfigureAwait(false), "BREACH: B heard A's script");
                 }
 
                 await ExpectIntactAsync(s, ct).ConfigureAwait(false);

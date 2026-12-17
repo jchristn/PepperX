@@ -102,6 +102,34 @@ namespace Test.Shared.Suites.Warden
                         return Task.CompletedTask;
                     }),
 
+                    new TestCaseDescriptor("WardenSettings", "Scripting", "Scripting is off by default, range-checked, and settable from the environment", _ =>
+                    {
+                        WardenSettings settings = new WardenSettings();
+                        Check.False(settings.Scripting.Enabled, "off");
+                        Check.False(settings.Scripting.AuditFunctionSource, "no source in the audit");
+                        Check.False(settings.Scripting.AllowLog, "no script logging");
+                        Check.Equal(4, settings.Scripting.MaxConcurrentPerTenant, "concurrent");
+                        Check.Equal(5000, settings.Scripting.MaxDurationMs, "duration");
+                        Check.Throws<ArgumentOutOfRangeException>(() => settings.Scripting.MaxConcurrentPerTenant = -1, "concurrent -1");
+                        Check.Throws<ArgumentOutOfRangeException>(() => settings.Scripting.MaxConcurrentPerTenant = 1025, "concurrent 1025");
+                        Check.Throws<ArgumentOutOfRangeException>(() => settings.Scripting.MaxDurationMs = -1, "duration -1");
+                        Check.Throws<ArgumentOutOfRangeException>(() => settings.Scripting.MaxDurationMs = 600001, "duration 600001");
+                        Dictionary<string, string> environment = new Dictionary<string, string>
+                        {
+                            { "PEPPERX_WARDEN_SCRIPTING_ENABLED", "true" },
+                            { "PEPPERX_WARDEN_SCRIPTING_MAX_CONCURRENT_PER_TENANT", "7" },
+                            { "PEPPERX_WARDEN_SCRIPTING_MAX_DURATION_MS", "0" },
+                            { "PEPPERX_WARDEN_SCRIPTING_AUDIT_FUNCTION_SOURCE", "true" },
+                            { "PEPPERX_WARDEN_SCRIPTING_ALLOW_LOG", "true" }
+                        };
+                        WardenSettingsManager.ApplyEnvironmentOverrides(settings, name => environment.TryGetValue(name, out string? value) ? value : null);
+                        Check.True(settings.Scripting.Enabled && settings.Scripting.AuditFunctionSource && settings.Scripting.AllowLog, "switches from the environment");
+                        Check.Equal(7, settings.Scripting.MaxConcurrentPerTenant, "concurrent from the environment");
+                        Check.Equal(0, settings.Scripting.MaxDurationMs, "duration from the environment");
+                        Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.ApplyEnvironmentOverrides(new WardenSettings(), name => name == "PEPPERX_WARDEN_SCRIPTING_ENABLED" ? "maybe" : null), "a switch that is not a boolean");
+                        Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.ApplyEnvironmentOverrides(new WardenSettings(), name => name == "PEPPERX_WARDEN_SCRIPTING_MAX_DURATION_MS" ? "600001" : null), "a duration out of range");
+                        return Task.CompletedTask;
+                    }),
                     new TestCaseDescriptor("WardenSettings", "DatabasePoolSize", "Database.MaxPoolSize defaults to 100, is range-checked, and caps every server provider's pool", _ =>
                     {
                         WardenSettings settings = new WardenSettings();

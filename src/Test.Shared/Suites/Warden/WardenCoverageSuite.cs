@@ -376,6 +376,18 @@ namespace Test.Shared.Suites.Warden
                 if (!exposed.Contains(name)) gaps.Add(new CoverageGap("RESP", name, "OperationScopeMap.DeniedRespCommands names a command PepperX does not accept (stale or misspelled)"));
             }
 
+            // With scripting enabled, every script command has a scope, except those that stay denied.
+            foreach (string name in OperationScopeMap.DeniedRespCommands)
+            {
+                bool always = name == "script|debug" || name.StartsWith("pepperx.", StringComparison.Ordinal);
+                if (always == OperationScopeMap.ScriptCommands.ContainsKey(name)) gaps.Add(new CoverageGap("RESP", name, always ? "must stay denied with scripting enabled" : "has no row in OperationScopeMap.BuildScripts"));
+            }
+
+            foreach (string name in OperationScopeMap.ScriptCommands.Keys)
+            {
+                if (!OperationScopeMap.DeniedRespCommands.Contains(name)) gaps.Add(new CoverageGap("RESP", name, "OperationScopeMap.BuildScripts has a row that DeniedRespCommands does not name"));
+            }
+
             foreach (string key in OperationScopeMap.RespServerCommands.Keys)
             {
                 if (!exposed.Contains(key)) gaps.Add(new CoverageGap("RESP", key, "map row names a command or subcommand PepperX does not accept (not in the P3 catalog or COMMAND LIST); it is unreachable (stale or misspelled)"));
