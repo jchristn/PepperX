@@ -82,8 +82,17 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// <summary>Build generation: a newer build cancels an older one.</summary>
         internal long Generation => Interlocked.Read(ref _Generation);
 
-        /// <summary>Durable: the change-log watermark (transaction id) the cache is synchronized to.</summary>
-        internal ulong SyncedXmin { get; set; } = 0;
+        /// <summary>Durable: the database snapshot that the cache is synchronized to (text).</summary>
+        internal string SyncedSnapshot { get; set; } = String.Empty;
+
+        /// <summary>
+        /// Durable: the transactions that had written keys and were open when the index had been created. The change log lacks what
+        /// they wrote before. Null when the creating node has not told yet.
+        /// </summary>
+        internal List<string>? EarlyWriters { get; set; } = new List<string>();
+
+        /// <summary>Durable: those of <see cref="EarlyWriters"/> that were still open when the cache was loaded. Empty when none.</summary>
+        internal List<string> Awaited { get; set; } = new List<string>();
 
         /// <summary>Durable: when the cache last synchronized.</summary>
         internal DateTime LastSyncUtc { get; set; } = DateTime.MinValue;
@@ -190,6 +199,25 @@ namespace PepperX.Core.DataTypes.Search.Engine
             {
                 _Lock.ExitWriteLock();
             }
+        }
+
+        /// <summary>
+        /// The keys that are in the index now.
+        /// </summary>
+        /// <returns>Keys.</returns>
+        internal List<string> IndexedKeys()
+        {
+            return Read(index => index.Keys());
+        }
+
+        /// <summary>
+        /// Whether a key is in the index now.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <returns>True when it is.</returns>
+        internal bool HasKey(string key)
+        {
+            return Read(index => index.Contains(key));
         }
 
         /// <summary>

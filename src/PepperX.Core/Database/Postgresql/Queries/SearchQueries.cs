@@ -6,8 +6,8 @@ namespace PepperX.Core.Database.Postgresql.Queries
     /// parses the same definition), synonyms in <c>search_synonyms</c>, dictionaries in <c>search_dictionaries</c>,
     /// and <c>search_catalog</c> carries a per-container version every catalog change bumps. Writes to hash and JSON
     /// values are logged in <c>search_changes</c> by triggers on <c>extents</c>, in the writing transaction, with the
-    /// transaction id; a node's index cache applies every change whose transaction id is at or above the oldest
-    /// transaction that was running when it last synchronized.
+    /// transaction id; a node's index cache remembers the snapshot of its last synchronization and applies the changes that
+    /// were not visible in it.
     /// </summary>
     internal static class SearchQueries
     {
@@ -33,15 +33,17 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string ListIndexes = "SELECT id, name, definition::text, aliases FROM search_indexes WHERE container_id = @c ORDER BY created_utc, name;";
 
         /// <summary>
-        /// Create an index. Parameters <c>@id</c>, <c>@c</c>, <c>@name</c>, <c>@def</c> (jsonb text).
+        /// Create an index. Parameters <c>@id</c>, <c>@c</c>, <c>@name</c>, <c>@def</c> (jsonb text). Its writers are not known yet
+        /// (<see cref="NoteWriters"/>).
         /// </summary>
         internal const string InsertIndex =
-            "INSERT INTO search_indexes (id, container_id, name, definition, state) VALUES (@id, @c, @name, @def::jsonb, 'Ready');";
+            "INSERT INTO search_indexes (id, container_id, name, definition, state) VALUES (@id, @c, @name, jsonb_set(@def::jsonb, '{writers}', 'null'), 'Ready');";
 
         /// <summary>
-        /// Replace an index's definition. Parameters <c>@id</c>, <c>@def</c>.
+        /// Replace an index's definition, but for the writers noted in it. Parameters <c>@id</c>, <c>@def</c>.
         /// </summary>
-        internal const string UpdateDefinition = "UPDATE search_indexes SET definition = @def::jsonb, last_update_utc = now() WHERE id = @id;";
+        internal const string UpdateDefinition =
+            "UPDATE search_indexes SET definition = jsonb_set(@def::jsonb, '{writers}', COALESCE(definition->'writers', '[]')), last_update_utc = now() WHERE id = @id;";
 
         /// <summary>
         /// Set an index's aliases. Parameters <c>@id</c>, <c>@aliases</c> text[].
@@ -90,21 +92,37 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string DeleteDictionaryTerm = "DELETE FROM search_dictionaries WHERE container_id = @c AND dictionary = @d AND term = @t;";
 
         /// <summary>
-        /// The snapshot's oldest running transaction id (text) and the database clock in Unix milliseconds.
+        /// The snapshot (text) and the database clock in Unix milliseconds.
         /// </summary>
-        internal const string SnapshotXmin =
-            "SELECT pg_snapshot_xmin(pg_current_snapshot())::text, (extract(epoch from clock_timestamp()) * 1000)::bigint;";
+        internal const string Snapshot =
+            "SELECT pg_current_snapshot()::text, (extract(epoch from clock_timestamp()) * 1000)::bigint;";
 
         /// <summary>
-        /// The snapshot's next transaction id (text): every transaction below it has started.
+        /// The transactions of this database that have written to <c>extents</c> and are still open, as virtual transaction ids. Each
+        /// holds its lock on the table until it ends. Unlike a snapshot, which has the transactions of every database of the server,
+        /// this names only those that can have changed a key.
         /// </summary>
-        internal const string SnapshotXmax = "SELECT pg_snapshot_xmax(pg_current_snapshot())::text;";
+        internal const string OpenWriters =
+            "SELECT DISTINCT virtualtransaction FROM pg_locks WHERE locktype = 'relation' AND mode = 'RowExclusiveLock' AND granted AND relation = 'extents'::regclass " +
+            "AND database = (SELECT oid FROM pg_database WHERE datname = current_database());";
 
         /// <summary>
-        /// Keys changed at or after a transaction id, oldest change first. Parameters <c>@c</c>, <c>@x</c> (text).
+        /// Keys changed since a snapshot, oldest transaction first, and whether the change was visible in that snapshot already.
+        /// Parameters <c>@c</c>, <c>@x</c> (the snapshot's text).
+        /// <para>Normally these are the changes of transactions that began after the snapshot. If one that was open then has committed
+        /// meanwhile, the changes of all later transactions follow it once more: the order of documents with equal scores is that of
+        /// the transaction ids, on every node, whenever it looked.</para>
         /// </summary>
         internal const string ChangesSince =
-            "SELECT object_key FROM search_changes WHERE container_id = @c AND xid >= @x::xid8 ORDER BY xid, changed_utc, object_key;";
+            "SELECT object_key, pg_visible_in_snapshot(xid, @x::pg_snapshot) FROM search_changes WHERE container_id = @c AND xid >= COALESCE(" +
+            "(SELECT late.xid FROM search_changes late WHERE late.container_id = @c AND late.xid = ANY(ARRAY(SELECT pg_snapshot_xip(@x::pg_snapshot))) ORDER BY late.xid LIMIT 1), " +
+            "pg_snapshot_xmax(@x::pg_snapshot)) ORDER BY xid, changed_utc, object_key;";
+
+        /// <summary>
+        /// Note which writers (<see cref="OpenWriters"/>) were open when an index had been created. Only this changes: another node can
+        /// have altered the index meanwhile. Parameters <c>@id</c>, <c>@writers</c> text[].
+        /// </summary>
+        internal const string NoteWriters = "UPDATE search_indexes SET definition = jsonb_set(definition, '{writers}', to_jsonb(@writers)) WHERE id = @id;";
 
         /// <summary>
         /// Forget changes older than a retention. Parameter <c>@s</c> seconds.

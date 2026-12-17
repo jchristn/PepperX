@@ -179,7 +179,16 @@ in-memory index. So the change becomes visible with the write's commit, and a se
 sees every committed write. The first use of an index on a node, a node whose last catch-up is
 older than the change-log retention (one hour), and any catalog change (`FT.CREATE`, `FT.ALTER`,
 `FT.DROPINDEX`, alias, synonym, or dictionary changes, which bump a per-container catalog version)
-make the node load the index whole from the data.
+make the node load the index whole from the data. A node applies each change once, also while
+transactions are open elsewhere on the PostgreSQL server. When a transaction that began earlier commits
+after later ones, the changes of those later ones are applied once more after it, so that documents with
+equal scores come in the same order on every node.
+
+**Writes that are open while `FT.CREATE` runs.** The change log starts with the index. A transaction that
+wrote a key before `FT.CREATE` and is still open has no entry in it. `FT.CREATE` waits up to five
+seconds for such transactions of the same database. If one takes longer, each node reads the keys again
+once it has ended; until then a search finds the value from before that write. With `SKIPINITIALSCAN`
+the index does not see these writes.
 
 **Existing keys.** `FT.CREATE` and `FT.ALTER` index the keys that already exist under the
 prefixes. Up to 10,000 keys are indexed before the command returns. Above that, indexing continues
