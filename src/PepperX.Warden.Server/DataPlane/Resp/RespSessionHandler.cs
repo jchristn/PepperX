@@ -274,6 +274,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
                     ReadOnlyMemory<byte> raw = new ReadOnlyMemory<byte>(buffer, offset, consumed);
                     offset += consumed;
+                    if (!RespWire.IsPlainCommand(raw.Span, args)) raw = RespWire.Command(args);
                     if (args.Count == 0) continue;
                     keep = await HandleAsync(args, raw, token).ConfigureAwait(false);
                     if (!keep) break;

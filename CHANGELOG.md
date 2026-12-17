@@ -14,6 +14,7 @@ Security and stability fixes for 0.3.0. Everyone who runs PepperX.Warden should 
   including the node's own database 0, which tenants could then share. Warden now changes its view of a connection (container, `MULTI`,
   subscriptions, RESP version) only after the node's answer, closes the connection when an answer leaves the state in doubt, and never
   leaves a tenant's connection on a database of the node. 0.3.0 is affected.
+  It also sends plain-text (inline) commands to the node in the standard form, because the two read some of them differently.
 - **PepperX.Warden: a caller could run a command that Warden had not authorized**, with a REST `/command` or `/transaction` body that has
   two property names that differ only in case. Warden now refuses such JSON on REST, WebSocket, and MCP. Names inside user data (tags,
   user metadata, object bodies, structured values) may still differ in case only. 0.3.0 is affected.
