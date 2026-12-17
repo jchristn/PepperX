@@ -141,6 +141,11 @@ namespace PepperX.Core.Scripting
         /// </summary>
         internal Func<bool>? Committing { get; set; } = null;
 
+        /// <summary>
+        /// Called when the commit after <see cref="Committing"/> failed and the script is undone, or null.
+        /// </summary>
+        internal Action? CommitFailed { get; set; } = null;
+
         #endregion
 
         #region Private-Members

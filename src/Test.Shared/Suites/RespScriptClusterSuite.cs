@@ -45,6 +45,7 @@ namespace Test.Shared.Suites
                 Waiting("T-SCLU-07", "The same for scripts in MULTI", "MULTI"),
                 Waiting("T-SCLU-08", "The same for functions in MULTI", "MULTI FCALL"),
                 Case("T-SCLU-09", "A kill that answers OK undoes the script, whenever it comes, and any other answer leaves it alone", false, KillAtAnyTimeAsync),
+                Case("T-SCLU-10", "A script whose commit failed can be killed while it waits to run again, not while it commits, and a client that left in between stops it", false, FailedCommitAsync),
                 Case("T-SCLU-11", "Notifications blocked: load, run by SHA, and flush of a script the other node has not used", true, (cluster, deaf, a, b, ct) => ScriptsAsync(a, b, false)),
                 Case("T-SCLU-12", "Notifications blocked: FUNCTION LOAD REPLACE, DELETE, and FLUSH are seen by the next call on the other node", true, (cluster, deaf, a, b, ct) => FunctionsAsync(a, b)),
                 Case("T-SCLU-13", "Notifications blocked: a kill answers soon, and works on the node itself", true, BlockedKillAsync)
@@ -225,6 +226,64 @@ namespace Test.Shared.Suites
         {
             string text = value.ToString(CultureInfo.InvariantCulture);
             return "$" + text.Length.ToString(CultureInfo.InvariantCulture) + "\r\n" + text + "\r\n";
+        }
+
+        private static async Task FailedCommitAsync(TwoNodeCluster cluster, DeafDatabaseProxy proxy, RespPushClient a, RespPushClient b, CancellationToken token)
+        {
+            cluster.SettingsA.Resp.Scripting.BusyReplyThresholdMs = 100;
+            await a.CommandAsync("SET", "x", "0").ConfigureAwait(false);
+            string container = Convert.ToString(await ScalarAsync(cluster, "SELECT container_id FROM extents WHERE state = 'Active' LIMIT 1", token).ConfigureAwait(false))!;
+            string id = KeyLockOrder.LockId(container, "x").ToString(CultureInfo.InvariantCulture);
+            // The first commit of each round takes a while and then fails.
+            await ScalarAsync(cluster, "CREATE SEQUENCE commits; CREATE FUNCTION fail_once() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+                + "IF nextval('commits') = 1 THEN PERFORM pg_sleep(0.8); RAISE EXCEPTION 'injected' USING ERRCODE = '40001'; END IF; RETURN NULL; END $$; "
+                + "CREATE CONSTRAINT TRIGGER fail_once AFTER INSERT OR UPDATE ON extents DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.object_key = 'x' AND NEW.state = 'Active') EXECUTE FUNCTION fail_once()", token).ConfigureAwait(false);
+
+            long value = 0;
+            foreach (bool multi in new bool[] { false, true })
+            foreach (string how in new string[] { "finishes", "killed", "killed from the other node", "client leaves" })
+            {
+                string what = (multi ? "MULTI, " : String.Empty) + how + ": ";
+                await ScalarAsync(cluster, "ALTER SEQUENCE commits RESTART", token).ConfigureAwait(false);
+                await using NpgsqlConnection holder = new NpgsqlConnection(TestEnvironment.SettingsFor(cluster.DatabaseName).BuildConnectionString());
+                await holder.OpenAsync(token).ConfigureAwait(false);
+                using RespPushClient own = await RespPushClient.ConnectAsync(cluster.RespPortA, token).ConfigureAwait(false);
+                if (multi) await own.CommandAsync("MULTI").ConfigureAwait(false);
+                if (multi) await own.CommandAsync("EVAL", "return redis.call('incr', KEYS[1])", "1", "x").ConfigureAwait(false);
+                if (multi) await own.SendAsync("EXEC").ConfigureAwait(false);
+                else await own.SendAsync("EVAL", "return redis.call('incr', KEYS[1])", "1", "x").ConfigureAwait(false);
+                for (int i = 0; i < 100 && Convert.ToInt64(await ScalarAsync(cluster, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep' AND query ILIKE 'commit%'", token).ConfigureAwait(false), CultureInfo.InvariantCulture) == 0; i++) await Task.Delay(20, token).ConfigureAwait(false);
+
+                // The threshold for a kill is over.
+                await Task.Delay(150, token).ConfigureAwait(false);
+
+                // It commits now. Its key goes to the holder next, so the second attempt has to wait.
+                await using NpgsqlCommand hold = new NpgsqlCommand("SELECT pg_advisory_lock(" + id + ")", holder);
+                Task held = hold.ExecuteNonQueryAsync(token);
+                string early = await a.CommandAsync("SCRIPT", "KILL").ConfigureAwait(false);
+                Check.True(early.StartsWith("-NOTBUSY", StringComparison.Ordinal), what + "a kill during the commit answers " + early);
+                Task<string> reply = own.ReadAsync();
+                if (how == "client leaves") own.Dispose();
+                await held.WaitAsync(TimeSpan.FromSeconds(10), token).ConfigureAwait(false);
+                await Task.Delay(400, token).ConfigureAwait(false);
+                if (how.StartsWith("killed", StringComparison.Ordinal))
+                    Check.Equal("+OK\r\n", await (how == "killed" ? a : b).CommandAsync("SCRIPT", "KILL").ConfigureAwait(false), what + "a kill after the commit failed");
+                await using (NpgsqlCommand release = new NpgsqlCommand("SELECT pg_advisory_unlock(" + id + ")", holder)) await release.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+
+                if (how == "client leaves")
+                {
+                    try { await reply.ConfigureAwait(false); } catch (Exception) { }
+                    await Task.Delay(500, token).ConfigureAwait(false);
+                }
+                else
+                {
+                    string text = await reply.WaitAsync(TimeSpan.FromSeconds(10), token).ConfigureAwait(false);
+                    if (how == "finishes") value++;
+                    Check.Equal(how != "finishes", text.Contains("Script killed by user", StringComparison.Ordinal), what + "reply " + text);
+                }
+                Check.Equal(RespText(value), await a.CommandAsync("GET", "x").ConfigureAwait(false), what + "value");
+                Check.True((await a.CommandAsync("SCRIPT", "KILL").ConfigureAwait(false)).StartsWith("-NOTBUSY", StringComparison.Ordinal), what + "nothing left to kill");
+            }
         }
 
         private static TestCaseDescriptor Waiting(string id, string name, string how)

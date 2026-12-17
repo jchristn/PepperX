@@ -266,7 +266,11 @@ namespace PepperX.Core.Scripting.Host
                     if (request.Limits.MaxDuration != TimeSpan.MaxValue) whole.CancelAfter(request.Limits.MaxDuration);
                     request.Control?.Begin(() => _ = whole.CancelAsync());
                 };
-                if (request.Control != null) execution.Committing = request.Control.TryCommit;
+                if (request.Control != null)
+                {
+                    execution.Committing = request.Control.TryCommit;
+                    execution.CommitFailed = request.Control.CommitFailed;
+                }
             }
             try
             {

@@ -101,6 +101,8 @@ namespace PepperX.Core.Scripting.Host
         private bool _Wrote = false;
         private bool _Killed = false;
         private bool _Disconnected = false;
+        private bool _IsCommitting = false;
+        private bool _LeftAtCommit = false;
 
         #endregion
 
@@ -148,16 +150,31 @@ namespace PepperX.Core.Scripting.Host
         /// <summary>
         /// The script's writes are about to be kept.
         /// </summary>
-        /// <returns>False when it was killed first, so they must be undone. After true, <see cref="Kill"/> does nothing.</returns>
+        /// <returns>False when it was killed first, so they must be undone. After true, <see cref="Kill"/> does nothing, unless
+        /// <see cref="CommitFailed"/> follows.</returns>
         internal bool TryCommit()
         {
             lock (_Sync)
             {
                 if (_Killed) return false;
-                _Stop = null;
-                _StopAll = null;
+                _IsCommitting = true;
                 return true;
             }
+        }
+
+        /// <summary>
+        /// The commit after <see cref="TryCommit"/> failed, and what the script wrote is undone. It can be killed again.
+        /// </summary>
+        internal void CommitFailed()
+        {
+            bool left;
+            lock (_Sync)
+            {
+                _IsCommitting = false;
+                left = _LeftAtCommit;
+                _LeftAtCommit = false;
+            }
+            if (left) Disconnect();
         }
 
         /// <summary>
@@ -237,7 +254,7 @@ namespace PepperX.Core.Scripting.Host
             lock (_Sync)
             {
                 if (_Killed) return ScriptKillResultEnum.Killed;
-                if (_Stop == null && _StopAll == null) return ScriptKillResultEnum.None;
+                if (_IsCommitting || (_Stop == null && _StopAll == null)) return ScriptKillResultEnum.None;
                 if (_Wrote && !_CanUndo) return ScriptKillResultEnum.Unkillable;
                 _Killed = true;
                 _Stop?.Invoke();
@@ -253,6 +270,12 @@ namespace PepperX.Core.Scripting.Host
         {
             lock (_Sync)
             {
+                if (_IsCommitting)
+                {
+                    // It counts if the commit fails.
+                    _LeftAtCommit = true;
+                    return;
+                }
                 if (_Killed || (_Wrote && !_CanUndo) || (_Started != 0 && _Stop == null && _StopAll == null)) return;
                 _Killed = true;
                 _Disconnected = true;

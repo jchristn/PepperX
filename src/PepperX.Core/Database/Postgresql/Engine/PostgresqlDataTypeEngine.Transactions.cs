@@ -99,7 +99,7 @@ namespace PepperX.Core.Database.Postgresql
                         () =>
                         {
                             request.Starting?.Invoke();
-                            return RunTransactionAttemptsAsync(context, ordered, true, true, session => RunScriptAttemptAsync(session, context, request, token), request.Committing, token, token);
+                            return RunTransactionAttemptsAsync(context, ordered, true, true, session => RunScriptAttemptAsync(session, context, request, token), request.Committing, request.CommitFailed, token, token);
                         },
                         token).ConfigureAwait(false);
                 }
@@ -160,12 +160,12 @@ namespace PepperX.Core.Database.Postgresql
             {
                 if (entry.Command is ScriptCommand) scripts ??= entry.Context.Scripts?.Service;
             }
-            if (scripts == null) return RunTransactionAttemptsAsync(context, ordered, false, false, session => RunEntriesAsync(session, request, token, token), null, token, token);
+            if (scripts == null) return RunTransactionAttemptsAsync(context, ordered, false, false, session => RunEntriesAsync(session, request, token, token), null, null, token, token);
             return scripts.RunBatchAsync(request, run => RunTransactionAttemptsAsync(context, ordered, false, true, session =>
             {
                 run.Effects.Clear();
                 return RunEntriesAsync(session, request, run.Caller, run.Token);
-            }, run.TryCommit, run.WaitToken, run.Token), token);
+            }, run.TryCommit, run.CommitFailed, run.WaitToken, run.Token), token);
         }
 
         /// <summary>
@@ -223,9 +223,10 @@ namespace PepperX.Core.Database.Postgresql
         /// <param name="hasScripts">True for a script, and for a batch with scripts.</param>
         /// <param name="body">What to run once the locks are held and the clock is fixed.</param>
         /// <param name="committing">Asked just before the commit, or null. False means that the transaction has to be undone.</param>
+        /// <param name="commitFailed">Called when a commit failed after <paramref name="committing"/> answered true, before the next attempt. Or null.</param>
         /// <param name="waitToken">Cancellation token for what the transaction waits for between and before its attempts.</param>
         /// <param name="token">Cancellation token.</param>
-        private async Task<T> RunTransactionAttemptsAsync<T>(DataTypeContext context, long[] declared, bool script, bool hasScripts, Func<PostgresqlEngineSession, Task<TransactionOutcome<T>>> body, Func<bool>? committing, CancellationToken waitToken, CancellationToken token)
+        private async Task<T> RunTransactionAttemptsAsync<T>(DataTypeContext context, long[] declared, bool script, bool hasScripts, Func<PostgresqlEngineSession, Task<TransactionOutcome<T>>> body, Func<bool>? committing, Action? commitFailed, CancellationToken waitToken, CancellationToken token)
         {
             HashSet<long> known = new HashSet<long>(declared);
             for (int attempt = 0; ; attempt++)
@@ -270,6 +271,8 @@ namespace PepperX.Core.Database.Postgresql
                     {
                         known.UnionWith(session.RequestedLocks);
                         await RollbackAsync(tx, session).ConfigureAwait(false);
+                        // Once it is undone, because a kill is answered from here on.
+                        commitFailed?.Invoke();
                         _Logging?.Debug(_Header + "retrying " + (script ? "script" : "transaction") + " after " + ex.Message);
                     }
                     catch (Exception ex)
