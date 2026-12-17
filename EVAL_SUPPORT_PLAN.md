@@ -1492,6 +1492,10 @@ Log:
   - Fault found and fixed: in Durable mode, scripts that find other keys on each attempt could deadlock on all four attempts, and BullMQ jobs
     then failed for good. All attempts but the last now wait at most 50 ms for a lock out of order (E5.3-OtherKeysEachTime: 33 of 120
     scripts failed before, 0 after).
+  - Independent review of that fix and of the memory check of E11, 2026-12-17: the approach holds (two nodes, 8 mixes: 70 to 187 scripts
+    succeeded against 8 to 45 before), but a script that gave way escaped its time limit and `SCRIPT KILL` while it waited for locks. Being
+    fixed, with the stall of other commands while a script waits for memory. The slow `GET` beside `HSET` on an indexed hash (E11) was the
+    garbage collector: each `HSET` indexed the whole hash again. The shared path stays off.
   - Open: `WARDEN.md`, the trial through Warden, its report in `user-testing/`, and the version in the README and Docker Hub pages.
 
 ## Rollout
