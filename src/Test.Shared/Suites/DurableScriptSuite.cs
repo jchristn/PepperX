@@ -208,6 +208,58 @@ namespace Test.Shared.Suites
                 Check.Equal(null, await n.GetAsync(1, 0, "k", ct), "nothing was written");
             }));
 
+            cases.Add(DurableNodePair.Case(SuiteId, "E5.3-LastAttempt", "A script under the script lock does not lose to a script, MSET, or MULTI that holds what it wants and waits for what it has", async (n, ct) =>
+            {
+                string[] keys = new string[] { "a", "b" }.OrderBy(k => KeyLockOrder.LockId(n.Container.Id, k)).ToArray();
+                string low = keys[0];
+                string high = keys[1];
+                // PostgreSQL checks a waiting session for a deadlock once, after a second. After 1,400 ms the other one is not checked again.
+                foreach (int waited in new int[] { 100, 1400 })
+                foreach (string other in new string[] { "script", "MSET", "MULTI" })
+                {
+                    TaskCompletionSource lastHolds = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    Stopwatch clock = new Stopwatch();
+                    Task<ScriptExecutionResult> last = RunAsync(n, 0, ct, async (s, t) =>
+                    {
+                        if (s.Attempt < 3) throw s.Abort(new ConcurrentModificationException("injected"));
+                        await s.ExecuteAsync(Parse("INCR", high), t);
+                        lastHolds.TrySetResult();
+                        if (s.Attempt == 3)
+                        {
+                            await UntilAsync(async () => await n.WaitersAsync(KeyLockOrder.LockId(n.Container.Id, high), t) == 1, "the other one waits", t);
+                            await Task.Delay(waited, t);
+                            clock.Start();
+                        }
+                        await s.ExecuteAsync(Parse("INCR", low), t);
+                        return CommandReply.Ok;
+                    });
+                    await lastHolds.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+                    Task against;
+                    if (other == "script") against = RunAsync(n, 1, ct, (s, t) => AddBothAsync(s, low, high, null, t));
+                    else if (other == "MSET") against = n.RunAsync(1, ct, "MSET", low, "1", high, "1");
+                    else
+                    {
+                        DataTypeTransactionRequest batch = new DataTypeTransactionRequest();
+                        batch.Entries.Add(new DataTypeTransactionEntry(n.Context(), Parse("SET", low, "1")));
+                        batch.Entries.Add(new DataTypeTransactionEntry(n.Context(), Parse("SET", high, "1")));
+                        against = n.Engine2.TransactionExecuteAsync(n.Context(), batch, ct);
+                    }
+                    string outcome = "ok";
+                    try
+                    {
+                        await last;
+                    }
+                    catch (CommandException ex)
+                    {
+                        outcome = ex.Message;
+                    }
+                    clock.Stop();
+                    Check.Equal("ok", outcome, "against " + other + " that has waited for " + waited + " ms");
+                    Check.True(clock.Elapsed < TimeSpan.FromMilliseconds(800), "against " + other + ": it took " + clock.Elapsed.TotalMilliseconds + " ms more, as long as PostgreSQL needs to find a deadlock");
+                    await against;
+                }
+            }));
+
             cases.Add(DurableNodePair.Case(SuiteId, "E5.3-ReleasedLock", "A lock released with a failed command's savepoint is taken again", async (n, ct) =>
             {
                 foreach (string key in new string[] { "source", "linked", "third" }) Ok(await n.RunAsync(0, ct, "TS.CREATE", key));

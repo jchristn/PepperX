@@ -212,8 +212,10 @@ namespace PepperX.Core.Database.Postgresql
         /// <summary>
         /// Run a multi-command transaction, again from the start when it loses a race. Each attempt takes every lock the
         /// one before it asked for up front, in ascending order, so locks found out of order once are not a second time.
-        /// With scripts, the attempts before the last give way to others (<see cref="PostgresqlEngineSession.GivesWay"/>). The
-        /// last one does not, and first takes the lock that all such attempts share, so no two of them can deadlock.
+        /// Scripts give way to others (<see cref="PostgresqlEngineSession.GivesWay"/>). After <see cref="ConflictRetries"/> they run one
+        /// after another under a lock that they share, so they no longer get in each other's way, and each attempt knows more of the
+        /// locks before it starts. Losing a lock then does not end them, up to a limit that only its last attempt reaches. That one
+        /// waits without giving way.
         /// </summary>
         /// <param name="context">Context (its clock, when set, is used for every attempt).</param>
         /// <param name="declared">Lock ids known before the start, ascending.</param>
@@ -236,14 +238,14 @@ namespace PepperX.Core.Database.Postgresql
                     PostgresqlEngineSession session = new PostgresqlEngineSession(this, connection, tx, true)
                     {
                         Attempt = attempt,
-                        GivesWay = hasScripts && attempt < _ConflictRetries
+                        GivesWay = hasScripts && attempt < ScriptLockRetries()
                     };
                     bool locked = false;
                     bool committed = false;
                     try
                     {
                         if (hasScripts) await session.LimitLocksAsync(_ScriptLocks, waitToken).ConfigureAwait(false);
-                        if (hasScripts && attempt == _ConflictRetries) await session.LockScriptsAsync(waitToken).ConfigureAwait(false);
+                        if (hasScripts && attempt >= _ConflictRetries) await session.LockScriptsAsync(waitToken).ConfigureAwait(false);
                         await session.LockAsync(KeyLockOrder.Order(known), context.NowUtc, waitToken).ConfigureAwait(false);
                         locked = true;
                         outcome = await body(session).ConfigureAwait(false);
@@ -264,7 +266,7 @@ namespace PepperX.Core.Database.Postgresql
                         await tx.DisposeAsync().ConfigureAwait(false);
                         done = session;
                     }
-                    catch (Exception ex) when (!committed && attempt < RetriesAfter(locked || hasScripts) && IsTransient(ex))
+                    catch (Exception ex) when (!committed && attempt < (!hasScripts ? RetriesAfter(locked) : IsLockConflict(ex) ? ScriptLockRetries() : _ConflictRetries) && IsTransient(ex))
                     {
                         known.UnionWith(session.RequestedLocks);
                         await RollbackAsync(tx, session).ConfigureAwait(false);
@@ -292,6 +294,20 @@ namespace PepperX.Core.Database.Postgresql
                 }
                 await Task.Delay(5 * Math.Min(attempt + 1, 10), waitToken).ConfigureAwait(false);
             }
+        }
+
+        #endregion
+
+        #region Private-Methods-Transactions
+
+        private static bool IsLockConflict(Exception error)
+        {
+            return error is PostgresException { SqlState: _DeadlockDetected or _LockNotAvailable };
+        }
+
+        private int ScriptLockRetries()
+        {
+            return _ConflictRetries == 0 ? 0 : _ConflictRetries + _SerialRetries;
         }
 
         #endregion

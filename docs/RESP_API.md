@@ -1031,8 +1031,10 @@ A script is atomic. Nothing on any protocol sees or changes what it uses until i
 Things to know when you write scripts:
 
 - In Durable mode a script can run more than once before it succeeds, when it conflicts with another one. Only the last run counts,
-  but `TIME` and `math.random` give other values each time. Declaring every key in `KEYS` avoids most conflicts. After four
-  attempts the answer is `ERR the script could not run because of conflicting transactions; retry`, and nothing was written.
+  but `TIME` and `math.random` give other values each time. Declaring every key in `KEYS` avoids most conflicts. From the
+  fourth run on, such scripts run one after another. A script that still gets no lock after 14 runs answers
+  `ERR the script could not run because of conflicting transactions; retry`, and nothing was written. So does one that meets another
+  kind of conflict, such as a changed key, four times.
 - `PUBLISH` in a script sends the message when the script's writes are final. In Durable mode a stopped script sends nothing.
 - `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every node. In Durable
   mode it works until the commit, also while a script waits for keys or is about to run again. The same holds for `FUNCTION KILL`, and

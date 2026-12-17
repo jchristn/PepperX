@@ -518,7 +518,7 @@ namespace Test.Shared.Suites
             await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
             using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
             await OkAsync(client, "SET", "text", "x").ConfigureAwait(false);
-            foreach (int failures in new int[] { 1, 2, 3, 4 })
+            foreach (int failures in new int[] { 1, 3, 4, 14 })
             foreach (bool multi in new bool[] { false, true })
             {
                 string mark = "run-" + failures + "-" + multi;
@@ -542,8 +542,8 @@ namespace Test.Shared.Suites
                     reply = await client.CommandAsync("EVAL", script, "0").ConfigureAwait(false);
                 }
                 server.Server.DurableEngine!.BeforeCommitHook = null;
-                // The fourth failure is that of the last attempt.
-                Check.Equal(failures == 4, !reply.Contains("ok", StringComparison.Ordinal), mark + ", reply " + reply);
+                // The fourteenth failure is that of the last attempt.
+                Check.Equal(failures == 14, !reply.Contains("ok", StringComparison.Ordinal), mark + ", reply " + reply);
                 string commands = await client.CommandAsync("INFO", "commandstats").ConfigureAwait(false);
                 Check.True(commands.Contains("cmdstat_incr:calls=1,", StringComparison.Ordinal), mark + ", INCR once: " + commands);
                 Check.True(commands.Contains("cmdstat_lpush:calls=1,", StringComparison.Ordinal), mark + ", LPUSH once: " + commands);

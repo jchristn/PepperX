@@ -132,6 +132,7 @@ namespace PepperX.Core.Database.Postgresql
         private const string _DeadlockDetected = "40P01";
         private const string _LockNotAvailable = "55P03";
         private const int _UnlockedRetries = 100;
+        private const int _SerialRetries = 10;
         private const string _SerializationFailure = "40001";
         private const string _OutOfSharedMemory = "53200";
         private const string _ScriptConflict = "ERR the script could not run because of conflicting transactions; retry";
