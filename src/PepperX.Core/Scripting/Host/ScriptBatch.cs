@@ -2,13 +2,15 @@ namespace PepperX.Core.Scripting.Host
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Scripting.Functions;
 
     /// <summary>
     /// The scripts that the commands of one transaction load. The transaction runs its scripts before <c>SCRIPT LOAD</c> stores
     /// anything, so later commands find them here.
     /// </summary>
-    internal sealed class ScriptBatch
+    internal sealed class ScriptBatch : IDisposable
     {
         #region Internal-Members
 
@@ -18,15 +20,75 @@ namespace PepperX.Core.Scripting.Host
         /// <summary>Function libraries with the changes of earlier commands, or null before the first use.</summary>
         internal FunctionCatalog? Functions { get; set; } = null;
 
+        /// <summary>Whether <c>SCRIPT KILL</c> has stopped one of the scripts, so that no other starts.</summary>
+        internal bool IsKilled { get; set; } = false;
+
         #endregion
 
         #region Private-Members
 
+        private readonly ScriptAdmission _Admission;
         private readonly Dictionary<string, ScriptDefinition> _Scripts = new Dictionary<string, ScriptDefinition>(StringComparer.Ordinal);
+        private readonly HashSet<CompiledScript> _Counted = new HashSet<CompiledScript>();
+        private long _Bytes = 0;
+        private long _Started = 0;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="admission">Has the memory for the compiled scripts.</param>
+        internal ScriptBatch(ScriptAdmission admission)
+        {
+            _Admission = admission ?? throw new ArgumentNullException(nameof(admission));
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// The transaction is over. Gives the memory back.
+        /// </summary>
+        public void Dispose()
+        {
+            if (_Bytes > 0) _Admission.Release(_Bytes);
+            _Bytes = 0;
+        }
 
         #endregion
 
         #region Internal-Methods
+
+        /// <summary>
+        /// Count a compiled script, which the transaction keeps until its end.
+        /// </summary>
+        /// <param name="code">Script.</param>
+        /// <exception cref="ScriptBusyException">Scripts use all the memory they may have.</exception>
+        internal void Count(CompiledScript code)
+        {
+            ArgumentNullException.ThrowIfNull(code);
+            if (!_Counted.Add(code)) return;
+            if (!_Admission.Memory.TryReserve(code.Size)) throw new ScriptBusyException();
+            _Bytes += code.Size;
+        }
+
+        /// <summary>
+        /// What is left of the time that the scripts of the transaction may take together. It starts with the first script and does
+        /// not stop between them, because the transaction keeps its locks.
+        /// </summary>
+        /// <param name="limit">Limit, or <see cref="TimeSpan.MaxValue"/> for none.</param>
+        /// <returns>Time left, at least zero.</returns>
+        internal TimeSpan Remaining(TimeSpan limit)
+        {
+            if (_Started == 0) _Started = Stopwatch.GetTimestamp();
+            if (limit == TimeSpan.MaxValue) return limit;
+            TimeSpan left = limit - Stopwatch.GetElapsedTime(_Started);
+            return left < TimeSpan.Zero ? TimeSpan.Zero : left;
+        }
 
         /// <summary>
         /// Add a script.

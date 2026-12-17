@@ -133,6 +133,19 @@ namespace PepperX.Core.Scripting.Host
             return new ScriptSlot(() => Leave(scope, bytes));
         }
 
+        /// <summary>
+        /// Give back memory that was counted outside of a slot, and let waiting callers in.
+        /// </summary>
+        /// <param name="bytes">Size.</param>
+        internal void Release(long bytes)
+        {
+            lock (_Sync)
+            {
+                Memory.Release(bytes);
+                Admit();
+            }
+        }
+
         #endregion
 
         #region Private-Methods

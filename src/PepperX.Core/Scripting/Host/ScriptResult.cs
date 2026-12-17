@@ -25,6 +25,9 @@ namespace PepperX.Core.Scripting.Host
         /// <summary>How often the script ran: more than once after conflicts in Durable mode.</summary>
         internal int Attempts { get; set; } = 1;
 
+        /// <summary>Memory of the reply, in bytes.</summary>
+        internal long ReplyBytes { get; set; } = 0;
+
         #endregion
 
         #region Constructors-and-Factories

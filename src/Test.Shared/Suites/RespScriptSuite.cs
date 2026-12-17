@@ -25,6 +25,8 @@ namespace Test.Shared.Suites
         /// </summary>
         public static IReadOnlyDictionary<string, string> MemorySkips { get; } = new Dictionary<string, string>
         {
+            { "T-EVAL-44", "Durable only (PostgreSQL locks)" },
+            { "T-EVAL-45", "Durable only (key locks)" },
             { "T-EVAL-20", "Durable only (two nodes)" },
             { "T-EVAL-21", "Durable only (two nodes)" },
             { "T-EVAL-22", "Durable only (rollback)" }
@@ -259,6 +261,13 @@ a CONFIG SET notify-keyspace-events """"
             cases.Add(Pepper("T-EVAL-24", "Metrics by outcome and one span, without script text, keys, or arguments", TelemetryAsync));
             cases.Add(Pepper("T-EVAL-25", "A script without a time limit", NoTimeLimitAsync));
             cases.Add(Pepper("T-EVAL-26", "Each write of a script keeps a version in a versioned container", VersionedAsync));
+            cases.Add(Pepper("T-EVAL-40", "Error codes that scripts make up are limited, and other text is not kept", ErrorCodesAsync));
+            cases.Add(Pepper("T-EVAL-41", "The cache counts nested functions", NestedSizeAsync));
+            cases.Add(Pepper("T-EVAL-42", "The time limit and SCRIPT KILL stop a loop of slow commands", SlowCommandsAsync));
+            cases.Add(Pepper("T-EVAL-43", "The scripts of one transaction share one time limit, and a kill stops them all", TransactionLimitAsync));
+            cases.Add(Pepper("T-EVAL-44", "One script cannot use all of PostgreSQL's locks", LockShareAsync));
+            cases.Add(Pepper("T-EVAL-45", "A script that waits for a lock gives up its slot when the client leaves", AbandonAsync));
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-EVAL-46", "T-EVAL-46: Log messages, replies, and compiled scripts of a transaction have limits", AccountingAsync));
             cases.Add(Pepper("T-EVAL-20", "A script loaded on one node runs on the other, and a flush reaches both", TwoNodesAsync));
             cases.Add(Pepper("T-EVAL-21", "SCRIPT KILL on one node stops a script on the other", KillOnOtherNodeAsync));
             cases.Add(Pepper("T-EVAL-22", "A message of a script that is undone is never sent", UndonePublishAsync));
@@ -331,7 +340,8 @@ a CONFIG SET notify-keyspace-events """"
 
                 Check.True(watch.ElapsedMilliseconds < 10000, "the busy answers come at once: " + watch.ElapsedMilliseconds + " ms");
                 Check.Equal("+OK\r\n", await killer.CommandAsync("SCRIPT", "KILL").ConfigureAwait(false), "kill");
-                Check.True((await runner.ReadAsync().ConfigureAwait(false)).StartsWith("-ERR Script killed by user with SCRIPT KILL...", StringComparison.Ordinal), "the script's reply");
+                string killed = await runner.ReadAsync().ConfigureAwait(false);
+                Check.True(killed.StartsWith("-ERR Script killed by user with SCRIPT KILL...", StringComparison.Ordinal), "the reply of the script: " + killed);
                 if (TestTarget.Current == TestTargetEnum.Durable) Check.Equal("$1\r\nv\r\n", await other.ReadAsync().ConfigureAwait(false), "the waiting read");
                 Check.Equal("$1\r\nv\r\n", await other.CommandAsync("GET", p + "k").ConfigureAwait(false), "free again");
             }
@@ -551,6 +561,165 @@ a CONFIG SET notify-keyspace-events """"
                 Check.Equal(":0\r\n", exists, "everything is undone");
             }
             Check.Equal("+OK\r\n", await client.CommandAsync("SET", p + "a", "2").ConfigureAwait(false), "the connection works");
+        }
+
+        private static async Task<RestTestServer> OwnAsync(Action<PepperX.Core.Settings.PepperXSettings>? configure, CancellationToken token)
+        {
+            return await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, configure, token).ConfigureAwait(false);
+        }
+
+        private static async Task ErrorCodesAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            await using RestTestServer own = await OwnAsync(null, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(own.RespPort, token).ConfigureAwait(false);
+            for (int i = 0; i < 200; i++) await client.CommandAsync("EVAL", "return {err=ARGV[1]}", "0", "CODE" + i.ToString(CultureInfo.InvariantCulture) + " text").ConfigureAwait(false);
+            await client.CommandAsync("EVAL", "return {err=ARGV[1]}", "0", "customer-123-45-6789 text").ConfigureAwait(false);
+            await client.CommandAsync("EVAL", "return {err=string.rep('A', 8000000) .. ' text'}", "0").ConfigureAwait(false);
+            await client.CommandAsync("SET", p + "s", "v").ConfigureAwait(false);
+            await client.CommandAsync("LPUSH", p + "s", "v").ConfigureAwait(false);
+            string info = await client.CommandAsync("INFO", "errorstats").ConfigureAwait(false);
+            Check.True(info.Contains("errorstat_CODE1:count=1", StringComparison.Ordinal), "a custom code is counted");
+            Check.True(info.Contains("errorstat_WRONGTYPE:count=1", StringComparison.Ordinal), "the server's codes have no limit");
+            Check.True(info.Contains("errorstat_OTHER:count=", StringComparison.Ordinal) && !info.Contains("customer", StringComparison.Ordinal), "other text is not shown");
+            Check.True(info.Length < 10000, "size: " + info.Length);
+        }
+
+        private static async Task NestedSizeAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            await using RestTestServer own = await OwnAsync(settings => settings.Resp.Scripting.MaxCacheBytes = 8L * 1024 * 1024, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(own.RespPort, token).ConfigureAwait(false);
+            string body = "\nreturn (function() " + String.Concat(System.Linq.Enumerable.Repeat("do local f=function()end end ", 10000)) + "end)()";
+            string reply = String.Empty;
+            int loaded = 0;
+            while (loaded < 20)
+            {
+                reply = await client.CommandAsync("SCRIPT", "LOAD", "--" + loaded.ToString(CultureInfo.InvariantCulture) + body).ConfigureAwait(false);
+                if (reply.StartsWith('-')) break;
+                loaded++;
+            }
+            if (TestTarget.Current == TestTargetEnum.Durable)
+            {
+                // The database has the texts, and the node drops compiled scripts that were not used for long.
+                Check.Equal(20, loaded, "texts: " + reply);
+                return;
+            }
+            Check.True(loaded > 0 && loaded < 8 && reply.StartsWith("-ERR there is no room for another script", StringComparison.Ordinal), loaded + " scripts, then " + reply.Substring(0, Math.Min(80, reply.Length)));
+        }
+
+        private static async Task SlowCommandsAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            await using RestTestServer own = await OwnAsync(settings => { settings.Resp.Scripting.MaxDurationMs = 1000; settings.Resp.Scripting.BusyReplyThresholdMs = 200; }, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(own.RespPort, token).ConfigureAwait(false);
+            using RespPushClient killer = await ConnectAsync(own.RespPort, token).ConfigureAwait(false);
+            await client.CommandAsync("EVAL", "for j = 1, 20 do local t = {} for i = 1, 1000 do t[i] = 'item' .. (i * j) end redis.call('rpush', KEYS[1], unpack(t)) end", "1", p + "l").ConfigureAwait(false);
+            Stopwatch watch = Stopwatch.StartNew();
+            string reply = await client.CommandAsync("EVAL", "while true do redis.call('sort', KEYS[1], 'alpha', 'limit', 0, 1) end", "1", p + "l").ConfigureAwait(false);
+            Check.True(reply.StartsWith("-ERR Script stopped: it ran longer than 1000 ms.", StringComparison.Ordinal), reply);
+            Check.True(watch.ElapsedMilliseconds < 3000, "stopped after " + watch.ElapsedMilliseconds + " ms");
+
+            own.Settings!.Resp.Scripting.MaxDurationMs = 30000;
+            await client.SendAsync("EVAL", "while true do pcall(redis.call, 'sort_ro', KEYS[1], 'alpha', 'limit', 0, 1) end", "1", p + "l").ConfigureAwait(false);
+            await Task.Delay(600, token).ConfigureAwait(false);
+            watch.Restart();
+            Check.Equal("+OK\r\n", await killer.CommandAsync("SCRIPT", "KILL").ConfigureAwait(false), "kill");
+            Check.True((await client.ReadAsync().ConfigureAwait(false)).StartsWith("-ERR Script killed by user", StringComparison.Ordinal), "killed");
+            Check.True(watch.ElapsedMilliseconds < 2000, "killed after " + watch.ElapsedMilliseconds + " ms");
+        }
+
+        private static async Task TransactionLimitAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            await using RestTestServer own = await OwnAsync(settings => { settings.Resp.Scripting.MaxDurationMs = 1000; settings.Resp.Scripting.BusyReplyThresholdMs = 200; }, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(own.RespPort, token).ConfigureAwait(false);
+            using RespPushClient killer = await ConnectAsync(own.RespPort, token).ConfigureAwait(false);
+            for (int round = 0; round < 2; round++)
+            {
+                await client.CommandAsync("MULTI").ConfigureAwait(false);
+                for (int i = 0; i < 10; i++) await client.CommandAsync("EVAL", Endless, "0").ConfigureAwait(false);
+                await client.CommandAsync("SET", p + "last", "v").ConfigureAwait(false);
+                Stopwatch watch = Stopwatch.StartNew();
+                await client.SendAsync("EXEC").ConfigureAwait(false);
+                if (round == 1)
+                {
+                    await Task.Delay(600, token).ConfigureAwait(false);
+                    Check.Equal("+OK\r\n", await killer.CommandAsync("SCRIPT", "KILL").ConfigureAwait(false), "kill");
+                }
+                string reply = await client.ReadAsync().ConfigureAwait(false);
+                Check.True(watch.ElapsedMilliseconds < 3000, "ended after " + watch.ElapsedMilliseconds + " ms");
+                string reason = round == 0 ? "Script stopped: it ran longer than 1000 ms." : "Script killed by user with SCRIPT KILL...";
+                if (TestTarget.Current == TestTargetEnum.Memory)
+                {
+                    Check.Equal(11, reply.Split(reason).Length, "each script answers: " + reply);
+                    Check.True(reply.EndsWith("+OK\r\n", StringComparison.Ordinal), "the command after them runs");
+                }
+                else Check.True(reply.StartsWith("-EXECABORT Transaction discarded because of: " + reason, StringComparison.Ordinal), reply);
+                own.Settings!.Resp.Scripting.MaxDurationMs = 30000;
+            }
+        }
+
+        private static async Task LockShareAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            using RespPushClient client = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            const string many = "redis.call('set', KEYS[1], 'v') local n = 0 while true do local t = {} for i = 1, 1000 do t[i] = KEYS[1] .. (n + i) end n = n + 1000 pcall(redis.call, 'exists', unpack(t)) end";
+            string reply = await client.CommandAsync("EVAL", many, "1", p + "k").ConfigureAwait(false);
+            Check.True(reply.StartsWith("-ERR the script locked more keys than PostgreSQL has room for", StringComparison.Ordinal), reply);
+            Check.Equal("$-1\r\n", await client.CommandAsync("GET", p + "k").ConfigureAwait(false), "undone");
+            await client.CommandAsync("MULTI").ConfigureAwait(false);
+            await client.CommandAsync("SET", p + "m", "v").ConfigureAwait(false);
+            await client.CommandAsync("EVAL", many, "1", p + "k").ConfigureAwait(false);
+            reply = await client.CommandAsync("EXEC").ConfigureAwait(false);
+            Check.True(reply.StartsWith("-ERR the script locked more keys", StringComparison.Ordinal), "in MULTI: " + reply);
+            Check.Equal("$-1\r\n", await client.CommandAsync("GET", p + "m").ConfigureAwait(false), "the transaction is undone");
+            for (int i = 0; i < 5; i++) Check.Equal(":1\r\n", await client.CommandAsync("EVAL", "redis.call('set', KEYS[1], 1) return 1", "1", p + "k").ConfigureAwait(false), "the share is free again");
+        }
+
+        private static async Task AbandonAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            await using RestTestServer own = await OwnAsync(settings => settings.Resp.Scripting.MaxConcurrent = 4, token).ConfigureAwait(false);
+            using RespPushClient runner = await ConnectAsync(own.RespPort, token).ConfigureAwait(false);
+            using RespPushClient other = await ConnectAsync(own.RespPort, token).ConfigureAwait(false);
+            await runner.SendAsync("EVAL", "redis.call('set', KEYS[1], 1) " + Endless, "1", p + "k").ConfigureAwait(false);
+            await Task.Delay(300, token).ConfigureAwait(false);
+            for (int i = 0; i < 3; i++)
+            {
+                using RespPushClient gone = await ConnectAsync(own.RespPort, token).ConfigureAwait(false);
+                await gone.SendAsync("EVAL", "return 1", "1", p + "k").ConfigureAwait(false);
+                await Task.Delay(200, token).ConfigureAwait(false);
+            }
+            Stopwatch watch = Stopwatch.StartNew();
+            Check.Equal(":1\r\n", await other.CommandAsync("EVAL", "return 1", "1", p + "free").ConfigureAwait(false), "a slot is free");
+            Check.True(watch.ElapsedMilliseconds < 2500, "after " + watch.ElapsedMilliseconds + " ms");
+        }
+
+        private static async Task AccountingAsync(CancellationToken token)
+        {
+            ScriptLogLimit log = new ScriptLogLimit();
+            int written = 0;
+            for (int i = 0; i < 1000; i++) written += log.TryWrite(out long _) ? 1 : 0;
+            Check.True(written >= 100 && written <= 300, "messages at once: " + written);
+            await Task.Delay(1100, token).ConfigureAwait(false);
+            Check.True(log.TryWrite(out long dropped) && dropped > 0, "dropped messages are reported");
+
+            ScriptAdmission admission = new ScriptAdmission(4, 1000);
+            ScriptReplyMemory replies = new ScriptReplyMemory();
+            ScriptSlot slot = await admission.EnterAsync("a", 0, 100, TimeSpan.Zero, token).ConfigureAwait(false);
+            replies.Add(admission, 950);
+            slot.Dispose();
+            Task<ScriptSlot> next = admission.EnterAsync("a", 0, 100, TimeSpan.Zero, token);
+            await Task.Delay(50, token).ConfigureAwait(false);
+            Check.False(next.IsCompleted, "an unsent reply uses the memory");
+            replies.Release();
+            replies.Release();
+            (await next.WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false)).Dispose();
+            Check.Equal(0L, admission.Memory.ReservedBytes, "replies are free");
+
+            await using RestTestServer own = await OwnAsync(settings => { settings.Resp.Scripting.MaxMemoryBytes = 16L * 1024 * 1024; settings.Resp.Scripting.MaxTotalMemoryBytes = 16L * 1024 * 1024; }, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(own.RespPort, token).ConfigureAwait(false);
+            string body = "\nreturn (function() " + String.Concat(System.Linq.Enumerable.Repeat("do local f=function()end end ", 1500)) + "end)()";
+            await client.CommandAsync("MULTI").ConfigureAwait(false);
+            for (int i = 0; i < 60; i++) await client.CommandAsync("EVAL", "--" + i.ToString(CultureInfo.InvariantCulture) + body, "0").ConfigureAwait(false);
+            string reply = await client.CommandAsync("EXEC").ConfigureAwait(false);
+            Check.True(reply.StartsWith("-EXECABORT Transaction discarded because of: BUSY", StringComparison.Ordinal), reply);
+            for (int i = 0; i < 20; i++) Check.Equal("$1000000\r\n", (await client.CommandAsync("EVAL", "return ('x'):rep(1000000)", "0").ConfigureAwait(false)).Substring(0, 10), "memory comes back");
         }
 
         private static async Task TwoNodesAsync(RestTestServer server, string p, CancellationToken token)

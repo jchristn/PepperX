@@ -26,6 +26,9 @@ namespace PepperX.Core.Scripting.Host
         /// <summary>The caller's command, for <c>FUNCTION STATS</c>.</summary>
         internal IReadOnlyList<byte[]> Command { get; }
 
+        /// <summary>Ends the wait of a script that has not started when the caller leaves, or null. It must not block.</summary>
+        internal Action? Abandon { get; set; } = null;
+
         /// <summary>Whether <see cref="Kill"/> has stopped the script.</summary>
         internal bool IsKilled
         {
@@ -169,6 +172,7 @@ namespace PepperX.Core.Scripting.Host
                 if (_Killed || (_Wrote && !_CanUndo) || (_Started != 0 && _Stop == null)) return;
                 _Killed = true;
                 _Disconnected = true;
+                if (_Started == 0) Abandon?.Invoke();
                 _Stop?.Invoke();
             }
         }

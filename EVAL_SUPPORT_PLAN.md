@@ -1,6 +1,6 @@
 # PepperX Lua Scripting and Functions Plan
 
-Status: **Approved, not started** (drafted 2026-12-16). The maintainer answered H1 to H11 on 2026-12-16; see
+Status: **In progress on `feature/v0.4.0`** (drafted 2026-12-16). The maintainer answered H1 to H11 on 2026-12-16; see
 [Decisions](#decisions).
 
 This plan adds `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `SCRIPT *`, `FUNCTION *`, `FCALL`, and `FCALL_RO` to PepperX
@@ -54,15 +54,15 @@ relative (S, M, L, XL) and are not time estimates.
 | ID | Item | Depends on | Size | Status |
 |---|---|---|---|---|
 | E0 | Decisions, interpreter gate, and parity corpus | | M | Done on branch |
-| E1 | Interpreter: vendored managed Lua with the 5.1 dialect | E0 | XL | In progress: security review and upstream pull request |
+| E1 | Interpreter: vendored managed Lua with the 5.1 dialect | E0 | XL | Done on branch, upstream pull request 401 open |
 | E2 | Runtime libraries: cjson, cmsgpack, struct, bit | E1 | L | Done on branch |
-| E3 | Script host: `redis` API, conversions, sandbox, errors | E1 | L | In review: security review by someone else is running |
+| E3 | Script host: `redis` API, conversions, sandbox, errors | E1 | L | Done on branch |
 | E4 | Memory mode isolation | E0 | L | Done on branch, 2% target open (E13) |
 | E5 | Durable mode isolation | E0 | L | Done on branch |
-| E6 | `EVAL` family and the script cache | E3, E4, E5 | L | In review: security review by someone else is running |
-| E7 | Limits, `SCRIPT KILL`, and busy replies | E6 | M | In review: security review by someone else is running |
+| E6 | `EVAL` family and the script cache | E3, E4, E5 | L | Done on branch |
+| E7 | Limits, `SCRIPT KILL`, and busy replies | E6 | M | Done on branch |
 | E8 | Functions: libraries, persistence, backup | E6, E7 | L | Done on branch |
-| E9 | Transactions, events, analytics, telemetry | E6 | M | In review: security review by someone else is running |
+| E9 | Transactions, events, analytics, telemetry | E6 | M | Done on branch |
 | E10 | Warden | E7, E8, E9 | XL | Not started |
 | E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | Not started |
 | E12 | Differential, client, and fuzz tests | E6 to E11 | L | Not started |
@@ -1019,7 +1019,7 @@ and ignored, which is a new difference for the maintainer to accept or refuse in
 
 ### E1. Interpreter
 
-Status: In progress · Depends on: E0 · Size: XL
+Status: Done on branch, upstream pull request 401 open · Depends on: E0 · Size: XL
 
 - [x] E1.1 Vendor the source with its licence, commit, notices, links, and change list, as
       [Recommendation](#recommendation) says; remove file, module, and process support. Decide whether it follows repository code style or stays close to upstream, and record it.
@@ -1028,7 +1028,7 @@ Status: In progress · Depends on: E0 · Size: XL
 - [x] E1.4 Budget checks, memory accounting, depth limits, and uncatchable abort, including inside library loops.
 - [x] E1.5 Compiled prototypes shared across states, and a state pool with reset.
 - [x] E1.6 `LuaConformanceSuite` and `LuaLimitsSuite`.
-- [ ] E1.7 Open pull requests upstream for the general fixes, and record their links in the change list.
+- [x] E1.7 Open pull requests upstream for the general fixes, and record their links in the change list.
 
 Acceptance: the conformance suite passes apart from listed skips; no hostile script in the suite runs more than 250 ms
 past its limit or allocates more than 1.5 times its memory limit; no input crashes the process in an extended fuzz run.
@@ -1076,7 +1076,7 @@ Log:
 
 ### E3. Script host
 
-Status: In review: security review by someone else is running · Depends on: E1 · Size: L
+Status: Done on branch · Depends on: E1 · Size: L
 
 - [x] E3.1 `ScriptHost`, the `redis` object, and protected globals.
 - [x] E3.2 Conversions both ways, sharing downgrade rules with `RespReplyWriter`. Copy buffers, since engine replies can
@@ -1094,7 +1094,24 @@ Log:
   `IScriptServerCommands` is `RespScriptServer`.
 - Found on the way: whether booleans are converted as RESP3 depends on `redis.setresp`, not on the client (table corrected). A
   reply nested too deep has `-ERR reached lua stack limit` at that place. `SELECT` in a script does not change the caller's database.
-- Open: review by someone who did not write it.
+- 2026-12-16 (separate agent that did not write it): security review of E3, E6, E7, and E9 at `dc16b756`, against a running Release
+  build. 3 high, 4 medium, and 2 low findings. No crash, no way to catch an abort, and no broken atomicity. All nine are fixed, with
+  tests T-EVAL-40 to 46:
+  - High: error codes made up by scripts stayed in the statistics for good, at any size, and `INFO` showed them to everyone. They now
+    have a format, a length, and a number.
+  - High: the cache did not count nested functions, so 64 MiB could become gigabytes. The size now covers the whole script.
+  - High: in Memory mode a loop of slow commands ran far past the time limit (49 s at a limit of 2 s). The limit and kill are now
+    checked before and after each command. One command still runs to its end.
+  - Medium: one script could fill PostgreSQL's lock table. Scripts now have a share of it. Two or more nodes can still fill it together.
+  - Medium: `redis.log` had no limit on messages. Medium: limits did not cover a whole `MULTI`. Medium: replies were counted too low,
+    and not at all until they were sent.
+  - Low: clients that had left kept slots while they waited for a key. Low: tiny loaded scripts had no limit by number.
+- Also fixed: a kill that came as the script ended could answer `OK` although the script committed. Clean-up after a stopped script could
+  run into that script's limits, which replaced the error text.
+- Left for E10: the policy interface does not see the target of `COPY ... DB` and `MOVE`, nor channels. Left for E13: scripts that wait
+  for a busy database keep their slots, so scripts of other databases can get `BUSY`.
+- Not covered by the review: E8, messages between two live nodes, container deletion during scripts, eviction, and the interpreter line
+  by line (E1 had its own review).
 
 ### E4. Memory mode isolation
 
@@ -1148,7 +1165,7 @@ Log:
 
 ### E6. `EVAL` family and script cache
 
-Status: In review: security review by someone else is running · Depends on: E3, E4, E5 · Size: L
+Status: Done on branch · Depends on: E3, E4, E5 · Size: L
 
 - [x] E6.1 `ScriptCommand`, its parser, and specs for the four `EVAL` commands. Keep `COMMAND` byte-identical to Redis.
 - [x] E6.2 `SCRIPT LOAD`, `EXISTS`, `FLUSH`, `HELP`, and the `DEBUG` refusal.
@@ -1171,7 +1188,7 @@ Log:
 
 ### E7. Limits, kill, and busy replies
 
-Status: In review: security review by someone else is running · Depends on: E6 · Size: M
+Status: Done on branch · Depends on: E6 · Size: M
 
 - [x] E7.1 Run registry, admission with fair queueing by scope, and node memory limit.
 - [x] E7.2 `SCRIPT KILL` on one node and across nodes.
@@ -1223,7 +1240,7 @@ Log:
 
 ### E9. Transactions, events, analytics, telemetry
 
-Status: In review: security review by someone else is running · Depends on: E6 · Size: M
+Status: Done on branch · Depends on: E6 · Size: M
 
 - [x] E9.1 Scripts inside `EXEC`, including the load-then-run rule.
 - [x] E9.2 Deferred `PUBLISH` with a receiver count in Durable mode.

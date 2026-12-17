@@ -84,6 +84,8 @@ namespace PepperX.Core.Database.Postgresql
         private const int _FileParallelism = 16;
         private readonly List<ChangeRecord> _Changes = new List<ChangeRecord>();
         private readonly NpgsqlConnection _Connection;
+        private ScriptLockShare? _Share = null;
+        private long _Counted = 0;
         private readonly HashSet<long> _HeldLocks = new HashSet<long>();
         private readonly HashSet<long> _RequestedLocks = new HashSet<long>();
         private readonly List<long> _CommandLocks = new List<long>();
@@ -146,6 +148,7 @@ namespace PepperX.Core.Database.Postgresql
             DateTime? clock = null;
             if (lockIds.Length > 0)
             {
+                Count(lockIds.Length);
                 _RequestedLocks.UnionWith(lockIds);
                 await using (NpgsqlCommand cmd = Command(EngineQueries.LockAndClock))
                 {
@@ -192,6 +195,27 @@ namespace PepperX.Core.Database.Postgresql
                 _HeldLocks.Add(id);
                 _CommandLocks.Add(id);
             }
+        }
+
+        /// <summary>
+        /// Count the key locks of this transaction, because it runs scripts.
+        /// </summary>
+        /// <param name="share">What scripts may hold.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task LimitLocksAsync(ScriptLockShare share, CancellationToken token)
+        {
+            await share.InitializeAsync(Connection, Transaction, token).ConfigureAwait(false);
+            _Share = share;
+        }
+
+        /// <summary>
+        /// The transaction has ended, and its locks with it.
+        /// </summary>
+        internal void ReturnLocks()
+        {
+            _Share?.Return(_Counted);
+            _Counted = 0;
         }
 
         /// <summary>
@@ -285,6 +309,13 @@ namespace PepperX.Core.Database.Postgresql
             return DiscardCommand();
         }
 
+        private void Count(long more)
+        {
+            if (_Share == null) return;
+            _Share.Take(_Counted, more);
+            _Counted += more;
+        }
+
         private long[] MissingLocks(long[] lockIds)
         {
             List<long> missing = new List<long>();
@@ -292,6 +323,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 if (!_HeldLocks.Contains(id)) missing.Add(id);
             }
+            if (missing.Count > 0) Count(missing.Count);
             // Noted before they are taken: the one that closes a deadlock is never granted.
             _RequestedLocks.UnionWith(missing);
             return missing.ToArray();

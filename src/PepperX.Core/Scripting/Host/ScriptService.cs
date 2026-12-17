@@ -420,16 +420,33 @@ namespace PepperX.Core.Scripting.Host
 
         private async Task<CommandReply> RunAsync(IDataTypeEngine engine, DataTypeContext context, ScriptCommand command, ScriptDefinition script, bool inTransaction, long created, CancellationToken token)
         {
+            ScriptLimits limits = Limits();
+            if (command.Batch != null)
+            {
+                TimeSpan left = command.Batch.Remaining(limits.MaxDuration);
+                if (command.Batch.IsKilled || left < TimeSpan.FromMilliseconds(1))
+                {
+                    ScriptOutcomeEnum skipped = command.Batch.IsKilled ? ScriptOutcomeEnum.Killed : ScriptOutcomeEnum.TimeLimit;
+                    ScriptResult none = new ScriptResult(CommandReply.Error(ScriptHost.StopMessage(skipped, limits)), skipped);
+                    if (engine.Mode == ServerModeEnum.Durable) throw new ScriptLimitException(none, new OperationCanceledException());
+                    return none.Reply;
+                }
+                limits.NominalDuration = limits.MaxDuration;
+                limits.MaxDuration = left;
+            }
+            using CancellationTokenSource abandoned = CancellationTokenSource.CreateLinkedTokenSource(token);
             ScriptControl control = new ScriptControl(context.Scripts!.Scope, context.Container.Id, script.Function?.Name, command.Command, engine.Mode == ServerModeEnum.Durable, created)
             {
-                ReachesOtherDatabases = script.Code.ReachReason != null
+                ReachesOtherDatabases = script.Code.ReachReason != null,
+                // In a transaction that cannot be undone, the commands after the script still have to run.
+                Abandon = inTransaction && engine.Mode != ServerModeEnum.Durable ? null : () => _ = abandoned.CancelAsync()
             };
             ScriptCall call = new ScriptCall(script, context)
             {
                 Keys = command.Script.Keys,
                 Arguments = command.Script.Arguments,
                 ReadOnly = command.IsReadOnly,
-                Limits = Limits(),
+                Limits = limits,
                 Policy = context.Scripts.Policy,
                 Control = control,
                 InTransaction = inTransaction
@@ -442,9 +459,11 @@ namespace PepperX.Core.Scripting.Host
             {
                 using (CancellationTokenRegistration closing = context.Closing.Register(control.Disconnect))
                 {
-                    result = await _Host.ExecuteAsync(engine, call, token).ConfigureAwait(false);
+                    result = await _Host.ExecuteAsync(engine, call, abandoned.Token).ConfigureAwait(false);
                 }
                 outcome = OutcomeName(result.Outcome, control);
+                if (command.Batch != null && result.Outcome == ScriptOutcomeEnum.Killed && !control.IsDisconnected) command.Batch.IsKilled = true;
+                context.ScriptReplies?.Add(Admission, result.ReplyBytes);
                 return result.Reply;
             }
             catch (ScriptLimitException e)
@@ -456,6 +475,11 @@ namespace PepperX.Core.Scripting.Host
             catch (ScriptBusyException)
             {
                 outcome = "busy";
+                throw;
+            }
+            catch (OperationCanceledException) when (control.IsDisconnected)
+            {
+                outcome = "disconnected";
                 throw;
             }
             finally

@@ -73,6 +73,27 @@ namespace PepperX.Core.Scripting.Host
         }
 
         /// <summary>
+        /// The error of a script that the host has stopped.
+        /// </summary>
+        /// <param name="outcome">Why.</param>
+        /// <param name="limits">Its limits.</param>
+        /// <returns>Error text.</returns>
+        internal static string StopMessage(ScriptOutcomeEnum outcome, ScriptLimits limits)
+        {
+            switch (outcome)
+            {
+                case ScriptOutcomeEnum.CommandLimit:
+                    return "ERR Script stopped: it called more than " + limits.MaxCommands.ToString(CultureInfo.InvariantCulture) + " commands.";
+                case ScriptOutcomeEnum.MemoryLimit:
+                    return "ERR Script stopped: it used more than " + limits.MaxMemoryBytes.ToString(CultureInfo.InvariantCulture) + " bytes of memory.";
+                case ScriptOutcomeEnum.Killed:
+                    return "ERR Script killed by user with SCRIPT KILL...";
+                default:
+                    return "ERR Script stopped: it ran longer than " + ((long)limits.NominalDuration.TotalMilliseconds).ToString(CultureInfo.InvariantCulture) + " ms.";
+            }
+        }
+
+        /// <summary>
         /// Compile a script.
         /// </summary>
         /// <param name="source">Source.</param>
@@ -157,9 +178,14 @@ namespace PepperX.Core.Scripting.Host
             }
             finally
             {
-                Forget(state);
+                // Cleaning up must not run into the limits of the run. A state that is not used again needs none.
                 state.Budget.End();
-                if (reusable) _States.Return(state);
+                state.GlobalState.HostData = null;
+                if (reusable)
+                {
+                    Forget(state);
+                    _States.Return(state);
+                }
             }
         }
 
@@ -196,6 +222,7 @@ namespace PepperX.Core.Scripting.Host
                 ScriptId = request.Script.Library == null ? request.Script.Sha : request.Script.Sha + ":" + request.Script.Label,
                 ReachesOtherDatabases = request.Script.Code.ReachReason != null,
                 ReadOnly = request.ReadOnly || (request.Script.Flags & ScriptFlagsEnum.NoWrites) != 0,
+                IsFunction = request.Script.Library != null,
                 AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0
             };
             try
@@ -264,15 +291,20 @@ namespace PepperX.Core.Scripting.Host
                         state.Push(ToTable(request.Arguments, state.Budget));
                         values = await state.ExecuteAsync(function, 2, deadline.Token).ConfigureAwait(false);
                     }
+                    long held = state.Budget.HeldBytes;
                     CommandReply reply = ScriptReplies.ToReply(values.Length == 0 ? LuaValue.Nil : values[0], run.Resp3, request.Limits.MaxReplyDepth, state.Budget);
                     reusable = true;
-                    return new ScriptResult(reply, ScriptOutcomeEnum.Completed, run.Commands, run.Wrote);
+                    request.Control?.End();
+                    // Whoever killed it has been told so.
+                    if (request.Control != null && request.Control.IsKilled) throw new OperationCanceledException();
+                    return new ScriptResult(reply, ScriptOutcomeEnum.Completed, run.Commands, run.Wrote) { ReplyBytes = state.Budget.HeldBytes - held };
                 }
                 catch (LuaRuntimeException e)
                 {
                     string message = await DescribeAsync(state, e, deadline.Token).ConfigureAwait(false);
                     reusable = true;
-                    return new ScriptResult(Error(isBuiltIn ? message : message + Suffix(script, e.OriginSource, e.OriginLine)), ScriptOutcomeEnum.Error, run.Commands, run.Wrote);
+                    CommandReply error = Error(isBuiltIn ? message : message + Suffix(script, e.OriginSource, e.OriginLine));
+                    return new ScriptResult(error, ScriptOutcomeEnum.Error, run.Commands, run.Wrote) { ReplyBytes = error.Bytes!.Length };
                 }
                 finally
                 {
@@ -290,9 +322,14 @@ namespace PepperX.Core.Scripting.Host
             }
             finally
             {
-                Forget(state);
+                // Cleaning up must not run into the limits of the run. A state that is not used again needs none.
                 state.Budget.End();
-                if (reusable) _States.Return(state);
+                state.GlobalState.HostData = null;
+                if (reusable)
+                {
+                    Forget(state);
+                    _States.Return(state);
+                }
             }
         }
 
@@ -302,7 +339,6 @@ namespace PepperX.Core.Scripting.Host
 
         private static void Forget(LuaState state)
         {
-            state.GlobalState.HostData = null;
             state.Registry[FunctionLoader.CallbacksKey] = LuaValue.Nil;
             ScriptSandbox.ClearArguments(state, ScriptSandbox.ScriptRedisKey);
         }
@@ -373,21 +409,6 @@ namespace PepperX.Core.Scripting.Host
             string suffix = " script: " + script.Label;
             if (source == null) return suffix;
             return suffix + ", on " + source + ":" + line.ToString(CultureInfo.InvariantCulture) + ".";
-        }
-
-        private static string StopMessage(ScriptOutcomeEnum outcome, ScriptLimits limits)
-        {
-            switch (outcome)
-            {
-                case ScriptOutcomeEnum.CommandLimit:
-                    return "ERR Script stopped: it called more than " + limits.MaxCommands.ToString(CultureInfo.InvariantCulture) + " commands.";
-                case ScriptOutcomeEnum.MemoryLimit:
-                    return "ERR Script stopped: it used more than " + limits.MaxMemoryBytes.ToString(CultureInfo.InvariantCulture) + " bytes of memory.";
-                case ScriptOutcomeEnum.Killed:
-                    return "ERR Script killed by user with SCRIPT KILL...";
-                default:
-                    return "ERR Script stopped: it ran longer than " + ((long)limits.MaxDuration.TotalMilliseconds).ToString(CultureInfo.InvariantCulture) + " ms.";
-            }
         }
 
         #endregion

@@ -51,6 +51,9 @@ namespace PepperX.Core.Scripting.Host
         /// <summary>The failure of the engine that stopped the script, or null.</summary>
         internal Exception? Failure { get; private set; } = null;
 
+        /// <summary>Messages that the script has logged.</summary>
+        internal int Messages { get; set; } = 0;
+
         /// <summary>The command table.</summary>
         internal RespCommandTable Table { get; }
 
@@ -135,6 +138,7 @@ namespace PepperX.Core.Scripting.Host
         internal async Task<CommandReply> ExecuteAsync(IReadOnlyList<byte[]> args, CancellationToken token)
         {
             if (++Commands > _Request.Limits.MaxCommands) Stop(ScriptOutcomeEnum.CommandLimit);
+            _Budget.CheckNow();
 
             RespCommandSpec? spec = Find(args);
             if (spec == null) return CommandReply.Error("ERR Unknown Redis command called from script");
@@ -149,6 +153,8 @@ namespace PepperX.Core.Scripting.Host
             long start = Stopwatch.GetTimestamp();
             CommandReply reply = await RunAsync(spec, args, token).ConfigureAwait(false);
             Server.Record(spec, args, container, Stopwatch.GetElapsedTime(start), reply);
+            // A command costs few units of the budget however long it takes.
+            _Budget.CheckNow();
             return reply;
         }
 

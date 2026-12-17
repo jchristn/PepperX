@@ -2,6 +2,7 @@ namespace PepperX.Core.DataTypes.Engine
 {
     using System;
     using System.Threading;
+    using PepperX.Core.Scripting.Host;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -102,6 +103,11 @@ namespace PepperX.Core.DataTypes.Engine
         /// </summary>
         internal CancellationToken Closing { get; set; } = CancellationToken.None;
 
+        /// <summary>
+        /// Counts the replies of scripts until the caller has sent them, or null.
+        /// </summary>
+        internal ScriptReplyMemory? ScriptReplies { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -143,6 +149,7 @@ namespace PepperX.Core.DataTypes.Engine
             copy.SharesBuffers = SharesBuffers;
             copy.Scripts = Scripts;
             copy.Closing = Closing;
+            copy.ScriptReplies = ScriptReplies;
             return copy;
         }
 

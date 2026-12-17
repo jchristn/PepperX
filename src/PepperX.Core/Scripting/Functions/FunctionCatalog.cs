@@ -55,7 +55,7 @@ namespace PepperX.Core.Scripting.Functions
                 {
                     if (!_Functions.TryAdd(function.Key, function.Value)) throw new CommandException("ERR Function " + function.Key + " already exists");
                 }
-                Bytes += library.Source.Length;
+                Bytes += library.Source.Length + library.Code.Size;
             }
         }
 

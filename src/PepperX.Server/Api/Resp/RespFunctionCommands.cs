@@ -98,7 +98,12 @@ namespace PepperX.Server.Api.Resp
             if (name != "function|load" && name != "function|delete" && name != "function|flush" && name != "function|restore") return;
             FunctionCatalog current = batch.Functions ?? await access.Service.Functions.CurrentAsync(access.Scope, access.Service.Limits(), token).ConfigureAwait(false);
             batch.Functions = current;
-            batch.Functions = (await EditAsync(access.Service, name, args, current, token).ConfigureAwait(false)).Apply(current);
+            FunctionCatalog changed = (await EditAsync(access.Service, name, args, current, token).ConfigureAwait(false)).Apply(current);
+            foreach (FunctionLibrary library in changed.Libraries.Values)
+            {
+                if (current.Libraries.GetValueOrDefault(library.Name) != library) batch.Count(library.Code);
+            }
+            batch.Functions = changed;
         }
 
         #endregion

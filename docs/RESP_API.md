@@ -983,13 +983,23 @@ The limits are in `Resp.Scripting`:
 | `BusyReplyThresholdMs` | 5000 | See above. `CONFIG SET busy-reply-threshold` (or `lua-time-limit`) changes it until the restart |
 | `MaxConcurrent` | 0 | Scripts that run at once on the node; 0 for the number of processors |
 | `MaxMemoryBytes` | 64 MiB | Lua memory of one script |
-| `MaxTotalMemoryBytes` | 512 MiB | Lua memory of all scripts on the node |
+| `MaxTotalMemoryBytes` | 512 MiB | Lua memory of all scripts on the node, with their replies until they are in the output buffer |
 | `MaxCommandsPerScript` | 100000 | `redis.call` and `redis.pcall` in one script |
 | `MaxScriptBytes` | 1 MiB | Size of the source |
 | `MaxReplyDepth` | 128 | Nesting of the reply |
 | `MaxCachedScripts` | 500 | Scripts kept from `EVAL`. The oldest go first; those from `SCRIPT LOAD` stay until `SCRIPT FLUSH` |
-| `MaxCacheBytes` | 64 MiB | Source size of all kept scripts, and of all function libraries |
+| `MaxCacheBytes` | 64 MiB | Memory of all kept scripts, and separately of all function libraries, compiled. In PostgreSQL it limits the size of the sources, with 512 bytes more for each script |
 | `FunctionDirectory` | empty | Memory mode: directory with function libraries to load at the start |
+
+Other limits have no setting:
+
+- The scripts of one `MULTI` share `MaxDurationMs`. It starts with the first one. `SCRIPT KILL` also stops the ones after it.
+- In Durable mode one script can lock half as many keys as PostgreSQL has room for (`max_locks_per_transaction` times the sum of
+  `max_connections` and `max_prepared_transactions`), and all scripts of a node three quarters. With PostgreSQL's defaults that is
+  3,200 and 4,800 keys. A script that wants more is undone and gets an error. Raise `max_locks_per_transaction` for larger scripts.
+- A script can log 50 messages with `redis.log`, and all scripts of a node 100 in a second. The log says how many were dropped.
+- `INFO errorstats` counts the error codes that scripts make up, such as `MYERR`, up to 128 different codes. Other codes, and first
+  words that are no code (32 characters at most: capital letters, digits, and `_`), are counted as `OTHER`.
 
 The environment variables `PEPPERX_RESP_SCRIPTING_ENABLED`, `_MAX_DURATION_MS`, `_BUSY_REPLY_THRESHOLD_MS`, `_MAX_CONCURRENT`,
 `_MAX_MEMORY_BYTES`, `_MAX_TOTAL_MEMORY_BYTES`, and `_MAX_COMMANDS` (all with the prefix `PEPPERX_RESP_SCRIPTING`) set the ones

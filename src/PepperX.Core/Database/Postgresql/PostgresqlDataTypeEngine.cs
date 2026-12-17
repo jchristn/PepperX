@@ -135,6 +135,7 @@ namespace PepperX.Core.Database.Postgresql
         private const string _ScriptConflict = "ERR the script could not run because of conflicting transactions; retry";
         private const string _ScriptTooManyKeys = "ERR the script locked more keys than PostgreSQL has room for; use fewer keys in one script, or raise max_locks_per_transaction";
         private const long _RedisMaxStringBytes = 512L * 1024 * 1024;
+        private readonly ScriptLockShare _ScriptLocks = new ScriptLockShare();
         private readonly string _Header = "[PostgresqlDataTypeEngine] ";
         private readonly ObjectEventBus? _Events;
         private readonly StructuredSnapshotWriter? _Snapshots;

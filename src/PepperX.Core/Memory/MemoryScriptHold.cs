@@ -2,6 +2,7 @@ namespace PepperX.Core.Memory
 {
     using System;
     using System.Diagnostics;
+    using PepperX.Core.Memory.Engine;
     using PepperX.Core.Scripting;
 
     /// <summary>
@@ -15,6 +16,11 @@ namespace PepperX.Core.Memory
         /// The running script, or the script that holds this gate while it waits for others. Null for a transaction with scripts.
         /// </summary>
         public IScriptSession? Session { get; }
+
+        /// <summary>
+        /// Whether the script is a function of a library.
+        /// </summary>
+        public bool IsFunction { get; }
 
         /// <summary>
         /// How long the script has held the gate.
@@ -44,6 +50,7 @@ namespace PepperX.Core.Memory
         public MemoryScriptHold(IScriptSession? session)
         {
             Session = session;
+            IsFunction = session is MemoryScriptSession running && running.IsFunction;
         }
 
         #endregion

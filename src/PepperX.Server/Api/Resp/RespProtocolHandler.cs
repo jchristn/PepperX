@@ -960,6 +960,7 @@ namespace PepperX.Server.Api.Resp
             // Redis makes room before every command. The script itself cannot, because it holds its container.
             if (_Store != null) HasMemoryFor();
             context.Closing = state.Closing.Token;
+            context.ScriptReplies = state.ScriptReplies ??= new ScriptReplyMemory();
             // The connection's reader goes on, so that it notices when the client leaves.
             await Task.Yield();
             return await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
@@ -1167,19 +1168,29 @@ namespace PepperX.Server.Api.Resp
 
                 // One slot and every compiled script first, so that the transaction waits for neither while it holds locks.
                 using (ScriptSlot slot = await access.Service.EnterAsync(access, linked.Token).ConfigureAwait(false))
+                using (ScriptBatch batch = new ScriptBatch(access.Service.Admission))
                 {
-                    ScriptBatch batch = new ScriptBatch();
                     for (int i = 0; i < queued.Count; i++)
                     {
                         ScriptCommand? script = slotEntry[i] >= 0 ? entries[slotEntry[i]].Command as ScriptCommand : null;
                         try
                         {
-                            if (script != null) script.Prepared = await access.Service.ResolveAsync(access, script, batch, linked.Token).ConfigureAwait(false);
-                            else if (specs[i]?.Name == "script|load") batch.Add(access.Service.Compile(queued[i][2], linked.Token));
+                            if (script != null)
+                            {
+                                script.Batch = batch;
+                                script.Prepared = await access.Service.ResolveAsync(access, script, batch, linked.Token).ConfigureAwait(false);
+                                batch.Count(script.Prepared.Code);
+                            }
+                            else if (specs[i]?.Name == "script|load")
+                            {
+                                ScriptDefinition loaded = access.Service.Compile(queued[i][2], linked.Token);
+                                batch.Count(loaded.Code);
+                                batch.Add(loaded);
+                            }
                             else if (specs[i]?.Name == "script|flush") batch.Flush();
                             else await _FunctionCommands.PrepareAsync(access, specs[i]?.Name, queued[i], batch, linked.Token).ConfigureAwait(false);
                         }
-                        catch (CommandException e)
+                        catch (CommandException e) when (!(e is ScriptBusyException))
                         {
                             // The command answers it in its place. SCRIPT LOAD compiles again when its turn comes.
                             if (script != null) script.PreparationError = e;
@@ -1187,7 +1198,12 @@ namespace PepperX.Server.Api.Resp
                     }
 
                     // When the client leaves, only the running script ends: without undo, the batch must not stop halfway.
-                    foreach (DataTypeTransactionEntry entry in entries) entry.Context.Closing = state.Closing.Token;
+                    state.ScriptReplies ??= new ScriptReplyMemory();
+                    foreach (DataTypeTransactionEntry entry in entries)
+                    {
+                        entry.Context.Closing = state.Closing.Token;
+                        entry.Context.ScriptReplies = state.ScriptReplies;
+                    }
                     return await _Transactions.ExecuteAsync(state.Transaction, own, entries, token).ConfigureAwait(false);
                 }
             }
@@ -1233,6 +1249,7 @@ namespace PepperX.Server.Api.Resp
             state.Transaction.Reset();
             state.Queued.Clear();
             state.Outbound?.Close();
+            state.ScriptReplies?.Release();
         }
 
         #endregion
@@ -1488,6 +1505,8 @@ namespace PepperX.Server.Api.Resp
                         RespReplyWriter.Write(output, reply, state.Resp3);
                     }
 
+                    // The reply is in the output buffer, which has its own limit.
+                    state.ScriptReplies?.Release();
                     if (analytics != null) AnalyticsReplied(state, analytics, args, reply, unexpected, analyticsStart, analyticsBytesIn, directBytes + output.WrittenCount - analyticsWritten);
 
                     // QUIT releases subscriptions before its reply, so a later PUBSUB NUMSUB from another connection

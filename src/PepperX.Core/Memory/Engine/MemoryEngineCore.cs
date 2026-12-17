@@ -287,7 +287,7 @@ namespace PepperX.Core.Memory.Engine
         /// <exception cref="ScriptBusyException">A script held the gate past the threshold; the caller is not inside.</exception>
         internal async ValueTask EnterReadAsync(MemoryContainer container, CancellationToken token)
         {
-            if (!await container.Gate.EnterReadAsync(Store.BusyReplyThreshold, token).ConfigureAwait(false)) throw new ScriptBusyException();
+            if (!await container.Gate.EnterReadAsync(Store.BusyReplyThreshold, token).ConfigureAwait(false)) throw new ScriptBusyException(container.Gate.ScriptHold?.IsFunction ?? false);
         }
 
         /// <summary>
@@ -299,7 +299,7 @@ namespace PepperX.Core.Memory.Engine
         /// <exception cref="ScriptBusyException">A script held the gate past the threshold; the caller is not inside.</exception>
         internal async Task EnterWriteAsync(MemoryContainer container, CancellationToken token)
         {
-            if (!await container.Gate.EnterWriteAsync(Store.BusyReplyThreshold, token).ConfigureAwait(false)) throw new ScriptBusyException();
+            if (!await container.Gate.EnterWriteAsync(Store.BusyReplyThreshold, token).ConfigureAwait(false)) throw new ScriptBusyException(container.Gate.ScriptHold?.IsFunction ?? false);
         }
 
         /// <summary>

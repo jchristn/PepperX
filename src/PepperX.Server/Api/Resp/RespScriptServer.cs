@@ -25,6 +25,7 @@ namespace PepperX.Server.Api.Resp
         private readonly RespServerCommands _Server;
         private readonly RespPubSubCommands _PubSub;
         private readonly LoggingModule? _Logging;
+        private readonly ScriptLogLimit _LogLimit = new ScriptLogLimit();
 
         #endregion
 
@@ -90,6 +91,8 @@ namespace PepperX.Server.Api.Resp
         /// <inheritdoc />
         public void Log(int level, string sha, string message)
         {
+            if (!_LogLimit.TryWrite(out long dropped)) return;
+            if (dropped > 0) _Logging?.Warn(_Header + dropped + " messages of scripts were dropped; they may log " + ScriptLogLimit.PerSecond + " in a second");
             string line = _Header + sha + ": " + message;
             if (level >= 3) _Logging?.Warn(line);
             else if (level == 2) _Logging?.Info(line);

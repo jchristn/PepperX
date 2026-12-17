@@ -615,6 +615,8 @@ a FUNCTION FLUSH
                 string stats = await killer.CommandAsync("FUNCTION", "STATS").ConfigureAwait(false);
                 Check.True(stats.Contains("$4\r\nname\r\n$4\r\nSpin\r\n$7\r\ncommand\r\n*5\r\n$5\r\nFCALL\r\n", StringComparison.Ordinal), stats);
                 Check.True((await killer.CommandAsync("SCRIPT", "KILL").ConfigureAwait(false)).StartsWith("-NOTBUSY", StringComparison.Ordinal), "SCRIPT KILL leaves functions alone");
+                if (TestTarget.Current == TestTargetEnum.Memory)
+                    Check.Equal("-BUSY Redis is busy running a script. You can only call FUNCTION KILL or SHUTDOWN NOSAVE.\r\n", await killer.CommandAsync("GET", p + "k").ConfigureAwait(false), "a caller that waits for a function");
                 Check.Equal("+OK\r\n", await killer.CommandAsync("FUNCTION", "KILL").ConfigureAwait(false), "kill");
                 Check.Equal("-ERR Script killed by user with SCRIPT KILL... script: Spin, on @user_function:2.\r\n", await runner.ReadAsync().ConfigureAwait(false), "the function's reply");
                 Check.True((await killer.CommandAsync("FUNCTION", "KILL").ConfigureAwait(false)).StartsWith("-NOTBUSY", StringComparison.Ordinal), "nothing left");

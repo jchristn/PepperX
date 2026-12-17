@@ -104,7 +104,7 @@ namespace PepperX.Core.Memory
 
         private async Task AcquireAsync(CancellationToken token)
         {
-            if (!await _Store.AllContainersGate.EnterWriteAsync(_Store.BusyReplyThreshold, token).ConfigureAwait(false)) throw new ScriptBusyException();
+            if (!await _Store.AllContainersGate.EnterWriteAsync(_Store.BusyReplyThreshold, token).ConfigureAwait(false)) throw new ScriptBusyException(_Store.AllContainersGate.ScriptHold?.IsFunction ?? false);
             _HoldsTurn = true;
             _Store.AllContainersGate.SetScriptHold(new MemoryScriptHold(_Session));
 
@@ -130,7 +130,7 @@ namespace PepperX.Core.Memory
 
         private async Task EnterAsync(MemoryContainer container, CancellationToken token)
         {
-            if (!await container.Gate.EnterWriteAsync(_Store.BusyReplyThreshold, token).ConfigureAwait(false)) throw new ScriptBusyException();
+            if (!await container.Gate.EnterWriteAsync(_Store.BusyReplyThreshold, token).ConfigureAwait(false)) throw new ScriptBusyException(container.Gate.ScriptHold?.IsFunction ?? false);
             if (container.Removed)
             {
                 container.Gate.ExitWrite();

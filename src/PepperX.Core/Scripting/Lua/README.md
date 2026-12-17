@@ -60,5 +60,7 @@ All types are internal.
 | Compiler buffers above 1,024 elements are not pooled; buffers grow without integer overflow | Security review: they stayed in memory for good, or grew for ever | Possible later |
 | Suspended calls keep the caller's `ExecutionContext` | The Durable engine keeps a script's transaction in an `AsyncLocal` | Possible later |
 | `LuaMemoryPool`: scripts that run at once share one memory limit, and `LuaBudget` takes from it in steps and gives it back at the end | Limit for the whole node | No, local |
+| `LuaStateExtensions.ExecuteAsync` for a function with arguments on the stack | `FCALL` calls one function of a library | No, local |
+| `LuaBudget.CheckNow` and `HeldBytes`, `LuaMemoryPool.Add`; `LuaBudget.End` lifts the limits | The host checks the time around slow commands, counts replies, and cleans up after a stopped script | No, local |
 | `LuaBudget` accepts `TimeSpan.MaxValue` as no time limit | The time limit can be turned off | No, local |
 | `LuaCanceledException` carries the source and line where the script was stopped, and the cost of a jump is charged before the jump | The message of a stopped script names the right line | No, local |

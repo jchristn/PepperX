@@ -66,6 +66,11 @@ namespace PepperX.Core.Scripting
         /// </summary>
         public bool AllowOom { get; set; } = false;
 
+        /// <summary>
+        /// Whether this is a function of a library. Callers that wait for it are then told to use <c>FUNCTION KILL</c>.
+        /// </summary>
+        public bool IsFunction { get; set; } = false;
+
         #endregion
 
         #region Private-Members

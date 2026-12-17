@@ -14,6 +14,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     {
         #region Private-Members
 
+        // A row with its index entries. It also limits how many tiny scripts there can be.
+        private const int _RowBytes = 512;
+
         private readonly NpgsqlDataSource _DataSource;
 
         #endregion
@@ -46,15 +49,15 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             const string sql =
                 "WITH room AS (" +
                 "  SELECT NOT @loaded OR EXISTS (SELECT 1 FROM scripts WHERE scope = @scope AND sha = @sha AND loaded) " +
-                "    OR (SELECT COALESCE(sum(octet_length(body)), 0) FROM scripts WHERE scope = @scope AND loaded) + octet_length(@body) <= @max_bytes AS ok" +
+                "    OR (SELECT COALESCE(sum(octet_length(body) + @row), 0) FROM scripts WHERE scope = @scope AND loaded) + octet_length(@body) + @row <= @max_bytes AS ok" +
                 "), stored AS (" +
                 "  INSERT INTO scripts (scope, sha, body, loaded) SELECT @scope, @sha, @body, @loaded FROM room WHERE ok " +
                 "  ON CONFLICT (scope, sha) DO UPDATE SET loaded = scripts.loaded OR EXCLUDED.loaded, last_used_utc = now()" +
                 "), old AS (" +
                 "  SELECT sha FROM (" +
-                "    SELECT sha, row_number() OVER newest AS position, sum(octet_length(body)) OVER newest AS bytes " +
+                "    SELECT sha, row_number() OVER newest AS position, sum(octet_length(body) + @row) OVER newest AS bytes " +
                 "    FROM scripts WHERE scope = @scope AND NOT loaded AND sha <> @sha WINDOW newest AS (ORDER BY last_used_utc DESC, sha)" +
-                "  ) unused WHERE position > @keep OR bytes + octet_length(@body) > @max_bytes" +
+                "  ) unused WHERE position > @keep OR bytes + octet_length(@body) + @row > @max_bytes" +
                 "), doomed AS (" +
                 "  SELECT s.sha FROM scripts s JOIN old ON old.sha = s.sha WHERE s.scope = @scope FOR UPDATE OF s SKIP LOCKED" +
                 "), removed AS (" +
@@ -68,6 +71,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("loaded", loaded);
                 cmd.Parameters.AddWithValue("keep", Math.Max(0, maxCached - 1));
                 cmd.Parameters.AddWithValue("max_bytes", maxBytes);
+                cmd.Parameters.AddWithValue("row", _RowBytes);
                 object? ok = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
                 return ok is bool stored && stored;
             }

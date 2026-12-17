@@ -96,7 +96,7 @@ namespace PepperX.Core.Database.Postgresql
                 try
                 {
                     return await ScriptSlots.RunAsync(
-                        () => RunTransactionAttemptsAsync(context, ordered, true, session => RunScriptAttemptAsync(session, context, request, token), token),
+                        () => RunTransactionAttemptsAsync(context, ordered, true, true, session => RunScriptAttemptAsync(session, context, request, token), token),
                         token).ConfigureAwait(false);
                 }
                 catch (Exception ex)
@@ -151,7 +151,9 @@ namespace PepperX.Core.Database.Postgresql
 
         private Task<DataTypeTransactionResult> TransactionExecuteLockedAsync(DataTypeContext context, DataTypeTransactionRequest request, long[] ordered, CancellationToken token)
         {
-            return RunTransactionAttemptsAsync(context, ordered, false, session => RunEntriesAsync(session, request, token), token);
+            bool scripts = false;
+            foreach (DataTypeTransactionEntry entry in request.Entries) scripts |= entry.Command is ScriptCommand;
+            return RunTransactionAttemptsAsync(context, ordered, false, scripts, session => RunEntriesAsync(session, request, token), token);
         }
 
         /// <summary>
@@ -203,9 +205,10 @@ namespace PepperX.Core.Database.Postgresql
         /// <param name="context">Context (its clock, when set, is used for every attempt).</param>
         /// <param name="declared">Lock ids known before the start, ascending.</param>
         /// <param name="script">True for a script.</param>
+        /// <param name="hasScripts">True for a script, and for a batch with scripts.</param>
         /// <param name="body">What to run once the locks are held and the clock is fixed.</param>
         /// <param name="token">Cancellation token.</param>
-        private async Task<T> RunTransactionAttemptsAsync<T>(DataTypeContext context, long[] declared, bool script, Func<PostgresqlEngineSession, Task<TransactionOutcome<T>>> body, CancellationToken token)
+        private async Task<T> RunTransactionAttemptsAsync<T>(DataTypeContext context, long[] declared, bool script, bool hasScripts, Func<PostgresqlEngineSession, Task<TransactionOutcome<T>>> body, CancellationToken token)
         {
             HashSet<long> known = new HashSet<long>(declared);
             for (int attempt = 0; ; attempt++)
@@ -219,6 +222,7 @@ namespace PepperX.Core.Database.Postgresql
                     bool committed = false;
                     try
                     {
+                        if (hasScripts) await session.LimitLocksAsync(_ScriptLocks, token).ConfigureAwait(false);
                         if (script && attempt == _ConflictRetries) await session.LockScriptsAsync(token).ConfigureAwait(false);
                         await session.LockAsync(KeyLockOrder.Order(known), context.NowUtc, token).ConfigureAwait(false);
                         outcome = await body(session).ConfigureAwait(false);
@@ -249,7 +253,13 @@ namespace PepperX.Core.Database.Postgresql
                         if (!committed) await RollbackAsync(tx, session).ConfigureAwait(false);
                         if (script && !committed && IsTransient(ex)) throw new CommandException(_ScriptConflict);
                         if (script && ex is PostgresException { SqlState: _OutOfSharedMemory }) throw new CommandException(_ScriptTooManyKeys);
+                        ScriptLocksException? locks = ex as ScriptLocksException ?? ex.InnerException as ScriptLocksException;
+                        if (locks != null) throw new CommandException(locks.Message);
                         throw;
+                    }
+                    finally
+                    {
+                        session.ReturnLocks();
                     }
                 }
                 if (done != null && outcome != null)

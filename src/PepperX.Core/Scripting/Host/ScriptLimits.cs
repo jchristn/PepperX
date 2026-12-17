@@ -11,6 +11,22 @@ namespace PepperX.Core.Scripting.Host
         #region Internal-Members
 
         /// <summary>
+        /// The limit on time that an error names. It is longer than <see cref="MaxDuration"/> when scripts before this one, in the same
+        /// transaction, have used a part of it.
+        /// </summary>
+        internal TimeSpan NominalDuration
+        {
+            get
+            {
+                return _NominalDuration ?? _MaxDuration;
+            }
+            set
+            {
+                _NominalDuration = value;
+            }
+        }
+
+        /// <summary>
         /// Longest time a script may run. Default: 30 seconds. Minimum: 1 millisecond.
         /// </summary>
         internal TimeSpan MaxDuration
@@ -85,6 +101,7 @@ namespace PepperX.Core.Scripting.Host
 
         #region Private-Members
 
+        private TimeSpan? _NominalDuration = null;
         private TimeSpan _MaxDuration = TimeSpan.FromSeconds(30);
         private long _MaxMemoryBytes = 64L * 1024 * 1024;
         private int _MaxCommands = 100_000;

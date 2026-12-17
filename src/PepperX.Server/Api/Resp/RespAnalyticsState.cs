@@ -199,10 +199,9 @@ namespace PepperX.Server.Api.Resp
         /// <returns>Kind.</returns>
         internal static string ErrorKind(string? message)
         {
-            if (String.IsNullOrEmpty(message)) return "ERR";
-            int end = 0;
-            while (end < message.Length && end < 32 && message[end] != ' ') end++;
-            return end == 0 ? "ERR" : message.Substring(0, end);
+            // Codes that scripts make up are not kept: each would be a new value of the dimension.
+            string code = RespErrorCode.Of(message);
+            return RespErrorCode.IsKnown(code) ? code : RespErrorCode.Other;
         }
 
         #endregion

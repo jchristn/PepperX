@@ -22,6 +22,15 @@ namespace PepperX.Core.Scripting.Host
 
         #endregion
 
+        #region Private-Members
+
+        // A reply object and its places in a list that grows by doubling. A list with its array. An array of bytes without them.
+        private const int _ReplySize = 112;
+        private const int _ListSize = 64;
+        private const int _BytesSize = 32;
+
+        #endregion
+
         #region Internal-Methods
 
         /// <summary>
@@ -91,7 +100,7 @@ namespace PepperX.Core.Scripting.Host
         internal static CommandReply ToReply(LuaValue value, bool resp3, int maxDepth, LuaBudget budget)
         {
             budget.Spend(1);
-            budget.Hold(64);
+            budget.Hold(_ReplySize);
             switch (value.Type)
             {
                 case LuaValueType.String:
@@ -103,6 +112,7 @@ namespace PepperX.Core.Scripting.Host
                     return value.Read<bool>() ? CommandReply.One : CommandReply.Nil;
                 case LuaValueType.Table:
                     if (maxDepth < 1) return CommandReply.Error(TooDeep);
+                    budget.Hold(_ListSize);
                     return Table(value.Read<LuaTable>(), resp3, maxDepth - 1, budget);
                 default:
                     return CommandReply.Nil;
@@ -246,14 +256,14 @@ namespace PepperX.Core.Scripting.Host
         {
             // A table can hold the same long string many times, and each time is a copy in the reply.
             string text = value.Read<string>();
-            budget.Hold(text.Length);
+            budget.Hold(_BytesSize + text.Length);
             return Encoding.Latin1.GetBytes(text);
         }
 
         private static byte[] HeldLine(LuaValue value, LuaBudget budget)
         {
             string text = value.Read<string>();
-            budget.Hold(text.Length);
+            budget.Hold(_BytesSize + text.Length);
             return Line(text);
         }
 

@@ -96,9 +96,16 @@ internal sealed class LuaBudget
     /// <summary>What a run may use before its memory is measured.</summary>
     internal static long FirstReservation(long memoryLimit) => memoryLimit / 4;
 
-    /// <summary>Gives the memory that the run has reserved back to the shared pool.</summary>
+    /// <summary>Gives the memory that the run has reserved back to the shared pool, and lifts the limits. <see cref="Reason"/>
+    /// stays.</summary>
     public void End()
     {
+        requested = LuaAbortReason.None;
+        token = default;
+        deadline = long.MaxValue;
+        limit = long.MaxValue;
+        threshold = long.MaxValue;
+        ticks = Slice;
         if (extra > 0)
             pool!.Release(extra);
         extra = 0;
@@ -140,6 +147,12 @@ internal sealed class LuaBudget
         if ((ticks -= units) < 0)
             CheckLimits();
     }
+
+    /// <summary>Checks the time and stop requests now. For the host, whose work between two checks can take long.</summary>
+    internal void CheckNow() => CheckLimits();
+
+    /// <summary>Memory held by the host for this run, in bytes.</summary>
+    internal long HeldBytes => held;
 
     /// <summary>Records work in a place that must not throw. The next <see cref="Spend"/> acts on it.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

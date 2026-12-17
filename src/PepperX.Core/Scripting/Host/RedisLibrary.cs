@@ -25,6 +25,7 @@ namespace PepperX.Core.Scripting.Host
         private const string _NoArguments = "ERR Please specify at least one argument for this redis lib call";
         private const string _BadArgument = "ERR Lua redis lib command arguments must be strings or integers";
         private const int _MaxLogLength = 1024;
+        private const int _MaxMessages = 50;
         private const int _ReplicationFlags = 3;
 
         private readonly string _Version;
@@ -221,7 +222,9 @@ namespace PepperX.Core.Scripting.Host
                 return new ValueTask<int>(context.Return());
             }
             ScriptRun run = Run(context);
-            run.Server.Log(number, run.Script.Label, message.ToString());
+            // One script cannot use up what all scripts may log.
+            if (++run.Messages < _MaxMessages) run.Server.Log(number, run.Script.Label, message.ToString());
+            else if (run.Messages == _MaxMessages) run.Server.Log(3, run.Script.Label, "the script logged " + _MaxMessages + " messages; the rest is dropped");
             return new ValueTask<int>(context.Return());
         }
 

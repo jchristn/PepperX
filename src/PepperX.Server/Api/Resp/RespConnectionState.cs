@@ -3,6 +3,7 @@ namespace PepperX.Server.Api.Resp
     using System;
     using System.Collections.Generic;
     using System.Threading;
+    using PepperX.Core.Scripting.Host;
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Services;
@@ -150,6 +151,11 @@ namespace PepperX.Server.Api.Resp
         /// Cancelled when the connection closes (ends a blocked wait).
         /// </summary>
         public CancellationTokenSource Closing { get; } = new CancellationTokenSource();
+
+        /// <summary>
+        /// Replies of scripts that are not in the output buffer yet, or null when the connection has run none.
+        /// </summary>
+        internal ScriptReplyMemory? ScriptReplies { get; set; } = null;
 
         /// <summary>
         /// The listener's identifier for the connection.

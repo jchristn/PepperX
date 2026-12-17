@@ -45,6 +45,7 @@ namespace PepperX.Server.Api.Resp
 
         private readonly ConcurrentDictionary<string, CommandCounter> _Commands = new ConcurrentDictionary<string, CommandCounter>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, ErrorCounter> _Errors = new ConcurrentDictionary<string, ErrorCounter>(StringComparer.Ordinal);
+        private const int _MaxErrorCodes = 128;
         private long _ConnectionsReceived = 0;
         private long _CommandsProcessed = 0;
         private long _ErrorReplies = 0;
@@ -102,15 +103,15 @@ namespace PepperX.Server.Api.Resp
 
         /// <summary>
         /// Count an error reply by its prefix (the first word, as Redis's <c>errorstat_</c> lines use it).
+        /// Words that are no code, and custom codes past the first 128, are counted together.
         /// </summary>
         /// <param name="message">Error text.</param>
         public void RecordError(string message)
         {
             Interlocked.Increment(ref _ErrorReplies);
-            string prefix = message ?? String.Empty;
-            int space = prefix.IndexOf(' ');
-            if (space >= 0) prefix = prefix.Substring(0, space);
-            if (prefix.Length == 0) prefix = "ERR";
+            string prefix = RespErrorCode.Of(message);
+            // Calls at the same moment may go over the limit by a few.
+            if (!RespErrorCode.IsKnown(prefix) && !_Errors.ContainsKey(prefix) && _Errors.Count >= _MaxErrorCodes) prefix = RespErrorCode.Other;
             ErrorCounter counter = _Errors.GetOrAdd(prefix, _ => new ErrorCounter());
             Interlocked.Increment(ref counter.Count);
         }

@@ -24,6 +24,8 @@ filled in as each item lands.
   once. `FUNCTION DUMP` and `RESTORE` exchange libraries with Redis. Unlike in Redis, the local variables of a library do not keep
   their values between calls. Whole-node backups include the libraries (`Functions` in the restore request says what happens with
   existing ones), a metadata rebuild puts them back, and a Memory node can load them from `Resp.Scripting.FunctionDirectory`.
+- `INFO errorstats` and the analytics dimension for error kinds no longer keep any first word of an error. Words that are no error code
+  are counted as `OTHER`, and so are custom codes past the first 128.
 - **Limits for scripts**, in `Resp.Scripting`: run time (30 s), memory for one script (64 MiB) and for the node (512 MiB),
   commands (100,000), source size, and how many run at once. `CONFIG` knows `busy-reply-threshold` and `lua-time-limit`.
   `Resp.Scripting.Enabled` false removes the commands.

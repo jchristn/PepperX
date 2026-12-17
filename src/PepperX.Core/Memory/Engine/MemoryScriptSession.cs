@@ -27,6 +27,17 @@ namespace PepperX.Core.Memory.Engine
             }
         }
 
+        /// <summary>
+        /// Whether the script is a function of a library.
+        /// </summary>
+        internal bool IsFunction
+        {
+            get
+            {
+                return _Request.IsFunction;
+            }
+        }
+
         /// <inheritdoc />
         public bool ReachesOtherDatabases
         {

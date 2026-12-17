@@ -13,7 +13,8 @@ namespace PepperX.Core.Exceptions
         /// <summary>
         /// Instantiate with Redis's error text.
         /// </summary>
-        public ScriptBusyException() : base(RedisErrors.ScriptBusy)
+        /// <param name="isFunction">Whether a function of a library holds the container.</param>
+        public ScriptBusyException(bool isFunction = false) : base(isFunction ? RedisErrors.FunctionBusy : RedisErrors.ScriptBusy)
         {
         }
 

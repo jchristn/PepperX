@@ -55,6 +55,9 @@ namespace PepperX.Core.Scripting
         /// </summary>
         internal ScriptDefinition? Prepared { get; set; } = null;
 
+        /// <summary>The transaction that the script is part of, or null.</summary>
+        internal ScriptBatch? Batch { get; set; } = null;
+
         /// <summary>Why a command in a transaction has no script to run, or null. Running the command throws it.</summary>
         internal CommandException? PreparationError { get; set; } = null;
 

@@ -1,6 +1,9 @@
 namespace PepperX.Core.Scripting
 {
     using System;
+    using System.Collections.Generic;
+    using PepperX.Core.Scripting.Lua.CodeAnalysis;
+    using PepperX.Core.Scripting.Lua;
     using PepperX.Core.Scripting.Lua.Runtime;
 
     /// <summary>
@@ -16,7 +19,7 @@ namespace PepperX.Core.Scripting
         /// <summary>The compiled code.</summary>
         internal Prototype Prototype { get; }
 
-        /// <summary>Approximate size of the compiled code in memory, in bytes.</summary>
+        /// <summary>Approximate size of the compiled code in memory, in bytes, with all nested functions and texts.</summary>
         internal long Size { get; }
 
         /// <summary>Why the script may leave the database that it starts in, or null when it cannot.</summary>
@@ -38,8 +41,31 @@ namespace PepperX.Core.Scripting
             ArgumentNullException.ThrowIfNull(prototype);
             Name = name;
             Prototype = prototype;
-            Size = prototype.Size;
+            Size = Measure(prototype, new HashSet<string>(ReferenceEqualityComparer.Instance));
             ReachReason = reachReason;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        // The compiler limits the depth of nesting.
+        private static long Measure(Prototype prototype, HashSet<string> texts)
+        {
+            long size = prototype.Size + Text(prototype.ChunkName, texts);
+            foreach (ref readonly LuaValue constant in prototype.Constants)
+            {
+                if (constant.TryReadString(out string text)) size += Text(text, texts);
+            }
+            foreach (ref readonly LocalVariable variable in prototype.LocalVariables) size += Text(variable.Name, texts);
+            foreach (ref readonly UpValueDesc upValue in prototype.UpValues) size += Text(upValue.Name, texts);
+            foreach (Prototype child in prototype.ChildPrototypes) size += Measure(child, texts);
+            return size;
+        }
+
+        private static long Text(string? text, HashSet<string> texts)
+        {
+            return text == null || !texts.Add(text) ? 0 : 24 + (text.Length * 2L);
         }
 
         #endregion
