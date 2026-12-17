@@ -89,6 +89,11 @@ namespace PepperX.Core.Services
         internal bool MayHaveFile => WriteFile == null && !_DroppedUnwritten;
 
         /// <summary>
+        /// Whether the container cache has got the value, or knows that it does not get it.
+        /// </summary>
+        internal bool IsCached { get; set; } = false;
+
+        /// <summary>
         /// Whether the payload is only in the extent file, which is written already.
         /// </summary>
         internal bool IsSpilled { get; private set; } = false;

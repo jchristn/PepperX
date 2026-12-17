@@ -855,9 +855,24 @@ namespace PepperX.Core.Database.Postgresql
         #region Internal-Methods-Commit
 
         /// <summary>
+        /// Right after the commit: let go of the values that this transaction has written, and of what they count for the memory of its
+        /// scripts. The cache gets those that it wants first. What follows can take long, and needs none of them.
+        /// </summary>
+        internal void ReleaseValues()
+        {
+            foreach (StagedObjectWrite staged in _Staged)
+            {
+                Engine.Writes.CacheStaged(staged);
+                staged.Drop();
+            }
+            _HeldPayloads.Clear();
+            Memory?.End();
+        }
+
+        /// <summary>
         /// After commit, command by command: publish its events, then run its deferred work (snapshot notifications, tombstone
-        /// destruction, staged-write completion). Failures of deferred work are logged, never thrown: the
-        /// command has committed.
+        /// destruction, staged-write completion). A deleted value that somebody still reads is destroyed in the background, when the
+        /// last reader is done. Failures of deferred work are logged, never thrown: the command has committed.
         /// </summary>
         /// <returns>Task.</returns>
         internal async Task AfterCommitAsync()
@@ -871,9 +886,14 @@ namespace PepperX.Core.Database.Postgresql
                 return;
             }
             if (_Tombs.Count == 0) return;
-            List<Task> destroys = new List<Task>(_Tombs.Count);
-            foreach (Extent tomb in _Tombs) destroys.Add(DestroyAsync(tomb));
-            await Task.WhenAll(destroys).ConfigureAwait(false);
+            List<Task<bool>> destroys = new List<Task<bool>>(_Tombs.Count);
+            foreach (Extent tomb in _Tombs) destroys.Add(TryDestroyAsync(tomb));
+            bool[] destroyed = await Task.WhenAll(destroys).ConfigureAwait(false);
+            for (int i = 0; i < destroyed.Length; i++)
+            {
+                // Two values of one key were in each other's way, or somebody reads it.
+                if (!destroyed[i] && !await TryDestroyAsync(_Tombs[i]).ConfigureAwait(false)) Engine.DestroyLater(_Tombs[i]);
+            }
         }
 
         /// <summary>
@@ -886,15 +906,16 @@ namespace PepperX.Core.Database.Postgresql
             return _ReadBacks == 0 ? Task.CompletedTask : PublishAsync();
         }
 
-        private async Task DestroyAsync(Extent tomb)
+        private async Task<bool> TryDestroyAsync(Extent tomb)
         {
             try
             {
-                await Engine.DestroyAsync(tomb).ConfigureAwait(false);
+                return await Engine.Deletes.TryFinishTombstonedAsync(tomb, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                Engine.LogDebug("destroying extent " + tomb.Id + " is left to the janitor: " + ex.Message);
+                Engine.LogDebug("destroying extent " + tomb.Id + " failed: " + ex.Message);
+                return false;
             }
         }
 

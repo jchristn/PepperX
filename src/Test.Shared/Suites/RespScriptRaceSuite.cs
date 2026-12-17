@@ -50,7 +50,8 @@ namespace Test.Shared.Suites
             { "T-SRAC-15", "Durable only (commit)" },
             { "T-SRAC-16", "Durable only (graph cache)" },
             { "T-SRAC-17", "Durable only (extent files)" },
-            { "T-SRAC-18", "Durable only (graph cache)" }
+            { "T-SRAC-18", "Durable only (graph cache)" },
+            { "T-SRAC-19", "Durable only (commit)" }
         };
 
         #endregion
@@ -101,7 +102,8 @@ namespace Test.Shared.Suites
                 Case("T-SRAC-15", "The places and the memory of a script are free at its commit, and what it deleted goes afterwards", FreeAtCommitAsync),
                 Case("T-SRAC-16", "A transaction keeps one graph of each vector set, right after every undo, and readers share one rebuild", VectorGraphsAsync),
                 Case("T-SRAC-17", "Large values that plain commands make in MULTI go to their files early, and an undo takes the files away", EarlyFilesAsync),
-                Case("T-SRAC-18", "A graph that a transaction only read is not shared again after its commit, also between nodes, and a lost rebuild has one successor", GraphsOfOthersAsync)
+                Case("T-SRAC-18", "A graph that a transaction only read is not shared again after its commit, also between nodes, and a lost rebuild has one successor", GraphsOfOthersAsync),
+                Case("T-SRAC-19", "After its commit a script keeps no value that it wrote, and does not wait for those who read what it deleted", ValuesGoAsync)
             });
         }
 
@@ -1312,6 +1314,66 @@ namespace Test.Shared.Suites
                 }
                 Check.Equal(0L, left, mark + ": rows left");
             }
+        }
+
+        private static async Task ValuesGoAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            NpgsqlDataSource database = server.Server.DurableEngine!.Pg.DataSource;
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            string root = server.Settings!.Storage.Disk.RootDirectory;
+            string script = "redis.call('set', 'first', 1) for i = 1, 24 do redis.call('set', 'v' .. i, string.rep('x', 1500000)) end redis.call('del', 'read', 'hash') return 'ok'";
+            // Buffers that stay with the process.
+            await OkAsync(client, "EVAL", script, "0").ConfigureAwait(false);
+            foreach (string way in new string[] { "EVAL", "MULTI" })
+            {
+                await client.CommandAsync("FLUSHDB").ConfigureAwait(false);
+                Check.Equal(0L, await LeftAsync(server, token).ConfigureAwait(false), way + ": rows left before");
+                await OkAsync(client, "SET", "read", new string('r', 100000)).ConfigureAwait(false);
+                await OkAsync(client, "HSET", "hash", "f", "v").ConfigureAwait(false);
+                // Somebody reads both.
+                await using (NpgsqlCommand lease = database.CreateCommand("INSERT INTO extent_read_leases (id, extent_id, node_id, expires_utc) SELECT 'lease_' || id, id, 'other', now() + interval '1 hour' FROM extents WHERE state = 'Active' AND object_key IN ('read', 'hash');"))
+                {
+                    Check.Equal(2, await lease.ExecuteNonQueryAsync(token).ConfigureAwait(false), "leases");
+                }
+                long before = LiveBytes();
+                long live = 0;
+                Action<ObjectEvent> observer = evt =>
+                {
+                    if (evt.Key == "first") live = LiveBytes();
+                };
+                server.Server.Events!.AddObserver(observer);
+                client.ReplyTimeout = TimeSpan.FromSeconds(15);
+                long start = Stopwatch.GetTimestamp();
+                if (way == "MULTI")
+                {
+                    await OkAsync(client, "MULTI").ConfigureAwait(false);
+                    await OkAsync(client, "EVAL", script, "0").ConfigureAwait(false);
+                }
+                string reply = way == "MULTI" ? await client.CommandAsync("EXEC").ConfigureAwait(false) : await client.CommandAsync("EVAL", script, "0").ConfigureAwait(false);
+                server.Server.Events!.RemoveObserver(observer);
+                Check.True(reply.EndsWith("ok\r\n", StringComparison.Ordinal), way + ", reply " + reply);
+                Console.WriteLine("T-SRAC-19: " + way + ": reply after " + Stopwatch.GetElapsedTime(start).TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture) + " ms, the live heap grew by " + ((live - before) / 1048576) + " MiB");
+                Check.True(live - before < 8L * 1024 * 1024, way + ": the live heap grew by " + ((live - before) / 1048576) + " MiB");
+                Check.Equal(2L, await DeletingAsync(server, token).ConfigureAwait(false), way + ": rows that are being read");
+                int files = Files(root, ".pxe").Length;
+                await using (NpgsqlCommand done = database.CreateCommand("DELETE FROM extent_read_leases;")) await done.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                Check.Equal(0L, await LeftAsync(server, token).ConfigureAwait(false), way + ": rows left after the last reader");
+                Check.True(Files(root, ".pxe").Length < files, way + ": the files are gone");
+                Check.Equal(":1500000\r\n", await client.CommandAsync("STRLEN", "v24").ConfigureAwait(false), way + ", a value");
+            }
+        }
+
+        // How many deleted rows are still there after a while.
+        private static async Task<long> LeftAsync(RestTestServer server, CancellationToken token)
+        {
+            long left = -1;
+            for (int i = 0; i < 200 && left != 0; i++)
+            {
+                if (i > 0) await Task.Delay(50, token).ConfigureAwait(false);
+                left = await DeletingAsync(server, token).ConfigureAwait(false);
+            }
+            return left;
         }
 
         private static async Task<long> ReservedAsync(RespPushClient client)

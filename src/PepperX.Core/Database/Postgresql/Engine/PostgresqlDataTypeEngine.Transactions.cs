@@ -282,7 +282,7 @@ namespace PepperX.Core.Database.Postgresql
                         isCommitted = true;
                         done = session;
                         // Nothing that follows is the script's any more, and it can take long.
-                        session.Memory?.End();
+                        session.ReleaseValues();
                         session.ReturnLocks();
                         committed?.Invoke();
                         await session.ReadBackAfterCommitAsync().ConfigureAwait(false);

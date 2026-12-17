@@ -305,6 +305,7 @@ namespace PepperX.Core.Database.Postgresql
                         await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         committed = true;
                         done = session;
+                        session.ReleaseValues();
                         await session.ReadBackAfterCommitAsync().ConfigureAwait(false);
                     }
                     catch (Exception ex) when (!committed && attempt < RetriesAfter(locked) && IsTransient(ex))
@@ -342,13 +343,25 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Destroy a tombstoned extent (file, read-lease drain, row purge with member rows by cascade).
+        /// Destroy a tombstoned extent in the background, once nobody reads it any more.
         /// </summary>
         /// <param name="tomb">Tombstoned row.</param>
-        /// <returns>Task.</returns>
-        internal Task DestroyAsync(Extent tomb)
+        internal void DestroyLater(Extent tomb)
         {
-            return Deletes.FinishTombstonedAsync(tomb, CancellationToken.None);
+            using (ExecutionContext.SuppressFlow())
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Deletes.FinishTombstonedAsync(tomb, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        LogDebug("destroying extent " + tomb.Id + " is left to the janitor: " + ex.Message);
+                    }
+                });
+            }
         }
 
         /// <summary>
