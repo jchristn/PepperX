@@ -232,6 +232,14 @@ namespace PepperX.Warden.Server.DataPlane.McpTcp
                 return true;
             }
 
+            if (envelope.Repeated != null)
+            {
+                _History.CountCommand(true);
+                WardenTelemetry.RecordRequest(ProtocolEnum.McpTcp, RequestOutcomeEnum.ClientError);
+                await WriteClientAsync(McpJsonRpc.Error(envelope.RepeatedId, McpErrorCodes.InvalidRequest, "Invalid request: " + StrictJson.RepeatedMessage(envelope.Repeated)), token).ConfigureAwait(false);
+                return true;
+            }
+
             if (envelope.Messages.Count == 0)
             {
                 _History.CountCommand(true);
