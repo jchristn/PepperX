@@ -51,6 +51,9 @@ namespace PepperX.Core.Scripting.Host
         /// <summary>The failure of the engine that stopped the script, or null.</summary>
         internal Exception? Failure { get; private set; } = null;
 
+        /// <summary>Whether the script may write to the server's log.</summary>
+        internal bool AllowLog => _Request.Limits.AllowLog;
+
         /// <summary>Messages that the script has logged.</summary>
         internal int Messages { get; set; } = 0;
 
@@ -122,10 +125,11 @@ namespace PepperX.Core.Scripting.Host
         /// Whether the rules for this caller allow a command.
         /// </summary>
         /// <param name="spec">Command.</param>
+        /// <param name="args">Arguments, index 0 being the command name.</param>
         /// <returns>True when allowed.</returns>
-        internal bool IsAllowed(RespCommandSpec spec)
+        internal bool IsAllowed(RespCommandSpec spec, IReadOnlyList<byte[]> args)
         {
-            return _Request.Policy == null || _Request.Policy.Allows(spec, _Session.Context.Container);
+            return _Request.Policy == null || _Request.Policy.Allows(spec, args, _Session.Context.Container);
         }
 
         /// <summary>
@@ -166,7 +170,11 @@ namespace PepperX.Core.Scripting.Host
         {
             if (!spec.AcceptsArgumentCount(args.Count)) return CommandReply.Error("ERR Wrong number of args calling Redis command from script");
             if (spec.HasFlag("noscript") || spec.Name.StartsWith("pepperx.", StringComparison.Ordinal)) return CommandReply.Error("ERR This Redis command is not allowed from script");
-            if (!IsAllowed(spec)) return CommandReply.Error(Denied(spec));
+            if (!IsAllowed(spec, args))
+            {
+                _Session.Context.Scripts?.Denials?.Add(spec.Name, Script.Label);
+                return CommandReply.Error(Denied(spec));
+            }
             bool writes = spec.IsWrite || _Replicated.Contains(spec.Name);
             if (writes && _ReadOnly) return CommandReply.Error("ERR Write commands are not allowed from read-only scripts.");
             // After its first write a script may finish, so that it does not stop halfway.

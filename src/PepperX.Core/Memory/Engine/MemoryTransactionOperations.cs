@@ -69,6 +69,8 @@ namespace PepperX.Core.Memory.Engine
                 if (!touched.Contains(entry.Context.Container.Id)) touched.Add(entry.Context.Container.Id);
             }
 
+            await AddScriptContainersAsync(request, wide, token).ConfigureAwait(false);
+
             MemoryGateAudit.Begin();
             if (!_Core.InTransaction && ReachesOtherDatabases(request))
             {
@@ -142,7 +144,7 @@ namespace PepperX.Core.Memory.Engine
         {
             foreach (DataTypeTransactionEntry entry in request.Entries)
             {
-                if (entry.Command.ReachesOtherDatabases) return true;
+                if (entry.Command.ReachesOtherDatabases && entry.Context.Scripts?.Resolver == null) return true;
             }
 
             return false;
@@ -209,6 +211,20 @@ namespace PepperX.Core.Memory.Engine
                 if (entry.Context.ContainerResolver == null) continue;
                 IReadOnlyList<DataTypeContainer> listed = await entry.Context.ContainerResolver.ListDatabasesAsync(token).ConfigureAwait(false);
                 foreach (DataTypeContainer container in listed)
+                {
+                    if (!wide.Contains(container.Id)) wide.Add(container.Id);
+                }
+            }
+        }
+
+        private static async Task AddScriptContainersAsync(DataTypeTransactionRequest request, List<string> wide, CancellationToken token)
+        {
+            // A script that may use other databases, but only those that its caller lists.
+            foreach (DataTypeTransactionEntry entry in request.Entries)
+            {
+                IDataTypeContainerResolver? resolver = entry.Context.Scripts?.Resolver;
+                if (resolver == null || !entry.Command.ReachesOtherDatabases) continue;
+                foreach (DataTypeContainer container in await resolver.ListDatabasesAsync(token).ConfigureAwait(false))
                 {
                     if (!wide.Contains(container.Id)) wide.Add(container.Id);
                 }

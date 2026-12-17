@@ -110,7 +110,7 @@ namespace PepperX.Core.Scripting.Host
         {
             ArgumentNullException.ThrowIfNull(access);
             Admission.MaxConcurrent = Concurrency(_Settings);
-            return Admission.EnterAsync(access.Scope, 0, Lua.Runtime.LuaBudget.FirstReservation(_Settings.MaxMemoryBytes), TimeSpan.FromMilliseconds(_Settings.BusyReplyThresholdMs), token);
+            return Admission.EnterAsync(access.Scope, access.Context?.MaxConcurrent ?? 0, Lua.Runtime.LuaBudget.FirstReservation(_Settings.MaxMemoryBytes), TimeSpan.FromMilliseconds(_Settings.BusyReplyThresholdMs), token);
         }
 
         /// <summary>
@@ -154,7 +154,7 @@ namespace PepperX.Core.Scripting.Host
             byte[] text = command.Script.Script;
             if (command.IsFunction)
             {
-                FunctionCatalog catalog = batch?.Functions ?? await Functions.CurrentAsync(access.Scope, Limits(), token).ConfigureAwait(false);
+                FunctionCatalog catalog = batch?.Functions ?? await Functions.CurrentAsync(access.Scope, Limits(access), token).ConfigureAwait(false);
                 if (batch != null) batch.Functions = catalog;
                 ScriptDefinition? function = catalog.Find(Encoding.Latin1.GetString(text));
                 if (function == null) throw new CommandException(FunctionService.NotFound);
@@ -222,7 +222,7 @@ namespace PepperX.Core.Scripting.Host
         {
             ArgumentNullException.ThrowIfNull(source);
             if (source.Length > _Settings.MaxScriptBytes) throw new CommandException("ERR the script has " + source.Length + " bytes; the limit is " + _Settings.MaxScriptBytes + " (Resp.Scripting.MaxScriptBytes)");
-            return _Host.Compile(source, Limits(), token);
+            return _Host.Compile(source, Limits(null), token);
         }
 
         /// <summary>
@@ -347,8 +347,8 @@ namespace PepperX.Core.Scripting.Host
                 {
                     try
                     {
-                        List<FunctionLibrary> library = new List<FunctionLibrary> { await Functions.CompileAsync(await File.ReadAllBytesAsync(file, token).ConfigureAwait(false), Limits(), token).ConfigureAwait(false) };
-                        await Functions.ChangeAsync(access.Scope, catalog => catalog.With(library, false), Limits(), token).ConfigureAwait(false);
+                        List<FunctionLibrary> library = new List<FunctionLibrary> { await Functions.CompileAsync(await File.ReadAllBytesAsync(file, token).ConfigureAwait(false), Limits(access), token).ConfigureAwait(false) };
+                        await Functions.ChangeAsync(access.Scope, catalog => catalog.With(library, false), Limits(access), token).ConfigureAwait(false);
                     }
                     catch (Exception e) when (e is CommandException || e is IOException || e is UnauthorizedAccessException)
                     {
@@ -360,14 +360,18 @@ namespace PepperX.Core.Scripting.Host
         }
 
         /// <summary>
-        /// The limits of one script, from the settings.
+        /// The limits of one script, from the settings and the caller's own.
         /// </summary>
+        /// <param name="access">Caller, or null for the settings only.</param>
         /// <returns>Limits.</returns>
-        internal ScriptLimits Limits()
+        internal ScriptLimits Limits(ScriptAccess? access)
         {
+            TimeSpan duration = _Settings.MaxDurationMs == 0 ? TimeSpan.MaxValue : TimeSpan.FromMilliseconds(_Settings.MaxDurationMs);
+            TimeSpan? own = access?.Context?.MaxDuration;
             return new ScriptLimits
             {
-                MaxDuration = _Settings.MaxDurationMs == 0 ? TimeSpan.MaxValue : TimeSpan.FromMilliseconds(_Settings.MaxDurationMs),
+                MaxDuration = own < duration ? own.Value : duration,
+                AllowLog = access?.Context?.AllowLog ?? true,
                 MaxMemoryBytes = _Settings.MaxMemoryBytes,
                 MaxCommands = _Settings.MaxCommandsPerScript,
                 MaxReplyDepth = _Settings.MaxReplyDepth,
@@ -420,7 +424,7 @@ namespace PepperX.Core.Scripting.Host
 
         private async Task<CommandReply> RunAsync(IDataTypeEngine engine, DataTypeContext context, ScriptCommand command, ScriptDefinition script, bool inTransaction, long created, CancellationToken token)
         {
-            ScriptLimits limits = Limits();
+            ScriptLimits limits = Limits(context.Scripts!);
             if (command.Batch != null)
             {
                 TimeSpan left = command.Batch.Remaining(limits.MaxDuration);
@@ -447,7 +451,7 @@ namespace PepperX.Core.Scripting.Host
                 Arguments = command.Script.Arguments,
                 ReadOnly = command.IsReadOnly,
                 Limits = limits,
-                Policy = context.Scripts.Policy,
+                Policy = context.Scripts.Context,
                 Control = control,
                 InTransaction = inTransaction
             };

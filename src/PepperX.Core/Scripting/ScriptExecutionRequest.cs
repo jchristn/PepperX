@@ -55,6 +55,12 @@ namespace PepperX.Core.Scripting
         public bool ReachesOtherDatabases { get; set; } = false;
 
         /// <summary>
+        /// The only containers that a script with <see cref="ReachesOtherDatabases"/> may touch, or null for every container.
+        /// Default null. In Memory mode the script then holds these and leaves the others free.
+        /// </summary>
+        public IReadOnlyList<DataTypeContainer>? Containers { get; set; } = null;
+
+        /// <summary>
         /// Whether the script may not write (<c>EVAL_RO</c>, the <c>no-writes</c> flag). Default false. Its write commands
         /// get an error reply.
         /// </summary>

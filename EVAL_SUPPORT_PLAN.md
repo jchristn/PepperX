@@ -63,7 +63,7 @@ relative (S, M, L, XL) and are not time estimates.
 | E7 | Limits, `SCRIPT KILL`, and busy replies | E6 | M | Done on branch |
 | E8 | Functions: libraries, persistence, backup | E6, E7 | L | Done on branch |
 | E9 | Transactions, events, analytics, telemetry | E6 | M | Done on branch |
-| E10 | Warden | E7, E8, E9 | XL | Not started |
+| E10 | Warden | E7, E8, E9 | XL | In progress |
 | E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | Not started |
 | E12 | Differential, client, and fuzz tests | E6 to E11 | L | Not started |
 | E13 | Benchmarks | E11 | M | Not started |
@@ -1258,9 +1258,9 @@ Log:
 
 ### E10. Warden
 
-Status: Not started · Depends on: E7, E8, E9 · Size: XL
+Status: In progress · Depends on: E7, E8, E9 · Size: XL
 
-- [ ] E10.1 Node: `PEPPERX.SCRIPTCONTEXT` and `PEPPERX.SCRIPTDENIALS`, allowed inside `MULTI`, in the extension table.
+- [x] E10.1 Node: `PEPPERX.SCRIPTCONTEXT` and `PEPPERX.SCRIPTDENIALS`, allowed inside `MULTI`, in the extension table.
 - [ ] E10.2 Scope map entries, the `Script` resource type, and built-in role changes with a migration in all four
       database providers.
 - [ ] E10.3 Policy builder from the catalog, cached by principal, container, and epoch.
@@ -1273,6 +1273,19 @@ Acceptance: the generated "inside equals direct" test passes for every command a
 cross-tenant access; BullMQ runs for two tenants at once with the same queue name.
 
 Log:
+- 2026-12-16, node side (E10.1). `RespScriptContextSuite` (T-SCTX-01 to 11) in both modes. The contract is in `docs/RESP_API.md`.
+  Decisions:
+  - A context lists containers by name, and command names once for all containers that share them. An unknown property is an error,
+    because it could be a restriction that this node does not know.
+  - `MOVE`, `COPY ... DB`, `SELECT`, and `FLUSHALL` are checked in every database they touch.
+  - In Memory mode a script that may reach other databases holds only those of its context, so tenants do not block each other.
+    Without that, T-SCTX-09 fails with a wait of 1.2 s.
+  - Different from the text above: `PUBLISH` to a name starting with `__key` gets the prefix and is not refused, as with a direct
+    `PUBLISH` through Warden. With the prefix it cannot be taken for a notification.
+  - Behind Warden a script can select only databases that exist already, and `FLUSHALL` in a script empties the tenant's databases only.
+  - Scripts, functions, transactions, pub/sub, server commands, and the catalog: 334 passed, 0 failed, 13 skipped. T-SCTX and
+    container selection: 42 passed.
+- With scripts off by default, the affected suites gave 367 passed, 0 failed, 9 skipped (at `35e0665d`; the default was changed back).
 
 ### E11. Shared path
 

@@ -34,7 +34,7 @@ namespace Test.Shared.Scripting
         #region Public-Methods
 
         /// <inheritdoc/>
-        public bool Allows(RespCommandSpec spec, DataTypeContainer container)
+        public bool Allows(RespCommandSpec spec, IReadOnlyList<byte[]> args, DataTypeContainer container)
         {
             return _Allowed.TryGetValue(container.Id, out HashSet<string>? commands) && commands.Contains(spec.Name);
         }

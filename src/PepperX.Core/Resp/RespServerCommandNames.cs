@@ -44,6 +44,30 @@ namespace PepperX.Core.Resp
                     "connection",
                     "O(1)",
                     new string[] { "container" })
+            },
+            {
+                "pepperx.scriptcontext",
+                new RespExtensionCommand(
+                    "pepperx.scriptcontext",
+                    2,
+                    new string[] { "admin", "noscript", "loading", "stale" },
+                    new string[] { "@admin", "@dangerous", "@scripting" },
+                    "Sets what the scripts of this connection may do.",
+                    "scripting",
+                    "O(N) where N is the size of the context",
+                    new string[] { "context" })
+            },
+            {
+                "pepperx.scriptdenials",
+                new RespExtensionCommand(
+                    "pepperx.scriptdenials",
+                    1,
+                    new string[] { "admin", "noscript", "loading", "stale" },
+                    new string[] { "@admin", "@dangerous", "@scripting" },
+                    "Returns the commands refused to the scripts of this connection since the last call.",
+                    "scripting",
+                    "O(N) where N is the number of refused commands",
+                    Array.Empty<string>())
             }
         };
 
@@ -78,7 +102,9 @@ namespace PepperX.Core.Resp
             { "pubsub", new string[] { "channels", "numsub", "numpat", "shardchannels", "shardnumsub", "help" } },
             { "function", new string[] { "load", "delete", "list", "stats", "kill", "flush", "dump", "restore", "help" } },
             { "script", new string[] { "load", "exists", "flush", "kill", "debug", "help" } },
-            { "pepperx.select", Array.Empty<string>() }
+            { "pepperx.select", Array.Empty<string>() },
+            { "pepperx.scriptcontext", Array.Empty<string>() },
+            { "pepperx.scriptdenials", Array.Empty<string>() }
         };
 
         #endregion

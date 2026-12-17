@@ -218,10 +218,11 @@ namespace PepperX.Core.Scripting.Host
             context.State.Budget.Spend(_MaxLogLength);
             if (context.State.GlobalState.HostData is FunctionLoader loader)
             {
-                loader.Server.Log(number, loader.Library, message.ToString());
+                if (loader.AllowLog) loader.Server.Log(number, loader.Library, message.ToString());
                 return new ValueTask<int>(context.Return());
             }
             ScriptRun run = Run(context);
+            if (!run.AllowLog) return new ValueTask<int>(context.Return());
             // One script cannot use up what all scripts may log.
             if (++run.Messages < _MaxMessages) run.Server.Log(number, run.Script.Label, message.ToString());
             else if (run.Messages == _MaxMessages) run.Server.Log(3, run.Script.Label, "the script logged " + _MaxMessages + " messages; the rest is dropped");
@@ -269,7 +270,7 @@ namespace PepperX.Core.Scripting.Host
             RespCommandSpec? spec = run.Find(args);
             if (spec == null) throw Raise(context, "ERR Invalid command passed to redis.acl_check_cmd()");
             if (!spec.AcceptsArgumentCount(args.Count)) throw Raise(context, "ERR Wrong number of args for redis.acl_check_cmd()");
-            return new ValueTask<int>(context.Return(run.IsAllowed(spec)));
+            return new ValueTask<int>(context.Return(run.IsAllowed(spec, args)));
         }
 
         private static ValueTask<int> Register(LuaFunctionExecutionContext context, CancellationToken token)

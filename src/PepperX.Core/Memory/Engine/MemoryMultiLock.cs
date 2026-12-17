@@ -79,6 +79,17 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
+        /// Containers whose write side is held.
+        /// </summary>
+        internal IReadOnlyList<MemoryContainer> WriteGates
+        {
+            get
+            {
+                return _WriteGates;
+            }
+        }
+
+        /// <summary>
         /// Record a gate read side taken for this lock.
         /// </summary>
         /// <param name="container">Container.</param>

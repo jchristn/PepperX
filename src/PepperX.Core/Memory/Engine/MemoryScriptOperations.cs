@@ -1,6 +1,7 @@
 namespace PepperX.Core.Memory.Engine
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes;
@@ -59,6 +60,7 @@ namespace PepperX.Core.Memory.Engine
             if (IsOverLimit(store)) store.Evictor.EvictToLimit();
             try
             {
+                if (request.ReachesOtherDatabases && request.Containers != null) return await RunInContainersAsync(context, request, session, token).ConfigureAwait(false);
                 if (request.ReachesOtherDatabases)
                 {
                     using (MemoryAllContainersLock held = await MemoryAllContainersLock.AcquireAsync(store, session, token).ConfigureAwait(false))
@@ -104,13 +106,41 @@ namespace PepperX.Core.Memory.Engine
             }
         }
 
+        private async Task<ScriptExecutionResult> RunInContainersAsync(DataTypeContext context, ScriptExecutionRequest request, MemoryScriptSession session, CancellationToken token)
+        {
+            List<string> wanted = new List<string> { context.Container.Id };
+            foreach (DataTypeContainer container in request.Containers!) wanted.Add(container.Id);
+            while (true)
+            {
+                _Core.EnsureContainer(context.Container);
+                using (MemoryMultiLock held = await _Core.LockAcrossAsync(Array.Empty<DataTypeLockKey>(), wanted, token).ConfigureAwait(false))
+                {
+                    // A container that is gone stays out of the scope: a script may not use one whose gate it does not hold.
+                    List<string> containers = new List<string>();
+                    foreach (MemoryContainer container in held.WriteGates)
+                    {
+                        if (!container.Removed) containers.Add(container.Id);
+                    }
+                    if (!containers.Contains(context.Container.Id)) continue;
+                    MemoryScriptHold hold = new MemoryScriptHold(session);
+                    foreach (MemoryContainer container in held.WriteGates) container.Gate.SetScriptHold(hold);
+                    return await RunAsync(request, session, new MemoryWriteScope(containers, true, false), token).ConfigureAwait(false);
+                }
+            }
+        }
+
         private async Task<ScriptExecutionResult> RunInTransactionAsync(DataTypeContext context, ScriptExecutionRequest request, MemoryScriptSession session, CancellationToken token)
         {
             MemoryWriteScope? outer = _Core.Scope;
             if (outer != null && outer.IsScript) throw new InvalidOperationException("A script cannot run another script.");
-            if (outer == null || !outer.Holds(context.Container.Id) || (request.ReachesOtherDatabases && !outer.HoldsEverything))
+            if (outer == null || !outer.Holds(context.Container.Id) || (request.ReachesOtherDatabases && request.Containers == null && !outer.HoldsEverything))
                 throw new InvalidOperationException("A script in a transaction needs the write gate of every container it may touch, and the transaction does not hold it.");
-            return await RunAsync(request, session, new MemoryWriteScope(new string[] { context.Container.Id }, true, request.ReachesOtherDatabases), token).ConfigureAwait(false);
+            List<string> containers = new List<string> { context.Container.Id };
+            foreach (DataTypeContainer container in request.Containers ?? Array.Empty<DataTypeContainer>())
+            {
+                if (outer.Holds(container.Id)) containers.Add(container.Id);
+            }
+            return await RunAsync(request, session, new MemoryWriteScope(containers, true, request.ReachesOtherDatabases && request.Containers == null), token).ConfigureAwait(false);
         }
 
         private async Task<ScriptExecutionResult> RunAsync(ScriptExecutionRequest request, MemoryScriptSession session, MemoryWriteScope scope, CancellationToken token)

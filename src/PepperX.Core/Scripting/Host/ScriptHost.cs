@@ -159,7 +159,7 @@ namespace PepperX.Core.Scripting.Host
             try
             {
                 state.Budget.Start(limits.MaxMemoryBytes, duration, token, limits.Pool);
-                FunctionLoader loader = await LoadAsync(state, header.Name, code, token).ConfigureAwait(false);
+                FunctionLoader loader = await LoadAsync(state, header.Name, code, limits.AllowLog, token).ConfigureAwait(false);
                 reusable = true;
                 if (loader.Functions.Count == 0) throw new CommandException("ERR No functions registered");
                 return new FunctionLibrary(header.Name, source, code, loader.Functions.Values);
@@ -204,6 +204,7 @@ namespace PepperX.Core.Scripting.Host
             DataTypeLockKey[] keys = new DataTypeLockKey[request.Keys.Count];
             for (int i = 0; i < keys.Length; i++) keys[i] = new DataTypeLockKey(request.Context.Container.Id, RedisKeyCodec.Decode(request.Keys[i]));
 
+            bool reaches = request.Script.Code.ReachReason != null;
             ScriptResult? result = null;
             int attempts = 0;
             ScriptExecutionRequest execution = new ScriptExecutionRequest(async (session, bodyToken) =>
@@ -220,7 +221,8 @@ namespace PepperX.Core.Scripting.Host
             {
                 Keys = keys,
                 ScriptId = request.Script.Library == null ? request.Script.Sha : request.Script.Sha + ":" + request.Script.Label,
-                ReachesOtherDatabases = request.Script.Code.ReachReason != null,
+                ReachesOtherDatabases = reaches,
+                Containers = reaches ? await ContainersAsync(request.Context, token).ConfigureAwait(false) : null,
                 ReadOnly = request.ReadOnly || (request.Script.Flags & ScriptFlagsEnum.NoWrites) != 0,
                 IsFunction = request.Script.Library != null,
                 AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0
@@ -283,7 +285,7 @@ namespace PepperX.Core.Scripting.Host
                     }
                     else
                     {
-                        FunctionLoader loader = await LoadAsync(state, script.Library.Name, script.Code, deadline.Token).ConfigureAwait(false);
+                        FunctionLoader loader = await LoadAsync(state, script.Library.Name, script.Code, request.Limits.AllowLog, deadline.Token).ConfigureAwait(false);
                         LuaFunction function = loader.Find(script.Label).Read<LuaFunction>();
                         isBuiltIn = !(function is LuaClosure);
                         state.GlobalState.HostData = run;
@@ -337,6 +339,16 @@ namespace PepperX.Core.Scripting.Host
 
         #region Private-Methods
 
+        // A proxy such as PepperX.Warden lists the databases of a tenant. Then a script blocks those and no others.
+        private static async Task<IReadOnlyList<DataTypeContainer>?> ContainersAsync(DataTypeContext context, CancellationToken token)
+        {
+            IDataTypeContainerResolver? resolver = context.Scripts?.Resolver;
+            if (resolver == null) return null;
+            List<DataTypeContainer> containers = new List<DataTypeContainer> { context.Container };
+            containers.AddRange(await resolver.ListDatabasesAsync(token).ConfigureAwait(false));
+            return containers;
+        }
+
         private static void Forget(LuaState state)
         {
             state.Registry[FunctionLoader.CallbacksKey] = LuaValue.Nil;
@@ -345,9 +357,9 @@ namespace PepperX.Core.Scripting.Host
 
         // The functions share the variable that holds the globals with the code around them. So they see the full set of globals
         // once it changes, and the code at the top of the library never does.
-        private async Task<FunctionLoader> LoadAsync(LuaState state, string library, CompiledScript code, CancellationToken token)
+        private async Task<FunctionLoader> LoadAsync(LuaState state, string library, CompiledScript code, bool allowLog, CancellationToken token)
         {
-            FunctionLoader loader = new FunctionLoader(state, library, _Server);
+            FunctionLoader loader = new FunctionLoader(state, library, _Server) { AllowLog = allowLog };
             state.GlobalState.HostData = loader;
             LuaClosure chunk = new LuaClosure(state, code.Prototype, state.Registry[ScriptSandbox.LoadEnvironmentKey].Read<LuaTable>());
             await state.ExecuteAsync(chunk, token).ConfigureAwait(false);
