@@ -3,6 +3,7 @@ namespace Test.Shared.Suites.Warden
     using System;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.IO;
     using System.Net.Http;
     using System.Security.Cryptography;
     using System.Text;
@@ -15,6 +16,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
+    using Test.Shared.ExternalClients;
     using Touchstone.Core;
 
     /// <summary>
@@ -61,7 +63,8 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "ManagementAudited", "Loading and removing scripts and libraries is audited; source only with the setting", ct => ManagementAuditedAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "PayloadSurfaces", "REST, WebSocket, and MCP keep denying script commands", ct => PayloadSurfacesAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "SharedContainer", "Two database numbers that select one container do not break scripts", ct => SharedContainerAsync(ct)),
-                    new TestCaseDescriptor(_SuiteId, "TenantRemoved", "Nuking a tenant removes its scripts and libraries from the node and no others", ct => TenantRemovedAsync(ct))
+                    new TestCaseDescriptor(_SuiteId, "TenantRemoved", "Nuking a tenant removes its scripts and libraries from the node and no others", ct => TenantRemovedAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "BullMq", "BullMQ and node-redlock through Warden, and BullMQ for two tenants with one queue name", ct => BullMqAsync(ct), skipReason: ExternalToolResolver.SkipReason(ExternalToolEnum.Node, ExternalToolEnum.Npm))
                 });
         }
 
@@ -644,6 +647,32 @@ namespace Test.Shared.Suites.Warden
                         Check.Equal(user == gone ? "*1\r\n:0\r\n" : "*1\r\n:1\r\n", await node.CommandAsync("SCRIPT", "EXISTS", Sha(body)).ConfigureAwait(false), "scripts of " + user.Email);
                     }
                 }
+            }
+        }
+
+        private static async Task BullMqAsync(CancellationToken ct)
+        {
+            string dir = await InteropPackages.ScriptClientsAsync(ct).ConfigureAwait(false);
+            ExternalTool node = ExternalToolResolver.Resolve(ExternalToolEnum.Node);
+            await using (WardenScriptFixture f = await WardenScriptFixture.StartAsync(false).ConfigureAwait(false))
+            {
+                User a = await f.TenantAsync("bulla").ConfigureAwait(false);
+                User b = await f.TenantAsync("bullb").ConfigureAwait(false);
+
+                // The clients never send SELECT 0, and Warden creates a container only for a SELECT.
+                await DatabasesAsync(f, a, 1, ct).ConfigureAwait(false);
+                await DatabasesAsync(f, b, 1, ct).ConfigureAwait(false);
+                string port = f.Harness.RespPort.ToString(CultureInfo.InvariantCulture);
+                ExternalRunRequest both = new ExternalRunRequest(Path.Combine(dir, "tenants.mjs"), "--port", port) { WorkDirectory = dir, Timeout = TimeSpan.FromMinutes(2) };
+                both.Environment["PEPPERX_RESP_PASSWORD_A"] = await f.Harness.UserTokenAsync(a.TenantId, a.Email, ct).ConfigureAwait(false);
+                both.Environment["PEPPERX_RESP_PASSWORD_B"] = await f.Harness.UserTokenAsync(b.TenantId, b.Email, ct).ConfigureAwait(false);
+                ExternalRunResult result = await node.RunAsync(both, ct).ConfigureAwait(false);
+                Check.True(result.ExitCode == 0 && result.Output.Contains("two tenants passed", StringComparison.Ordinal), "tenants.mjs: " + result.Output + result.Error);
+
+                ExternalRunRequest one = new ExternalRunRequest(Path.Combine(dir, "check.mjs"), "--port", port, "--db", "3") { WorkDirectory = dir, Timeout = TimeSpan.FromMinutes(3) };
+                one.Environment["PEPPERX_RESP_PASSWORD"] = both.Environment["PEPPERX_RESP_PASSWORD_A"];
+                result = await node.RunAsync(one, ct).ConfigureAwait(false);
+                Check.True(result.ExitCode == 0 && result.Output.Contains("7 passed, 0 failed", StringComparison.Ordinal), "check.mjs: " + result.Output + result.Error);
             }
         }
 
