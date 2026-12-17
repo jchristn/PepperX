@@ -943,7 +943,7 @@ A script is atomic. Nothing on any protocol sees or changes what it uses until i
 
 | | Memory mode | Durable mode |
 |---|---|---|
-| While a script runs | Its whole container waits. Other containers go on, unless the script can reach other databases (`SELECT`, `MOVE`, `COPY ... DB`, `FLUSHALL`): then all of them wait. | Only the keys that it has used wait, for reads as well as writes. |
+| While a script runs | Its whole container waits, or only the keys in `KEYS` for [scripts that use no others](#scripts-that-use-only-their-declared-keys). Other containers go on, unless the script can reach other databases (`SELECT`, `MOVE`, `COPY ... DB`, `FLUSHALL`): then all of them wait. | Only the keys that it has used wait, for reads as well as writes. |
 | A command that waits too long | `BUSY`, after `busy-reply-threshold` (5 seconds) | It waits. The script's time limit ends the wait. |
 | A script that raises an error | Keeps what it wrote, as in Redis | Same |
 | A script that is stopped (limit, kill) | Keeps what it wrote | Everything is undone. Inside `MULTI`, so is the whole transaction, and `EXEC` answers `EXECABORT`. |
@@ -959,6 +959,31 @@ Things to know when you write scripts:
 - `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every node.
 - `SCRIPT DEBUG YES` and `SYNC` are refused. There is no debugger.
 - Upgrade every node before applications start to use scripts. Older nodes do not know the commands.
+
+### Scripts that use only their declared keys
+
+In Memory mode a script normally holds its whole container, because it could touch any key. PepperX reads each script when it compiles
+it. If the source shows that the script touches only the keys in `KEYS` and is short, other commands and scripts on other keys run
+at the same time. It is still atomic for its own keys. The lock scripts of redis-py and node-redlock are such scripts.
+
+A script qualifies when all of this holds:
+
+- Every command name is a string in the source, called with `redis.call` or `redis.pcall`, directly, through a local alias
+  (`local call = redis.call`), or with `pcall(redis.call, ...)`.
+- The commands are common ones for single keys, or with a fixed layout of keys (`MGET`, `DEL`, `MSET`, `RENAME`, `SINTERSTORE`).
+  `SORT`, `ZUNIONSTORE`, `SCAN`, `KEYS`, the module commands, and commands that reach other databases do not qualify.
+- Every key is `KEYS[n]`, a local variable that is set once from it, the loop variable of `ipairs(KEYS)`, or `unpack(KEYS)`. A key that
+  the script builds (`KEYS[1] .. ':lock'`) does not qualify: pass it in `KEYS`.
+- `KEYS` and `ARGV` are only read, by index or with `#`, `ipairs`, `pairs`, and `unpack`.
+- The only loops are over `KEYS` or `ARGV`, or have a number up to 10,000 as their end. There is no loop in a loop, no `while` or `repeat`,
+  no function, and no pattern matching or `string.rep`.
+
+Any other script runs alone in its container, as before, and so does every function of a library. The results are the same. In a
+trace, the span `script.execute` has `pepperx.script.shared`, and `pepperx.script.exclusive_reason` when that is false.
+
+In Durable mode there is no difference: scripts lock their keys one by one.
+
+`Resp.Scripting.SharedPathEnabled` set to `false` makes every script run alone in its container.
 
 ### Functions
 
@@ -989,6 +1014,7 @@ The limits are in `Resp.Scripting`:
 | `MaxReplyDepth` | 128 | Nesting of the reply |
 | `MaxCachedScripts` | 500 | Scripts kept from `EVAL`. The oldest go first; those from `SCRIPT LOAD` stay until `SCRIPT FLUSH` |
 | `MaxCacheBytes` | 64 MiB | Memory of all kept scripts, and separately of all function libraries, compiled. In PostgreSQL it limits the size of the sources, with 512 bytes more for each script |
+| `SharedPathEnabled` | `true` | Memory mode: whether [scripts that use only their declared keys](#scripts-that-use-only-their-declared-keys) run beside other commands |
 | `FunctionDirectory` | empty | Memory mode: directory with function libraries to load at the start |
 
 Other limits have no setting:
@@ -1001,7 +1027,7 @@ Other limits have no setting:
 - `INFO errorstats` counts the error codes that scripts make up, such as `MYERR`, up to 128 different codes. Other codes, and first
   words that are no code (32 characters at most: capital letters, digits, and `_`), are counted as `OTHER`.
 
-The environment variables `PEPPERX_RESP_SCRIPTING_ENABLED`, `_MAX_DURATION_MS`, `_BUSY_REPLY_THRESHOLD_MS`, `_MAX_CONCURRENT`,
+The environment variables `PEPPERX_RESP_SCRIPTING_ENABLED`, `_SHARED_PATH_ENABLED`, `_MAX_DURATION_MS`, `_BUSY_REPLY_THRESHOLD_MS`, `_MAX_CONCURRENT`,
 `_MAX_MEMORY_BYTES`, `_MAX_TOTAL_MEMORY_BYTES`, and `_MAX_COMMANDS` (all with the prefix `PEPPERX_RESP_SCRIPTING`) set the ones
 that operators change most.
 

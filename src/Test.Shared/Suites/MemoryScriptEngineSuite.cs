@@ -176,7 +176,7 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(Case("T-MSE-05", "Scripts on undeclared keys raced against RESP, EXEC, objects, expiry, and eviction: exact counts", async ct =>
+            cases.Add(Case("T-MSE-05", "Scripts that hold the container and scripts that hold their keys raced against RESP, EXEC, objects, expiry, and eviction: exact counts", async ct =>
             {
                 using (ServiceStack stack = await ServiceStack.CreateMemoryAsync(null, null, ct).ConfigureAwait(false))
                 {
@@ -201,12 +201,16 @@ namespace Test.Shared.Suites
                             for (int i = 0; i < perScript; i++)
                             {
                                 string first = counters[random.Next(counters.Length)];
+                                string second = counters[(i + seed) % counters.Length];
                                 ScriptExecutionRequest request = new ScriptExecutionRequest(async (s, t) =>
                                 {
                                     await IncrementAsync(s, s.Context, first).ConfigureAwait(false);
-                                    await IncrementAsync(s, s.Context, counters[(i + seed) % counters.Length]).ConfigureAwait(false);
+                                    await IncrementAsync(s, s.Context, second).ConfigureAwait(false);
                                     return CommandReply.Nil;
                                 });
+                                // Half of them hold the container, the others only their keys, in any order.
+                                request.Keys = new DataTypeLockKey[] { new DataTypeLockKey(container.Id, first), new DataTypeLockKey(container.Id, second) };
+                                request.TouchesOnlyKeys = seed % 2 == 0;
                                 await engine.ScriptExecuteAsync(context, request, ct).ConfigureAwait(false);
                             }
                         }, ct));
@@ -322,7 +326,11 @@ namespace Test.Shared.Suites
                                 {
                                     await IncrementAsync(s, s.Context, "bank").ConfigureAwait(false);
                                     return CommandReply.Nil;
-                                });
+                                })
+                                {
+                                    Keys = new DataTypeLockKey[] { new DataTypeLockKey(own.Container.Id, "bank") },
+                                    TouchesOnlyKeys = Interlocked.Read(ref singles) % 2 == 0
+                                };
                                 await engine.ScriptExecuteAsync(own, request, ct).ConfigureAwait(false);
                                 Interlocked.Increment(ref singles);
                             }

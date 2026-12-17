@@ -588,7 +588,8 @@ namespace PepperX.Server
                 + (settings.MaxDurationMs > 0 ? settings.MaxDurationMs + " ms" : "no time limit") + ", "
                 + settings.MaxMemoryBytes + " bytes each, " + settings.MaxTotalMemoryBytes + " bytes in all, "
                 + settings.MaxCommandsPerScript + " commands, "
-                + (settings.MaxConcurrent > 0 ? settings.MaxConcurrent : Environment.ProcessorCount) + " at once";
+                + (settings.MaxConcurrent > 0 ? settings.MaxConcurrent : Environment.ProcessorCount) + " at once"
+                + (settings.SharedPathEnabled ? String.Empty : ", each alone in its container (Memory mode)");
         }
 
         private void ForceMemoryModeSettings()

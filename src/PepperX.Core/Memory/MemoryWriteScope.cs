@@ -2,6 +2,7 @@ namespace PepperX.Core.Memory
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -24,6 +25,17 @@ namespace PepperX.Core.Memory
         /// Whether every container is held, those created meanwhile included.
         /// </summary>
         internal bool HoldsEverything { get; }
+
+        /// <summary>
+        /// Whether a script runs here that holds only the locks of its keys, and shares their container with others.
+        /// </summary>
+        internal bool IsShared
+        {
+            get
+            {
+                return _Keys != null;
+            }
+        }
 
         /// <summary>
         /// The time that stands still while a script runs, or null when the store's clock applies. Set before the script's
@@ -51,6 +63,8 @@ namespace PepperX.Core.Memory
         #region Private-Members
 
         private readonly HashSet<string> _ContainerIds;
+        private readonly string? _SharedContainerId = null;
+        private readonly HashSet<string>? _Keys = null;
         private volatile bool _Overcommit = false;
 
         #endregion
@@ -70,6 +84,22 @@ namespace PepperX.Core.Memory
             HoldsEverything = holdsEverything;
         }
 
+        /// <summary>
+        /// Instantiate for a script that holds the read side of one container's gate and the locks of its keys.
+        /// </summary>
+        /// <param name="containerId">Container.</param>
+        /// <param name="keys">Keys whose locks are held.</param>
+        internal MemoryWriteScope(string containerId, IReadOnlyList<DataTypeLockKey> keys)
+            : this(Array.Empty<string>(), true, false)
+        {
+            _SharedContainerId = containerId ?? throw new ArgumentNullException(nameof(containerId));
+            _Keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (DataTypeLockKey key in keys)
+            {
+                if (String.Equals(key.ContainerId, containerId, StringComparison.Ordinal)) _Keys.Add(key.Key);
+            }
+        }
+
         #endregion
 
         #region Public-Methods
@@ -82,6 +112,28 @@ namespace PepperX.Core.Memory
         internal bool Holds(string containerId)
         {
             return HoldsEverything || _ContainerIds.Contains(containerId);
+        }
+
+        /// <summary>
+        /// Whether commands may use a container. For a script that holds only keys, they may use only those
+        /// (<see cref="Allows(string, string)"/>).
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <returns>True when they may.</returns>
+        internal bool Allows(string containerId)
+        {
+            return !IsScript || Holds(containerId) || String.Equals(containerId, _SharedContainerId, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// Whether commands may use a key.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Key.</param>
+        /// <returns>True when they may.</returns>
+        internal bool Allows(string containerId, string key)
+        {
+            return Allows(containerId) && (_Keys == null || _Keys.Contains(key));
         }
 
         #endregion

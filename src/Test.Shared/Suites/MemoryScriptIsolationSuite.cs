@@ -16,6 +16,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.Exceptions;
     using PepperX.Core.Memory;
     using PepperX.Core.Models;
+    using PepperX.Core.Scripting;
     using PepperX.Core.Services;
     using Touchstone.Core;
 
@@ -75,7 +76,7 @@ namespace Test.Shared.Suites
                 }
             }));
 
-            cases.Add(Case("T-MSI-02", "Read-modify-write under the write gate, raced against REST and S3 compare-and-write: no lost update", async ct =>
+            cases.Add(Case("T-MSI-02", "Read-modify-write under the write gate and in scripts that hold their key, raced against REST and S3 compare-and-write: no lost update", async ct =>
             {
                 using (ServiceStack stack = await ServiceStack.CreateMemoryAsync(null, null, ct).ConfigureAwait(false))
                 {
@@ -88,8 +89,26 @@ namespace Test.Shared.Suites
                     const int perWorker = 1500;
                     ConcurrentQueue<string> failures = new ConcurrentQueue<string>();
                     List<Task> tasks = new List<Task>();
-                    for (int w = 0; w < 4; w++)
+                    for (int w = 0; w < 2; w++)
                     {
+                        tasks.Add(Task.Run(async () =>
+                        {
+                            ScriptExecutionRequest request = new ScriptExecutionRequest(async (s, t) =>
+                            {
+                                long value = Int64.Parse(EngineHarness.Text(await s.ExecuteAsync(DataTypeCommandParser.Parse(new string[] { "GET", "n" }), t).ConfigureAwait(false)), CultureInfo.InvariantCulture);
+                                await Task.Yield();
+                                return await s.ExecuteAsync(DataTypeCommandParser.Parse(new string[] { "SET", "n", (value + 1).ToString(CultureInfo.InvariantCulture) }), t).ConfigureAwait(false);
+                            })
+                            {
+                                Keys = new DataTypeLockKey[] { new DataTypeLockKey(container.Id, "n") },
+                                TouchesOnlyKeys = true
+                            };
+                            for (int i = 0; i < perWorker; i++)
+                            {
+                                ScriptExecutionResult done = await ((MemoryDataTypeEngine)stack.DataTypes!).ScriptExecuteAsync(context, request, ct).ConfigureAwait(false);
+                                if (done.Reply.IsError) failures.Enqueue("script: " + EngineHarness.Text(done.Reply));
+                            }
+                        }, ct));
                         tasks.Add(Task.Run(async () =>
                         {
                             for (int i = 0; i < perWorker; i++)

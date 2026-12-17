@@ -55,6 +55,13 @@ namespace PepperX.Core.Scripting
         public bool ReachesOtherDatabases { get; set; } = false;
 
         /// <summary>
+        /// Whether the script is known to touch no key but <see cref="Keys"/>, and to be short. Memory mode then holds the locks
+        /// of those keys instead of the container, and a command on anything else is an internal error. Durable mode locks keys
+        /// one by one in any case.
+        /// </summary>
+        public bool TouchesOnlyKeys { get; set; } = false;
+
+        /// <summary>
         /// Whether the script may not write (<c>EVAL_RO</c>, the <c>no-writes</c> flag). Default false. Its write commands
         /// get an error reply.
         /// </summary>
