@@ -135,6 +135,8 @@ namespace PepperX.Warden.Core.Services
                 Notify(context, scope, decision, true);
             }
 
+            // Permitted operations too, because some of them are audited when they are done.
+            if (AuditSink != null) await AuditSink.WaitAsync(context, token).ConfigureAwait(false);
             return decision;
         }
 

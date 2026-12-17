@@ -61,7 +61,6 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
         private const string _Header = "[RestScripts] ";
         private const string _NotConfirmed = "the node did not confirm the rules for commands inside scripts";
-        private const string _Missed = "the connection ended before the node reported which commands it refused inside scripts";
         private readonly RespScriptPolicyBuilder _Builder;
         private readonly Func<ScriptingSettings> _Settings;
         private readonly LoggingModule? _Logging;
@@ -153,7 +152,11 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
             if (!marked) return null;
             RestPayload.Set(body, RulesProperty, policy.Json);
-            return new RestScriptCall(Copy(context), scope, policy.Refuses);
+            RequestContext kept = ScriptAudit.Copy(context);
+            kept.RequestType = scope.RequestType;
+            kept.Authorization.ResourceType = scope.ResourceType;
+            kept.Authorization.OperationType = scope.OperationType;
+            return new RestScriptCall(kept, scope, policy.Refuses);
         }
 
         /// <summary>
@@ -197,9 +200,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 // The node accepts the rules first, so without a list nothing ran. Its error names the marker or the
                 // property when they are the problem; any other error is about the request.
                 if (error == null || !(error.Contains("ScriptContext", StringComparison.OrdinalIgnoreCase) || error.Contains("script context", StringComparison.OrdinalIgnoreCase))) return false;
-                RequestContext context = Copy(call.Context);
-                context.RequestType = call.Scope.RequestType;
-                Record(context, call.Scope, _NotConfirmed);
+                ScriptAudit.Unknown(Audit, call.Context, _NotConfirmed);
                 return true;
             }
 
@@ -216,10 +217,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         public void Missed(RestScriptCall call)
         {
             ArgumentNullException.ThrowIfNull(call);
-            if (!call.Refuses) return;
-            RequestContext context = Copy(call.Context);
-            context.RequestType = call.Scope.RequestType;
-            Record(context, call.Scope, _Missed);
+            if (call.Refuses) ScriptAudit.Unknown(Audit, call.Context, ScriptAudit.ConnectionEnded);
         }
 
         private void Refused(RestScriptCall call, JsonObject denial)
@@ -227,21 +225,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             string name = RestPayload.GetString(denial, "Command") ?? "unknown";
             string script = RestPayload.GetString(denial, "Script") ?? "unknown";
             long count = RestPayload.Get(denial, "Count") is JsonValue value && value.TryGetValue<long>(out long times) ? times : 1;
-            int bar = name.IndexOf('|', StringComparison.Ordinal);
-            OperationScope scope = bar < 0 ? OperationScopeMap.ClassifyResp(name, null) : OperationScopeMap.ClassifyResp(name.Substring(0, bar), name.Substring(bar + 1));
-            RequestContext context = Copy(call.Context);
-            context.RequestType = scope.IsMapped ? scope.RequestType : "Resp:" + name.ToUpperInvariant();
-            Record(context, scope, "refused inside script " + script + ", " + count + (count == 1 ? " time" : " times"));
-        }
-
-        private void Record(RequestContext context, OperationScope scope, string reason)
-        {
-            AuditService? audit = Audit;
-            if (audit == null) return;
-            context.Authorization.ResourceType = scope.ResourceType;
-            context.Authorization.OperationType = scope.OperationType;
-            context.Authorization.Result = AuthorizationResultEnum.DeniedImplicit;
-            _ = Task.Run(() => audit.RecordDenialAsync(context, reason, 403));
+            ScriptAudit.Refused(Audit, call.Context, name, script, count);
         }
 
         private static bool Mark(JsonObject command)
@@ -265,22 +249,6 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             {
                 return null;
             }
-        }
-
-        private static RequestContext Copy(RequestContext from)
-        {
-            RequestContext context = new RequestContext();
-            context.Protocol = from.Protocol;
-            context.Method = from.Method;
-            context.RawUrl = from.RawUrl;
-            context.RequestType = from.RequestType;
-            context.CorrelationId = from.CorrelationId;
-            context.TraceId = from.TraceId;
-            context.SourceIp = from.SourceIp;
-            context.UserAgent = from.UserAgent;
-            context.TenantId = from.TenantId;
-            context.Authentication = from.Authentication;
-            return context;
         }
     }
 }

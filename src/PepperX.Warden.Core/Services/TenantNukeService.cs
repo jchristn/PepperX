@@ -2,6 +2,7 @@ namespace PepperX.Warden.Core.Services
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Globalization;
     using System.Threading;
     using System.Threading.Tasks;
@@ -102,6 +103,7 @@ namespace PepperX.Warden.Core.Services
 
             await _Database.Sessions.RevokeByTenantAsync(tenant.Id, "Tenant nuked", token).ConfigureAwait(false);
             await NotifyAsync(tenant.Id, token).ConfigureAwait(false);
+            long disabledAt = Stopwatch.GetTimestamp();
 
             // Counted first: deleting a container mapping cascades to its RESP index.
             result.RespIndexesDeleted = (await _Database.ContainerRespIndexes.ListAsync(tenant.Id, token).ConfigureAwait(false)).Count;
@@ -119,7 +121,7 @@ namespace PepperX.Warden.Core.Services
             IScriptScopeCleaner? scripts = Scripts;
             if (scripts != null)
             {
-                result.ScriptFailures = await scripts.RemoveAsync(tenant.Id, token).ConfigureAwait(false);
+                result.ScriptFailures = await scripts.RemoveAsync(tenant.Id, Stopwatch.GetElapsedTime(disabledAt), token).ConfigureAwait(false);
                 scriptsRemain = result.ScriptFailures.Count > 0 && scripts.IsRequired;
                 if (result.ScriptFailures.Count > 0) _Logging?.Warn(_Header + "tenant " + tenant.Id + " scripts not removed: " + String.Join("; ", result.ScriptFailures));
             }
@@ -146,10 +148,12 @@ namespace PepperX.Warden.Core.Services
             result.CredentialScopeAssignmentsDeleted = (await _Database.CredentialScopeAssignments.EnumerateAsync(tenant.Id, one, token).ConfigureAwait(false)).TotalRecords;
 
             result.RequestHistoryDeleted = await _Database.RequestHistory.DeleteManyAsync(tenant.Id, null, token).ConfigureAwait(false);
+            if (_Audit != null) await _Audit.FlushAsync(token).ConfigureAwait(false);
             result.AuditRecordsDeleted = await _Database.AuditRecords.DeleteManyAsync(tenant.Id, null, token).ConfigureAwait(false);
             await _Database.Tenants.DeleteAsync(tenant.Id, token).ConfigureAwait(false);
 
             // Events written in the background while the nuke ran (sign-in, bypass) can land after the purge above.
+            if (_Audit != null) await _Audit.FlushAsync(token).ConfigureAwait(false);
             result.AuditRecordsDeleted += await _Database.AuditRecords.DeleteManyAsync(tenant.Id, null, token).ConfigureAwait(false);
             result.Completed = true;
             result.AuditRecordId = await RecordAsync(AuditEventTypeEnum.TenantNuked, caller, result, 200, token).ConfigureAwait(false);

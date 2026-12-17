@@ -258,6 +258,8 @@ namespace PepperX.Warden.Server
         /// </summary>
         public event EventHandler? Started;
 
+        // On top of the poll interval: the poll itself, and the check of the open connections after it.
+        private const int _ReplicaGraceMs = 1000;
         private const string _Header = "[WardenServer] ";
         private const string _OpenApiDocumentPath = "/openapi.json";
         private readonly WardenSettings _Settings;
@@ -596,7 +598,7 @@ namespace PepperX.Warden.Server
             if (_ContainerBackend != null) api.TenantNuke = new TenantNukeService(database, _ContainerBackend, _ContainerNamespace, Audit, _AuthzMonitor, _Logging);
             if (_Settings.DataPlane.Resp.Enabled)
             {
-                api.Scripts = new ScriptScopeCleaner(_Settings.Backend.RespEndpoints(), () => _Settings.Scripting.Enabled, TimeSpan.FromSeconds(5));
+                api.Scripts = new ScriptScopeCleaner(_Settings.Backend.RespEndpoints(), () => _Settings.Scripting.Enabled, TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds((_AuthzMonitor?.PollIntervalMs ?? 0) + _ReplicaGraceMs));
                 if (api.TenantNuke != null) api.TenantNuke.Scripts = api.Scripts;
             }
 
@@ -790,6 +792,7 @@ namespace PepperX.Warden.Server
             SharedStore?.Dispose();
             if (_Pruner != null) await _Pruner.DisposeAsync().ConfigureAwait(false);
             if (RequestHistory != null) await RequestHistory.StopAsync(TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+            if (Audit != null) await Audit.FlushAsync(CancellationToken.None).ConfigureAwait(false);
             if (Database != null) await Database.CloseAsync(CancellationToken.None).ConfigureAwait(false);
             Interlocked.Exchange(ref _Telemetry, null)?.Dispose();
             _Logging.Info(_Header + "stopped");
@@ -1055,7 +1058,7 @@ namespace PepperX.Warden.Server
         {
             AuditService? audit = Audit;
             if (audit == null) return;
-            _ = Task.Run(() => audit.RecordSystemAsync(AuditEventTypeEnum.ConfigurationWarning, null, "Data plane: " + warning));
+            audit.Post(AuditRecordFactory.System(AuditEventTypeEnum.ConfigurationWarning, null, "Data plane: " + warning));
         }
 
         private static RequestContext? ContextOf(HttpContextBase context)

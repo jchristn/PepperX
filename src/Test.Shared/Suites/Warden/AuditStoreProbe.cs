@@ -1,0 +1,49 @@
+namespace Test.Shared.Suites.Warden
+{
+    using System.Collections.Generic;
+    using System.Threading.Tasks;
+    using PepperX.Warden.Core.Models;
+
+    /// <summary>
+    /// Takes the batches of an audit queue in a test, and can keep the queue waiting. Thread-safe.
+    /// </summary>
+    internal sealed class AuditStoreProbe
+    {
+        private readonly object _Sync = new object();
+        private List<AuditRecord> _Records = new List<AuditRecord>();
+        private TaskCompletionSource _Open = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal AuditStoreProbe()
+        {
+            _Open.SetResult();
+        }
+
+        internal async Task StoreAsync(IReadOnlyList<AuditRecord> records)
+        {
+            Task open;
+            lock (_Sync) open = _Open.Task;
+            await open.ConfigureAwait(false);
+            lock (_Sync) _Records.AddRange(records);
+        }
+
+        internal void Hold()
+        {
+            lock (_Sync) _Open = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        internal void Release()
+        {
+            lock (_Sync) _Open.TrySetResult();
+        }
+
+        internal List<AuditRecord> Take()
+        {
+            lock (_Sync)
+            {
+                List<AuditRecord> taken = _Records;
+                _Records = new List<AuditRecord>();
+                return taken;
+            }
+        }
+    }
+}

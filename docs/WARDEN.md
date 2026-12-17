@@ -515,8 +515,10 @@ without a tenant use the node's own databases, scripts, and limits.
 
 A script can hide a refused command from its caller with `pcall`, but not from the audit: Warden asks the node after the
 script and records each refused command as `AuthorizationDenied` with the script's SHA-1 or the function's name, and how
-often it was refused. Keys and arguments are not recorded. The node reports at most 32 different refusals at a time.
-Loading, removing, restoring, and killing is recorded as `ScriptManaged`.
+often it was refused. Keys and arguments are not recorded. The node lists at most 32 different refusals at a time; one more
+record then says how many others there were.
+Loading, removing, restoring, and killing is recorded as `ScriptManaged`,
+also when the transaction it was queued in is discarded or the connection ends before the node answers; the record says so.
 
 #### Scripts over REST and WebSockets
 
@@ -541,7 +543,8 @@ Warden refuses scripts over MCP, whatever the node allows, because a tool result
 of refused commands.
 
 Nuking or deleting a tenant also removes its scripts and libraries from every node, if the RESP port is enabled. While
-scripting is enabled, a node that cannot be reached leaves the tenant in place (`503`), so that you can run it again.
+scripting is enabled, a node that cannot be reached leaves the tenant in place (`503`), so that you can run it again. With scripting enabled, both take about two seconds longer:
+the tenant is disabled first, and Warden waits until every replica must have noticed before it removes the scripts.
 
 ### How a request is decided
 
@@ -783,7 +786,11 @@ existing access key lands in that credential's tenant. Email addresses are perso
 purges apply to them. An expired session token writes `SessionExpired` (in place of `AuthFailure`). A credential that authenticates writes `CredentialUsed`, at most once per credential every
 `Audit.CredentialUsedIntervalSeconds` (300) on each replica, so a credential on a hot path does not write a row per
 request. Each settings warning at startup (and each tenant name several tenants share, and each warning the embedded Switchboard returns) writes
-`ConfigurationWarning`. Writes happen in the background, and a
+`ConfigurationWarning`. Data-plane events are stored in the background. Equal events of one caller
+within five seconds become one record whose reason or description ends in a count, such as
+`(250 times, last at 2026-12-16T20:15:04Z)`. A tenant that causes records faster than the database stores them has to wait
+for it, and other tenants do not. If more than that arrives anyway, the record `events that were too many to store one by
+one` has their number. Warden stores what it still has when it stops, for up to five seconds. A
 failed write is logged and counted (`warden_audit_write_errors_total`), never thrown back at the caller. Records are
 kept `Audit.RetentionDays` (365). They are read and deleted through `/v1.0/tenants/{tenantGuid}/audit` and, for
 system administrators, `/v1.0/audit` ([WARDEN_REST_API.md](WARDEN_REST_API.md#audit)).

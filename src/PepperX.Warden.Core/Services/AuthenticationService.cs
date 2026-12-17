@@ -1017,7 +1017,7 @@ namespace PepperX.Warden.Core.Services
         {
             AuditService? audit = _Audit;
             if (audit == null) return;
-            _ = Task.Run(() => audit.RecordAsync(kind, context, description, statusCode));
+            audit.Post(kind, context, description, statusCode);
         }
 
         /// <summary>

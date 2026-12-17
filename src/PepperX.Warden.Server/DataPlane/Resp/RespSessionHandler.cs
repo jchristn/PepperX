@@ -86,6 +86,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private Stream _Client;
         private SslStream? _Tls = null;
         private readonly string _ConnectionTag;
+        private readonly string? _ClientAddress;
         private readonly object _Lock = new object();
         private readonly RespReplyQueue _Replies = new RespReplyQueue();
         private readonly SemaphoreSlim _ClientWriteGate = new SemaphoreSlim(1, 1);
@@ -93,7 +94,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private readonly HashSet<OperationScope> _Permits = new HashSet<OperationScope>(ReferenceEqualityComparer.Instance);
         private readonly RespSubscriptions _Subscriptions = new RespSubscriptions();
         private readonly Dictionary<OperationScope, byte[]> _QueuedScripts = new Dictionary<OperationScope, byte[]>(ReferenceEqualityComparer.Instance);
-        private readonly List<RespScriptRecord> _QueuedRecords = new List<RespScriptRecord>();
+        private readonly Queue<RespScriptRecord> _QueuedRecords = new Queue<RespScriptRecord>();
         private readonly DateTime _ConnectedUtc = DateTime.UtcNow;
 
         private RespOutputBuffer _Out = new RespOutputBuffer();
@@ -144,6 +145,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             _Owner = owner;
             _Session = session;
             _ConnectionTag = "resp-" + session.ConnectionId.ToString("N");
+            _ClientAddress = session.ClientEndPoint?.Address.ToString();
 
             // With TLS, nothing reaches the client until the handshake is done.
             _Client = owner.Options.Certificate != null ? Stream.Null : session.ClientStream;
@@ -184,6 +186,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             }
             finally
             {
+                await ForgetQueuedScriptsAsync("in MULTI; the connection ended first", CancellationToken.None).ConfigureAwait(false);
                 await CollectLastDenialsAsync().ConfigureAwait(false);
                 drain.Dispose();
                 _Owner.Untrack(this);
@@ -326,6 +329,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 : await AuthenticatedAsync(args, raw, token).ConfigureAwait(false);
             _StatePending = false;
             _History.CountCommand(_Denied);
+            await WaitForAuditAsync(_Context?.TenantId, token).ConfigureAwait(false);
             return keep;
         }
 
@@ -580,6 +584,8 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 return true;
             }
 
+            // In the protocol that the script was sent in.
+            AppendDenials();
             List<byte[]> parts = new List<byte[]> { _HelloCommand };
             if (protocol != 0) parts.Add(args[1]);
             if (setName != null)
@@ -603,7 +609,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             request.Protocol = ProtocolEnum.Resp;
             request.Method = "AUTH";
             request.Path = "/resp";
-            request.SourceIp = _Session.ClientEndPoint?.Address.ToString();
+            request.SourceIp = _ClientAddress;
             request.IsTls = _Owner.Options.IsTls;
             Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (user == null || String.Equals(user, "default", StringComparison.Ordinal))
@@ -757,7 +763,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
             _Permits.Clear();
             _ConfirmedPolicy = null;
-            ForgetQueuedScripts();
+            await ForgetQueuedScriptsAsync("in MULTI; discarded", token).ConfigureAwait(false);
             EnqueueLocal(_ResetReply);
         }
 
@@ -803,7 +809,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             context.Authorization.ResourceId = _Target?.ResourceId;
             context.Authorization.Result = AuthorizationResultEnum.DeniedImplicit;
             AuditService? audit = _Owner.Audit;
-            if (audit != null) _ = Task.Run(() => audit.RecordDenialAsync(context, reason, 403));
+            if (audit != null) audit.PostDenial(context, reason, 403);
         }
 
         private void DenyLocal(OperationScope scope, byte[] name, string reason, string? message)
@@ -822,7 +828,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             context.Method = method;
             context.RawUrl = "/resp";
             context.CorrelationId = _ConnectionTag;
-            context.SourceIp = _Session.ClientEndPoint?.Address.ToString();
+            context.SourceIp = _ClientAddress;
             return context;
         }
 
@@ -989,7 +995,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             }
 
             if (answer != _Accepted || !_InMulti) return Doubt("DISCARD", answer);
-            EndMulti();
+            await EndMultiAsync("in MULTI; discarded", token).ConfigureAwait(false);
             return true;
         }
 
@@ -1008,7 +1014,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 _BackendOut.Append(_DiscardCommand);
                 answer = await StateAsync(RespReplyActionEnum.StateQuiet, 1, 0, token).ConfigureAwait(false);
                 if (answer != _Accepted) return Doubt("DISCARD", answer);
-                EndMulti();
+                await EndMultiAsync("in MULTI; not run, EXEC was refused", token).ConfigureAwait(false);
                 EnqueueLocal(_ExecAbort);
                 return true;
             }
@@ -1017,8 +1023,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             {
                 // Before the answer, because the client may hang up while the node still runs the transaction.
                 if (_DenialsAfterExec != null && _ConfirmedPolicy != null && _ConfirmedPolicy.Refuses) _DenialsDue = _DenialsAfterExec;
-                foreach (RespScriptRecord record in _QueuedRecords) AuditManaged(record, record.Description + " (in MULTI; the outcome is in the reply to EXEC)", null);
-                ForgetQueuedScripts();
+                await ForgetQueuedScriptsAsync("in MULTI; the outcome is in the reply to EXEC", token).ConfigureAwait(false);
             }
 
             answer = await StateAsync(raw, token).ConfigureAwait(false);
@@ -1026,15 +1031,15 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             // A list of replies, no list because a watched key changed, or an abort: the transaction is over. After any
             // other answer it may still be open on the node.
             if (!answer.StartsWith('*') && !answer.StartsWith('_') && !answer.StartsWith("-EXECABORT ", StringComparison.Ordinal)) return Doubt("EXEC", answer);
-            EndMulti();
+            await EndMultiAsync("in MULTI; not run, EXEC was refused", token).ConfigureAwait(false);
             return true;
         }
 
-        private void EndMulti()
+        private Task EndMultiAsync(string outcome, CancellationToken token)
         {
             _InMulti = false;
             _MultiDirty = false;
-            ForgetQueuedScripts();
+            return ForgetQueuedScriptsAsync(outcome, token);
         }
 
         private bool RefusedInMulti(List<byte[]> args)
@@ -1109,7 +1114,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 RespScriptRecord record = new RespScriptRecord(ScriptContext(scope, name), description, settings.AuditFunctionSource ? RespScriptRecord.SourceOf(args) : null);
                 if (_InMulti)
                 {
-                    _QueuedRecords.Add(record);
+                    _QueuedRecords.Enqueue(record);
                 }
                 else
                 {
@@ -1225,11 +1230,22 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             _BackendOut.Append("*1\r\n$21\r\nPEPPERX.SCRIPTDENIALS\r\n"u8);
         }
 
-        private void ForgetQueuedScripts()
+        private async Task ForgetQueuedScriptsAsync(string outcome, CancellationToken token)
         {
             _DenialsAfterExec = null;
             _QueuedScripts.Clear();
-            _QueuedRecords.Clear();
+            while (_QueuedRecords.Count > 0)
+            {
+                // Each with its own record, however many there are.
+                RespScriptRecord record = _QueuedRecords.Dequeue();
+                ScriptAudit.Managed(_Owner.Audit, record.Context, record.Description + " (" + outcome + ")", null, record.Source);
+                await WaitForAuditAsync(record.Context.TenantId, token).ConfigureAwait(false);
+            }
+        }
+
+        private ValueTask WaitForAuditAsync(string? tenantId, CancellationToken token)
+        {
+            return _Owner.Audit == null ? ValueTask.CompletedTask : _Owner.Audit.WaitAsync(tenantId, _ClientAddress, token);
         }
 
         private async Task CollectLastDenialsAsync()
@@ -1278,7 +1294,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 }
             }
 
-            foreach (RespScriptRecord record in missed) AuditMissed(record);
+            foreach (RespScriptRecord record in missed) ScriptAudit.Unknown(_Owner.Audit, record.Context, ScriptAudit.ConnectionEnded);
         }
 
         private void ReadDenials(CommandReply reply, RespScriptRecord? record)
@@ -1293,64 +1309,17 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             if (record == null) return;
             if (reply.IsError || reply.Items == null)
             {
-                AuditMissed(record);
+                string answer = reply.Bytes == null ? reply.Kind.ToString() : RespAscii.Text(reply.Bytes).Replace('\0', ' ');
+                ScriptAudit.Unknown(_Owner.Audit, record.Context, "the node did not report which commands it refused inside scripts: " + answer);
                 return;
             }
 
-            AuditService? audit = _Owner.Audit;
             foreach (CommandReply item in reply.Items)
             {
-                if (audit == null || item.Items == null || item.Items.Count < 3 || item.Items[0].Bytes == null) continue;
-                string name = RespAscii.Display(item.Items[0].Bytes!);
-                string sha = item.Items[1].Bytes == null ? "unknown" : RespAscii.Printable(item.Items[1].Bytes!, 64);
-                long count = item.Items[2].Integer;
-                int bar = name.IndexOf('|', StringComparison.Ordinal);
-                OperationScope scope = bar < 0 ? OperationScopeMap.ClassifyResp(name, null) : OperationScopeMap.ClassifyResp(name.Substring(0, bar), name.Substring(bar + 1));
-                RequestContext context = Copy(record.Context);
-                context.Method = name;
-                context.RequestType = scope.IsMapped ? scope.RequestType : "Resp:" + name.ToUpperInvariant();
-                context.Authorization.ResourceType = scope.ResourceType;
-                context.Authorization.OperationType = scope.OperationType;
-                context.Authorization.Result = AuthorizationResultEnum.DeniedImplicit;
-                string reason = "refused inside script " + sha + ", " + count + (count == 1 ? " time" : " times");
-                _ = Task.Run(() => audit.RecordDenialAsync(context, reason, 403));
+                if (item.Items == null || item.Items.Count < 3 || item.Items[0].Bytes == null) continue;
+                string script = item.Items[1].Bytes == null ? "unknown" : RespAscii.Printable(item.Items[1].Bytes!, 64);
+                ScriptAudit.Refused(_Owner.Audit, record.Context, RespAscii.Display(item.Items[0].Bytes!), script, item.Items[2].Integer);
             }
-        }
-
-        private void AuditMissed(RespScriptRecord record)
-        {
-            AuditService? audit = _Owner.Audit;
-            if (audit == null) return;
-            RequestContext context = Copy(record.Context);
-            context.Authorization.ResourceType = record.Context.Authorization.ResourceType;
-            context.Authorization.OperationType = record.Context.Authorization.OperationType;
-            context.Authorization.Result = AuthorizationResultEnum.DeniedImplicit;
-            _ = Task.Run(() => audit.RecordDenialAsync(context, "the connection ended before the node reported which commands it refused inside scripts", 403));
-        }
-
-        private void AuditManaged(RespScriptRecord record, string description, int? status)
-        {
-            AuditService? audit = _Owner.Audit;
-            if (audit == null) return;
-            AuditRecord stored = AuditRecordFactory.FromContext(AuditEventTypeEnum.ScriptManaged, record.Context);
-            stored.StatusDescription = description;
-            stored.StatusCode = status;
-            stored.Details = record.Source;
-            _ = Task.Run(() => audit.RecordAsync(stored));
-        }
-
-        private static RequestContext Copy(RequestContext from)
-        {
-            RequestContext context = new RequestContext();
-            context.Protocol = from.Protocol;
-            context.Method = from.Method;
-            context.RawUrl = from.RawUrl;
-            context.RequestType = from.RequestType;
-            context.CorrelationId = from.CorrelationId;
-            context.SourceIp = from.SourceIp;
-            context.TenantId = from.TenantId;
-            context.Authentication = from.Authentication;
-            return context;
         }
 
         #endregion
@@ -1408,6 +1377,8 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
         private void WriteChannels(int kind, List<byte[]> args, ReadOnlyMemory<byte> raw)
         {
+            // The node does not answer the question on a connection that is subscribed.
+            AppendDenials();
             RespChannelPrefix? prefix = _Prefix;
             if (prefix == null || args.Count == 1)
             {
@@ -1622,6 +1593,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                     await FlushRepliesAsync(token).ConfigureAwait(false);
                     if (!ok) break;
                     CheckDrain();
+                    await WaitForAuditAsync(_Context?.TenantId, token).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException)
@@ -1774,7 +1746,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                     ReadDenials(reply, head.Record);
                     break;
                 case RespReplyActionEnum.ScriptManaged:
-                    if (head.Record != null) AuditManaged(head.Record, reply.IsError ? "refused by the node: " + head.Record.Description : head.Record.Description ?? String.Empty, reply.IsError ? 400 : 200);
+                    if (head.Record != null) ScriptAudit.Managed(_Owner.Audit, head.Record.Context, reply.IsError ? "refused by the node: " + head.Record.Description : head.Record.Description ?? String.Empty, reply.IsError ? 400 : 200, head.Record.Source);
                     _Out.Append(raw);
                     break;
                 default:
@@ -2154,13 +2126,20 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 }
             }
 
+            List<RespScriptRecord> unanswered;
             lock (_Lock)
             {
+                unanswered = _Replies.Records(RespReplyActionEnum.ScriptManaged);
                 _Replies.Clear();
                 _DenialsOutstanding = 0;
             }
 
             _Detaching = false;
+            foreach (RespScriptRecord record in unanswered)
+            {
+                ScriptAudit.Managed(_Owner.Audit, record.Context, record.Description + " (the connection ended before the node answered)", null, record.Source);
+                await WaitForAuditAsync(record.Context.TenantId, CancellationToken.None).ConfigureAwait(false);
+            }
         }
 
         private void OnDrain()

@@ -382,7 +382,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             if (statusCode != null && (statusCode.Value < 200 || statusCode.Value >= 300)) return;
             state.VersionDeleteContext = null;
             AuditRecord record = VersionDeleteAudit.Record(context, context.TenantId, state.Target?.Id, statusCode);
-            _ = Task.Run(() => audit.RecordAsync(record));
+            audit.Post(record);
         }
 
         /// <summary>

@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Core.Services
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Database;
@@ -13,29 +14,116 @@ namespace PepperX.Warden.Core.Services
     using SyslogLogging;
 
     /// <summary>
-    /// The audit store's service handle (W6.1, W6.2; <c>AUTHENTICATION.md</c>, Audit Store API). Recording methods write
-    /// synchronously at the point of decision (never through the request history queue, so they are not dropped) and
-    /// never throw for a store failure: they log it, count it on <c>warden_audit_write_errors_total</c>, and return
-    /// false, so an audit outage cannot turn a denial into an error. Read and delete methods come in tenant-scoped
+    /// The audit store's service handle (W6.1, W6.2; <c>AUTHENTICATION.md</c>, Audit Store API). The <c>Record</c> methods
+    /// store a record before they return. The <c>Post</c> methods do not wait: a queue stores the records in batches, and
+    /// equal events of a few seconds as one record that says how many there were. A caller that may post without end calls
+    /// <see cref="WaitAsync"/> after each event, so that a flood runs at the speed of the store. No method throws for a
+    /// store failure: they log it and count it on <c>warden_audit_write_errors_total</c>, so an audit outage cannot turn a
+    /// denial into an error. Search and bulk delete store what is queued first. Read and delete methods come in tenant-scoped
     /// form, which never sees another tenant's records nor null-tenant records, and in explicit system form for system
     /// administrators. Thread-safe.
     /// </summary>
     public class AuditService
     {
         private const string _Header = "[AuditService] ";
+        private const int _FlushLimitMs = 5000;
+        private const int _MaxFailures = 3;
         private readonly DatabaseDriverBase _Database;
         private readonly LoggingModule? _Logging;
+        private readonly AuditQueue _Queue;
 
         /// <summary>
         /// Instantiate.
         /// </summary>
         /// <param name="database">Driver.</param>
         /// <param name="logging">Logging module, or null.</param>
+        /// <param name="options">Limits of the queue, or null for the defaults.</param>
         /// <exception cref="ArgumentNullException"><paramref name="database"/> is null.</exception>
-        public AuditService(DatabaseDriverBase database, LoggingModule? logging = null)
+        public AuditService(DatabaseDriverBase database, LoggingModule? logging = null, AuditQueueOptions? options = null)
         {
             _Database = database ?? throw new ArgumentNullException(nameof(database));
             _Logging = logging;
+            _Queue = new AuditQueue(options ?? new AuditQueueOptions(), StoreAsync);
+        }
+
+        /// <summary>
+        /// Queue a record. Never waits.
+        /// </summary>
+        /// <param name="record">Record.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="record"/> is null.</exception>
+        public void Post(AuditRecord record)
+        {
+            _Queue.Post(record);
+        }
+
+        /// <summary>
+        /// Queue a record of a request. Never waits.
+        /// </summary>
+        /// <param name="eventType">Event type.</param>
+        /// <param name="context">Request context.</param>
+        /// <param name="description">Description, or null.</param>
+        /// <param name="statusCode">Status code, or null.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
+        public void Post(AuditEventTypeEnum eventType, RequestContext context, string? description = null, int? statusCode = null)
+        {
+            _Queue.Post(Build(eventType, context, description, statusCode));
+        }
+
+        /// <summary>
+        /// Queue an authorization denial and count it, as <see cref="RecordDenialAsync"/> does. Never waits.
+        /// </summary>
+        /// <param name="context">Request context, with its authorization result, resource type, and operation set.</param>
+        /// <param name="reason">Free-text reason; never a secret.</param>
+        /// <param name="statusCode">Status code returned.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
+        public void PostDenial(RequestContext context, string? reason, int statusCode)
+        {
+            _Queue.Post(Denial(context, reason, statusCode));
+        }
+
+        /// <summary>
+        /// Queue an authorization bypass. Never waits.
+        /// </summary>
+        /// <param name="context">Request context.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
+        public void PostBypass(RequestContext context)
+        {
+            _Queue.Post(Bypass(context));
+        }
+
+        /// <summary>
+        /// Wait while the caller's tenant (or address, without a tenant) has more records queued than it may.
+        /// </summary>
+        /// <param name="tenantId">Tenant, or null.</param>
+        /// <param name="address">Client address, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task. Completed unless the limit is reached.</returns>
+        public ValueTask WaitAsync(string? tenantId, string? address, CancellationToken token = default)
+        {
+            return _Queue.WaitAsync(tenantId, address, token);
+        }
+
+        /// <summary>
+        /// Store every queued record now. Gives up after 5 seconds; the records stay queued then.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>False when the time ran out.</returns>
+        public async Task<bool> FlushAsync(CancellationToken token = default)
+        {
+            using (CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                limit.CancelAfter(_FlushLimitMs);
+                try
+                {
+                    await _Queue.FlushAsync(limit.Token).ConfigureAwait(false);
+                    return true;
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                {
+                    _Logging?.Warn(_Header + "records worth " + _Queue.Units + " units are still not stored after " + _FlushLimitMs + " ms");
+                    return false;
+                }
+            }
         }
 
         /// <summary>
@@ -73,10 +161,7 @@ namespace PepperX.Warden.Core.Services
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
         public Task<bool> RecordAsync(AuditEventTypeEnum eventType, RequestContext context, string? description = null, int? statusCode = null, CancellationToken token = default)
         {
-            AuditRecord record = AuditRecordFactory.FromContext(eventType, context);
-            if (description != null) record.StatusDescription = description;
-            record.StatusCode = statusCode;
-            return RecordAsync(record, token);
+            return RecordAsync(Build(eventType, context, description, statusCode), token);
         }
 
         /// <summary>
@@ -93,15 +178,7 @@ namespace PepperX.Warden.Core.Services
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
         public Task<bool> RecordDenialAsync(RequestContext context, string? reason, int statusCode, CancellationToken token = default)
         {
-            ArgumentNullException.ThrowIfNull(context);
-            AuditRecord record = AuditRecordFactory.FromContext(AuditEventTypeEnum.AuthorizationDenied, context);
-            record.DenialReason = reason;
-            record.StatusCode = statusCode;
-            WardenTelemetry.RecordDenial(
-                context.Authorization.Result == AuthorizationResultEnum.None ? "denied" : WardenTelemetry.Label(context.Authorization.Result),
-                context.Authorization.OperationType?.ToString(),
-                context.Authorization.ResourceType?.ToString());
-            return RecordAsync(record, token);
+            return RecordAsync(Denial(context, reason, statusCode), token);
         }
 
         /// <summary>
@@ -113,10 +190,7 @@ namespace PepperX.Warden.Core.Services
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
         public Task<bool> RecordBypassAsync(RequestContext context, CancellationToken token = default)
         {
-            ArgumentNullException.ThrowIfNull(context);
-            AuditRecord record = AuditRecordFactory.FromContext(AuditEventTypeEnum.AuthorizationBypass, context);
-            if (String.IsNullOrEmpty(record.BypassReason)) record.BypassReason = "unspecified";
-            return RecordAsync(record, token);
+            return RecordAsync(Bypass(context), token);
         }
 
         /// <summary>
@@ -153,9 +227,10 @@ namespace PepperX.Warden.Core.Services
         /// <param name="token">Cancellation token.</param>
         /// <returns>One page. Never null.</returns>
         /// <exception cref="EnumerationQueryException">The continuation token or ordering is not valid here.</exception>
-        public Task<EnumerationResult<AuditRecord>> EnumerateAsync(string tenantId, AuditFilter? filter, EnumerationQuery? query, CancellationToken token = default)
+        public async Task<EnumerationResult<AuditRecord>> EnumerateAsync(string tenantId, AuditFilter? filter, EnumerationQuery? query, CancellationToken token = default)
         {
-            return _Database.AuditRecords.EnumerateAsync(tenantId, filter, query, token);
+            await FlushAsync(token).ConfigureAwait(false);
+            return await _Database.AuditRecords.EnumerateAsync(tenantId, filter, query, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -177,9 +252,10 @@ namespace PepperX.Warden.Core.Services
         /// <param name="filter">Filter, or null for all of the tenant's records.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Records deleted.</returns>
-        public Task<long> DeleteManyAsync(string tenantId, AuditFilter? filter, CancellationToken token = default)
+        public async Task<long> DeleteManyAsync(string tenantId, AuditFilter? filter, CancellationToken token = default)
         {
-            return _Database.AuditRecords.DeleteManyAsync(tenantId, filter, token);
+            await FlushAsync(token).ConfigureAwait(false);
+            return await _Database.AuditRecords.DeleteManyAsync(tenantId, filter, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -201,9 +277,10 @@ namespace PepperX.Warden.Core.Services
         /// <param name="token">Cancellation token.</param>
         /// <returns>One page. Never null.</returns>
         /// <exception cref="EnumerationQueryException">The continuation token or ordering is not valid here.</exception>
-        public Task<EnumerationResult<AuditRecord>> EnumerateSystemAsync(AuditFilter? filter, EnumerationQuery? query, CancellationToken token = default)
+        public async Task<EnumerationResult<AuditRecord>> EnumerateSystemAsync(AuditFilter? filter, EnumerationQuery? query, CancellationToken token = default)
         {
-            return _Database.AuditRecords.EnumerateAsync(filter, query, token);
+            await FlushAsync(token).ConfigureAwait(false);
+            return await _Database.AuditRecords.EnumerateAsync(filter, query, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -223,9 +300,10 @@ namespace PepperX.Warden.Core.Services
         /// <param name="filter">Filter, or null for every record.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Records deleted.</returns>
-        public Task<long> DeleteManySystemAsync(AuditFilter? filter, CancellationToken token = default)
+        public async Task<long> DeleteManySystemAsync(AuditFilter? filter, CancellationToken token = default)
         {
-            return _Database.AuditRecords.DeleteManyAsync(filter, token);
+            await FlushAsync(token).ConfigureAwait(false);
+            return await _Database.AuditRecords.DeleteManyAsync(filter, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -237,6 +315,60 @@ namespace PepperX.Warden.Core.Services
         public Task<long> PruneAsync(DateTime olderThanUtc, CancellationToken token = default)
         {
             return _Database.AuditRecords.PruneAsync(olderThanUtc, token);
+        }
+
+        private static AuditRecord Build(AuditEventTypeEnum eventType, RequestContext context, string? description, int? statusCode)
+        {
+            AuditRecord record = AuditRecordFactory.FromContext(eventType, context);
+            if (description != null) record.StatusDescription = description;
+            record.StatusCode = statusCode;
+            return record;
+        }
+
+        private static AuditRecord Denial(RequestContext context, string? reason, int statusCode)
+        {
+            AuditRecord record = AuditRecordFactory.FromContext(AuditEventTypeEnum.AuthorizationDenied, context);
+            record.DenialReason = reason;
+            record.StatusCode = statusCode;
+            WardenTelemetry.RecordDenial(
+                context.Authorization.Result == AuthorizationResultEnum.None ? "denied" : WardenTelemetry.Label(context.Authorization.Result),
+                context.Authorization.OperationType?.ToString(),
+                context.Authorization.ResourceType?.ToString());
+            return record;
+        }
+
+        private static AuditRecord Bypass(RequestContext context)
+        {
+            AuditRecord record = AuditRecordFactory.FromContext(AuditEventTypeEnum.AuthorizationBypass, context);
+            if (String.IsNullOrEmpty(record.BypassReason)) record.BypassReason = "unspecified";
+            return record;
+        }
+
+        private async Task StoreAsync(IReadOnlyList<AuditRecord> records)
+        {
+            try
+            {
+                await _Database.AuditRecords.CreateManyAsync(records, CancellationToken.None).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Warn(_Header + "could not store " + records.Count + " records at once, trying one by one: " + ex.GetType().Name + ": " + ex.Message);
+            }
+
+            // One record may be the problem. When the first few all fail, the database is.
+            int stored = 0;
+            int failed = 0;
+            while (stored + failed < records.Count && (stored > 0 || failed < _MaxFailures))
+            {
+                if (await RecordAsync(records[stored + failed]).ConfigureAwait(false)) stored++;
+                else failed++;
+            }
+
+            int skipped = records.Count - stored - failed;
+            if (skipped == 0) return;
+            for (int i = 0; i < skipped; i++) WardenTelemetry.RecordAuditWriteError();
+            _Logging?.Warn(_Header + "lost " + skipped + " more records: the audit store does not answer");
         }
     }
 }

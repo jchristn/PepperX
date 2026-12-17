@@ -531,9 +531,9 @@ containers left it answers `409`:
 The refusal is deliberate. A plain delete never touches PepperX data, so it cannot leave a tenant's containers
 orphaned on the nodes. Delete the containers through the data plane, release them, or use the nuke.
 
-With scripting enabled, the delete first removes the tenant's scripts and function libraries from every node. If a node
-cannot do that, the answer is `503 TenantScriptsRemain` and the tenant stays; send the request again when the node is
-back.
+With scripting enabled, the delete first disables the tenant, waits about two seconds until every Warden replica must have
+noticed, and removes the tenant's scripts and function libraries from every node. If a node cannot do that, the answer is
+`503 TenantScriptsRemain`, and the tenant stays and is enabled again if it was; send the request again when the node is back.
 
 ### Nuking a tenant
 

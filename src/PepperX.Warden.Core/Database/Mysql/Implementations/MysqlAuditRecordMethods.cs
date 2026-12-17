@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Core.Database.Mysql.Implementations
 {
     using System;
+    using System.Collections.Generic;
     using System.Data;
     using System.Threading;
     using System.Threading.Tasks;
@@ -36,6 +37,15 @@ namespace PepperX.Warden.Core.Database.Mysql.Implementations
             await _Database.ExecuteAsync(AuditRecordConverter.Bind(new SqlStatement(MysqlAuditRecordQueries.Insert), record), false, token).ConfigureAwait(false);
             AuditRecord? created = await ReadAsync(record.Id, token).ConfigureAwait(false);
             return created ?? throw new DatabaseException("AuditRecord " + record.Id + " was not found after insert.");
+        }
+
+        /// <inheritdoc />
+        public async Task CreateManyAsync(IReadOnlyList<AuditRecord> records, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(records);
+            List<SqlStatement> statements = new List<SqlStatement>(records.Count);
+            foreach (AuditRecord record in records) statements.Add(AuditRecordConverter.Bind(new SqlStatement(MysqlAuditRecordQueries.Insert), record));
+            await _Database.ExecuteAsync(statements, true, token).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
