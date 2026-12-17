@@ -19,6 +19,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.Scripting;
     using PepperX.Core.Scripting.Functions;
     using PepperX.Core.Scripting.Host;
+    using PepperX.Core.Telemetry;
     using PepperX.Server.Api.Resp;
     using Test.Shared.Scripting;
     using Touchstone.Core;
@@ -637,6 +638,13 @@ namespace Test.Shared.Suites
             Check.Equal("$2\r\n24\r\n", await client.CommandAsync("GET", "n").ConfigureAwait(false), "every call ran once");
             CheckFree(store);
 
+            server.Settings!.Resp.Scripting.SharedPathEnabled = true;
+            Check.Equal("True -", await TraceAsync(client, "EVAL", beside, "1", "n").ConfigureAwait(false), "trace of a shared script");
+            Check.Equal("False it calls INCR with a key that is not an element of KEYS", await TraceAsync(client, "EVAL", alone, "1", "n").ConfigureAwait(false), "trace of a script alone");
+            server.Settings!.Resp.Scripting.SharedPathEnabled = false;
+            Check.Equal("False Resp.Scripting.SharedPathEnabled is off", await TraceAsync(client, "EVAL", beside, "1", "n").ConfigureAwait(false), "trace with sharing off");
+            server.Settings!.Resp.Scripting.SharedPathEnabled = true;
+
             // Scripts in MULTI race with scripts, commands, and a container-wide command.
             await client.CommandAsync("SET", "r", "0").ConfigureAwait(false);
             List<Task> tasks = new List<Task>();
@@ -664,6 +672,26 @@ namespace Test.Shared.Suites
             await Task.WhenAll(tasks).WaitAsync(_Wait, token).ConfigureAwait(false);
             Check.Equal("$4\r\n4000\r\n", await client.CommandAsync("GET", "r").ConfigureAwait(false), "every increment counts");
             CheckFree(store);
+        }
+
+        // What the span of a script says about its class.
+        private static async Task<string> TraceAsync(RespPushClient client, params string[] command)
+        {
+            string sha = ScriptHost.Sha(Encoding.UTF8.GetBytes(command[1]));
+            TaskCompletionSource<string> seen = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (ActivityListener listener = new ActivityListener())
+            {
+                listener.ShouldListenTo = source => source.Name == PepperXTelemetry.SourceName;
+                listener.Sample = (ref ActivityCreationOptions<ActivityContext> options) => ActivitySamplingResult.AllDataAndRecorded;
+                listener.ActivityStopped = activity =>
+                {
+                    if (activity.OperationName == ScriptTelemetry.SpanName && (string?)activity.GetTagItem("pepperx.script.sha") == sha)
+                        seen.TrySetResult(activity.GetTagItem("pepperx.script.shared") + " " + (activity.GetTagItem("pepperx.script.exclusive_reason") ?? "-"));
+                };
+                ActivitySource.AddActivityListener(listener);
+                await client.CommandAsync(command).ConfigureAwait(false);
+                return await seen.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            }
         }
 
         // Whether the last command answers while another reader is inside the container.
