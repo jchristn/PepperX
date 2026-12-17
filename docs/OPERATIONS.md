@@ -436,6 +436,14 @@ as the database exists, also after a crash of a node or of PostgreSQL. To see wh
 `SELECT count(*) FROM extents WHERE state = 'Deleting';`. After a rebuild in such a case, run the `FLUSHDB` again before clients
 write.
 
+**Some commands can be slower for a while after a large flush.** PostgreSQL has to look at each deleted row again as long as a
+transaction is open that began before the flush was committed. Until it ends, commands that go over the keys of the container take
+longer: with 400,000 deleted rows about 50 ms more for a `FLUSHDB` of a few keys and 120 ms more for `DBSIZE`, and several times
+that on a busy machine. Usually the transaction is an `ANALYZE` that autovacuum starts because of the flush; it takes about ten
+seconds. A `pg_dump` or a forgotten session can stay open much longer. To find it:
+`SELECT pid, backend_type, state, xact_start, query FROM pg_stat_activity WHERE backend_xmin IS NOT NULL ORDER BY xact_start;`.
+Afterwards only a few milliseconds remain, until the next vacuum of the table `extents`.
+
 The rehydrate modes are `Verify` (report differences), `Repair` (fix them), and `Rebuild` (start from
 storage alone). They run through the REST endpoint, or on the command line in a one-off container:
 `docker compose run --rm node rehydrate --mode Verify`.
