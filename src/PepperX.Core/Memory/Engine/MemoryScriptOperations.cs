@@ -58,9 +58,7 @@ namespace PepperX.Core.Memory.Engine
             MemoryGateAudit.Begin();
             _Core.EnsureContainer(context.Container);
 
-            // Once the gate is held, nothing in the container can be evicted, so make room first, as Redis does.
             MemoryStore store = _Core.Store;
-            session.IsOverMemoryLimit = store.Evictor.SettleMemory();
             try
             {
                 if (request.ReachesOtherDatabases && request.Containers != null) return await RunInContainersAsync(context, request, session, token).ConfigureAwait(false);
@@ -68,7 +66,7 @@ namespace PepperX.Core.Memory.Engine
                 {
                     using (MemoryAllContainersLock held = await MemoryAllContainersLock.AcquireAsync(store, session, token).ConfigureAwait(false))
                     {
-                        return await RunAsync(request, session, new MemoryWriteScope(Array.Empty<string>(), true, true), token).ConfigureAwait(false);
+                        return await SettleAndRunAsync(request, session, new MemoryWriteScope(Array.Empty<string>(), true, true), token).ConfigureAwait(false);
                     }
                 }
 
@@ -77,14 +75,22 @@ namespace PepperX.Core.Memory.Engine
                     using (MemoryMultiLock held = await LockKeysAsync(context, request, session, token).ConfigureAwait(false))
                     {
                         request.ExclusiveReason = TooLarge(_Core.FindContainer(context.Container), request.Keys.Select(k => k.Key).ToList(), request.ReadsWholeValues);
-                        if (request.ExclusiveReason == null) return await RunAsync(request, session, new MemoryWriteScope(context.Container.Id, request.Keys), token).ConfigureAwait(false);
+                        if (request.ExclusiveReason == null)
+                        {
+                            MemoryWriteScope scope = new MemoryWriteScope(context.Container.Id, request.Keys);
+                            session.IsOverMemoryLimit = await store.Evictor.SettleMemoryAsync(scope, token).ConfigureAwait(false);
+                            if (!session.IsOverMemoryLimit || store.EvictionPolicy == EvictionPolicyEnum.NoEviction) return await RunAsync(request, session, scope, token).ConfigureAwait(false);
+
+                            // Alone in the container it can evict any key there.
+                            request.ExclusiveReason = "memory is full, and the keys to evict are in use";
+                        }
                     }
                 }
 
                 MemoryContainer container = await EnterAsync(context, session, token).ConfigureAwait(false);
                 try
                 {
-                    return await RunAsync(request, session, new MemoryWriteScope(new string[] { container.Id }, true, false), token).ConfigureAwait(false);
+                    return await SettleAndRunAsync(request, session, new MemoryWriteScope(new string[] { container.Id }, true, false), token).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -167,7 +173,7 @@ namespace PepperX.Core.Memory.Engine
                     if (!containers.Contains(context.Container.Id)) continue;
                     MemoryScriptHold hold = new MemoryScriptHold(session);
                     foreach (MemoryContainer container in held.WriteGates) container.Gate.SetScriptHold(hold);
-                    return await RunAsync(request, session, new MemoryWriteScope(containers, true, false), token).ConfigureAwait(false);
+                    return await SettleAndRunAsync(request, session, new MemoryWriteScope(containers, true, false), token).ConfigureAwait(false);
                 }
             }
         }
@@ -203,6 +209,12 @@ namespace PepperX.Core.Memory.Engine
                 if (outer.Holds(container.Id)) containers.Add(container.Id);
             }
             return await RunAsync(request, session, new MemoryWriteScope(containers, true, request.ReachesOtherDatabases && request.Containers == null), token).ConfigureAwait(false);
+        }
+
+        private async Task<ScriptExecutionResult> SettleAndRunAsync(ScriptExecutionRequest request, MemoryScriptSession session, MemoryWriteScope scope, CancellationToken token)
+        {
+            session.IsOverMemoryLimit = await _Core.Store.Evictor.SettleMemoryAsync(scope, token).ConfigureAwait(false);
+            return await RunAsync(request, session, scope, token).ConfigureAwait(false);
         }
 
         private async Task<ScriptExecutionResult> RunAsync(ScriptExecutionRequest request, MemoryScriptSession session, MemoryWriteScope scope, CancellationToken token)

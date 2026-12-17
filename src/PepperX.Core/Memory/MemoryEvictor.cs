@@ -89,6 +89,7 @@ namespace PepperX.Core.Memory
         private static readonly int _DefaultMaxFailedAttempts = 64;
         private static readonly int _DefaultMaxPoolRefills = 8;
         private static readonly int _DefaultMaxBackgroundRetries = 200;
+        private const int _SettleWaitMs = 50;
 
         private readonly MemoryStore _Store;
         private readonly object _PoolSync = new object();
@@ -225,17 +226,33 @@ namespace PepperX.Core.Memory
 
         /// <summary>
         /// Settle whether the store is out of memory before a script or a transaction with scripts starts, as Redis does: make
-        /// room, and say whether that was impossible. What the script finds later, and what others add meanwhile, does not change
-        /// the answer. While there is something left to evict, the answer is no.
+        /// room, and say whether that failed. What others add after that does not change the answer. The caller holds its locks
+        /// already, because a script that waited behind others must see what those wrote. So this only tries the locks of keys, and
+        /// waits a short time for keys that others use, but for no lock.
         /// </summary>
+        /// <param name="scope">What the caller holds.</param>
+        /// <param name="token">Cancellation token.</param>
         /// <returns>True when commands that need memory have to be refused.</returns>
-        internal bool SettleMemory()
+        internal async Task<bool> SettleMemoryAsync(MemoryWriteScope scope, CancellationToken token)
         {
-            if (_Store.Accountant.UsedBytes <= _Store.MaxMemoryBytes) return false;
-            EvictionPolicyEnum policy = _Store.EvictionPolicy;
-            if (policy == EvictionPolicyEnum.NoEviction) return true;
-            EvictToLimit();
-            return _Store.Accountant.UsedBytes > _Store.MaxMemoryBytes && CandidateSet(policy).Count == 0;
+            ArgumentNullException.ThrowIfNull(scope);
+            long waitUntil = 0;
+            while (_Store.Accountant.UsedBytes > _Store.MaxMemoryBytes)
+            {
+                EvictionPolicyEnum policy = _Store.EvictionPolicy;
+                if (policy == EvictionPolicyEnum.NoEviction) return true;
+                EvictFor(0, scope);
+                if (_Store.Accountant.UsedBytes <= _Store.MaxMemoryBytes) return false;
+                if (CandidateSet(policy).Count == 0) return true;
+
+                // What is left to evict is in use.
+                long now = Environment.TickCount64;
+                if (waitUntil == 0) waitUntil = now + _SettleWaitMs;
+                if (now >= waitUntil) return true;
+                await Task.Delay(1, token).ConfigureAwait(false);
+            }
+
+            return false;
         }
 
         /// <summary>

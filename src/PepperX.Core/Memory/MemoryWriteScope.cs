@@ -44,9 +44,10 @@ namespace PepperX.Core.Memory
         internal DateTime? FrozenUtc { get; set; } = null;
 
         /// <summary>
-        /// Whether the store was out of memory before the transaction started; its scripts go by that.
+        /// Whether the store was out of memory when the transaction got its locks; its scripts go by that. Set before its first
+        /// command.
         /// </summary>
-        internal bool IsOverMemoryLimit { get; init; } = false;
+        internal bool IsOverMemoryLimit { get; set; } = false;
 
         /// <summary>
         /// How reservations are admitted.

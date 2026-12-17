@@ -48,7 +48,8 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(Suite, "T-SHARE-17", "T-SHARE-17: Waiting for a slow shared script ends with BUSY, on a key, on a lock it shares, and on the container", BusyAsync),
                 new TestCaseDescriptor(Suite, "T-SHARE-18", "T-SHARE-18: Shared scripts and readers of the whole container take turns", RoomAsync),
                 new TestCaseDescriptor(Suite, "T-SHARE-19", "T-SHARE-19: With eviction, scripts of many clients get no false OOM", EvictionAsync),
-                new TestCaseDescriptor(Suite, "T-SHARE-20", "T-SHARE-20: Memory is settled once before a script, a function, or EXEC, as Redis 8.12.1 does", SettledAsync)
+                new TestCaseDescriptor(Suite, "T-SHARE-20", "T-SHARE-20: Memory is settled once before a script, a function, or EXEC, as Redis 8.12.1 does", SettledAsync),
+                new TestCaseDescriptor(Suite, "T-SHARE-21", "T-SHARE-21: Scripts that wait for their turn do not pile up memory above the limit", QueuedMemoryAsync)
             });
         }
 
@@ -442,6 +443,59 @@ namespace Test.Shared.Suites
                 }, token))).WaitAsync(_Wait, token).ConfigureAwait(false);
                 Check.Equal(0, refused, how + ": refused");
                 Check.True(most < _SixteenMiB + (2 * 1024 * 1024), how + ": memory stays near the limit, at most " + most);
+            }
+        }
+
+        // Redis checks the memory when a script's turn comes, so only the script that runs can go over the limit, by what it writes.
+        private static async Task QueuedMemoryAsync(CancellationToken token)
+        {
+            const long limit = 4 * _SixteenMiB;
+            const long written = 4L * 1024 * 1024;
+            string script = String.Concat(Enumerable.Range(1, 4).Select(i => "redis.call('setrange', KEYS[" + i + "], 999999, 'x') ")) + "return 1";
+            foreach (string policy in new string[] { "noeviction", "allkeys-lru" })
+            foreach (string how in new string[] { "EVAL", "EVAL shared", "EXEC", "EXEC all", "EVAL all" })
+            {
+                await using RestTestServer server = await StartAsync(token, settings =>
+                {
+                    settings.Storage.Memory.MaxMemoryBytes = limit;
+                    settings.Storage.Memory.EvictionPolicy = policy;
+                }).ConfigureAwait(false);
+                server.Settings!.Resp.Scripting.SharedPathEnabled = how == "EVAL shared";
+                string source = how.EndsWith("all", StringComparison.Ordinal) ? "redis.call('select', 0) " + script : script;
+                MemoryStore store = server.Server.MemoryStore!;
+                int ok = 0;
+                int refused = 0;
+                long peak = 0;
+                bool done = false;
+                Task watch = Task.Run(async () =>
+                {
+                    while (!Volatile.Read(ref done))
+                    {
+                        peak = Math.Max(peak, store.Accountant.UsedBytes);
+                        await Task.Yield();
+                    }
+                }, token);
+                await Task.WhenAll(Enumerable.Range(0, 16).Select(id => Task.Run(async () =>
+                {
+                    using RespPushClient client = await ConnectAsync(server, token).ConfigureAwait(false);
+                    client.ReplyTimeout = _Wait;
+                    for (int i = 0; i < 40; i++)
+                    {
+                        string[] command = new string[] { "EVAL", source, "4" }.Concat(Enumerable.Range(0, 4).Select(k => "b" + id + "-" + i + "-" + k)).ToArray();
+                        if (how.StartsWith("EXEC", StringComparison.Ordinal)) await client.CommandAsync("MULTI").ConfigureAwait(false);
+                        string reply = await client.CommandAsync(command).ConfigureAwait(false);
+                        if (how.StartsWith("EXEC", StringComparison.Ordinal)) reply = await client.CommandAsync("EXEC").ConfigureAwait(false);
+                        if (reply.EndsWith(":1\r\n", StringComparison.Ordinal)) Interlocked.Increment(ref ok);
+                        else if (reply.Contains("OOM", StringComparison.Ordinal)) Interlocked.Increment(ref refused);
+                        else Check.Equal(":1", reply, how);
+                    }
+                }, token))).WaitAsync(_Wait, token).ConfigureAwait(false);
+                Volatile.Write(ref done, true);
+                await watch.ConfigureAwait(false);
+                string name = policy + ", " + how + ": peak " + (peak * 100 / limit) + "% of the limit, " + ok + " done, " + refused + " refused";
+                Check.True(peak <= limit + written + (1024 * 1024), name);
+                if (policy == "noeviction") Check.True(ok < 20 && refused > 600, name);
+                else Check.Equal(0, refused, name);
             }
         }
 

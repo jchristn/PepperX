@@ -75,15 +75,17 @@ namespace PepperX.Core.Memory.Engine
             AddSearchContainers(request, wide);
 
             // Redis settles once, before EXEC, whether the scripts in it may use more memory.
-            bool full = !_Core.InTransaction && HasScript(request) && _Core.Store.Evictor.SettleMemory();
+            bool settles = !_Core.InTransaction && HasScript(request);
 
             MemoryGateAudit.Begin();
             if (!_Core.InTransaction && ReachesOtherDatabases(request))
             {
                 // A script that may use any database needs every gate, and then no command needs a lock of its own.
-                MemoryDataTypeEngine all = _Engine.CreateTransactionView(new MemoryWriteScope(Array.Empty<string>(), false, true) { IsOverMemoryLimit = full });
+                MemoryWriteScope everything = new MemoryWriteScope(Array.Empty<string>(), false, true);
+                MemoryDataTypeEngine all = _Engine.CreateTransactionView(everything);
                 using (MemoryAllContainersLock held = await MemoryAllContainersLock.AcquireAsync(_Core.Store, null, token).ConfigureAwait(false))
                 {
+                    if (settles) everything.IsOverMemoryLimit = await _Core.Store.Evictor.SettleMemoryAsync(everything, token).ConfigureAwait(false);
                     await RunAsync(all, request, result, token).ConfigureAwait(false);
                 }
 
@@ -93,8 +95,10 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryMultiLock held = await LockAsync(request, keys, wide, touched, token).ConfigureAwait(false))
             {
                 // After the locks are taken, because that may add to the containers that are held as a whole.
-                MemoryDataTypeEngine view = _Core.InTransaction ? _Engine : _Engine.CreateTransactionView(new MemoryWriteScope(wide, false, false) { IsOverMemoryLimit = full });
+                MemoryWriteScope scope = new MemoryWriteScope(wide, false, false);
+                MemoryDataTypeEngine view = _Core.InTransaction ? _Engine : _Engine.CreateTransactionView(scope);
                 if (!_Core.InTransaction) MarkScripts(request);
+                if (settles) scope.IsOverMemoryLimit = await _Core.Store.Evictor.SettleMemoryAsync(scope, token).ConfigureAwait(false);
                 await RunAsync(view, request, result, token).ConfigureAwait(false);
             }
 
