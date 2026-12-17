@@ -353,6 +353,20 @@ and also have their own instruments, below.
 | `pepperx_resp_pubsub_subscribers` | up-down counter | `pepperx_pubsub_kind`; subscriptions on this node |
 | `pepperx_resp_blocked_clients` | up-down counter | none; clients waiting in `BLPOP`, `BZPOPMIN`, `XREAD BLOCK`, and the other blocking commands |
 
+**Lua scripts** (`EVAL` and the like, both modes). No metric or span holds script text, keys, or arguments. Each script has one
+`script.execute` span with its SHA-1, outcome, commands, and attempts. The commands in a script are also in
+`pepperx_datatype_operations`.
+
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_script_runs` | counter | `pepperx_outcome` (`completed`, `error`, `time_limit`, `memory_limit`, `command_limit`, `killed`, `disconnected`, `busy`, `failed`) |
+| `pepperx_script_duration` | histogram (s) | same; from the call to the reply |
+| `pepperx_script_wait_duration` | histogram (s) | none; the part of it before the script started |
+| `pepperx_script_commands` | counter | none; commands that scripts called |
+| `pepperx_script_retries` | counter | none; runs repeated after a conflict (Durable) |
+| `pepperx_script_cache_lookups` | counter | `pepperx_outcome` (`hit`, `stored`, `miss`) |
+| `pepperx_script_compile_duration` | histogram (s) | none |
+
 `pepperx_datatype_family` is one of `string`, `bit`, `hyperloglog`, `key`, `hash`, `list`, `set`,
 `sortedset`, `geo`, `stream`, `bloom`, `cuckoo`, `countmin`, `topk`, `tdigest`, `vectorset`,
 `timeseries`, `json`, and `search`. The command label is bounded by the command table, so the series

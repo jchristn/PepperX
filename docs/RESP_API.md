@@ -932,13 +932,62 @@ dashboard. See [`VERSIONING.md`](VERSIONING.md).
 
 ---
 
+## Lua scripts
+
+`EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, and `SCRIPT LOAD|EXISTS|FLUSH|KILL|HELP` work as in Redis 8.12, with the same
+Lua 5.1 dialect, `redis.*` functions, libraries (`cjson`, `cmsgpack`, `struct`, `bit`), replies, and error texts. `redis.call`
+runs every command that PepperX has, except those that Redis also refuses in scripts. Scripts run only over RESP. PepperX.Warden
+refuses them for now.
+
+A script is atomic. Nothing on any protocol sees or changes what it uses until it ends. How that works depends on the mode:
+
+| | Memory mode | Durable mode |
+|---|---|---|
+| While a script runs | Its whole container waits. Other containers go on, unless the script can reach other databases (`SELECT`, `MOVE`, `COPY ... DB`, `FLUSHALL`): then all of them wait. | Only the keys that it has used wait, for reads as well as writes. |
+| A command that waits too long | `BUSY`, after `busy-reply-threshold` (5 seconds) | It waits. The script's time limit ends the wait. |
+| A script that raises an error | Keeps what it wrote, as in Redis | Same |
+| A script that is stopped (limit, kill) | Keeps what it wrote | Everything is undone. Inside `MULTI`, so is the whole transaction, and `EXEC` answers `EXECABORT`. |
+| `SCRIPT KILL` after a write | `UNKILLABLE` | Works |
+| The client disconnects | The script ends if it has not written | The script ends and is undone |
+| After a restart | Scripts are gone, as in Redis | `EVALSHA` still finds them, on every node |
+
+Things to know when you write scripts:
+
+- In Durable mode a script can run more than once before it succeeds, when it conflicts with another one. Only the last run counts,
+  but `TIME` and `math.random` give other values each time. Declaring every key in `KEYS` avoids most conflicts.
+- `PUBLISH` in a script sends the message when the script's writes are final. In Durable mode a stopped script sends nothing.
+- `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every node.
+- `SCRIPT DEBUG YES` and `SYNC` are refused. There is no debugger.
+- Upgrade every node before applications start to use scripts. Older nodes do not know the commands.
+
+The limits are in `Resp.Scripting`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `true` | `false` removes the script commands |
+| `MaxDurationMs` | 30000 | Run time of one script; 0 for no limit |
+| `BusyReplyThresholdMs` | 5000 | See above. `CONFIG SET busy-reply-threshold` (or `lua-time-limit`) changes it until the restart |
+| `MaxConcurrent` | 0 | Scripts that run at once on the node; 0 for the number of processors |
+| `MaxMemoryBytes` | 64 MiB | Lua memory of one script |
+| `MaxTotalMemoryBytes` | 512 MiB | Lua memory of all scripts on the node |
+| `MaxCommandsPerScript` | 100000 | `redis.call` and `redis.pcall` in one script |
+| `MaxScriptBytes` | 1 MiB | Size of the source |
+| `MaxReplyDepth` | 128 | Nesting of the reply |
+| `MaxCachedScripts` | 500 | Scripts kept from `EVAL`. The oldest go first; those from `SCRIPT LOAD` stay until `SCRIPT FLUSH` |
+| `MaxCacheBytes` | 64 MiB | Source size of all kept scripts |
+
+The environment variables `PEPPERX_RESP_SCRIPTING_ENABLED`, `_MAX_DURATION_MS`, `_BUSY_REPLY_THRESHOLD_MS`, `_MAX_CONCURRENT`,
+`_MAX_MEMORY_BYTES`, `_MAX_TOTAL_MEMORY_BYTES`, and `_MAX_COMMANDS` (all with the prefix `PEPPERX_RESP_SCRIPTING`) set the ones
+that operators change most.
+
+---
+
 ## Not supported
 
 These reply exactly as Redis does to an unknown command, `ERR unknown command '<cmd>', with args
 beginning with: ...`:
 
-- **Scripting:** `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `SCRIPT`, `FUNCTION`, `FCALL`,
-  `FCALL_RO`. Use `MULTI`/`EXEC` with `WATCH` for atomic read-modify-write.
+- **Functions:** `FUNCTION`, `FCALL`, `FCALL_RO`. Use [scripts](#lua-scripts).
 - **Replication and durability waits:** `WAIT`, `WAITAOF`, `REPLICAOF`, `SLAVEOF`, `FAILOVER`.
   They do not apply to PepperX's design. Durable nodes share one storage layer instead of copying
   data to replicas, and a write is durable when its reply is sent, so there is nothing to wait for

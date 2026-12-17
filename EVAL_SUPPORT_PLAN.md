@@ -55,14 +55,14 @@ relative (S, M, L, XL) and are not time estimates.
 |---|---|---|---|---|
 | E0 | Decisions, interpreter gate, and parity corpus | | M | Done on branch |
 | E1 | Interpreter: vendored managed Lua with the 5.1 dialect | E0 | XL | In progress: security review and upstream pull request |
-| E2 | Runtime libraries: cjson, cmsgpack, struct, bit | E1 | L | Not started |
-| E3 | Script host: `redis` API, conversions, sandbox, errors | E1 | L | Not started |
-| E4 | Memory mode isolation | E0 | L | Not started |
-| E5 | Durable mode isolation | E0 | L | Not started |
-| E6 | `EVAL` family and the script cache | E3, E4, E5 | L | Not started |
-| E7 | Limits, `SCRIPT KILL`, and busy replies | E6 | M | Not started |
+| E2 | Runtime libraries: cjson, cmsgpack, struct, bit | E1 | L | Done on branch |
+| E3 | Script host: `redis` API, conversions, sandbox, errors | E1 | L | In review: security review by someone else is running |
+| E4 | Memory mode isolation | E0 | L | Done on branch, 2% target open (E13) |
+| E5 | Durable mode isolation | E0 | L | Done on branch |
+| E6 | `EVAL` family and the script cache | E3, E4, E5 | L | In review: security review by someone else is running |
+| E7 | Limits, `SCRIPT KILL`, and busy replies | E6 | M | In review: security review by someone else is running |
 | E8 | Functions: libraries, persistence, backup | E6, E7 | L | Not started |
-| E9 | Transactions, events, analytics, telemetry | E6 | M | Not started |
+| E9 | Transactions, events, analytics, telemetry | E6 | M | In review: security review by someone else is running |
 | E10 | Warden | E7, E8, E9 | XL | Not started |
 | E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | Not started |
 | E12 | Differential, client, and fuzz tests | E6 to E11 | L | Not started |
@@ -372,19 +372,22 @@ different shapes for each protocol.
 
 Lua to reply:
 
+Under RESP3 the script's own `redis.setresp(3)` decides how booleans are sent, not the client's protocol. The native types below
+are downgraded for a RESP2 client.
+
 | Lua | RESP2 client | RESP3 client |
 |---|---|---|
 | number | integer, truncated toward zero (`-3.99` gives `-3`) | same |
 | string | bulk string | same |
-| `true` | `1` | true |
-| `false` | null | false |
+| `true` | `1` | `1`, or true after `redis.setresp(3)` |
+| `false` | null, or `0` after `redis.setresp(3)` | null, or false after `redis.setresp(3)` |
 | `nil` | null | null |
 | `{ok=}`, `{err=}` | status, error | same |
 | `{double=}`, `{map=}`, `{set=}`, `{big_number=}`, `{verbatim_string=}` | downgraded | native type |
 | other table | array up to the first `nil`; non-array fields dropped | same |
 
 A reply nested deeper than `Limits.MaxReplyDepth` is an error, so a table that contains itself cannot produce an endless
-reply. Redis also limits this, but at a depth that depends on its C stack, so the exact depth will differ.
+reply. Redis also limits this, but at a depth that depends on its C stack, so the exact depth will differ. The error replaces the part that is too deep, not the whole reply.
 
 ### Libraries
 
@@ -1049,98 +1052,138 @@ Log:
 
 ### E2. Runtime libraries
 
-Status: Not started · Depends on: E1 · Size: L
+Status: Done on branch · Depends on: E1 · Size: L
 
-- [ ] E2.1 cjson.
-- [ ] E2.2 cmsgpack.
-- [ ] E2.3 struct.
-- [ ] E2.4 bit.
-- [ ] E2.5 `math.random`.
-- [ ] E2.6 Vectors captured from the pinned Redis, with a script in `tests/resp/` to recapture them.
+- [x] E2.1 cjson.
+- [x] E2.2 cmsgpack.
+- [x] E2.3 struct.
+- [x] E2.4 bit.
+- [x] E2.5 `math.random`.
+- [x] E2.6 Vectors captured from the pinned Redis, with a script in `tests/resp/` to recapture them.
 
 Acceptance: all vectors match. Every library respects budget, memory, and depth limits.
 
 Log:
 
+- 2026-12-16 (Claude): `cjson`, `cmsgpack`, `struct`, and `bit` written from observed answers, not from Redis's source. 1,123 probes
+  captured from Redis 8.12.1 on x86-64 match, with 1 skip (the length of a table with holes). 1.2 million random calls gave equal
+  answers, and 56 hostile scripts stayed within the limits. cjson options are reset between scripts. The capture script is
+  `tests/scripting/capture_library_vectors.py`.
+
 ### E3. Script host
 
-Status: Not started · Depends on: E1 · Size: L
+Status: In review: security review by someone else is running · Depends on: E1 · Size: L
 
-- [ ] E3.1 `ScriptHost`, the `redis` object, and protected globals.
-- [ ] E3.2 Conversions both ways, sharing downgrade rules with `RespReplyWriter`. Copy buffers, since engine replies can
+- [x] E3.1 `ScriptHost`, the `redis` object, and protected globals.
+- [x] E3.2 Conversions both ways, sharing downgrade rules with `RespReplyWriter`. Copy buffers, since engine replies can
       alias stored bytes (`DataTypeContext.SharesBuffers`).
-- [ ] E3.3 Inner dispatch: arity, `noscript`, read-only, cross-database, memory, and context checks, in Redis's order.
-- [ ] E3.4 `IScriptServerCommands` for keyless commands.
-- [ ] E3.5 Error text with SHA and line.
-- [ ] E3.6 Classify scripts as single-database or multi-database, and run `SELECT`, `MOVE`, `COPY ... DB`, and `FLUSHALL`.
+- [x] E3.3 Inner dispatch: arity, `noscript`, read-only, cross-database, memory, and context checks, in Redis's order.
+- [x] E3.4 `IScriptServerCommands` for keyless commands.
+- [x] E3.5 Error text with SHA and line.
+- [x] E3.6 Classify scripts as single-database or multi-database, and run `SELECT`, `MOVE`, `COPY ... DB`, and `FLUSHALL`.
 
 Acceptance: host tests pass on a fake engine, and every row of the conversion and error tables has a test.
 
 Log:
 
+- 2026-12-16 (Claude): 591 host probes captured from Redis 8.12.1 on x86-64 pass under RESP2 and RESP3, on the real engines.
+  `IScriptServerCommands` is `RespScriptServer`.
+- Found on the way: whether booleans are converted as RESP3 depends on `redis.setresp`, not on the client (table corrected). A
+  reply nested too deep has `-ERR reached lua stack limit` at that place. `SELECT` in a script does not change the caller's database.
+- Open: review by someone who did not write it.
+
 ### E4. Memory mode isolation
 
-Status: Not started · Depends on: E0 (H3) · Size: L
+Status: Done on branch, 2% target open (E13) · Depends on: E0 (H3) · Size: L
 
-- [ ] E4.1 Write the failing test first: a REST write racing a holder of the container write gate.
-- [ ] E4.2 Gate entry on every stripe-only path; audit for nested entry; add the debug assertion.
-- [ ] E4.3 Evictor `TryEnterRead`, and the reservation mode for scripts that have written.
-- [ ] E4.4 Gate waits with a timeout for `BUSY`.
-- [ ] E4.5 `ScriptExecuteAsync` in the Memory engine, driven by a C# delegate in tests.
-- [ ] E4.6 Take all database gates in order for multi-database scripts, including databases created meanwhile.
-- [ ] E4.7 Benchmark REST, S3, and RESP writes before and after.
+- [x] E4.1 Write the failing test first: a REST write racing a holder of the container write gate.
+- [x] E4.2 Gate entry on every stripe-only path; audit for nested entry; add the debug assertion.
+- [x] E4.3 Evictor `TryEnterRead`, and the reservation mode for scripts that have written.
+- [x] E4.4 Gate waits with a timeout for `BUSY`.
+- [x] E4.5 `ScriptExecuteAsync` in the Memory engine, driven by a C# delegate in tests.
+- [x] E4.6 Take all database gates in order for multi-database scripts, including databases created meanwhile.
+- [x] E4.7 Benchmark REST, S3, and RESP writes before and after.
 
 Acceptance: race tests give exact results, no hang in a long mixed run, and the 2% target holds.
 
 Log:
 
+- 2026-12-16 (Claude, separate agent): the race is real. With the write gate held, a REST `PUT`, an S3 `PUT`, and a REST `DELETE`
+  committed; 12,000 racing updates ended at 11,814 with 95 failed writes. After the fix both tests are exact. The old gate had two
+  more faults, both fixed: a canceled writer could let two holders in, and writers could starve readers.
+- Listings, scans, and index reads stay without the gate, so they can see a script midway.
+- In-process comparison, paired medians: REST `PUT` +0.2%, S3 `PUT` +1.5%, RESP `SET` -0.7%, pipelined `SET` +5.3%. The intervals for
+  REST and S3 are wider than 2%, and engine-only `SET` with 16 workers varied from -17% to +24% between launches. **The 2% target is
+  not proven**; E13 repeats this over many launches, on images.
+
 ### E5. Durable mode isolation
 
-Status: Not started · Depends on: E0 (H4) · Size: L
+Status: Done on branch · Depends on: E0 (H4) · Size: L
 
-- [ ] E5.1 Test whether an S3 or REST write can interleave with `MULTI` and a script. If it can, make the object path take
+- [x] E5.1 Test whether an S3 or REST write can interleave with `MULTI` and a script. If it can, make the object path take
       the engine's lock first, and write down the rolling-upgrade behavior.
-- [ ] E5.2 Split `TransactionExecuteLockedAsync` so scripts and `EXEC` share the attempt loop.
-- [ ] E5.3 Record locks per attempt, take the recorded set first on retry, and use the final-attempt script lock.
-- [ ] E5.4 Commit after a script error; roll back after abort or infrastructure failure.
-- [ ] E5.5 Confirm that reads see staged writes and that the cache never holds rolled-back data.
-- [ ] E5.6 Batch lock, savepoint, and command; skip savepoints for commands that cannot write.
-- [ ] E5.7 Connection cap.
-- [ ] E5.8 Multi-database scripts, including `FLUSHALL`, and opposite-direction tests on two nodes.
+- [x] E5.2 Split `TransactionExecuteLockedAsync` so scripts and `EXEC` share the attempt loop.
+- [x] E5.3 Record locks per attempt, take the recorded set first on retry, and use the final-attempt script lock.
+- [x] E5.4 Commit after a script error; roll back after abort or infrastructure failure.
+- [x] E5.5 Confirm that reads see staged writes and that the cache never holds rolled-back data.
+- [x] E5.6 Batch lock, savepoint, and command; skip savepoints for commands that cannot write.
+- [x] E5.7 Connection cap.
+- [x] E5.8 Multi-database scripts, including `FLUSHALL`, and opposite-direction tests on two nodes.
 
 Acceptance: opposite-order scripts on two nodes lose no updates; failure injection leaves no events, messages, or files;
 existing `MULTI` suites still pass.
 
 Log:
 
+- 2026-12-16 (Claude, separate agent): the race is real for four object paths (deletes, creates without overwrite, tag and metadata
+  updates, expiry sweeper); they now take the engine's lock first. It is complete only when every node is upgraded.
+- A retry takes the recorded locks in order, and the last attempt takes one lock shared by all scripts. Round trips in `MULTI`: `GET`
+  4 to 1, `SET` 6 to 4. Scripts use at most a quarter of the connection pool.
+- Known gaps: an expiry file can stay after a failed `COMMIT`; `FT.*` changes are not undone; a `PUT` that keeps its TTL reads the old
+  expiry outside the lock; `FLUSHDB` and container deletion take no key locks; a tag update on a very busy key can answer 409.
+
 ### E6. `EVAL` family and script cache
 
-Status: Not started · Depends on: E3, E4, E5 · Size: L
+Status: In review: security review by someone else is running · Depends on: E3, E4, E5 · Size: L
 
-- [ ] E6.1 `ScriptCommand`, its parser, and specs for the four `EVAL` commands. Keep `COMMAND` byte-identical to Redis.
-- [ ] E6.2 `SCRIPT LOAD`, `EXISTS`, `FLUSH`, `HELP`, and the `DEBUG` refusal.
-- [ ] E6.3 Compiled cache, the `scripts` table and migration, eviction, epochs, and notifications.
-- [ ] E6.4 `ScriptingSettings`, including the off state that matches today.
-- [ ] E6.5 Analytics operation IDs for the new commands; check how IDs are assigned so stored data keeps its meaning.
+- [x] E6.1 `ScriptCommand`, its parser, and specs for the four `EVAL` commands. Keep `COMMAND` byte-identical to Redis.
+- [x] E6.2 `SCRIPT LOAD`, `EXISTS`, `FLUSH`, `HELP`, and the `DEBUG` refusal.
+- [x] E6.3 Compiled cache, the `scripts` table and migration, eviction, epochs, and notifications.
+- [x] E6.4 `ScriptingSettings`, including the off state that matches today.
+- [x] E6.5 Analytics operation IDs for the new commands; check how IDs are assigned so stored data keeps its meaning.
 
 Acceptance: redis-py `Lock`, node-redlock, and BullMQ's basic flow pass in both modes. `EVALSHA` works on a second node.
 With the setting off, existing suites pass unchanged.
 
 Log:
 
+- 2026-12-16 (Claude): `RespScriptSuite` compares arguments, errors, `SCRIPT`, flags, `COMMAND`, `CONFIG`, and replies with Redis in both
+  modes. redis-py `Lock`, node-redlock, and BullMQ pass in both modes (T-EXT-170, T-EXT-171; also run against Redis itself).
+  `EVALSHA` works on a second node. With `Enabled` false the commands are unknown.
+- Scripts need no epoch: a SHA-1 names its text, so an old copy is harmless. A node tells the store again every 5 minutes which scripts it
+  uses, and so also notices a flush that it missed.
+- `MaxCacheBytes` (64 MiB) is new: a limit by count alone allows 500 scripts of 1 MiB for each scope.
+- E6.5: operation IDs exist only in the process and data is stored by name, so new commands change nothing that is stored.
+
 ### E7. Limits, kill, and busy replies
 
-Status: Not started · Depends on: E6 · Size: M
+Status: In review: security review by someone else is running · Depends on: E6 · Size: M
 
-- [ ] E7.1 Run registry, admission with fair queueing by scope, and node memory limit.
-- [ ] E7.2 `SCRIPT KILL` on one node and across nodes.
-- [ ] E7.3 `BUSY` and `EXECABORT` in Memory mode; the two `CONFIG` names.
-- [ ] E7.4 Abort on client disconnect and on shutdown.
+- [x] E7.1 Run registry, admission with fair queueing by scope, and node memory limit.
+- [x] E7.2 `SCRIPT KILL` on one node and across nodes.
+- [x] E7.3 `BUSY` and `EXECABORT` in Memory mode; the two `CONFIG` names.
+- [x] E7.4 Abort on client disconnect and on shutdown.
 
 Acceptance: an endless script is stopped by kill and by time limit in both modes, and the node serves other containers at
 normal latency meanwhile.
 
 Log:
+
+- 2026-12-16 (Claude): kill, busy replies, `EXECABORT`, and disconnects tested in both modes, and kill across two nodes.
+- Scripts do not yield their thread. The server raises the thread pool's minimum by the number of scripts that can run at once, and the
+  operating system divides the processors. Commands in another database answered at normal speed beside an endless script.
+- When a client disconnects in Memory mode, a script that has written goes on, as in Redis: stopping it would leave half of its writes.
+  The time limit still applies.
 
 ### E8. Functions
 
@@ -1160,16 +1203,21 @@ Log:
 
 ### E9. Transactions, events, analytics, telemetry
 
-Status: Not started · Depends on: E6 · Size: M
+Status: In review: security review by someone else is running · Depends on: E6 · Size: M
 
-- [ ] E9.1 Scripts inside `EXEC`, including the load-then-run rule.
-- [ ] E9.2 Deferred `PUBLISH` with a receiver count in Durable mode.
-- [ ] E9.3 Blocking waiters, `WATCH`, and keyspace notifications.
-- [ ] E9.4 Analytics, `INFO`, metrics, spans, and a Grafana panel.
+- [x] E9.1 Scripts inside `EXEC`, including the load-then-run rule.
+- [x] E9.2 Deferred `PUBLISH` with a receiver count in Durable mode.
+- [x] E9.3 Blocking waiters, `WATCH`, and keyspace notifications.
+- [x] E9.4 Analytics, `INFO`, metrics, spans, and a Grafana panel.
 
 Acceptance: every row of [Interaction with other features](#interaction-with-other-features) has a test.
 
 Log:
+
+- 2026-12-16 (Claude): scripts in `EXEC` compile and take their slot before the locks. `SCRIPT LOAD` then `EVALSHA` works in one `MULTI`.
+- Durable mode published the events of string writes after all other events of a transaction. Fixed; it affected `MULTI` as well.
+- Inner commands are an analytics dimension (`groupBy=scriptCommand`), so request totals stay the same.
+- Open: a test for versioned containers, and one for request history (no script arrives over HTTP before E14).
 
 ### E10. Warden
 

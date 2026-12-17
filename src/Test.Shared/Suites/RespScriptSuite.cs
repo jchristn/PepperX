@@ -4,7 +4,9 @@ namespace Test.Shared.Suites
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.Globalization;
+    using System.Net.Http;
     using System.Text;
+    using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Scripting.Host;
@@ -256,6 +258,7 @@ a CONFIG SET notify-keyspace-events """"
             cases.Add(Pepper("T-EVAL-23", "A client that leaves during EXEC never leaves half a transaction", DisconnectInMultiAsync));
             cases.Add(Pepper("T-EVAL-24", "Metrics by outcome and one span, without script text, keys, or arguments", TelemetryAsync));
             cases.Add(Pepper("T-EVAL-25", "A script without a time limit", NoTimeLimitAsync));
+            cases.Add(Pepper("T-EVAL-26", "Each write of a script keeps a version in a versioned container", VersionedAsync));
             cases.Add(Pepper("T-EVAL-20", "A script loaded on one node runs on the other, and a flush reaches both", TwoNodesAsync));
             cases.Add(Pepper("T-EVAL-21", "SCRIPT KILL on one node stops a script on the other", KillOnOtherNodeAsync));
             cases.Add(Pepper("T-EVAL-22", "A message of a script that is undone is never sent", UndonePublishAsync));
@@ -430,6 +433,26 @@ a CONFIG SET notify-keyspace-events """"
                 }
             }
             Check.True(found, "the script's span");
+        }
+
+        private static async Task VersionedAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            string name = p.Replace(":", String.Empty, StringComparison.Ordinal);
+            await server.Client.PutAsync("/v1.0/containers", new StringContent("{\"Name\":\"" + name + "\"}", Encoding.UTF8, "application/json"), token).ConfigureAwait(false);
+            try
+            {
+                using HttpResponseMessage enabled = await server.Client.PutAsync("/v1.0/containers/" + name + "/versioning", new StringContent("{\"State\":\"Enabled\"}", Encoding.UTF8, "application/json"), token).ConfigureAwait(false);
+                Check.True(enabled.IsSuccessStatusCode, "versioning: " + enabled.StatusCode);
+                using RespPushClient client = await RespPushClient.ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+                Check.Equal("+OK\r\n", await client.CommandAsync("PEPPERX.SELECT", name).ConfigureAwait(false), "select");
+                Check.Equal(":1\r\n", await client.CommandAsync("EVAL", "for i = 1, 3 do redis.call('set', KEYS[1], i) end return redis.call('del', KEYS[1])", "1", "k").ConfigureAwait(false), "the script");
+                using JsonDocument versions = JsonDocument.Parse(await server.Client.GetStringAsync("/v1.0/containers/" + name + "/versions", token).ConfigureAwait(false));
+                Check.Equal(4, versions.RootElement.GetProperty("Versions").GetArrayLength(), "three values and a delete marker");
+            }
+            finally
+            {
+                await server.Client.DeleteAsync("/v1.0/containers/" + name + "?force=true", token).ConfigureAwait(false);
+            }
         }
 
         private static async Task NoTimeLimitAsync(RestTestServer server, string p, CancellationToken token)
