@@ -68,6 +68,30 @@ namespace PepperX.Core.Database.Interfaces
         Task<bool> IsReferencedAsync(string extentId, CancellationToken token = default);
 
         /// <summary>
+        /// Mark the files of retained extents that only backups need, so that a rebuild from storage alone leaves their values deleted.
+        /// An extent whose file a row shares is left alone. Its row is locked meanwhile, and a row that begins to share the file needs
+        /// that lock: such a row is either seen here, or inserted after the mark was written.
+        /// </summary>
+        /// <param name="extentIds">Extent identifiers.</param>
+        /// <param name="markFile">Marks the file of an extent.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task MarkForBackupsOnlyAsync(IReadOnlyCollection<string> extentIds, Func<Extent, CancellationToken, Task> markFile, CancellationToken token = default);
+
+        /// <summary>
+        /// Whether an object that is restored may share the file of an extent, so that a rebuild from storage alone finds the object in
+        /// that file: at the same key, with no row of another key on the file, and in a versioned container with no version that was
+        /// written later or is that extent itself.
+        /// </summary>
+        /// <param name="extentId">The extent that owns the file.</param>
+        /// <param name="containerId">Container of the restored object.</param>
+        /// <param name="key">Key of the restored object.</param>
+        /// <param name="versioned">Whether the container keeps versions.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the file can be shared.</returns>
+        Task<bool> CanShareFileAsync(string extentId, string containerId, string key, bool versioned, CancellationToken token = default);
+
+        /// <summary>
         /// Intent rows older than a timeout: writes that never committed.
         /// </summary>
         /// <param name="olderThan">Age.</param>
