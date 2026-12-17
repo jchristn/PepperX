@@ -214,7 +214,7 @@ WebSockets, the same document goes [with each request](REST_API.md#rules-from-a-
 | `AllowCrossDatabase` | Allows `MOVE` and `COPY ... DB`. The command must also be allowed in the target |
 | `ChannelPrefix` | Put before the channel of `PUBLISH` and `SPUBLISH` in a script |
 | `AllowLog` | Lets `redis.log` write to the node's log |
-| `MaxDurationMs`, `MaxConcurrent` | Lower the node's limits for this scope. They cannot raise them. 0 means the node's limit |
+| `MaxDurationMs`, `MaxConcurrent` | Lower the node's limits for this scope. They cannot raise them. 0 means the node's limit. A scope never gets the last slot of a node that has more than one, so that another scope can run a script |
 
 - It answers `OK`, runs at once inside `MULTI`, and replaces the context before it. `RESET` removes the context.
 - A document with an error or an unknown property is refused, and the context before it stays.
@@ -223,7 +223,8 @@ WebSockets, the same document goes [with each request](REST_API.md#rules-from-a-
 - `FLUSHALL` in a script empties the containers that have a `Database`, and needs permission in each of them.
 
 `PEPPERX.SCRIPTDENIALS` returns the commands that were refused since the last call, as
-`[command, script SHA-1 or function name, count]`, at most 32 of them. A script can hide a refusal from its caller with
+`[command, script SHA-1 or function name, count]`, at most 32 of them. If there were more, one last entry has the command `*`, an
+empty name, and the number of the others. A script can hide a refusal from its caller with
 `pcall`; it cannot hide it from this command. Both commands are refused inside scripts.
 
 Keys written over RESP carry no labels, tags, or metadata object until another protocol sets them,

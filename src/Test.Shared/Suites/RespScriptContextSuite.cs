@@ -180,10 +180,12 @@ namespace Test.Shared.Suites
             string expected = "*2\r\n*3\r\n$3\r\ndel\r\n$40\r\n" + sha + "\r\n:3\r\n*3\r\n$6\r\nselect\r\n$40\r\n" + sha + "\r\n:1\r\n";
             Check.Equal(expected, await client.CommandAsync("PEPPERX.SCRIPTDENIALS").ConfigureAwait(false), "reported");
             Check.Equal("*0\r\n", await client.CommandAsync("PEPPERX.SCRIPTDENIALS").ConfigureAwait(false), "once");
-            await EvalAsync(client, "for i = 1, 100 do redis.pcall(redis.sha1hex(i)) end for _, c in ipairs({'set','incr','decr','append','strlen','setnx','getset','getdel','getex','mget','mset','hset','hget','hdel','hlen','lpush','rpush','lpop','rpop','llen','sadd','srem','scard','zadd','zrem','zcard','xadd','xlen','xdel','ttl','pttl','persist','type','exists','unlink','touch'}) do for n = 1, 4 do redis.pcall(c, 'a', 'b', 'c') end end").ConfigureAwait(false);
+            string various = "for i = 1, 100 do redis.pcall(redis.sha1hex(i)) end for _, c in ipairs({'set','incr','decr','append','strlen','setnx','getset','getdel','getex','mget','mset','hset','hget','hdel','hlen','lpush','rpush','lpop','rpop','llen','sadd','srem','scard','zadd','zrem','zcard','xadd','xlen','xdel','ttl','pttl','persist','type','exists','unlink','touch'}) do for n = 1, 4 do redis.pcall(c, 'a', 'b', 'c') end end";
+            for (int i = 0; i < 2; i++) await EvalAsync(client, various + " -- " + i.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
             string many = await client.CommandAsync("PEPPERX.SCRIPTDENIALS").ConfigureAwait(false);
             int count = Int32.Parse(many.Substring(1, many.IndexOf('\r') - 1), CultureInfo.InvariantCulture);
-            Check.True(count > 5 && count <= 32, "a limited number: " + count);
+            Check.Equal(33, count, "32 refusals, and the number of the others");
+            Check.True(System.Text.RegularExpressions.Regex.IsMatch(many, "\\*3\r\n\\$1\r\n\\*\r\n\\$0\r\n\r\n:[1-9][0-9]*\r\n$"), "the last entry: " + many.Substring(many.Length - 40));
             using RespPushClient free = await ConnectAsync(server, p + "a", null, token).ConfigureAwait(false);
             Check.Equal("*0\r\n", await free.CommandAsync("PEPPERX.SCRIPTDENIALS").ConfigureAwait(false), "without a context");
         }

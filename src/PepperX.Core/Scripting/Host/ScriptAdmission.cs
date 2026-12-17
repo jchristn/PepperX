@@ -9,7 +9,8 @@ namespace PepperX.Core.Scripting.Host
 
     /// <summary>
     /// Limits how many scripts run at once and how much memory they reserve. Callers wait here before they take any lock, so a
-    /// waiting script never holds one. Scopes take turns, so one with many callers does not keep the others waiting. Thread-safe.
+    /// waiting script never holds one. Scopes take turns, and a named scope never gets the last free slot of a node that has more than
+    /// one, so one with many callers does not keep the others waiting. Thread-safe.
     /// </summary>
     internal sealed class ScriptAdmission
     {
@@ -168,6 +169,13 @@ namespace PepperX.Core.Scripting.Host
             if (owner.Running == 0 && owner.Waiting.Count == 0) _Scopes.Remove(scope);
         }
 
+        private int LimitOf(string scope, int scopeLimit)
+        {
+            // A scope belongs to one tenant of a proxy. Connections without a proxy have none, and share the whole node.
+            int most = scope.Length > 0 && _MaxConcurrent > 1 ? _MaxConcurrent - 1 : _MaxConcurrent;
+            return scopeLimit == 0 ? most : Math.Min(scopeLimit, most);
+        }
+
         private void Admit()
         {
             LinkedListNode<string>? turn = _Turns.First;
@@ -176,7 +184,7 @@ namespace PepperX.Core.Scripting.Host
                 LinkedListNode<string>? next = turn.Next;
                 ScriptAdmissionScope owner = _Scopes[turn.Value];
                 ScriptAdmissionWaiter waiter = owner.Waiting.First!.Value;
-                if (waiter.ScopeLimit == 0 || owner.Running < waiter.ScopeLimit)
+                if (owner.Running < LimitOf(turn.Value, waiter.ScopeLimit))
                 {
                     // Running scripts may use the memory for a moment. Nobody overtakes then, so a caller cannot starve.
                     if (!Memory.TryReserve(waiter.Bytes)) return;

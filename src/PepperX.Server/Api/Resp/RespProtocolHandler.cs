@@ -155,6 +155,7 @@ namespace PepperX.Server.Api.Resp
         private readonly RespSettings _RespSettings;
         private readonly IDataTypeEngine _Engine;
         private readonly MemoryStore? _Store;
+        private int _ScopeLimitWarned = 0;
         private readonly LoggingModule? _Logging;
         private readonly string _NodeId;
         private readonly RespCommandTable _Table;
@@ -1095,6 +1096,12 @@ namespace PepperX.Server.Api.Resp
             if (!_ScriptContexts.TryGetValue(hash, out ScriptContext? context))
             {
                 context = ScriptContext.Parse(json);
+                int slots = _Scripts!.Service.Admission.MaxConcurrent;
+                if (slots > 1 && (context.MaxConcurrent == 0 || context.MaxConcurrent >= slots) && Interlocked.Exchange(ref _ScopeLimitWarned, 1) == 0)
+                {
+                    _Logging?.Warn("[RespProtocolHandler] a proxy lets one scope run " + (context.MaxConcurrent == 0 ? "any number of" : context.MaxConcurrent.ToString(CultureInfo.InvariantCulture)) + " scripts at once, and this node runs " + slots + " in all (Resp.Scripting.MaxConcurrent). One scope gets at most " + (slots - 1) + ", so that another can run one. Lower the proxy's limit or raise the node's");
+                }
+
                 if (_ScriptContexts.Count >= _MaxScriptContexts) _ScriptContexts.Clear();
                 _ScriptContexts[hash] = context;
             }

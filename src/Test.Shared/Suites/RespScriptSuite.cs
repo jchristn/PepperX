@@ -780,10 +780,10 @@ a CONFIG SET notify-keyspace-events """"
         private static async Task AdmissionAsync(CancellationToken token)
         {
             ScriptAdmission admission = new ScriptAdmission(2, 1000);
-            ScriptSlot first = await admission.EnterAsync("a", 0, 100, TimeSpan.Zero, token).ConfigureAwait(false);
-            ScriptSlot second = await admission.EnterAsync("a", 0, 100, TimeSpan.Zero, token).ConfigureAwait(false);
-            Task<ScriptSlot> a3 = admission.EnterAsync("a", 0, 100, TimeSpan.Zero, token);
-            Task<ScriptSlot> a4 = admission.EnterAsync("a", 0, 100, TimeSpan.Zero, token);
+            ScriptSlot first = await admission.EnterAsync(String.Empty, 0, 100, TimeSpan.Zero, token).ConfigureAwait(false);
+            ScriptSlot second = await admission.EnterAsync(String.Empty, 0, 100, TimeSpan.Zero, token).ConfigureAwait(false);
+            Task<ScriptSlot> a3 = admission.EnterAsync(String.Empty, 0, 100, TimeSpan.Zero, token);
+            Task<ScriptSlot> a4 = admission.EnterAsync(String.Empty, 0, 100, TimeSpan.Zero, token);
             Task<ScriptSlot> b1 = admission.EnterAsync("b", 0, 100, TimeSpan.Zero, token);
             Check.Equal(2, admission.Running, "two at once");
             first.Dispose();
@@ -808,14 +808,14 @@ a CONFIG SET notify-keyspace-events """"
             Check.Equal(0, admission.Running, "all ended");
             Check.Equal(0L, admission.Memory.ReservedBytes, "memory is free");
 
-            ScriptSlot limited = await admission.EnterAsync("a", 1, 100, TimeSpan.Zero, token).ConfigureAwait(false);
-            Task<ScriptSlot> over = admission.EnterAsync("a", 1, 100, TimeSpan.Zero, token);
+            ScriptSlot limited = await admission.EnterAsync(String.Empty, 1, 100, TimeSpan.Zero, token).ConfigureAwait(false);
+            Task<ScriptSlot> over = admission.EnterAsync(String.Empty, 1, 100, TimeSpan.Zero, token);
             ScriptSlot free = await admission.EnterAsync("b", 1, 900, TimeSpan.Zero, token).ConfigureAwait(false);
             Check.False(over.IsCompleted, "the scope's own limit");
             limited.Dispose();
             ScriptSlot next = await over.ConfigureAwait(false);
             next.Dispose();
-            Task<ScriptSlot> large = admission.EnterAsync("a", 0, 200, TimeSpan.Zero, token);
+            Task<ScriptSlot> large = admission.EnterAsync(String.Empty, 0, 200, TimeSpan.Zero, token);
             Check.False(large.IsCompleted, "no memory left");
             free.Dispose();
             (await large.ConfigureAwait(false)).Dispose();
@@ -848,6 +848,20 @@ a CONFIG SET notify-keyspace-events """"
             }
             await Task.WhenAll(tasks).ConfigureAwait(false);
             Check.True(most <= 2, "never more than two: " + most);
+
+            ScriptAdmission shared = new ScriptAdmission(3, 1000);
+            ScriptSlot one = await shared.EnterAsync("a", 0, 100, TimeSpan.Zero, token).ConfigureAwait(false);
+            ScriptSlot two = await shared.EnterAsync("a", 8, 100, TimeSpan.Zero, token).ConfigureAwait(false);
+            Task<ScriptSlot> greedy = shared.EnterAsync("a", 0, 100, TimeSpan.Zero, token);
+            Check.False(greedy.IsCompleted, "a named scope leaves one slot");
+            using (ScriptSlot modest = await shared.EnterAsync("b", 0, 100, TimeSpan.Zero, token).ConfigureAwait(false)) Check.Equal(3, shared.Running, "another scope gets it");
+            Check.False(greedy.IsCompleted, "still not the greedy one");
+            one.Dispose();
+            (await greedy.ConfigureAwait(false)).Dispose();
+            two.Dispose();
+
+            ScriptAdmission single = new ScriptAdmission(1, 1000);
+            (await single.EnterAsync("a", 0, 100, TimeSpan.Zero, token).ConfigureAwait(false)).Dispose();
             Check.Equal(0, admission.Running, "no slot is lost");
             Check.Equal(0L, admission.Memory.ReservedBytes, "no memory is lost");
         }

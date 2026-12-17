@@ -11,8 +11,11 @@ namespace PepperX.Core.Scripting.Host
     {
         #region Internal-Members
 
-        /// <summary>Most different refusals kept. Later ones are dropped.</summary>
+        /// <summary>Most different refusals kept. Later ones are only counted.</summary>
         internal const int Max = 32;
+
+        /// <summary>Command name of the last entry, which has the number of the refusals that were only counted.</summary>
+        internal const string NotListed = "*";
 
         #endregion
 
@@ -20,6 +23,7 @@ namespace PepperX.Core.Scripting.Host
 
         private readonly object _Sync = new object();
         private List<ScriptDenial> _Denials = new List<ScriptDenial>();
+        private long _NotListed = 0;
 
         #endregion
 
@@ -43,19 +47,22 @@ namespace PepperX.Core.Scripting.Host
                     return;
                 }
                 if (_Denials.Count < Max) _Denials.Add(new ScriptDenial(command, script));
+                else _NotListed++;
             }
         }
 
         /// <summary>
         /// The refusals so far. They are forgotten here.
         /// </summary>
-        /// <returns>Refusals, oldest first.</returns>
+        /// <returns>Refusals, oldest first; then one entry for <see cref="NotListed"/>, if there are any.</returns>
         internal List<ScriptDenial> Take()
         {
             lock (_Sync)
             {
                 List<ScriptDenial> taken = _Denials;
                 _Denials = new List<ScriptDenial>();
+                if (_NotListed > 0) taken.Add(new ScriptDenial(NotListed, String.Empty) { Count = _NotListed });
+                _NotListed = 0;
                 return taken;
             }
         }
