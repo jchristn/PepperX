@@ -820,6 +820,34 @@ a CONFIG SET notify-keyspace-events """"
             free.Dispose();
             (await large.ConfigureAwait(false)).Dispose();
 
+            // One that gives up its place for a moment keeps its turn, and all its time in the queue counts toward one limit.
+            ScriptAdmission single = new ScriptAdmission(1, 1000);
+            ScriptSlot leaver = await single.EnterAsync("a", 0, 100, TimeSpan.FromMilliseconds(600), token).ConfigureAwait(false);
+            Task<ScriptSlot> late1 = single.EnterAsync("a", 0, 100, TimeSpan.Zero, token);
+            Task<ScriptSlot> late2 = single.EnterAsync("a", 0, 100, TimeSpan.Zero, token);
+            Task back = leaver.LeaveWhileAsync(() => Task.CompletedTask, token);
+            ScriptSlot early = await late1.WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+            early.Dispose();
+            await back.WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+            Check.False(late2.IsCompleted, "the one that came back is first");
+            long waited = Stopwatch.GetTimestamp();
+            Func<Task> comesBack = async () =>
+            {
+                while (true)
+                {
+                    Task<ScriptSlot> between = late2.IsCompleted ? single.EnterAsync("b", 0, 100, TimeSpan.Zero, token) : late2;
+                    Task returned = leaver.LeaveWhileAsync(() => Task.CompletedTask, token);
+                    ScriptSlot held = await between.ConfigureAwait(false);
+                    await Task.Delay(100, token).ConfigureAwait(false);
+                    held.Dispose();
+                    await returned.ConfigureAwait(false);
+                }
+            };
+            await Check.ThrowsAsync<PepperX.Core.Exceptions.ScriptBusyException>(() => comesBack().WaitAsync(TimeSpan.FromSeconds(20), token), "queued too long in all").ConfigureAwait(false);
+            Check.True(Stopwatch.GetElapsedTime(waited) < TimeSpan.FromSeconds(5), "in all " + Stopwatch.GetElapsedTime(waited).TotalMilliseconds + " ms");
+            leaver.Dispose();
+            Check.Equal(0, single.Running, "all ended after the last wait");
+
             List<Task> tasks = new List<Task>();
             int running = 0;
             int most = 0;

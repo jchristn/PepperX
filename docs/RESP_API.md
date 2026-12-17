@@ -1055,7 +1055,8 @@ Things to know when you write scripts:
   `OOM` at its first write, unless it has the flag `allow-oom`. With an eviction policy that finds keys to evict it does not get `OOM`.
   When all keys that could be evicted are in use, for example by a long script in another database, commands and scripts that add data wait
   for up to a second, without holding locks, and only then get `OOM`. A transaction waits for up to a second in all, from its first command
-  to the end of `EXEC`. A script waits before it starts, and other scripts run meanwhile. These scripts do not wait: `EVAL_RO`, `EVALSHA_RO`, and `FCALL_RO`, the flags
+  to the end of `EXEC`. A script waits before it starts, and other scripts run meanwhile. After the wait it needs a free place again, ahead
+  of scripts that came later. All its waits for a place together last `BusyReplyThresholdMs` at most. These scripts do not wait for memory: `EVAL_RO`, `EVALSHA_RO`, and `FCALL_RO`, the flags
   `no-writes` and `allow-oom`, and scripts without a `#!` line whose source names every command as a string and no command that adds
   data. Such scripts may read and delete.
 - `SCRIPT DEBUG YES` and `SYNC` are refused. There is no debugger.

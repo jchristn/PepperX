@@ -229,7 +229,7 @@ ones that applications meet; [RESP_API.md](RESP_API.md#settings-and-limits) has 
 |---|---|---|
 | `Enabled` | `true` | `false` removes the script commands |
 | `MaxDurationMs` | 30000 | Run time of one script |
-| `BusyReplyThresholdMs` | 5000 | Memory mode: how long others wait before `BUSY`. Both modes: how long a script waits for a free place |
+| `BusyReplyThresholdMs` | 5000 | Memory mode: how long others wait before `BUSY`. Both modes: how long a script waits for a free place, all its waits together |
 | `MaxCommandsPerScript` | 100000 | Commands that one script calls |
 | `MaxMemoryBytes` | 64 MiB | Memory of one script. In Durable mode with the strings that it writes |
 | `MaxTotalMemoryBytes` | 512 MiB | Memory of all scripts on a node |
