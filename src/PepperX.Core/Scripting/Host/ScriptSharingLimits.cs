@@ -5,7 +5,8 @@ namespace PepperX.Core.Scripting.Host
 
     /// <summary>
     /// What a script on the shared path may do at most. All containers share the stripes such a script holds, so it must not hold
-    /// them much longer than one ordinary command would. A script above a limit runs alone in its container instead.
+    /// them much longer than one ordinary command would. A script above a limit runs alone in its container instead. The numbers are
+    /// measured: at the limits a script takes about as long as one SMEMBERS of 10,000 members.
     /// </summary>
     internal static class ScriptSharingLimits
     {
@@ -36,7 +37,7 @@ namespace PepperX.Core.Scripting.Host
         internal const long MaxValueBytes = 1024 * 1024;
 
         /// <summary>Members that the declared keys hold together, for a script with such a command.</summary>
-        internal const long MaxMembers = 10000;
+        internal const long MaxMembers = 2000;
 
         #endregion
 
