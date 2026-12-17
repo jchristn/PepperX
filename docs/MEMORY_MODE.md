@@ -9,7 +9,7 @@ Durable node.
 restarts, or is upgraded. This is by design: when data has to survive a restart, use Durable mode.
 Snapshot persistence (RDB- or AOF-style) for Memory mode is not planned.
 
-This document covers PepperX v0.3.0, which is alpha software.
+This document covers PepperX v0.4.0, which is alpha software.
 
 ---
 
@@ -77,8 +77,7 @@ Use Durable mode when:
 - you need more than one node, or backups;
 - values are large (gigabytes per object) or the total is larger than memory.
 
-Use Redis when you need anything on the [not supported](#differences-from-redis) list: Lua
-scripting, modules beyond the types PepperX implements, replication, Redis Cluster, persistence
+Use Redis when you need anything on the [not supported](#differences-from-redis) list: modules beyond the types PepperX implements, replication, Redis Cluster, persistence
 (RDB or AOF) for an in-memory dataset, or the lowest possible latency under deep pipelining.
 
 ---
@@ -115,7 +114,7 @@ PEPPERX_SETTINGS_FILE=docker/config/memory.json dotnet run --project src/PepperX
 On start, the node logs a banner such as:
 
 ```
-PepperX v0.3.0 started in Memory mode (node <id>): data is held in memory only and is lost when the process stops; limit 1207959552 bytes, policy noeviction
+PepperX v0.4.0 started in Memory mode (node <id>): data is held in memory only and is lost when the process stops; limit 1207959552 bytes, policy noeviction
 ```
 
 `PUT /v1.0/admin/settings` with a `Mode` field changes the mode for the next start. The response
@@ -650,8 +649,8 @@ stack are in [`docker/README.md`](../docker/README.md#memory-mode).
 ## Moving a workload from Redis
 
 1. **Check the command list.** Every command family a Redis 8 application uses is implemented,
-   including the Redis 8 types and the Query Engine. Scripts (`EVAL`, `FUNCTION`), `WAIT`, `MIGRATE`,
-   `SWAPDB`, and cluster commands are not. [`RESP_API.md`](RESP_API.md) has the full list.
+   including the Redis 8 types, the Query Engine, and Lua scripts and functions
+   ([`SCRIPTING.md`](SCRIPTING.md)). `WAIT`, `MIGRATE`, `SWAPDB`, and cluster commands are not. [`RESP_API.md`](RESP_API.md) has the full list.
 2. **Map databases.** `SELECT n` addresses the container `resp{n}` (or a container assigned that
    RESP index), with `Resp.DatabaseCount` databases (16 by default). Keys in different databases are
    in different containers, visible over REST and S3 under those names.
@@ -693,9 +692,12 @@ What a Redis user is most likely to meet in Memory mode:
 - **No persistence, by design.** No RDB, no AOF, no `SAVE` or `BGSAVE`. `INFO persistence` reports
   `pepperx_persistence:disabled`. Use Durable mode for data that must survive a restart.
 - **No replication, no Redis Cluster, one node.** See [Single node only](#single-node-only).
-- **Not supported:** Lua scripting and functions, `WAIT` and `WAITAOF`, `MEMORY STATS` (only
+- **Not supported:** `WAIT` and `WAITAOF`, `MEMORY STATS` (only
   `MEMORY USAGE`), the `lrm` eviction policies, `MONITOR`, `ACL`, `MODULE`, and the other commands
   listed in [`RESP_API.md`](RESP_API.md).
+- **Lua scripts** hold their database while they run, not the whole server, and have limits for time, memory, and commands.
+  Their own memory (`Resp.Scripting.MaxTotalMemoryBytes`, 512 MiB) is not part of `used_memory`. Function libraries are gone
+  after a restart unless they are files in `Resp.Scripting.FunctionDirectory`. See [`SCRIPTING.md`](SCRIPTING.md).
 - **Memory is accounted, not measured.** `used_memory` is the formula above, not allocator bytes, so
   the point at which eviction starts differs from Redis for the same data: PepperX holds more keys
   under the same limit. See [Compared with Redis's accounting](#compared-with-rediss-accounting).

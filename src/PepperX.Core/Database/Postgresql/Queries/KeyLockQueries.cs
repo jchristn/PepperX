@@ -23,6 +23,16 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string AcquireMany = "SELECT pg_advisory_xact_lock(u.id) FROM unnest(@ids::bigint[]) AS u(id);";
 
         /// <summary>
+        /// Wait at most this long for the locks that follow. Waiting longer ends the transaction with <c>55P03</c>.
+        /// </summary>
+        internal const string LimitWait = "SET LOCAL lock_timeout = 50;";
+
+        /// <summary>
+        /// Undo <see cref="LimitWait"/>.
+        /// </summary>
+        internal const string UnlimitWait = "SET LOCAL lock_timeout TO DEFAULT;";
+
+        /// <summary>
         /// Try one transaction-scoped lock without waiting. Parameter: <c>@id</c> bigint. Returns boolean.
         /// </summary>
         internal const string TryAcquire = "SELECT pg_try_advisory_xact_lock(@id);";
