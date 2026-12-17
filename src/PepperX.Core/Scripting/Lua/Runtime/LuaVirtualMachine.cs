@@ -549,8 +549,8 @@ internal static class LuaVirtualMachine
                         continue;
                     case OpCode.NewTable:
                         stack.GetWithNotifyTop(iA + frameBase) = new LuaTable(
-                            instruction.B,
-                            instruction.C,
+                            Instruction.DecodeSize(instruction.B),
+                            Instruction.DecodeSize(instruction.C),
                             context.Budget
                         );
                         continue;
@@ -669,7 +669,7 @@ internal static class LuaVirtualMachine
                             goto ArithmeticSlowPath;
                         }
 
-                        registers[iA] = Math.Pow(
+                        registers[iA] = LuaNumber.Pow(
                             vb.UnsafeReadDouble(),
                             vc.UnsafeReadDouble()
                         );
@@ -1047,7 +1047,12 @@ internal static class LuaVirtualMachine
                                         : default;
                             }
 
-                            stack.NotifyTop(ra + count);
+                            // With all values, the next instruction counts them from the top of the
+                            // stack, which an iterator's scratch slots may have left higher.
+                            if (instruction.B == 0)
+                                stack.SetTop(ra + count);
+                            else
+                                stack.NotifyTop(ra + count);
                         }
 
                         continue;
@@ -1118,7 +1123,7 @@ internal static class LuaVirtualMachine
             OpCode.Mul => a * b,
             OpCode.Div => a / b,
             OpCode.Mod => Mod(a, b),
-            OpCode.Pow => Math.Pow(a, b),
+            OpCode.Pow => LuaNumber.Pow(a, b),
             _ => 0,
         };
     }

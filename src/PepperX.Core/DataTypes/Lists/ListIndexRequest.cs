@@ -24,6 +24,11 @@ namespace PepperX.Core.DataTypes.Lists
         /// </summary>
         public long Index { get; set; }
 
+        /// <summary>
+        /// Argument error of the index, raised after the key check.
+        /// </summary>
+        public string? IndexError { get; set; } = null;
+
         #endregion
 
         #region Public-Methods

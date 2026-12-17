@@ -245,7 +245,9 @@ internal sealed class StringLibrary
                         continue;
                     }
                     case 'c':
-                        formattedValue = ((char)(byte)context.GetIntegerArgument(parameter)).ToString();
+                        // C converts straight to int here: a number that does not fit gives the lowest int, whose last byte is NUL.
+                        var character = Math.Truncate(context.GetArgument<double>(parameter));
+                        formattedValue = (character is >= int.MinValue and <= int.MaxValue ? (char)(byte)(int)character : '\0').ToString();
                         zeroPadding = false;
                         break;
                     case 'i':

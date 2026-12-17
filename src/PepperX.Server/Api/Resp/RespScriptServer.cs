@@ -62,7 +62,13 @@ namespace PepperX.Server.Api.Resp
                 case "info":
                 case "lastsave":
                 case "command":
+                case "client|help":
+                case "config|help":
                     return await _Server.ExecuteAsync(spec, args, State(session), token).ConfigureAwait(false);
+                case "script|help":
+                    return RespScriptCommands.Help();
+                case "function|help":
+                    return RespFunctionCommands.Help();
                 default:
                     if (spec.Name.StartsWith("command|", StringComparison.Ordinal)) return await _Server.ExecuteAsync(spec, args, State(session), token).ConfigureAwait(false);
                     if (spec.Name.StartsWith("pubsub|", StringComparison.Ordinal)) return await _PubSub.ExecuteAsync(spec.Name, args, State(session), token).ConfigureAwait(false);

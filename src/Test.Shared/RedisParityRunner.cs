@@ -340,7 +340,15 @@ namespace Test.Shared
             return null;
         }
 
-        private static async Task CleanAsync(string endpoint, string prefix, int? scriptDatabase, CancellationToken token)
+        /// <summary>
+        /// Delete the keys a run left under its prefix. Best effort.
+        /// </summary>
+        /// <param name="endpoint">Host and port.</param>
+        /// <param name="prefix">Key prefix.</param>
+        /// <param name="scriptDatabase">The script's own database, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal static async Task CleanAsync(string endpoint, string prefix, int? scriptDatabase, CancellationToken token)
         {
             try
             {

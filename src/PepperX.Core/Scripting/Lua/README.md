@@ -51,6 +51,9 @@ All types are internal.
 | Tables have a read-only flag that the host can lift; `LuaState.TryReset` clears a state for the next script | Shared states | No, local |
 | Fixed: a `for` loop with more than three expressions left registers reserved | Found by fuzzing | [Pull request 401](https://github.com/nuskey8/Lua-CSharp/pull/401) |
 | Fixed: an error in a function reached by a tail call lost its position, because a flag mask was written `0 ^ flag` instead of `~flag` | Found by the probes | [Pull request 401](https://github.com/nuskey8/Lua-CSharp/pull/401) |
+| The error of an operator that spans lines names the line where its right operand ends | As Lua 5.1 does | No, local |
+| `^`, `math.abs`, `acos`, `asin`, and `log10` give a NaN the sign it has on x86-64; `math.ldexp` and `string.format('%c')` convert large numbers as C does there | Redis answers so | No, local |
+| Fixed: after a generic `for` loop, a call or a table that ends in `...` could count registers of the loop as arguments, so `select('#', ...)` gave too many | Found by fuzzing | Not yet |
 | Fixed: calling a value that is not a function reported "a nil value" for every type | Found by the probes | [Pull request 401](https://github.com/nuskey8/Lua-CSharp/pull/401) |
 | `pcall` returns the text of an error table; an error remembers the line of the innermost Lua function; `LuaGlobalState.HostData` | For Redis's error texts and the script host | No, local |
 | Work is charged by size: jumps by distance, calls by the length of the function, each step of an `__index` chain and of a hash chain, and every scan of a string or table | Security review: long code without loops or calls could run for an hour between two checks | No, needs the budget |
@@ -62,5 +65,6 @@ All types are internal.
 | `LuaMemoryPool`: scripts that run at once share one memory limit, and `LuaBudget` takes from it in steps and gives it back at the end | Limit for the whole node | No, local |
 | `LuaStateExtensions.ExecuteAsync` for a function with arguments on the stack | `FCALL` calls one function of a library | No, local |
 | `LuaBudget.CheckNow` and `HeldBytes`, `LuaMemoryPool.Add`; `LuaBudget.End` lifts the limits | The host checks the time around slow commands, counts replies, and cleans up after a stopped script | No, local |
+| `NEWTABLE` carries the size of a constructor as a rounded number (`Instruction.EncodeSize`) | Sizes above 511 did not fit, so a long constructor copied its array for every 50 items, and `#` of a longer table with holes could differ from Lua 5.1 | Yes |
 | `LuaBudget` accepts `TimeSpan.MaxValue` as no time limit | The time limit can be turned off | No, local |
 | `LuaCanceledException` carries the source and line where the script was stopped, and the cost of a jump is charged before the jump | The message of a stopped script names the right line | No, local |

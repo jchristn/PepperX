@@ -427,10 +427,10 @@ namespace PepperX.Core.Scripting.Host
                         text = LuaValue.Nil;
                     }
                 }
-                if (text.Type == LuaValueType.String || text.Type == LuaValueType.Number) return text.ToLuaString(state.Platform.NumberFormat);
+                if (text.Type == LuaValueType.String || text.Type == LuaValueType.Number) return ScriptReplies.UntilNul(text.ToLuaString(state.Platform.NumberFormat));
                 return "ERR unknown error";
             }
-            return "ERR " + value.ToLuaString(state.Platform.NumberFormat);
+            return "ERR " + ScriptReplies.UntilNul(value.ToLuaString(state.Platform.NumberFormat));
         }
 
         private static string Suffix(ScriptDefinition script, string? source, int line)

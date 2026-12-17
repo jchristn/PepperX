@@ -130,6 +130,7 @@ namespace PepperX.Core.Database.Postgresql
         private const string _UniqueViolation = "23505";
         private const string _ForeignKeyViolation = "23503";
         private const string _DeadlockDetected = "40P01";
+        private const int _UnlockedRetries = 100;
         private const string _SerializationFailure = "40001";
         private const string _OutOfSharedMemory = "53200";
         private const string _ScriptConflict = "ERR the script could not run because of conflicting transactions; retry";
@@ -263,6 +264,17 @@ namespace PepperX.Core.Database.Postgresql
             }
         }
 
+        /// <summary>
+        /// How often to try again. PostgreSQL ends a deadlock by cancelling any transaction that waits near it, also one that still
+        /// waits for its first locks, which are taken in one order. Such a transaction has done nothing yet.
+        /// </summary>
+        /// <param name="locked">Whether the attempt had its first locks.</param>
+        /// <returns>Retries.</returns>
+        private int RetriesAfter(bool locked)
+        {
+            return locked || _ConflictRetries == 0 ? _ConflictRetries : Math.Max(_ConflictRetries, _UnlockedRetries);
+        }
+
         internal async Task<T> RunLockedAttemptsAsync<T>(DataTypeContext context, long[] ordered, Func<PostgresqlEngineSession, Task<T>> body, CancellationToken token)
         {
             for (int attempt = 0; ; attempt++)
@@ -273,10 +285,12 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     NpgsqlTransaction tx = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, token).ConfigureAwait(false);
                     PostgresqlEngineSession session = new PostgresqlEngineSession(this, connection, tx, false);
+                    bool locked = false;
                     bool committed = false;
                     try
                     {
                         await session.LockAsync(ordered, context.NowUtc, token).ConfigureAwait(false);
+                        locked = true;
                         result = await body(session).ConfigureAwait(false);
                         await session.EndCommandAsync(token).ConfigureAwait(false);
                         session.KeepCommand();
@@ -288,7 +302,7 @@ namespace PepperX.Core.Database.Postgresql
                         await tx.DisposeAsync().ConfigureAwait(false);
                         done = session;
                     }
-                    catch (Exception ex) when (!committed && attempt < _ConflictRetries && IsTransient(ex))
+                    catch (Exception ex) when (!committed && attempt < RetriesAfter(locked) && IsTransient(ex))
                     {
                         await RollbackAsync(tx, session).ConfigureAwait(false);
                         _Logging?.Debug(_Header + "retrying after " + ex.Message);
@@ -307,7 +321,7 @@ namespace PepperX.Core.Database.Postgresql
                     await done.AfterCommitAsync().ConfigureAwait(false);
                     return result;
                 }
-                await Task.Delay(5 * (attempt + 1), token).ConfigureAwait(false);
+                await Task.Delay(5 * Math.Min(attempt + 1, 10), token).ConfigureAwait(false);
             }
         }
 

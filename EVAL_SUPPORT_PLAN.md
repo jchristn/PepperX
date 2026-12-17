@@ -64,7 +64,7 @@ relative (S, M, L, XL) and are not time estimates.
 | E8 | Functions: libraries, persistence, backup | E6, E7 | L | Done on branch |
 | E9 | Transactions, events, analytics, telemetry | E6 | M | Done on branch |
 | E10 | Warden | E7, E8, E9 | XL | In progress |
-| E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | In progress (review findings) |
+| E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | Done on branch |
 | E12 | Differential, client, and fuzz tests | E6 to E11 | L | In progress |
 | E13 | Benchmarks | E11 | M | In progress |
 | E14 | REST, WebSockets, MCP, SDKs, dashboards, Postman | E10 | L | Done on branch |
@@ -1351,10 +1351,19 @@ Log:
   3. REST reads can see values from the middle of a shared script.
   4. A slow shared script never leads to `BUSY`.
   Older than E11: `FT.SEARCH` sees uncommitted values of a running script, and scripts get a false `OOM` while keys are evicted.
+- 2026-12-16, review findings fixed (`wt/e11-fixes`). `RENAME`, `RENAMENX`, and `RESTORE` run alone. `MULTI` locks linked time series too;
+  plain `MULTI` with `RENAME` had the same fault (a compaction rule lost in 141 of 1,500 rounds). A shared script is bounded: 64 keys, 64
+  loop rounds, 512 calls, 8 commands on whole values, 2,000 members and 1 MiB, which takes about 10 ms at the limits. Reads over REST,
+  listings, and `FT.*` never see a running script. `BUSY` works for shared scripts. Memory is settled once for a script or `EXEC`, as
+  captured from Redis 8.12.1.
+  - The reviewer's cases, before and after: half-finished REST reads 1,198 and 0; the stalled `GET` in another database 22.2 s and 0 ms;
+    false `OOM` 17,138 and 0 of 32,000. T-SHARE-12 to 20.
+  - 252 of the 655 collected scripts share (280 before). The lock scripts of redis-py and node-redlock still do.
+  - Not tested: half-finished reads over S3, WebSockets, and MCP (the same store code), and throughput, which needs a quiet machine.
 
 ### E12. Differential, client, and fuzz tests
 
-Status: Not started · Depends on: E6 to E11 · Size: L
+Status: In progress · Depends on: E6 to E11 · Size: L
 
 - [ ] E12.1 Finish the suites in [Tests](#tests) that no earlier item delivered.
 - [ ] E12.2 Client matrix on three targets.
@@ -1363,6 +1372,22 @@ Status: Not started · Depends on: E6 to E11 · Size: L
 Acceptance: the parity and client runs pass, and every known difference is in the documented list.
 
 Log:
+
+- 2026-12-16 (E12.1 without Warden and real clients, and E12.3; separate agent). New: `RespScriptCatalog` (every catalog command directly
+  and in a script, RESP2 and RESP3), `RespScriptFuzz`, `LuaNumber`, `RespScriptRace`, and `RespScriptCluster`.
+  - Extended fuzz against Redis 8.12.1: 687,280 scripts in Memory mode and 17,040 in Durable mode, with the shared path on and off, 0
+    differences. 11.2 million numbers compared, 0 differences. The last Durable fix came after the long Durable run.
+  - Ten faults fixed. The worst: after a generic `for`, a call ending in `...` could get too many arguments. Two were in older code:
+    raw deadlock errors in Durable mode, and a lost update of a `PUT` with `If-Match` in Memory mode.
+  - Afterwards: a constructor sizes its array as Lua 5.1 does (300,000 items: 0.25 s, about 12 s before), and `SORT ... ALPHA` compares up
+    to a NUL as Redis does (T-SFZ-27 and 28). 411 of 411 cases in the affected suites pass against Redis on amd64.
+  - The references are from amd64. Against an arm64 Redis, the NaN, `ldexp`, and geo cases fail because Redis itself answers differently.
+  - **For the maintainer to decide** (new accepted differences): the last digit of `^` (75 of 40,000 random powers in the Alpine image,
+    0.2%; the C libraries round ties differently), and `#` of a table with holes after it has grown (223 of 3,000 random cases made
+    to provoke it; Lua leaves the value open).
+  - Open: one early mismatch that was not reproduced (seed 5853546); a kill for another node answers `NOTBUSY` after 1 s when
+    PostgreSQL notifications are blocked; opposite key orders in Durable mode give about 5 scripts/s because PostgreSQL finds a deadlock
+    after 1 s.
 
 ### E13. Benchmarks
 
