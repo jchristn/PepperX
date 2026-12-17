@@ -98,6 +98,12 @@ namespace PepperX.Core.Services
                     if (!targetCount.ContainsKey(manifest.Id)) { targetCount[manifest.Id] = 0; targetBytes[manifest.Id] = 0; }
                 }
 
+                foreach (FunctionLibraryManifest functions in await _Storage.ReadAllFunctionManifestsAsync(token).ConfigureAwait(false))
+                {
+                    report.FunctionLibrariesDiscovered += functions.Libraries.Count;
+                    if (mutate && _Db.Functions != null && await _Db.Functions.RebuildAsync(functions, token).ConfigureAwait(false)) report.FunctionLibrariesRestored += functions.Libraries.Count;
+                }
+
                 await foreach (string location in _Storage.EnumerateExtentLocationsAsync(token).ConfigureAwait(false))
                 {
                     token.ThrowIfCancellationRequested();

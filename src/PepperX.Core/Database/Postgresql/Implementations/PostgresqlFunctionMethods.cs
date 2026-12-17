@@ -6,6 +6,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using System.Threading.Tasks;
     using Npgsql;
     using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.Models;
 
     /// <summary>
     /// Function libraries in PostgreSQL. The row with the epoch is the lock of a scope.
@@ -45,13 +46,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<FunctionLibrarySet> ReadAsync(string scope, CancellationToken token = default)
+        public async Task<FunctionLibraryManifest> ReadAsync(string scope, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(scope);
-            long epoch = 0;
-            Dictionary<string, byte[]> libraries = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            FunctionLibraryManifest manifest = new FunctionLibraryManifest { Scope = scope };
             // One statement reads one snapshot, so the libraries belong to the epoch.
-            const string sql = "SELECT e.epoch, l.name, l.code FROM function_epochs e LEFT JOIN function_libraries l ON l.scope = e.scope WHERE e.scope = @scope;";
+            const string sql = "SELECT e.epoch, l.name, l.functions, l.code FROM function_epochs e LEFT JOIN function_libraries l ON l.scope = e.scope WHERE e.scope = @scope ORDER BY l.name;";
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql))
             {
                 cmd.Parameters.AddWithValue("scope", scope);
@@ -59,12 +59,18 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
-                        epoch = reader.GetInt64(0);
-                        if (!reader.IsDBNull(1)) libraries[reader.GetString(1)] = reader.GetFieldValue<byte[]>(2);
+                        manifest.Epoch = reader.GetInt64(0);
+                        if (reader.IsDBNull(1)) continue;
+                        manifest.Libraries.Add(new FunctionLibraryRecord
+                        {
+                            Name = reader.GetString(1),
+                            Functions = new List<string>(reader.GetFieldValue<string[]>(2)),
+                            Code = reader.GetFieldValue<byte[]>(3)
+                        });
                     }
                 }
             }
-            return new FunctionLibrarySet(epoch, libraries);
+            return manifest;
         }
 
         /// <inheritdoc />
@@ -80,7 +86,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<bool> ChangeAsync(string scope, long expectedEpoch, IReadOnlyCollection<string> removed, IReadOnlyDictionary<string, byte[]> stored, Func<long, CancellationToken, Task>? beforeCommit, CancellationToken token = default)
+        public async Task<bool> ChangeAsync(string scope, long expectedEpoch, IReadOnlyCollection<string> removed, IReadOnlyCollection<FunctionLibraryRecord> stored, Func<long, CancellationToken, Task>? beforeCommit, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(scope);
             ArgumentNullException.ThrowIfNull(removed);
@@ -115,23 +121,49 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     }
                 }
 
-                foreach (KeyValuePair<string, byte[]> library in stored)
-                {
-                    const string store =
-                        "INSERT INTO function_libraries (scope, name, engine, code) VALUES (@scope, @name, 'LUA', @code) " +
-                        "ON CONFLICT (scope, name) DO UPDATE SET code = EXCLUDED.code, updated_utc = now();";
-                    await using (NpgsqlCommand cmd = new NpgsqlCommand(store, connection, transaction))
-                    {
-                        cmd.Parameters.AddWithValue("scope", scope);
-                        cmd.Parameters.AddWithValue("name", library.Key);
-                        cmd.Parameters.AddWithValue("code", library.Value);
-                        await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-                    }
-                }
+                foreach (FunctionLibraryRecord library in stored) await StoreAsync(connection, transaction, scope, library, token).ConfigureAwait(false);
 
                 if (beforeCommit != null) await beforeCommit(epoch, token).ConfigureAwait(false);
                 await transaction.CommitAsync(token).ConfigureAwait(false);
                 return true;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> RebuildAsync(FunctionLibraryManifest manifest, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(manifest);
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction transaction = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                await using (NpgsqlCommand cmd = new NpgsqlCommand("INSERT INTO function_epochs (scope, epoch) VALUES (@scope, @epoch) ON CONFLICT (scope) DO NOTHING;", connection, transaction))
+                {
+                    cmd.Parameters.AddWithValue("scope", manifest.Scope);
+                    cmd.Parameters.AddWithValue("epoch", manifest.Epoch + 1);
+                    if (await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) == 0) return false;
+                }
+                foreach (FunctionLibraryRecord library in manifest.Libraries) await StoreAsync(connection, transaction, manifest.Scope, library, token).ConfigureAwait(false);
+                await transaction.CommitAsync(token).ConfigureAwait(false);
+                return true;
+            }
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static async Task StoreAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string scope, FunctionLibraryRecord library, CancellationToken token)
+        {
+            const string sql =
+                "INSERT INTO function_libraries (scope, name, engine, functions, code) VALUES (@scope, @name, 'LUA', @functions, @code) " +
+                "ON CONFLICT (scope, name) DO UPDATE SET functions = EXCLUDED.functions, code = EXCLUDED.code, updated_utc = now();";
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(sql, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("scope", scope);
+                cmd.Parameters.AddWithValue("name", library.Name);
+                cmd.Parameters.AddWithValue("functions", library.Functions.ToArray());
+                cmd.Parameters.AddWithValue("code", library.Code);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }
 

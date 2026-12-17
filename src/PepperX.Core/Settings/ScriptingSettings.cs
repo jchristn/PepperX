@@ -156,7 +156,7 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
-        /// Most source bytes to keep for each script scope. <c>EVAL</c> scripts are dropped to stay under it, and <c>SCRIPT LOAD</c>
+        /// Most source bytes to keep for each script scope, for scripts and again for function libraries. <c>EVAL</c> scripts are dropped to stay under it, and <c>SCRIPT LOAD</c>
         /// answers an error when loaded scripts alone reach it. Range: 1 MiB to 16 GiB. Default: 64 MiB.
         /// </summary>
         public long MaxCacheBytes
@@ -171,10 +171,28 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// Memory mode only: directory whose <c>.lua</c> files are loaded as function libraries when the node starts, since it
+        /// keeps none over a restart. The node only reads it. A file that is not a valid library stops the start. Empty for no
+        /// directory. Never null. Default: empty.
+        /// </summary>
+        public string FunctionDirectory
+        {
+            get
+            {
+                return _FunctionDirectory;
+            }
+            set
+            {
+                _FunctionDirectory = value ?? String.Empty;
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
+        private string _FunctionDirectory = String.Empty;
         private int _BusyReplyThresholdMs = 5000;
         private int _MaxDurationMs = 30000;
         private long _MaxMemoryBytes = 64L * 1024 * 1024;

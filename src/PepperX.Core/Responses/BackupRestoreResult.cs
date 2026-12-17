@@ -31,6 +31,11 @@ namespace PepperX.Core.Responses
         public long ExpiredSkipped { get; set; } = 0;
 
         /// <summary>
+        /// Function libraries restored.
+        /// </summary>
+        public long FunctionLibrariesRestored { get; set; } = 0;
+
+        /// <summary>
         /// Objects that could not be restored (listed in <see cref="Warnings"/>).
         /// </summary>
         public long Failed { get; set; } = 0;

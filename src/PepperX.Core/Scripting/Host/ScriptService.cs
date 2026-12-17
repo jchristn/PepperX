@@ -4,6 +4,7 @@ namespace PepperX.Core.Scripting.Host
     using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Diagnostics;
+    using System.IO;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -15,6 +16,7 @@ namespace PepperX.Core.Scripting.Host
     using PepperX.Core.Scripting.Cache;
     using PepperX.Core.Scripting.Functions;
     using PepperX.Core.Settings;
+    using PepperX.Core.Storage;
     using PepperX.Core.Telemetry;
 
     /// <summary>
@@ -76,14 +78,15 @@ namespace PepperX.Core.Scripting.Host
         /// <param name="store">Scripts of all nodes, or null when this process has the only copy.</param>
         /// <param name="cluster">The other nodes, or null when there are none. This object does not dispose it.</param>
         /// <param name="functions">Function libraries of all nodes, or null when this process has the only copy.</param>
-        internal ScriptService(ScriptHost host, ScriptingSettings settings, IScriptMethods? store, ScriptCluster? cluster, IFunctionMethods? functions = null)
+        /// <param name="storage">Extent storage, which gets a copy of the function libraries, or null.</param>
+        internal ScriptService(ScriptHost host, ScriptingSettings settings, IScriptMethods? store, ScriptCluster? cluster, IFunctionMethods? functions = null, IExtentStorageDriver? storage = null)
         {
             _Host = host ?? throw new ArgumentNullException(nameof(host));
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Store = store;
             _Cluster = cluster;
             Cache = new ScriptCache(store == null);
-            Functions = new FunctionService(host, settings, functions);
+            Functions = new FunctionService(host, settings, functions, storage);
             Admission = new ScriptAdmission(Concurrency(settings), settings.MaxTotalMemoryBytes);
             if (_Cluster != null)
             {
@@ -320,6 +323,40 @@ namespace PepperX.Core.Scripting.Host
                 if (longest == null || one.Elapsed > longest.Elapsed) longest = one;
             }
             return longest;
+        }
+
+        /// <summary>
+        /// Load every <c>.lua</c> file of a directory as a function library, in the order of their names.
+        /// </summary>
+        /// <param name="access">Caller.</param>
+        /// <param name="directory">Directory.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>How many were loaded.</returns>
+        /// <exception cref="InvalidOperationException">The directory does not exist, or a file is not a valid library. The message
+        /// names it.</exception>
+        internal async Task<int> LoadDirectoryAsync(ScriptAccess access, string directory, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(access);
+            ArgumentException.ThrowIfNullOrEmpty(directory);
+            if (!Directory.Exists(directory)) throw new InvalidOperationException("Resp.Scripting.FunctionDirectory '" + directory + "' does not exist.");
+            string[] files = Directory.GetFiles(directory, "*.lua");
+            Array.Sort(files, StringComparer.Ordinal);
+            using (ScriptSlot slot = await EnterAsync(access, token).ConfigureAwait(false))
+            {
+                foreach (string file in files)
+                {
+                    try
+                    {
+                        List<FunctionLibrary> library = new List<FunctionLibrary> { await Functions.CompileAsync(await File.ReadAllBytesAsync(file, token).ConfigureAwait(false), Limits(), token).ConfigureAwait(false) };
+                        await Functions.ChangeAsync(access.Scope, catalog => catalog.With(library, false), Limits(), token).ConfigureAwait(false);
+                    }
+                    catch (Exception e) when (e is CommandException || e is IOException || e is UnauthorizedAccessException)
+                    {
+                        throw new InvalidOperationException("The function library '" + file + "' could not be loaded: " + e.Message, e);
+                    }
+                }
+            }
+            return files.Length;
         }
 
         /// <summary>

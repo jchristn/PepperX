@@ -236,6 +236,7 @@ curl -X POST http://127.0.0.1:8000/v1.0/backups/bkp_01JNIGHTLY/restore \
 | `TargetContainer` | none | Restore into this container, created if missing. Without it, each object goes back to the container it came from. |
 | `SourceContainer` | none | For a whole-node backup, restore only this container (by its name at backup time). Unknown name: `400`. |
 | `ClearTarget` | `false` | Delete every object in each target container first, so it holds exactly the backup's objects. |
+| `Functions` | `Append` | Function libraries of a whole-node backup. `Append` adds them, and answers `409` and restores nothing when a library or function of the same name has other code. `Replace` replaces libraries of the same name, `Flush` deletes the existing ones first, and `Skip` leaves them alone. Not used with `SourceContainer` or `TargetContainer`. |
 
 A whole-node backup that holds more than one container can be restored into a `TargetContainer` only
 with `SourceContainer` naming one of them; otherwise `400`.

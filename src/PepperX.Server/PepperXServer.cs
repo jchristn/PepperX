@@ -431,9 +431,10 @@ namespace PepperX.Server
                 Blocking = new BlockingRegistry(_Events, cluster ? _Db.Events : null, _NodeId, _Logging);
                 await Blocking.StartAsync(token).ConfigureAwait(false);
                 KeyspaceNotifier = new RespKeyspaceNotifier(_Settings.Resp, PubSub, _Events, _Db, _Logging);
-                _RespHandler = new RespProtocolHandler(containers, _Db, _Settings, _DataTypes, _MemoryStore, _Logging, _NodeId, PubSub, Blocking);
+                _RespHandler = new RespProtocolHandler(containers, _Db, _Settings, _DataTypes, _MemoryStore, _Logging, _NodeId, PubSub, Blocking, _Storage);
                 _RespHandler.AttachAnalytics(analyticsHost);
                 _AnalyticsGauges.Resp = _RespHandler;
+                await _RespHandler.LoadFunctionDirectoryAsync(token).ConfigureAwait(false);
                 _RespHandler.Start();
                 _Logging.Info(_Header + "RESP listener started on port " + _Settings.Resp.Port);
                 _Logging.Info(_Header + DescribeScripting(_Settings.Resp.Scripting));

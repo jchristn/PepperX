@@ -6,8 +6,10 @@ namespace PepperX.Core.Scripting.Functions
     using System.Threading.Tasks;
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Models;
     using PepperX.Core.Scripting.Host;
     using PepperX.Core.Settings;
+    using PepperX.Core.Storage;
 
     /// <summary>
     /// The function libraries of a node. With a shared store, every use first compares the epoch of its scope, so that a library
@@ -30,6 +32,7 @@ namespace PepperX.Core.Scripting.Functions
         private readonly ScriptHost _Host;
         private readonly ScriptingSettings _Settings;
         private readonly IFunctionMethods? _Store;
+        private readonly IExtentStorageDriver? _Storage;
         private readonly object _Sync = new object();
         private readonly Dictionary<string, LinkedListNode<KeyValuePair<string, FunctionCatalog>>> _Catalogs = new Dictionary<string, LinkedListNode<KeyValuePair<string, FunctionCatalog>>>(StringComparer.Ordinal);
         private readonly LinkedList<KeyValuePair<string, FunctionCatalog>> _Recent = new LinkedList<KeyValuePair<string, FunctionCatalog>>();
@@ -46,11 +49,13 @@ namespace PepperX.Core.Scripting.Functions
         /// <param name="host">Compiles libraries.</param>
         /// <param name="settings">Settings.</param>
         /// <param name="store">Libraries of all nodes, or null when this process has the only copy.</param>
-        internal FunctionService(ScriptHost host, ScriptingSettings settings, IFunctionMethods? store)
+        /// <param name="storage">Extent storage, which gets a copy for metadata rebuilds, or null.</param>
+        internal FunctionService(ScriptHost host, ScriptingSettings settings, IFunctionMethods? store, IExtentStorageDriver? storage = null)
         {
             _Host = host ?? throw new ArgumentNullException(nameof(host));
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Store = store;
+            _Storage = storage;
             for (int i = 0; i < _Changing.Length; i++) _Changing[i] = new SemaphoreSlim(1, 1);
         }
 
@@ -73,12 +78,12 @@ namespace PepperX.Core.Scripting.Functions
             if (_Store == null) return known;
             if (await _Store.ReadEpochAsync(scope, token).ConfigureAwait(false) == known.Epoch) return known;
 
-            FunctionLibrarySet stored = await _Store.ReadAsync(scope, token).ConfigureAwait(false);
+            FunctionLibraryManifest stored = await _Store.ReadAsync(scope, token).ConfigureAwait(false);
             List<FunctionLibrary> libraries = new List<FunctionLibrary>();
-            foreach (KeyValuePair<string, byte[]> entry in stored.Libraries)
+            foreach (FunctionLibraryRecord entry in stored.Libraries)
             {
-                FunctionLibrary? same = known.Libraries.GetValueOrDefault(entry.Key);
-                if (same == null || !same.Source.AsSpan().SequenceEqual(entry.Value)) same = await CompileAsync(entry.Value, limits, token).ConfigureAwait(false);
+                FunctionLibrary? same = known.Libraries.GetValueOrDefault(entry.Name);
+                if (same == null || !same.Source.AsSpan().SequenceEqual(entry.Code)) same = await CompileAsync(entry.Code, limits, token).ConfigureAwait(false);
                 libraries.Add(same);
             }
             FunctionCatalog catalog = new FunctionCatalog(stored.Epoch, libraries);
@@ -211,20 +216,37 @@ namespace PepperX.Core.Scripting.Functions
                 }
 
                 List<string> removed = new List<string>();
-                Dictionary<string, byte[]> stored = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+                List<FunctionLibraryRecord> stored = new List<FunctionLibraryRecord>();
                 foreach (string name in before.Libraries.Keys)
                 {
                     if (!after.Libraries.ContainsKey(name)) removed.Add(name);
                 }
                 foreach (FunctionLibrary library in after.Libraries.Values)
                 {
-                    if (before.Libraries.GetValueOrDefault(library.Name) != library) stored[library.Name] = library.Source;
+                    if (before.Libraries.GetValueOrDefault(library.Name) != library) stored.Add(ToRecord(library));
                 }
                 // The next use reads the result. Keeping it here as well could overtake a later change of another node.
-                if (await _Store.ChangeAsync(scope, before.Epoch, removed, stored, null, token).ConfigureAwait(false)) return;
+                if (await _Store.ChangeAsync(scope, before.Epoch, removed, stored, (epoch, writeToken) => WriteManifestAsync(scope, epoch, after, writeToken), token).ConfigureAwait(false)) return;
                 await Task.Delay(Random.Shared.Next(1, 5 * (attempt + 1)), token).ConfigureAwait(false);
             }
             throw new CommandException("ERR the function libraries are being changed by others; try again");
+        }
+
+        private static FunctionLibraryRecord ToRecord(FunctionLibrary library)
+        {
+            FunctionLibraryRecord record = new FunctionLibraryRecord { Name = library.Name, Code = library.Source };
+            foreach (ScriptDefinition function in library.Functions.Values) record.Functions.Add(function.Label);
+            return record;
+        }
+
+        // The database holds the lock of the scope meanwhile, so an older copy never replaces a newer one. If the commit fails after
+        // this, the copy is one change ahead until the next change.
+        private async Task WriteManifestAsync(string scope, long epoch, FunctionCatalog catalog, CancellationToken token)
+        {
+            if (_Storage == null) return;
+            FunctionLibraryManifest manifest = new FunctionLibraryManifest { Scope = scope, Epoch = epoch };
+            foreach (FunctionLibrary library in catalog.Libraries.Values) manifest.Libraries.Add(ToRecord(library));
+            await _Storage.WriteFunctionManifestAsync(manifest, token).ConfigureAwait(false);
         }
 
         private bool TryReplace(string scope, FunctionCatalog before, FunctionCatalog after)
@@ -242,7 +264,6 @@ namespace PepperX.Core.Scripting.Functions
         {
             lock (_Sync)
             {
-                if (_Catalogs.TryGetValue(scope, out LinkedListNode<KeyValuePair<string, FunctionCatalog>>? node) && node.Value.Value.Epoch >= catalog.Epoch) return;
                 Set(scope, catalog);
                 // The store has them all, so this node may forget those of scopes that were not used for longest.
                 while (_Bytes > _Settings.MaxCacheBytes * _CachedBytesFactor && _Recent.First != null && _Recent.First != _Recent.Last)

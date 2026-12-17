@@ -964,7 +964,9 @@ Things to know when you write scripts:
 
 `FUNCTION LOAD|DELETE|LIST|STATS|DUMP|RESTORE|FLUSH|KILL|HELP`, `FCALL`, and `FCALL_RO` work as in Redis 8.12. `FUNCTION DUMP` writes
 Redis's format, so libraries move between Redis and PepperX in both directions. In Durable mode a library is in PostgreSQL and
-every node uses it as soon as `FUNCTION LOAD` has answered. In Memory mode it is gone after a restart.
+every node uses it as soon as `FUNCTION LOAD` has answered. In Memory mode it is gone after a
+restart, unless it is a `.lua` file in `Resp.Scripting.FunctionDirectory`: the node loads those when it starts, and does not start if
+one is not valid. A backup of the whole node includes all libraries, and `rehydrate --mode Rebuild` puts them back.
 
 **One difference from Redis:** the local variables of a library do not keep their values between calls. Each call starts with the
 values that the library had when it was loaded. In Redis a counter in such a variable goes on until the server restarts. Keep such
@@ -987,6 +989,7 @@ The limits are in `Resp.Scripting`:
 | `MaxReplyDepth` | 128 | Nesting of the reply |
 | `MaxCachedScripts` | 500 | Scripts kept from `EVAL`. The oldest go first; those from `SCRIPT LOAD` stay until `SCRIPT FLUSH` |
 | `MaxCacheBytes` | 64 MiB | Source size of all kept scripts, and of all function libraries |
+| `FunctionDirectory` | empty | Memory mode: directory with function libraries to load at the start |
 
 The environment variables `PEPPERX_RESP_SCRIPTING_ENABLED`, `_MAX_DURATION_MS`, `_BUSY_REPLY_THRESHOLD_MS`, `_MAX_CONCURRENT`,
 `_MAX_MEMORY_BYTES`, `_MAX_TOTAL_MEMORY_BYTES`, and `_MAX_COMMANDS` (all with the prefix `PEPPERX_RESP_SCRIPTING`) set the ones

@@ -7,11 +7,14 @@ namespace PepperX.Core.Storage.Disk
     using System.Diagnostics;
     using System.IO;
     using System.Runtime.CompilerServices;
+    using System.Security.Cryptography;
+    using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
     using Microsoft.Win32.SafeHandles;
     using PepperX.Core.Enums;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Models;
     using PepperX.Core.Serialization;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage.Format;
@@ -53,6 +56,7 @@ namespace PepperX.Core.Storage.Disk
         private const string _TempDirName = ".tmp";
         private const string _MultipartDirName = ".multipart";
         private const string _BackupDirName = ".backups";
+        private const string _FunctionDirName = ".functions";
         private const int _CopyBufferBytes = 81920;
 
         // Payloads up to this size are read whole, hashed, and written with one file create and one write. Larger ones
@@ -686,6 +690,7 @@ namespace PepperX.Core.Storage.Disk
                 if (String.Equals(Path.GetFileName(dir), _TempDirName, StringComparison.Ordinal)) continue;
                 if (String.Equals(Path.GetFileName(dir), _MultipartDirName, StringComparison.Ordinal)) continue;
                 if (String.Equals(Path.GetFileName(dir), _BackupDirName, StringComparison.Ordinal)) continue;
+                if (String.Equals(Path.GetFileName(dir), _FunctionDirName, StringComparison.Ordinal)) continue;
 
                 string path = Path.Combine(dir, _ManifestFile);
                 if (!File.Exists(path)) continue;
@@ -696,6 +701,34 @@ namespace PepperX.Core.Storage.Disk
             }
 
             return results;
+        }
+
+        /// <inheritdoc />
+        public async Task WriteFunctionManifestAsync(FunctionLibraryManifest manifest, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(manifest);
+            string dir = Path.Combine(_Root, _FunctionDirName);
+            EnsureDirectory(dir);
+            Directory.CreateDirectory(_TempDir);
+
+            // A scope can hold any character, so the file is named by its hash.
+            string name = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.Scope)));
+            string temp = Path.Combine(_TempDir, name + "." + Guid.NewGuid().ToString("N") + ".functions.tmp");
+            await WriteTextDurablyAsync(temp, Path.Combine(dir, name + ".json"), _Serializer.SerializeJson(manifest, true) ?? "{}", token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<FunctionLibraryManifest>> ReadAllFunctionManifestsAsync(CancellationToken token = default)
+        {
+            List<FunctionLibraryManifest> manifests = new List<FunctionLibraryManifest>();
+            string dir = Path.Combine(_Root, _FunctionDirName);
+            if (!Directory.Exists(dir)) return manifests;
+            foreach (string path in Directory.EnumerateFiles(dir, "*.json"))
+            {
+                FunctionLibraryManifest? manifest = _Serializer.DeserializeJson<FunctionLibraryManifest>(await File.ReadAllTextAsync(path, token).ConfigureAwait(false));
+                if (manifest != null) manifests.Add(manifest);
+            }
+            return manifests;
         }
 
         /// <summary>

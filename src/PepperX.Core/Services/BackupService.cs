@@ -76,6 +76,7 @@ namespace PepperX.Core.Services
         private readonly string _Header = "[BackupService] ";
         private readonly IMetadataDatabaseDriver _Db;
         private readonly IExtentStorageDriver _Storage;
+        private readonly FunctionBackupService? _Functions = null;
         private readonly BackupSettings _Settings;
         private readonly ContainerService _Containers;
         private readonly ObjectDeleteService _Deletes;
@@ -118,6 +119,7 @@ namespace PepperX.Core.Services
             _Snapshots = snapshots;
             _Events = events;
             _NodeId = nodeId;
+            if (db.Functions != null) _Functions = new FunctionBackupService(db.Functions, storage);
             _Logging = logging;
         }
 
@@ -369,6 +371,10 @@ namespace PepperX.Core.Services
                     }
                 }
 
+                // Before the objects, so that a conflict leaves everything as it was.
+                if (_Functions != null && export.Functions.Count > 0 && String.IsNullOrEmpty(request.SourceContainer) && String.IsNullOrEmpty(request.TargetContainer))
+                    result.FunctionLibrariesRestored = await _Functions.RestoreAsync(export.Functions, request.Functions, token).ConfigureAwait(false);
+
                 HashSet<string> distinctTargets = new HashSet<string>(StringComparer.Ordinal);
                 foreach (Container target in targets.Values)
                 {
@@ -601,7 +607,8 @@ namespace PepperX.Core.Services
                 exported.ExtentCount = references.Count;
                 exported.PlannedObjects = captured.ObjectCount;
                 exported.ProcessedObjects = captured.ObjectCount;
-                await sink.CloseAsync(_Serializer.SerializeJson(containers) ?? "[]", _Serializer.SerializeJson(exported) ?? "{}").ConfigureAwait(false);
+                List<FunctionLibraryManifest> functions = _Functions != null && String.IsNullOrEmpty(backup.ContainerId) ? await _Functions.ReadAllAsync(token).ConfigureAwait(false) : new List<FunctionLibraryManifest>();
+                await sink.CloseAsync(_Serializer.SerializeJson(containers) ?? "[]", _Serializer.SerializeJson(functions) ?? "[]", _Serializer.SerializeJson(exported) ?? "{}").ConfigureAwait(false);
 
                 string location;
                 using (FileStream input = new FileStream(temp, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.Asynchronous))
@@ -1003,11 +1010,13 @@ namespace PepperX.Core.Services
                 _First = true;
             }
 
-            internal async Task CloseAsync(string containersJson, string backupJson)
+            internal async Task CloseAsync(string containersJson, string functionsJson, string backupJson)
             {
                 if (_Writer == null) throw new InvalidOperationException("The export is not open.");
                 await _Writer.WriteAsync("],\"Containers\":").ConfigureAwait(false);
                 await _Writer.WriteAsync(containersJson).ConfigureAwait(false);
+                await _Writer.WriteAsync(",\"Functions\":").ConfigureAwait(false);
+                await _Writer.WriteAsync(functionsJson).ConfigureAwait(false);
                 await _Writer.WriteAsync(",\"Backup\":").ConfigureAwait(false);
                 await _Writer.WriteAsync(backupJson).ConfigureAwait(false);
                 await _Writer.WriteAsync("}").ConfigureAwait(false);

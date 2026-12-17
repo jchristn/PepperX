@@ -62,10 +62,27 @@ namespace PepperX.Core.Models
             }
         }
 
+        /// <summary>
+        /// The function libraries of every script scope, in a backup of the whole node. Exports of earlier versions have none.
+        /// Never null.
+        /// </summary>
+        public List<FunctionLibraryManifest> Functions
+        {
+            get
+            {
+                return _Functions;
+            }
+            set
+            {
+                _Functions = value ?? new List<FunctionLibraryManifest>();
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
+        private List<FunctionLibraryManifest> _Functions = new List<FunctionLibraryManifest>();
         private Backup _Backup = new Backup();
         private List<ContainerManifest> _Containers = new List<ContainerManifest>();
         private List<BackupObjectRecord> _Objects = new List<BackupObjectRecord>();

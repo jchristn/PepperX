@@ -5,6 +5,7 @@ namespace PepperX.Core.Storage
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
+    using PepperX.Core.Models;
     using PepperX.Core.Storage.Format;
 
     /// <summary>
@@ -264,6 +265,21 @@ namespace PepperX.Core.Storage
         /// <param name="token">Cancellation token.</param>
         /// <returns>All manifests found in storage.</returns>
         Task<IReadOnlyList<ContainerManifest>> ReadAllContainerManifestsAsync(CancellationToken token = default);
+
+        /// <summary>
+        /// Write or overwrite the function libraries of a script scope atomically.
+        /// </summary>
+        /// <param name="manifest">Libraries.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task WriteFunctionManifestAsync(FunctionLibraryManifest manifest, CancellationToken token = default) => Task.CompletedTask;
+
+        /// <summary>
+        /// Read the function libraries of every script scope.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Libraries by scope.</returns>
+        Task<IReadOnlyList<FunctionLibraryManifest>> ReadAllFunctionManifestsAsync(CancellationToken token = default) => Task.FromResult<IReadOnlyList<FunctionLibraryManifest>>(Array.Empty<FunctionLibraryManifest>());
 
         /// <summary>
         /// Delete a container's directory, including its manifest and any remaining extents.

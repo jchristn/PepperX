@@ -857,6 +857,7 @@ namespace PepperX.Core.Database.Postgresql
                     scope varchar(128) NOT NULL,
                     name text NOT NULL,
                     engine varchar(32) NOT NULL,
+                    functions text[] NOT NULL,
                     code bytea NOT NULL,
                     created_utc timestamptz NOT NULL DEFAULT now(),
                     updated_utc timestamptz NOT NULL DEFAULT now(),

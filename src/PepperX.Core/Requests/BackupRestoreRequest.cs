@@ -1,5 +1,7 @@
 namespace PepperX.Core.Requests
 {
+    using PepperX.Core.Enums;
+
     /// <summary>
     /// Request body to restore a backup (D37). Restored objects reference the backup's extents; no payload is copied.
     /// </summary>
@@ -26,6 +28,12 @@ namespace PepperX.Core.Requests
         /// objects are left alone.
         /// </summary>
         public bool ClearTarget { get; set; } = false;
+
+        /// <summary>
+        /// What happens with the function libraries of a whole-node backup. They are restored only when neither
+        /// <see cref="SourceContainer"/> nor <see cref="TargetContainer"/> is set. Default: <c>Append</c>.
+        /// </summary>
+        public FunctionRestoreModeEnum Functions { get; set; } = FunctionRestoreModeEnum.Append;
 
         #endregion
 

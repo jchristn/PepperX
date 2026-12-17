@@ -27,6 +27,7 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.Scripting.Host;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
+    using PepperX.Core.Storage;
     using PepperX.Core.Telemetry;
     using PepperX.Server.Analytics;
     using RedisResp;
@@ -206,8 +207,9 @@ namespace PepperX.Server.Api.Resp
         /// <param name="nodeId">Node id.</param>
         /// <param name="broker">The node's pub/sub broker, or null for a private in-process one.</param>
         /// <param name="blocking">The node's blocking registry, or null for a private single-node one.</param>
+        /// <param name="storage">Extent storage, which gets a copy of the function libraries, or null.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public RespProtocolHandler(ContainerService containers, IMetadataDatabaseDriver db, PepperXSettings settings, IDataTypeEngine engine, MemoryStore? store, LoggingModule? logging, string nodeId = "", IPubSubBroker? broker = null, BlockingRegistry? blocking = null)
+        public RespProtocolHandler(ContainerService containers, IMetadataDatabaseDriver db, PepperXSettings settings, IDataTypeEngine engine, MemoryStore? store, LoggingModule? logging, string nodeId = "", IPubSubBroker? broker = null, BlockingRegistry? blocking = null, IExtentStorageDriver? storage = null)
         {
             _OwnsBroker = broker == null;
             _OwnsBlocking = blocking == null;
@@ -235,7 +237,7 @@ namespace PepperX.Server.Api.Resp
             if (db.Scripts != null) _ScriptCluster = new ScriptCluster(db.Events, db.Nodes, _NodeId, logging);
             int states = Math.Max(Environment.ProcessorCount, _RespSettings.Scripting.MaxConcurrent);
             ScriptHost host = new ScriptHost(_Table, new RespScriptServer(this, _Server, _PubSub, logging), RespInfoBuilder.RedisVersion, states);
-            _Scripts = new ScriptAccess(new ScriptService(host, _RespSettings.Scripting, db.Scripts, _ScriptCluster, db.Functions), String.Empty, null);
+            _Scripts = new ScriptAccess(new ScriptService(host, _RespSettings.Scripting, db.Scripts, _ScriptCluster, db.Functions, storage), String.Empty, null);
             // A script keeps its thread while it computes. With this many more threads at once, scripts cannot hold up the
             // commands of other clients, and the operating system divides the processors between them.
             ThreadPool.GetMinThreads(out int workers, out int completions);
@@ -548,6 +550,25 @@ namespace PepperX.Server.Api.Resp
             if (recorder == null || !recorder.Enabled) return;
             recorder.RecordDimension(AnalyticsDimensionKindEnum.ScriptCommand, AnalyticsProtocolEnum.Resp, spec.Name);
             if (spec.KeySpecs.Count > 0 && args.Count > 1 && recorder.CaptureKeys && recorder.ShouldSampleKey()) recorder.RecordKey(containerId, args[1]);
+        }
+
+        /// <summary>
+        /// Load the function libraries of <c>Resp.Scripting.FunctionDirectory</c>. Call this before <see cref="Start"/>.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="InvalidOperationException">The directory or a file in it is not valid.</exception>
+        internal async Task LoadFunctionDirectoryAsync(CancellationToken token)
+        {
+            string directory = _RespSettings.Scripting.FunctionDirectory;
+            if (_Scripts == null || directory.Length == 0) return;
+            if (_Store == null)
+            {
+                _Logging?.Warn("[RespProtocolHandler] Resp.Scripting.FunctionDirectory is ignored: in Durable mode libraries survive a restart");
+                return;
+            }
+            int loaded = await _Scripts.Service.LoadDirectoryAsync(_Scripts, directory, token).ConfigureAwait(false);
+            _Logging?.Info("[RespProtocolHandler] loaded " + loaded + " function libraries from " + directory);
         }
 
         /// <summary>

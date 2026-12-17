@@ -31,6 +31,16 @@ namespace PepperX.Core.Responses
         public long ExtentsDiscovered { get; set; } = 0;
 
         /// <summary>
+        /// Number of function libraries discovered in storage.
+        /// </summary>
+        public long FunctionLibrariesDiscovered { get; set; } = 0;
+
+        /// <summary>
+        /// Number of function libraries put back into the database. Those of a script scope that it knows are left alone.
+        /// </summary>
+        public long FunctionLibrariesRestored { get; set; } = 0;
+
+        /// <summary>
         /// Number of database rows added.
         /// </summary>
         public long RowsAdded { get; set; } = 0;

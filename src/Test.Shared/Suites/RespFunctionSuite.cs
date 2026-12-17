@@ -2,10 +2,18 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.IO;
+    using System.Net;
+    using System.Net.Http;
     using System.Text;
+    using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
+    using PepperX.Core.Models;
+    using PepperX.Core.Responses;
+    using PepperX.Core.Services;
+    using PepperX.Core.Storage.Disk;
     using Touchstone.Core;
 
     /// <summary>
@@ -20,7 +28,8 @@ namespace Test.Shared.Suites
         /// </summary>
         public static IReadOnlyDictionary<string, string> MemorySkips { get; } = new Dictionary<string, string>
         {
-            { "T-FUNC-20", "Durable only (two nodes)" }
+            { "T-FUNC-20", "Durable only (two nodes)" },
+            { "T-FUNC-21", "Durable only (backups and rebuild)" }
         };
 
         #endregion
@@ -502,11 +511,55 @@ a EXEC
 a FUNCTION FLUSH
 ");
 
+            Parity(cases, "T-FUNC-06", "Parity: FUNCTION RESTORE and DUMP with Redis's payloads, compressed ones too", @"
+a FUNCTION FLUSH
+a FUNCTION RESTORE ""\xf5@A#!lua name=a\x0aredis.register_function(\x22f\x22,function() return 1 end)\x11\x00o\x18\xba\xea4\xa4m\x80""
+a FUNCTION LIST WITHCODE
+a FUNCTION RESTORE ""\xf5@A#!lua name=a\x0aredis.register_function(\x22f\x22,function() return 1 end)\x11\x00o\x18\xba\xea4\xa4m\x80""
+a FUNCTION LIST WITHCODE
+a FUNCTION RESTORE ""\xf5@A#!lua name=a\x0aredis.register_function(\x22f\x22,function() return 1 end)\x11\x00o\x18\xba\xea4\xa4m\x80"" REPLACE
+a FUNCTION LIST WITHCODE
+a FUNCTION RESTORE ""\xf5@A#!lua name=a\x0aredis.register_function(\x22f\x22,function() return 1 end)\x11\x00o\x18\xba\xea4\xa4m\x80"" append
+a FUNCTION LIST WITHCODE
+a FUNCTION RESTORE ""\xf5@A#!lua name=a\x0aredis.register_function(\x22f\x22,function() return 1 end)\x11\x00o\x18\xba\xea4\xa4m\x80"" FLUSH
+a FUNCTION LIST WITHCODE
+a FCALL f 0
+a FUNCTION DUMP
+a FUNCTION RESTORE ""\xf5@A#!lua name=a\x0aredis.register_function(\x22f\x22,function() return 1 end)\xf5@A#!lua name=b\x0aredis.register_function(\x22f\x22,function() return 1 end)\x11\x00\xbb\x8c$mh\x8f\x17\xf9"" FLUSH
+a FUNCTION LIST WITHCODE
+a FUNCTION RESTORE ""\xf5@A#!lua name=a\x0aredis.register_function(\x22f\x22,function() return 1 end)\xf5@A#!lua name=a\x0aredis.register_function(\x22f\x22,function() return 1 end)\x11\x00\xfc\x22\xa3h\xd1$\xf6\xcf"" FLUSH
+a FUNCTION LIST WITHCODE
+a FUNCTION RESTORE ""\xf5@A#!lua name=b\x0aredis.register_function(\x22f\x22,function() return 1 end)\x11\x00(\xb6=\xef\x8d\x0f\x8c\xb6"" REPLACE
+a FUNCTION LIST WITHCODE
+a FUNCTION RESTORE ""\xf5\x10#!lua name=q\x0ax x\x11\x00>$E\xf3\xae\x00\xa6/"" FLUSH
+a FUNCTION LIST WITHCODE
+a FUNCTION RESTORE ""\xf5\x03x x\x11\x00J\x1b\x97\x9cu\xf4\xa4*"" FLUSH
+a FUNCTION LIST WITHCODE
+a FUNCTION RESTORE ""\xf6@A#!lua name=a\x0aredis.register_function(\x22f\x22,function() return 1 end)\x11\x00\xac3J]\xf3\x87\xb1\xd8"" FLUSH
+a FUNCTION LIST WITHCODE
+a FUNCTION RESTORE ""\x00@A#!lua name=a\x0aredis.register_function(\x22f\x22,function() return 1 end)\x11\x00\x01\x8dL`\x8cN\x08M"" FLUSH
+a FUNCTION LIST WITHCODE
+a FUNCTION RESTORE ""\xf5@A#!lua name=a\x0aredis.register_function(\x22f\x22,function() return 1 end)\x11\x00o\x18\xba\xea4\xa4m""
+a FUNCTION LIST WITHCODE
+a FUNCTION RESTORE ""\xf5@A#!lua name=a\x0aredis.register_function(\x22f\x22,function() return 1 end)c\x00i\xea\xb9\x93b`hc"" REPLACE
+a FUNCTION LIST WITHCODE
+a FUNCTION RESTORE ""\xf5@A#!lua name=a\x0aredis.register_function(\x22f\x22,function() return 1 end)\x09\x00(P\xfc\xb2\x8c)L\x8d"" REPLACE
+a FUNCTION LIST WITHCODE
+a FUNCTION RESTORE ""\x11\x00\xca!K\xd4\xe3t\xe0f"" FLUSH
+a FUNCTION LIST WITHCODE
+a FUNCTION RESTORE ""\xf5A\x87#!lua name=big\x0a-- comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment comment \x0aredis.register_function(\x22g\x22,function() return 2 end)\x11\x000\xbdb\xe9\xc6\x15\xb2y""
+a FUNCTION LIST WITHCODE
+a FCALL g 0
+a FUNCTION DUMP
+a FUNCTION FLUSH
+");
             cases.Add(Pepper("T-FUNC-10", "Every call starts with the library's first local variables", FreshAsync));
             cases.Add(Pepper("T-FUNC-11", "FUNCTION STATS shows a running function and FUNCTION KILL stops it; SCRIPT KILL does not", KillAsync));
             cases.Add(Pepper("T-FUNC-12", "A library that does not end, or uses too much memory, is refused", EndlessLoadAsync));
             cases.Add(Pepper("T-FUNC-13", "Many clients load libraries at the same time and none is lost", ConcurrentAsync));
             cases.Add(Pepper("T-FUNC-20", "A library loaded, replaced, or deleted on one node is so on the other at once", TwoNodesAsync));
+            cases.Add(Pepper("T-FUNC-21", "Libraries are in a full backup, and a metadata rebuild puts them back", BackupAsync));
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-FUNC-30", "T-FUNC-30: Memory mode loads FunctionDirectory, and a bad file stops the start and is named", DirectoryAsync));
             return new TestSuiteDescriptor(SuiteId, "Functions over RESP", cases);
         }
 
@@ -623,6 +676,90 @@ a FUNCTION FLUSH
             }
             Check.Equal("+OK\r\n", await b.CommandAsync("FUNCTION", "DELETE", "nodes").ConfigureAwait(false), "delete");
             Check.Equal("-ERR Function not found\r\n", await a.CommandAsync("FCALL", "nodes_f", "0").ConfigureAwait(false), "deleted");
+        }
+
+        private static async Task<JsonElement> PostAsync(HttpClient client, string path, string body, HttpStatusCode expected, CancellationToken token)
+        {
+            using HttpResponseMessage response = await client.PostAsync(path, new StringContent(body, Encoding.UTF8, "application/json"), token).ConfigureAwait(false);
+            string text = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+            Check.Equal(expected, response.StatusCode, path + " " + body + ": " + text);
+            using JsonDocument document = JsonDocument.Parse(text);
+            return document.RootElement.Clone();
+        }
+
+        private static async Task BackupAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            string root = String.Empty;
+            await using RestTestServer own = await RestTestServer.StartAsync(TestTargetEnum.Durable, false, true, false, false, settings => root = settings.Storage.Disk.RootDirectory, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(own.RespPort, token).ConfigureAwait(false);
+            await client.CommandAsync("FUNCTION", "LOAD", Library("one", "one_f", "return 1")).ConfigureAwait(false);
+            await client.CommandAsync("FUNCTION", "LOAD", Library("two", "two_f", "return 2")).ConfigureAwait(false);
+            string id = (await PostAsync(own.Client, "/v1.0/backups", "{\"Name\":\"functions\"}", HttpStatusCode.Created, token).ConfigureAwait(false)).GetProperty("Id").GetString()!;
+            string restore = "/v1.0/backups/" + id + "/restore";
+
+            Check.Equal(0L, (await PostAsync(own.Client, restore, "{}", HttpStatusCode.OK, token).ConfigureAwait(false)).GetProperty("FunctionLibrariesRestored").GetInt64(), "the same libraries are no conflict");
+            await client.CommandAsync("FUNCTION", "DELETE", "two").ConfigureAwait(false);
+            Check.Equal(1L, (await PostAsync(own.Client, restore, "{}", HttpStatusCode.OK, token).ConfigureAwait(false)).GetProperty("FunctionLibrariesRestored").GetInt64(), "the deleted one comes back");
+            Check.Equal(":2\r\n", await client.CommandAsync("FCALL", "two_f", "0").ConfigureAwait(false), "and runs");
+
+            await client.CommandAsync("FUNCTION", "LOAD", "REPLACE", Library("one", "one_f", "return 11")).ConfigureAwait(false);
+            await PostAsync(own.Client, restore, "{}", HttpStatusCode.Conflict, token).ConfigureAwait(false);
+            Check.Equal(":11\r\n", await client.CommandAsync("FCALL", "one_f", "0").ConfigureAwait(false), "a conflict changes nothing");
+            await PostAsync(own.Client, restore, "{\"Functions\":\"Skip\"}", HttpStatusCode.OK, token).ConfigureAwait(false);
+            Check.Equal(":11\r\n", await client.CommandAsync("FCALL", "one_f", "0").ConfigureAwait(false), "skipped");
+            await PostAsync(own.Client, restore, "{\"Functions\":\"Replace\"}", HttpStatusCode.OK, token).ConfigureAwait(false);
+            Check.Equal(":1\r\n", await client.CommandAsync("FCALL", "one_f", "0").ConfigureAwait(false), "replaced");
+
+            await client.CommandAsync("FUNCTION", "LOAD", "REPLACE", Library("one", "other_f", "return 3")).ConfigureAwait(false);
+            await client.CommandAsync("FUNCTION", "LOAD", Library("three", "one_f", "return 33")).ConfigureAwait(false);
+            await PostAsync(own.Client, restore, "{\"Functions\":\"Replace\"}", HttpStatusCode.Conflict, token).ConfigureAwait(false);
+            await PostAsync(own.Client, restore, "{\"Functions\":\"Flush\"}", HttpStatusCode.OK, token).ConfigureAwait(false);
+            Check.Equal("*0\r\n", await client.CommandAsync("FUNCTION", "LIST", "LIBRARYNAME", "three").ConfigureAwait(false), "flushed");
+            Check.Equal(":1\r\n", await client.CommandAsync("FCALL", "one_f", "0").ConfigureAwait(false), "flushed and restored");
+
+            await DurableTestHelper.WithFreshDriverAsync(async fresh =>
+            {
+                DiskExtentStorageDriver storage = new DiskExtentStorageDriver(new PepperX.Core.Settings.DiskStorageSettings { RootDirectory = root });
+                RehydrationReport report = await new RehydrationService(fresh, storage).RehydrateAsync(RehydrationModeEnum.Rebuild, token).ConfigureAwait(false);
+                Check.Equal(2L, report.FunctionLibrariesRestored, "restored by the rebuild");
+                FunctionLibraryManifest rebuilt = await fresh.Functions!.ReadAsync(String.Empty, token).ConfigureAwait(false);
+                Check.Equal(2, rebuilt.Libraries.Count, "libraries");
+                Check.Equal(Library("one", "one_f", "return 1"), Encoding.UTF8.GetString(rebuilt.Libraries[0].Code), "code");
+                report = await new RehydrationService(fresh, storage).RehydrateAsync(RehydrationModeEnum.Repair, token).ConfigureAwait(false);
+                Check.Equal(0L, report.FunctionLibrariesRestored, "a scope that the database knows is left alone");
+            }, token).ConfigureAwait(false);
+        }
+
+        private static async Task DirectoryAsync(CancellationToken token)
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "pepperx-functions-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                await File.WriteAllTextAsync(Path.Combine(directory, "a.lua"), Library("dir_a", "dir_f", "return 'from a file'"), token).ConfigureAwait(false);
+                await File.WriteAllTextAsync(Path.Combine(directory, "readme.txt"), "not a library", token).ConfigureAwait(false);
+                await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Memory, false, true, false, false, settings => settings.Resp.Scripting.FunctionDirectory = directory, token).ConfigureAwait(false))
+                {
+                    using RespPushClient client = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+                    Check.Equal("$11\r\nfrom a file\r\n", await client.CommandAsync("FCALL", "dir_f", "0").ConfigureAwait(false), "loaded at start");
+                }
+
+                await File.WriteAllTextAsync(Path.Combine(directory, "b.lua"), "#!lua name=dir_b\nbad bad", token).ConfigureAwait(false);
+                string message = String.Empty;
+                try
+                {
+                    await using RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Memory, false, true, false, false, settings => settings.Resp.Scripting.FunctionDirectory = directory, token).ConfigureAwait(false);
+                }
+                catch (InvalidOperationException e)
+                {
+                    message = e.Message;
+                }
+                Check.True(message.Contains("b.lua", StringComparison.Ordinal) && message.Contains("Error compiling function", StringComparison.Ordinal), "the start fails and names the file: " + message);
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
         }
 
         #endregion
