@@ -73,6 +73,12 @@ namespace PepperX.Core.Database.Postgresql
         internal bool CommandIsReadOnly { get; set; } = false;
 
         /// <summary>
+        /// True when the session gives way to others, because it can run again: it waits only briefly for a lock that comes
+        /// before one it holds. Every deadlock has such a wait in it, and PostgreSQL would need a second to find it.
+        /// </summary>
+        internal bool GivesWay { get; set; } = false;
+
+        /// <summary>
         /// Every lock this session asked for, held or not: the next attempt after a conflict takes them all first.
         /// </summary>
         internal IReadOnlyCollection<long> RequestedLocks => _RequestedLocks;
@@ -87,6 +93,7 @@ namespace PepperX.Core.Database.Postgresql
         private ScriptLockShare? _Share = null;
         private long _Counted = 0;
         private readonly HashSet<long> _HeldLocks = new HashSet<long>();
+        private long _HighestLock = Int64.MinValue;
         private readonly HashSet<long> _RequestedLocks = new HashSet<long>();
         private readonly List<long> _CommandLocks = new List<long>();
         private Dictionary<string, Extent?>? _Prefetched = null;
@@ -156,7 +163,7 @@ namespace PepperX.Core.Database.Postgresql
                     object? result = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
                     if (result is DateTime dt) clock = dt;
                 }
-                foreach (long id in lockIds) _HeldLocks.Add(id);
+                foreach (long id in lockIds) Hold(id);
             }
 
             if (frozenNow.HasValue)
@@ -189,10 +196,13 @@ namespace PepperX.Core.Database.Postgresql
             // until it ends, so only new ones cost a round trip.
             long[] missing = MissingLocks(lockIds);
             if (missing.Length == 0) return;
+            bool briefly = MustGiveWay(missing);
+            if (briefly) await ExecuteAsync(KeyLockQueries.LimitWait, token).ConfigureAwait(false);
             await Pg.KeyLocks.AcquireIdsAsync(Connection, Transaction, missing, token).ConfigureAwait(false);
+            if (briefly) await ExecuteAsync(KeyLockQueries.UnlimitWait, token).ConfigureAwait(false);
             foreach (long id in missing)
             {
-                _HeldLocks.Add(id);
+                Hold(id);
                 _CommandLocks.Add(id);
             }
         }
@@ -250,9 +260,12 @@ namespace PepperX.Core.Database.Postgresql
                 if (_CommandHasSavepoint && _SavepointOpen) batch.BatchCommands.Add(new NpgsqlBatchCommand(EngineQueries.ReleaseSavepoint));
                 if (missing.Length > 0)
                 {
+                    bool briefly = MustGiveWay(missing);
+                    if (briefly) batch.BatchCommands.Add(new NpgsqlBatchCommand(KeyLockQueries.LimitWait));
                     NpgsqlBatchCommand locks = new NpgsqlBatchCommand(KeyLockQueries.AcquireMany);
                     locks.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = missing });
                     batch.BatchCommands.Add(locks);
+                    if (briefly) batch.BatchCommands.Add(new NpgsqlBatchCommand(KeyLockQueries.UnlimitWait));
                 }
                 if (_CommandHasSavepoint) batch.BatchCommands.Add(new NpgsqlBatchCommand(EngineQueries.Savepoint));
                 if (read)
@@ -283,7 +296,7 @@ namespace PepperX.Core.Database.Postgresql
                         // Errors of later statements surface here.
                     }
                 }
-                foreach (long id in missing) _HeldLocks.Add(id);
+                foreach (long id in missing) Hold(id);
                 if (_CommandHasSavepoint) _SavepointOpen = true;
                 _PrefetchedContainerId = container.Id;
                 _Prefetched = found;
@@ -314,6 +327,23 @@ namespace PepperX.Core.Database.Postgresql
             if (_Share == null) return;
             _Share.Take(_Counted, more);
             _Counted += more;
+        }
+
+        private void Hold(long id)
+        {
+            _HeldLocks.Add(id);
+            // Never lowered: a lock given back only makes the session give way more often.
+            if (id > _HighestLock) _HighestLock = id;
+        }
+
+        private bool MustGiveWay(long[] missing)
+        {
+            if (!GivesWay) return false;
+            foreach (long id in missing)
+            {
+                if (id < _HighestLock) return true;
+            }
+            return false;
         }
 
         private long[] MissingLocks(long[] lockIds)

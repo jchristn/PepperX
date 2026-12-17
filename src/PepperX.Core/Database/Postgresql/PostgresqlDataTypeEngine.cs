@@ -130,6 +130,7 @@ namespace PepperX.Core.Database.Postgresql
         private const string _UniqueViolation = "23505";
         private const string _ForeignKeyViolation = "23503";
         private const string _DeadlockDetected = "40P01";
+        private const string _LockNotAvailable = "55P03";
         private const int _UnlockedRetries = 100;
         private const string _SerializationFailure = "40001";
         private const string _OutOfSharedMemory = "53200";
@@ -377,7 +378,8 @@ namespace PepperX.Core.Database.Postgresql
         {
             if (error is ConcurrentModificationException) return true;
             if (!(error is PostgresException ex)) return false;
-            return ex.SqlState == _ForeignKeyViolation || ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected || ex.SqlState == _SerializationFailure;
+            return ex.SqlState == _ForeignKeyViolation || ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected || ex.SqlState == _LockNotAvailable ||
+                ex.SqlState == _SerializationFailure;
         }
 
         private async Task RollbackAsync(NpgsqlTransaction tx, PostgresqlEngineSession session)
