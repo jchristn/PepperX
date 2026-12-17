@@ -25,6 +25,12 @@ namespace PepperX.Core.Models
         /// </summary>
         public List<Extent> Released { get; } = new List<Extent>();
 
+        /// <summary>
+        /// Retained snapshots of structured values that are gone: only backups need them, and no row shares their files any more.
+        /// The caller marks the files, so that a rebuild from storage alone does not bring the values back.
+        /// </summary>
+        public List<Extent> ForBackupsOnly { get; } = new List<Extent>();
+
         #endregion
     }
 }

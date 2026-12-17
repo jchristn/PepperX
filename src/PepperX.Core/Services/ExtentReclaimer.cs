@@ -108,10 +108,11 @@ namespace PepperX.Core.Services
                 if (handled == 0) first = result.Outcome;
                 handled++;
 
-                if (result.Outcome == ExtentReclaimOutcomeEnum.Retained && result.Extent != null)
+                if (result.Outcome == ExtentReclaimOutcomeEnum.Retained && result.Extent != null && result.Extent.ValueType == ValueTypeEnum.String)
                 {
                     await MarkRetainedFileAsync(result.Extent, token).ConfigureAwait(false);
                 }
+                foreach (Extent snapshot in result.ForBackupsOnly) await MarkRetainedFileAsync(snapshot, token).ConfigureAwait(false);
                 foreach (Extent released in result.Released) queue.Enqueue(released.Id);
             }
 
@@ -177,6 +178,7 @@ namespace PepperX.Core.Services
                     return destroyed + await ReclaimManyAsync(next, token).ConfigureAwait(false);
                 }
                 destroyed += batch.Destroyed.Count;
+                foreach (Extent snapshot in batch.ForBackupsOnly) await MarkRetainedFileAsync(snapshot, token).ConfigureAwait(false);
                 destroyed += await ReclaimManyAsync(batch.Declined.ConvertAll(id => byId[id]), token).ConfigureAwait(false);
                 next = batch.Released;
             }
@@ -261,6 +263,7 @@ namespace PepperX.Core.Services
                     {
                         ExtentReclaimResult result = new ExtentReclaimResult { Extent = row, Outcome = ExtentReclaimOutcomeEnum.Destroyed };
                         result.Released.AddRange(together!.Released.FindAll(r => r.SourceExtentId == row.Id));
+                        result.ForBackupsOnly.AddRange(together.ForBackupsOnly.FindAll(r => r.SourceExtentId == row.Id));
                         item.Value.TrySetResult(result);
                         continue;
                     }
@@ -283,9 +286,9 @@ namespace PepperX.Core.Services
 
         private async Task MarkRetainedFileAsync(Extent row, CancellationToken token)
         {
-            // A retained string's file stays, but the object is gone: mark the file so a rebuild from storage alone
-            // does not bring it back. Snapshots and shared rows are never rebuilt as objects from their own file.
-            if (row.ValueType != ValueTypeEnum.String || !OwnsFile(row)) return;
+            // The file of a retained string, or of a snapshot that only a backup needs, stays, but the object is gone: mark the
+            // file so a rebuild from storage alone does not bring it back.
+            if (!OwnsFile(row)) return;
             try
             {
                 ExtentExpiryRecord record = new ExtentExpiryRecord { ExtentId = row.Id, ExpiresUtc = DateTime.UtcNow, UpdatedUtc = DateTime.UtcNow };
