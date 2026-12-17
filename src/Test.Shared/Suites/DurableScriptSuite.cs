@@ -5,6 +5,7 @@ namespace Test.Shared.Suites
     using System.Diagnostics;
     using System.Globalization;
     using System.IO;
+    using System.Linq;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -114,6 +115,41 @@ namespace Test.Shared.Suites
                 {
                     Check.Equal(expected[k].ToString(CultureInfo.InvariantCulture), await n.GetAsync(k, 0, "k" + k, ct), "k" + k + " holds every increment that was acknowledged (" + conflicts + " conflicts)");
                 }
+            }));
+
+            cases.Add(DurableNodePair.Case(SuiteId, "E5.3-OtherKeysEachTime", "Scripts that find other keys on each attempt, as the workers of a job queue do, all succeed on two nodes", async (n, ct) =>
+            {
+                // A retry cannot lock up front what it has not seen, so only giving way keeps these scripts from deadlocking again.
+                const int workers = 12;
+                const int rounds = 10;
+                int conflicts = 0;
+                long calls = 0;
+                await Task.WhenAll(Enumerable.Range(0, workers).Select(worker => Task.Run(async () =>
+                {
+                    Random random = new Random(worker);
+                    for (int i = 0; i < rounds; i++)
+                    {
+                        try
+                        {
+                            await RunAsync(n, worker, ct, async (s, t) =>
+                            {
+                                int[] order = Enumerable.Range(0, 6).ToArray();
+                                random.Shuffle(order);
+                                for (int k = 0; k < 3; k++) await AddOneAsync(s, "k" + order[k], t);
+                                return CommandReply.Ok;
+                            }).ConfigureAwait(false);
+                            Interlocked.Increment(ref calls);
+                        }
+                        catch (CommandException ex) when (ex.Message == Conflict)
+                        {
+                            Interlocked.Increment(ref conflicts);
+                        }
+                    }
+                }, ct)));
+                long sum = 0;
+                for (int k = 0; k < 6; k++) sum += Int64.Parse(await n.GetAsync(k, 0, "k" + k, ct) ?? "0", CultureInfo.InvariantCulture);
+                Check.Equal(calls * 3, sum, "increments");
+                Check.Equal(0, conflicts, "scripts that ran out of attempts, of " + (workers * rounds));
             }));
 
             cases.Add(DurableNodePair.Case(SuiteId, "E5.3-RecordedLocks", "A retry holds every lock the attempt before it used, under a new clock", async (n, ct) =>

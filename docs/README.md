@@ -21,6 +21,7 @@
 | [WEBSOCKETS_API.md](WEBSOCKETS_API.md) | Operations and change notifications over one WebSocket connection |
 | [MCP_API.md](MCP_API.md) | MCP tools for LLM agents, over HTTP and TCP |
 | [DATA_TYPES.md](DATA_TYPES.md) | Every data type, the JSON envelope, how each protocol reads and writes it |
+| [SCRIPTING.md](SCRIPTING.md) | Lua scripts and functions: examples, client libraries, job queues, limits, errors, differences from Redis |
 | [SEARCH.md](SEARCH.md) | The Query Engine (`FT.*`) |
 | **Elsewhere** | |
 | [DOCKERHUB_README.md](DOCKERHUB_README.md) | The Docker Hub page for the images |

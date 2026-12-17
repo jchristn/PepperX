@@ -143,9 +143,9 @@ Host ports are the defaults in `.env`. Every one of them is a Switchboard listen
 | Container | Image | Host port(s), through Switchboard | Inside the network | What it is |
 |---|---|---|---|---|
 | `pepperx-switchboard` | `jchristn77/switchboard:v7.6.1` | all of those below | | Load balancer and the only published container |
-| `pepperx-node-<n>` | `jchristn77/pepperx-server:v0.3.0` | `8000` REST (Swagger UI at `/swagger`), `8001` S3, `8002` WebSockets, `8003` MCP over HTTP (`/mcp`), `8004` MCP over TCP, `6379` RESP | `node:8000` to `node:8004`, `node:6379` | PepperX nodes (`PEPPERX_NODES`, 2 by default) |
+| `pepperx-node-<n>` | `jchristn77/pepperx-server:v0.4.0` | `8000` REST (Swagger UI at `/swagger`), `8001` S3, `8002` WebSockets, `8003` MCP over HTTP (`/mcp`), `8004` MCP over TCP, `6379` RESP | `node:8000` to `node:8004`, `node:6379` | PepperX nodes (`PEPPERX_NODES`, 2 by default) |
 | `pepperx-switchboard` | | `9000` management API | `switchboard:9000` | Switchboard's management API (`/_sb/v1.0/`) |
-| `pepperx-dashboard` | `jchristn77/pepperx-dashboard:v0.3.0` | `3000` | `dashboard:80` | PepperX dashboard (connect it to `http://127.0.0.1:8000`) |
+| `pepperx-dashboard` | `jchristn77/pepperx-dashboard:v0.4.0` | `3000` | `dashboard:80` | PepperX dashboard (connect it to `http://127.0.0.1:8000`) |
 | `pepperx-grafana` | `grafana/grafana:11.4.0` | `3001` | `grafana:3000` | Grafana (`telemetry` profile) |
 | `pepperx-switchboard-ui` | `jchristn77/switchboard-ui:v7.6.1` | `3002` | `switchboard-ui:80` | Switchboard dashboard (sign in to `http://127.0.0.1:9000`) |
 | `pepperx-postgres` | `postgres:17` | none | `postgres:5432` | Databases `pepperx` and `switchboard`; `max_connections` 600 |
@@ -174,8 +174,8 @@ else; see [Security](../docs/OPERATIONS.md#security). PepperX itself has none.
 
 | Service | Image |
 |---|---|
-| `node` | `jchristn77/pepperx-server:v0.3.0` (`PEPPERX_SERVER_IMAGE`:`PEPPERX_VERSION`) |
-| `dashboard` | `jchristn77/pepperx-dashboard:v0.3.0` (`PEPPERX_DASHBOARD_IMAGE`:`PEPPERX_VERSION`) |
+| `node` | `jchristn77/pepperx-server:v0.4.0` (`PEPPERX_SERVER_IMAGE`:`PEPPERX_VERSION`) |
+| `dashboard` | `jchristn77/pepperx-dashboard:v0.4.0` (`PEPPERX_DASHBOARD_IMAGE`:`PEPPERX_VERSION`) |
 | `switchboard` | `jchristn77/switchboard:v7.6.1` (`SWITCHBOARD_IMAGE`:`SWITCHBOARD_VERSION`) |
 | `switchboard-ui` | `jchristn77/switchboard-ui:v7.6.1` (`SWITCHBOARD_UI_IMAGE`:`SWITCHBOARD_VERSION`) |
 
@@ -474,7 +474,7 @@ The Memory stack's variables are in [Memory mode](#memory-mode), the Warden stac
 | `COMPOSE_PROFILES` | `telemetry` | Which optional services start ([Profiles](#profiles)). Empty for none |
 | `PEPPERX_PROJECT_NAME` | `pepperx` | Compose project of `compose.yaml`; prefixes containers, volumes, and the network |
 | `PEPPERX_NODES` | `2` | Node replicas. `--scale node=N` changes it at run time |
-| `PEPPERX_VERSION` | `v0.3.0` | Tag of `pepperx-server` and `pepperx-dashboard` |
+| `PEPPERX_VERSION` | `v0.4.0` | Tag of `pepperx-server` and `pepperx-dashboard` |
 | `PEPPERX_SERVER_IMAGE`, `PEPPERX_DASHBOARD_IMAGE` | `jchristn77/pepperx-server`, `jchristn77/pepperx-dashboard` | Image repositories, for running a local build |
 | `SWITCHBOARD_VERSION` | `v7.6.1` | Tag of `switchboard` and `switchboard-ui` (both stacks) |
 | `SWITCHBOARD_IMAGE`, `SWITCHBOARD_UI_IMAGE` | `jchristn77/switchboard`, `jchristn77/switchboard-ui` | |
@@ -489,6 +489,10 @@ The Memory stack's variables are in [Memory mode](#memory-mode), the Warden stac
 | `PEPPERX_DASHBOARD_SERVER_URL` | `http://127.0.0.1:8000` | Pre-filled on the dashboard's connect screen; keep in step with `PEPPERX_REST_PORT` |
 | `PEPPERX_MEMORY_*` | see [Memory mode](#memory-mode) | Only `compose.memory.yaml` reads these |
 | `WARDEN_*` | see [Warden variables](#warden-variables) | Only `compose.warden.yaml` reads these |
+
+Lua script settings have no variable here. They are in `Resp.Scripting` of `config/node.json` and `config/memory.json`
+([config/README.md](config/README.md#lua-scripts)). Scripts are on by default over RESP and need no setting. To set
+`PEPPERX_RESP_SCRIPTING_*` instead, add the variables to `environment` of the `node` service.
 
 ### Running beside another stack
 
@@ -563,7 +567,7 @@ For the Memory stack, the same `PEPPERX_SERVER_IMAGE` and `PEPPERX_DASHBOARD_IMA
 `build-all.sh` and `build-all.bat` (and `build-server.*`, `build-dashboard.*`, `build-warden.*`, and
 `build-warden-dashboard.*`) in the repository root build multi-architecture images (`linux/amd64`,
 `linux/arm64/v8`) on Docker Build Cloud and push them to Docker Hub; they take the version tag as their argument
-(`./build-all.sh v0.3.0`).
+(`./build-all.sh v0.4.0`).
 
 To update a local build, run the same `docker build` commands again, then the same `docker compose up -d`:
 compose recreates the containers whose image changed and keeps the volumes. `update.sh` is for registry images
@@ -619,6 +623,13 @@ serves by recreating the nodes (`docker compose pull node`, then `docker compose
 has nothing to pull: the pull fails with "pull access denied", and the script names the local images and stops.
 For `compose.yaml` it has already run `down`, so start the stack again with `docker compose up -d`; with `--warden`
 it stops before touching the stack. Update a local build as in [Running a local build](#running-a-local-build).
+
+### Upgrading a Durable stack to 0.4.0
+
+0.4.0 adds Lua scripts and the schema migrations 11 to 13, which only add tables. Use the commands under
+[0.3.0](#upgrading-a-durable-stack-to-030) with `PEPPERX_VERSION=v0.4.0`: copy the volumes, stop every node, start one, then the
+rest. The last query should list versions 11, 12, and 13. Let applications use scripts only when every node runs 0.4.0
+([docs/OPERATIONS.md](../docs/OPERATIONS.md#upgrading-to-040)).
 
 ### Upgrading a Durable stack to 0.3.0
 

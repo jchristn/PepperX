@@ -19,6 +19,7 @@ For the cluster design and its failure behavior, see [HIGH_AVAILABILITY.md](HIGH
 - [Backups](#backups)
 - [Persistence and recovery](#persistence-and-recovery)
 - [Monitoring](#monitoring)
+- [Lua scripts](#lua-scripts)
 - [Factory reset](#factory-reset)
 - [Verifying protocol reachability](#verifying-protocol-reachability)
 - [Release checks](#release-checks)
@@ -98,7 +99,7 @@ Each overrides the matching setting at startup.
 | `PEPPERX_ANALYTICS_ENABLED` | `Analytics.Enabled` ([ANALYTICS.md](ANALYTICS.md)) |
 | `PEPPERX_EXPIRY_SWEEPER_ENABLED`, `PEPPERX_EXPIRY_SWEEP_INTERVAL_SECONDS`, `PEPPERX_EXPIRY_SWEEP_BATCH_SIZE` | `Expiry.*` |
 | `PEPPERX_NOTIFICATIONS_ENABLED` | `Notifications.Enabled` |
-| `PEPPERX_RESP_SCRIPTING_*` | `Resp.Scripting.*`: whether Lua scripts run, on which protocols, and their limits ([RESP_API.md](RESP_API.md#lua-scripts) lists the variables) |
+| `PEPPERX_RESP_SCRIPTING_*` | `Resp.Scripting.*`: whether Lua scripts run, on which protocols, and their limits ([RESP_API.md](RESP_API.md#settings-and-limits) lists the variables) |
 | `PEPPERX_BACKUP_RETENTION_DAYS`, `PEPPERX_BACKUP_MAX_BACKUPS` | `Backups.*` ([BACKUPS.md](BACKUPS.md)) |
 | `PEPPERX_MEMORY_MAX_BYTES`, `PEPPERX_MEMORY_EVICTION_POLICY` | `Storage.Memory.*` ([MEMORY_MODE.md](MEMORY_MODE.md)) |
 | `PEPPERX_MAX_JSON_DOCUMENT_BYTES`, `PEPPERX_MAX_USER_METADATA_BYTES`, `PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD`, `PEPPERX_PENDING_EXTENT_TIMEOUT_SECONDS`, `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | `Storage.*` limits |
@@ -119,6 +120,7 @@ Invalid settings stop the node at startup with a line naming the field and the f
 | `Storage.MaxObjectBytes` | 5 GiB | Largest object on every protocol, including an S3 single `PutObject`; larger S3 objects need a multipart upload |
 | `Storage.MaxUserMetadataBytes` | 2048 | Largest total of an object's user metadata, counted as the UTF-8 bytes of every name and value (the Amazon S3 limit). Clamped to 0 through 8192 |
 | `Resp.MaxValueBytes` | 64 MiB | Largest value a RESP command may write |
+| `Resp.Scripting.MaxDurationMs`, `MaxCommandsPerScript`, `MaxMemoryBytes` | 30 s, 100,000, 64 MiB | Run time, commands, and Lua memory of one script ([Lua scripts](#lua-scripts)) |
 | `Websocket.MaxMessageBytes` | 128 MiB | Largest WebSocket message |
 | `Mcp.MaxInlineBytes` | 8 MiB | Largest object an MCP tool returns inline |
 | `Database.MaxPoolSize` | 100 | PostgreSQL connections per node, plus a quarter as many again in a separate pool for write intents (125 in all by default). Nodes × that total must fit within PostgreSQL's `max_connections` |
@@ -296,8 +298,8 @@ image upgrade with no failed requests, run the nodes under an orchestrator that 
 time and waits for health (Docker Swarm's `update_config`, a Kubernetes Deployment), behind the same
 Switchboard configuration.
 
-**A release that changes the schema or the extent format** (for example 0.1.x to 0.2.0, or 0.2.0 to
-0.3.0) needs every node stopped first. Never run two versions against the same database at once: an
+**A release that changes the schema or the extent format** (for example 0.2.0 to 0.3.0, or 0.3.0 to
+0.4.0) needs every node stopped first. Never run two versions against the same database at once: an
 older node does not know the newer data, and would serve it incorrectly.
 
 1. Copy both volumes ([Backups](#backups)). There is no supported downgrade: once a migration has run,
@@ -315,6 +317,20 @@ older node does not know the newer data, and would serve it incorrectly.
    docker exec pepperx-postgres psql -U pepperx -d pepperx \
      -c 'SELECT version, description FROM schema_migrations ORDER BY version'
    ```
+
+### Upgrading to 0.4.0
+
+0.4.0 brings Lua scripts and three schema migrations: 11 ("Lua scripts"), 12 ("Function libraries"), and 13 ("Function
+library sizes"). They run when the first 0.4.0 node starts and only add tables. Follow the steps above.
+
+Scripting is on by default over RESP. Let applications use scripts only when every node runs 0.4.0:
+
+- A node on an older version answers `ERR unknown command 'EVAL'`, so behind a load balancer some calls would fail.
+- The locks that keep scripts, `MULTI`, and object writes over REST and S3 apart work only when every node takes them.
+
+To start without scripts, set `PEPPERX_RESP_SCRIPTING_ENABLED=false` on every node, or `Resp.Scripting.Enabled` to `false` in the
+settings file. The script commands are then unknown, as before. Set it back to `true` and restart the nodes when you want them.
+Libraries that were stored in the meantime are kept.
 
 ### Upgrading to 0.3.0
 
@@ -432,9 +448,56 @@ What to alert on:
 - Free space on the extent store (`DiskFreeBytes` in analytics, `PepperX - Storage`).
 - PostgreSQL connections close to `max_connections`, and slow queries (`PepperX - Database`).
 - Snapshot lag for structured values (`PepperX - Data Types`).
+- Scripts that end in a limit or in `busy` (`pepperx_script_runs` by `pepperx_outcome`), and in Durable mode a rise in
+  `pepperx_script_retries` ([Lua scripts](#lua-scripts)).
 - In Memory mode, memory used against the limit and out-of-memory rejections (`PepperX - Memory`).
 - In versioned containers, `NoncurrentBytes` growing without bound (no retention set), visible on the
   dashboard's Capacity page and in `GET /v1.0/admin/stats`.
+
+---
+
+## Lua scripts
+
+What applications can do with scripts is in [SCRIPTING.md](SCRIPTING.md). This section is about running them.
+
+**Settings.** `Resp.Scripting` in the settings file, the variables `PEPPERX_RESP_SCRIPTING_*`, or the dashboard's Settings page
+([the full list](RESP_API.md#settings-and-limits)). Every node of a cluster must have the same values. A node logs what it
+uses when it starts: `scripts are on for RESP: 30000 ms, 67108864 bytes each, 536870912 bytes in all, 100000 commands, 18 at once`.
+
+**Memory.** Scripts may use `MaxTotalMemoryBytes` (512 MiB), and compiled scripts and function libraries `MaxCacheBytes` (64 MiB)
+each. That comes on top of everything else in the process. Lower these values in a small container.
+
+**Connections (Durable mode).** A running script holds one PostgreSQL connection. `MaxConcurrent` is the number of processors by
+default and never more than a quarter of `Database.MaxPoolSize`, so scripts cannot use up the pool.
+
+**What to watch.**
+
+| Sign | Where | What it means |
+|---|---|---|
+| `time_limit`, `memory_limit`, `command_limit` | `pepperx_script_runs` by `pepperx_outcome`; the panel "Lua Scripts by Outcome" | Scripts are too large. In Memory mode they may have left half of their work |
+| `busy` | Same | Scripts found no free place within `BusyReplyThresholdMs` |
+| Long waits | `pepperx_script_wait_duration`; the panel "Lua Script p95 Duration and Wait" | Too many or too slow scripts |
+| Retries | `pepperx_script_retries` | Durable mode: scripts meet on keys that they do not declare |
+| A full cache | `evicted_scripts` and `number_of_cached_scripts` in `INFO` | An application puts values into the source of its scripts instead of `ARGV` |
+
+[TELEMETRY.md](TELEMETRY.md) describes the metrics. `groupBy=scriptCommand` in [analytics](ANALYTICS.md) shows which commands
+scripts call.
+
+**Stopping a script.** Connect to any node, select the database in which the script runs, and send `SCRIPT KILL`, or
+`FUNCTION KILL` for a function. It stops every script in that database that has run longer than `BusyReplyThresholdMs` (5
+seconds), on every node.
+
+- `NOTBUSY` means that there is none in that database.
+- In Durable mode the writes of the script are undone.
+- In Memory mode a script that has written cannot be stopped (`UNKILLABLE`). `MaxDurationMs` ends it. `SHUTDOWN`, which the
+  message names, does not exist in PepperX. If you cannot wait, restart the container, which loses all data of a Memory node.
+
+**When a node fails (Durable mode).** PostgreSQL undoes the scripts that were running on it, and releases their keys when it
+notices that the connection is gone. Their clients get a connection error and do not know whether the script was done just
+before. Scripts, libraries, and finished work are in PostgreSQL, so the other nodes go on with them. See
+[HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#scripts-and-job-queues).
+
+**Turning scripts off.** `Resp.Scripting.Enabled` `false` and a restart of each node. Stored libraries stay.
 
 ---
 
@@ -517,6 +580,8 @@ stopped and started, while the stack scales from 2 to 3 nodes, and during `rolli
 | Warden answers `401` to a valid token on some requests, or to every token after a restart | The replicas have different `Auth.TokenEncryptionKey` values, or the key changed | Give every replica the same key; keep the old one in `auth.previousTokenEncryptionKeys` while rotating |
 | Warden readiness reports `0 of N nodes healthy` | The replica cannot reach the nodes at `backend.nodeHostname` | `docker compose -f compose.warden.yaml logs node`, then check the host name and ports in `warden/warden.json` |
 | Every Warden password sign-in answers `400` | `x-password` and `x-secret-key` are refused without TLS | Put TLS on the edge and set `security.allowSecretsWithoutTls` (the stack sets it), or sign in with a token or a signed request |
+| `ERR unknown command 'EVAL'` from some connections | Nodes older than 0.4.0 behind the same load balancer, or `Resp.Scripting.Enabled` `false` | Upgrade every node ([Upgrading to 0.4.0](#upgrading-to-040)) |
+| Clients get `BUSY` | A long script in Memory mode, or more scripts at once than `MaxConcurrent` allows | [Lua scripts](#lua-scripts) |
 | PostgreSQL `too many clients` | Nodes × `Database.MaxPoolSize` exceeds `max_connections` | Lower the pool size or raise `max_connections` |
 
 ---

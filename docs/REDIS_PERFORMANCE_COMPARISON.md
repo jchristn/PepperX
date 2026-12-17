@@ -46,7 +46,7 @@ parity scripts and `docker/compose.test.yaml` pin.
 **Non-goals**
 
 - Beating Redis on raw single-key throughput. Appendix B targets a fraction of Redis on purpose.
-- Benchmarking commands PepperX does not implement (Lua, `FUNCTION`, Redis Cluster, `WAIT`, and the
+- Benchmarking commands PepperX does not implement (Redis Cluster, `WAIT`, and the
   rest of the [not supported list](RESP_API.md)). These go in the capability table in
   section 3.3, with no performance numbers.
 - Comparing with Valkey, Dragonfly, KeyDB, or Garnet. The harness should make that easy to add later.
@@ -117,7 +117,7 @@ comparison because people choose a store on capability first.
 | Query Engine (`FT.*`) | yes | yes | yes | |
 | Transactions (`MULTI`/`EXEC`/`WATCH`) | yes | yes | yes | |
 | Pub/sub, keyspace notifications, blocking commands | yes | yes | yes, across nodes | |
-| Lua scripting and functions | yes | no | no | Gap G-C1 |
+| Lua scripting and functions | yes | yes | yes, across nodes | Since 0.4.0 ([SCRIPTING.md](SCRIPTING.md)) |
 | Persistence of an in-memory dataset (RDB or AOF) | yes | no | n/a (always durable) | Gap G-C2 |
 | Replication, `WAIT` | yes | no | n/a (shared storage) | |
 | Redis Cluster protocol | yes | no | no | Gap G-C3 |
@@ -768,7 +768,7 @@ Scaling and failover results are in [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#
 
 | ID | Gap | Decision needed | Notes |
 |---|---|---|---|
-| G-C1 | Lua scripting and functions | Build (a restricted `EVAL` with a sandboxed interpreter) or document as permanent | Common in rate limiters and atomic multi-key logic. The most frequent reason people cannot switch |
+| ~~G-C1~~ | Lua scripting and functions | Closed in 0.4.0: built, in both modes ([SCRIPTING.md](SCRIPTING.md)) | Common in rate limiters and atomic multi-key logic. The most frequent reason people cannot switch |
 | G-C2 | Persistence for Memory mode (RDB snapshots or AOF) | Build snapshot-on-interval, or keep "use Durable mode" | Closes the gap with a single durable Redis node at Memory-mode speed |
 | G-C3 | Redis Cluster protocol | Probably not: Durable mode's multi-node design is the answer | Some clients default to cluster mode, so document the client settings |
 | G-C4 | `WAIT`, replication | Not applicable to the shared-storage design | Document why |

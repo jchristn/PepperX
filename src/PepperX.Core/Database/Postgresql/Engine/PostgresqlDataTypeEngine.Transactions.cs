@@ -199,8 +199,9 @@ namespace PepperX.Core.Database.Postgresql
 
         /// <summary>
         /// Run a multi-command transaction, again from the start when it loses a race. Each attempt takes every lock the
-        /// one before it asked for up front, in ascending order, so locks found out of order once are not a second time. A
-        /// script's last attempt first takes the lock all scripts share, so two of them cannot deadlock with each other.
+        /// one before it asked for up front, in ascending order, so locks found out of order once are not a second time.
+        /// With scripts, the attempts before the last give way to others (<see cref="PostgresqlEngineSession.GivesWay"/>). The
+        /// last one does not, and first takes the lock that all such attempts share, so no two of them can deadlock.
         /// </summary>
         /// <param name="context">Context (its clock, when set, is used for every attempt).</param>
         /// <param name="declared">Lock ids known before the start, ascending.</param>
@@ -218,13 +219,17 @@ namespace PepperX.Core.Database.Postgresql
                 await using (NpgsqlConnection connection = await Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
                 {
                     NpgsqlTransaction tx = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, token).ConfigureAwait(false);
-                    PostgresqlEngineSession session = new PostgresqlEngineSession(this, connection, tx, true) { Attempt = attempt };
+                    PostgresqlEngineSession session = new PostgresqlEngineSession(this, connection, tx, true)
+                    {
+                        Attempt = attempt,
+                        GivesWay = hasScripts && attempt < _ConflictRetries
+                    };
                     bool locked = false;
                     bool committed = false;
                     try
                     {
                         if (hasScripts) await session.LimitLocksAsync(_ScriptLocks, token).ConfigureAwait(false);
-                        if (script && attempt == _ConflictRetries) await session.LockScriptsAsync(token).ConfigureAwait(false);
+                        if (hasScripts && attempt == _ConflictRetries) await session.LockScriptsAsync(token).ConfigureAwait(false);
                         await session.LockAsync(KeyLockOrder.Order(known), context.NowUtc, token).ConfigureAwait(false);
                         locked = true;
                         outcome = await body(session).ConfigureAwait(false);

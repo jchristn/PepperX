@@ -1,6 +1,6 @@
 # PepperX REST API
 
-The native REST surface of PepperX 0.3.0 (alpha). It is the most complete of the five protocols: every
+The native REST surface of PepperX 0.4.0 (alpha). It is the most complete of the five protocols: every
 capability PepperX has is reachable here, and the other four expose subsets shaped by their own
 conventions.
 
@@ -150,7 +150,7 @@ to PepperX rather than some other service on the same port.
 ```json
 {
   "Name": "PepperX",
-  "Version": "0.3.0",
+  "Version": "0.4.0",
   "Mode": "Durable",
   "StartTimeUtc": "2026-12-06T09:27:45.895895Z",
   "UptimeMs": 29133.9071
@@ -168,7 +168,7 @@ Returns `200` when the process is running. No body.
 Health check for monitors and orchestrators.
 
 ```json
-{ "Status": "Healthy", "Product": "PepperX", "Version": "0.3.0", "Mode": "Memory" }
+{ "Status": "Healthy", "Product": "PepperX", "Version": "0.4.0", "Mode": "Memory" }
 ```
 
 This is the endpoint the Docker healthcheck uses. It reports process liveness. It does not probe the
@@ -1608,7 +1608,7 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/shop/command' \
 { "Reply": 5 }
 ```
 
-- Replies, errors, and [limits](RESP_API.md#lua-scripts) are those of the same script over RESP. An unknown SHA-1 is
+- Replies, errors, and [limits](RESP_API.md#settings-and-limits) are those of the same script over RESP. An unknown SHA-1 is
   `400 CommandError` with `NOSCRIPT No matching script. Please use EVAL.`
 - Scripts and libraries are shared with RESP: `EVALSHA` finds a script that a RESP client loaded, and the reverse. `SCRIPT`
   and `FUNCTION` run only over RESP, so libraries are loaded there.
@@ -1620,7 +1620,10 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/shop/command' \
 - Through PepperX.Warden, scripts over REST and WebSockets also need Warden's own setting and the caller's permissions
   ([WARDEN.md](WARDEN.md#scripts-over-rest-and-websockets)). Warden refuses them over MCP.
 
-Turning the setting on lets everyone who can reach the REST or WebSocket port run Lua on the node, within the limits.
+Turning the setting on lets everyone who can reach the REST or WebSocket port run Lua on the node, within the limits. To turn it on
+while the node runs, send `{"ScriptingAllowOnCommandInterface":true}` to [`PUT /v1.0/admin/settings`](#put-v10adminsettings). With
+several nodes, restart the others so that they read the file again. [SCRIPTING.md](SCRIPTING.md) is a guide to scripts for
+application developers.
 
 #### Rules from a proxy (`ScriptContext`)
 
@@ -1894,7 +1897,7 @@ Durable mode`. It is set in the settings file and applies after a restart.
 `S3.BaseDomains` (normalized), `S3.CorsOrigins`, `S3.DefaultChecksumAlgorithm`, `S3.VerifyChunkSignatures`,
 `S3.AttestEncryptionAtRest`, and the user metadata limit `Storage.MaxUserMetadataBytes`.
 
-`Scripting` is `Resp.Scripting`, explained in [RESP_API.md](RESP_API.md#lua-scripts). `FunctionDirectory` can only be set in
+`Scripting` is `Resp.Scripting`, explained in [RESP_API.md](RESP_API.md#settings-and-limits). `FunctionDirectory` can only be set in
 the settings file or the environment.
 
 The example omits the fields that predate 0.2.0. The database password and the S3 static keys are

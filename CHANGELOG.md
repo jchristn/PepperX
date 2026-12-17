@@ -56,6 +56,7 @@ filled in as each item lands.
 - Scripting settings in the settings API, the environment (`PEPPERX_RESP_SCRIPTING_*`), and the dashboard, which also has a script
   editor and a list of the function libraries (`GET /v1.0/admin/functions`).
 - A compatibility matrix for client libraries that use Lua scripts: `tests/ScriptClientMatrix.sh`. `SUNIONCARD` accepts `APPROX`.
+- `docs/SCRIPTING.md`, a guide to Lua scripts for application developers.
 - **Benchmarks for Lua scripts.** `bench/scripts.sh` compares scripts with Redis 8.12.1 in Memory mode, measures what scripting costs
   ordinary commands and other clients, and counts round trips to PostgreSQL in Durable mode. See `bench/README.md`.
 - SDK helpers: `EvalAsync`, `EvalShaAsync`, `FCallAsync` (C#); `eval`, `evalSha`, `fcall` (JavaScript); `eval`, `evalsha`, `fcall` (Python).

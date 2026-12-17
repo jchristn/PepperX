@@ -1,6 +1,6 @@
 # PepperX RESP API
 
-PepperX 0.3.0 (alpha) speaks the Redis Serialization Protocol, RESP2 and RESP3, so Redis clients
+PepperX 0.4.0 (alpha) speaks the Redis Serialization Protocol, RESP2 and RESP3, so Redis clients
 (`redis-cli`, StackExchange.Redis, `redis-py`, `ioredis`, `go-redis`) work against it with no
 PepperX-specific code. It answers as Redis 8.12.1: `HELLO` and `INFO server` report that version,
 and the command table, error texts, and reply shapes are taken from it.
@@ -8,7 +8,7 @@ and the command table, error texts, and reply shapes are taken from it.
 Every core Redis type and every Redis 8 type is available: strings, bitmaps, HyperLogLog, hashes,
 lists, sets, sorted sets, geospatial indexes, streams, JSON, Bloom and Cuckoo filters, Count-min
 sketches, Top-K, t-digest, time series, and vector sets, plus the Query Engine (`FT.*`),
-transactions, pub/sub, keyspace notifications, and blocking commands. A key written over RESP is an
+transactions, pub/sub, keyspace notifications, blocking commands, and Lua scripts and functions. A key written over RESP is an
 ordinary PepperX object, readable and writable over REST, S3, WebSockets, and MCP.
 
 The same commands run in both [modes](#modes), with the same replies. Where a mode changes behavior,
@@ -53,6 +53,10 @@ Default port: 6379.
   - [Pub/sub](#pubsub)
   - [Keyspace notifications](#keyspace-notifications)
 - [Versioned containers](#versioned-containers)
+- [Lua scripts](#lua-scripts)
+  - [Scripts that use only their declared keys](#scripts-that-use-only-their-declared-keys)
+  - [Functions](#functions)
+  - [Settings and limits](#settings-and-limits)
 - [Not supported](#not-supported)
 - [Semantics by mode](#semantics-by-mode)
 - [Differences from Redis](#differences-from-redis)
@@ -559,7 +563,7 @@ front PepperX, leave it off.
 - **`CONFIG SET`** changes the running node only. It is not written to the settings file and, in
   Durable mode, does not reach other nodes. To change a setting durably, use
   `PUT /v1.0/admin/settings` ([`REST_API.md`](REST_API.md)). Parameters that change behavior:
-  `notify-keyspace-events`, `stream-node-max-entries` (0 to 1,000,000), `stream-node-max-bytes`
+  `notify-keyspace-events`, `busy-reply-threshold` (and its alias `lua-time-limit`), `stream-node-max-entries` (0 to 1,000,000), `stream-node-max-bytes`
   (a memory value, 0 to 9223372036854775807, as in Redis), `proto-max-bulk-len`, and in
   Memory mode `maxmemory`, `maxmemory-policy`, `maxmemory-samples`, `lfu-log-factor`, and
   `lfu-decay-time`. In Durable mode `CONFIG SET maxmemory` and `maxmemory-policy` are refused: there
@@ -1013,6 +1017,9 @@ dashboard. See [`VERSIONING.md`](VERSIONING.md).
 
 ## Lua scripts
 
+This is the reference. [SCRIPTING.md](SCRIPTING.md) is a guide for application developers, with examples, client libraries, and
+what to do about each error.
+
 `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, and `SCRIPT LOAD|EXISTS|FLUSH|KILL|HELP` work as in Redis 8.12, with the same
 Lua 5.1 dialect, `redis.*` functions, libraries (`cjson`, `cmsgpack`, `struct`, `bit`), replies, and error texts. `redis.call`
 runs every command that PepperX has, except those that Redis also refuses in scripts. Two settings, both off by
@@ -1025,7 +1032,8 @@ A script is atomic. Nothing on any protocol sees or changes what it uses until i
 | | Memory mode | Durable mode |
 |---|---|---|
 | While a script runs | Its whole container waits. With `SharedPathEnabled`, only the keys in `KEYS` wait for [scripts that use no others](#scripts-that-use-only-their-declared-keys). Other containers go on, unless the script can reach other databases (`SELECT`, `MOVE`, `COPY ... DB`, `FLUSHALL`): then all of them wait. | Only the keys that it has used wait, for reads as well as writes. |
-| A command that waits too long | `BUSY`, after `busy-reply-threshold` (5 seconds) | It waits. The script's time limit ends the wait. |
+| A command that waits too long for a script | `BUSY`, after `busy-reply-threshold` (5 seconds) | It waits. The script's time limit ends the wait. |
+| A script that finds no free place (`MaxConcurrent`, `MaxTotalMemoryBytes`) | `BUSY`, after the same time | Same |
 | A script that raises an error | Keeps what it wrote, as in Redis | Same |
 | A script that is stopped (limit, kill) | Keeps what it wrote | Everything is undone. Inside `MULTI`, so is the whole transaction, and `EXEC` answers `EXECABORT`. |
 | `SCRIPT KILL` after a write | `UNKILLABLE` | Works |
@@ -1035,7 +1043,8 @@ A script is atomic. Nothing on any protocol sees or changes what it uses until i
 Things to know when you write scripts:
 
 - In Durable mode a script can run more than once before it succeeds, when it conflicts with another one. Only the last run counts,
-  but `TIME` and `math.random` give other values each time. Declaring every key in `KEYS` avoids most conflicts.
+  but `TIME` and `math.random` give other values each time. Declaring every key in `KEYS` avoids most conflicts. After four
+  attempts the answer is `ERR the script could not run because of conflicting transactions; retry`, and nothing was written.
 - `PUBLISH` in a script sends the message when the script's writes are final. In Durable mode a stopped script sends nothing.
 - `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every node.
 - In Memory mode, memory is compared with `maxmemory` once, after the eviction that comes before a script, as in Redis. For a `MULTI`
@@ -1122,6 +1131,8 @@ values in keys.
 - If the database is lost and the extent volume is not, the first change of the libraries puts the old ones back first, as
   `rehydrate` does.
 
+### Settings and limits
+
 The limits are in `Resp.Scripting`:
 
 | Setting | Default | Meaning |
@@ -1129,7 +1140,7 @@ The limits are in `Resp.Scripting`:
 | `Enabled` | `true` | `false` removes the script commands |
 | `MaxDurationMs` | 30000 | Run time of one script; 0 for no limit |
 | `BusyReplyThresholdMs` | 5000 | See above. `CONFIG SET busy-reply-threshold` (or `lua-time-limit`) changes it until the restart |
-| `MaxConcurrent` | 0 | Scripts that run at once on the node; 0 for the number of processors |
+| `MaxConcurrent` | 0 | Scripts that run at once on the node; 0 for the number of processors. In Durable mode never more than a quarter of `Database.MaxPoolSize` |
 | `MaxMemoryBytes` | 64 MiB | Lua memory of one script |
 | `MaxTotalMemoryBytes` | 512 MiB | Lua memory of all scripts on the node, with their replies until they are in the output buffer |
 | `MaxCommandsPerScript` | 100000 | `redis.call` and `redis.pcall` in one script |
@@ -1139,6 +1150,8 @@ The limits are in `Resp.Scripting`:
 | `MaxCacheBytes` | 64 MiB | Memory of all kept scripts, and separately of all function libraries, compiled. In PostgreSQL it limits the size of the sources, with 512 bytes more for each script |
 | `SharedPathEnabled` | `false` | Memory mode: whether [scripts that use only their declared keys](#scripts-that-use-only-their-declared-keys) run beside other commands |
 | `FunctionDirectory` | empty | Memory mode: directory with function libraries to load at the start |
+| `AllowOnCommandInterface` | `false` | Whether scripts run over [REST](REST_API.md#lua-scripts) and WebSockets |
+| `AllowOnMcp` | `false` | Whether scripts run over MCP |
 
 Other limits have no setting:
 
@@ -1229,7 +1242,10 @@ Everything not listed here is intended to match Redis 8.12.1, and the parity sui
 Both modes:
 
 - `INCRBYFLOAT` and `HINCRBYFLOAT` add in decimal, and as 64-bit doubles beyond about 7.9e28.
-- `WAIT`, `EVAL`, and the rest of [Not supported](#not-supported).
+- `WAIT` and the rest of [Not supported](#not-supported).
+- Scripts: a script blocks its container or its keys instead of the server, and has limits for time, memory, and commands
+  ([Lua scripts](#lua-scripts)). Local variables of a function library start again with each call. `pairs` and `cjson.encode` go
+  through a table in the order in which its keys were added. There is no script debugger, and bytecode (`string.dump`) is refused.
 - `FT.*` indexes are per container: they are created in database 0 and only visible from database 0.
   `FT.SUG*` is refused; see [`SEARCH.md`](SEARCH.md#differences-from-redis) for the rest.
 - Keyspace notification flags `o`, `c`, and `m` produce no events, and neither do the flags for hash fields (`S`, `T`, `I`, and
@@ -1303,6 +1319,7 @@ Without the reference Redis, the differential cases are skipped rather than fail
 
 ## See also
 
+- [`SCRIPTING.md`](SCRIPTING.md): Lua scripts for application developers
 - [`DATA_TYPES.md`](DATA_TYPES.md): every type, its JSON envelope, and the command interface
 - [`SEARCH.md`](SEARCH.md): the Query Engine
 - [`MEMORY_MODE.md`](MEMORY_MODE.md): Memory mode, eviction, and moving a workload from Redis
