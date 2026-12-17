@@ -64,6 +64,7 @@ namespace Test.Shared.Scripting
             start.Environment["PEPPERX_DB_PASSWORD"] = peer.Database.Password;
             start.Environment["PEPPERX_STORAGE_ROOT"] = Path.GetFullPath(peer.Storage.Disk.RootDirectory);
             start.Environment["PEPPERX_NODE_ID"] = "node-killed";
+            start.Environment["PEPPERX_RESP_SCRIPTING_MAX_DURATION_MS"] = "120000";
             start.Environment["PEPPERX_RESP_PORT"] = respPort.ToString(CultureInfo.InvariantCulture);
             foreach (string name in new string[] { "REST", "S3", "WS", "MCP_HTTP", "MCP_TCP" }) start.Environment["PEPPERX_" + name + "_PORT"] = FreePort().ToString(CultureInfo.InvariantCulture);
             Process process = Process.Start(start) ?? throw new InvalidOperationException("The node did not start.");

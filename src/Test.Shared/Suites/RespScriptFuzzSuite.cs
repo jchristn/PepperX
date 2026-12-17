@@ -147,6 +147,11 @@ namespace Test.Shared.Suites
             }
             cases.Add(Case("T-SFZ-10", "Random scripts from a new seed; LUA_FUZZ_SECONDS makes the run longer", (endpoint, ct) =>
                 RunAsync(endpoint, Number("LUA_FUZZ_SEED", Random.Shared.Next(1000000000)), Number("LUA_FUZZ_SECONDS", 5), Number("LUA_FUZZ_WORKERS", 1), ct)));
+            cases.Add(new TestCaseDescriptor(Suite, "T-SFZ-11", "T-SFZ-11: Random scripts from a new seed with Resp.Scripting.SharedPathEnabled off", async ct =>
+            {
+                await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, settings => settings.Resp.Scripting.SharedPathEnabled = false, ct).ConfigureAwait(false);
+                await RunAsync("127.0.0.1:" + server.RespPort.ToString(CultureInfo.InvariantCulture), Number("LUA_FUZZ_SEED", Random.Shared.Next(1000000000)), Number("LUA_FUZZ_SECONDS", 5), Number("LUA_FUZZ_WORKERS", 1), ct).ConfigureAwait(false);
+            }, skipReason: SkipReason()));
             cases.Add(Case("T-SFZ-21", "The text of err and ok ends at a NUL, and an error's last line ends are dropped", (endpoint, ct) => CompareAsync(endpoint, _Text, ct)));
             cases.Add(Case("T-SFZ-22", "The error of an operator over several lines names Redis's line", (endpoint, ct) => CompareAsync(endpoint, _Lines, ct)));
             cases.Add(Case("T-SFZ-23", "A NaN has the sign that Redis shows on x86-64, on every processor", (endpoint, ct) => CompareAsync(endpoint, _NaN, ct)));
@@ -161,12 +166,16 @@ namespace Test.Shared.Suites
 
         private static TestCaseDescriptor Case(string id, string name, Func<string, CancellationToken, Task> body)
         {
-            string? skip = !RedisReference.IsAvailable() ? RedisReference.SkipReason : PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable";
             return new TestCaseDescriptor(Suite, id, id + ": " + name, async ct =>
             {
                 RestTestServer server = await SharedServer.GetAsync(ct).ConfigureAwait(false);
                 await body("127.0.0.1:" + server.RespPort.ToString(CultureInfo.InvariantCulture), ct).ConfigureAwait(false);
-            }, skipReason: skip);
+            }, skipReason: SkipReason());
+        }
+
+        private static string? SkipReason()
+        {
+            return !RedisReference.IsAvailable() ? RedisReference.SkipReason : PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable";
         }
 
         private static int Number(string variable, int standard)
@@ -195,6 +204,7 @@ namespace Test.Shared.Suites
             int next = seed - 1;
             long scripts = 0;
             long errors = 0;
+            long shared = 0;
             await Task.WhenAll(Enumerable.Range(0, workers).Select(_ => Task.Run(async () =>
             {
                 do
@@ -203,13 +213,15 @@ namespace Test.Shared.Suites
                     string? difference = await session.RunAsync(token).ConfigureAwait(false);
                     Interlocked.Add(ref scripts, session.Ran);
                     Interlocked.Add(ref errors, session.Errors);
+                    Interlocked.Add(ref shared, session.Shared);
                     if (difference == null) continue;
                     lock (differences) differences.Add(difference);
                 }
                 while (clock.Elapsed < TimeSpan.FromSeconds(seconds) && differences.Count < MaxDifferences);
             }, token))).ConfigureAwait(false);
-            if (seconds > 0) Console.WriteLine("Script fuzz: " + scripts + " scripts (" + errors + " with an error reply), seeds " + seed + " to " + next + ", " + differences.Count + " differences");
+            if (seconds > 0) Console.WriteLine("Script fuzz: " + scripts + " scripts (" + errors + " with an error reply, " + shared + " on the shared path when it is on), seeds " + seed + " to " + next + ", " + differences.Count + " differences");
             Check.True(differences.Count == 0, differences.Count + " sessions differ from Redis:" + Environment.NewLine + String.Join(Environment.NewLine, differences));
+            if (scripts > 1000) Check.True(shared * 8 > scripts, "only " + shared + " of " + scripts + " scripts can use the shared path");
         }
 
         #endregion

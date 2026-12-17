@@ -7,6 +7,10 @@ namespace Test.Shared.Scripting
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.DataTypes.Parsing;
+    using PepperX.Core.Resp;
+    using PepperX.Core.Scripting.Host;
+    using PepperX.Server.Api.Resp;
     using Test.Shared;
 
     /// <summary>
@@ -32,6 +36,11 @@ namespace Test.Shared.Scripting
         /// </summary>
         internal int Errors { get; private set; } = 0;
 
+        /// <summary>
+        /// Scripts that the analysis lets run beside other commands.
+        /// </summary>
+        internal int Shared { get; private set; } = 0;
+
         #endregion
 
         #region Private-Members
@@ -45,7 +54,10 @@ namespace Test.Shared.Scripting
             "str", "flt", "bit", "hll", "hash", "list", "set", "zset", "zlex", "geo", "stream", "json", "bf", "cf", "cms", "topk", "tdigest", "ts", "vset"
         };
 
+        private static readonly ScriptHost _Host = new ScriptHost(new RespCommandTable(RespServerCommandNames.All, DataTypeCommandParser.Specs, null, RespServerCommandNames.Extensions), new TestScriptServer(), RespInfoBuilder.RedisVersion, Environment.ProcessorCount);
+
         private readonly int _Seed;
+        private readonly bool _Declared;
         private readonly int _Protocol;
         private readonly string _Endpoint;
         private readonly string _Prefix;
@@ -60,11 +72,12 @@ namespace Test.Shared.Scripting
         /// <summary>
         /// Instantiate.
         /// </summary>
-        /// <param name="seed">Seed. An odd seed uses RESP2, and an even one RESP3.</param>
+        /// <param name="seed">Seed. An odd seed uses RESP2, and an even one RESP3. One seed in three has scripts that use only the keys they declare.</param>
         /// <param name="endpoint">PepperX's host and port.</param>
         internal ScriptFuzzSession(int seed, string endpoint)
         {
             _Seed = seed;
+            _Declared = seed % 3 == 0;
             _Protocol = (seed & 1) == 1 ? 2 : 3;
             _Endpoint = endpoint ?? throw new ArgumentNullException(nameof(endpoint));
             _Label = "sf" + Guid.NewGuid().ToString("N").Substring(0, 10);
@@ -91,15 +104,18 @@ namespace Test.Shared.Scripting
             using RawResp redis = await OpenAsync(RedisReference.Endpoint, token).ConfigureAwait(false);
             using RawResp pepperx = await OpenAsync(_Endpoint, token).ConfigureAwait(false);
             LuaScriptGenerator generator = new LuaScriptGenerator(_Seed, _Prefix);
+            SharedScriptGenerator declared = new SharedScriptGenerator(_Seed, _Prefix);
             try
             {
                 for (int i = 0; i < Scripts; i++)
                 {
                     token.ThrowIfCancellationRequested();
-                    string source = generator.Next();
+                    string source = _Declared ? declared.Next() : generator.Next();
                     string how;
-                    List<string[]> commands = Commands(source, generator.Roll(100), out how);
-                    _History.Add(how + ":\n" + source);
+                    List<string[]> commands = _Declared ? Commands(source, declared.Keys, declared.Arguments, generator.Roll(100), out how)
+                        : Commands(LuaScriptGenerator.Prelude + source, new List<string> { _Prefix }, new string[] { _Label }, generator.Roll(100), out how);
+                    _History.Add(how + (_Declared ? " " + String.Join(" ", declared.Keys) : String.Empty) + ":\n" + source);
+                    if (_Declared && _Host.Compile(Encoding.Latin1.GetBytes(source), new ScriptLimits(), token).Code.ExclusiveReason == null) Shared++;
                     string[] replies = await BothAsync(redis, pepperx, client => SendAsync(client, commands), token).ConfigureAwait(false);
                     Ran++;
                     if (replies[0].Contains("\r\n-", StringComparison.Ordinal)) Errors++;
@@ -109,6 +125,10 @@ namespace Test.Shared.Scripting
                     if (states[0] != states[1]) return Describe(i, "state", states[0], states[1], _StateEvery);
                 }
                 return null;
+            }
+            catch (System.IO.IOException e)
+            {
+                throw new InvalidOperationException("Seed " + _Seed + ", script " + _History.Count + ": " + e.Message + Environment.NewLine + _History.LastOrDefault(), e);
             }
             finally
             {
@@ -217,26 +237,26 @@ namespace Test.Shared.Scripting
             return client;
         }
 
-        private List<string[]> Commands(string source, int roll, out string how)
+        private List<string[]> Commands(string text, List<string> keys, string[] arguments, int roll, out string how)
         {
-            string text = LuaScriptGenerator.Prelude + source;
+            string[] rest = new string[] { keys.Count.ToString(CultureInfo.InvariantCulture) }.Concat(keys).Concat(arguments).ToArray();
             List<string[]> commands = new List<string[]>();
             if (roll < 6)
             {
                 how = "EVAL_RO";
-                commands.Add(new string[] { "EVAL_RO", text, "1", _Prefix, _Label });
+                commands.Add(new string[] { "EVAL_RO", text }.Concat(rest).ToArray());
             }
             else if (roll < 12)
             {
                 how = "EVALSHA";
                 commands.Add(new string[] { "SCRIPT", "LOAD", text });
-                commands.Add(new string[] { "EVALSHA", System.Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.Latin1.GetBytes(text))), "1", _Prefix, _Label });
+                commands.Add(new string[] { "EVALSHA", System.Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.Latin1.GetBytes(text))) }.Concat(rest).ToArray());
             }
             else if (roll < 18)
             {
                 how = "MULTI";
                 commands.Add(new string[] { "MULTI" });
-                commands.Add(new string[] { "EVAL", text, "1", _Prefix, _Label });
+                commands.Add(new string[] { "EVAL", text }.Concat(rest).ToArray());
                 commands.Add(new string[] { "INCR", _Prefix + "str0" });
                 commands.Add(new string[] { "EXEC" });
             }
@@ -244,12 +264,12 @@ namespace Test.Shared.Scripting
             {
                 how = "FCALL";
                 commands.Add(new string[] { "FUNCTION", "LOAD", "REPLACE", "#!lua name=" + _Label + "\nredis.register_function('" + _Label + "', function(KEYS, ARGV) " + text + " end)" });
-                commands.Add(new string[] { "FCALL", _Label, "1", _Prefix, _Label });
+                commands.Add(new string[] { "FCALL", _Label }.Concat(rest).ToArray());
             }
             else
             {
                 how = "EVAL";
-                commands.Add(new string[] { "EVAL", text, "1", _Prefix, _Label });
+                commands.Add(new string[] { "EVAL", text }.Concat(rest).ToArray());
             }
             return commands;
         }

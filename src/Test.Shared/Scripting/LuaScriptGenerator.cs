@@ -64,6 +64,7 @@ namespace Test.Shared.Scripting
         private static readonly string[] _BitOne = new string[] { "tobit", "bnot", "bswap" };
 
         // Commands with arguments that can be anything: the position from which a value may take the place of the argument.
+        // Not those that reserve as much memory as they are told.
         private static readonly Dictionary<string, int> _Free = new Dictionary<string, int>(StringComparer.Ordinal)
         {
             { "APPEND", 2 }, { "GETSET", 2 }, { "SETNX", 2 }, { "INCRBY", 2 }, { "DECRBY", 2 }, { "GETRANGE", 2 }, { "HSETNX", 3 }, { "HGET", 2 }, { "HMGET", 2 }, { "HDEL", 2 }, { "HINCRBY", 3 }, { "LPUSH", 2 }, { "RPUSH", 2 },
@@ -134,6 +135,33 @@ namespace Test.Shared.Scripting
             return _Text.ToString();
         }
 
+        /// <summary>
+        /// Whether any value may take the place of an argument.
+        /// </summary>
+        /// <param name="arguments">Command.</param>
+        /// <param name="index">Argument.</param>
+        /// <returns>True when it may.</returns>
+        internal static bool IsFree(string[] arguments, int index)
+        {
+            return _Free.TryGetValue(arguments[0], out int from) && index >= from;
+        }
+
+        /// <summary>
+        /// A Lua string literal.
+        /// </summary>
+        /// <param name="text">Text without line ends.</param>
+        /// <returns>Literal.</returns>
+        internal static string Quote(string text)
+        {
+            StringBuilder quoted = new StringBuilder("'");
+            foreach (char c in text)
+            {
+                if (c == '\'' || c == '\\') quoted.Append('\\').Append(c);
+                else quoted.Append(c);
+            }
+            return quoted.Append('\'').ToString();
+        }
+
         #endregion
 
         #region Private-Methods-Statements
@@ -180,11 +208,13 @@ namespace Test.Shared.Scripting
                 if (i > 0) arguments.Append(", ");
                 arguments.Append(Argument(command.Args, i));
             }
+            // Without STORE, Redis orders texts only up to a NUL.
+            RespFuzzCompareEnum compare = command.Args[0].StartsWith("SORT", StringComparison.Ordinal) ? RespFuzzCompareEnum.Unordered : command.Compare;
             string how = Chance(60) ? "redis.pcall(" : Chance(70) ? "redis.call(" : "select(2, pcall(redis.call, ";
             string call = how + arguments + (how[0] == 's' ? "))" : ")");
-            if (command.Compare != RespFuzzCompareEnum.Exact)
+            if (compare != RespFuzzCompareEnum.Exact)
             {
-                Declare('S', (command.Compare == RespFuzzCompareEnum.UnorderedPairs ? "P(" : "S(") + call + ")");
+                Declare('S', (compare == RespFuzzCompareEnum.UnorderedPairs ? "P(" : "S(") + call + ")");
                 return;
             }
             if (Chance(25)) Line(call.StartsWith("select", StringComparison.Ordinal) ? "local _ = " + call : call);
@@ -194,8 +224,7 @@ namespace Test.Shared.Scripting
         private string Argument(string[] arguments, int index)
         {
             string argument = arguments[index];
-            int from;
-            if (_Free.TryGetValue(arguments[0], out from) && index >= from && Chance(20)) return Chance(50) ? Num(1) : Chance(95) ? Str(1) : Wrong();
+            if (IsFree(arguments, index) && Chance(20)) return Chance(50) ? Num(1) : Chance(95) ? Str(1) : Wrong();
             if (argument.StartsWith(_Prefix, StringComparison.Ordinal)) return "p .. " + Quote(argument.Substring(_Prefix.Length));
             int label = argument.IndexOf(_Label, StringComparison.Ordinal);
             if (label >= 0) return Quote(argument.Substring(0, label)) + " .. l";
@@ -578,17 +607,6 @@ namespace Test.Shared.Scripting
         private static string Wrap(string text)
         {
             return "(" + text + ")";
-        }
-
-        private static string Quote(string text)
-        {
-            StringBuilder quoted = new StringBuilder("'");
-            foreach (char c in text)
-            {
-                if (c == '\'' || c == '\\') quoted.Append('\\').Append(c);
-                else quoted.Append(c);
-            }
-            return quoted.Append('\'').ToString();
         }
 
         private void Line(string text)

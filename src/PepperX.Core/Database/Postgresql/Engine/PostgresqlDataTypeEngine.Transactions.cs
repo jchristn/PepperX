@@ -251,7 +251,7 @@ namespace PepperX.Core.Database.Postgresql
                     catch (Exception ex)
                     {
                         if (!committed) await RollbackAsync(tx, session).ConfigureAwait(false);
-                        if (script && !committed && IsTransient(ex)) throw new CommandException(_ScriptConflict);
+                        if (hasScripts && !committed && IsTransient(ex)) throw new CommandException(_ScriptConflict);
                         if (script && ex is PostgresException { SqlState: _OutOfSharedMemory }) throw new CommandException(_ScriptTooManyKeys);
                         ScriptLocksException? locks = ex as ScriptLocksException ?? ex.InnerException as ScriptLocksException;
                         if (locks != null) throw new CommandException(locks.Message);
