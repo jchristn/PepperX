@@ -51,7 +51,8 @@ namespace Test.Shared.Suites
             { "T-SRAC-16", "Durable only (graph cache)" },
             { "T-SRAC-17", "Durable only (extent files)" },
             { "T-SRAC-18", "Durable only (graph cache)" },
-            { "T-SRAC-19", "Durable only (commit)" }
+            { "T-SRAC-19", "Durable only (commit)" },
+            { "T-SRAC-20", "Durable only (tables)" }
         };
 
         #endregion
@@ -103,7 +104,8 @@ namespace Test.Shared.Suites
                 Case("T-SRAC-16", "A transaction keeps one graph of each vector set, right after every undo, and readers share one rebuild", VectorGraphsAsync),
                 Case("T-SRAC-17", "Large values that plain commands make in MULTI go to their files early, and an undo takes the files away", EarlyFilesAsync),
                 Case("T-SRAC-18", "A graph that a transaction only read is not shared again after its commit, also between nodes, and a lost rebuild has one successor", GraphsOfOthersAsync),
-                Case("T-SRAC-19", "After its commit a script keeps no value that it wrote, and does not wait for those who read what it deleted", ValuesGoAsync)
+                Case("T-SRAC-19", "After its commit a script keeps no value that it wrote, and does not wait for those who read what it deleted", ValuesGoAsync),
+                Case("T-SRAC-20", "FLUSHDB of a few keys takes no longer while very many deleted ones wait to be destroyed", FlushBesideAsync)
             });
         }
 
@@ -1314,6 +1316,39 @@ namespace Test.Shared.Suites
                 }
                 Check.Equal(0L, left, mark + ": rows left");
             }
+        }
+
+        private static async Task FlushBesideAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            async Task<double> MedianAsync(int keys)
+            {
+                List<double> took = new List<double>();
+                for (int round = 0; round < 9; round++)
+                {
+                    List<string> set = new List<string> { "MSET" };
+                    for (int i = 0; i < keys; i++) set.AddRange(new string[] { "k" + i, "v" });
+                    await OkAsync(client, set.ToArray()).ConfigureAwait(false);
+                    long start = Stopwatch.GetTimestamp();
+                    await OkAsync(client, "FLUSHDB").ConfigureAwait(false);
+                    took.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                    Check.Equal(":0\r\n", await client.CommandAsync("DBSIZE").ConfigureAwait(false), "keys");
+                }
+                took.Sort();
+                return took[4];
+            }
+            double one = await MedianAsync(1).ConfigureAwait(false);
+            double more = await MedianAsync(200).ConfigureAwait(false);
+            await OkAsync(client, "SET", "seed", "x").ConfigureAwait(false);
+            await SeedAsync(server, 400000, token).ConfigureAwait(false);
+            await OkAsync(client, "FLUSHDB").ConfigureAwait(false);
+            double oneBeside = await MedianAsync(1).ConfigureAwait(false);
+            double moreBeside = await MedianAsync(200).ConfigureAwait(false);
+            long left = await DeletingAsync(server, token).ConfigureAwait(false);
+            Console.WriteLine("T-SRAC-20: FLUSHDB of 1 key " + one.ToString("F0", CultureInfo.InvariantCulture) + " ms, of 200 " + more.ToString("F0", CultureInfo.InvariantCulture) + " ms; beside " + left + " deleted rows " + oneBeside.ToString("F0", CultureInfo.InvariantCulture) + " and " + moreBeside.ToString("F0", CultureInfo.InvariantCulture) + " ms");
+            Check.True(left > 200000, "rows left to destroy: " + left);
+            Check.True(oneBeside < (one * 3) + 30 && moreBeside < (more * 3) + 30, "FLUSHDB takes longer: " + oneBeside + " and " + moreBeside + " ms");
         }
 
         private static async Task ValuesGoAsync(CancellationToken token)
