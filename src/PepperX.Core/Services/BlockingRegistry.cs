@@ -31,6 +31,25 @@ namespace PepperX.Core.Services
         #region Public-Members
 
         /// <summary>
+        /// Default <see cref="WakeupChannel"/>. The PostgreSQL driver also announces deleted containers and changed database
+        /// indexes on it: an empty node id, then one line with the container's identifier, or <c>*</c> for any container.
+        /// </summary>
+        public const string DefaultWakeupChannel = "pepperx_resp_wakeup";
+
+        /// <summary>
+        /// Container id for the keys of a command whose container does not exist at the moment. A change to the same key of any
+        /// container lets such a command try again.
+        /// </summary>
+        public const string NoContainer = "";
+
+        /// <summary>
+        /// Raised when a node of the cluster deleted a container or changed which container a database index means. The argument
+        /// is the identifier of the deleted container, or null when any container may be concerned, which includes the time while
+        /// this node cannot hear the others. Handlers must not block or throw.
+        /// </summary>
+        public event Action<string?>? ContainersChanged;
+
+        /// <summary>
         /// The PostgreSQL notification channel for cross-node wake-ups. Default <c>pepperx_resp_wakeup</c>.
         /// </summary>
         public string WakeupChannel
@@ -119,11 +138,12 @@ namespace PepperX.Core.Services
         private readonly Channel<DataTypeLockKey> _Wakeups;
         private readonly CancellationTokenSource _Cts = new CancellationTokenSource();
         private readonly Action<ObjectEvent> _Observer;
-        private string _WakeupChannel = "pepperx_resp_wakeup";
+        private string _WakeupChannel = DefaultWakeupChannel;
         private TimeSpan _PollInterval = TimeSpan.FromSeconds(2);
         private int _WaiterCount;
         private long _NextSequence;
         private int _Started;
+        private int _Connected;
         private bool _Disposed;
         private Task? _Pump;
         private Task? _Listen;
@@ -190,7 +210,8 @@ namespace PepperX.Core.Services
             if (request == null) throw new ArgumentNullException(nameof(request));
             if (_Disposed) return new BlockingResult(BlockingOutcomeEnum.Cancelled, null);
 
-            Waiter waiter = new Waiter(request, Interlocked.Increment(ref _NextSequence));
+            if (request.Arrival == 0) request.Arrival = Interlocked.Increment(ref _NextSequence);
+            Waiter waiter = new Waiter(request, request.Arrival);
             lock (_Lock)
             {
                 foreach (DataTypeLockKey key in request.Keys)
@@ -201,7 +222,10 @@ namespace PepperX.Core.Services
                         list = new List<Waiter>();
                         _ByKey[key] = list;
                     }
-                    if (!list.Contains(waiter)) list.Add(waiter);
+                    if (list.Contains(waiter)) continue;
+                    int place = list.Count;
+                    while (place > 0 && list[place - 1].Sequence > waiter.Sequence) place--;
+                    list.Insert(place, waiter);
                 }
                 Interlocked.Increment(ref _WaiterCount);
             }
@@ -267,6 +291,24 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Offer a change to every waiter of a container, for example because the container was deleted.
+        /// </summary>
+        /// <param name="containerId">Container id, or null for the waiters of every container.</param>
+        public void SignalContainer(string? containerId)
+        {
+            if (Volatile.Read(ref _WaiterCount) == 0) return;
+            List<DataTypeLockKey> keys = new List<DataTypeLockKey>();
+            lock (_Lock)
+            {
+                foreach (DataTypeLockKey key in _ByKey.Keys)
+                {
+                    if (containerId == null || String.Equals(key.ContainerId, containerId, StringComparison.Ordinal)) keys.Add(key);
+                }
+            }
+            foreach (DataTypeLockKey key in keys) Signal(key);
+        }
+
+        /// <summary>
         /// End every wait (shutdown) and stop the cross-node loops.
         /// </summary>
         public void Dispose()
@@ -290,7 +332,7 @@ namespace PepperX.Core.Services
         private void OnEvent(ObjectEvent evt)
         {
             if (evt == null || evt.Key == null) return;
-            if (Volatile.Read(ref _WaiterCount) > 0) Signal(new DataTypeLockKey(evt.ContainerId, evt.Key));
+            if (Volatile.Read(ref _WaiterCount) > 0) SignalChange(new DataTypeLockKey(evt.ContainerId, evt.Key));
             if (_Cluster == null || _Disposed) return;
             switch (evt.ValueType)
             {
@@ -301,6 +343,12 @@ namespace PepperX.Core.Services
                     _Wakeups.Writer.TryWrite(new DataTypeLockKey(evt.ContainerId, evt.Key));
                     break;
             }
+        }
+
+        private void SignalChange(DataTypeLockKey key)
+        {
+            Signal(key);
+            Signal(new DataTypeLockKey(NoContainer, key.Key));
         }
 
         private void Signal(DataTypeLockKey key)
@@ -505,7 +553,10 @@ namespace PepperX.Core.Services
                     await _Cluster!.ListenAsync(_WakeupChannel, OnWakeup, () =>
                     {
                         backoffMs = 250;
+                        Volatile.Write(ref _Connected, 1);
                         _Listening.TrySetResult(true);
+                        // Messages sent while this node was not listening are lost.
+                        ContainersChanged?.Invoke(null);
                     }, token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -515,6 +566,10 @@ namespace PepperX.Core.Services
                 catch (Exception ex)
                 {
                     _Logging?.Warn(_Header + "wake-up listener disconnected: " + ex.Message + "; reconnecting");
+                }
+                finally
+                {
+                    Volatile.Write(ref _Connected, 0);
                 }
 
                 try
@@ -535,13 +590,13 @@ namespace PepperX.Core.Services
             {
                 string[] lines = payload.Split('\n');
                 if (lines.Length < 2 || String.Equals(lines[0], _NodeId, StringComparison.Ordinal)) return;
-                if (Volatile.Read(ref _WaiterCount) == 0) return;
                 for (int i = 1; i < lines.Length; i++)
                 {
                     int tab = lines[i].IndexOf('\t');
-                    if (tab <= 0) continue;
+                    if (tab < 0 && lines[i].Length > 0) ContainersChanged?.Invoke(lines[i] == "*" ? null : lines[i]);
+                    if (tab <= 0 || Volatile.Read(ref _WaiterCount) == 0) continue;
                     string key = RedisKeyCodec.Decode(Convert.FromBase64String(lines[i].Substring(tab + 1)));
-                    Signal(new DataTypeLockKey(lines[i].Substring(0, tab), key));
+                    SignalChange(new DataTypeLockKey(lines[i].Substring(0, tab), key));
                 }
             }
             catch (Exception ex)
@@ -562,13 +617,8 @@ namespace PepperX.Core.Services
                 {
                     return;
                 }
-                if (Volatile.Read(ref _WaiterCount) == 0) continue;
-                List<DataTypeLockKey> keys;
-                lock (_Lock)
-                {
-                    keys = new List<DataTypeLockKey>(_ByKey.Keys);
-                }
-                foreach (DataTypeLockKey key in keys) Signal(key);
+                if (Volatile.Read(ref _Connected) == 0) ContainersChanged?.Invoke(null);
+                SignalContainer(null);
             }
         }
 
