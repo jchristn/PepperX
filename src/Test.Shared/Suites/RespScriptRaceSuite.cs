@@ -46,7 +46,8 @@ namespace Test.Shared.Suites
             { "T-SRAC-13", "Durable only (commit)" },
             { "T-SRAC-14", "Durable only (commit)" },
             { "T-SRAC-15", "Durable only (commit)" },
-            { "T-SRAC-16", "Durable only (graph cache)" }
+            { "T-SRAC-16", "Durable only (graph cache)" },
+            { "T-SRAC-17", "Durable only (extent files)" }
         };
 
         #endregion
@@ -95,7 +96,8 @@ namespace Test.Shared.Suites
                 Case("T-SRAC-13", "A connection that fails to close after a commit costs neither the reply, nor the events, nor memory", CloseFailureAsync),
                 Case("T-SRAC-14", "FLUSHDB and FLUSHALL of very many keys in a script and in MULTI: no memory for each key, a quick reply, events in order", FlushManyAsync),
                 Case("T-SRAC-15", "The places and the memory of a script are free at its commit, and what it deleted goes afterwards", FreeAtCommitAsync),
-                Case("T-SRAC-16", "A transaction keeps one graph of each vector set, right after every undo, and readers share one rebuild", VectorGraphsAsync)
+                Case("T-SRAC-16", "A transaction keeps one graph of each vector set, right after every undo, and readers share one rebuild", VectorGraphsAsync),
+                Case("T-SRAC-17", "Large values that plain commands make in MULTI go to their files early, and an undo takes the files away", EarlyFilesAsync)
             });
         }
 
@@ -1052,6 +1054,94 @@ namespace Test.Shared.Suites
                 Check.Equal(rebuilds + 1, engine.VectorRebuildCount, "rebuilds for 16 readers");
             }
             foreach (RespPushClient reader in readers) reader.Dispose();
+        }
+
+        private static async Task EarlyFilesAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            PostgresqlDataTypeEngine engine = server.Server.DurableEngine!;
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            string root = server.Settings!.Storage.Disk.RootDirectory;
+            await OkAsync(client, "SET", "before", "x").ConfigureAwait(false);
+            await client.CommandAsync("SETRANGE", "committed", "1048575", "c").ConfigureAwait(false);
+            int files = Files(root, ".pxe").Length;
+            foreach (string[] command in new string[][]
+            {
+                new string[] { "SETRANGE", "k#", "1048576", "x" },
+                new string[] { "SETBIT", "k#", "8388608", "1" },
+                new string[] { "BITFIELD", "k#", "SET", "u8", "8388608", "1" },
+                new string[] { "COPY", "committed", "k#" },
+                new string[] { "SETRANGE", "one", "1048576", "x" },
+                new string[] { "APPEND", "committed", "x" }
+            })
+            {
+                string mark = String.Join(" ", command);
+                long live = 0;
+                long before = LiveBytes();
+                engine.BeforeCommitHook = (_, _) =>
+                {
+                    live = LiveBytes();
+                    throw new IOException("injected");
+                };
+                for (int round = 0; round < 2; round++)
+                {
+                    await OkAsync(client, "MULTI").ConfigureAwait(false);
+                    for (int i = 0; i < 300; i++) await OkAsync(client, command.Select(a => a.Replace("#", i.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)).ToArray()).ConfigureAwait(false);
+                    string reply = await client.CommandAsync("EXEC").ConfigureAwait(false);
+                    Check.Equal(round == 0, reply.StartsWith('-'), mark + ", reply " + reply.Substring(0, Math.Min(200, reply.Length)));
+                    engine.BeforeCommitHook = null;
+                    if (round == 1) continue;
+                    Check.Equal(":2\r\n", await client.CommandAsync("DBSIZE").ConfigureAwait(false), mark + ", keys after the undo");
+                    Check.Equal(files, Files(root, ".pxe").Length, mark + ", files after the undo");
+                }
+                Console.WriteLine("T-SRAC-17: 300 x " + mark + ": the live heap grew by " + ((live - before) / 1048576) + " MiB");
+                Check.True(live - before < 120L * 1024 * 1024, mark + ": the live heap grew by " + ((live - before) / 1048576) + " MiB");
+                string first = command[1].Replace("#", "0", StringComparison.Ordinal);
+                string length = command[0] == "COPY" ? ":1048576\r\n" : command[0] == "APPEND" ? ":1048876\r\n" : ":1048577\r\n";
+                Check.Equal(length, await client.CommandAsync("STRLEN", command[0] == "COPY" ? "k0" : first).ConfigureAwait(false), mark + ", length");
+                await client.CommandAsync("EVAL", "for i = 0, 299 do redis.call('del', 'k' .. i) end redis.call('del', 'one')", "0").ConfigureAwait(false);
+                for (int i = 0; i < 400 && Files(root, ".pxe").Length != files; i++) await Task.Delay(50, token).ConfigureAwait(false);
+                Check.Equal(files, Files(root, ".pxe").Length, mark + ", files at the end");
+            }
+
+            // Values that are in their files already are still there for later commands.
+            await client.CommandAsync("DEL", "committed").ConfigureAwait(false);
+            List<string[]> batch = new List<string[]>();
+            for (int i = 0; i < 100; i++) batch.Add(new string[] { "SETRANGE", "k" + i, "1048576", "v" + i });
+            batch.Add(new string[] { "GETRANGE", "k1", "1048575", "-1" });
+            batch.Add(new string[] { "APPEND", "k2", "end" });
+            batch.Add(new string[] { "GETRANGE", "k2", "1048576", "-1" });
+            batch.Add(new string[] { "RENAME", "k3", "r3" });
+            batch.Add(new string[] { "COPY", "k4", "c4" });
+            batch.Add(new string[] { "EXPIRE", "k5", "1000" });
+            batch.Add(new string[] { "DEL", "k6" });
+            batch.Add(new string[] { "SETRANGE", "k7", "0", "ab" });
+            batch.Add(new string[] { "SET", "k8", "short" });
+            batch.Add(new string[] { "INCR", "k9" });
+            batch.Add(new string[] { "EVAL", "return redis.call('getrange', 'k10', 1048576, -1) .. redis.call('append', 'k11', 'end')", "0" });
+            await OkAsync(client, "MULTI").ConfigureAwait(false);
+            foreach (string[] command in batch) await OkAsync(client, command).ConfigureAwait(false);
+            string all = await client.CommandAsync("EXEC").ConfigureAwait(false);
+            string tail = all.Substring(all.LastIndexOf(":1048579\r\n$3", StringComparison.Ordinal));
+            Check.Equal(":1048579\r\n$3\r\n\0v1\r\n:1048581\r\n$5\r\nv2end\r\n+OK\r\n:1\r\n:1\r\n:1\r\n:1048578\r\n+OK\r\n-ERR value is not an integer or out of range\r\n$10\r\nv101048582\r\n", tail, "replies");
+            foreach (string[] expected in new string[][]
+            {
+                new string[] { "k1", "v1" }, new string[] { "k2", "v2end" }, new string[] { "r3", "v3" }, new string[] { "k4", "v4" }, new string[] { "c4", "v4" },
+                new string[] { "k5", "v5" }, new string[] { "k7", "v7" }, new string[] { "k9", "v9" }, new string[] { "k11", "v11end" }, new string[] { "k99", "v99" }
+            })
+            {
+                Check.Equal("$" + expected[1].Length + "\r\n" + expected[1] + "\r\n", await client.CommandAsync("GETRANGE", expected[0], "1048576", "-1").ConfigureAwait(false), expected[0]);
+            }
+            Check.Equal("$2\r\nab\r\n", await client.CommandAsync("GETRANGE", "k7", "0", "1").ConfigureAwait(false), "k7, start");
+            Check.Equal("$5\r\nshort\r\n", await client.CommandAsync("GET", "k8").ConfigureAwait(false), "k8");
+            Check.Equal("*2\r\n:0\r\n:0\r\n", await client.CommandAsync("EVAL", "return {redis.call('exists', 'k3'), redis.call('exists', 'k6')}", "0").ConfigureAwait(false), "k3 and k6");
+            Check.Equal(":101\r\n", await client.CommandAsync("DBSIZE").ConfigureAwait(false), "keys");
+            Check.Equal(101, Files(root, ".pxe").Length, "files");
+        }
+
+        private static string[] Files(string root, string extension)
+        {
+            return Directory.GetFiles(root, "*" + extension, SearchOption.AllDirectories);
         }
 
         private static long LiveBytes()

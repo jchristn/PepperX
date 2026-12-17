@@ -746,7 +746,7 @@ namespace PepperX.Core.Services
             if (staged == null) throw new ArgumentNullException(nameof(staged));
             staged.Extent.State = ExtentStateEnum.Active;
             long ceiling = staged.Container.Cache.MaxCacheableObjectBytes;
-            byte[]? captured = !staged.IsDropped && staged.Container.Cache.Enabled && ceiling > 0 && staged.Payload.LongLength <= ceiling ? staged.Payload : null;
+            byte[]? captured = !staged.IsDropped && !staged.IsSpilled && staged.Container.Cache.Enabled && ceiling > 0 && staged.Payload.LongLength <= ceiling ? staged.Payload : null;
             PopulateCacheOnWrite(staged.Container, staged.Extent.Key, staged.Extent, captured, staged.MetadataObject);
             if (replaced != null)
             {

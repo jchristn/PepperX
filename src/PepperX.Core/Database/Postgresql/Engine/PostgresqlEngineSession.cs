@@ -112,6 +112,8 @@ namespace PepperX.Core.Database.Postgresql
         // destroys them all in the background.
         private const int _MostTombs = 64;
         private const int _ReadBackRows = 1000;
+        // Strings of plain commands that a transaction keeps in memory until its commit. Past that the oldest go to their files early.
+        private const long _MostUnspilledBytes = 64L * 1024 * 1024;
         // What small objects that live until the commit take, as measured, without the key in them.
         private const long _ActionBytes = 256;
         private const long _EventBytes = 320;
@@ -148,6 +150,8 @@ namespace PepperX.Core.Database.Postgresql
         private readonly HashSet<string> _CommandSweeps = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<Extent> _Tombs = new List<Extent>();
         private readonly HashSet<string> _Sweeps = new HashSet<string>(StringComparer.Ordinal);
+        private readonly LinkedList<StagedObjectWrite> _Unspilled = new LinkedList<StagedObjectWrite>();
+        private long _UnspilledBytes = 0;
         private int _ReadBacks = 0;
         private bool _IsPublished = false;
         private readonly List<StagedObjectWrite> _Staged = new List<StagedObjectWrite>();
@@ -666,8 +670,9 @@ namespace PepperX.Core.Database.Postgresql
             foreach (string id in _CommandSuperseded)
             {
                 // Nothing can undo this command alone any more, so nothing needs the value that it replaced or deleted.
-                if (!_StagedById.TryGetValue(id, out StagedObjectWrite? gone) || !gone.IsHeld) continue;
-                ReleaseValue(gone);
+                if (!_StagedById.TryGetValue(id, out StagedObjectWrite? gone)) continue;
+                if (gone.IsHeld) ReleaseValue(gone);
+                ForgetUnspilled(gone);
                 gone.Drop();
             }
             foreach (KeyValuePair<string, ExtentExpiryRecord> kv in _CommandExpiryRecords) _ExpiryRecords[kv.Key] = kv.Value;
@@ -697,6 +702,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 _StagedById.Remove(s.Extent.Id);
                 if (s.IsHeld) ReleaseValue(s);
+                ForgetUnspilled(s);
             }
             if (_CommandHeld > 0) Memory!.Release(_CommandHeld);
             VectorGraphs.EndCommand(true);
@@ -1706,7 +1712,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Bytes.</returns>
         internal async Task<byte[]> ReadStringAsync(DataTypeContainer container, Extent extent, CancellationToken token)
         {
-            if (_StagedById.TryGetValue(extent.Id, out StagedObjectWrite? staged)) return staged.Payload;
+            if (_StagedById.TryGetValue(extent.Id, out StagedObjectWrite? staged) && !staged.IsSpilled) return staged.Payload;
             if (extent.SizeBytes == 0) return Array.Empty<byte>();
 
             // The cache when it holds this very extent; otherwise the extent file. No read lease is taken: engine
@@ -1836,6 +1842,7 @@ namespace PepperX.Core.Database.Postgresql
             _CommandStaged.Add(staged);
             _StagedById[staged.Extent.Id] = staged;
             HoldValue(staged);
+            if (IsTransaction && !staged.IsHeld) await LimitUnspilledAsync(staged, token).ConfigureAwait(false);
 
             List<Extent> prior2 = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
             staged.Created = prior2.Count == 0;
@@ -2336,6 +2343,28 @@ namespace PepperX.Core.Database.Postgresql
             if (uses > 0) _HeldPayloads[staged.Payload] = uses;
             else _HeldPayloads.Remove(staged.Payload);
             Memory!.Release((uses == 0 ? staged.Payload.LongLength : 0) + (staged.MetadataBytes * _MetadataFactor));
+        }
+
+        // A small command can make a large value (SETRANGE, SETBIT, APPEND, COPY), and a transaction any number of them. A script is
+        // stopped at its limit instead. The newest value stays in memory: the next command often changes it again.
+        private async Task LimitUnspilledAsync(StagedObjectWrite staged, CancellationToken token)
+        {
+            staged.Unspilled = _Unspilled.AddLast(staged);
+            _UnspilledBytes += staged.Payload.LongLength;
+            while (_UnspilledBytes > _MostUnspilledBytes && _Unspilled.Count > 1)
+            {
+                StagedObjectWrite oldest = _Unspilled.First!.Value;
+                ForgetUnspilled(oldest);
+                await oldest.SpillAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        private void ForgetUnspilled(StagedObjectWrite staged)
+        {
+            if (staged.Unspilled == null) return;
+            _Unspilled.Remove(staged.Unspilled);
+            staged.Unspilled = null;
+            _UnspilledBytes -= staged.Payload.LongLength;
         }
 
         private bool IsHeldValue(string extentId)

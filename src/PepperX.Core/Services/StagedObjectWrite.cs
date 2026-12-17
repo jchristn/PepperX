@@ -1,6 +1,7 @@
 namespace PepperX.Core.Services
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Models;
@@ -87,6 +88,16 @@ namespace PepperX.Core.Services
         /// </summary>
         internal bool MayHaveFile => WriteFile == null && !_DroppedUnwritten;
 
+        /// <summary>
+        /// Whether the payload is only in the extent file, which is written already.
+        /// </summary>
+        internal bool IsSpilled { get; private set; } = false;
+
+        /// <summary>
+        /// Its place among the values that a transaction may spill, or null.
+        /// </summary>
+        internal LinkedListNode<StagedObjectWrite>? Unspilled { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -116,6 +127,19 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Internal-Methods
+
+        /// <summary>
+        /// Write the file and let go of the payload. Whoever needs it reads the file.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task SpillAsync(CancellationToken token)
+        {
+            if (WriteFile != null) await WriteFile(token).ConfigureAwait(false);
+            WriteFile = null;
+            Payload = Array.Empty<byte>();
+            IsSpilled = true;
+        }
 
         /// <summary>
         /// Let go of the payload and the metadata object. The row stays, because its event is still published and its intent
