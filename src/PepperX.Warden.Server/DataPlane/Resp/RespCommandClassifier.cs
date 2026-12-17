@@ -77,6 +77,33 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             return Classify(args[0], args.Count > 1 ? args[1] : ReadOnlySpan<byte>.Empty);
         }
 
+        /// <summary>
+        /// Whether a command is <c>EVAL</c>, <c>EVALSHA</c>, <c>FCALL</c>, one of their read-only forms, <c>SCRIPT</c>, or
+        /// <c>FUNCTION</c>.
+        /// </summary>
+        /// <param name="name">Command name bytes, any case.</param>
+        /// <returns>True when it is.</returns>
+        public static bool IsScript(ReadOnlySpan<byte> name)
+        {
+            if (name.Length < 4 || name.Length > 10) return false;
+            int first = name[0] | 0x20;
+            if (first == 'e') return RespAscii.Is(name, "evalsha") || RespAscii.Is(name, "eval") || RespAscii.Is(name, "evalsha_ro") || RespAscii.Is(name, "eval_ro");
+            if (first == 'f') return RespAscii.Is(name, "fcall") || RespAscii.Is(name, "fcall_ro") || RespAscii.Is(name, "function");
+            return first == 's' && RespAscii.Is(name, "script");
+        }
+
+        /// <summary>
+        /// Classify a script or function command for a connection on which scripting is enabled
+        /// (<see cref="OperationScopeMap.ClassifyScript"/>).
+        /// </summary>
+        /// <param name="args">Command and arguments.</param>
+        /// <returns>The scope; <see cref="OperationScopeMap.Unmapped"/> for any other command. Never null.</returns>
+        public static OperationScope ClassifyScript(IReadOnlyList<byte[]> args)
+        {
+            if (args == null || args.Count == 0 || !IsScript(args[0])) return OperationScopeMap.Unmapped;
+            return OperationScopeMap.ClassifyScript(RespAscii.Text(args[0]), args.Count > 1 && args[1].Length <= MaxNameLength ? RespAscii.Text(args[1]) : null);
+        }
+
         private static bool HasSubcommands(ReadOnlySpan<char> name)
         {
             bool known;

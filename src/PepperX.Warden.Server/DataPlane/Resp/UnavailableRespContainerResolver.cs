@@ -1,5 +1,6 @@
 namespace PepperX.Warden.Server.DataPlane.Resp
 {
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Security;
@@ -21,6 +22,12 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         public Task<RespContainerTarget?> ResolveNameAsync(RequestContext context, string name, CancellationToken token)
         {
             return Task.FromResult<RespContainerTarget?>(null);
+        }
+
+        /// <inheritdoc />
+        public Task<SortedDictionary<int, RespContainerTarget>> ListIndexesAsync(RequestContext context, CancellationToken token)
+        {
+            return Task.FromResult(new SortedDictionary<int, RespContainerTarget>());
         }
     }
 }

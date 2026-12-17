@@ -124,6 +124,11 @@ namespace PepperX.Warden.Server.Settings
             Apply(settings, read, "PEPPERX_WARDEN_BOOTSTRAP_EMAIL", "Bootstrap.AdministratorEmail", v => settings.Bootstrap.AdministratorEmail = v);
             Apply(settings, read, "PEPPERX_WARDEN_BOOTSTRAP_PASSWORD", "Bootstrap.AdministratorPassword", v => settings.Bootstrap.AdministratorPassword = v);
             Apply(settings, read, "PEPPERX_WARDEN_BOOTSTRAP_EXAMPLE_DATA", "Bootstrap.ExampleData", v => settings.Bootstrap.ExampleData = ParseBool(v));
+            Apply(settings, read, "PEPPERX_WARDEN_SCRIPTING_ENABLED", "Scripting.Enabled", v => settings.Scripting.Enabled = ParseBool(v));
+            Apply(settings, read, "PEPPERX_WARDEN_SCRIPTING_MAX_CONCURRENT_PER_TENANT", "Scripting.MaxConcurrentPerTenant", v => settings.Scripting.MaxConcurrentPerTenant = ParseInt(v));
+            Apply(settings, read, "PEPPERX_WARDEN_SCRIPTING_MAX_DURATION_MS", "Scripting.MaxDurationMs", v => settings.Scripting.MaxDurationMs = ParseInt(v));
+            Apply(settings, read, "PEPPERX_WARDEN_SCRIPTING_AUDIT_FUNCTION_SOURCE", "Scripting.AuditFunctionSource", v => settings.Scripting.AuditFunctionSource = ParseBool(v));
+            Apply(settings, read, "PEPPERX_WARDEN_SCRIPTING_ALLOW_LOG", "Scripting.AllowLog", v => settings.Scripting.AllowLog = ParseBool(v));
             string? bootstrapPassword = read("PEPPERX_WARDEN_BOOTSTRAP_PASSWORD");
             if (bootstrapPassword != null && bootstrapPassword.Length == 0)
             {

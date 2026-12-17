@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Core.Services
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Database;
@@ -100,6 +101,42 @@ namespace PepperX.Warden.Core.Services
             created.Name = name;
             created.RespIndex = index;
             return created;
+        }
+
+        /// <summary>
+        /// Every database index of a tenant that selects an active container now, by the rule of
+        /// <see cref="ResolveSelectAsync"/>: the container mapped to the index, else the one named for it. Creates
+        /// nothing and checks no permission. Uses one query for the mappings, one for the names, and one for each mapping.
+        /// </summary>
+        /// <param name="tenantId">Tenant.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The containers by index. Never null.</returns>
+        /// <exception cref="ArgumentException"><paramref name="tenantId"/> is null or empty.</exception>
+        public async Task<SortedDictionary<int, FrontendContainer>> ListResolvedAsync(string tenantId, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(tenantId);
+            int count = _Namespace.Options.RespDatabasesPerTenant;
+            SortedDictionary<int, FrontendContainer> resolved = new SortedDictionary<int, FrontendContainer>();
+            foreach (ContainerRespIndex mapping in await _Database.ContainerRespIndexes.ListAsync(tenantId, token).ConfigureAwait(false))
+            {
+                if (mapping.RespIndex < 0 || mapping.RespIndex >= count) continue;
+                FrontendContainer? container = await _Database.Containers.ReadAsync(tenantId, mapping.ContainerId, token).ConfigureAwait(false);
+                if (container != null && container.State == ContainerStateEnum.Active) resolved[mapping.RespIndex] = container;
+            }
+
+            Dictionary<string, int> wanted = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (int i = 0; i < count; i++)
+            {
+                if (!resolved.ContainsKey(i)) wanted[ContainerNameRules.RespContainerName(i, _Namespace.Options)] = i;
+            }
+
+            foreach (FrontendContainer container in await _Database.Containers.ReadByNamesAsync(tenantId, wanted.Keys, token).ConfigureAwait(false))
+            {
+                int index;
+                if (container.State == ContainerStateEnum.Active && wanted.TryGetValue(container.Name, out index)) resolved[index] = container;
+            }
+
+            return resolved;
         }
 
         /// <summary>

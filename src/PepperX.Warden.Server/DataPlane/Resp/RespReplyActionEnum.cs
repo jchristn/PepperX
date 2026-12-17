@@ -27,6 +27,15 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         PubSubChannels,
 
         /// <summary><c>PUBSUB NUMSUB</c> and <c>SHARDNUMSUB</c>: remove the prefix from every channel name.</summary>
-        PubSubNumSub
+        PubSubNumSub,
+
+        /// <summary>Warden's <c>PEPPERX.SCRIPTCONTEXT</c>: tell the waiting script whether the node took it, drop the reply.</summary>
+        ScriptContext,
+
+        /// <summary>Warden's <c>PEPPERX.SCRIPTDENIALS</c>: audit the commands the node refused inside scripts, drop the reply.</summary>
+        ScriptDenials,
+
+        /// <summary>A <c>SCRIPT</c> or <c>FUNCTION</c> command that changes or stops something: audit its outcome, relay the reply.</summary>
+        ScriptManaged
     }
 }
