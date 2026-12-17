@@ -255,7 +255,13 @@ namespace PepperX.Core.Memory.Engine
             {
                 result = await RunAsync(request, session, scope, token).ConfigureAwait(false);
             }
-            catch (Exception e) when (e is not ScriptRestartException)
+            catch (ScriptRestartException)
+            {
+                // It runs again and reads the same keys. The locks are still held.
+                scope.RestoreFrequencies();
+                throw;
+            }
+            catch (Exception)
             {
                 scope.RecordLookups(_Core.Store.Statistics);
                 throw;

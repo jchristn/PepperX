@@ -331,6 +331,20 @@ namespace Test.Shared.Suites
                     Check.Equal(before ? "0 1" : "1 0", abandoned + " " + stopped, "the client left, before the restart: " + before);
                 }
 
+                // With this log factor every read counts, so a run that does not count would show.
+                harness.Store.LfuLogFactor = 0;
+                Limit(harness.Store, _SixteenMiB, "allkeys-lfu");
+                await harness.OkAsync("SET", "k", "v").ConfigureAwait(false);
+                ContainerOf(harness.Store, "k").TryGetEntry("k", out MemoryEntry read);
+                uint used = read.LfuState & 255;
+                ScriptCall twice = new ScriptCall(host.Compile(Encoding.UTF8.GetBytes(build + "return #a"), new ScriptLimits()), harness.Context)
+                {
+                    Keys = new byte[][] { Encoding.UTF8.GetBytes("k"), Encoding.UTF8.GetBytes("none") },
+                    Arguments = new byte[][] { Encoding.UTF8.GetBytes(new string('x', 32768)) }
+                };
+                Check.Equal(2, (await host.ExecuteAsync(harness.Engine, twice, token).ConfigureAwait(false)).Attempts, "it ran twice under LFU");
+                Check.Equal(used + 1, read.LfuState & 255, "one read for LFU");
+
                 // Fast scripts run once, and what they did is shown also when they write nothing or fail.
                 foreach (string source in new string[] { "redis.log(redis.LOG_WARNING, 'x') return redis.call('get', KEYS[1])", "redis.log(redis.LOG_WARNING, 'x') redis.call('get', KEYS[1]) error('e')" })
                 {
