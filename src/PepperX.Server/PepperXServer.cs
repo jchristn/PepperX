@@ -436,6 +436,7 @@ namespace PepperX.Server
                 _AnalyticsGauges.Resp = _RespHandler;
                 _RespHandler.Start();
                 _Logging.Info(_Header + "RESP listener started on port " + _Settings.Resp.Port);
+                _Logging.Info(_Header + DescribeScripting(_Settings.Resp.Scripting));
             }
 
             if (_Settings.Websocket.Enabled)
@@ -578,6 +579,16 @@ namespace PepperX.Server
         #endregion
 
         #region Private-Methods
+
+        private static string DescribeScripting(ScriptingSettings settings)
+        {
+            if (!settings.Enabled) return "scripts are turned off";
+            return "scripts are on: "
+                + (settings.MaxDurationMs > 0 ? settings.MaxDurationMs + " ms" : "no time limit") + ", "
+                + settings.MaxMemoryBytes + " bytes each, " + settings.MaxTotalMemoryBytes + " bytes in all, "
+                + settings.MaxCommandsPerScript + " commands, "
+                + (settings.MaxConcurrent > 0 ? settings.MaxConcurrent : Environment.ProcessorCount) + " at once";
+        }
 
         private void ForceMemoryModeSettings()
         {

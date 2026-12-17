@@ -52,7 +52,6 @@ All types are internal.
 | Fixed: a `for` loop with more than three expressions left registers reserved | Found by fuzzing | [Pull request 401](https://github.com/nuskey8/Lua-CSharp/pull/401) |
 | Fixed: an error in a function reached by a tail call lost its position, because a flag mask was written `0 ^ flag` instead of `~flag` | Found by the probes | [Pull request 401](https://github.com/nuskey8/Lua-CSharp/pull/401) |
 | Fixed: calling a value that is not a function reported "a nil value" for every type | Found by the probes | [Pull request 401](https://github.com/nuskey8/Lua-CSharp/pull/401) |
-| `tostring` of a table, function, coroutine, or userdata gives `<opaque>` instead of an address | As Redis does; also reveals nothing about the process | No, local |
 | `pcall` returns the text of an error table; an error remembers the line of the innermost Lua function; `LuaGlobalState.HostData` | For Redis's error texts and the script host | No, local |
 | Work is charged by size: jumps by distance, calls by the length of the function, each step of an `__index` chain and of a hash chain, and every scan of a string or table | Security review: long code without loops or calls could run for an hour between two checks | No, needs the budget |
 | Numbers are hashed with a secret key | Security review: the old hash let a script choose colliding keys | No, local |
@@ -60,3 +59,6 @@ All types are internal.
 | After each eighth of the memory limit, a nested call continues on a fresh native stack; suspended calls that complete inside each other do the same when the stack gets short | Native frames keep values alive that the script has dropped, and nothing can count them | No, local |
 | Compiler buffers above 1,024 elements are not pooled; buffers grow without integer overflow | Security review: they stayed in memory for good, or grew for ever | Possible later |
 | Suspended calls keep the caller's `ExecutionContext` | The Durable engine keeps a script's transaction in an `AsyncLocal` | Possible later |
+| `LuaMemoryPool`: scripts that run at once share one memory limit, and `LuaBudget` takes from it in steps and gives it back at the end | Limit for the whole node | No, local |
+| `LuaBudget` accepts `TimeSpan.MaxValue` as no time limit | The time limit can be turned off | No, local |
+| `LuaCanceledException` carries the source and line where the script was stopped, and the cost of a jump is charged before the jump | The message of a stopped script names the right line | No, local |
