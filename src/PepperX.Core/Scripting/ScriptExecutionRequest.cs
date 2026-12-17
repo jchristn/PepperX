@@ -112,6 +112,21 @@ namespace PepperX.Core.Scripting
 
         #endregion
 
+        #region Internal-Members
+
+        /// <summary>
+        /// Called in Durable mode once the script has its slot, before it waits for a connection or a lock: its time starts to run.
+        /// </summary>
+        internal Action? Starting { get; set; } = null;
+
+        /// <summary>
+        /// Called in Durable mode just before the commit, or null. Answers false when the script was killed, so it must be undone.
+        /// After true nothing can stop it.
+        /// </summary>
+        internal Func<bool>? Committing { get; set; } = null;
+
+        #endregion
+
         #region Private-Members
 
         private string _ScriptId = String.Empty;

@@ -139,6 +139,60 @@ namespace PepperX.Core.Scripting.Host
         }
 
         /// <summary>
+        /// Run a transaction with scripts for an engine that can undo it. From here to the commit a kill ends it, and the time limit of
+        /// its scripts ends its waits for locks, whichever attempt it is at.
+        /// </summary>
+        /// <typeparam name="T">Result type.</typeparam>
+        /// <param name="request">The transaction. Its scripts have been resolved.</param>
+        /// <param name="work">Runs all attempts.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        /// <exception cref="ScriptLimitException">It was killed, or its time is over. It has been undone.</exception>
+        internal async Task<T> RunBatchAsync<T>(DataTypeTransactionRequest request, Func<ScriptBatchRun, Task<T>> work, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            ArgumentNullException.ThrowIfNull(work);
+            long created = Stopwatch.GetTimestamp();
+            ScriptBatch? batch = null;
+            ScriptLimits limits = Limits(null);
+            List<ScriptControl> controls = new List<ScriptControl>();
+            foreach (DataTypeTransactionEntry entry in request.Entries)
+            {
+                if (!(entry.Command is ScriptCommand command) || command.Prepared == null || command.Batch == null) continue;
+                if (batch == null) limits = Limits(entry.Context.Scripts);
+                batch = command.Batch;
+                command.Control = new ScriptControl(entry.Context.Scripts!.Scope, entry.Context.Container.Id, command.Prepared.Function?.Name, command.Command, true, created)
+                {
+                    ReachesOtherDatabases = command.ReachesOtherDatabases,
+                    Batch = batch
+                };
+                controls.Add(command.Control);
+            }
+
+            using ScriptBatchRun run = new ScriptBatchRun(controls, limits.MaxDuration, token);
+            if (batch != null)
+            {
+                batch.Run = run;
+                batch.Remaining(limits.MaxDuration);
+            }
+            foreach (ScriptControl control in controls) _Running[control] = true;
+            try
+            {
+                return await work(run).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException e) when (!(e is ScriptLimitException) && run.WaitToken.IsCancellationRequested && !token.IsCancellationRequested)
+            {
+                ScriptOutcomeEnum outcome = run.IsKilled ? ScriptOutcomeEnum.Killed : ScriptOutcomeEnum.TimeLimit;
+                throw new ScriptLimitException(new ScriptResult(CommandReply.Error(ScriptHost.StopMessage(outcome, limits)), outcome), e);
+            }
+            finally
+            {
+                foreach (ScriptControl control in controls) _Running.TryRemove(control, out bool _);
+                if (batch != null) batch.Run = null;
+            }
+        }
+
+        /// <summary>
         /// Find or compile the script of a command. The caller has a slot.
         /// </summary>
         /// <param name="access">Caller.</param>
@@ -285,7 +339,7 @@ namespace PepperX.Core.Scripting.Host
             foreach (KeyValuePair<ScriptControl, bool> entry in _Running)
             {
                 ScriptControl one = entry.Key;
-                if (one.FunctionName == null || one.Waited == null || !String.Equals(one.Scope, scope, StringComparison.Ordinal)) continue;
+                if (one.FunctionName == null || !one.IsActive || !String.Equals(one.Scope, scope, StringComparison.Ordinal)) continue;
                 if (longest == null || one.Elapsed > longest.Elapsed) longest = one;
             }
             return longest;
@@ -449,7 +503,7 @@ namespace PepperX.Core.Scripting.Host
                 limits.MaxDuration = left;
             }
             using CancellationTokenSource abandoned = CancellationTokenSource.CreateLinkedTokenSource(token);
-            ScriptControl control = new ScriptControl(context.Scripts!.Scope, context.Container.Id, script.Function?.Name, command.Command, engine.Mode == ServerModeEnum.Durable, created)
+            ScriptControl control = command.Control ?? new ScriptControl(context.Scripts!.Scope, context.Container.Id, script.Function?.Name, command.Command, engine.Mode == ServerModeEnum.Durable, created)
             {
                 ReachesOtherDatabases = script.Code.ReachReason != null,
                 // In a transaction that cannot be undone, the commands after the script still have to run.
@@ -461,7 +515,7 @@ namespace PepperX.Core.Scripting.Host
                 Arguments = command.Script.Arguments,
                 ReadOnly = command.IsReadOnly,
                 Limits = limits,
-                Policy = context.Scripts.Policy,
+                Policy = context.Scripts!.Policy,
                 Control = control,
                 InTransaction = inTransaction,
                 IsShared = command.IsShared
@@ -470,6 +524,7 @@ namespace PepperX.Core.Scripting.Host
             ScriptResult? result = null;
             string outcome = "failed";
             _Running[control] = true;
+            if (command.Control != null) command.Batch!.Running = control;
             try
             {
                 using (CancellationTokenRegistration closing = context.Closing.Register(control.Disconnect))
@@ -499,8 +554,11 @@ namespace PepperX.Core.Scripting.Host
             }
             finally
             {
-                _Running.TryRemove(control, out bool _);
-                ScriptTelemetry.RecordRun(outcome, Stopwatch.GetElapsedTime(created), control.Waited, result?.Commands ?? 0, result?.Attempts ?? 1);
+                // The whole transaction has put in the others, and removes them.
+                if (command.Control != null) command.Batch!.Running = null;
+                else _Running.TryRemove(control, out bool _);
+                TimeSpan elapsed = Stopwatch.GetElapsedTime(created);
+                ScriptTelemetry.RecordRun(outcome, elapsed, command.Control != null ? TimeSpan.Zero : control.Waited, result?.Commands ?? 0, result?.Attempts ?? 1);
                 if (activity != null)
                 {
                     activity.SetTag("pepperx.script.sha", script.Sha);

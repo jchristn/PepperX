@@ -56,12 +56,34 @@ namespace PepperX.Core.Scripting.Host
             }
         }
 
-        /// <summary>How long the script has run. Zero while it waits for its container.</summary>
+        /// <summary>
+        /// How long the script has run. Zero while it waits for its container. In Durable mode it counts from <see cref="Begin"/>, so
+        /// waits for locks and runs that were undone count as well.
+        /// </summary>
         internal TimeSpan Elapsed
         {
             get
             {
-                lock (_Sync) return _Started == 0 ? TimeSpan.Zero : Stopwatch.GetElapsedTime(_Started);
+                lock (_Sync)
+                {
+                    long since = _Began != 0 ? _Began : _Started;
+                    return since == 0 ? TimeSpan.Zero : Stopwatch.GetElapsedTime(since);
+                }
+            }
+        }
+
+        /// <summary>The transaction that the script is part of where the whole of it can be stopped, or null.</summary>
+        internal ScriptBatch? Batch { get; set; } = null;
+
+        /// <summary>
+        /// Whether the script runs, or waits where it can be stopped. While one script of a transaction runs, the others do not.
+        /// </summary>
+        internal bool IsActive
+        {
+            get
+            {
+                if (IsHidden) return false;
+                lock (_Sync) return _Began != 0 || _Started != 0;
             }
         }
 
@@ -73,6 +95,8 @@ namespace PepperX.Core.Scripting.Host
         private readonly bool _CanUndo;
         private readonly long _Created;
         private Action? _Stop = null;
+        private Action? _StopAll = null;
+        private long _Began = 0;
         private long _Started = 0;
         private bool _Wrote = false;
         private bool _Killed = false;
@@ -106,6 +130,37 @@ namespace PepperX.Core.Scripting.Host
         #region Internal-Methods
 
         /// <summary>
+        /// From now on the script can be stopped also while its code does not run: while it waits for locks, and between two runs. For
+        /// an engine that can undo it.
+        /// </summary>
+        /// <param name="stop">Stops the script for good. It may be called from any thread, until <see cref="End"/>.</param>
+        internal void Begin(Action stop)
+        {
+            ArgumentNullException.ThrowIfNull(stop);
+            lock (_Sync)
+            {
+                _Began = Stopwatch.GetTimestamp();
+                _StopAll = stop;
+                if (_Killed) stop();
+            }
+        }
+
+        /// <summary>
+        /// The script's writes are about to be kept.
+        /// </summary>
+        /// <returns>False when it was killed first, so they must be undone. After true, <see cref="Kill"/> does nothing.</returns>
+        internal bool TryCommit()
+        {
+            lock (_Sync)
+            {
+                if (_Killed) return false;
+                _Stop = null;
+                _StopAll = null;
+                return true;
+            }
+        }
+
+        /// <summary>
         /// The script starts. In Durable mode it may start again after a conflict.
         /// </summary>
         /// <param name="stop">Stops this run. It may be called from any thread.</param>
@@ -124,11 +179,23 @@ namespace PepperX.Core.Scripting.Host
         }
 
         /// <summary>
+        /// One run of the script's code has ended. After <see cref="Begin"/> the script can still be stopped.
+        /// </summary>
+        internal void EndRun()
+        {
+            lock (_Sync) _Stop = null;
+        }
+
+        /// <summary>
         /// The script has ended. <see cref="Kill"/> does nothing from now on.
         /// </summary>
         internal void End()
         {
-            lock (_Sync) _Stop = null;
+            lock (_Sync)
+            {
+                _Stop = null;
+                _StopAll = null;
+            }
         }
 
         /// <summary>
@@ -166,13 +233,15 @@ namespace PepperX.Core.Scripting.Host
         /// <returns>What happened.</returns>
         internal ScriptKillResultEnum Kill()
         {
+            if (IsHidden) return ScriptKillResultEnum.None;
             lock (_Sync)
             {
                 if (_Killed) return ScriptKillResultEnum.Killed;
-                if (_Stop == null) return ScriptKillResultEnum.None;
+                if (_Stop == null && _StopAll == null) return ScriptKillResultEnum.None;
                 if (_Wrote && !_CanUndo) return ScriptKillResultEnum.Unkillable;
                 _Killed = true;
-                _Stop();
+                _Stop?.Invoke();
+                _StopAll?.Invoke();
                 return ScriptKillResultEnum.Killed;
             }
         }
@@ -184,11 +253,25 @@ namespace PepperX.Core.Scripting.Host
         {
             lock (_Sync)
             {
-                if (_Killed || (_Wrote && !_CanUndo) || (_Started != 0 && _Stop == null)) return;
+                if (_Killed || (_Wrote && !_CanUndo) || (_Started != 0 && _Stop == null && _StopAll == null)) return;
                 _Killed = true;
                 _Disconnected = true;
                 if (_Started == 0) Abandon?.Invoke();
                 _Stop?.Invoke();
+                _StopAll?.Invoke();
+            }
+        }
+
+        #endregion
+
+        #region Private-Members-Batch
+
+        private bool IsHidden
+        {
+            get
+            {
+                ScriptControl? running = Batch?.Running;
+                return running != null && !ReferenceEquals(running, this);
             }
         }
 

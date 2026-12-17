@@ -96,7 +96,11 @@ namespace PepperX.Core.Database.Postgresql
                 try
                 {
                     return await ScriptSlots.RunAsync(
-                        () => RunTransactionAttemptsAsync(context, ordered, true, true, session => RunScriptAttemptAsync(session, context, request, token), token),
+                        () =>
+                        {
+                            request.Starting?.Invoke();
+                            return RunTransactionAttemptsAsync(context, ordered, true, true, session => RunScriptAttemptAsync(session, context, request, token), request.Committing, token, token);
+                        },
                         token).ConfigureAwait(false);
                 }
                 catch (Exception ex)
@@ -151,15 +155,19 @@ namespace PepperX.Core.Database.Postgresql
 
         private Task<DataTypeTransactionResult> TransactionExecuteLockedAsync(DataTypeContext context, DataTypeTransactionRequest request, long[] ordered, CancellationToken token)
         {
-            bool scripts = false;
-            foreach (DataTypeTransactionEntry entry in request.Entries) scripts |= entry.Command is ScriptCommand;
-            return RunTransactionAttemptsAsync(context, ordered, false, scripts, session => RunEntriesAsync(session, request, token), token);
+            ScriptService? scripts = null;
+            foreach (DataTypeTransactionEntry entry in request.Entries)
+            {
+                if (entry.Command is ScriptCommand) scripts ??= entry.Context.Scripts?.Service;
+            }
+            if (scripts == null) return RunTransactionAttemptsAsync(context, ordered, false, false, session => RunEntriesAsync(session, request, token, token), null, token, token);
+            return scripts.RunBatchAsync(request, run => RunTransactionAttemptsAsync(context, ordered, false, true, session => RunEntriesAsync(session, request, run.Caller, run.Token), run.TryCommit, run.WaitToken, run.Token), token);
         }
 
         /// <summary>
         /// Run the entries of a <c>MULTI</c> batch in an open transaction whose locks are held.
         /// </summary>
-        private async Task<TransactionOutcome<DataTypeTransactionResult>> RunEntriesAsync(PostgresqlEngineSession session, DataTypeTransactionRequest request, CancellationToken token)
+        private async Task<TransactionOutcome<DataTypeTransactionResult>> RunEntriesAsync(PostgresqlEngineSession session, DataTypeTransactionRequest request, CancellationToken scriptToken, CancellationToken token)
         {
             foreach (DataTypeWatch watch in request.Watches)
             {
@@ -182,7 +190,7 @@ namespace PepperX.Core.Database.Postgresql
                     session.CommandIsReadOnly = entry.Command.Spec.IsReadOnly;
                     try
                     {
-                        result.Replies.Add(await entry.Command.ExecuteAsync(this, entryContext, token).ConfigureAwait(false));
+                        result.Replies.Add(await entry.Command.ExecuteAsync(this, entryContext, entry.Command is ScriptCommand ? scriptToken : token).ConfigureAwait(false));
                     }
                     catch (CommandException ex)
                     {
@@ -208,17 +216,19 @@ namespace PepperX.Core.Database.Postgresql
         /// <param name="script">True for a script.</param>
         /// <param name="hasScripts">True for a script, and for a batch with scripts.</param>
         /// <param name="body">What to run once the locks are held and the clock is fixed.</param>
+        /// <param name="committing">Asked just before the commit, or null. False means that the transaction has to be undone.</param>
+        /// <param name="waitToken">Cancellation token for what the transaction waits for between and before its attempts.</param>
         /// <param name="token">Cancellation token.</param>
-        private async Task<T> RunTransactionAttemptsAsync<T>(DataTypeContext context, long[] declared, bool script, bool hasScripts, Func<PostgresqlEngineSession, Task<TransactionOutcome<T>>> body, CancellationToken token)
+        private async Task<T> RunTransactionAttemptsAsync<T>(DataTypeContext context, long[] declared, bool script, bool hasScripts, Func<PostgresqlEngineSession, Task<TransactionOutcome<T>>> body, Func<bool>? committing, CancellationToken waitToken, CancellationToken token)
         {
             HashSet<long> known = new HashSet<long>(declared);
             for (int attempt = 0; ; attempt++)
             {
                 PostgresqlEngineSession? done = null;
                 TransactionOutcome<T>? outcome = null;
-                await using (NpgsqlConnection connection = await Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+                await using (NpgsqlConnection connection = await Pg.DataSource.OpenConnectionAsync(waitToken).ConfigureAwait(false))
                 {
-                    NpgsqlTransaction tx = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, token).ConfigureAwait(false);
+                    NpgsqlTransaction tx = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, waitToken).ConfigureAwait(false);
                     PostgresqlEngineSession session = new PostgresqlEngineSession(this, connection, tx, true)
                     {
                         Attempt = attempt,
@@ -228,9 +238,9 @@ namespace PepperX.Core.Database.Postgresql
                     bool committed = false;
                     try
                     {
-                        if (hasScripts) await session.LimitLocksAsync(_ScriptLocks, token).ConfigureAwait(false);
-                        if (hasScripts && attempt == _ConflictRetries) await session.LockScriptsAsync(token).ConfigureAwait(false);
-                        await session.LockAsync(KeyLockOrder.Order(known), context.NowUtc, token).ConfigureAwait(false);
+                        if (hasScripts) await session.LimitLocksAsync(_ScriptLocks, waitToken).ConfigureAwait(false);
+                        if (hasScripts && attempt == _ConflictRetries) await session.LockScriptsAsync(waitToken).ConfigureAwait(false);
+                        await session.LockAsync(KeyLockOrder.Order(known), context.NowUtc, waitToken).ConfigureAwait(false);
                         locked = true;
                         outcome = await body(session).ConfigureAwait(false);
                         if (!outcome.Commit)
@@ -243,7 +253,8 @@ namespace PepperX.Core.Database.Postgresql
                         if (BeforeCommitHook != null) await BeforeCommitHook(connection, token).ConfigureAwait(false);
                         // The last moment a script can be killed: a commit under way is not cancellable, because its outcome
                         // would be unknown.
-                        if (script) token.ThrowIfCancellationRequested();
+                        if (hasScripts) token.ThrowIfCancellationRequested();
+                        if (committing != null && !committing()) throw new OperationCanceledException("The script was killed before its commit.");
                         await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         committed = true;
                         await tx.DisposeAsync().ConfigureAwait(false);
@@ -275,7 +286,7 @@ namespace PepperX.Core.Database.Postgresql
                     await done.AfterCommitAsync().ConfigureAwait(false);
                     return outcome.Value;
                 }
-                await Task.Delay(5 * Math.Min(attempt + 1, 10), token).ConfigureAwait(false);
+                await Task.Delay(5 * Math.Min(attempt + 1, 10), waitToken).ConfigureAwait(false);
             }
         }
 

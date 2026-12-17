@@ -3,6 +3,7 @@ namespace PepperX.Core.Scripting.Host
     using System;
     using System.Collections.Generic;
     using System.Diagnostics;
+    using System.Threading;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Scripting.Functions;
 
@@ -23,6 +24,22 @@ namespace PepperX.Core.Scripting.Host
         /// <summary>Whether <c>SCRIPT KILL</c> has stopped one of the scripts, so that no other starts.</summary>
         internal bool IsKilled { get; set; } = false;
 
+        /// <summary>The transaction where it can be undone (Durable mode) while it runs, or null.</summary>
+        internal ScriptBatchRun? Run { get; set; } = null;
+
+        /// <summary>The script of the transaction whose code runs now, or null. Read from any thread.</summary>
+        internal ScriptControl? Running
+        {
+            get
+            {
+                return Volatile.Read(ref _Running);
+            }
+            set
+            {
+                Volatile.Write(ref _Running, value);
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -32,6 +49,7 @@ namespace PepperX.Core.Scripting.Host
         private readonly HashSet<CompiledScript> _Counted = new HashSet<CompiledScript>();
         private long _Bytes = 0;
         private long _Started = 0;
+        private ScriptControl? _Running = null;
 
         #endregion
 
@@ -77,8 +95,9 @@ namespace PepperX.Core.Scripting.Host
         }
 
         /// <summary>
-        /// What is left of the time that the scripts of the transaction may take together. It starts with the first script and does
-        /// not stop between them, because the transaction keeps its locks.
+        /// What is left of the time that the scripts of the transaction may take together. It starts with the first call and does not
+        /// stop between scripts, because the transaction keeps its locks. In Durable mode the first call comes before the locks, and
+        /// the time goes on when the transaction runs again.
         /// </summary>
         /// <param name="limit">Limit, or <see cref="TimeSpan.MaxValue"/> for none.</param>
         /// <returns>Time left, at least zero.</returns>

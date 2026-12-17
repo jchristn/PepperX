@@ -1034,7 +1034,11 @@ Things to know when you write scripts:
   but `TIME` and `math.random` give other values each time. Declaring every key in `KEYS` avoids most conflicts. After four
   attempts the answer is `ERR the script could not run because of conflicting transactions; retry`, and nothing was written.
 - `PUBLISH` in a script sends the message when the script's writes are final. In Durable mode a stopped script sends nothing.
-- `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every node.
+- `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every node. In Durable
+  mode it works until the commit, also while a script waits for keys or is about to run again. The same holds for `FUNCTION KILL`, and
+  for scripts and functions in `MULTI`.
+- In Durable mode `MaxDurationMs` is one limit for all runs of a script together, and starts before it waits for its first key. For `MULTI`
+  it covers all scripts of the transaction and the waits for its locks.
 - In Memory mode, memory is compared with `maxmemory` once, after the eviction that comes before a script, as in Redis. For a `MULTI`
   with scripts that happens once for the whole transaction. A script that starts below the limit may go above it. One that starts above it gets
   `OOM` at its first write, unless it has the flag `allow-oom`. With an eviction policy that finds keys to evict it does not get `OOM`.
