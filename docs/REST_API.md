@@ -1617,9 +1617,44 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/shop/command' \
   undoes the whole transaction, and the answer is `400 CommandError` starting with `EXECABORT`.
 - When the client closes the connection, its script stops. A Memory-mode script that has already written runs to its end.
 - Scripts need the RESP listener (`Resp.Enabled`), although the request does not use it.
-- PepperX.Warden refuses scripts over REST, WebSockets, and MCP, whatever the node allows. Over RESP it has its own setting.
+- Through PepperX.Warden, scripts over REST and WebSockets also need Warden's own setting and the caller's permissions
+  ([WARDEN.md](WARDEN.md#scripts-over-rest-and-websockets)). Warden refuses them over MCP.
 
 Turning the setting on lets everyone who can reach the REST or WebSocket port run Lua on the node, within the limits.
+
+#### Rules from a proxy (`ScriptContext`)
+
+A proxy that authorizes commands sees `EVAL` in the body but not the commands the script calls. It can send the rules for
+the script with the request, as PepperX.Warden does. The request then needs both of these:
+
+- `ScriptContext` in the body, next to `Command` or `Commands`: the JSON document of
+  [`PEPPERX.SCRIPTCONTEXT`](RESP_API.md#rules-for-the-scripts-of-a-connection-pepperxscriptcontext), as a string. Its
+  `Containers` must list the container of the request.
+- `PEPPERX.SCRIPTCONTEXT` and a space before the name of every script command.
+
+```json
+{
+  "Command": "PEPPERX.SCRIPTCONTEXT EVAL",
+  "Arguments": ["return redis.call('get', KEYS[1])", 1, "visits"],
+  "ScriptContext": "{\"Scope\":\"tenant-1\",\"Containers\":[{\"Name\":\"shop\",\"Commands\":0}],\"CommandSets\":[[\"get\"]]}"
+}
+```
+
+A node that does not know these rules answers that the command is unknown, so no script runs without them. A node that
+does know them refuses the prefix without the property, the property without the prefix, and the property inside an entry
+of `Commands`. The rules come on top of the limits above: the script still reaches only the container of its request.
+
+The response has the header `x-pepperx-script-denials` with the commands that the rules refused, as a JSON array. It is
+`[]` when nothing was refused, also present on errors, and missing only when the node did not accept the rules:
+
+```
+x-pepperx-script-denials: [{"Command":"del","Script":"a42059b3...","Count":2}]
+```
+
+Over WebSockets the same array is the `ScriptDenials` property of the response. MCP does not accept `ScriptContext`.
+
+The node trusts whoever sends the rules, so a proxy has to remove or refuse `ScriptContext` and `PEPPERX.*` commands from
+its own clients.
 
 ---
 

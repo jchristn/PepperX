@@ -170,7 +170,8 @@ await db.StringSetAsync("thumb:1", "...");
 ### Rules for the scripts of a connection (`PEPPERX.SCRIPTCONTEXT`)
 
 A proxy that authorizes commands, such as PepperX.Warden, sees `EVAL` but not the commands that the script calls. With
-`PEPPERX.SCRIPTCONTEXT <json>` it tells the node what the scripts and functions of a connection may do:
+`PEPPERX.SCRIPTCONTEXT <json>` it tells the node what the scripts and functions of a connection may do. For REST and
+WebSockets, the same document goes [with each request](REST_API.md#rules-from-a-proxy-scriptcontext).
 
 ```json
 {
@@ -384,7 +385,8 @@ commands (`FLUSHALL`, `CONFIG SET`, `CONFIG RESETSTAT`, `CLIENT UNBLOCK`, `FT.CO
 are reserved to system administrators; `INFO`, `CONFIG GET`, and `CLIENT LIST` are too, but Warden answers them
 itself for tenants ([below](#node-wide-commands-answered-by-warden)).
 
-Scripts and functions are refused until an administrator sets `scripting.enabled` on Warden. After that, a script may
+Scripts and functions are refused until an administrator sets `scripting.enabled` on Warden, which also covers REST and
+WebSockets. After that, a script may
 run exactly the commands that its caller may send directly, with a few exceptions, and each tenant has its own scripts
 and libraries. See [`WARDEN.md`](WARDEN.md#scripts-and-functions). `PEPPERX.SCRIPTCONTEXT` and `PEPPERX.SCRIPTDENIALS`
 are always refused through Warden, because Warden uses them itself.
@@ -985,8 +987,8 @@ dashboard. See [`VERSIONING.md`](VERSIONING.md).
 Lua 5.1 dialect, `redis.*` functions, libraries (`cjson`, `cmsgpack`, `struct`, `bit`), replies, and error texts. `redis.call`
 runs every command that PepperX has, except those that Redis also refuses in scripts. Two settings, both off by
 default, let them run over other protocols too: `AllowOnCommandInterface` for [REST](REST_API.md#lua-scripts) and WebSockets, and
-`AllowOnMcp` for MCP. PepperX.Warden runs scripts over RESP only, and only when its own setting allows them
-(see [WARDEN.md](WARDEN.md)).
+`AllowOnMcp` for MCP. PepperX.Warden has its own setting for RESP, REST, and WebSockets, and runs no scripts over MCP
+(see [WARDEN.md](WARDEN.md#scripts-and-functions)).
 
 A script is atomic. Nothing on any protocol sees or changes what it uses until it ends. How that works depends on the mode:
 

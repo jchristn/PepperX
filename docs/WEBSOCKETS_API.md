@@ -351,7 +351,8 @@ with a `CommandError` whose message starts with `EXECABORT`. The number of comma
 Blocking commands, pub/sub, connection, server, and `MULTI`/`EXEC`/`WATCH` are refused with
 `CommandNotAllowed`. So are Lua scripts and functions, unless the node's `Resp.Scripting.AllowOnCommandInterface` is
 `true`; then they work as [on REST](REST_API.md#lua-scripts): no `Key`, and the script, the number of keys, the keys, and
-the other arguments in `Arguments`. A body with a property given twice is a `BadRequest`. A Redis error reply becomes a failed response with `StatusCode` `400`, `Error`
+the other arguments in `Arguments`. A proxy can send [rules for the script](REST_API.md#rules-from-a-proxy-scriptcontext) in
+`ScriptContext`, and the response then has the refused commands in `ScriptDenials`. A body with a property given twice is a `BadRequest`. A Redis error reply becomes a failed response with `StatusCode` `400`, `Error`
 `CommandError`, and the Redis text as the message.
 
 ---
@@ -777,7 +778,9 @@ node and gives your ID back on the response.
 **Every message is authorized.** Each operation needs a permission (the same operation scope map as REST):
 `ObjectRead` needs `Object:Read` on the container, `ObjectWrite` needs `Object:Update`, `ContainerCreate` needs
 `Container:Create` on the tenant, and so on. `Command` and `Transaction` are classified from the body, command by
-command, with PepperX's command catalog; a command Warden does not know is refused. An operation Warden has no row
+command, with PepperX's command catalog; a command Warden does not know is refused. Lua scripts and functions need
+Warden's `scripting.enabled` and the node's `Resp.Scripting.AllowOnCommandInterface`
+([WARDEN.md](WARDEN.md#scripts-over-rest-and-websockets)). An operation Warden has no row
 for (anything not in the [Operations](#operations) table) is refused with `403`. A denial is an error envelope
 with your `RequestId` and `StatusCode` `403`, and an audit record; the connection stays open. A container your
 tenant does not have is `404`.

@@ -17,6 +17,8 @@ import AutoRefresh from '@components/AutoRefresh.jsx';
 import RestartModal from '@components/RestartModal.jsx';
 import StorageSettings from '@components/StorageSettings.jsx';
 import AnalyticsSettings from '@components/AnalyticsSettings.jsx';
+import ScriptingSettings from '@components/ScriptingSettings.jsx';
+import FunctionLibraries from '@components/FunctionLibraries.jsx';
 import DataTable from '@components/DataTable.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import CopyButton, { CopyableId } from '@components/CopyButton.jsx';
@@ -198,6 +200,15 @@ export default function SettingsView() {
           if (updated) setSettings(updated);
         }}
       />
+
+      <ScriptingSettings
+        settings={settings}
+        onSaved={(updated) => {
+          if (updated) setSettings(updated);
+        }}
+      />
+
+      <FunctionLibraries />
 
       <AnalyticsSettings />
 

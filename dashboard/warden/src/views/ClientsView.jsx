@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { useApp } from '@context/AppContext.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import CopyButton from '@components/CopyButton.jsx';
-import { SNIPPET_LANGUAGES, SNIPPET_TOPICS, clientSnippets } from '@utils/snippets.js';
+import { CURL_TOPICS, SNIPPET_LANGUAGES, SNIPPET_TOPICS, clientSnippets } from '@utils/snippets.js';
 
 function hostOf(endpoint) {
   try {
@@ -48,7 +48,7 @@ export default function ClientsView() {
     respPort: resp?.Port ?? 6379,
     container: container || 'demo',
   });
-  const topics = language === 'curl' ? ['command', 'transaction'] : SNIPPET_TOPICS;
+  const topics = language === 'curl' ? CURL_TOPICS : SNIPPET_TOPICS;
 
   return (
     <div className="page">

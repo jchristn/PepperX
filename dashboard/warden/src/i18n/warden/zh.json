@@ -828,7 +828,7 @@
       "scripting": "脚本"
     },
     "sectionHelp": {
-      "scripting": "通过 RESP 使用的 Lua 脚本和函数。enabled 关闭时，Warden 拒绝所有脚本命令。此处所有字段立即生效。maxConcurrentPerTenant 或 maxDurationMs 为 0 表示使用节点自身的限制。"
+      "scripting": "通过 RESP 使用的 Lua 脚本和函数，以及通过 REST 和 WebSocket 的脚本和函数调用；后者还需要节点的设置 Resp.Scripting.AllowOnCommandInterface。MCP 不运行脚本。enabled 关闭时，Warden 拒绝所有脚本命令。此处所有字段立即生效。maxConcurrentPerTenant 或 maxDurationMs 为 0 表示使用节点自身的限制。"
     },
     "notPersisted": "已应用到正在运行的服务器，但无法写入设置文件；重启后此更改会丢失。",
     "s3": {
@@ -899,6 +899,9 @@
     "unavailableTitle": "数据平面不可用",
     "unreachable": "Warden 位于 {{url}} 的 REST 数据平面没有响应。请检查登录页上的数据平面 URL，以及 Warden 是否能连接到 PepperX 节点。",
     "failed": "Warden 位于 {{url}} 的 REST 数据平面返回 {{status}}：{{message}}"
+  },
+  "scripts": {
+    "notAllowed": "Warden 或节点拒绝了该脚本。脚本需要 Script 权限、Warden 的设置 scripting.enabled，以及节点的设置 Resp.Scripting.AllowOnCommandInterface。"
   },
   "setup": {
     "progress": "设置进度",
