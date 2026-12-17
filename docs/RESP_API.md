@@ -331,6 +331,12 @@ Selecting an index or a name the tenant has no container for creates one at once
 `PEPPERX.SELECT`). The name always resolves inside the caller's tenant: naming another tenant's container gives you
 a new, empty container of your own, never theirs.
 
+Warden waits for the node's answer to a command that changes the state of the connection before it looks at the next one:
+`SELECT`, `PEPPERX.SELECT`, `MULTI`, `EXEC`, `DISCARD`, `HELLO`, and the subscribe and unsubscribe commands. You may still
+pipeline them; each costs one more round trip between Warden and the node. If a node's answer leaves the state in doubt,
+Warden closes the connection. While no container is selected, the node connection is on a name that no container has, never
+on a database of the node itself, and commands that need a container answer `-NOPERM no container is selected ...`.
+
 ### Permissions
 
 Every command needs a permission on the selected container (or on the tenant's channels for pub/sub), granted by
