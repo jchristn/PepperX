@@ -237,6 +237,7 @@ namespace PepperX.Core.Memory.Engine
         private async Task<CommandReply> RunAsync(DataTypeCommand command, DataTypeContext context, CancellationToken token)
         {
             Commands++;
+            if (_Scope!.IsShared) RequireDeclared(command, context);
             if (command.Spec.IsWrite)
             {
                 if (_Request.ReadOnly) throw new CommandException(RedisErrors.WriteInReadOnlyScript);
@@ -263,6 +264,15 @@ namespace PepperX.Core.Memory.Engine
             {
                 throw new CommandException(RedisErrors.OutOfMemory);
             }
+        }
+
+        // Before the command changes anything. The engine checks again where the command looks for its keys.
+        private void RequireDeclared(DataTypeCommand command, DataTypeContext context)
+        {
+            string containerId = context.Container.Id;
+            bool held = !command.IsContainerWide && !command.ReachesOtherDatabases && _Scope!.Allows(containerId);
+            foreach (string key in command.Keys) held = held && _Scope!.Allows(containerId, key);
+            if (!held) throw new ScriptIsolationException(containerId, command.Name);
         }
 
         private static bool IsDenyOom(DataTypeCommand command)

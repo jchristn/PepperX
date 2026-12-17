@@ -172,6 +172,13 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Whether a script that touches only the keys in <c>KEYS</c> runs beside other operations of its database (Memory mode).
+        /// PepperX decides that from the script's source. When false, every script holds its whole database while it runs.
+        /// Default is true.
+        /// </summary>
+        public bool SharedPathEnabled { get; set; } = true;
+
+        /// <summary>
         /// Memory mode only: directory whose <c>.lua</c> files are loaded as function libraries when the node starts, since it
         /// keeps none over a restart. The node only reads it. A file that is not a valid library stops the start. Empty for no
         /// directory. Never null. Default: empty.

@@ -64,7 +64,7 @@ relative (S, M, L, XL) and are not time estimates.
 | E8 | Functions: libraries, persistence, backup | E6, E7 | L | Done on branch |
 | E9 | Transactions, events, analytics, telemetry | E6 | M | Done on branch |
 | E10 | Warden | E7, E8, E9 | XL | In progress |
-| E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | Not started |
+| E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | Done on branch |
 | E12 | Differential, client, and fuzz tests | E6 to E11 | L | Not started |
 | E13 | Benchmarks | E11 | M | Not started |
 | E14 | REST, WebSockets, MCP, SDKs, dashboards, Postman | E10 | L | Not started |
@@ -1310,15 +1310,25 @@ Log:
 
 ### E11. Shared path
 
-Status: Not started · Depends on: E6, E9 · Size: M
+Status: Done on branch · Depends on: E6, E9 · Size: M
 
-- [ ] E11.1 Compile-time analysis, with a recorded reason whenever a script is exclusive.
-- [ ] E11.2 Shared execution with the run-time key check and the off switch.
-- [ ] E11.3 Property test: no generated script that reaches an undeclared key is ever classed as shared.
+- [x] E11.1 Compile-time analysis, with a recorded reason whenever a script is exclusive.
+- [x] E11.2 Shared execution with the run-time key check and the off switch.
+- [x] E11.3 Property test: no generated script that reaches an undeclared key is ever classed as shared.
 
 Acceptance: redis-py lock scripts take the shared path; the isolation suites pass with it on and off.
 
 Log:
+- 2026-12-16. A parser accepts only constructs known to be harmless and gives every other script a reason, which is on the
+  `script.execute` span. It accepts `ipairs(KEYS)` and `unpack(KEYS)`. All scripts of redis-py and node-redlock share, and 280 of the 655
+  in the corpus.
+- Key locks are shared by all databases, so a shared script must also be short: no `while`, `repeat`, functions, nested loops, or pattern
+  matching. Functions of libraries always run alone. Each command is checked again when it runs, before it changes anything.
+- 300,000 generated scripts: 34,831 reached a key that is not declared, and none of them was classed as shared. 30,795 shared ones gave
+  the same result on both paths. Seven deliberate faults in the analyzer: the test finds six, and the sandbox makes the seventh harmless.
+- The script, function, transaction, and isolation suites pass with sharing on and off. T-KSN-25 (eviction, no scripts) fails now and then,
+  also without this change.
+- Commands that wait for the key of a shared script get no `BUSY`, as with `EXEC`. Durable mode is unchanged. Throughput is open (E13).
 
 ### E12. Differential, client, and fuzz tests
 

@@ -151,45 +151,9 @@ namespace PepperX.Core.Scripting.Host
         {
             ArgumentNullException.ThrowIfNull(access);
             ArgumentNullException.ThrowIfNull(command);
-            byte[] text = command.Script.Script;
-            if (command.IsFunction)
-            {
-                FunctionCatalog catalog = batch?.Functions ?? await Functions.CurrentAsync(access.Scope, token).ConfigureAwait(false);
-                if (batch != null) batch.Functions = catalog;
-                ScriptDefinition? function = await Functions.FindAsync(access.Scope, catalog, Encoding.Latin1.GetString(text), Limits(access), token).ConfigureAwait(false);
-                if (function == null) throw new CommandException(FunctionService.NotFound);
-                if (command.ArgumentError != null) throw command.ArgumentError;
-                return function;
-            }
-            if (!command.IsSha)
-            {
-                ScriptDefinition evaluated = await StoreAsync(access.Scope, text, false, token).ConfigureAwait(false);
-                batch?.Add(evaluated);
-                return evaluated;
-            }
-
-            string? sha = NormalizeSha(text);
-            if (sha == null) throw Unknown();
-            ScriptDefinition? script = batch?.Find(sha);
-            if (script != null) return script;
-            if (batch != null && batch.IsFlushed) throw Unknown();
-
-            script = Cache.Find(access.Scope, sha, _StoreInterval, out bool stale);
-            if (script != null && (_Store == null || !stale))
-            {
-                ScriptTelemetry.RecordLookup(ScriptTelemetry.LookupHit);
-                return script;
-            }
-            if (_Store == null) throw Unknown();
-            byte[]? source = await _Store.ReadAsync(access.Scope, sha, token).ConfigureAwait(false);
-            if (source == null)
-            {
-                Cache.Remove(access.Scope, sha);
-                throw Unknown();
-            }
-            ScriptTelemetry.RecordLookup(ScriptTelemetry.LookupStored);
-            script ??= Compile(source, token);
-            Cache.Add(access.Scope, script, false, _Settings.MaxCachedScripts, _Settings.MaxCacheBytes);
+            ScriptDefinition script = await FindAsync(access, command, batch, token).ConfigureAwait(false);
+            // Decided once: a transaction takes its locks by this before the script runs.
+            command.IsShared = _Settings.SharedPathEnabled && script.Code.ExclusiveReason == null;
             return script;
         }
 
@@ -404,6 +368,50 @@ namespace PepperX.Core.Scripting.Host
             return Encoding.ASCII.GetString(text).ToLowerInvariant();
         }
 
+        private async Task<ScriptDefinition> FindAsync(ScriptAccess access, ScriptCommand command, ScriptBatch? batch, CancellationToken token)
+        {
+            byte[] text = command.Script.Script;
+            if (command.IsFunction)
+            {
+                FunctionCatalog catalog = batch?.Functions ?? await Functions.CurrentAsync(access.Scope, token).ConfigureAwait(false);
+                if (batch != null) batch.Functions = catalog;
+                ScriptDefinition? function = await Functions.FindAsync(access.Scope, catalog, Encoding.Latin1.GetString(text), Limits(access), token).ConfigureAwait(false);
+                if (function == null) throw new CommandException(FunctionService.NotFound);
+                if (command.ArgumentError != null) throw command.ArgumentError;
+                return function;
+            }
+            if (!command.IsSha)
+            {
+                ScriptDefinition evaluated = await StoreAsync(access.Scope, text, false, token).ConfigureAwait(false);
+                batch?.Add(evaluated);
+                return evaluated;
+            }
+
+            string? sha = NormalizeSha(text);
+            if (sha == null) throw Unknown();
+            ScriptDefinition? script = batch?.Find(sha);
+            if (script != null) return script;
+            if (batch != null && batch.IsFlushed) throw Unknown();
+
+            script = Cache.Find(access.Scope, sha, _StoreInterval, out bool stale);
+            if (script != null && (_Store == null || !stale))
+            {
+                ScriptTelemetry.RecordLookup(ScriptTelemetry.LookupHit);
+                return script;
+            }
+            if (_Store == null) throw Unknown();
+            byte[]? source = await _Store.ReadAsync(access.Scope, sha, token).ConfigureAwait(false);
+            if (source == null)
+            {
+                Cache.Remove(access.Scope, sha);
+                throw Unknown();
+            }
+            ScriptTelemetry.RecordLookup(ScriptTelemetry.LookupStored);
+            script ??= Compile(source, token);
+            Cache.Add(access.Scope, script, false, _Settings.MaxCachedScripts, _Settings.MaxCacheBytes);
+            return script;
+        }
+
         private async Task<ScriptDefinition> StoreAsync(string scope, byte[] source, bool loaded, CancellationToken token)
         {
             string sha = ScriptHost.Sha(source);
@@ -453,7 +461,8 @@ namespace PepperX.Core.Scripting.Host
                 Limits = limits,
                 Policy = context.Scripts.Context,
                 Control = control,
-                InTransaction = inTransaction
+                InTransaction = inTransaction,
+                IsShared = command.IsShared
             };
             using Activity? activity = PepperXTelemetry.StartActivity(ScriptTelemetry.SpanName);
             ScriptResult? result = null;
@@ -494,6 +503,12 @@ namespace PepperX.Core.Scripting.Host
                 {
                     activity.SetTag("pepperx.script.sha", script.Sha);
                     if (script.Function != null) activity.SetTag("pepperx.script.function", script.Function.Name);
+                    if (engine.Mode != ServerModeEnum.Durable)
+                    {
+                        // Why it held the whole database, so that its author can change that.
+                        activity.SetTag("pepperx.script.shared", command.IsShared);
+                        if (!command.IsShared) activity.SetTag("pepperx.script.exclusive_reason", script.Code.ExclusiveReason ?? "Resp.Scripting.SharedPathEnabled is off");
+                    }
                     activity.SetTag("pepperx.outcome", outcome);
                     activity.SetTag("pepperx.script.commands", result?.Commands ?? 0);
                     activity.SetTag("pepperx.script.attempts", result?.Attempts ?? 1);

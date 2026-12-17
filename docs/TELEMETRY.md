@@ -353,8 +353,10 @@ and also have their own instruments, below.
 | `pepperx_resp_pubsub_subscribers` | up-down counter | `pepperx_pubsub_kind`; subscriptions on this node |
 | `pepperx_resp_blocked_clients` | up-down counter | none; clients waiting in `BLPOP`, `BZPOPMIN`, `XREAD BLOCK`, and the other blocking commands |
 
-**Lua scripts** (`EVAL` and the like, both modes). No metric or span holds script text, keys, or arguments. Each script has one
-`script.execute` span with its SHA-1, outcome, commands, and attempts. The commands in a script are also in
+**Lua scripts** (`EVAL` and the like, both modes). No metric or span holds the text of a script, keys, or arguments. Each script has one
+`script.execute` span with its SHA-1, outcome, commands, and attempts. In Memory mode the span also has `pepperx.script.shared`,
+and, for a script that runs alone in its container, `pepperx.script.exclusive_reason`. That reason can contain the name of a command,
+function, or variable of the script. The commands in a script are also in
 `pepperx_datatype_operations`.
 
 | Metric | Type | Labels |

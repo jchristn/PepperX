@@ -1,0 +1,677 @@
+namespace PepperX.Core.Scripting.Host
+{
+    using System;
+    using System.Collections.Generic;
+    using PepperX.Core.Scripting.Lua;
+    using PepperX.Core.Scripting.Lua.CodeAnalysis.Compilation;
+
+    /// <summary>
+    /// Decides from the source whether a script touches only the keys in <c>KEYS</c>, and is short. Such a script can hold the
+    /// locks of those keys, as <c>EXEC</c> does, instead of its whole database.
+    /// <para>
+    /// It reads the script with a grammar that has only what is known to be harmless: every other construct, name, function,
+    /// or command gives a reason why the script runs alone. So a construct that nobody thought of is safe. <c>KEYS</c> cannot
+    /// change or be passed on, and neither can the functions that call commands.
+    /// </para>
+    /// <para>
+    /// The locks of keys are shared by all databases, so a script that runs long must not hold them. The grammar has no
+    /// functions, no <c>while</c> or <c>repeat</c>, no loop in a loop, and no pattern matching. The run time is then in
+    /// proportion to the size of the script and its arguments, as for a transaction of the same commands.
+    /// </para>
+    /// </summary>
+    internal sealed class ScriptSharingAnalyzer
+    {
+        #region Private-Members
+
+        private const int _MaxTokens = 32768;
+        private const int _MaxDepth = 64;
+        private const int _MaxLocals = 100;
+        private const double _MaxLoop = 10000;
+
+        private static readonly HashSet<string> _Functions = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "tonumber", "tostring", "type", "select", "next", "error", "assert", "unpack",
+            "string.sub", "string.len", "string.lower", "string.upper", "string.byte", "string.char", "string.reverse", "string.format",
+            "table.insert", "table.remove", "table.concat", "table.getn",
+            "math.abs", "math.ceil", "math.floor", "math.max", "math.min", "math.fmod", "math.modf", "math.pow", "math.sqrt", "math.exp",
+            "math.log", "math.log10", "math.random", "math.randomseed", "math.huge", "math.pi",
+            "cjson.encode", "cjson.decode", "cjson.null", "cmsgpack.pack", "cmsgpack.unpack", "struct.pack", "struct.unpack", "struct.size", "os.clock",
+            "bit.tobit", "bit.tohex", "bit.bnot", "bit.band", "bit.bor", "bit.bxor", "bit.lshift", "bit.rshift", "bit.arshift", "bit.rol", "bit.ror", "bit.bswap",
+            "redis.error_reply", "redis.status_reply", "redis.sha1hex", "redis.log", "redis.setresp", "redis.replicate_commands",
+            "redis.LOG_DEBUG", "redis.LOG_VERBOSE", "redis.LOG_NOTICE", "redis.LOG_WARNING", "redis.REDIS_VERSION", "redis.REDIS_VERSION_NUM"
+        };
+        private static readonly HashSet<string> _Tables = new HashSet<string>(StringComparer.Ordinal) { "string", "table", "math", "cjson", "cmsgpack", "struct", "os", "bit", "redis" };
+        private static readonly HashSet<string> _Methods = new HashSet<string>(StringComparer.Ordinal) { "sub", "len", "lower", "upper", "byte", "reverse", "format" };
+
+        private readonly List<Token> _Tokens;
+        private readonly LuaState _State;
+        private readonly List<ScriptLocal> _Locals = new List<ScriptLocal>();
+        private int _Index = 0;
+        private int _Depth = 0;
+        private bool _InLoop = false;
+        private string? _Reason = null;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        private ScriptSharingAnalyzer(LuaState state, List<Token> tokens)
+        {
+            _State = state;
+            _Tokens = tokens;
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// Analyze a script that compiles.
+        /// </summary>
+        /// <param name="state">State whose budget pays for the work.</param>
+        /// <param name="tokens">The script's tokens, without its <c>#!</c> line.</param>
+        /// <returns>Why the script has to run alone in its database, or null when its keys are enough.</returns>
+        internal static string? Analyze(LuaState state, List<Token> tokens)
+        {
+            ArgumentNullException.ThrowIfNull(state);
+            ArgumentNullException.ThrowIfNull(tokens);
+            if (tokens.Count > _MaxTokens) return "it is too long to analyze";
+            ScriptSharingAnalyzer analyzer = new ScriptSharingAnalyzer(state, tokens);
+            analyzer.Block();
+            if (analyzer._Reason == null && analyzer._Index < tokens.Count) analyzer.Fail("it has code that the analysis does not know");
+            return analyzer._Reason;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        // After a failure every token is the end of the script, so that all methods return soon.
+        private void Fail(string reason)
+        {
+            _Reason ??= reason;
+        }
+
+        // The reason goes to traces, so a long or strange text of the script does not.
+        private static string Shown(string name)
+        {
+            bool plain = name.Length > 0 && name.Length <= 32;
+            foreach (char c in name) plain = plain && (Char.IsAsciiLetterOrDigit(c) || c == '_' || c == '.');
+            return plain ? name : "something with an unusual name";
+        }
+
+        private int Peek(int offset = 0)
+        {
+            return _Reason != null || _Index + offset >= _Tokens.Count ? Scanner.TkEos : _Tokens[_Index + offset].T;
+        }
+
+        private string Text(int offset = 0)
+        {
+            return _Reason != null || _Index + offset >= _Tokens.Count ? String.Empty : _Tokens[_Index + offset].S;
+        }
+
+        private void Advance(int count = 1)
+        {
+            _State.Budget.Spend(1);
+            _Index += count;
+        }
+
+        private bool Accept(int type)
+        {
+            if (Peek() != type) return false;
+            Advance();
+            return true;
+        }
+
+        private void Expect(int type)
+        {
+            if (!Accept(type)) Fail("it has code that the analysis does not know");
+        }
+
+        private ScriptLocal? Local(string name)
+        {
+            _State.Budget.Spend(1 + (_Locals.Count / 16));
+            for (int i = _Locals.Count - 1; i >= 0; i--)
+            {
+                if (String.Equals(_Locals[i].Name, name, StringComparison.Ordinal)) return _Locals[i];
+            }
+            return null;
+        }
+
+        private void Declare(string name, ScriptValueEnum kind)
+        {
+            if (_Locals.Count >= _MaxLocals) Fail("it has too many local variables to analyze");
+            _Locals.Add(new ScriptLocal(name, kind));
+        }
+
+        private bool IsGlobal(int offset, string name)
+        {
+            return Peek(offset) == Scanner.TkName && Text(offset) == name && Local(name) == null;
+        }
+
+        // KEYS or ARGV
+        private bool IsArguments(int offset)
+        {
+            return IsGlobal(offset, "KEYS") || IsGlobal(offset, "ARGV");
+        }
+
+        private void Block()
+        {
+            if (++_Depth > _MaxDepth) Fail("it is nested too deep to analyze");
+            int locals = _Locals.Count;
+            while (true)
+            {
+                int type = Peek();
+                if (type == Scanner.TkEos || type == Scanner.TkEnd || type == Scanner.TkElse || type == Scanner.TkElseif) break;
+                Statement(type);
+            }
+            _Locals.RemoveRange(locals, _Locals.Count - locals);
+            _Depth--;
+        }
+
+        private void Statement(int type)
+        {
+            switch (type)
+            {
+                case ';':
+                case Scanner.TkBreak:
+                    Advance();
+                    break;
+                case Scanner.TkLocal:
+                    LocalStatement();
+                    break;
+                case Scanner.TkIf:
+                    IfStatement();
+                    break;
+                case Scanner.TkFor:
+                    ForStatement();
+                    break;
+                case Scanner.TkDo:
+                    Advance();
+                    Block();
+                    Expect(Scanner.TkEnd);
+                    break;
+                case Scanner.TkReturn:
+                    Advance();
+                    int next = Peek();
+                    if (next != ';' && next != Scanner.TkEos && next != Scanner.TkEnd && next != Scanner.TkElse && next != Scanner.TkElseif) Expressions();
+                    break;
+                case Scanner.TkFunction:
+                    Fail("it defines a function");
+                    break;
+                case Scanner.TkWhile:
+                case Scanner.TkRepeat:
+                    Fail("it has a loop that may not end");
+                    break;
+                case Scanner.TkName:
+                case '(':
+                    CallOrAssignment();
+                    break;
+                default:
+                    Fail("it has code that the analysis does not know");
+                    break;
+            }
+        }
+
+        private void LocalStatement()
+        {
+            Advance();
+            if (Peek() == Scanner.TkFunction) Fail("it defines a function");
+            List<string> names = new List<string>();
+            do
+            {
+                names.Add(Text());
+                Expect(Scanner.TkName);
+            }
+            while (Accept(','));
+
+            List<ScriptValueEnum> values = new List<ScriptValueEnum>();
+            if (Accept('=')) values = Expressions(true);
+            for (int i = 0; i < names.Count; i++)
+            {
+                ScriptValueEnum kind = ScriptValueEnum.Value;
+                if (i < values.Count) kind = values[i];
+                else if (values.Count > 0 && values[values.Count - 1] == ScriptValueEnum.Keys) kind = ScriptValueEnum.Keys;
+                if (kind == ScriptValueEnum.Keys) kind = ScriptValueEnum.Key;
+                else if (kind == ScriptValueEnum.Many) kind = ScriptValueEnum.Value;
+                // The names exist only after the whole statement.
+                Declare(names[i], kind);
+            }
+        }
+
+        private void IfStatement()
+        {
+            do
+            {
+                Advance();
+                Expression();
+                Expect(Scanner.TkThen);
+                Block();
+            }
+            while (Peek() == Scanner.TkElseif);
+            if (Accept(Scanner.TkElse)) Block();
+            Expect(Scanner.TkEnd);
+        }
+
+        private void ForStatement()
+        {
+            if (_InLoop) Fail("it has a loop in a loop");
+            Advance();
+            List<string> names = new List<string>();
+            do
+            {
+                names.Add(Text());
+                Expect(Scanner.TkName);
+            }
+            while (Accept(','));
+
+            ScriptValueEnum element = ScriptValueEnum.Value;
+            if (Accept('='))
+            {
+                LoopBound();
+                Expect(',');
+                LoopBound();
+                if (Accept(',')) LoopStep();
+            }
+            else
+            {
+                // for i, key in ipairs(KEYS) do
+                Expect(Scanner.TkIn);
+                if ((!IsGlobal(0, "ipairs") && !IsGlobal(0, "pairs")) || Peek(1) != '(' || !IsArguments(2) || Peek(3) != ')') Fail("it has a loop over something other than KEYS or ARGV");
+                if (Text(2) == "KEYS") element = ScriptValueEnum.Key;
+                Advance(4);
+            }
+
+            Expect(Scanner.TkDo);
+            int locals = _Locals.Count;
+            for (int i = 0; i < names.Count; i++) Declare(names[i], i == 1 ? element : ScriptValueEnum.Value);
+            _InLoop = true;
+            Block();
+            _InLoop = false;
+            _Locals.RemoveRange(locals, _Locals.Count - locals);
+            Expect(Scanner.TkEnd);
+        }
+
+        // A number, #KEYS, or #ARGV
+        private void LoopBound()
+        {
+            if (Peek() == '#' && IsArguments(1))
+            {
+                Advance(2);
+                return;
+            }
+            LoopNumber();
+        }
+
+        private void LoopStep()
+        {
+            if (Math.Abs(LoopNumber()) < 1) Fail("it has a loop whose length is not known");
+        }
+
+        private double LoopNumber()
+        {
+            Accept('-');
+            if (Peek() != Scanner.TkNumber || !(_Tokens[_Index].N <= _MaxLoop))
+            {
+                Fail("it has a loop whose length is not known");
+                return 0;
+            }
+            double number = _Tokens[_Index].N;
+            Advance();
+            return number;
+        }
+
+        private void CallOrAssignment()
+        {
+            bool call = Target();
+            if (Peek() != '=' && Peek() != ',')
+            {
+                if (!call) Fail("it has code that the analysis does not know");
+                return;
+            }
+            while (Accept(',')) Target();
+            Expect('=');
+            Expressions();
+        }
+
+        // A call, or a variable or field that can be assigned. Returns whether it is a call.
+        private bool Target()
+        {
+            if (IsArguments(0)) Fail("it changes " + Text());
+            if (Peek() == Scanner.TkName && (Peek(1) == '=' || Peek(1) == ','))
+            {
+                ScriptLocal? local = Local(Text());
+                if (local == null) Fail("it sets a global variable");
+                else if (local.Kind != ScriptValueEnum.Value) Fail("it changes the local variable " + Shown(local.Name) + ", which holds a key or a function");
+                Advance();
+                return false;
+            }
+            Operand(out bool call);
+            return call;
+        }
+
+        private List<ScriptValueEnum> Expressions(bool functions = false)
+        {
+            List<ScriptValueEnum> kinds = new List<ScriptValueEnum>();
+            do kinds.Add(Expression(functions));
+            while (Accept(','));
+            // Only the last can give more than one value.
+            for (int i = 0; i < kinds.Count - 1; i++) kinds[i] = One(kinds[i]);
+            return kinds;
+        }
+
+        private static ScriptValueEnum One(ScriptValueEnum kind)
+        {
+            return kind == ScriptValueEnum.Keys ? ScriptValueEnum.Key : kind == ScriptValueEnum.Many ? ScriptValueEnum.Value : kind;
+        }
+
+        // Order of evaluation does not matter: the result of any operator is a new value.
+        private ScriptValueEnum Expression(bool functions = false)
+        {
+            if (++_Depth > _MaxDepth) Fail("it is nested too deep to analyze");
+            ScriptValueEnum kind = UnaryAndOperand();
+            while (IsBinary(Peek()))
+            {
+                if (kind == ScriptValueEnum.Call) break;
+                Advance();
+                if (UnaryAndOperand() == ScriptValueEnum.Call) Fail("it uses redis.call as a value");
+                kind = ScriptValueEnum.Value;
+            }
+            if (kind == ScriptValueEnum.Call && (!functions || IsBinary(Peek()))) Fail("it uses redis.call as a value");
+            _Depth--;
+            return kind;
+        }
+
+        private static bool IsBinary(int type)
+        {
+            switch (type)
+            {
+                case '+':
+                case '-':
+                case '*':
+                case '/':
+                case '%':
+                case '^':
+                case '<':
+                case '>':
+                case Scanner.TkConcat:
+                case Scanner.TkEq:
+                case Scanner.TkNe:
+                case Scanner.TkLe:
+                case Scanner.TkGe:
+                case Scanner.TkAnd:
+                case Scanner.TkOr:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private ScriptValueEnum UnaryAndOperand()
+        {
+            bool unary = false;
+            while (Peek() == Scanner.TkNot || Peek() == '-' || Peek() == '#')
+            {
+                unary = true;
+                // The length of KEYS, and not of one of its elements
+                if (Peek() == '#' && IsArguments(1) && Peek(2) != '[')
+                {
+                    Advance(2);
+                    return ScriptValueEnum.Value;
+                }
+                Advance();
+            }
+            ScriptValueEnum kind = Operand(out bool _);
+            if (unary && kind == ScriptValueEnum.Call) Fail("it uses redis.call as a value");
+            return unary ? ScriptValueEnum.Value : kind;
+        }
+
+        private ScriptValueEnum Operand(out bool call)
+        {
+            call = false;
+            switch (Peek())
+            {
+                case Scanner.TkNil:
+                case Scanner.TkTrue:
+                case Scanner.TkFalse:
+                case Scanner.TkNumber:
+                case Scanner.TkString:
+                    Advance();
+                    return ScriptValueEnum.Value;
+                case Scanner.TkDots:
+                    Advance();
+                    return ScriptValueEnum.Many;
+                case '{':
+                    Table();
+                    return ScriptValueEnum.Value;
+                case Scanner.TkFunction:
+                    Fail("it defines a function");
+                    return ScriptValueEnum.Value;
+                case '(':
+                    Advance();
+                    ScriptValueEnum inner = One(Expression());
+                    Expect(')');
+                    return Suffixes(inner, out call);
+                case Scanner.TkName:
+                    ScriptValueEnum named = Name(out call);
+                    if (!call) return Suffixes(named, out call);
+                    ScriptValueEnum result = Suffixes(named, out bool again);
+                    // Anything after a call that is no call, such as f().x
+                    if (result != named || again) call = again;
+                    return result;
+                default:
+                    Fail("it has code that the analysis does not know");
+                    return ScriptValueEnum.Value;
+            }
+        }
+
+        private ScriptValueEnum Name(out bool call)
+        {
+            call = false;
+            string name = Text();
+            ScriptLocal? local = Local(name);
+            if (local != null)
+            {
+                Advance();
+                return local.Kind;
+            }
+
+            if (name == "KEYS" || name == "ARGV")
+            {
+                if (Peek(1) != '[')
+                {
+                    Fail("it uses " + name + " as a value");
+                    return ScriptValueEnum.Value;
+                }
+                Advance(2);
+                Expression();
+                Expect(']');
+                return name == "KEYS" ? ScriptValueEnum.Key : ScriptValueEnum.Value;
+            }
+
+            if (name == "pcall")
+            {
+                Advance();
+                call = true;
+                return ProtectedCall();
+            }
+
+            if (name == "unpack" && Peek(1) == '(' && IsArguments(2))
+            {
+                ScriptValueEnum kind = Text(2) == "KEYS" ? ScriptValueEnum.Keys : ScriptValueEnum.Many;
+                Advance(3);
+                if (Accept(',')) Expressions();
+                Expect(')');
+                call = true;
+                return kind;
+            }
+
+            if (_Tables.Contains(name))
+            {
+                if (Peek(1) != '.' || Peek(2) != Scanner.TkName)
+                {
+                    Fail("it uses the " + name + " table as a value");
+                    return ScriptValueEnum.Value;
+                }
+                string member = Text(2);
+                if (name == "redis" && (member == "call" || member == "pcall"))
+                {
+                    Advance(3);
+                    return ScriptValueEnum.Call;
+                }
+                name = name + "." + member;
+                Advance(2);
+            }
+            if (!_Functions.Contains(name)) Fail("it uses " + Shown(name));
+            Advance();
+            return ScriptValueEnum.Function;
+        }
+
+        private ScriptValueEnum Suffixes(ScriptValueEnum kind, out bool call)
+        {
+            call = false;
+            while (true)
+            {
+                int type = Peek();
+                bool arguments = type == '(' || type == '{' || type == Scanner.TkString;
+                if (kind == ScriptValueEnum.Call)
+                {
+                    if (!arguments) return kind;
+                    if (type == Scanner.TkString) Command(false);
+                    else if (Accept('(')) Command(true);
+                    else Fail("it computes a command name at run time");
+                    kind = ScriptValueEnum.Many;
+                    call = true;
+                }
+                else if (arguments)
+                {
+                    if (kind != ScriptValueEnum.Function) Fail("it calls a function that it computes at run time");
+                    Arguments(type);
+                    kind = ScriptValueEnum.Many;
+                    call = true;
+                }
+                else if (type == '.')
+                {
+                    Advance();
+                    Expect(Scanner.TkName);
+                    kind = ScriptValueEnum.Value;
+                    call = false;
+                }
+                else if (type == '[')
+                {
+                    Advance();
+                    Expression();
+                    Expect(']');
+                    kind = ScriptValueEnum.Value;
+                    call = false;
+                }
+                else if (type == ':')
+                {
+                    Advance();
+                    if (!_Methods.Contains(Text())) Fail("it calls the method " + Shown(Text()));
+                    Expect(Scanner.TkName);
+                    Arguments(Peek());
+                    kind = ScriptValueEnum.Many;
+                    call = true;
+                }
+                else
+                {
+                    return kind;
+                }
+            }
+        }
+
+        private void Arguments(int type)
+        {
+            if (type == Scanner.TkString)
+            {
+                Advance();
+                return;
+            }
+            if (type == '{')
+            {
+                Table();
+                return;
+            }
+            Expect('(');
+            if (Accept(')')) return;
+            Expressions();
+            Expect(')');
+        }
+
+        private void Table()
+        {
+            Expect('{');
+            while (Peek() != '}' && Peek() != Scanner.TkEos)
+            {
+                if (Peek() == Scanner.TkName && Peek(1) == '=')
+                {
+                    Advance(2);
+                }
+                else if (Accept('['))
+                {
+                    Expression();
+                    Expect(']');
+                    Expect('=');
+                }
+                Expression();
+                if (!Accept(',') && !Accept(';')) break;
+            }
+            Expect('}');
+        }
+
+        // pcall(redis.call, 'get', KEYS[1]) or pcall(cjson.decode, ARGV[1])
+        private ScriptValueEnum ProtectedCall()
+        {
+            const string other = "it uses pcall with something other than redis.call or a library function";
+            if (!Accept('(') || Peek() != Scanner.TkName)
+            {
+                Fail(other);
+                return ScriptValueEnum.Many;
+            }
+            ScriptValueEnum kind = Name(out bool call);
+            if (call || (kind != ScriptValueEnum.Call && kind != ScriptValueEnum.Function)) Fail(other);
+            if (kind == ScriptValueEnum.Call)
+            {
+                Expect(',');
+                Command(true);
+            }
+            else
+            {
+                if (Accept(',')) Expressions();
+                Expect(')');
+            }
+            return ScriptValueEnum.Many;
+        }
+
+        private void Command(bool parenthesized)
+        {
+            string name = Text().ToUpperInvariant();
+            if (Peek() != Scanner.TkString || (parenthesized && Peek(1) != ',' && Peek(1) != ')'))
+            {
+                Fail("it computes a command name at run time");
+                return;
+            }
+            if (!ScriptKeyLayouts.All.TryGetValue(name, out ScriptKeyLayoutEnum layout))
+            {
+                Fail("it calls " + Shown(name));
+                return;
+            }
+            Advance();
+            if (!parenthesized) return;
+            if (Accept(','))
+            {
+                List<ScriptValueEnum> kinds = Expressions();
+                for (int i = 0; i < kinds.Count; i++)
+                {
+                    ScriptValueEnum kind = kinds[i];
+                    if (kind == ScriptValueEnum.Key || kind == ScriptValueEnum.Keys) continue;
+                    if (kind == ScriptValueEnum.Many ? ScriptKeyLayouts.HasKeyFrom(layout, i + 1) : ScriptKeyLayouts.IsKey(layout, i + 1)) Fail("it calls " + name + " with a key that is not an element of KEYS");
+                }
+            }
+            Expect(')');
+        }
+
+        #endregion
+    }
+}

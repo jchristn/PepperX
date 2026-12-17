@@ -42,6 +42,9 @@ filled in as each item lands.
   `Resp.Scripting.Enabled` false removes the commands.
 - **`PEPPERX.SCRIPTCONTEXT` and `PEPPERX.SCRIPTDENIALS`**, with which a proxy such as PepperX.Warden limits what the scripts of a
   connection may do: containers, commands, channels, run time. See `docs/RESP_API.md`.
+- **Scripts that use only their declared keys run side by side** in Memory mode. PepperX decides from the source whether a script can touch
+  anything but `KEYS`; the lock scripts of redis-py and node-redlock qualify. Other scripts still hold their container.
+  `Resp.Scripting.SharedPathEnabled` false turns this off. See `docs/RESP_API.md`.
 - **Script figures**: the `pepperx.script.*` metrics, one `script.execute` span for each script, the script fields of `INFO`, and
   `groupBy=scriptCommand` in analytics. None of them holds script text, keys, or arguments.
 

@@ -25,6 +25,9 @@ namespace Test.Shared.Scripting
         /// <summary>Messages of <c>redis.log</c>: level, a space, and the text.</summary>
         internal List<string> Messages { get; } = new List<string>();
 
+        /// <summary>Called for every command that a script calls, also for refused ones.</summary>
+        internal Action<RespCommandSpec, IReadOnlyList<byte[]>>? OnRecord { get; set; } = null;
+
         #endregion
 
         #region Public-Methods
@@ -65,6 +68,7 @@ namespace Test.Shared.Scripting
         /// <inheritdoc/>
         public void Record(RespCommandSpec spec, IReadOnlyList<byte[]> args, string containerId, TimeSpan? elapsed, CommandReply reply)
         {
+            OnRecord?.Invoke(spec, args);
         }
 
         /// <inheritdoc/>

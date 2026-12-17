@@ -145,7 +145,7 @@ namespace PepperX.Core.Scripting.Host
             try
             {
                 long start = Stopwatch.GetTimestamp();
-                code = _States.Compile(source.AsSpan(header.Length), _LibraryChunkName, limits.MaxMemoryBytes, limits.MaxDuration, token, limits.Pool);
+                code = _States.Compile(source.AsSpan(header.Length), _LibraryChunkName, limits.MaxMemoryBytes, limits.MaxDuration, token, limits.Pool, "it is a function of a library");
                 ScriptTelemetry.RecordCompile(Stopwatch.GetElapsedTime(start));
             }
             catch (LuaCompileException e)
@@ -227,6 +227,7 @@ namespace PepperX.Core.Scripting.Host
                 ScriptId = request.Script.Library == null ? request.Script.Sha : request.Script.Sha + ":" + request.Script.Label,
                 ReachesOtherDatabases = reaches,
                 Containers = reaches ? await ContainersAsync(request.Context, token).ConfigureAwait(false) : null,
+                TouchesOnlyKeys = request.IsShared && request.Script.Code.ExclusiveReason == null,
                 ReadOnly = request.ReadOnly || (request.Script.Flags & ScriptFlagsEnum.NoWrites) != 0,
                 IsFunction = request.Script.Library != null,
                 AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0

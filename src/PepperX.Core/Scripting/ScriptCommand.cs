@@ -34,7 +34,7 @@ namespace PepperX.Core.Scripting
         public bool IsReadOnly { get; }
 
         /// <inheritdoc />
-        public override bool IsContainerWide => true;
+        public override bool IsContainerWide => !IsShared;
 
         /// <inheritdoc />
         public override bool MayWrite => true;
@@ -54,6 +54,9 @@ namespace PepperX.Core.Scripting
         /// Null for a command on its own.
         /// </summary>
         internal ScriptDefinition? Prepared { get; set; } = null;
+
+        /// <summary>Whether the script in <see cref="Prepared"/> runs with the locks of its keys, and not alone in its database.</summary>
+        internal bool IsShared { get; set; } = false;
 
         /// <summary>The transaction that the script is part of, or null.</summary>
         internal ScriptBatch? Batch { get; set; } = null;
