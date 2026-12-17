@@ -95,11 +95,9 @@ namespace PepperX.Warden.Core.Services
             result.TenantId = tenant.Id;
             result.TenantName = tenant.Name;
 
-            if (tenant.Active)
-            {
-                tenant.Active = false;
-                await _Database.Tenants.UpdateAsync(tenant, token).ConfigureAwait(false);
-            }
+            // Also when it is disabled already: a failed DELETE that disabled it must see that it may not enable it again.
+            tenant.Active = false;
+            await _Database.Tenants.UpdateAsync(tenant, token).ConfigureAwait(false);
 
             await _Database.Sessions.RevokeByTenantAsync(tenant.Id, "Tenant nuked", token).ConfigureAwait(false);
             await NotifyAsync(tenant.Id, token).ConfigureAwait(false);

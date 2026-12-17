@@ -338,20 +338,32 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
 
         private WebSocketVerdict Outbound(WebSocketMessage message)
         {
-            JsonObject? obj = WebsocketEnvelope.ParseObject(message.Payload.Span);
-            if (obj == null) return WebSocketVerdict.Drop();
+            JsonObject? obj = WebsocketEnvelope.ParseAnswer(message.Payload.Span);
+            if (obj == null) return Unreadable(message.Payload.Span);
             string type = WebsocketEnvelope.StringOf(RestPayload.Get(obj, "Type")) ?? "Response";
             switch (type)
             {
                 case "Response":
                     return Response(obj);
                 case "Notification":
-                    return Notification(obj);
+                    return WebsocketEnvelope.ParseObject(message.Payload.Span) == null ? WebSocketVerdict.Drop() : Notification(obj);
                 case "Overflow":
                     return Overflow(obj);
                 default:
                     return WebSocketVerdict.Drop();
             }
+        }
+
+        private WebSocketVerdict Unreadable(ReadOnlySpan<byte> payload)
+        {
+            // What the node refused inside a script may be in it, so the audit says at least that it is not known.
+            string? id = WebsocketEnvelope.LooseRequestId(payload);
+            WebsocketPending? pending;
+            if (id == null || !_Pending.TryRemove(id, out pending)) return WebSocketVerdict.Drop();
+            RestScriptCall? script = pending.State.TakeScript();
+            if (script != null) _Owner.Operations.Surface.Scripts?.Missed(script);
+            WardenTelemetry.RecordRequest(ProtocolEnum.WebSocket, WardenTelemetry.OutcomeOf(502));
+            return WebSocketVerdict.Forward(WebsocketEnvelope.ToBytes(WebsocketEnvelope.Fail(502, "BadGateway", "The node's answer could not be read."), pending.ClientRequestId), WebSocketMessageType.Text);
         }
 
         private WebSocketVerdict Response(JsonObject obj)

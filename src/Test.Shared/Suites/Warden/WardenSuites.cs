@@ -36,6 +36,7 @@ namespace Test.Shared.Suites.Warden
                     WardenAuthorizationSuite.Build(),
                     WardenAuditSuite.Build(),
                     WardenAuditLoadSuite.Build(),
+                    WardenAuditCallersSuite.Build(),
                     WardenScriptAuditSuite.Build(),
                     WardenRequestHistorySuite.Build(),
                     WardenAccountingSuite.Build(),

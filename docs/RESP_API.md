@@ -396,7 +396,10 @@ Warden waits for the node's answer to a command that changes the state of the co
 more round trip between Warden and the node. `MULTI`, `EXEC`, and `DISCARD` do not change the container, so the commands that
 read or write keys, and the next `MULTI`, do not wait for their answers. Any other command behind them does (`PING`,
 `COPY`, a script, a command that Warden refuses), as does an `EXEC` or `DISCARD` of a transaction with a script or a refused
-command. If a node's answer leaves the state in doubt, Warden closes the connection. While no container is selected, the node connection is on a name that no container has, never
+command. At most 8 scripts of a connection are on their way to the node at once, outside `MULTI`; the next one is checked when
+one of them has answered, so that a pipeline of scripts stops soon after a permission is revoked. At `EXEC`, Warden checks
+every queued command again; if one is no longer permitted, nothing runs and the answer is `-EXECABORT`.
+If a node's answer leaves the state in doubt, Warden closes the connection. While no container is selected, the node connection is on a name that no container has, never
 on a database of the node itself, and commands that need a container answer `-NOPERM no container is selected ...`.
 
 ### Permissions

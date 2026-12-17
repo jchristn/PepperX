@@ -132,11 +132,12 @@ namespace PepperX.Warden.Server.Routes
             }
 
             bool wasActive = existing.Active;
+            DateTime? disabledAt = null;
             IScriptScopeCleaner? scripts = _Api.Scripts;
             if (scripts != null)
             {
                 // Disabled first, so that no replica lets the tenant load anything after the removal.
-                if (scripts.IsRequired && existing.Active) await SetActiveAsync(existing, false, request.CancellationToken).ConfigureAwait(false);
+                if (scripts.IsRequired && wasActive) disabledAt = await DisableAsync(existing, request.CancellationToken).ConfigureAwait(false);
                 List<string> failures;
                 try
                 {
@@ -144,13 +145,13 @@ namespace PepperX.Warden.Server.Routes
                 }
                 catch (Exception)
                 {
-                    if (wasActive) await SetActiveAsync(existing, true, CancellationToken.None).ConfigureAwait(false);
+                    await EnableAsync(id, disabledAt).ConfigureAwait(false);
                     throw;
                 }
 
                 if (failures.Count > 0 && scripts.IsRequired)
                 {
-                    if (wasActive) await SetActiveAsync(existing, true, CancellationToken.None).ConfigureAwait(false);
+                    await EnableAsync(id, disabledAt).ConfigureAwait(false);
                     throw new ManagementException(503, ScriptsRemainCode, "The tenant was not deleted: its scripts and functions could not be removed from " + failures.Count + " node(s). Delete it again.", failures);
                 }
 
@@ -164,11 +165,23 @@ namespace PepperX.Warden.Server.Routes
             return ManagementApi.NoContent(request);
         }
 
-        private async Task SetActiveAsync(Tenant tenant, bool active, CancellationToken token)
+        private async Task<DateTime?> DisableAsync(Tenant tenant, CancellationToken token)
         {
-            tenant.Active = active;
-            await _Api.Database.Tenants.UpdateAsync(tenant, token).ConfigureAwait(false);
+            tenant.Active = false;
+            Tenant? disabled = await _Api.Database.Tenants.UpdateAsync(tenant, token).ConfigureAwait(false);
             await _Api.NotifyAsync(tenant.Id, token).ConfigureAwait(false);
+            return disabled?.LastUpdateUtc;
+        }
+
+        private async Task EnableAsync(string id, DateTime? disabledAt)
+        {
+            // Whoever changed the tenant since (a nuke, an administrator) decides about it now.
+            if (disabledAt == null) return;
+            Tenant? tenant = await _Api.Database.Tenants.ReadAsync(id, CancellationToken.None).ConfigureAwait(false);
+            if (tenant == null || tenant.Active || tenant.LastUpdateUtc != disabledAt.Value) return;
+            tenant.Active = true;
+            await _Api.Database.Tenants.UpdateAsync(tenant, CancellationToken.None).ConfigureAwait(false);
+            await _Api.NotifyAsync(id, CancellationToken.None).ConfigureAwait(false);
         }
 
         private async Task<object> NukeAsync(RequestContext context, ApiRequest request)

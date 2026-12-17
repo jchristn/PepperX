@@ -1,21 +1,27 @@
 namespace PepperX.Warden.Core.Services
 {
     using System;
+    using System.Collections.Generic;
     using PepperX.Warden.Core.Models;
 
     /// <summary>
-    /// One event of a source and its repeats. <see cref="AuditQueue"/> guards it.
+    /// One event of a caller and its repeats. <see cref="AuditQueue"/> guards it.
     /// </summary>
     internal sealed class AuditQueueEntry
     {
-        internal AuditQueueSource Source { get; }
+        internal AuditQueueCaller Caller { get; }
 
         internal string Key { get; }
 
-        internal int Units { get; }
+        internal AuditQueueEntryKindEnum Kind { get; }
+
+        // Only the event type and the caller are kept.
+        internal bool IsTypeOnly { get; }
 
         // Not stored yet. Null when everything so far is stored.
         internal AuditRecord? Pending { get; set; } = null;
+
+        internal int Units { get; set; } = 0;
 
         internal long Count { get; set; } = 0;
 
@@ -25,11 +31,14 @@ namespace PepperX.Warden.Core.Services
 
         internal long StoredAt { get; set; } = 0;
 
-        internal AuditQueueEntry(AuditQueueSource source, string key, int units)
+        internal List<AuditQueueFlush>? Flushes { get; set; } = null;
+
+        internal AuditQueueEntry(AuditQueueCaller caller, string key, AuditQueueEntryKindEnum kind, bool isTypeOnly)
         {
-            Source = source;
+            Caller = caller;
             Key = key;
-            Units = units;
+            Kind = kind;
+            IsTypeOnly = isTypeOnly;
         }
     }
 }

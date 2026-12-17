@@ -65,11 +65,16 @@ namespace PepperX.Warden.Core.Security
         public string? FailureReason { get; set; } = null;
 
         /// <summary>
-        /// On a failure, the tenant named by verified material (the authenticated, decrypted payload of an expired
-        /// token, or the stored credential an access key names), so the audit record lands in that tenant; never taken
+        /// On a failure, the tenant that stored data names (the credential of an access key, the session of a token), so the audit record lands in that tenant; never taken
         /// from a hint the client chose. Null otherwise.
         /// </summary>
         public string? FailedTenantId { get; set; } = null;
+
+        /// <summary>
+        /// On a failure, the tenant in a token that Warden issued earlier but did not look up, so it may be gone. An audit
+        /// record carries it only as a claim. Null otherwise.
+        /// </summary>
+        public string? ClaimedTenantId { get; set; } = null;
 
         /// <summary>
         /// What the request tried to authenticate as, for the audit record of a failure: <c>access key AKIA...</c> or

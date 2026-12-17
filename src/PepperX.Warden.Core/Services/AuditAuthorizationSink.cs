@@ -57,7 +57,7 @@ namespace PepperX.Warden.Core.Services
         public ValueTask WaitAsync(RequestContext context, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(context);
-            return _Audit.WaitAsync(context.TenantId, context.SourceIp, token);
+            return _Audit.WaitAsync(context, token);
         }
     }
 }

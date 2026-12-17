@@ -164,9 +164,7 @@ namespace PepperX.Warden.Core.Services
                     TimeSpan? retry = await check.ConfigureAwait(false);
                     if (retry != null)
                     {
-                        AuthenticationOutcome limited = Fail(auth, 429, AuthenticationResultEnum.Invalid, "Too many failed attempts; try again later.", "rate limited");
-                        limited.RetryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retry.Value.TotalSeconds));
-                        return limited;
+                        return Limited(auth, retry.Value);
                     }
                 }
             }
@@ -177,6 +175,7 @@ namespace PepperX.Warden.Core.Services
                 case AuthSchemeEnum.BearerToken:
                 case AuthSchemeEnum.XToken:
                     outcome = await TokenAsync(presented.Token!, auth, token).ConfigureAwait(false);
+                    if (outcome.StatusCode == 401) outcome = await LimitTokenAsync(outcome, presented.Token!, request.SourceIp, auth, token).ConfigureAwait(false);
                     break;
                 case AuthSchemeEnum.PasswordHeaders:
                     outcome = await PasswordAsync(request, presented, auth, token).ConfigureAwait(false);
@@ -655,12 +654,12 @@ namespace PepperX.Warden.Core.Services
             TokenPayload? payload;
             if (!_Tokens.TryDecode(tokenText, out payload) || payload == null) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "token does not decrypt");
             DateTime now = _Clock();
-            if (payload.ExpiresUtc <= now) return Expired(auth, payload, "token expired");
+            if (payload.ExpiresUtc <= now) return Expired(auth, payload, null, "token expired");
             AuthSession? session = await _Database.Sessions.ReadAsync(payload.SessionId, token).ConfigureAwait(false);
             if (session == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "session not found");
             if (!FixedEquals(session.TokenId, payload.Nonce)) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "token superseded");
             if (session.RevokedUtc != null || !session.Active) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "session revoked");
-            if (session.ExpiresUtc <= now) return Expired(auth, payload, "session expired");
+            if (session.ExpiresUtc <= now) return Expired(auth, payload, session.TenantId, "session expired");
             if (session.PrincipalType != payload.PrincipalType || !String.Equals(session.TenantId, payload.TenantId, StringComparison.Ordinal))
             {
                 return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "token does not match its session");
@@ -1082,11 +1081,33 @@ namespace PepperX.Warden.Core.Services
             return kind + " " + clean.ToString();
         }
 
-        private static AuthenticationOutcome Expired(AuthenticationContext auth, TokenPayload payload, string reason)
+        /// <summary>
+        /// Count a refused token. After too many of them the answer is 429: for an expired one per token, so that others
+        /// behind the same address still learn that theirs has expired, and for any other per address. A good token is never
+        /// refused because of bad ones.
+        /// </summary>
+        private async Task<AuthenticationOutcome> LimitTokenAsync(AuthenticationOutcome refused, string tokenText, string? address, AuthenticationContext auth, CancellationToken token)
+        {
+            string key = auth.SessionExpired ? "token:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(tokenText))) : "tokens-of:" + address;
+            TimeSpan? retry = await _Limiter.CheckAsync(key, token).ConfigureAwait(false);
+            if (retry != null) return Limited(auth, retry.Value);
+            await _Limiter.RecordFailureAsync(key, token).ConfigureAwait(false);
+            return refused;
+        }
+
+        private static AuthenticationOutcome Limited(AuthenticationContext auth, TimeSpan retry)
+        {
+            AuthenticationOutcome limited = Fail(auth, 429, AuthenticationResultEnum.Invalid, "Too many failed attempts; try again later.", "rate limited");
+            limited.RetryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retry.TotalSeconds));
+            return limited;
+        }
+
+        private static AuthenticationOutcome Expired(AuthenticationContext auth, TokenPayload payload, string? tenantId, string reason)
         {
             auth.SessionExpired = true;
             auth.SessionId = payload.SessionId;
-            auth.FailedTenantId = payload.TenantId;
+            auth.FailedTenantId = tenantId;
+            auth.ClaimedTenantId = payload.TenantId;
             return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, reason);
         }
 

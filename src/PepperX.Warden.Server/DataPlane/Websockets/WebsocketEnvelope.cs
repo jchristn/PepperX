@@ -34,6 +34,34 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
         }
 
         /// <summary>
+        /// Parse a node's message. Only the names of the envelope itself must be unambiguous: what a script or a command
+        /// returned is data, and its keys may differ in case only.
+        /// </summary>
+        /// <param name="payload">Message bytes (UTF-8).</param>
+        /// <returns>The object, or null when the message is not exactly one well-formed JSON object, or repeats a name of
+        /// the envelope.</returns>
+        public static JsonObject? ParseAnswer(ReadOnlySpan<byte> payload)
+        {
+            JsonElement? root = StrictJson.ParseElement(payload);
+            if (root == null || root.Value.ValueKind != JsonValueKind.Object) return null;
+            HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                foreach (JsonProperty property in root.Value.EnumerateObject())
+                {
+                    if (!names.Add(property.Name)) return null;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // A name has an unpaired surrogate.
+                return null;
+            }
+
+            return JsonObject.Create(root.Value);
+        }
+
+        /// <summary>
         /// The request ID of a message that could not be read as a request, when it is readable at all, so the error can
         /// carry it (as PepperX does).
         /// </summary>

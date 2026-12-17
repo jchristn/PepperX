@@ -37,9 +37,14 @@ namespace PepperX.Warden.Core.Services
             record.Protocol = context.Protocol;
             record.AuthScheme = authn.Scheme;
             record.PrincipalType = authn.PrincipalType;
-            record.PrincipalId = authn.PrincipalId ?? PrincipalIdOf(authn);
+            record.PrincipalId = PrincipalIdOf(authn);
             record.SessionId = authn.SessionId;
-            record.TenantId = context.TenantId ?? authn.Tenant?.Id ?? authn.User?.TenantId ?? authn.Credential?.TenantId ?? authn.FailedTenantId;
+
+            // Without authentication, the tenant that a request names is only a claim.
+            string? proven = authn.Tenant?.Id ?? authn.User?.TenantId ?? authn.Credential?.TenantId ?? authn.FailedTenantId;
+            record.TenantId = context.IsAuthenticated ? context.TenantId ?? proven : proven;
+            string? claimed = context.TenantId ?? authn.ClaimedTenantId;
+            if (record.TenantId == null && !String.IsNullOrEmpty(claimed)) record.Details = "claimed tenant: " + claimed;
             record.ResourceId = authz.ResourceId;
             record.UserId = context.UserId;
             record.CredentialId = authn.Credential?.Id;
@@ -81,8 +86,9 @@ namespace PepperX.Warden.Core.Services
             return record;
         }
 
-        private static string? PrincipalIdOf(AuthenticationContext authn)
+        internal static string? PrincipalIdOf(AuthenticationContext authn)
         {
+            if (authn.PrincipalId != null) return authn.PrincipalId;
             if (authn.PrincipalType == PrincipalTypeEnum.Administrator) return authn.Administrator?.Id;
             if (authn.PrincipalType == PrincipalTypeEnum.Credential) return authn.Credential?.Id;
             if (authn.PrincipalType == PrincipalTypeEnum.User) return authn.User?.Id;
