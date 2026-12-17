@@ -98,6 +98,11 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         internal bool RunsScript { get; set; } = false;
 
+        /// <summary>
+        /// The graphs of the vector sets that this transaction uses.
+        /// </summary>
+        internal TransactionVectorGraphs VectorGraphs { get; }
+
         #endregion
 
         #region Private-Members
@@ -171,6 +176,7 @@ namespace PepperX.Core.Database.Postgresql
             _Connection = connection;
             Transaction = transaction;
             IsTransaction = isTransaction;
+            VectorGraphs = new TransactionVectorGraphs(this, engine.VectorGraphs);
         }
 
         #endregion
@@ -675,6 +681,7 @@ namespace PepperX.Core.Database.Postgresql
                 }
                 for (int i = 0; i < kept.Length; i++) kept[i] += kv.Value[i];
             }
+            VectorGraphs.EndCommand(false);
             ClearCommand();
         }
 
@@ -692,6 +699,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (s.IsHeld) ReleaseValue(s);
             }
             if (_CommandHeld > 0) Memory!.Release(_CommandHeld);
+            VectorGraphs.EndCommand(true);
             // Undoing the savepoint released the locks the command took after it.
             foreach (long id in _CommandLocks) _HeldLocks.Remove(id);
             ClearCommand();
@@ -888,6 +896,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             if (_IsPublished) return;
             _IsPublished = true;
+            VectorGraphs.Publish();
             foreach (Func<Task> action in _AfterCommit)
             {
                 try
@@ -2201,6 +2210,7 @@ namespace PepperX.Core.Database.Postgresql
         internal void DeferDestroy(Extent tomb)
         {
             if (tomb.ValueType == ValueTypeEnum.String) Engine.Cache.Get(tomb.ContainerId)?.Remove(tomb.Key);
+            if (tomb.ValueType == ValueTypeEnum.VectorSet) VectorGraphs.Drop(tomb.Id);
             if (IsTransaction && _StagedById.ContainsKey(tomb.Id))
             {
                 _CommandSuperseded.Add(tomb.Id);

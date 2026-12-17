@@ -256,6 +256,7 @@ namespace PepperX.Core.Database.Postgresql
                         GivesWay = hasScripts && attempt < ScriptLockRetries(),
                         Memory = hasScripts ? new ScriptTransactionMemory() : null
                     };
+                    if (session.Memory != null) session.Memory.Spare = session.VectorGraphs.DropAll;
                     bool locked = false;
                     bool isCommitted = false;
                     try

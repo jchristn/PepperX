@@ -603,6 +603,7 @@ namespace PepperX.Core.Database.Postgresql
             if (count > 0)
             {
                 s.DeferSweep(container.Id);
+                s.VectorGraphs.DropAll();
                 if (PublishesEvents) await QueueFlushEventsAsync(s, container, writer, token).ConfigureAwait(false);
             }
             foreach (string[] ids in staged.Chunk(500))

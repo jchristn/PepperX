@@ -1,8 +1,10 @@
 namespace PepperX.Core.Database.Postgresql
 {
     using System;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Data;
+    using System.Globalization;
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
@@ -57,11 +59,18 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         internal VectorSetGraphCache VectorGraphs { get; } = new VectorSetGraphCache();
 
+        /// <summary>
+        /// Graphs built from rows since the start.
+        /// </summary>
+        internal long VectorRebuildCount => Interlocked.Read(ref _VectorRebuildCount);
+
         #endregion
 
         #region Private-Members-Vectors
 
+        private readonly ConcurrentDictionary<string, TaskCompletionSource<VectorSet?>> _VectorRebuilds = new ConcurrentDictionary<string, TaskCompletionSource<VectorSet?>>(StringComparer.Ordinal);
         private int _VectorExactScanThreshold = 1000;
+        private long _VectorRebuildCount = 0;
 
         #endregion
 
@@ -100,7 +109,7 @@ namespace PepperX.Core.Database.Postgresql
                 catch (CommandException)
                 {
                     // Argument errors come before any change: the graph is still the committed one.
-                    if (!s.IsTransaction) VectorGraphs.Put(e.Id, e.Version, set);
+                    PutBack(s, e, set);
                     throw;
                 }
 
@@ -155,7 +164,7 @@ namespace PepperX.Core.Database.Postgresql
                     BooleanResult removed = VectorSetOperations.Remove(ref target, request);
                     if (!removed.Value)
                     {
-                        VectorGraphs.Put(e.Id, e.Version, cached);
+                        PutBack(s, e, cached);
                         return removed;
                     }
                 }
@@ -262,7 +271,7 @@ namespace PepperX.Core.Database.Postgresql
                 VectorSet? cached = TakeCachedVectorSet(s, e);
                 if (cached != null && !VectorSetOperations.SetAttribute(cached, request).Value)
                 {
-                    VectorGraphs.Put(e.Id, e.Version, cached);
+                    PutBack(s, e, cached);
                     return new BooleanResult { Value = false };
                 }
 
@@ -380,12 +389,12 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// The graph cached for the extent's current version, or null (always null inside a transaction batch, whose
-        /// versions are not committed yet).
+        /// The graph cached for the extent's current version, or null. A transaction has its own graphs beside those of committed
+        /// versions.
         /// </summary>
         private VectorSet? CachedVectorSet(PostgresqlEngineSession s, Extent e)
         {
-            if (s.IsTransaction) return null;
+            if (s.IsTransaction) return s.VectorGraphs.Find(e, false);
             VectorSet? set;
             return VectorGraphs.TryGet(e.Id, e.Version, out set) ? set : null;
         }
@@ -397,26 +406,69 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         private VectorSet? TakeCachedVectorSet(PostgresqlEngineSession s, Extent e)
         {
+            if (s.IsTransaction) return s.VectorGraphs.Find(e, true);
             VectorSet? set = CachedVectorSet(s, e);
             if (set != null) VectorGraphs.Remove(e.Id);
             return set;
         }
 
         /// <summary>
-        /// The set of an extent: the cached graph, or one rebuilt from rows (cached for reads outside transaction
-        /// batches). For a write the graph is taken out of the cache. Null when the set has no meta row.
+        /// Give back a graph taken for a change that was not made.
+        /// </summary>
+        private void PutBack(PostgresqlEngineSession s, Extent e, VectorSet set)
+        {
+            if (s.IsTransaction) s.VectorGraphs.Unchanged(e);
+            else VectorGraphs.Put(e.Id, e.Version, set);
+        }
+
+        /// <summary>
+        /// The set of an extent: the cached graph, or one rebuilt from rows and cached. Callers that read the same version at the same
+        /// time share one rebuild. For a write outside of transactions the graph is taken out of the cache. Null when the set has no
+        /// meta row.
         /// </summary>
         private async Task<VectorSet?> LoadVectorSetAsync(PostgresqlEngineSession s, Extent e, bool forWrite, CancellationToken token)
         {
             VectorSet? cached = forWrite ? TakeCachedVectorSet(s, e) : CachedVectorSet(s, e);
             if (cached != null) return cached;
+            if (forWrite || s.IsTransaction)
+            {
+                VectorSet? own = await RebuildVectorSetAsync(s, e, token).ConfigureAwait(false);
+                if (own != null && s.IsTransaction) s.VectorGraphs.Keep(e, own);
+                return own;
+            }
 
+            string version = e.Id + ":" + e.Version.ToString(CultureInfo.InvariantCulture);
+            TaskCompletionSource<VectorSet?> mine = new TaskCompletionSource<VectorSet?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource<VectorSet?> first = _VectorRebuilds.GetOrAdd(version, mine);
+            if (!ReferenceEquals(first, mine))
+            {
+                VectorSet? shared = await first.Task.WaitAsync(token).ConfigureAwait(false);
+                // Null when the other caller failed or gave up.
+                return shared ?? await RebuildVectorSetAsync(s, e, token).ConfigureAwait(false);
+            }
+
+            VectorSet? set = null;
+            try
+            {
+                // Another rebuild may have ended just now.
+                set = CachedVectorSet(s, e) ?? await RebuildVectorSetAsync(s, e, token).ConfigureAwait(false);
+                if (set != null) VectorGraphs.Put(e.Id, e.Version, set);
+                return set;
+            }
+            finally
+            {
+                _VectorRebuilds.TryRemove(version, out TaskCompletionSource<VectorSet?>? _);
+                mine.SetResult(set);
+            }
+        }
+
+        private async Task<VectorSet?> RebuildVectorSetAsync(PostgresqlEngineSession s, Extent e, CancellationToken token)
+        {
+            Interlocked.Increment(ref _VectorRebuildCount);
             VectorSetMetaRow? meta = await Pg.VectorSets.ReadMetaAsync(s.Connection, s.Transaction, e.Id, token).ConfigureAwait(false);
             if (meta == null) return null;
             List<VectorSetElementRow> rows = await Pg.VectorSets.ReadElementsAsync(s.Connection, s.Transaction, e.Id, false, token).ConfigureAwait(false);
-            VectorSet set = VectorSetRowCodec.FromRows(meta, rows);
-            if (!forWrite && !s.IsTransaction) VectorGraphs.Put(e.Id, e.Version, set);
-            return set;
+            return VectorSetRowCodec.FromRows(meta, rows);
         }
 
         private async Task<VectorSet?> ReadVectorSetAsync(PostgresqlEngineSession s, DataTypeContainer container, string key, CancellationToken token)
@@ -431,9 +483,11 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         private void CacheAfterCommit(PostgresqlEngineSession s, Extent e, VectorSet set)
         {
-            // Each command in a transaction loads its own copy. A script could pile up any number of them, so the next read loads
-            // the graph instead.
-            if (s.RunsScript) return;
+            if (s.IsTransaction)
+            {
+                s.VectorGraphs.Keep(e, set);
+                return;
+            }
             s.AfterCommit(() =>
             {
                 if (set.Count > 0) VectorGraphs.Put(e.Id, e.Version, set);

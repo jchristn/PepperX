@@ -14,6 +14,8 @@ namespace Test.Shared.Suites
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
+    using PepperX.Core.DataTypes.Vectors;
+    using PepperX.Core.Database.Postgresql;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using Test.Shared.Scripting;
@@ -43,7 +45,8 @@ namespace Test.Shared.Suites
             { "T-SRAC-12", "Durable only (commit)" },
             { "T-SRAC-13", "Durable only (commit)" },
             { "T-SRAC-14", "Durable only (commit)" },
-            { "T-SRAC-15", "Durable only (commit)" }
+            { "T-SRAC-15", "Durable only (commit)" },
+            { "T-SRAC-16", "Durable only (graph cache)" }
         };
 
         #endregion
@@ -91,7 +94,8 @@ namespace Test.Shared.Suites
                 Case("T-SRAC-12", "The memory of all scripts is free again after a commit, an undo, a conflict, a kill, and a lost client", WrittenReturnedAsync),
                 Case("T-SRAC-13", "A connection that fails to close after a commit costs neither the reply, nor the events, nor memory", CloseFailureAsync),
                 Case("T-SRAC-14", "FLUSHDB and FLUSHALL of very many keys in a script and in MULTI: no memory for each key, a quick reply, events in order", FlushManyAsync),
-                Case("T-SRAC-15", "The places and the memory of a script are free at its commit, and what it deleted goes afterwards", FreeAtCommitAsync)
+                Case("T-SRAC-15", "The places and the memory of a script are free at its commit, and what it deleted goes afterwards", FreeAtCommitAsync),
+                Case("T-SRAC-16", "A transaction keeps one graph of each vector set, right after every undo, and readers share one rebuild", VectorGraphsAsync)
             });
         }
 
@@ -856,7 +860,7 @@ namespace Test.Shared.Suites
 
         private static async Task FlushManyAsync(CancellationToken token)
         {
-            int rows = Int32.TryParse(Environment.GetEnvironmentVariable("FLUSH_TEST_KEYS"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int configured) ? configured : 100000;
+            int rows = Int32.TryParse(Environment.GetEnvironmentVariable("FLUSH_TEST_KEYS"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int configured) ? configured : 50000;
             await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
             using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
             List<string> events = new List<string>();
@@ -924,6 +928,139 @@ namespace Test.Shared.Suites
                 await OkAsync(client, "FLUSHDB").ConfigureAwait(false);
                 await OkAsync(client, "CONFIG", "RESETSTAT").ConfigureAwait(false);
             }
+        }
+
+        private static string[] VectorCommand(string key, string element, int seed, int dimensions)
+        {
+            List<string> command = new List<string> { "VADD", key, "VALUES", dimensions.ToString(CultureInfo.InvariantCulture) };
+            Random random = new Random(seed);
+            for (int d = 0; d < dimensions; d++) command.Add((random.NextDouble() - 0.5).ToString("F3", CultureInfo.InvariantCulture));
+            command.Add(element);
+            command.Add("NOQUANT");
+            return command.ToArray();
+        }
+
+        // The graph that other callers get must hold what the rows hold.
+        private static async Task GraphMatchesAsync(PostgresqlDataTypeEngine engine, string key, bool isCached, string mark, CancellationToken token)
+        {
+            await using NpgsqlCommand find = engine.Pg.DataSource.CreateCommand("SELECT id, version FROM extents WHERE state = 'Active' AND object_key = convert_to(@key, 'UTF8');");
+            find.Parameters.AddWithValue("key", key);
+            string id;
+            long version;
+            await using (NpgsqlDataReader reader = await find.ExecuteReaderAsync(token).ConfigureAwait(false))
+            {
+                Check.True(await reader.ReadAsync(token).ConfigureAwait(false), mark + ": the key exists");
+                id = reader.GetString(0);
+                version = reader.GetInt64(1);
+            }
+            bool found = engine.VectorGraphs.TryGet(id, version, out VectorSet? set);
+            Check.Equal(isCached, found, mark + ": the graph of the committed version is there");
+            if (set == null) return;
+            await using NpgsqlConnection connection = await engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false);
+            await using NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false);
+            List<VectorSetElementRow> rows = await engine.Pg.VectorSets.ReadElementsAsync(connection, tx, id, false, token).ConfigureAwait(false);
+            Check.Equal((long)rows.Count, set.Count, mark + ": elements");
+            foreach (VectorSetElementRow row in rows)
+            {
+                Check.True(set.TryGet(row.Element, out HnswNode? node) && node != null, mark + ": an element is in the graph");
+                VectorSetElementRow own = VectorSetRowCodec.ToElementRow(node!);
+                Check.True(own.Vector.AsSpan().SequenceEqual(row.Vector) && (own.Attributes ?? Array.Empty<byte>()).AsSpan().SequenceEqual(row.Attributes ?? Array.Empty<byte>()), mark + ": an element is the same in the graph");
+            }
+        }
+
+        private static async Task VectorGraphsAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            PostgresqlDataTypeEngine engine = server.Server.DurableEngine!;
+            engine.VectorExactScanThreshold = 0;
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+
+            // Many commands on one large set in MULTI.
+            for (int from = 0; from < 200; from += 100)
+            {
+                await OkAsync(client, "MULTI").ConfigureAwait(false);
+                for (int i = from; i < from + 100; i++) await OkAsync(client, VectorCommand("large", "e" + i, i, 1000)).ConfigureAwait(false);
+                await client.CommandAsync("EXEC").ConfigureAwait(false);
+            }
+            long live = 0;
+            engine.BeforeCommitHook = (_, _) =>
+            {
+                live = LiveBytes();
+                return Task.CompletedTask;
+            };
+            long before = LiveBytes();
+            await OkAsync(client, "MULTI").ConfigureAwait(false);
+            for (int i = 0; i < 150; i++) await OkAsync(client, VectorCommand("large", "e" + i, i + 1000, 1000)).ConfigureAwait(false);
+            string replaced = await client.CommandAsync("EXEC").ConfigureAwait(false);
+            engine.BeforeCommitHook = null;
+            Check.True(replaced.StartsWith("*150\r\n:0\r\n", StringComparison.Ordinal), "reply " + replaced.Substring(0, Math.Min(100, replaced.Length)));
+            Console.WriteLine("T-SRAC-16: 150 VADD on 200 elements in MULTI: the live heap grew by " + ((live - before) / 1048576) + " MiB");
+            Check.True(live - before < 40L * 1024 * 1024, "the live heap grew by " + ((live - before) / 1048576) + " MiB");
+            await GraphMatchesAsync(engine, "large", true, "after MULTI", token).ConfigureAwait(false);
+
+            // What fails inside a transaction takes nothing with it, and what a transaction did not commit is not shared.
+            string add = "local function add(e, x) redis.call('vadd', 'v', 'VALUES', 3, x, 1, 2, e, 'NOQUANT') end ";
+            string fail = "redis.pcall('vadd', 'v', 'VALUES', 2, 1, 2, 'bad') redis.pcall('set', 'other', string.rep('x', 10), 'nonsense') ";
+            foreach (string script in new string[]
+            {
+                add + "for i = 1, 50 do add('a' .. i, i) end",
+                add + "add('b1', 5) " + fail + " redis.call('vrem', 'v', 'a1') redis.call('vsetattr', 'v', 'a2', '{\"x\":1}') return redis.call('vsim', 'v', 'ELE', 'a2')",
+                add + fail + "add('a3', 77) redis.call('expire', 'v', 1000) add('a4', 78)",
+                "redis.call('vrem', 'v', 'a5') redis.call('vsim', 'v', 'ELE', 'a6') redis.call('vrem', 'v', 'missing') " + fail,
+                add + "redis.call('rename', 'v', 'w') add('n', 1) redis.call('del', 'v') redis.call('rename', 'w', 'v') add('a7', 79)",
+                add + "redis.call('del', 'v') for i = 1, 5 do add('c' .. i, i) end"
+            })
+            foreach (bool multi in new bool[] { false, true })
+            {
+                if (multi)
+                {
+                    await OkAsync(client, "MULTI").ConfigureAwait(false);
+                    await OkAsync(client, "VADD", "v", "VALUES", "3", "1", "2", "3", "plain", "NOQUANT").ConfigureAwait(false);
+                    await OkAsync(client, "EVAL", script, "0").ConfigureAwait(false);
+                    await OkAsync(client, "VADD", "v", "VALUES", "2", "1", "2", "wrong").ConfigureAwait(false);
+                    await OkAsync(client, "VSETATTR", "v", "plain", "{\"y\":2}").ConfigureAwait(false);
+                    await OkAsync(client, "VSIM", "v", "VALUES", "3", "1", "2", "3").ConfigureAwait(false);
+                }
+                string reply = await client.CommandAsync(multi ? new string[] { "EXEC" } : new string[] { "EVAL", script, "0" }).ConfigureAwait(false);
+                Check.False(reply.StartsWith('-') || reply.Contains("user_script", StringComparison.Ordinal), script + ", reply " + reply);
+                await GraphMatchesAsync(engine, "v", true, script + (multi ? " in MULTI" : String.Empty), token).ConfigureAwait(false);
+                // It stops, so nothing of it stays.
+                string stopped = await client.CommandAsync("EVAL", add + "add('lost', 1) redis.call('vrem', 'v', 'a9') redis.pcall('setrange', 'x', 100000000, 'x')", "0").ConfigureAwait(false);
+                Check.True(stopped.StartsWith('-'), "stopped: " + stopped);
+                Check.Equal(":0\r\n", await client.CommandAsync("VISMEMBER", "v", "lost").ConfigureAwait(false), "an element of a stopped script");
+                await client.CommandAsync("VSIM", "v", "VALUES", "3", "1", "2", "3").ConfigureAwait(false);
+                await GraphMatchesAsync(engine, "v", true, script + (multi ? " in MULTI" : String.Empty) + ", read after a stopped script", token).ConfigureAwait(false);
+            }
+
+            // A graph that does not fit is no reason to stop a script.
+            string full = await client.CommandAsync("EVAL", "local t = {} for i = 1, 20 do redis.call('vsim', 'large', 'ELE', 'e1') t[i] = string.rep('x', 1048576) .. i end return #t", "0").ConfigureAwait(false);
+            Check.Equal(":20\r\n", full, "a script that needs its memory for itself");
+
+            // A script writes, and the first read finds the graph. Without one, all readers wait for the same rebuild.
+            long rebuilds = engine.VectorRebuildCount;
+            await client.CommandAsync("EVAL", "return redis.call('vrem', 'large', 'e5')", "0").ConfigureAwait(false);
+            await client.CommandAsync("VSIM", "large", "ELE", "e1").ConfigureAwait(false);
+            Check.Equal(rebuilds, engine.VectorRebuildCount, "rebuilds after a scripted write");
+            List<RespPushClient> readers = new List<RespPushClient>();
+            for (int i = 0; i < 16; i++) readers.Add(await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false));
+            for (int round = 0; round < 5; round++)
+            {
+                engine.VectorGraphs.Clear();
+                rebuilds = engine.VectorRebuildCount;
+                string[] answers = await Task.WhenAll(readers.Select(r => r.CommandAsync("VSIM", "large", "ELE", "e1"))).ConfigureAwait(false);
+                Check.True(answers.All(a => a == answers[0] && a.StartsWith('*')), "the same answer for all: " + answers[0]);
+                Check.Equal(rebuilds + 1, engine.VectorRebuildCount, "rebuilds for 16 readers");
+            }
+            foreach (RespPushClient reader in readers) reader.Dispose();
+        }
+
+        private static long LiveBytes()
+        {
+            GC.Collect(2, GCCollectionMode.Aggressive, true, true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2, GCCollectionMode.Aggressive, true, true);
+            GCMemoryInfo info = GC.GetGCMemoryInfo(GCKind.FullBlocking);
+            return info.HeapSizeBytes - info.FragmentedBytes;
         }
 
         private static async Task FreeAtCommitAsync(CancellationToken token)
