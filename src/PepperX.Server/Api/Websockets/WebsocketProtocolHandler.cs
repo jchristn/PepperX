@@ -356,6 +356,7 @@ namespace PepperX.Server.Api.Websockets
                 PepperXTelemetry.RecordWs(operation, Stopwatch.GetElapsedTime(startTs).TotalSeconds, ok);
             }
 
+            response.ScriptDenials = ScriptDenialEntry.Take(request.ScriptDenials);
             response.AnalyticsOperation = operation;
             response.AnalyticsContainer = request.Container;
             response.AnalyticsKey = request.Key;
@@ -463,18 +464,32 @@ namespace PepperX.Server.Api.Websockets
                     // source given must name the same bytes (M24.6).
                     command.Key = RequestKeys.Merge(RequestKeys.Resolve(request.Key, request.KeyBase64), RequestKeys.Resolve(command.Key, command.KeyBase64));
                     command.KeyBase64 = null;
-                    using (CommandJson reply = await RequireDataTypes().ExecuteJsonAsync(RequireContainer(request), command, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false))
+                    try
                     {
-                        return Ok(request, DataTypeService.ToElement(reply.Json));
+                        using (CommandJson reply = await RequireDataTypes().ExecuteJsonAsync(RequireContainer(request), command, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false))
+                        {
+                            return Ok(request, DataTypeService.ToElement(reply.Json));
+                        }
+                    }
+                    finally
+                    {
+                        request.ScriptDenials = command.ScriptDenials;
                     }
                 }
 
                 case WsOperationEnum.Transaction:
                 {
                     TransactionRequest transaction = BindCommand<TransactionRequest>(request.Body) ?? new TransactionRequest();
-                    using (CommandJson result = await RequireDataTypes().TransactionJsonAsync(RequireContainer(request), transaction, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false))
+                    try
                     {
-                        return Ok(request, DataTypeService.ToElement(result.Json));
+                        using (CommandJson result = await RequireDataTypes().TransactionJsonAsync(RequireContainer(request), transaction, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false))
+                        {
+                            return Ok(request, DataTypeService.ToElement(result.Json));
+                        }
+                    }
+                    finally
+                    {
+                        request.ScriptDenials = transaction.ScriptDenials;
                     }
                 }
 

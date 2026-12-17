@@ -3,6 +3,7 @@ namespace PepperX.Core.Requests
     using System;
     using System.Collections.Generic;
     using System.Text.Json.Serialization;
+    using PepperX.Core.Scripting.Host;
     using PepperX.Core.Serialization;
 
     /// <summary>
@@ -65,6 +66,25 @@ namespace PepperX.Core.Requests
         /// send, for binary members and values. Numbers are unaffected.
         /// </summary>
         public string? ArgumentEncoding { get; set; } = null;
+
+        /// <summary>
+        /// Rules for the script that this request calls, from a proxy such as PepperX.Warden: the JSON document of
+        /// <c>PEPPERX.SCRIPTCONTEXT</c> over RESP. <see cref="Command"/> must then start with <c>PEPPERX.SCRIPTCONTEXT</c>, as in
+        /// <c>PEPPERX.SCRIPTCONTEXT EVAL</c>, so that a node that does not know this property refuses the command. Null for a
+        /// command without rules, and in the entries of a transaction, which has one set of rules
+        /// (<see cref="TransactionRequest.ScriptContext"/>).
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ScriptContext { get; set; } = null;
+
+        #endregion
+
+        #region Internal-Members
+
+        /// <summary>
+        /// What <see cref="ScriptContext"/> refused, set by the node once it has accepted the rules.
+        /// </summary>
+        internal ScriptDenials? ScriptDenials { get; set; } = null;
 
         #endregion
 
