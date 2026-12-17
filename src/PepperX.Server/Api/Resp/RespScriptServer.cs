@@ -91,6 +91,20 @@ namespace PepperX.Server.Api.Resp
         }
 
         /// <inheritdoc />
+        public void Record(ScriptCommandTally tally)
+        {
+            ArgumentNullException.ThrowIfNull(tally);
+            if (tally.Source == CommandSourceEnum.Resp) _Handler.Statistics.Record(tally);
+            _Handler.RecordScriptCommands(tally);
+        }
+
+        /// <inheritdoc />
+        public byte[]? SampleKey(RespCommandSpec spec, IReadOnlyList<byte[]> args)
+        {
+            return _Handler.SampleScriptKey(spec, args);
+        }
+
+        /// <inheritdoc />
         public void Log(int level, string sha, string message)
         {
             if (!_LogLimit.TryWrite(out long dropped)) return;

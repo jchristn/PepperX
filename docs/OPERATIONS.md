@@ -120,7 +120,7 @@ Invalid settings stop the node at startup with a line naming the field and the f
 | `Storage.MaxObjectBytes` | 5 GiB | Largest object on every protocol, including an S3 single `PutObject`; larger S3 objects need a multipart upload |
 | `Storage.MaxUserMetadataBytes` | 2048 | Largest total of an object's user metadata, counted as the UTF-8 bytes of every name and value (the Amazon S3 limit). Clamped to 0 through 8192 |
 | `Resp.MaxValueBytes` | 64 MiB | Largest value a RESP command may write |
-| `Resp.Scripting.MaxDurationMs`, `MaxCommandsPerScript`, `MaxMemoryBytes` | 30 s, 100,000, 64 MiB | Run time, commands, and Lua memory of one script ([Lua scripts](#lua-scripts)) |
+| `Resp.Scripting.MaxDurationMs`, `MaxCommandsPerScript`, `MaxMemoryBytes` | 30 s, 100,000, 64 MiB | Run time, commands, and memory of one script ([Lua scripts](#lua-scripts)) |
 | `Websocket.MaxMessageBytes` | 128 MiB | Largest WebSocket message |
 | `Mcp.MaxInlineBytes` | 8 MiB | Largest object an MCP tool returns inline |
 | `Database.MaxPoolSize` | 100 | PostgreSQL connections per node, plus a quarter as many again in a separate pool for write intents (125 in all by default). Nodes × that total must fit within PostgreSQL's `max_connections` |
@@ -466,7 +466,9 @@ What applications can do with scripts is in [SCRIPTING.md](SCRIPTING.md). This s
 uses when it starts: `scripts are on for RESP: 30000 ms, 67108864 bytes each, 536870912 bytes in all, 100000 commands, 18 at once`.
 
 **Memory.** Scripts may use `MaxTotalMemoryBytes` (512 MiB), and compiled scripts and function libraries `MaxCacheBytes` (64 MiB)
-each. That comes on top of everything else in the process. Lower these values in a small container.
+each. In Durable mode the first includes the strings that scripts have written and not committed yet. Scripts that get `memory_limit`
+there often write too much in one transaction: split them, or raise `MaxMemoryBytes`.
+Both come on top of everything else in the process. Lower these values in a small container.
 
 **Connections (Durable mode).** A running script holds one PostgreSQL connection. `MaxConcurrent` is the number of processors by
 default and never more than a quarter of `Database.MaxPoolSize`, so scripts cannot use up the pool.
@@ -489,7 +491,8 @@ scripts call.
 seconds), on every node.
 
 - `NOTBUSY` means that there is none in that database.
-- In Durable mode the writes of the script are undone.
+- In Durable mode the writes of the script are undone. It can be stopped at any time before its commit, also while it waits for keys,
+  and the time limit covers those waits and every repeated run.
 - In Memory mode a script that has written cannot be stopped (`UNKILLABLE`). `MaxDurationMs` ends it. `SHUTDOWN`, which the
   message names, does not exist in PepperX. If you cannot wait, restart the container, which loses all data of a Memory node.
 

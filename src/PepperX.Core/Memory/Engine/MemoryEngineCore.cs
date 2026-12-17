@@ -951,8 +951,16 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="entry">Entry, or null for a miss.</param>
         internal void Accessed(DataTypeContext context, MemoryEntry? entry)
         {
-            if (Scope != null && Scope.DefersLookups) Scope.AddLookup(entry != null);
-            else Store.Statistics.RecordLookup(entry != null);
+            if (Scope != null && Scope.DefersLookups)
+            {
+                Scope.AddLookup(entry != null);
+                if (entry != null && !context.NoTouch) Scope.KeepFrequency(entry);
+            }
+            else
+            {
+                Store.Statistics.RecordLookup(entry != null);
+            }
+
             if (entry != null && !context.NoTouch) Store.TouchEntry(entry);
         }
 

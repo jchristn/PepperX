@@ -59,18 +59,10 @@ namespace PepperX.Core.Memory.Engine
             _Core.EnsureContainer(context.Container);
 
             MemoryStore store = _Core.Store;
+            MemoryRoomWait? room = request.WaitsForMemory ? new MemoryRoomWait(store.Evictor) : null;
             try
             {
-                if (request.ReachesOtherDatabases && request.Containers != null) return await RunInContainersAsync(context, request, session, token).ConfigureAwait(false);
-                if (request.ReachesOtherDatabases)
-                {
-                    using (MemoryAllContainersLock held = await MemoryAllContainersLock.AcquireAsync(store, session, token).ConfigureAwait(false))
-                    {
-                        return await SettleAndRunAsync(request, session, new MemoryWriteScope(Array.Empty<string>(), true, true), token).ConfigureAwait(false);
-                    }
-                }
-
-                if (request.TouchesOnlyKeys)
+                if (request.TouchesOnlyKeys && !request.ReachesOtherDatabases)
                 {
                     try
                     {
@@ -79,8 +71,8 @@ namespace PepperX.Core.Memory.Engine
                         if (request.ExclusiveReason == null)
                         {
                             MemoryWriteScope scope = new MemoryWriteScope(context.Container.Id, request.Keys);
-                            session.IsOverMemoryLimit = await store.Evictor.SettleMemoryAsync(scope, token).ConfigureAwait(false);
-                            if (!session.IsOverMemoryLimit || store.EvictionPolicy == EvictionPolicyEnum.NoEviction) return await RunSharedAsync(request, session, scope, token).ConfigureAwait(false);
+                            session.IsOverMemoryLimit = store.Evictor.MakeRoom(scope) != MemoryRoomEnum.Available;
+                            if (!session.IsOverMemoryLimit || !request.WaitsForMemory || store.EvictionPolicy == EvictionPolicyEnum.NoEviction) return await RunSharedAsync(request, session, scope, token).ConfigureAwait(false);
 
                             // Alone in the container it can evict any key there.
                             request.ExclusiveReason = "memory is full, and the keys to evict are in use";
@@ -95,14 +87,16 @@ namespace PepperX.Core.Memory.Engine
                     session = new MemoryScriptSession(store, context, request);
                 }
 
-                MemoryContainer container = await EnterAsync(context, session, token).ConfigureAwait(false);
-                try
+                while (true)
                 {
-                    return await SettleAndRunAsync(request, session, new MemoryWriteScope(new string[] { container.Id }, true, false), token).ConfigureAwait(false);
-                }
-                finally
-                {
-                    container.Gate.ExitWrite();
+                    ScriptExecutionResult? result;
+                    if (request.ReachesOtherDatabases && request.Containers != null) result = await RunInContainersAsync(context, request, session, room, token).ConfigureAwait(false);
+                    else if (request.ReachesOtherDatabases) result = await RunEverywhereAsync(request, session, room, token).ConfigureAwait(false);
+                    else result = await RunAloneAsync(context, request, session, room, token).ConfigureAwait(false);
+                    if (result != null) return result;
+
+                    // The keys to evict are in use. Nobody waits for this script meanwhile.
+                    await room!.WaitAsync(request.Slot, token).ConfigureAwait(false);
                 }
             }
             finally
@@ -118,7 +112,7 @@ namespace PepperX.Core.Memory.Engine
         /// <summary>
         /// Whether the declared keys hold too much for a script that shares its container: it would keep the stripes of its keys,
         /// which other containers use too, for much longer than one command does. Where there are search indexes the limits are lower,
-        /// because each write to a hash indexes all of it again. The caller holds the keys' locks.
+        /// because a write to a hash that changes its text indexes all of its text again. The caller holds the keys' locks.
         /// </summary>
         /// <param name="container">Container, or null.</param>
         /// <param name="keys">Declared keys.</param>
@@ -157,6 +151,28 @@ namespace PepperX.Core.Memory.Engine
 
         #region Private-Methods
 
+        // These hold what the script needs and run it. They return null when the caller has to wait for memory first.
+        private async Task<ScriptExecutionResult?> RunAloneAsync(DataTypeContext context, ScriptExecutionRequest request, MemoryScriptSession session, MemoryRoomWait? room, CancellationToken token)
+        {
+            MemoryContainer container = await EnterAsync(context, session, token).ConfigureAwait(false);
+            try
+            {
+                return await SettleAndRunAsync(request, session, new MemoryWriteScope(new string[] { container.Id }, true, false), room, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                container.Gate.ExitWrite();
+            }
+        }
+
+        private async Task<ScriptExecutionResult?> RunEverywhereAsync(ScriptExecutionRequest request, MemoryScriptSession session, MemoryRoomWait? room, CancellationToken token)
+        {
+            using (MemoryAllContainersLock held = await MemoryAllContainersLock.AcquireAsync(_Core.Store, session, token).ConfigureAwait(false))
+            {
+                return await SettleAndRunAsync(request, session, new MemoryWriteScope(Array.Empty<string>(), true, true), room, token).ConfigureAwait(false);
+            }
+        }
+
         private async Task<MemoryContainer> EnterAsync(DataTypeContext context, MemoryScriptSession session, CancellationToken token)
         {
             while (true)
@@ -174,7 +190,7 @@ namespace PepperX.Core.Memory.Engine
             }
         }
 
-        private async Task<ScriptExecutionResult> RunInContainersAsync(DataTypeContext context, ScriptExecutionRequest request, MemoryScriptSession session, CancellationToken token)
+        private async Task<ScriptExecutionResult?> RunInContainersAsync(DataTypeContext context, ScriptExecutionRequest request, MemoryScriptSession session, MemoryRoomWait? room, CancellationToken token)
         {
             List<string> wanted = new List<string> { context.Container.Id };
             foreach (DataTypeContainer container in request.Containers!) wanted.Add(container.Id);
@@ -192,7 +208,7 @@ namespace PepperX.Core.Memory.Engine
                     if (!containers.Contains(context.Container.Id)) continue;
                     MemoryScriptHold hold = new MemoryScriptHold(session);
                     foreach (MemoryContainer container in held.WriteGates) container.Gate.SetScriptHold(hold);
-                    return await SettleAndRunAsync(request, session, new MemoryWriteScope(containers, true, false), token).ConfigureAwait(false);
+                    return await SettleAndRunAsync(request, session, new MemoryWriteScope(containers, true, false), room, token).ConfigureAwait(false);
                 }
             }
         }
@@ -239,7 +255,13 @@ namespace PepperX.Core.Memory.Engine
             {
                 result = await RunAsync(request, session, scope, token).ConfigureAwait(false);
             }
-            catch (Exception e) when (e is not ScriptRestartException)
+            catch (ScriptRestartException)
+            {
+                // It runs again and reads the same keys. The locks are still held.
+                scope.RestoreFrequencies();
+                throw;
+            }
+            catch (Exception)
             {
                 scope.RecordLookups(_Core.Store.Statistics);
                 throw;
@@ -249,9 +271,13 @@ namespace PepperX.Core.Memory.Engine
             return result;
         }
 
-        private async Task<ScriptExecutionResult> SettleAndRunAsync(ScriptExecutionRequest request, MemoryScriptSession session, MemoryWriteScope scope, CancellationToken token)
+        // Redis settles once, before a script starts, whether it may use more memory. The locks are held already, because a script that
+        // waited behind others must see what those wrote.
+        private async Task<ScriptExecutionResult?> SettleAndRunAsync(ScriptExecutionRequest request, MemoryScriptSession session, MemoryWriteScope scope, MemoryRoomWait? room, CancellationToken token)
         {
-            session.IsOverMemoryLimit = await _Core.Store.Evictor.SettleMemoryAsync(scope, token).ConfigureAwait(false);
+            MemoryRoomEnum settled = room == null ? _Core.Store.Evictor.MakeRoom(scope) : room.TrySettle(scope);
+            if (settled == MemoryRoomEnum.Busy && room != null) return null;
+            session.IsOverMemoryLimit = settled != MemoryRoomEnum.Available;
             return await RunAsync(request, session, scope, token).ConfigureAwait(false);
         }
 

@@ -55,6 +55,13 @@ filled in as each item lands.
 ### Changed
 
 - Fewer round trips to PostgreSQL inside `MULTI`/`EXEC` in Durable mode.
+- A write to a large hash with a search index indexes only what changed, in both modes.
+- Memory mode: when all keys that could be evicted are in use, commands and scripts that add data wait for up to a second, without
+  holding locks, before they answer `OOM`. A transaction waits for up to a second in all. Scripts that only read or delete do not wait.
+- Durable mode: what a script writes counts toward `Resp.Scripting.MaxMemoryBytes` and `MaxTotalMemoryBytes` until the commit: string
+  values, published messages, and about 500 to 3,000 bytes per write or deletion. Scripts in one `MULTI` share the limit. A script that
+  writes more than about 50 MiB of strings, or flushes a large database, stops with the memory error and is undone. Use several
+  scripts, or raise `MaxMemoryBytes`.
 - Durable nodes check idle PostgreSQL notification connections every 15 seconds, so one that was dropped silently is replaced within about
   a minute.
 - Request history stores the SHA-1 and the size of a script instead of its source, keys, and arguments.

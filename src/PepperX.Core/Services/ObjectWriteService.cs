@@ -696,7 +696,7 @@ namespace PepperX.Core.Services
 
             List<string> normalizedLabels = NormalizeLabels(labels);
             Dictionary<string, string> normalizedTags = tags != null ? new Dictionary<string, string>(tags) : new Dictionary<string, string>();
-            ValidateMetadata(normalizedLabels, normalizedTags, metadataObject);
+            long metadataBytes = ValidateMetadata(normalizedLabels, normalizedTags, metadataObject);
 
             ObjectAttributes? normalizedAttributes = ObjectAttributesRules.Normalize(attributes, _StorageSettings.MaxUserMetadataBytes);
             ObjectAttributesRules.RequireLayoutMatches(normalizedAttributes, payload.LongLength);
@@ -732,7 +732,7 @@ namespace PepperX.Core.Services
             // The caller's transaction consumes the intent row as it inserts the extent (D37).
             if (intentLocation != null) extent.State = ExtentStateEnum.Pending;
             PepperXTelemetry.AddObjectBytesWritten(extent.SizeBytes);
-            return new StagedObjectWrite(container, extent, payload, metadataObject) { WriteFile = writeFile };
+            return new StagedObjectWrite(container, extent, payload, metadataObject) { WriteFile = writeFile, MetadataBytes = metadataBytes };
         }
 
         /// <summary>
@@ -746,7 +746,7 @@ namespace PepperX.Core.Services
             if (staged == null) throw new ArgumentNullException(nameof(staged));
             staged.Extent.State = ExtentStateEnum.Active;
             long ceiling = staged.Container.Cache.MaxCacheableObjectBytes;
-            byte[]? captured = staged.Container.Cache.Enabled && ceiling > 0 && staged.Payload.LongLength <= ceiling ? staged.Payload : null;
+            byte[]? captured = !staged.IsDropped && staged.Container.Cache.Enabled && ceiling > 0 && staged.Payload.LongLength <= ceiling ? staged.Payload : null;
             PopulateCacheOnWrite(staged.Container, staged.Extent.Key, staged.Extent, captured, staged.MetadataObject);
             if (replaced != null)
             {
@@ -1198,7 +1198,8 @@ namespace PepperX.Core.Services
                 throw new ObjectTooLargeException("Object key exceeds the maximum of " + _StorageSettings.MaxKeyBytes + " bytes.") { Limit = SizeLimitEnum.Key, Maximum = _StorageSettings.MaxKeyBytes };
         }
 
-        private void ValidateMetadata(List<string> labels, Dictionary<string, string> tags, object? metadataObject)
+        // Returns the length of the metadata object as JSON.
+        private long ValidateMetadata(List<string> labels, Dictionary<string, string> tags, object? metadataObject)
         {
             if (labels.Count > _StorageSettings.MaxLabels)
                 throw new ObjectTooLargeException("Too many labels; the maximum is " + _StorageSettings.MaxLabels + ".");
@@ -1210,12 +1211,12 @@ namespace PepperX.Core.Services
             if (tags.Count > _StorageSettings.MaxTags)
                 throw new ObjectTooLargeException("Too many tags; the maximum is " + _StorageSettings.MaxTags + ".") { Limit = SizeLimitEnum.Tags, Maximum = _StorageSettings.MaxTags };
 
-            if (metadataObject != null)
-            {
-                string json = _Serializer.SerializeJson(metadataObject) ?? "null";
-                if (Encoding.UTF8.GetByteCount(json) > _StorageSettings.MaxMetadataObjectBytes)
-                    throw new ObjectTooLargeException("Metadata object exceeds the maximum of " + _StorageSettings.MaxMetadataObjectBytes + " bytes.");
-            }
+            if (metadataObject == null) return 0;
+            string json = _Serializer.SerializeJson(metadataObject) ?? "null";
+            long bytes = Encoding.UTF8.GetByteCount(json);
+            if (bytes > _StorageSettings.MaxMetadataObjectBytes)
+                throw new ObjectTooLargeException("Metadata object exceeds the maximum of " + _StorageSettings.MaxMetadataObjectBytes + " bytes.");
+            return bytes;
         }
 
         private static List<string> NormalizeLabels(List<string>? labels)

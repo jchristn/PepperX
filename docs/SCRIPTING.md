@@ -166,14 +166,21 @@ Replies are the same in both modes. What happens around a script differs:
 | | Memory mode | Durable mode |
 |---|---|---|
 | Who waits while a script runs | Everyone who uses the same container (RESP database) | Everyone who uses a key that the script has used |
-| A long script | Others get `BUSY` after 5 seconds | Others wait until it ends, at most 30 seconds by default |
+| A long script | Others get `BUSY` after 5 seconds | Others wait until it ends, at most 30 seconds by default. Its own waits for keys, and runs that are repeated, count as part of that time |
 | Stopped by a limit or `SCRIPT KILL` | Writes stay. After a write, `SCRIPT KILL` answers `UNKILLABLE` | Nothing stays |
 | The node stops | All data, scripts, and libraries are gone | Running scripts are undone, and the client gets a connection error |
 | Scripts and libraries after a restart | Gone. Libraries can be loaded from `FunctionDirectory` | Kept, and known on every node |
+| Strings that a script writes | Are part of the database at once and count toward `maxmemory` | Stay in memory until the commit and count toward the script's `MaxMemoryBytes` |
 | Cost of one `redis.call` | About that of a command in memory | At least one round trip to PostgreSQL |
 
 Durable mode runs a script again from the start when it conflicts with another one. Only the last run counts, and nothing of
-the others is visible, but `TIME` and `math.random` give new values in each run.
+the others is visible, but `TIME` and `math.random` give new values in each run. Messages of `redis.log` and the counts in
+`INFO commandstats` therefore appear when the script has ended, not while it runs.
+
+In Durable mode a script that writes more than about 50 MiB of strings stops with a memory error and leaves nothing behind. Each write
+and each deletion also takes about 500 to 3,000 bytes until the commit. Values that it replaces or deletes again do not count.
+Split such work over several scripts, or raise `MaxMemoryBytes` (and `MaxTotalMemoryBytes` with it). All scripts of one `MULTI`
+share the limit, so splitting helps only over several transactions. Run `FLUSHDB` on a large database as a plain command.
 
 If one key is changed all the time, for example one counter for all users, Durable mode changes it one script after
 another, each with its own commit. Spread such keys, or use Memory mode.
@@ -223,8 +230,8 @@ ones that applications meet; [RESP_API.md](RESP_API.md#settings-and-limits) has 
 | `MaxDurationMs` | 30000 | Run time of one script |
 | `BusyReplyThresholdMs` | 5000 | Memory mode: how long others wait before `BUSY`. Both modes: how long a script waits for a free place |
 | `MaxCommandsPerScript` | 100000 | Commands that one script calls |
-| `MaxMemoryBytes` | 64 MiB | Lua memory of one script |
-| `MaxTotalMemoryBytes` | 512 MiB | Lua memory of all scripts on a node |
+| `MaxMemoryBytes` | 64 MiB | Memory of one script. In Durable mode with the strings that it writes |
+| `MaxTotalMemoryBytes` | 512 MiB | Memory of all scripts on a node |
 | `MaxConcurrent` | 0: the number of processors | Scripts that run at once on a node. In Durable mode at most a quarter of `Database.MaxPoolSize` |
 | `MaxScriptBytes` | 1 MiB | Size of the source |
 | `MaxCachedScripts` | 500 | Scripts kept from `EVAL`. Those from `SCRIPT LOAD` stay until `SCRIPT FLUSH` |
@@ -240,9 +247,9 @@ ones that applications meet; [RESP_API.md](RESP_API.md#settings-and-limits) has 
 | `BUSY Redis is busy running a script. ...` | Memory mode: a script has held the database for more than 5 seconds. Both modes: no place to run became free in that time | Try again later. `SCRIPT KILL` ends a long script that has not written. If it happens often, shorten the scripts |
 | `BUSY Redis is busy running a script in another database. ...` | Memory mode: the script that you wait for belongs to another database | Try again later |
 | `OOM command not allowed when used memory > 'maxmemory'.` | Memory mode: memory was over the limit when the script started, and the script adds data | Free memory or raise the limit. A script that only deletes still runs, unless its first line is `#!lua` without the flag `allow-oom` |
-| `ERR Script stopped: it ran longer than 30000 ms.` | `MaxDurationMs` | Do less in one script. In Memory mode, check what it has written |
+| `ERR Script stopped: it ran longer than 30000 ms.` | `MaxDurationMs`. In Durable mode the time includes waits for keys that others hold, and all runs if the script had to run again | Do less in one script, and look for others that hold its keys for long. In Memory mode, check what it has written |
 | `ERR Script stopped: it called more than 100000 commands.` | `MaxCommandsPerScript` | Work in batches |
-| `ERR Script stopped: it used more than 67108864 bytes of memory.` | `MaxMemoryBytes` | Read less at once |
+| `ERR Script stopped: it used more than 67108864 bytes of memory.` | `MaxMemoryBytes` | Read less at once. In Durable mode also write less in one script or one `MULTI` |
 | `ERR Script killed by user with SCRIPT KILL...` | Somebody stopped it | |
 | `NOTBUSY No scripts in execution right now.` | Nothing in this database has run for longer than `BusyReplyThresholdMs` | |
 | `UNKILLABLE Sorry the script already executed write commands ...` | Memory mode: the script has written | Wait. The time limit ends it |

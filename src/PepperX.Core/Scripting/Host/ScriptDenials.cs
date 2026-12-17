@@ -34,7 +34,8 @@ namespace PepperX.Core.Scripting.Host
         /// </summary>
         /// <param name="command">Command name.</param>
         /// <param name="script">SHA-1 or function name.</param>
-        internal void Add(string command, string script)
+        /// <param name="count">How often it happened.</param>
+        internal void Add(string command, string script, long count = 1)
         {
             ArgumentNullException.ThrowIfNull(command);
             ArgumentNullException.ThrowIfNull(script);
@@ -43,12 +44,21 @@ namespace PepperX.Core.Scripting.Host
                 foreach (ScriptDenial denial in _Denials)
                 {
                     if (denial.Command != command || denial.Script != script) continue;
-                    denial.Count++;
+                    denial.Count += count;
                     return;
                 }
-                if (_Denials.Count < Max) _Denials.Add(new ScriptDenial(command, script));
-                else _NotListed++;
+                if (_Denials.Count < Max) _Denials.Add(new ScriptDenial(command, script) { Count = count });
+                else _NotListed += count;
             }
+        }
+
+        /// <summary>
+        /// Count refusals that were too many to keep one by one.
+        /// </summary>
+        /// <param name="count">How many.</param>
+        internal void AddNotListed(long count)
+        {
+            lock (_Sync) _NotListed += count;
         }
 
         /// <summary>

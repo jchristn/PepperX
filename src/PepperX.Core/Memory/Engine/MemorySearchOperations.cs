@@ -70,7 +70,7 @@ namespace PepperX.Core.Memory.Engine
                 using (MemoryKeyLock held = await LockKeyAsync(context, container, key, token).ConfigureAwait(false))
                 {
                     MemoryEntry? entry = _Core.Lookup(container, key);
-                    SearchLoadedDocument? doc = entry == null ? null : Load(entry, _Core.ClockUnixMs);
+                    SearchLoadedDocument? doc = entry == null ? null : LoadFor(handle, entry, _Core.ClockUnixMs);
                     Charge(handle, ApplyDocument(handle, key, doc));
                 }
             }
@@ -184,18 +184,12 @@ namespace PepperX.Core.Memory.Engine
         {
             SearchIndexHandle[] handles = container.SearchState.Handles();
             if (handles.Length == 0) return;
-            SearchLoadedDocument? doc = null;
-            bool loaded = false;
             foreach (SearchIndexHandle handle in handles)
             {
                 if (!handle.CoversKey(entry.Key)) continue;
-                if (!loaded)
-                {
-                    doc = removed ? null : Load(entry, _Core.ClockUnixMs);
-                    loaded = true;
-                }
                 try
                 {
+                    SearchLoadedDocument? doc = removed ? null : LoadFor(handle, entry, _Core.ClockUnixMs);
                     Charge(handle, ApplyDocument(handle, entry.Key, doc));
                 }
                 catch (Exception)
@@ -238,6 +232,23 @@ namespace PepperX.Core.Memory.Engine
                 handle.ChargedBytes = 0;
             }
             if (charged > 0) _Core.Store.Accountant.Release(charged);
+        }
+
+        // What an index reads of a key's current value. The next expiry is that of any field, as in Load.
+        private static SearchLoadedDocument? LoadFor(SearchIndexHandle handle, MemoryEntry entry, long nowMs)
+        {
+            MemoryHashValue? hash = entry.Value as MemoryHashValue;
+            List<ByteKey>? wanted = hash == null ? null : handle.HashFields();
+            if (hash == null || wanted == null || hash.MemberCount <= wanted.Count) return Load(entry, nowMs);
+            SearchLoadedDocument? doc = LoadFields(entry, nowMs, wanted);
+            if (doc == null || hash.FieldExpiryCount == 0) return doc;
+            long next = 0;
+            foreach (KeyValuePair<ByteKey, long> f in hash.FieldExpiries)
+            {
+                if (f.Value > nowMs && (next == 0 || f.Value < next)) next = f.Value;
+            }
+            doc.NextFieldExpiryMs = next;
+            return doc;
         }
 
         private static SearchLoadedDocument? Load(MemoryEntry entry, long nowMs)
@@ -389,7 +400,7 @@ namespace PepperX.Core.Memory.Engine
             if (present) return;
             MemoryEntry? entry = _Core.Store.GetEntryForWrite(container, key);
             if (entry == null) return;
-            SearchLoadedDocument? doc = Load(entry, _Core.ClockUnixMs);
+            SearchLoadedDocument? doc = LoadFor(handle, entry, _Core.ClockUnixMs);
             if (doc == null) return;
             Charge(handle, ApplyDocument(handle, key, doc));
         }

@@ -423,11 +423,12 @@ namespace PepperX.Core.Analytics
         /// <param name="kind">Kind of value.</param>
         /// <param name="protocol">Protocol.</param>
         /// <param name="value">Value.</param>
-        public void RecordDimension(AnalyticsDimensionKindEnum kind, AnalyticsProtocolEnum protocol, string? value)
+        /// <param name="count">How many requests carried it.</param>
+        public void RecordDimension(AnalyticsDimensionKindEnum kind, AnalyticsProtocolEnum protocol, string? value, long count = 1)
         {
             if (!_Enabled) return;
             if (kind == AnalyticsDimensionKindEnum.Client && !_CaptureClients) return;
-            GetDimension(kind, protocol, value).Count.Increment();
+            GetDimension(kind, protocol, value).Count.Add(count);
         }
 
         /// <summary>

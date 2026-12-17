@@ -23,8 +23,20 @@ namespace Test.Shared.Scripting
         /// <summary>Messages of <c>redis.log</c>: level, a space, and the text.</summary>
         internal List<string> Messages { get; } = new List<string>();
 
+        /// <summary>Calls that were counted together.</summary>
+        internal List<ScriptCommandTally> Tallies { get; } = new List<ScriptCommandTally>();
+
+        /// <summary>Whether every call's key is wanted as a sample.</summary>
+        internal bool SamplesKeys { get; set; } = false;
+
         /// <summary>Called for every command that a script calls, also for refused ones.</summary>
         internal Action<RespCommandSpec, IReadOnlyList<byte[]>>? OnRecord { get; set; } = null;
+
+        #endregion
+
+        #region Private-Members
+
+        private readonly Dictionary<RespCommandSpec, List<IReadOnlyList<byte[]>>> _Asked = new Dictionary<RespCommandSpec, List<IReadOnlyList<byte[]>>>();
 
         #endregion
 
@@ -61,6 +73,28 @@ namespace Test.Shared.Scripting
         public void Record(RespCommandSpec spec, IReadOnlyList<byte[]> args, CommandSourceEnum source, string containerId, TimeSpan? elapsed, CommandReply reply)
         {
             OnRecord?.Invoke(spec, args);
+        }
+
+        /// <inheritdoc/>
+        public void Record(ScriptCommandTally tally)
+        {
+            Tallies.Add(tally);
+            if (OnRecord == null) return;
+            // Asked about each call, also in a run that did not count. Those of the last run come last.
+            List<IReadOnlyList<byte[]>> asked = _Asked.TryGetValue(tally.Spec, out List<IReadOnlyList<byte[]>>? calls) ? calls : new List<IReadOnlyList<byte[]>>();
+            _Asked.Remove(tally.Spec);
+            for (int i = (int)Math.Max(0, asked.Count - tally.Calls - tally.Rejected); i < asked.Count; i++) OnRecord(tally.Spec, asked[i]);
+        }
+
+        /// <inheritdoc/>
+        public byte[]? SampleKey(RespCommandSpec spec, IReadOnlyList<byte[]> args)
+        {
+            if (OnRecord != null)
+            {
+                if (!_Asked.TryGetValue(spec, out List<IReadOnlyList<byte[]>>? calls)) _Asked[spec] = calls = new List<IReadOnlyList<byte[]>>();
+                calls.Add(args);
+            }
+            return SamplesKeys && spec.KeySpecs.Count > 0 && args.Count > 1 ? args[1] : null;
         }
 
         /// <inheritdoc/>

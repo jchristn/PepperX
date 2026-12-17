@@ -2,6 +2,8 @@ namespace PepperX.Core.Services
 {
     using System.Collections.Generic;
     using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.Memory;
+    using PepperX.Core.Scripting.Host;
 
     /// <summary>
     /// One connection's transaction state for <see cref="TransactionCoordinator"/>: whether it is inside
@@ -30,6 +32,20 @@ namespace PepperX.Core.Services
 
         #endregion
 
+        #region Internal-Members
+
+        /// <summary>
+        /// What the transaction has waited for memory, from its first command to <c>EXEC</c>, or null when it has not.
+        /// </summary>
+        internal MemoryRoomWait? Room { get; set; } = null;
+
+        /// <summary>
+        /// The place among the scripts that run, for <c>EXEC</c> with scripts, or null.
+        /// </summary>
+        internal ScriptSlot? Slot { get; set; } = null;
+
+        #endregion
+
         #region Public-Methods
 
         /// <summary>
@@ -39,6 +55,8 @@ namespace PepperX.Core.Services
         {
             InMulti = false;
             QueueFailed = false;
+            Room = null;
+            Slot = null;
         }
 
         /// <summary>

@@ -72,12 +72,14 @@ namespace PepperX.Core.Scripting.Host
         private static readonly HashSet<string> _ReachesDatabases = new HashSet<string>(StringComparer.Ordinal) { "select", "move", "flushall" };
 
         private const int _MaxMessages = 50;
+        private const int _MessageBytes = 256;
 
-        // What others can see of a script that may have to run again, until it is certain that it does not.
-        private readonly List<Action>? _Deferred;
+        // What others can see of a script that may have to run again, until it is certain that it does not. Null when it is shown at once.
+        private ScriptEffects? _Effects;
+        // Whether the script may have to run again until it writes. Then the effects are this run's own.
+        private bool _CanRestart;
         private readonly ScriptCall _Request;
         private readonly LuaBudget _Budget;
-        private bool _IsSettled = false;
         private readonly bool _ReadOnly;
         private readonly bool _AllowOom;
         private readonly IScriptSession _Session;
@@ -104,7 +106,8 @@ namespace PepperX.Core.Scripting.Host
             _AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0;
             _Session = session ?? throw new ArgumentNullException(nameof(session));
             _Session.Context.ReplyProtocol = ReplyProtocolEnum.Resp2;
-            if (session.CanRestart) _Deferred = new List<Action>();
+            _CanRestart = session.CanRestart;
+            _Effects = _CanRestart ? new ScriptEffects() : request.Effects;
             // Replies are converted at once and arguments are new, so neither side keeps the other's buffers.
             _Session.Context.SharesBuffers = true;
         }
@@ -120,8 +123,20 @@ namespace PepperX.Core.Scripting.Host
         /// <param name="message">Message.</param>
         internal void Log(int level, string message)
         {
-            if (++Messages < _MaxMessages) Show(() => Server.Log(level, Script.Label, message));
-            else if (Messages == _MaxMessages) Show(() => Server.Log(3, Script.Label, "the script logged " + _MaxMessages + " messages; the rest is dropped"));
+            if (++Messages > _MaxMessages) return;
+            if (Messages == _MaxMessages)
+            {
+                level = 3;
+                message = "the script logged " + _MaxMessages + " messages; the rest is dropped";
+            }
+            if (_Effects == null)
+            {
+                Server.Log(level, Script.Label, message);
+                return;
+            }
+            long held = _Effects.HeldBytes;
+            _Effects.AddMessage(Server, level, Script.Label, message);
+            Hold(held);
         }
 
         /// <summary>
@@ -129,10 +144,12 @@ namespace PepperX.Core.Scripting.Host
         /// </summary>
         internal void Settle()
         {
-            if (_Deferred == null) return;
-            foreach (Action action in _Deferred) action();
-            _Deferred.Clear();
-            _IsSettled = true;
+            if (!_CanRestart) return;
+            _CanRestart = false;
+            ScriptEffects effects = _Effects!;
+            _Effects = _Request.Effects;
+            _Budget.Release(effects.HeldBytes);
+            effects.Show();
         }
 
         /// <summary>
@@ -197,13 +214,30 @@ namespace PepperX.Core.Scripting.Host
         private void Record(RespCommandSpec spec, IReadOnlyList<byte[]> args, string containerId, TimeSpan? elapsed, CommandReply reply)
         {
             CommandSourceEnum source = _Session.Context.Source;
-            Show(() => Server.Record(spec, args, source, containerId, elapsed, reply));
+            if (_Effects == null)
+            {
+                Server.Record(spec, args, source, containerId, elapsed, reply);
+                return;
+            }
+            long held = _Effects.HeldBytes;
+            _Effects.AddCommand(Server, spec, args, source, containerId, elapsed, reply);
+            // Only a transaction that can be undone has effects after the first write. It sends messages after its commit.
+            if (!_CanRestart && !reply.IsError && (spec.Name == "publish" || spec.Name == "spublish")) HoldBytes(_MessageBytes + args[1].Length + args[2].Length);
+            Hold(held);
         }
 
-        private void Show(Action action)
+        // Counts what the effects have grown by since they held this many bytes.
+        private void Hold(long before)
         {
-            if (_Deferred != null && !_IsSettled) _Deferred.Add(action);
-            else action();
+            long bytes = _Effects!.HeldBytes - before;
+            if (bytes > 0) HoldBytes(bytes);
+        }
+
+        // Until the transaction ends, or until the script that may have to run again does not.
+        private void HoldBytes(long bytes)
+        {
+            if (_Session.Memory != null) _Session.Memory.Add(bytes);
+            else _Budget.Hold(bytes);
         }
 
         private CommandReply? Refuse(RespCommandSpec spec, IReadOnlyList<byte[]> args)
@@ -212,7 +246,9 @@ namespace PepperX.Core.Scripting.Host
             if (spec.HasFlag("noscript") || spec.Name.StartsWith("pepperx.", StringComparison.Ordinal)) return CommandReply.Error("ERR This Redis command is not allowed from script");
             if (!IsAllowed(spec, args))
             {
-                Show(() => _Session.Context.Scripts?.Denials?.Add(spec.Name, Script.Label));
+                ScriptDenials? denials = _Session.Context.Scripts?.Denials;
+                if (denials != null && _Effects != null) _Effects.AddDenial(denials, spec.Name, Script.Label);
+                else denials?.Add(spec.Name, Script.Label);
                 return CommandReply.Error(Denied(spec));
             }
             bool writes = spec.IsWrite || _Replicated.Contains(spec.Name);
@@ -221,7 +257,7 @@ namespace PepperX.Core.Scripting.Host
             if (spec.IsDenyOom && !Wrote && !_AllowOom && _Session.IsOverMemoryLimit) return CommandReply.Error(RedisErrors.OutOfMemory);
             if (writes)
             {
-                if (_Deferred != null && !_IsSettled)
+                if (_CanRestart)
                 {
                     // From here on the script has to finish where it is.
                     _Budget.EndPreemption(ScriptSharingLimits.MaxMemoryBytes);
@@ -258,6 +294,11 @@ namespace PepperX.Core.Scripting.Host
             catch (ScriptAbortedException e) when (e.InnerException is OperationCanceledException && token.IsCancellationRequested)
             {
                 // The time limit or the caller ended a command that was waiting.
+                throw new ScriptStoppedException(e);
+            }
+            catch (ScriptAbortedException e) when (e.InnerException is LuaAbortException)
+            {
+                // The command would have held too much memory.
                 throw new ScriptStoppedException(e);
             }
             catch (Exception e)

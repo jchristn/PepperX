@@ -37,6 +37,20 @@ namespace PepperX.Core.Scripting.Host
         void Record(RespCommandSpec spec, IReadOnlyList<byte[]> args, CommandSourceEnum source, string containerId, TimeSpan? elapsed, CommandReply reply);
 
         /// <summary>
+        /// Count commands that scripts have called, all at once.
+        /// </summary>
+        /// <param name="tally">The calls.</param>
+        void Record(ScriptCommandTally tally);
+
+        /// <summary>
+        /// Ask whether a call's key is wanted as a sample for the statistics of busy keys. Each call is asked about once.
+        /// </summary>
+        /// <param name="spec">The command, or the subcommand when it has one.</param>
+        /// <param name="args">Its arguments, index 0 being the command name.</param>
+        /// <returns>The key, never longer than a key can be, or null.</returns>
+        byte[]? SampleKey(RespCommandSpec spec, IReadOnlyList<byte[]> args);
+
+        /// <summary>
         /// Write a message of <c>redis.log</c> to the server's log. The text is already shortened and has no control characters.
         /// </summary>
         /// <param name="level">Redis level, 0 (debug) to 3 (warning).</param>

@@ -186,6 +186,13 @@ namespace Test.Shared.Suites
             int count = Int32.Parse(many.Substring(1, many.IndexOf('\r') - 1), CultureInfo.InvariantCulture);
             Check.Equal(33, count, "32 refusals, and the number of the others");
             Check.True(System.Text.RegularExpressions.Regex.IsMatch(many, "\\*3\r\n\\$1\r\n\\*\r\n\\$0\r\n\r\n:[1-9][0-9]*\r\n$"), "the last entry: " + many.Substring(many.Length - 40));
+
+            // Also the refusals of one script beyond the 32 are counted.
+            string single = "local n = 0 for _, c in ipairs({'del','unlink','exists','type','ttl','pttl','persist','expiretime','pexpiretime','strlen','incr','decr','getdel','getex','llen','lpop','rpop','scard','smembers','spop','srandmember','hlen','hkeys','hvals','hgetall','hrandfield','zcard','zpopmin','zpopmax','zrandmember','xlen','pfcount','touch','mget'}) do "
+                + "for i = 1, 3 do local r = redis.pcall(c, 'k') if type(r) == 'table' and r.err and string.find(r.err, 'has no permissions') then n = n + 1 end end end return n";
+            Check.Equal(":102\r\n", await EvalAsync(client, single).ConfigureAwait(false), "refused, 34 commands three times");
+            string listed = await client.CommandAsync("PEPPERX.SCRIPTDENIALS").ConfigureAwait(false);
+            Check.True(listed.StartsWith("*33\r\n", StringComparison.Ordinal) && listed.EndsWith("*3\r\n$1\r\n*\r\n$0\r\n\r\n:6\r\n", StringComparison.Ordinal), "32 listed, 6 counted: " + listed.Substring(listed.Length - 40));
             using RespPushClient free = await ConnectAsync(server, p + "a", null, token).ConfigureAwait(false);
             Check.Equal("*0\r\n", await free.CommandAsync("PEPPERX.SCRIPTDENIALS").ConfigureAwait(false), "without a context");
         }

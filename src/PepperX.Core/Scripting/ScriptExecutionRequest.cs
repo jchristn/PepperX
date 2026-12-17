@@ -3,6 +3,7 @@ namespace PepperX.Core.Scripting
     using System;
     using System.Collections.Generic;
     using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.Scripting.Host;
 
     /// <summary>
     /// A script to run with <see cref="IScriptEngine.ScriptExecuteAsync"/>. Not thread-safe; do not change it while the
@@ -109,6 +110,41 @@ namespace PepperX.Core.Scripting
         /// Whether this is a function of a library. Callers that wait for it are then told to use <c>FUNCTION KILL</c>.
         /// </summary>
         public bool IsFunction { get; set; } = false;
+
+        /// <summary>
+        /// Whether memory over the limit can make the script fail. Then it waits for memory before it starts, where that can help. Default: true.
+        /// </summary>
+        public bool NeedsMemory { get; set; } = true;
+
+        #endregion
+
+        #region Internal-Members
+
+        /// <summary>
+        /// Whether the script waits for memory: it needs some, and writes.
+        /// </summary>
+        internal bool WaitsForMemory => NeedsMemory && !ReadOnly && !AllowOom;
+
+        /// <summary>
+        /// The caller's place among the scripts that run, given up while the script waits for memory, or null.
+        /// </summary>
+        internal ScriptSlot? Slot { get; set; } = null;
+
+        /// <summary>
+        /// Called in Durable mode once the script has its slot, before it waits for a connection or a lock: its time starts to run.
+        /// </summary>
+        internal Action? Starting { get; set; } = null;
+
+        /// <summary>
+        /// Called in Durable mode just before the commit, or null. Answers false when the script was killed, so it must be undone.
+        /// After true nothing can stop it.
+        /// </summary>
+        internal Func<bool>? Committing { get; set; } = null;
+
+        /// <summary>
+        /// Called when the commit after <see cref="Committing"/> failed and the script is undone, or null.
+        /// </summary>
+        internal Action? CommitFailed { get; set; } = null;
 
         #endregion
 

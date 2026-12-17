@@ -1043,13 +1043,32 @@ A script is atomic. Nothing on any protocol sees or changes what it uses until i
 Things to know when you write scripts:
 
 - In Durable mode a script can run more than once before it succeeds, when it conflicts with another one. Only the last run counts,
-  but `TIME` and `math.random` give other values each time. Declaring every key in `KEYS` avoids most conflicts. After four
-  attempts the answer is `ERR the script could not run because of conflicting transactions; retry`, and nothing was written.
+  but `TIME` and `math.random` give other values each time. Declaring every key in `KEYS` avoids most conflicts. From the
+  fourth run on, such scripts run one after another. A script that still gets no lock after 14 runs answers
+  `ERR the script could not run because of conflicting transactions; retry`, and nothing was written. So does one that meets another
+  kind of conflict, such as a changed key, for the fourth time; lost locks do not count for that.
 - `PUBLISH` in a script sends the message when the script's writes are final. In Durable mode a stopped script sends nothing.
-- `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every node.
+- In Durable mode, what a script writes stays in memory until the commit, so it counts toward `MaxMemoryBytes` and
+  `MaxTotalMemoryBytes` until then: string values, published messages, and about 500 to 3,000 bytes for each write, deletion, or
+  flushed key. Elements of hashes, lists, and the other structured types go to PostgreSQL at once and do not count. Only
+  what is still needed counts: a string that the script replaces or deletes again is freed, unless the container keeps versions. In
+  `MULTI`, all scripts share one `MaxMemoryBytes` for this. Plain commands in the `MULTI` do not count. Over the limit, the script is
+  stopped, `pcall` cannot catch that, and everything is undone. With the default of 64 MiB, a script can write about 50 MiB of strings.
+  To write more, use several scripts or raise `MaxMemoryBytes`. To empty a large database, send `FLUSHDB` outside of scripts. In
+  Memory mode the values are data of the database at once and count toward `maxmemory` instead.
+- `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every node. In Durable
+  mode it works until the commit, also while a script waits for keys or is about to run again. The same holds for `FUNCTION KILL`, and
+  for scripts and functions in `MULTI`.
+- In Durable mode `MaxDurationMs` is one limit for all runs of a script together, and starts before it waits for its first key. For `MULTI`
+  it covers all scripts of the transaction and the waits for its locks.
 - In Memory mode, memory is compared with `maxmemory` once, after the eviction that comes before a script, as in Redis. For a `MULTI`
   with scripts that happens once for the whole transaction. A script that starts below the limit may go above it. One that starts above it gets
   `OOM` at its first write, unless it has the flag `allow-oom`. With an eviction policy that finds keys to evict it does not get `OOM`.
+  When all keys that could be evicted are in use, for example by a long script in another database, commands and scripts that add data wait
+  for up to a second, without holding locks, and only then get `OOM`. A transaction waits for up to a second in all, from its first command
+  to the end of `EXEC`. A script waits before it starts, and other scripts run meanwhile. These scripts do not wait: `EVAL_RO`, `EVALSHA_RO`, and `FCALL_RO`, the flags
+  `no-writes` and `allow-oom`, and scripts without a `#!` line whose source names every command as a string and no command that adds
+  data. Such scripts may read and delete.
 - `SCRIPT DEBUG YES` and `SYNC` are refused. There is no debugger.
 - Upgrade every node before applications start to use scripts. Older nodes do not know the commands.
 
@@ -1085,7 +1104,7 @@ A script qualifies when all of this holds:
 - What its keys hold is small. If the script reads whole values or strings, at most 2,000 members and 256 KiB together. If it reads
   elements, such as with `HGET`, at most 8 MiB in each key.
 - In a container with a search index, a script that writes makes at most 8 writes, does not build texts, and its arguments and what its
-  keys hold are at most 4 KiB together. The index reads a whole hash again after each write to it.
+  keys hold are at most 4 KiB together. The index reads all text fields of a hash again when one of them changes.
 
 A script that qualifies can still turn out to be slow. If it has run for 5 ms, or has used 1 MiB of memory, when it comes to its first
 write, PepperX stops it and runs it again alone. Nobody sees the first run: its log messages, command counts, and replies are dropped. Only
@@ -1141,8 +1160,8 @@ The limits are in `Resp.Scripting`:
 | `MaxDurationMs` | 30000 | Run time of one script; 0 for no limit |
 | `BusyReplyThresholdMs` | 5000 | See above. `CONFIG SET busy-reply-threshold` (or `lua-time-limit`) changes it until the restart |
 | `MaxConcurrent` | 0 | Scripts that run at once on the node; 0 for the number of processors. In Durable mode never more than a quarter of `Database.MaxPoolSize` |
-| `MaxMemoryBytes` | 64 MiB | Lua memory of one script |
-| `MaxTotalMemoryBytes` | 512 MiB | Lua memory of all scripts on the node, with their replies until they are in the output buffer |
+| `MaxMemoryBytes` | 64 MiB | Memory of one script. In Durable mode with what its transaction holds until the commit |
+| `MaxTotalMemoryBytes` | 512 MiB | Memory of all scripts on the node, counted in the same way, with their replies until they are in the output buffer |
 | `MaxCommandsPerScript` | 100000 | `redis.call` and `redis.pcall` in one script |
 | `MaxScriptBytes` | 1 MiB | Size of the source |
 | `MaxReplyDepth` | 128 | Nesting of the reply |

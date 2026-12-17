@@ -69,6 +69,22 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// How long a command, a script, or <c>EXEC</c> waits for room while the keys that could be evicted are in use, before it is
+        /// refused with <c>OOM</c>. Nothing waits with locks. Default 1 second. Minimum 0, which refuses at once.
+        /// </summary>
+        public TimeSpan MaxRoomWait
+        {
+            get
+            {
+                return TimeSpan.FromTicks(Volatile.Read(ref _MaxRoomWaitTicks));
+            }
+            set
+            {
+                Volatile.Write(ref _MaxRoomWaitTicks, Math.Max(0, value.Ticks));
+            }
+        }
+
+        /// <summary>
         /// The most recent background eviction, or a completed task.
         /// </summary>
         public Task BackgroundTask
@@ -89,7 +105,7 @@ namespace PepperX.Core.Memory
         private static readonly int _DefaultMaxFailedAttempts = 64;
         private static readonly int _DefaultMaxPoolRefills = 8;
         private static readonly int _DefaultMaxBackgroundRetries = 200;
-        private const int _SettleWaitMs = 50;
+        private static readonly TimeSpan _DefaultMaxRoomWait = TimeSpan.FromSeconds(1);
 
         private readonly MemoryStore _Store;
         private readonly object _PoolSync = new object();
@@ -101,6 +117,7 @@ namespace PepperX.Core.Memory
         private int _MaxFailedAttempts = _DefaultMaxFailedAttempts;
         private int _MaxPoolRefills = _DefaultMaxPoolRefills;
         private int _MaxBackgroundRetries = _DefaultMaxBackgroundRetries;
+        private long _MaxRoomWaitTicks = _DefaultMaxRoomWait.Ticks;
         private Task _Background = Task.CompletedTask;
 
         #endregion
@@ -225,34 +242,38 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// Settle whether the store is out of memory before a script or a transaction with scripts starts, as Redis does: make
-        /// room, and say whether that failed. What others add after that does not change the answer. The caller holds its locks
-        /// already, because a script that waited behind others must see what those wrote. So this only tries the locks of keys, and
-        /// waits a short time for keys that others use, but for no lock.
+        /// Evict down to the limit, and say whether that worked. It only tries the locks of keys, so the caller may hold locks.
         /// </summary>
-        /// <param name="scope">What the caller holds.</param>
-        /// <param name="token">Cancellation token.</param>
-        /// <returns>True when commands that need memory have to be refused.</returns>
-        internal async Task<bool> SettleMemoryAsync(MemoryWriteScope scope, CancellationToken token)
+        /// <param name="scope">What the caller holds, or null.</param>
+        /// <returns>Whether there is room.</returns>
+        internal MemoryRoomEnum MakeRoom(MemoryWriteScope? scope)
         {
-            ArgumentNullException.ThrowIfNull(scope);
-            long waitUntil = 0;
-            while (_Store.Accountant.UsedBytes > _Store.MaxMemoryBytes)
+            if (_Store.Accountant.UsedBytes <= _Store.MaxMemoryBytes) return MemoryRoomEnum.Available;
+            EvictionPolicyEnum policy = _Store.EvictionPolicy;
+            if (policy == EvictionPolicyEnum.NoEviction) return MemoryRoomEnum.Full;
+            EvictFor(0, scope);
+            if (_Store.Accountant.UsedBytes <= _Store.MaxMemoryBytes) return MemoryRoomEnum.Available;
+            bool possible = CandidateSet(policy).Count > 0 && _Store.CouldFitAfterEviction(0, _Store.MaxMemoryBytes);
+            return possible ? MemoryRoomEnum.Busy : MemoryRoomEnum.Full;
+        }
+
+        /// <summary>
+        /// Wait while the keys that could be evicted are in use. Everyone who waits shares one pass that evicts. The caller must hold
+        /// no lock.
+        /// </summary>
+        /// <param name="most">Longest wait.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task. It also ends when there is nothing to wait for.</returns>
+        internal async Task WaitForRoomAsync(TimeSpan most, CancellationToken token)
+        {
+            try
             {
-                EvictionPolicyEnum policy = _Store.EvictionPolicy;
-                if (policy == EvictionPolicyEnum.NoEviction) return true;
-                EvictFor(0, scope);
-                if (_Store.Accountant.UsedBytes <= _Store.MaxMemoryBytes) return false;
-                if (CandidateSet(policy).Count == 0) return true;
-
-                // What is left to evict is in use.
-                long now = Environment.TickCount64;
-                if (waitUntil == 0) waitUntil = now + _SettleWaitMs;
-                if (now >= waitUntil) return true;
-                await Task.Delay(1, token).ConfigureAwait(false);
+                await StartBackground().WaitAsync(most, token).ConfigureAwait(false);
             }
-
-            return false;
+            catch (TimeoutException)
+            {
+                // The caller looks for itself.
+            }
         }
 
         /// <summary>

@@ -51,6 +51,8 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(Suite, "T-SHARE-18", "T-SHARE-18: Shared scripts and readers of the whole container take turns", RoomAsync),
                 new TestCaseDescriptor(Suite, "T-SHARE-19", "T-SHARE-19: With eviction, scripts of many clients get no false OOM", EvictionAsync),
                 new TestCaseDescriptor(Suite, "T-SHARE-20", "T-SHARE-20: Memory is settled once before a script, a function, or EXEC, as Redis 8.12.1 does", SettledAsync),
+                new TestCaseDescriptor(Suite, "T-SHARE-29", "T-SHARE-29: While the keys to evict are in use, scripts, EXEC, and SET wait for memory without locks, and for a bounded time", WaitForRoomAsync),
+                new TestCaseDescriptor(Suite, "T-SHARE-30", "T-SHARE-30: Scripts that add no data do not wait for memory, a transaction waits once, and a waiting script keeps no place", WaitOnlyForRoomAsync),
                 new TestCaseDescriptor(Suite, "T-SHARE-21", "T-SHARE-21: Scripts that wait for their turn do not pile up memory above the limit", QueuedMemoryAsync),
                 new TestCaseDescriptor(Suite, "T-SHARE-22", "T-SHARE-22: A shared script that takes long before its first write runs again alone, and nobody sees the first run", RestartAsync),
                 new TestCaseDescriptor(Suite, "T-SHARE-23", "T-SHARE-23: Many writes to an indexed hash, large single elements, and long pending lists do not share", IndexedAsync),
@@ -329,6 +331,20 @@ namespace Test.Shared.Suites
                     if (!before) control.Disconnect();
                     Check.Equal(before ? "0 1" : "1 0", abandoned + " " + stopped, "the client left, before the restart: " + before);
                 }
+
+                // With this log factor every read counts, so a run that does not count would show.
+                harness.Store.LfuLogFactor = 0;
+                Limit(harness.Store, _SixteenMiB, "allkeys-lfu");
+                await harness.OkAsync("SET", "k", "v").ConfigureAwait(false);
+                ContainerOf(harness.Store, "k").TryGetEntry("k", out MemoryEntry read);
+                uint used = read.LfuState & 255;
+                ScriptCall twice = new ScriptCall(host.Compile(Encoding.UTF8.GetBytes(build + "return #a"), new ScriptLimits()), harness.Context)
+                {
+                    Keys = new byte[][] { Encoding.UTF8.GetBytes("k"), Encoding.UTF8.GetBytes("none") },
+                    Arguments = new byte[][] { Encoding.UTF8.GetBytes(new string('x', 32768)) }
+                };
+                Check.Equal(2, (await host.ExecuteAsync(harness.Engine, twice, token).ConfigureAwait(false)).Attempts, "it ran twice under LFU");
+                Check.Equal(used + 1, read.LfuState & 255, "one read for LFU");
 
                 // Fast scripts run once, and what they did is shown also when they write nothing or fail.
                 foreach (string source in new string[] { "redis.log(redis.LOG_WARNING, 'x') return redis.call('get', KEYS[1])", "redis.log(redis.LOG_WARNING, 'x') redis.call('get', KEYS[1]) error('e')" })
@@ -660,6 +676,149 @@ namespace Test.Shared.Suites
                 Check.True(peak <= limit + written + (1024 * 1024), name);
                 if (policy == "noeviction") Check.True(ok < 20 && refused > 600, name);
                 else Check.Equal(0, refused, name);
+            }
+        }
+
+        private static async Task WaitForRoomAsync(CancellationToken token)
+        {
+            const string write = "return redis.call('incr', KEYS[1])";
+            foreach (string how in new string[] { "SET", "EVAL", "EVAL shared", "EVAL all", "EXEC", "EXEC all", "EXEC plain" })
+            foreach (bool freed in new bool[] { true, false })
+            {
+                string name = how + (freed ? ", room after 500 ms" : ", no room") + ": ";
+                await using RestTestServer server = await StartAsync(token, settings =>
+                {
+                    settings.Storage.Memory.MaxMemoryBytes = 4 * _SixteenMiB;
+                    settings.Storage.Memory.EvictionPolicy = "allkeys-lru";
+                }).ConfigureAwait(false);
+                server.Settings!.Resp.Scripting.SharedPathEnabled = how == "EVAL shared";
+                MemoryStore store = server.Server.MemoryStore!;
+                using RespPushClient client = await ConnectAsync(server, token).ConfigureAwait(false);
+                using RespPushClient reader = await ConnectAsync(server, token).ConfigureAwait(false);
+                await client.CommandAsync("SELECT", "1").ConfigureAwait(false);
+                for (int i = 0; i < 30; i++) await client.CommandAsync("SETRANGE", "big" + i, "999999", "x").ConfigureAwait(false);
+                await client.CommandAsync("SELECT", "0").ConfigureAwait(false);
+                await client.CommandAsync("SET", "small", "1").ConfigureAwait(false);
+
+                // As a long script in database 1 does. What is left to evict in database 0 is far too little.
+                MemoryContainer held = ContainerOf(store, "big0");
+                await held.Gate.EnterWriteAsync(token).ConfigureAwait(false);
+                bool entered = true;
+                try
+                {
+                    Limit(store, _SixteenMiB, "allkeys-lru");
+                    Stopwatch clock = Stopwatch.StartNew();
+                    string source = how.EndsWith("all", StringComparison.Ordinal) ? "redis.call('select', 0) " + write : write;
+                    Task<string> call = Task.Run(async () =>
+                    {
+                        if (how == "SET") return await client.CommandAsync("SET", "n", "1").ConfigureAwait(false);
+                        if (how.StartsWith("EVAL", StringComparison.Ordinal)) return await client.CommandAsync("EVAL", source, "1", "n").ConfigureAwait(false);
+                        await client.CommandAsync("MULTI").ConfigureAwait(false);
+                        if (how == "EXEC plain") await client.CommandAsync("INCR", "n").ConfigureAwait(false);
+                        else await client.CommandAsync("EVAL", source, "1", "n").ConfigureAwait(false);
+                        return await client.CommandAsync("EXEC").ConfigureAwait(false);
+                    }, token);
+
+                    int reads = 0;
+                    while (clock.ElapsedMilliseconds < 500)
+                    {
+                        // A script that may use every database waits for the one that is held before it looks at the memory.
+                        if (how.EndsWith("all", StringComparison.Ordinal)) await Task.Delay(10, token).ConfigureAwait(false);
+                        else await reader.CommandAsync("GET", "small").ConfigureAwait(false);
+                        reads++;
+                    }
+                    Check.False(call.IsCompleted, name + "it waits");
+                    Check.True(reads > 400 || how.EndsWith("all", StringComparison.Ordinal), name + "only " + reads + " reads of the same database in 500 ms");
+                    if (freed || how.EndsWith("all", StringComparison.Ordinal))
+                    {
+                        held.Gate.ExitWrite();
+                        entered = false;
+                    }
+
+                    string reply = await call.WaitAsync(TimeSpan.FromSeconds(10), token).ConfigureAwait(false);
+                    bool refused = reply.Contains("OOM", StringComparison.Ordinal) || reply.Contains("EXECABORT", StringComparison.Ordinal);
+                    Check.Equal(entered, refused, name + "reply " + reply.TrimEnd() + " after " + clock.ElapsedMilliseconds + " ms");
+                    Check.True(clock.Elapsed < TimeSpan.FromSeconds(how == "EXEC plain" ? 4 : 3), name + "it ended after " + clock.ElapsedMilliseconds + " ms");
+                    Check.True(store.Accountant.UsedBytes <= store.MaxMemoryBytes || entered, name + "memory " + store.Accountant.UsedBytes);
+                }
+                finally
+                {
+                    if (entered) held.Gate.ExitWrite();
+                }
+            }
+        }
+
+        // What redis:8.12.1 runs above maxmemory needs no room here, also while the keys that could be evicted are in use.
+        private static async Task WaitOnlyForRoomAsync(CancellationToken token)
+        {
+            const string del = "if redis.call('exists', KEYS[1]) == 1 then return redis.call('del', KEYS[1]) end return 0";
+            const string set = "return redis.call('set', KEYS[1], 'v')";
+            await using RestTestServer server = await StartAsync(token, settings =>
+            {
+                settings.Storage.Memory.MaxMemoryBytes = 4 * _SixteenMiB;
+                settings.Storage.Memory.EvictionPolicy = "allkeys-lru";
+                settings.Resp.Scripting.MaxConcurrent = 1;
+            }).ConfigureAwait(false);
+            MemoryStore store = server.Server.MemoryStore!;
+            using RespPushClient client = await ConnectAsync(server, token).ConfigureAwait(false);
+            using RespPushClient other = await ConnectAsync(server, token).ConfigureAwait(false);
+            await client.CommandAsync("SELECT", "1").ConfigureAwait(false);
+            for (int i = 0; i < 30; i++) await client.CommandAsync("SETRANGE", "big" + i, "999999", "x").ConfigureAwait(false);
+            await client.CommandAsync("SELECT", "0").ConfigureAwait(false);
+            await client.CommandAsync("FUNCTION", "LOAD", "#!lua name=l\nredis.register_function{function_name = 'n', callback = function(k, a) return 1 end, flags = {'no-writes'}}").ConfigureAwait(false);
+            MemoryContainer held = ContainerOf(store, "big0");
+            await held.Gate.EnterWriteAsync(token).ConfigureAwait(false);
+            try
+            {
+                Limit(store, _SixteenMiB, "allkeys-lru");
+                List<string> slow = new List<string>();
+
+                async Task CheckAsync(string name, int least, int most, bool refused, params string[][] commands)
+                {
+                    Stopwatch clock = Stopwatch.StartNew();
+                    string reply = String.Empty;
+                    foreach (string[] command in commands) reply = await client.CommandAsync(command).ConfigureAwait(false);
+                    long took = clock.ElapsedMilliseconds;
+                    Console.WriteLine("T-SHARE-30: " + name + ": " + took + " ms, " + reply.TrimEnd().Replace("\r\n", " ", StringComparison.Ordinal));
+                    bool oom = reply.Contains("OOM", StringComparison.Ordinal) || reply.Contains("EXECABORT", StringComparison.Ordinal);
+                    if (took < least || took > most || oom != refused) slow.Add(name + ": " + took + " ms, " + reply.TrimEnd());
+                }
+
+                string[] multi = new string[] { "MULTI" };
+                string[] exec = new string[] { "EXEC" };
+                foreach (bool sharing in new bool[] { false, true })
+                {
+                    server.Settings!.Resp.Scripting.SharedPathEnabled = sharing;
+                    string mark = sharing ? "shared, " : String.Empty;
+                    await CheckAsync(mark + "EVAL_RO", 0, 500, false, new string[] { "EVAL_RO", "return 1", "0" }).ConfigureAwait(false);
+                    await CheckAsync(mark + "no commands", 0, 500, false, new string[] { "EVAL", "return 1", "0" }).ConfigureAwait(false);
+                    await CheckAsync(mark + "reads", 0, 500, false, new string[] { "EVAL", "return redis.call('get', KEYS[1])", "1", "n" }).ConfigureAwait(false);
+                    await CheckAsync(mark + "deletes", 0, 500, false, new string[] { "EVAL", del, "1", "n" }).ConfigureAwait(false);
+                    await CheckAsync(mark + "no-writes", 0, 500, false, new string[] { "EVAL", "#!lua flags=no-writes\nreturn 1", "0" }).ConfigureAwait(false);
+                    await CheckAsync(mark + "allow-oom", 0, 500, false, new string[] { "EVAL", "#!lua flags=allow-oom\n" + del, "1", "n" }).ConfigureAwait(false);
+                    await CheckAsync(mark + "function", 0, 500, false, new string[] { "FCALL", "n", "0" }).ConfigureAwait(false);
+                    await CheckAsync(mark + "deletes in MULTI", 0, 500, false, multi, new string[] { "EVAL", del, "1", "n" }, new string[] { "DEL", "n" }, exec).ConfigureAwait(false);
+
+                    // Redis refuses these, so they wait for room.
+                    await CheckAsync(mark + "writes", 900, 1900, true, new string[] { "EVAL", set, "1", "n" }).ConfigureAwait(false);
+                    await CheckAsync(mark + "a #! line", 900, 1900, true, new string[] { "EVAL", "#!lua\nreturn 1", "0" }).ConfigureAwait(false);
+                    await CheckAsync(mark + "a write that may not run", 900, 1900, false, new string[] { "EVAL", "if redis.call('exists', KEYS[1]) == 1 then " + set + " end return 1", "1", "n" }).ConfigureAwait(false);
+                    await CheckAsync(mark + "writes in MULTI", 900, 1900, true, multi, new string[] { "EVAL", set, "1", "n" }, new string[] { "EVAL", set, "1", "n" }, exec).ConfigureAwait(false);
+                    await CheckAsync(mark + "SET in MULTI", 900, 1900, true, multi, new string[] { "SET", "a", "1" }, new string[] { "SET", "b", "1" }, new string[] { "SET", "c", "1" }, exec).ConfigureAwait(false);
+                }
+                Check.Equal(String.Empty, String.Join("; ", slow), "time and reply");
+
+                // Only one script may run at once, and the one that waits for memory is not it.
+                Task<string> waiting = client.CommandAsync("EVAL", set, "1", "n");
+                await Task.Delay(200, token).ConfigureAwait(false);
+                Check.Equal(":1\r\n", await other.CommandAsync("EVAL", "return 1", "0").ConfigureAwait(false), "another script");
+                Check.False(waiting.IsCompleted, "it ran while the first one waits");
+                Check.True((await waiting.ConfigureAwait(false)).Contains("OOM", StringComparison.Ordinal), "the first one");
+                Check.Equal(":1\r\n", await other.CommandAsync("EVAL", "return 1", "0").ConfigureAwait(false), "the place is free again");
+            }
+            finally
+            {
+                held.Gate.ExitWrite();
             }
         }
 

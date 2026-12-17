@@ -5,6 +5,7 @@ namespace PepperX.Core.Scripting
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.Scripting.Host;
 
     /// <summary>
     /// One running script: what it may touch, and what it has done so far. <see cref="HasWritten"/> and
@@ -50,6 +51,11 @@ namespace PepperX.Core.Scripting
         /// script has selected. The host may change its reply protocol between commands.
         /// </summary>
         DataTypeContext Context { get; }
+
+        /// <summary>
+        /// What the transaction holds for its scripts until it ends, or null when the engine writes at once.
+        /// </summary>
+        internal ScriptTransactionMemory? Memory => null;
 
         /// <summary>
         /// Run one command in <see cref="Context"/>.

@@ -17,6 +17,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
     using PepperX.Core.Models;
+    using PepperX.Core.Scripting.Host;
     using PepperX.Core.Services;
     using PepperX.Core.Storage;
     using PepperX.Core.Storage.Format;
@@ -74,7 +75,9 @@ namespace PepperX.Core.Database.Postgresql
 
         /// <summary>
         /// True when the session gives way to others, because it can run again: it waits only briefly for a lock that comes
-        /// before one it holds. Every deadlock has such a wait in it, and PostgreSQL would need a second to find it.
+        /// before one it holds. Every deadlock has such a wait in it, and PostgreSQL would need a second to find it. Commands and
+        /// <c>MULTI</c> take their locks in order, so it is enough when all scripts give way. A wait in order has no limit: it is an
+        /// ordinary queue.
         /// </summary>
         internal bool GivesWay { get; set; } = false;
 
@@ -83,11 +86,32 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         internal IReadOnlyCollection<long> RequestedLocks => _RequestedLocks;
 
+        /// <summary>
+        /// What this transaction holds for its scripts until it ends, or null when it has none.
+        /// </summary>
+        internal ScriptTransactionMemory? Memory { get; set; } = null;
+
+        /// <summary>
+        /// Whether the commands that run now are those of a script. What other commands of the transaction hold is not counted,
+        /// because the client has sent it.
+        /// </summary>
+        internal bool RunsScript { get; set; } = false;
+
         #endregion
 
         #region Private-Members
 
         private const int _FileParallelism = 16;
+        // What small objects that live until the commit take, as measured, without the key in them.
+        private const long _ActionBytes = 256;
+        private const long _EventBytes = 320;
+        private const long _ExpiryRecordBytes = 512;
+        private const long _RowBytes = 1024;
+        private const long _StagedBytes = 1024;
+        // A parsed number takes six times the two bytes of its text.
+        private const int _MetadataFactor = 7;
+        private long _CommandHeld = 0;
+        private readonly Dictionary<byte[], int> _HeldPayloads = new Dictionary<byte[], int>(ReferenceEqualityComparer.Instance);
         private readonly List<ChangeRecord> _Changes = new List<ChangeRecord>();
         private readonly NpgsqlConnection _Connection;
         private ScriptLockShare? _Share = null;
@@ -496,7 +520,7 @@ namespace PepperX.Core.Database.Postgresql
                 }
 
                 string id = change.Extent.Id;
-                _CommandAfterCommit.Add(() => Engine.NotifySnapshotAsync(id));
+                AfterCommit(() => Engine.NotifySnapshotAsync(id));
             }
             _Changes.Clear();
             await SettlePreparedAsync(token).ConfigureAwait(false);
@@ -598,7 +622,7 @@ namespace PepperX.Core.Database.Postgresql
             Extent copy = await PostgresqlStructuredVersioning.CopyToNoncurrentAsync(this, container, extent, token).ConfigureAwait(false);
             AdjustVersionCounters(container.Id, 1, copy.SizeBytes, 0);
             ContainerVersioningStateEnum state = (await RequireContainerAsync(container, token).ConfigureAwait(false)).VersioningState;
-            _CommandAfterCommit.Add(() => CountVersion(state));
+            AfterCommit(() => CountVersion(state));
         }
 
         /// <summary>
@@ -620,6 +644,13 @@ namespace PepperX.Core.Database.Postgresql
             _AfterCommit.AddRange(_CommandAfterCommit);
             _Staged.AddRange(_CommandStaged);
             _Superseded.UnionWith(_CommandSuperseded);
+            foreach (string id in _CommandSuperseded)
+            {
+                // Nothing can undo this command alone any more, so nothing needs the value that it replaced or deleted.
+                if (!_StagedById.TryGetValue(id, out StagedObjectWrite? gone) || !gone.IsHeld) continue;
+                ReleaseValue(gone);
+                gone.Drop();
+            }
             foreach (KeyValuePair<string, ExtentExpiryRecord> kv in _CommandExpiryRecords) _ExpiryRecords[kv.Key] = kv.Value;
             foreach (KeyValuePair<string, long[]> kv in _CounterDeltas)
             {
@@ -642,7 +673,12 @@ namespace PepperX.Core.Database.Postgresql
         internal List<StagedObjectWrite> DiscardCommand()
         {
             List<StagedObjectWrite> abandoned = new List<StagedObjectWrite>(_CommandStaged);
-            foreach (StagedObjectWrite s in _CommandStaged) _StagedById.Remove(s.Extent.Id);
+            foreach (StagedObjectWrite s in _CommandStaged)
+            {
+                _StagedById.Remove(s.Extent.Id);
+                if (s.IsHeld) ReleaseValue(s);
+            }
+            if (_CommandHeld > 0) Memory!.Release(_CommandHeld);
             // Undoing the savepoint released the locks the command took after it.
             foreach (long id in _CommandLocks) _HeldLocks.Remove(id);
             ClearCommand();
@@ -725,7 +761,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (_Superseded.Contains(staged.Extent.Id))
                 {
                     // Usually never written. A file goes before its row, as everywhere (D37).
-                    if (staged.WriteFile == null) await Engine.Storage.DeleteAsync(staged.Extent.StorageLocation, token).ConfigureAwait(false);
+                    if (staged.MayHaveFile) await Engine.Storage.DeleteAsync(staged.Extent.StorageLocation, token).ConfigureAwait(false);
                     superseded.Add(staged.Extent.Id);
                     continue;
                 }
@@ -1412,6 +1448,7 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     // The file belongs to a committed row: nothing is written next to it until the transaction is about to
                     // commit, or an undone transaction would leave the expiry it did not keep.
+                    if (!_ExpiryRecords.ContainsKey(extent.StorageLocation)) HoldMemory(_ExpiryRecordBytes);
                     _CommandExpiryRecords[extent.StorageLocation] = record;
                 }
                 else
@@ -1423,7 +1460,7 @@ namespace PepperX.Core.Database.Postgresql
             if (extent.ValueType != ValueTypeEnum.String)
             {
                 string id = extent.Id;
-                _CommandAfterCommit.Add(() => Engine.NotifySnapshotAsync(id));
+                AfterCommit(() => Engine.NotifySnapshotAsync(id));
             }
             QueueEvent(ObjectEventTypeEnum.ExpiryChanged, container, extent, null);
         }
@@ -1509,6 +1546,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <param name="reason">Event reason, or null.</param>
         internal void QueueEvent(ObjectEventTypeEnum type, DataTypeContainer container, Extent extent, string? command, string? reason = null)
         {
+            HoldMemory(_EventBytes + (extent.Key.Length * 2L));
             _CommandEvents.Add(new ObjectEvent
             {
                 EventType = type,
@@ -1563,6 +1601,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <param name="action">Work.</param>
         internal void AfterCommit(Func<Task> action)
         {
+            HoldMemory(_ActionBytes);
             _CommandAfterCommit.Add(action);
         }
 
@@ -1719,6 +1758,7 @@ namespace PepperX.Core.Database.Postgresql
             if (!IsTransaction && _CommandStaged.Count == 0) StartFile(staged);
             _CommandStaged.Add(staged);
             _StagedById[staged.Extent.Id] = staged;
+            HoldValue(staged);
 
             List<Extent> prior2 = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
             staged.Created = prior2.Count == 0;
@@ -1745,11 +1785,15 @@ namespace PepperX.Core.Database.Postgresql
                 if (p.State == ExtentStateEnum.Noncurrent) continue;
                 // One written earlier in this transaction is purged with it (FlushStagedAsync).
                 if (IsTransaction && _CommandSuperseded.Contains(p.Id)) continue;
-                if (p.ValueType == ValueTypeEnum.String) replaced.Add(p);
+                if (p.ValueType == ValueTypeEnum.String && !IsHeldValue(p.Id))
+                {
+                    HoldRow(p);
+                    replaced.Add(p);
+                }
                 else DeferDestroy(p);
             }
             Engine.Cache.Get(container.Id)?.Remove(key);
-            _CommandAfterCommit.Add(() =>
+            AfterCommit(() =>
             {
                 Engine.Writes.CompleteStaged(staged, replaced);
                 return Task.CompletedTask;
@@ -1893,6 +1937,7 @@ namespace PepperX.Core.Database.Postgresql
             _CommandCreated.Clear();
             _CommandLocks.Clear();
             _CommandExpiryRecords.Clear();
+            _CommandHeld = 0;
             _Prefetched = null;
         }
 
@@ -2064,7 +2109,8 @@ namespace PepperX.Core.Database.Postgresql
         private void RecordVersioning(VersionRetireOutcome outcome, ContainerVersioningStateEnum state)
         {
             if (outcome.Retired.Count == 0 && outcome.Marker == null) return;
-            _CommandAfterCommit.Add(() =>
+            foreach (Extent version in outcome.Retired) HoldRow(version);
+            AfterCommit(() =>
             {
                 PostgresqlVersioning.Record(outcome, state);
                 return Task.CompletedTask;
@@ -2077,10 +2123,97 @@ namespace PepperX.Core.Database.Postgresql
             return Task.CompletedTask;
         }
 
-        private void DeferDestroy(Extent tomb)
+        /// <summary>
+        /// Destroy a tombstoned row's value after the commit. A string that a script of this transaction wrote is purged with the
+        /// transaction instead, and its file never written.
+        /// </summary>
+        /// <param name="tomb">Row.</param>
+        /// <param name="isHeld">Whether <see cref="HoldRow"/> has counted the row.</param>
+        internal void DeferDestroy(Extent tomb, bool isHeld = false)
         {
             if (tomb.ValueType == ValueTypeEnum.String) Engine.Cache.Get(tomb.ContainerId)?.Remove(tomb.Key);
-            _CommandAfterCommit.Add(() => Engine.DestroyAsync(tomb));
+            if (IsHeldValue(tomb.Id))
+            {
+                _CommandSuperseded.Add(tomb.Id);
+                return;
+            }
+            if (!isHeld) HoldRow(tomb);
+            AfterCommit(() => Engine.DestroyAsync(tomb));
+        }
+
+        /// <summary>
+        /// Count a row that is kept until the commit for the memory of the script that runs.
+        /// </summary>
+        /// <param name="row">Row.</param>
+        internal void HoldRow(Extent row)
+        {
+            HoldMemory(_RowBytes + (row.Key.Length * 2L));
+        }
+
+        /// <summary>
+        /// Stop the script that runs when it has not this much memory left. For a command that builds a value far larger than
+        /// its arguments, before it does so.
+        /// </summary>
+        /// <param name="bytes">Bytes.</param>
+        internal void RequireMemory(long bytes)
+        {
+            if (!RunsScript || Memory == null) return;
+            Memory.Add(bytes);
+            Memory.Release(bytes);
+        }
+
+        // Until the transaction ends, or the current command is undone.
+        private void HoldMemory(long bytes)
+        {
+            if (!RunsScript || Memory == null) return;
+            _CommandHeld += bytes;
+            Memory.Add(bytes);
+        }
+
+        private void HoldValue(StagedObjectWrite staged)
+        {
+            if (!RunsScript || Memory == null) return;
+            HoldMemory(_StagedBytes + (staged.Extent.Key.Length * 2L) + AttributeBytes(staged.Extent));
+            staged.IsHeld = true;
+            // RENAME and COPY share the bytes of a value that this transaction wrote.
+            _HeldPayloads.TryGetValue(staged.Payload, out int uses);
+            _HeldPayloads[staged.Payload] = uses + 1;
+            Memory.Add((uses == 0 ? staged.Payload.LongLength : 0) + (staged.MetadataBytes * _MetadataFactor));
+        }
+
+        private void ReleaseValue(StagedObjectWrite staged)
+        {
+            staged.IsHeld = false;
+            int uses = _HeldPayloads[staged.Payload] - 1;
+            if (uses > 0) _HeldPayloads[staged.Payload] = uses;
+            else _HeldPayloads.Remove(staged.Payload);
+            Memory!.Release((uses == 0 ? staged.Payload.LongLength : 0) + (staged.MetadataBytes * _MetadataFactor));
+        }
+
+        private bool IsHeldValue(string extentId)
+        {
+            return _StagedById.TryGetValue(extentId, out StagedObjectWrite? staged) && staged.IsHeld;
+        }
+
+        private static long AttributeBytes(Extent row)
+        {
+            long bytes = 0;
+            foreach (string label in row.Labels) bytes += 64 + (label.Length * 2L);
+            foreach (KeyValuePair<string, string> tag in row.Tags) bytes += 128 + ((tag.Key.Length + tag.Value.Length) * 2L);
+            ObjectAttributes? attributes = row.Attributes;
+            if (attributes == null) return bytes;
+            // The rest has fixed limits of a few thousand characters.
+            bytes += 1024;
+            if (attributes.UserMetadata != null)
+            {
+                foreach (KeyValuePair<string, string> pair in attributes.UserMetadata) bytes += 128 + ((pair.Key.Length + pair.Value.Length) * 2L);
+            }
+            if (attributes.PartSizes != null) bytes += attributes.PartSizes.Count * 8L;
+            if (attributes.PartChecksums != null)
+            {
+                foreach (string checksum in attributes.PartChecksums) bytes += 32 + (checksum.Length * 2L);
+            }
+            return bytes;
         }
 
         private static async Task<byte[]> DrainAsync(Stream source, long expectedLength, CancellationToken token)

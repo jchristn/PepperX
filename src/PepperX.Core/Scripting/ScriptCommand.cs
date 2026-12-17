@@ -68,6 +68,9 @@ namespace PepperX.Core.Scripting
         /// <summary>The transaction that the script is part of, or null.</summary>
         internal ScriptBatch? Batch { get; set; } = null;
 
+        /// <summary>Stops the script and the transaction that it is part of, or null when each run has its own.</summary>
+        internal ScriptControl? Control { get; set; } = null;
+
         /// <summary>Why a command in a transaction has no script to run, or null. Running the command throws it.</summary>
         internal CommandException? PreparationError { get; set; } = null;
 
@@ -76,6 +79,9 @@ namespace PepperX.Core.Scripting
 
         /// <summary>What is wrong with the arguments, or null. Redis looks for the function first.</summary>
         internal CommandException? ArgumentError { get; set; } = null;
+
+        /// <summary>Whether a transaction with this script waits for memory, see <see cref="ScriptExecutionRequest.WaitsForMemory"/>.</summary>
+        internal bool WaitsForMemory => PreparationError == null && !IsReadOnly && (Prepared == null || (Prepared.NeedsMemory && (Prepared.Flags & (ScriptFlagsEnum.NoWrites | ScriptFlagsEnum.AllowOom)) == 0));
 
         #endregion
 

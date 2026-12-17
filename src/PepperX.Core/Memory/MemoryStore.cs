@@ -503,6 +503,18 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Whether growth would fit if every entry were evicted.
+        /// </summary>
+        /// <param name="growthBytes">Bytes a caller wants to add.</param>
+        /// <param name="limit">Memory limit.</param>
+        /// <returns>True when it would.</returns>
+        internal bool CouldFitAfterEviction(long growthBytes, long limit)
+        {
+            long pinned = _Accountant.UsedBytes - _Accountant.EntryBytes;
+            return pinned + growthBytes <= limit;
+        }
+
+        /// <summary>
         /// Reserve bytes as <see cref="ReserveBytes(long)"/>, for a caller that holds no gate and no stripe (the payload of a
         /// REST or S3 write as it arrives). When the keys that could make room are in a container a script holds, this
         /// waits its turn for that container, as the write itself will, instead of refusing.
@@ -2341,12 +2353,6 @@ namespace PepperX.Core.Memory
                 container.MarkRemoved();
                 return true;
             }
-        }
-
-        private bool CouldFitAfterEviction(long growthBytes, long limit)
-        {
-            long pinned = _Accountant.UsedBytes - _Accountant.EntryBytes;
-            return pinned + growthBytes <= limit;
         }
 
         private void ReleaseEntryBytes(MemoryEntry entry, bool freePayload)

@@ -12,10 +12,10 @@ namespace PepperX.Core.DataTypes.Search.Index
         internal long DocId { get; set; } = 0;
 
         /// <summary>
-        /// The document's metadata, set when the document is indexed, so a query scoring a term's postings needs no
-        /// lookup by id.
+        /// The document, set when it is indexed, so a query scoring a term's postings needs no lookup by id. The entry and not
+        /// its metadata, which a later write replaces while the posting stays.
         /// </summary>
-        internal SearchDocumentMetadata? Document { get; set; } = null;
+        internal SearchDocumentEntry? Document { get; set; } = null;
 
         internal int Frequency { get; set; } = 0;
 

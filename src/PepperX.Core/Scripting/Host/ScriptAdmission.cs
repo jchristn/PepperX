@@ -131,7 +131,7 @@ namespace PepperX.Core.Scripting.Host
                 }
             }
 
-            return new ScriptSlot(() => Leave(scope, bytes));
+            return new ScriptSlot(() => Leave(scope, bytes), again => EnterAsync(scope, scopeLimit, bytes, patience, again));
         }
 
         /// <summary>
