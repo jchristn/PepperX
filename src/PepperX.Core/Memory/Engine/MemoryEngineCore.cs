@@ -220,6 +220,7 @@ namespace PepperX.Core.Memory.Engine
         /// </summary>
         /// <param name="container">Context container.</param>
         /// <returns>The container.</returns>
+        /// <exception cref="ContainerNotFoundException">Another container has the name.</exception>
         internal MemoryContainer EnsureContainer(DataTypeContainer container)
         {
             MemoryContainer? found = FindContainer(container);
@@ -256,7 +257,8 @@ namespace PepperX.Core.Memory.Engine
                     }
                 }
 
-                throw;
+                // The container was deleted, and another one has its name now. The caller looks the name up again.
+                throw new ContainerNotFoundException(container.Name);
             }
         }
 

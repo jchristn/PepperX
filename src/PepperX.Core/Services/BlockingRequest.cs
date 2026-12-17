@@ -43,5 +43,15 @@ namespace PepperX.Core.Services
         public bool ServeAllOnSignal { get; set; } = false;
 
         #endregion
+
+        #region Internal-Members
+
+        /// <summary>
+        /// Place in the order of arrival, given by the registry. A command that blocks again because its container was replaced
+        /// passes the value on to keep its place. 0 until the request has blocked.
+        /// </summary>
+        internal long Arrival { get; set; } = 0;
+
+        #endregion
     }
 }

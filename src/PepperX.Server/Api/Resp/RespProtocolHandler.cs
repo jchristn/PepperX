@@ -186,6 +186,10 @@ namespace PepperX.Server.Api.Resp
         private const int _MaxScriptContexts = 1024;
         private long _NextClientId = 0;
 
+        // Advances whenever a name or an index may mean another container. What a connection resolved before is then not used.
+        private long _ContainerGeneration = 0;
+        private static readonly CommandReply _ContainerReplaced = CommandReply.Error("ERR the container was replaced");
+
         private RespListener? _Listener;
         private static readonly List<byte[]> ProtocolErrorMarker = new List<byte[]>();
         private static readonly byte[] Crlf = new byte[] { 13, 10 };
@@ -235,6 +239,8 @@ namespace PepperX.Server.Api.Resp
             _PubSub = new RespPubSubCommands(this);
             _ScriptCommands = new RespScriptCommands(this);
             _FunctionCommands = new RespFunctionCommands(this);
+            _Containers.MappingChanged += OnContainersChanged;
+            _Blocking.ContainersChanged += OnContainersChanged;
             if (!_RespSettings.Scripting.Enabled) return;
 
             if (db.Scripts != null) _ScriptCluster = new ScriptCluster(db.Events, db.Nodes, _NodeId, logging);
@@ -341,6 +347,8 @@ namespace PepperX.Server.Api.Resp
                 try { state.Closing.Cancel(); } catch (ObjectDisposedException) { }
             }
             _ScriptCluster?.Dispose();
+            _Containers.MappingChanged -= OnContainersChanged;
+            _Blocking.ContainersChanged -= OnContainersChanged;
             if (_OwnsBlocking) _Blocking.Dispose();
             if (_OwnsBroker) _Broker.Dispose();
             try { _Listener?.Stop(); } catch (Exception) { }
@@ -431,7 +439,7 @@ namespace PepperX.Server.Api.Resp
 
         /// <summary>
         /// The container of the connection's selection (a container selected by name, else the selected database),
-        /// created on first use and cached per connection.
+        /// created on first use and cached per connection until a container is deleted or an index moves.
         /// </summary>
         /// <param name="state">Connection.</param>
         /// <param name="token">Cancellation token.</param>
@@ -439,7 +447,7 @@ namespace PepperX.Server.Api.Resp
         internal ValueTask<DataTypeContainer> CurrentContainerAsync(RespConnectionState state, CancellationToken token)
         {
             // The cached container is returned without an async state machine or a Task (M21: hot path).
-            if (state.ResolvedForIndex == state.DatabaseIndex && ReferenceEquals(state.ResolvedForName, state.ContainerName) && state.ResolvedContainer != null) return new ValueTask<DataTypeContainer>(state.ResolvedContainer);
+            if (state.ResolvedGeneration == Volatile.Read(ref _ContainerGeneration) && state.ResolvedForIndex == state.DatabaseIndex && ReferenceEquals(state.ResolvedForName, state.ContainerName) && state.ResolvedContainer != null) return new ValueTask<DataTypeContainer>(state.ResolvedContainer);
             return ResolveCurrentContainerAsync(state, token);
         }
 
@@ -447,20 +455,26 @@ namespace PepperX.Server.Api.Resp
         {
             string? name = state.ContainerName;
             int index = state.DatabaseIndex;
+            // Read first: a delete during the lookups then makes the next command look again.
+            long generation = Volatile.Read(ref _ContainerGeneration);
             DataTypeContainer? container;
+            // A delete between creating the container and reading it leaves nothing, so the lookup has a second try.
             if (name != null)
             {
-                container = await ResolveContainerAsync(name, true, token).ConfigureAwait(false);
+                container = await ResolveContainerAsync(name, true, token).ConfigureAwait(false)
+                    ?? await ResolveContainerAsync(name, true, token).ConfigureAwait(false);
                 if (container == null) throw new CommandException("ERR the container " + name + " could not be created");
             }
             else
             {
-                container = await ResolveDatabaseAsync(index, true, token).ConfigureAwait(false);
+                container = await ResolveDatabaseAsync(index, true, token).ConfigureAwait(false)
+                    ?? await ResolveDatabaseAsync(index, true, token).ConfigureAwait(false);
                 if (container == null) throw new CommandException("ERR the container for database " + index + " could not be created");
             }
             state.ResolvedContainer = container;
             state.ResolvedForIndex = index;
             state.ResolvedForName = name;
+            state.ResolvedGeneration = generation;
             return container;
         }
 
@@ -799,6 +813,12 @@ namespace PepperX.Server.Api.Resp
                 // Redis replies to a write refused at maxmemory with the OOM error class, not ERR.
                 reply = CommandReply.Error(ex.Message.StartsWith("OOM ", StringComparison.Ordinal) ? ex.Message : RedisErrors.OutOfMemory);
             }
+            catch (ContainerNotFoundException)
+            {
+                // A script or a transaction, which do not run twice. The next command uses the new container.
+                ForgetContainer(state);
+                throw;
+            }
 
             long micros = (long)Stopwatch.GetElapsedTime(start).TotalMicroseconds;
             bool failed = reply.IsError;
@@ -813,58 +833,92 @@ namespace PepperX.Server.Api.Resp
             DataTypeContext context = await ContextAsync(state, token).ConfigureAwait(false);
             context.CanBlock = !inExec;
             if (command is ScriptCommand) return await RunScriptAsync(command, context, state, token).ConfigureAwait(false);
-            CommandReply reply = await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
+            CommandReply reply;
+            try
+            {
+                reply = await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
+            }
+            catch (ContainerNotFoundException)
+            {
+                // The container was deleted after this connection resolved it, and nothing was applied.
+                ForgetContainer(state);
+                context = await ContextAsync(state, token).ConfigureAwait(false);
+                context.CanBlock = !inExec;
+                reply = await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
+            }
             if (inExec || !command.IsBlockingMiss(reply)) return reply;
             return await BlockAsync(command, context, state, token).ConfigureAwait(false);
         }
 
+        // For a delete that no message has told of yet: the node's other connections need to look again too.
+        private void ForgetContainer(RespConnectionState state)
+        {
+            Interlocked.CompareExchange(ref _ContainerGeneration, state.ResolvedGeneration + 1, state.ResolvedGeneration);
+        }
+
+        private void OnContainersChanged(string? containerId)
+        {
+            Interlocked.Increment(ref _ContainerGeneration);
+            _Blocking.SignalContainer(containerId);
+        }
+
+        // Never creates the container, unlike CurrentContainerAsync.
+        private Task<DataTypeContainer?> FindCurrentContainerAsync(RespConnectionState state, CancellationToken token)
+        {
+            return state.ContainerName != null
+                ? ResolveContainerAsync(state.ContainerName, false, token)
+                : ResolveDatabaseAsync(state.DatabaseIndex, false, token);
+        }
+
         private async Task<CommandReply> BlockAsync(DataTypeCommand command, DataTypeContext context, RespConnectionState state, CancellationToken token)
+        {
+            long start = Stopwatch.GetTimestamp();
+            double timeout = command.BlockTimeoutSeconds ?? 0;
+            long generation = state.ResolvedGeneration;
+            BlockingRequest request = new BlockingRequest { TimeoutSeconds = timeout };
+            bool exists = true;
+            while (true)
+            {
+                CommandReply reply = await BlockInContainerAsync(command, context, request, exists, generation, state, token).ConfigureAwait(false);
+                if (!ReferenceEquals(reply, _ContainerReplaced)) return reply;
+
+                // Wait on in the container that the selection means now. A deleted container is not created again for a waiter:
+                // the wait goes on until another client creates it.
+                generation = Volatile.Read(ref _ContainerGeneration);
+                DataTypeContainer? container = await FindCurrentContainerAsync(state, token).ConfigureAwait(false);
+                exists = container != null;
+                if (container != null) context = context.Clone(container);
+                request = new BlockingRequest { Arrival = request.Arrival };
+                if (timeout > 0) request.TimeoutSeconds = Math.Max(0.001, timeout - Stopwatch.GetElapsedTime(start).TotalSeconds);
+            }
+        }
+
+        private async Task<CommandReply> BlockInContainerAsync(DataTypeCommand command, DataTypeContext context, BlockingRequest request, bool exists, long generation, RespConnectionState state, CancellationToken token)
         {
             bool move = command.Name == "BLMOVE" || command.Name == "BRPOPLPUSH" || command.Name == "BLMOVEM";
             bool serveAll = command.Spec.Family == DataTypeFamilyEnum.Stream || command.Name == "TS.READ";
-            BlockingRequest request = new BlockingRequest
+            request.ClientId = state.Id;
+            // While the container does not exist, each waiter has to find out by itself that it exists again.
+            request.ServeAllOnSignal = serveAll || !exists;
+            request.Attempt = async ct =>
             {
-                ClientId = state.Id,
-                TimeoutSeconds = command.BlockTimeoutSeconds ?? 0,
-                ServeAllOnSignal = serveAll,
-                Attempt = async ct =>
+                DataTypeContext target = context;
+                bool replaced = false;
+                long now = Volatile.Read(ref _ContainerGeneration);
+                if (!exists || now != generation)
                 {
-                    CommandReply retry;
-                    try
-                    {
-                        retry = await command.ExecuteAsync(_Engine, context, ct).ConfigureAwait(false);
-                    }
-                    catch (CommandException ex) when (!(ex is ScriptBusyException))
-                    {
-                        retry = CommandReply.Error(ex.Message);
-                    }
-                    catch (InsufficientStorageException)
-                    {
-                        retry = CommandReply.Error(RedisErrors.OutOfMemory);
-                    }
-                    if (command.IsBlockingMiss(retry))
-                    {
-                        // Redis flushes a TS.READ waiter whose series is deleted with the (empty) reply.
-                        if (command.Name == "TS.READ" && await KeyTypeAsync(context, command.Keys[0], ct).ConfigureAwait(false) == "none") return CommandReply.EmptyArray;
-                        return null;
-                    }
-                    // Redis re-runs a waiter only when one of its keys holds the type it waits for; the re-run can
-                    // then fail on an earlier key of another type (WRONGTYPE). A key that merely turned into another
-                    // type keeps the client waiting; a move's destination of the wrong type is always reported.
-                    if (retry.IsError && !move && (retry.AsString() ?? String.Empty).StartsWith("WRONGTYPE", StringComparison.Ordinal))
-                    {
-                        string? wanted = WaitedType(command);
-                        if (wanted == null) return null;
-                        foreach (string key in command.Keys)
-                        {
-                            if (await KeyTypeAsync(context, key, ct).ConfigureAwait(false) == wanted) return retry;
-                        }
-                        return null;
-                    }
-                    return retry;
+                    DataTypeContainer? current = await FindCurrentContainerAsync(state, ct).ConfigureAwait(false);
+                    replaced = !String.Equals(current?.Id, exists ? context.Container.Id : null, StringComparison.Ordinal);
+                    if (current == null) return replaced ? _ContainerReplaced : null;
+                    generation = now;
+                    // Tried here, where the waiters take turns, so that they keep their order.
+                    if (replaced) target = context.Clone(current);
                 }
+
+                CommandReply? served = await RetryBlockedAsync(command, target, move, ct).ConfigureAwait(false);
+                return served ?? (replaced ? _ContainerReplaced : null);
             };
-            foreach (string key in command.Keys) request.Keys.Add(new DataTypeLockKey(context.Container.Id, key));
+            foreach (string key in command.Keys) request.Keys.Add(new DataTypeLockKey(exists ? context.Container.Id : BlockingRegistry.NoContainer, key));
 
             BlockingResult result;
             state.Blocked = true;
@@ -899,6 +953,44 @@ namespace PepperX.Server.Api.Resp
                     // BLMOVE and BRPOPLPUSH, whose immediate miss is a null bulk string.
                     return CommandReply.NilArray;
             }
+        }
+
+        // One try of a waiting command: its reply, or null to wait on.
+        private async Task<CommandReply?> RetryBlockedAsync(DataTypeCommand command, DataTypeContext context, bool move, CancellationToken ct)
+        {
+            CommandReply retry;
+            try
+            {
+                retry = await command.ExecuteAsync(_Engine, context, ct).ConfigureAwait(false);
+            }
+            catch (CommandException ex) when (!(ex is ScriptBusyException))
+            {
+                retry = CommandReply.Error(ex.Message);
+            }
+            catch (InsufficientStorageException)
+            {
+                retry = CommandReply.Error(RedisErrors.OutOfMemory);
+            }
+            if (command.IsBlockingMiss(retry))
+            {
+                // Redis flushes a TS.READ waiter whose series is deleted with the (empty) reply.
+                if (command.Name == "TS.READ" && await KeyTypeAsync(context, command.Keys[0], ct).ConfigureAwait(false) == "none") return CommandReply.EmptyArray;
+                return null;
+            }
+            // Redis re-runs a waiter only when one of its keys holds the type it waits for; the re-run can
+            // then fail on an earlier key of another type (WRONGTYPE). A key that merely turned into another
+            // type keeps the client waiting; a move's destination of the wrong type is always reported.
+            if (retry.IsError && !move && (retry.AsString() ?? String.Empty).StartsWith("WRONGTYPE", StringComparison.Ordinal))
+            {
+                string? wanted = WaitedType(command);
+                if (wanted == null) return null;
+                foreach (string key in command.Keys)
+                {
+                    if (await KeyTypeAsync(context, key, ct).ConfigureAwait(false) == wanted) return retry;
+                }
+                return null;
+            }
+            return retry;
         }
 
         private static string? WaitedType(DataTypeCommand command)
@@ -1009,9 +1101,23 @@ namespace PepperX.Server.Api.Resp
             if (state.Transaction.InMulti) return CommandReply.Error("ERR WATCH inside MULTI is not allowed");
             List<string> keys = new List<string>(args.Count - 1);
             for (int i = 1; i < args.Count; i++) keys.Add(RedisKeyCodec.Decode(args[i]));
+            long generation = Volatile.Read(ref _ContainerGeneration);
             DataTypeContext context = await ContextAsync(state, token).ConfigureAwait(false);
+            if (state.Transaction.Watches.Count == 0) state.WatchGeneration = generation;
             await _Transactions.WatchAsync(state.Transaction, context, keys, token).ConfigureAwait(false);
             return CommandReply.Ok;
+        }
+
+        private async Task<bool> WatchedContainerGoneAsync(RespConnectionState state, CancellationToken token)
+        {
+            // The versions say nothing then: a key that was missing in the old container is missing there still.
+            if (state.Transaction.Watches.Count == 0 || state.WatchGeneration == Volatile.Read(ref _ContainerGeneration)) return false;
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (DataTypeWatch watch in state.Transaction.Watches)
+            {
+                if (seen.Add(watch.Container.Id) && await _Db.Containers.ReadByIdAsync(watch.Container.Id, token).ConfigureAwait(false) == null) return true;
+            }
+            return false;
         }
 
         private async Task<CommandReply> ExecAsync(RespConnectionState state, CancellationToken token)
@@ -1026,6 +1132,14 @@ namespace PepperX.Server.Api.Resp
                 state.Transaction.Unwatch();
                 DataTypeTelemetry.RecordTransaction(DataTypeTelemetry.OutcomeExecAborted);
                 return CommandReply.Error(TransactionCoordinator.ExecAbortError);
+            }
+
+            if (await WatchedContainerGoneAsync(state, token).ConfigureAwait(false))
+            {
+                state.Transaction.EndMulti();
+                state.Transaction.Unwatch();
+                DataTypeTelemetry.RecordTransaction(DataTypeTelemetry.OutcomeWatchAborted);
+                return CommandReply.NilArray;
             }
 
             // A transaction with a denyoom command is refused as a whole while memory is over the limit.

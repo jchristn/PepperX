@@ -184,6 +184,8 @@ namespace Test.Shared
                     TestTarget.Retarget(RespServerCommandSuite.Build(), TestTargetEnum.Memory),
                     RespContainerSelectSuite.Build(),
                     TestTarget.Retarget(RespContainerSelectSuite.Build(), TestTargetEnum.Memory),
+                    RespContainerDeleteSuite.Build(),
+                    TestTarget.Retarget(RespContainerDeleteSuite.Build(), TestTargetEnum.Memory, RespContainerDeleteSuite.MemorySkips),
                     RespStringSuite.Build(),
                     TestTarget.Retarget(RespStringSuite.Build(), TestTargetEnum.Memory),
                     BinaryKeySuite.Build(TestTargetEnum.Durable),
