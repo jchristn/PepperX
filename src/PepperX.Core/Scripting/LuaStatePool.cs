@@ -67,10 +67,11 @@ namespace PepperX.Core.Scripting
         /// <param name="token">Cancellation token.</param>
         /// <param name="pool">Memory of all scripts, see <see cref="LuaBudget.Start"/>, or null.</param>
         /// <param name="exclusiveReason">Why the script has to run alone in its database, or null to find out from the source.</param>
+        /// <param name="commands">Gets the names of the script's commands, see <see cref="ScriptReachAnalyzer.Analyze"/>, or null.</param>
         /// <returns>Compiled script.</returns>
         /// <exception cref="LuaCompileException">The source is not valid Lua.</exception>
         /// <exception cref="LuaAbortException">The compilation reached a limit.</exception>
-        internal CompiledScript Compile(ReadOnlySpan<byte> source, string name, long memoryLimit, TimeSpan timeLimit, CancellationToken token = default, LuaMemoryPool? pool = null, string? exclusiveReason = null)
+        internal CompiledScript Compile(ReadOnlySpan<byte> source, string name, long memoryLimit, TimeSpan timeLimit, CancellationToken token = default, LuaMemoryPool? pool = null, string? exclusiveReason = null, ICollection<string>? commands = null)
         {
             LuaState state = Rent();
             bool reusable = false;
@@ -81,7 +82,7 @@ namespace PepperX.Core.Scripting
                 Prototype prototype = state.LoadCore(text.AsSpan(), "@" + name).Proto;
                 List<Token> tokens = ScriptReachAnalyzer.Scan(state, text);
                 ScriptSharing sharing = exclusiveReason != null ? new ScriptSharing { ExclusiveReason = exclusiveReason } : ScriptSharingAnalyzer.Analyze(state, tokens);
-                CompiledScript script = new CompiledScript(name, prototype, ScriptReachAnalyzer.Analyze(state, tokens), sharing.ExclusiveReason)
+                CompiledScript script = new CompiledScript(name, prototype, ScriptReachAnalyzer.Analyze(state, tokens, commands), sharing.ExclusiveReason)
                 {
                     ReadsWholeValues = sharing.ReadsWholeValues,
                     LoopsOverArguments = sharing.LoopsOverArguments,

@@ -4,6 +4,7 @@ namespace PepperX.Core.Scripting.Host
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.Globalization;
+    using System.Linq;
     using System.Runtime.ExceptionServices;
     using System.Security.Cryptography;
     using System.Text;
@@ -110,9 +111,10 @@ namespace PepperX.Core.Scripting.Host
             try
             {
                 long start = Stopwatch.GetTimestamp();
-                CompiledScript code = _States.Compile(source.Slice(shebang?.Length ?? 0), _ChunkName, limits.MaxMemoryBytes, limits.MaxDuration, token, limits.Pool);
+                HashSet<string> commands = new HashSet<string>(StringComparer.Ordinal);
+                CompiledScript code = _States.Compile(source.Slice(shebang?.Length ?? 0), _ChunkName, limits.MaxMemoryBytes, limits.MaxDuration, token, limits.Pool, commands: commands);
                 ScriptTelemetry.RecordCompile(Stopwatch.GetElapsedTime(start));
-                return new ScriptDefinition(Sha(source), code, shebang);
+                return new ScriptDefinition(Sha(source), code, shebang) { NeedsMemory = shebang != null || code.ReachReason != null || commands.Any(NeedsMemory) };
             }
             catch (LuaCompileException e)
             {
@@ -250,6 +252,8 @@ namespace PepperX.Core.Scripting.Host
                 ReadsElements = request.Script.Code.ReadsElements,
                 Writes = request.Script.Code.Writes,
                 TextBytes = ScriptSharingLimits.TextBytes(request.Script.Code, request.Arguments),
+                NeedsMemory = request.Script.NeedsMemory,
+                Slot = request.Slot,
                 ReadOnly = request.ReadOnly || (request.Script.Flags & ScriptFlagsEnum.NoWrites) != 0,
                 IsFunction = request.Script.Library != null,
                 AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0
@@ -416,6 +420,12 @@ namespace PepperX.Core.Scripting.Host
             List<DataTypeContainer> containers = new List<DataTypeContainer> { context.Container };
             containers.AddRange(await resolver.ListDatabasesAsync(token).ConfigureAwait(false));
             return containers;
+        }
+
+        private bool NeedsMemory(string command)
+        {
+            RespCommandSpec? spec = _Table.Find(command);
+            return spec != null && (spec.IsDenyOom || spec.Subcommands.Any(s => s.IsDenyOom));
         }
 
         private static void Forget(LuaState state)

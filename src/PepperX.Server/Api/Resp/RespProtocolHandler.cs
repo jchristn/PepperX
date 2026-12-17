@@ -549,7 +549,7 @@ namespace PepperX.Server.Api.Resp
                     state.Transaction.QueueFailed = true;
                     return Reject(name, limit);
                 }
-                if (target.IsDenyOom && _Store != null && !await HasMemoryForAsync(token).ConfigureAwait(false))
+                if (target.IsDenyOom && _Store != null && !await HasMemoryForAsync(state.Transaction, token).ConfigureAwait(false))
                 {
                     _Store.Statistics.RecordOomRejection();
                     state.Transaction.QueueFailed = true;
@@ -745,7 +745,7 @@ namespace PepperX.Server.Api.Resp
             state.LastCommandUtc = DateTime.UtcNow;
             state.CommandCount++;
 
-            if (!inExec && target.IsDenyOom && _Store != null && !await HasMemoryForAsync(token).ConfigureAwait(false))
+            if (!inExec && target.IsDenyOom && _Store != null && !await HasMemoryForAsync(null, token).ConfigureAwait(false))
             {
                 _Store.Statistics.RecordOomRejection();
                 return Reject(target.Name, RedisErrors.OutOfMemory);
@@ -1190,7 +1190,7 @@ namespace PepperX.Server.Api.Resp
                 foreach (IReadOnlyList<byte[]> q in queued)
                 {
                     RespCommandSpec? spec;
-                    if (Resolve(q, out spec) == null && spec != null && spec.IsDenyOom && !await HasMemoryForAsync(token).ConfigureAwait(false))
+                    if (Resolve(q, out spec) == null && spec != null && spec.IsDenyOom && !await HasMemoryForAsync(state.Transaction, token).ConfigureAwait(false))
                     {
                         _Store.Statistics.RecordOomRejection();
                         state.Transaction.EndMulti();
@@ -1407,6 +1407,7 @@ namespace PepperX.Server.Api.Resp
                         entry.Context.Closing = state.Closing.Token;
                         entry.Context.ScriptReplies = state.ScriptReplies;
                     }
+                    state.Transaction.Slot = slot;
                     return await _Transactions.ExecuteAsync(state.Transaction, own, entries, token).ConfigureAwait(false);
                 }
             }
@@ -1478,13 +1479,15 @@ namespace PepperX.Server.Api.Resp
             }
         }
 
-        private async ValueTask<bool> HasMemoryForAsync(CancellationToken token)
+        // A transaction waits for a limited time in all, from its first command to the end of EXEC.
+        private async ValueTask<bool> HasMemoryForAsync(TransactionState? transaction, CancellationToken token)
         {
             if (HasMemoryFor()) return true;
             if (_Store!.EvictionPolicy == EvictionPolicyEnum.NoEviction) return false;
 
             // Redis never meets a key in use. Here a script can hold those that could be evicted, so wait for it, without locks.
-            MemoryRoomWait room = new MemoryRoomWait(_Store.Evictor);
+            MemoryRoomWait room = transaction?.Room ?? new MemoryRoomWait(_Store.Evictor);
+            if (transaction != null) transaction.Room = room;
             while (true)
             {
                 MemoryRoomEnum settled = room.TrySettle(null);

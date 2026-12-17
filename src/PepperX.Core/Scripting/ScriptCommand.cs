@@ -80,6 +80,9 @@ namespace PepperX.Core.Scripting
         /// <summary>What is wrong with the arguments, or null. Redis looks for the function first.</summary>
         internal CommandException? ArgumentError { get; set; } = null;
 
+        /// <summary>Whether a transaction with this script waits for memory, see <see cref="ScriptExecutionRequest.WaitsForMemory"/>.</summary>
+        internal bool WaitsForMemory => PreparationError == null && !IsReadOnly && (Prepared == null || (Prepared.NeedsMemory && (Prepared.Flags & (ScriptFlagsEnum.NoWrites | ScriptFlagsEnum.AllowOom)) == 0));
+
         #endregion
 
         #region Constructors-and-Factories

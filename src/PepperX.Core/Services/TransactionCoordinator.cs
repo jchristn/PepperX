@@ -130,6 +130,8 @@ namespace PepperX.Core.Services
             DataTypeTransactionRequest request = new DataTypeTransactionRequest();
             request.Watches.AddRange(state.Watches);
             request.Entries.AddRange(entries);
+            request.Room = state.Room;
+            request.Slot = state.Slot;
             state.EndMulti();
             state.Unwatch();
 
