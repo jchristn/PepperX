@@ -3,14 +3,16 @@ namespace PepperX.Warden.Server.Settings
     using System;
 
     /// <summary>
-    /// Lua scripts and functions over the RESP data plane (<c>EVAL</c>, <c>EVALSHA</c>, <c>SCRIPT</c>, <c>FCALL</c>,
-    /// <c>FUNCTION</c>). Every change applies to commands that arrive after it.
+    /// Lua scripts and functions over the data planes: <c>EVAL</c>, <c>EVALSHA</c>, <c>SCRIPT</c>, <c>FCALL</c>, and
+    /// <c>FUNCTION</c> over RESP, and all of them except <c>SCRIPT</c> and <c>FUNCTION</c> over REST and WebSockets. Every
+    /// change applies to commands that arrive after it.
     /// </summary>
     public class ScriptingSettings
     {
         /// <summary>
-        /// Whether Warden accepts script and function commands on the RESP listener. Default false: they are denied to
-        /// every caller. The other data-plane surfaces deny them whatever this setting is.
+        /// Whether Warden accepts script and function commands over RESP, REST, and WebSockets. Default false: they are
+        /// denied to every caller. REST and WebSockets also need the node's <c>Resp.Scripting.AllowOnCommandInterface</c>.
+        /// MCP denies them whatever this setting is.
         /// </summary>
         public bool Enabled { get; set; } = false;
 

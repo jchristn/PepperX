@@ -9,9 +9,11 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Server.DataPlane.Rest;
+    using PepperX.Warden.Server.Settings;
     using Switchboard.Core;
 
     /// <summary>
@@ -146,6 +148,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             if (scope.ResourceType == ResourceTypeEnum.ObjectVersion) VersionDeleteAudit.Add(context, VersionIdOf(request));
 
             List<OperationScope> scopes = new List<OperationScope>();
+            ScriptingSettings? scripting = scope.IsPayloadDependent ? Surface.Scripts?.Current() : null;
             if (scope.IsPayloadDependent)
             {
                 JsonObject? body = request.Body as JsonObject;
@@ -156,7 +159,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
                 else if (request.Operation == "Command")
                 {
                     WebsocketEnvelope.Canonicalize(body, "Command", "Arguments", "ArgumentEncoding", "Key", "KeyBase64");
-                    scopes.Add(RestPayload.ClassifyCommand(body));
+                    scopes.Add(RestPayload.ClassifyCommand(body, scripting != null));
                 }
                 else
                 {
@@ -171,7 +174,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
                         }
                     }
 
-                    scopes.AddRange(RestPayload.ClassifyTransaction(body));
+                    scopes.AddRange(RestPayload.ClassifyTransaction(body, scripting != null));
                 }
 
                 foreach (OperationScope s in scopes)
@@ -188,6 +191,8 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
                 scopes.Add(scope);
             }
 
+            OperationScope? script = scripting == null ? null : RestScripts.ScopeOf(scopes);
+            if (script != null) scopes.Add(OperationScopeMap.ScriptContainer);
             FrontendContainer? container = await Surface.Namespace.ResolveAsync(tenantId, name, token).ConfigureAwait(false);
             if (container == null)
             {
@@ -220,7 +225,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             foreach (OperationScope s in scopes)
             {
                 if (!checkedScopes.Add(s.ResourceType + ":" + s.OperationType)) continue;
-                AuthorizationDecision decision = await Surface.AuthorizeAsync(context, s, container.Id, token).ConfigureAwait(false);
+                AuthorizationDecision decision = await Surface.AuthorizeAsync(context, s, s.ResourceType == ResourceTypeEnum.Script ? null : container.Id, token).ConfigureAwait(false);
                 if (!decision.IsPermitted) return Answer(state, Surface.Denied(state, context, s, decision), null);
             }
 
@@ -232,6 +237,16 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
                 RestPayload.Remove(body, "Containers");
                 RestPayload.Remove(body, "Names");
                 CapMax(body);
+            }
+
+            if (script != null)
+            {
+                state.Script = await Surface.Scripts!.ApplyAsync((JsonObject)request.Body!, request.Operation == "Transaction", context, container, script, scripting!, token).ConfigureAwait(false);
+                if (state.Script == null)
+                {
+                    RestScripts.NotConfirmed(Surface, context, script);
+                    return Answer(state, Surface.Error(state, context, 403, AuthorizationFailure.DeniedCode, RestScripts.UnavailableMessage), null);
+                }
             }
 
             RestRewriteModeEnum mode = RestRewriteModeEnum.Json;

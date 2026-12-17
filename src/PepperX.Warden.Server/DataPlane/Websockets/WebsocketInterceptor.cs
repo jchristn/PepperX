@@ -11,6 +11,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.DataPlane.Rest;
@@ -287,6 +288,12 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
         {
             if (Interlocked.Exchange(ref _Disposed, 1) == 1) return;
             _Owner.Untrack(this);
+            foreach (KeyValuePair<string, WebsocketPending> pair in _Pending)
+            {
+                RestScriptCall? script = pair.Value.State.TakeScript();
+                if (script != null) _Owner.Operations.Surface.Scripts?.Missed(script);
+            }
+
             _Pending.Clear();
             _Subscriptions.Clear();
             WardenTelemetry.ConnectionClosed(ProtocolEnum.WebSocket);
@@ -314,6 +321,14 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             OperationScope scope = request.Scope.IsMapped ? request.Scope : OperationScopeMap.Unmapped;
             AuthorizationDecision decision = await _Owner.Operations.Surface.AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
             bool denied = !request.Scope.IsMapped || !decision.IsPermitted;
+            if (!denied && request.Scope.IsPayloadDependent && request.Body is JsonObject body && RestPayload.ConcernsScripts(body))
+            {
+                // The rules for a script belong to a tenant, so there are none to send.
+                denied = true;
+                scope = OperationScopeMap.Unmapped;
+                decision = _Owner.Operations.Surface.RecordDenial(context, scope, RestScripts.TenantNeeded);
+            }
+
             _State.CountCommand(denied);
             if (!denied) return WebSocketVerdict.Forward();
             RestRequestState state = new RestRequestState();
@@ -346,12 +361,14 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             if (id == null || !_Pending.TryRemove(id, out pending) || pending == null)
             {
                 // Not one of Warden's requests: every backend-shaped name is hidden and the ID is not echoed.
+                RestPayload.Remove(obj, RestScripts.DenialsProperty);
                 Dictionary<string, RestContainerRef> none = new Dictionary<string, RestContainerRef>(StringComparer.Ordinal);
                 obj["Result"] = _Owner.Operations.Rewrite(WebsocketEnvelope.Take(obj, "Result"), none, true);
                 obj["Error"] = _Owner.Operations.Rewrite(WebsocketEnvelope.Take(obj, "Error"), none, false);
                 return WebSocketVerdict.Forward(WebsocketEnvelope.ToBytes(obj, null), WebSocketMessageType.Text);
             }
 
+            JsonNode? denials = WebsocketEnvelope.Take(obj, RestScripts.DenialsProperty);
             JsonValue? successValue = RestPayload.Get(obj, "Success") as JsonValue;
             bool success = successValue != null && successValue.TryGetValue<bool>(out bool ok) && ok;
             JsonValue? statusValue = RestPayload.Get(obj, "StatusCode") as JsonValue;
@@ -372,6 +389,17 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             }
 
             RestRequestState state = pending.State;
+            RestScriptCall? script = state.TakeScript();
+            if (script != null)
+            {
+                string? text = RestPayload.Get(obj, "Error") is JsonObject error ? RestPayload.GetString(error, "Message") : null;
+                if (_Owner.Operations.Surface.Scripts!.Report(script, denials?.ToJsonString(), status, text))
+                {
+                    // A reply would go back to the node.
+                    return WebSocketVerdict.Forward(WebsocketEnvelope.ToBytes(WebsocketEnvelope.Fail(403, AuthorizationFailure.DeniedCode, RestScripts.UnavailableMessage), pending.ClientRequestId), WebSocketMessageType.Text);
+                }
+            }
+
             if (success) _Owner.Operations.Surface.AuditVersionDelete(state, status);
             if (state.Mode == RestRewriteModeEnum.Json || (state.Mode == RestRewriteModeEnum.ErrorsOnly && !success))
             {

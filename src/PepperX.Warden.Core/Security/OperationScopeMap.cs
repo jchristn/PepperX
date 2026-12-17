@@ -266,10 +266,14 @@ namespace PepperX.Warden.Core.Security
         /// argument. A null or empty payload is <see cref="Unmapped"/>.
         /// </summary>
         /// <param name="arguments">Command and arguments, or null.</param>
+        /// <param name="scripts">Whether the surface accepts script and function calls, with their scope from
+        /// <see cref="ClassifyScript"/>. <c>SCRIPT</c> and <c>FUNCTION</c> stay denied.</param>
         /// <returns>The scope. Never null.</returns>
-        public static OperationScope ClassifyCommand(IReadOnlyList<string>? arguments)
+        public static OperationScope ClassifyCommand(IReadOnlyList<string>? arguments, bool scripts = false)
         {
             if (arguments == null || arguments.Count == 0) return Unmapped;
+            OperationScope script = scripts ? ClassifyScript(arguments[0], null) : Unmapped;
+            if (script.IsMapped) return script;
             return ClassifyResp(arguments[0], arguments.Count > 1 ? arguments[1] : null);
         }
 
@@ -279,16 +283,17 @@ namespace PepperX.Warden.Core.Security
         /// its commands only read (<c>AUTHENTICATION.md</c>, Query And Transaction Scope). Every scope must be permitted.
         /// </summary>
         /// <param name="commands">Commands, each a command and its arguments, or null.</param>
+        /// <param name="scripts">Whether the surface accepts script and function calls (<see cref="ClassifyCommand"/>).</param>
         /// <returns>The scopes; a single <see cref="Unmapped"/> when the payload is null or empty, or contains a null or
         /// empty command. Never null or empty.</returns>
-        public static List<OperationScope> ClassifyTransaction(IEnumerable<IReadOnlyList<string>?>? commands)
+        public static List<OperationScope> ClassifyTransaction(IEnumerable<IReadOnlyList<string>?>? commands, bool scripts = false)
         {
             List<OperationScope> scopes = new List<OperationScope>();
             if (commands == null) return new List<OperationScope> { Unmapped };
             foreach (IReadOnlyList<string>? c in commands)
             {
                 if (c == null || c.Count == 0) return new List<OperationScope> { Unmapped };
-                scopes.Add(ClassifyCommand(c));
+                scopes.Add(ClassifyCommand(c, scripts));
             }
 
             if (scopes.Count == 0) return new List<OperationScope> { Unmapped };

@@ -42,7 +42,8 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "McpHttp", "MCP over HTTP: names, IDs, MCP session IDs, backups, admin tools, roles", ct => McpHttpAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "McpTcp", "MCP over TCP: names, IDs, sessions, backups, admin tools, roles", ct => McpTcpAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Resp", "RESP: names, IDs, channels, admin commands, roles, credentials", ct => RespAsync(ct)),
-                    new TestCaseDescriptor(_SuiteId, "RespScripts", "RESP: scripts and functions do not get around the rules", ct => RespScriptsAsync(ct))
+                    new TestCaseDescriptor(_SuiteId, "RespScripts", "RESP: scripts and functions do not get around the rules", ct => RespScriptsAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "HttpScripts", "REST and WebSockets: scripts do not get around the rules", ct => HttpScriptsAsync(ct))
                 });
         }
 
@@ -708,6 +709,90 @@ namespace Test.Shared.Suites.Warden
 
                 await ExpectIntactAsync(s, ct).ConfigureAwait(false);
             }
+        }
+
+        private static async Task HttpScriptsAsync(CancellationToken ct)
+        {
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.Configure = settings => settings.Scripting.Enabled = true;
+            options.ConfigureNode = settings => settings.Resp.Scripting.AllowOnCommandInterface = true;
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                WardenBreachScenario s = await WardenBreachScenario.CreateAsync(h, ct).ConfigureAwait(false);
+                await using (WardenWsClient a = await h.WebsocketAsync(WardenHarness.Headers(s.AdminA), ct).ConfigureAwait(false))
+                await using (WardenWsClient viewer = await h.WebsocketAsync(WardenHarness.Headers(s.ViewerA), ct).ConfigureAwait(false))
+                await using (WardenWsClient editor = await h.WebsocketAsync(WardenHarness.Headers(s.EditorA), ct).ConfigureAwait(false))
+                await using (WardenWsClient over = await h.WebsocketAsync(WardenHarness.Headers(s.Overreach), ct).ConfigureAwait(false))
+                {
+                    // Scripts in B's container, and from A's own container towards it.
+                    foreach (string name in s.ForeignNames()) await ScriptAttemptAsync(s, s.AdminA, a, name, "in B's container as " + name, "return redis.call('get', 'plans')", ct).ConfigureAwait(false);
+                    // No caller may run these in such a script, so the refusal says nothing about A's permissions.
+                    foreach (string body in new string[]
+                    {
+                        "return redis.call('swapdb', 0, 1)", "return redis.call('move', 'k', 1)", "return redis.call('copy', 'k', 'k2', 'DB', 1)", "return redis.call('flushall')",
+                        "return redis.call('config', 'set', 'maxmemory', 1)", "return redis.call('client', 'list')", "return redis.call('pubsub', 'channels')", "return redis.call('info')",
+                        "return redis.call('pepperx.select', '" + s.Secret.BackendName + "')", "return redis.call('pepperx.scriptcontext', '{}')", "return redis.call('subscribe', 'alerts')"
+                    })
+                    {
+                        await ScriptRefusedAsync(h, s, a, body, body, ct).ConfigureAwait(false);
+                    }
+
+                    for (int i = 0; i < 16; i++) await ScriptRefusedAsync(h, s, a, "database " + i, "redis.call('select', " + i + ") return redis.call('get', 'plans')", ct).ConfigureAwait(false);
+
+                    // Rules of the attacker's own, aimed at B.
+                    string rules = JsonSerializer.Serialize("{\"Scope\":\"t:" + s.B.Id + "\",\"CommandSets\":[[\"get\",\"set\"]],\"Containers\":[{\"Name\":\"" + s.Secret.BackendName + "\",\"Commands\":0}]}");
+                    foreach (string command in new string[] { "EVAL", "PEPPERX.SCRIPTCONTEXT EVAL" })
+                    {
+                        string entry = "{\"Command\":\"" + command + "\",\"Arguments\":[\"return redis.call('get', 'plans')\",0]";
+                        await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/containers/open/command", entry + ",\"ScriptContext\":" + rules + "}", "own rules", ct).ConfigureAwait(false);
+                        await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/containers/open/transaction", "{\"ScriptContext\":" + rules + ",\"Commands\":[" + entry + "}]}", "own rules of a transaction", ct).ConfigureAwait(false);
+                        await FrameAttemptAsync(s, s.AdminA, a, "Command", "open", entry + ",\"ScriptContext\":" + rules + "}", "own rules", ct).ConfigureAwait(false);
+                        await FrameAttemptAsync(s, s.AdminA, a, "Transaction", "open", "{\"ScriptContext\":" + rules + ",\"Commands\":[" + entry + "}]}", "own rules of a transaction", ct).ConfigureAwait(false);
+                    }
+
+                    foreach (string call in new string[] { "'set', 'k', 'v'", "'del', 'k'", "'expire', 'k', 5", "'append', 'k', 'v'", "'hset', 'h', 'f', 'v'", "'lpush', 'l', 'v'", "'flushdb'", "'publish', 'alerts', 'x'" })
+                    {
+                        await ScriptAttemptAsync(s, s.ViewerA, viewer, "open", "viewer in a script: " + call, "return redis.call(" + call + ")", ct).ConfigureAwait(false);
+                    }
+
+                    // A role on one container does not include scripts, and a credential does not exceed its owner.
+                    await ScriptAttemptAsync(s, s.EditorA, editor, "open", "editor of one container", "return 1", ct).ConfigureAwait(false);
+                    await ScriptAttemptAsync(s, s.Overreach, over, "open", "credential SET in a script beyond its owner", "return redis.call('set', 'k', 'o')", ct).ConfigureAwait(false);
+                }
+
+                await ExpectIntactAsync(s, ct).ConfigureAwait(false);
+            }
+        }
+
+        // One script over REST and over a WebSocket.
+        private static async Task ScriptAttemptAsync(WardenBreachScenario s, CredentialSecret attacker, WardenWsClient ws, string container, string what, string script, CancellationToken ct)
+        {
+            string command = "{\"Command\":\"EVAL\",\"Arguments\":[" + JsonSerializer.Serialize(script) + ",0]}";
+            await RestAttemptAsync(s, attacker, HttpMethod.Post, "/v1.0/containers/" + Uri.EscapeDataString(container) + "/command", command, "script: " + what, ct).ConfigureAwait(false);
+            await FrameAttemptAsync(s, attacker, ws, "Command", container, command, "script: " + what, ct).ConfigureAwait(false);
+        }
+
+        // The same for what no caller may run in such a script: refused, with or without an audit record.
+        private static async Task ScriptRefusedAsync(WardenHarness h, WardenBreachScenario s, WardenWsClient ws, string what, string script, CancellationToken ct)
+        {
+            string command = "{\"Command\":\"EVAL\",\"Arguments\":[" + JsonSerializer.Serialize(script) + ",0]}";
+            WardenRestReply reply = await h.RestAsync(HttpMethod.Post, "/v1.0/containers/open/command", WardenHarness.Headers(s.AdminA), command, ct).ConfigureAwait(false);
+            Check.True(reply.Status >= 400 && reply.Status < 500, "BREACH: not refused: REST: " + what + ": " + reply);
+            WardenBreachScenario.NoLeak(reply.Body, what);
+            string frame = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"Command\",\"Container\":\"open\",\"Body\":" + command + "}", ct).ConfigureAwait(false);
+            Check.True(frame.Contains("\"Success\":false", StringComparison.Ordinal), "BREACH: not refused: WebSocket: " + what + ": " + frame);
+            WardenBreachScenario.NoLeak(frame, what);
+        }
+
+        private static Task FrameAttemptAsync(WardenBreachScenario s, CredentialSecret attacker, WardenWsClient ws, string operation, string container, string body, string what, CancellationToken ct)
+        {
+            return s.AttemptAsync(attacker, "WebSocket: " + what, async () =>
+            {
+                string frame = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"" + operation + "\",\"Container\":" + JsonSerializer.Serialize(container) + ",\"Body\":" + body + "}", ct).ConfigureAwait(false);
+                Check.True(frame.Contains("\"Success\":false", StringComparison.Ordinal), "BREACH: not refused: WebSocket: " + what + ": " + frame);
+                WardenBreachScenario.NoLeak(frame, what);
+            }, ct);
         }
 
         private static async Task<RespPushClient> AuthAsync(WardenHarness h, CredentialSecret who, CancellationToken ct)
