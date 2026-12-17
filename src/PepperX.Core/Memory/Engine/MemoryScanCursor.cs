@@ -5,7 +5,7 @@ namespace PepperX.Core.Memory.Engine
 
     /// <summary>
     /// Cursor paging for <c>SCAN</c>, <c>HSCAN</c>, <c>SSCAN</c>, and <c>ZSCAN</c> in Memory mode. Items are visited
-    /// in the order of a stable 64-bit hash, and the cursor is the hash of the next item to return, so an item
+    /// in the order of a stable 32-bit hash, and the cursor is the hash of the next item to return, so an item
     /// present for the whole iteration is returned at least once and an item never moves behind the cursor, which is
     /// Redis's guarantee. A cursor of 0 starts and ends an iteration. Values in a compact encoding come back whole,
     /// as in Redis; the caller checks that and does not page them.
@@ -107,6 +107,9 @@ namespace PepperX.Core.Memory.Engine
             h ^= h >> 33;
             h *= 0xff51afd7ed558ccdUL;
             h ^= h >> 33;
+
+            // 32 bits, as in Durable mode: clients and scripts keep cursors in doubles, and Lua prints 14 digits of a number.
+            h >>= 32;
             return h == 0 ? 1 : h;
         }
 

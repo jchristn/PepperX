@@ -1125,7 +1125,8 @@ Both modes:
 - `WAIT`, `EVAL`, and the rest of [Not supported](#not-supported).
 - `FT.*` indexes are per container: they are created in database 0 and only visible from database 0.
   `FT.SUG*` is refused; see [`SEARCH.md`](SEARCH.md#differences-from-redis) for the rest.
-- Keyspace notification flags `o`, `c`, and `m` produce no events.
+- Keyspace notification flags `o`, `c`, and `m` produce no events, and neither do the flags for hash fields (`S`, `T`, `I`, and
+  `V`, the `__subkey...` channels). `CONFIG SET` accepts them.
 - `CONFIG SET` is not saved and, in Durable mode, applies to one node. `stream-node-max-entries`
   accepts 0 to 1,000,000, and changing it or `stream-node-max-bytes` re-lays existing streams.
 - `SADD` and `ZADD` do not use the argument count as an encoding size hint; lists are modelled as one
@@ -1180,9 +1181,12 @@ the differences above. It is checked four ways:
 - **Client interop.** StackExchange.Redis drives the test suites; `tests/redis-py/interop.py` and
   `tests/ioredis/interop.mjs` exercise `redis-py` and `ioredis`.
 - **Libraries that use Lua scripts.** `tests/ScriptClientMatrix.sh` (`.bat`) runs redis-py, ioredis, BullMQ, node-redlock,
-  StackExchange.Redis, DistributedLock.Redis, asynq, Sidekiq, and Redisson in containers against the addresses you give it, with two
-  addresses for two Durable nodes: `tests/ScriptClientMatrix.sh --target memory=127.0.0.1:6381 --target
-  durable=127.0.0.1:6379,127.0.0.1:6380`. The versions are in `tests/clients.env`.
+  StackExchange.Redis, DistributedLock.Redis, asynq, Sidekiq, and Redisson in containers against the addresses you give it. A target with two addresses
+  is two Durable nodes, with producers on one and consumers on the other. The versions are in `tests/clients.env`.
+
+  ```
+  tests/ScriptClientMatrix.sh --target memory=127.0.0.1:6381 --target durable=127.0.0.1:6379,127.0.0.1:6380
+  ```
 - **Payload fixtures.** `DUMP` payloads for every type are compared byte for byte with Redis's.
 
 Without the reference Redis, the differential cases are skipped rather than failed.

@@ -668,6 +668,27 @@ MEMORY
                 Check.Equal(10, keys.Count - 1, "SCAN page");
                 Check.True(keys[0] != "0", "SCAN goes on");
             }));
+            cases.Add(RespFamilyCases.Resp(SuiteId, "T-KEY-52", "Scan cursors survive as Lua numbers, also when a script joins them to a string", async (px, prefix, ct) =>
+            {
+                // Redisson's distributed iterators keep the cursor with tonumber (E12.2). A 64-bit cursor is rounded there, and items are skipped.
+                for (int i = 0; i < 300; i++)
+                {
+                    string n = i.ToString(CultureInfo.InvariantCulture);
+                    await px.CommandAsync("HSET", prefix + "h", "m" + n, "v");
+                    await px.CommandAsync("HSET", prefix + "h", "long" + new string('n', 70), "v");
+                    await px.CommandAsync("SADD", prefix + "s", "m" + n);
+                    await px.CommandAsync("ZADD", prefix + "z", "1", "m" + n);
+                    await px.CommandAsync("SET", prefix + "k" + n, "v");
+                }
+                foreach (string command in new string[] { "HSCAN", "SSCAN", "ZSCAN", "SCAN" })
+                {
+                    string target = command == "SCAN" ? String.Empty : "KEYS[1], ";
+                    string script = "local c, seen, n = 0, {}, 0 repeat local r = redis.call('" + command + "', " + target + "c .. '', 'COUNT', 10) c = tonumber(r[1]) "
+                        + "for _, v in ipairs(r[2]) do if not seen[v] and (string.find(v, '^m%d+$') or string.find(v, ARGV[1], 1, true) == 1) then seen[v] = true n = n + 1 end end until c == 0 return n";
+                    string reply = await px.CommandAsync("EVAL", script, "1", prefix + command.Substring(0, 1).ToLowerInvariant(), prefix + "k");
+                    Check.Equal(":300\r\n", reply, command + " finds every item");
+                }
+            }));
             cases.Add(P("T-KEY-49", "SCAN argument errors and COUNT validation", @"
 SCAN x
 SCAN 0 COUNT 0
