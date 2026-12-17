@@ -1024,6 +1024,9 @@ Things to know when you write scripts:
   but `TIME` and `math.random` give other values each time. Declaring every key in `KEYS` avoids most conflicts.
 - `PUBLISH` in a script sends the message when the script's writes are final. In Durable mode a stopped script sends nothing.
 - `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every node.
+- In Memory mode, memory is compared with `maxmemory` once, after the eviction that comes before a script, as in Redis. For a `MULTI`
+  with scripts that happens once for the whole transaction. A script that starts below the limit may go above it. One that starts above it gets
+  `OOM` at its first write, unless it has the flag `allow-oom`. With an eviction policy that finds keys to evict it does not get `OOM`.
 - `SCRIPT DEBUG YES` and `SYNC` are refused. There is no debugger.
 - Upgrade every node before applications start to use scripts. Older nodes do not know the commands.
 
@@ -1037,13 +1040,28 @@ A script qualifies when all of this holds:
 
 - Every command name is a string in the source, called with `redis.call` or `redis.pcall`, directly, through a local alias
   (`local call = redis.call`), or with `pcall(redis.call, ...)`.
-- The commands are common ones for single keys, or with a fixed layout of keys (`MGET`, `DEL`, `MSET`, `RENAME`, `SINTERSTORE`).
-  `SORT`, `ZUNIONSTORE`, `SCAN`, `KEYS`, the module commands, and commands that reach other databases do not qualify.
+- The commands are common ones for single keys, or with a fixed layout of keys (`MGET`, `DEL`, `MSET`, `SINTERSTORE`).
+  `SORT`, `ZUNIONSTORE`, `SCAN`, `KEYS`, `RENAME`, `RESTORE`, the module commands, and commands that reach other databases do not
+  qualify.
 - Every key is `KEYS[n]`, a local variable that is set once from it, the loop variable of `ipairs(KEYS)`, or `unpack(KEYS)`. A key that
   the script builds (`KEYS[1] .. ':lock'`) does not qualify: pass it in `KEYS`.
 - `KEYS` and `ARGV` are only read, by index or with `#`, `ipairs`, `pairs`, and `unpack`.
-- The only loops are over `KEYS` or `ARGV`, or have a number up to 10,000 as their end. There is no loop in a loop, no `while` or `repeat`,
-  no function, and no pattern matching or `string.rep`.
+- The only loops are over `KEYS` or `ARGV`, or have a number up to 64 as their end. There is no loop in a loop, no `while` or `repeat`,
+  no function, and no pattern matching or `string.rep`. A loop calls only commands that take the same time for any size of value, plus
+  `GET` of the key that the loop is at, and does not work on texts.
+- It is small: at most 512 calls of commands (a call in a loop counts 64 times), and at most 8 of commands that read or write a whole
+  value, such as `SMEMBERS`.
+- The call is small: at most 64 keys, 1,024 arguments (64 if the script has a loop over `ARGV`), and 64 KiB of arguments.
+- If the script has a command that reads a whole value, its keys hold at most 2,000 members and 1 MiB together. In a
+  container with a search index this applies to every script.
+
+The limits keep such a script about as short as one ordinary command. They matter beyond the container, because containers share
+their key locks.
+
+Commands that look at the whole container wait for such a script too: `DBSIZE`, `SCAN`, `KEYS`, `FT.SEARCH` and the other commands
+on indexes, and listings over REST, WebSockets, MCP, and S3. So do all reads of its keys, over every protocol. `BUSY`, `SCRIPT KILL`, and
+`FUNCTION KILL` work as for any other script. Only counters are not exact while a script runs: `INFO keyspace`, the metrics, and
+the container statistics.
 
 Any other script runs alone in its container, as before, and so does every function of a library. The results are the same. In a
 trace, the span `script.execute` has `pepperx.script.shared`, and `pepperx.script.exclusive_reason` when that is false.

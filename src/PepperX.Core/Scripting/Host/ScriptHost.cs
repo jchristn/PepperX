@@ -227,7 +227,8 @@ namespace PepperX.Core.Scripting.Host
                 ScriptId = request.Script.Library == null ? request.Script.Sha : request.Script.Sha + ":" + request.Script.Label,
                 ReachesOtherDatabases = reaches,
                 Containers = reaches ? await ContainersAsync(request.Context, token).ConfigureAwait(false) : null,
-                TouchesOnlyKeys = request.IsShared && request.Script.Code.ExclusiveReason == null,
+                TouchesOnlyKeys = request.IsShared && ScriptSharingLimits.ExclusiveReason(request.Script.Code, request.Keys, request.Arguments) == null,
+                ReadsWholeValues = request.Script.Code.ReadsWholeValues,
                 ReadOnly = request.ReadOnly || (request.Script.Flags & ScriptFlagsEnum.NoWrites) != 0,
                 IsFunction = request.Script.Library != null,
                 AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0
@@ -241,6 +242,7 @@ namespace PepperX.Core.Scripting.Host
                 if (request.InTransaction && engine.Mode == ServerModeEnum.Durable) throw new ScriptLimitException(result, e);
                 // Stopped at a limit: the result says which.
             }
+            request.ExclusiveReason = execution.ExclusiveReason;
             return result!;
         }
 
@@ -261,7 +263,7 @@ namespace PepperX.Core.Scripting.Host
                 ScriptFlagsEnum flags = script.Flags;
                 bool noWrites = (flags & ScriptFlagsEnum.NoWrites) != 0;
                 if (request.ReadOnly && !noWrites) return Refuse("ERR Can not execute a script with write flag using *_ro command.");
-                if (!noWrites && (flags & ScriptFlagsEnum.AllowOom) == 0 && _Server.IsOverMemoryLimit()) return Refuse(RedisErrors.OutOfMemory);
+                if (!noWrites && (flags & ScriptFlagsEnum.AllowOom) == 0 && session.IsOverMemoryLimit) return Refuse(RedisErrors.OutOfMemory);
             }
 
             LuaState state = _States.Rent();

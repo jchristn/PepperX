@@ -13,6 +13,7 @@ namespace PepperX.Core.Storage.Memory
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Memory;
+    using PepperX.Core.Memory.Engine;
     using PepperX.Core.Models;
     using PepperX.Core.Serialization;
     using PepperX.Core.Storage.Format;
@@ -175,16 +176,16 @@ namespace PepperX.Core.Storage.Memory
         /// <param name="token">Cancellation token.</param>
         /// <returns>The header.</returns>
         /// <exception cref="FileNotFoundException">No extent is stored at the location.</exception>
-        public Task<ExtentHeader> ReadHeaderAsync(string location, CancellationToken token = default)
+        public async Task<ExtentHeader> ReadHeaderAsync(string location, CancellationToken token = default)
         {
             long __ts = Stopwatch.GetTimestamp();
             bool __ok = true;
             try
             {
                 token.ThrowIfCancellationRequested();
-                MemoryPayloadRecord record = RequireExtent(location);
+                MemoryPayloadRecord record = await RequireExtentAsync(location, token).ConfigureAwait(false);
                 long ignored;
-                return Task.FromResult(CopyHeader(record.Header!, false, out ignored));
+                return CopyHeader(record.Header!, false, out ignored);
             }
             catch (Exception)
             {
@@ -206,18 +207,18 @@ namespace PepperX.Core.Storage.Memory
         /// <returns>A payload stream; the caller disposes it.</returns>
         /// <exception cref="FileNotFoundException">No extent is stored at the location.</exception>
         /// <exception cref="ExtentCorruptException">Checksum verification failed.</exception>
-        public Task<ExtentPayloadStream> OpenReadAsync(string location, bool verifyChecksum, CancellationToken token = default)
+        public async Task<ExtentPayloadStream> OpenReadAsync(string location, bool verifyChecksum, CancellationToken token = default)
         {
             long __ts = Stopwatch.GetTimestamp();
             bool __ok = true;
             try
             {
                 token.ThrowIfCancellationRequested();
-                MemoryPayloadRecord record = RequireExtent(location);
+                MemoryPayloadRecord record = await RequireExtentAsync(location, token).ConfigureAwait(false);
                 if (verifyChecksum) VerifyChecksum(record);
                 long ignored;
                 ExtentHeader header = CopyHeader(record.Header!, false, out ignored);
-                return Task.FromResult(new ExtentPayloadStream(new MemoryPayloadStream(record.Payload), header, record.Payload.Length));
+                return new ExtentPayloadStream(new MemoryPayloadStream(record.Payload), header, record.Payload.Length);
             }
             catch (Exception)
             {
@@ -240,7 +241,7 @@ namespace PepperX.Core.Storage.Memory
         /// <returns>A windowed payload stream; the caller disposes it.</returns>
         /// <exception cref="FileNotFoundException">No extent is stored at the location.</exception>
         /// <exception cref="ArgumentOutOfRangeException">The offset is past the end of the payload, or a value is negative.</exception>
-        public Task<ExtentPayloadStream> OpenReadRangeAsync(string location, long offset, long count, CancellationToken token = default)
+        public async Task<ExtentPayloadStream> OpenReadRangeAsync(string location, long offset, long count, CancellationToken token = default)
         {
             long __ts = Stopwatch.GetTimestamp();
             bool __ok = true;
@@ -250,14 +251,14 @@ namespace PepperX.Core.Storage.Memory
                 if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
                 if (count < 0) throw new ArgumentOutOfRangeException(nameof(count));
 
-                MemoryPayloadRecord record = RequireExtent(location);
+                MemoryPayloadRecord record = await RequireExtentAsync(location, token).ConfigureAwait(false);
                 if (offset > record.Payload.Length) throw new ArgumentOutOfRangeException(nameof(offset), "Offset is beyond the end of the payload.");
                 long window = Math.Min(count, record.Payload.Length - offset);
                 long ignored;
                 ExtentHeader header = CopyHeader(record.Header!, false, out ignored);
                 ExtentPayloadStream stream = new ExtentPayloadStream(new MemoryPayloadStream(record.Payload, offset, window), header, window);
                 PepperXTelemetry.AddStorageBytesRead(window);
-                return Task.FromResult(stream);
+                return stream;
             }
             catch (Exception)
             {
@@ -333,10 +334,10 @@ namespace PepperX.Core.Storage.Memory
         /// <param name="location">Location.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>True if stored.</returns>
-        public Task<bool> ExistsAsync(string location, CancellationToken token = default)
+        public async Task<bool> ExistsAsync(string location, CancellationToken token = default)
         {
-            MemoryPayloadRecord stored;
-            return Task.FromResult(_Store.TryGetPayloadRecord(location, out stored) || (!String.IsNullOrEmpty(location) && EngineRecord(location) != null));
+            if (_Store.TryGetPayloadRecord(location, out MemoryPayloadRecord _)) return true;
+            return !String.IsNullOrEmpty(location) && await EngineRecordAsync(location, token).ConfigureAwait(false) != null;
         }
 
         /// <summary>
@@ -641,12 +642,12 @@ namespace PepperX.Core.Storage.Memory
             }
         }
 
-        private MemoryPayloadRecord RequireExtent(string location)
+        private async Task<MemoryPayloadRecord> RequireExtentAsync(string location, CancellationToken token)
         {
             if (String.IsNullOrEmpty(location)) throw new ArgumentNullException(nameof(location));
             MemoryPayloadRecord record;
             if (_Store.TryGetPayloadRecord(location, out record) && record.Header != null) return record;
-            MemoryPayloadRecord? engine = EngineRecord(location);
+            MemoryPayloadRecord? engine = await EngineRecordAsync(location, token).ConfigureAwait(false);
             if (engine == null) throw new FileNotFoundException("No extent is stored at '" + location + "'.", location);
             return engine;
         }
@@ -656,25 +657,40 @@ namespace PepperX.Core.Storage.Memory
         /// stored record, so a read by location finds it through the extent identifier in the location.
         /// </summary>
         /// <param name="location">Location (<c>{containerId}/{extentId}</c>).</param>
+        /// <param name="token">Cancellation token.</param>
         /// <returns>The record, or null.</returns>
-        private MemoryPayloadRecord? EngineRecord(string location)
+        private async Task<MemoryPayloadRecord?> EngineRecordAsync(string location, CancellationToken token)
         {
             int slash = location.LastIndexOf('/');
             if (slash <= 0 || slash >= location.Length - 1) return null;
             // A live entry, or the retained entry of a noncurrent version (object versioning, V2).
-            MemoryEntry? entry = _Store.GetReadableEntryById(location.Substring(slash + 1));
-            if (entry == null || !String.Equals(entry.Metadata.StorageLocation, location, StringComparison.Ordinal)) return null;
-            MemoryStringValue? text = entry.Value as MemoryStringValue;
+            string id = location.Substring(slash + 1);
+            MemoryEntry? entry = _Store.GetReadableEntryById(id);
+            MemoryContainer? container = entry == null ? null : _Store.GetContainer(entry.ContainerId);
+            if (entry == null || container == null) return null;
+            MemoryStringValue? text;
+            Extent metadata;
+            object? metadataObject;
+            long version;
+            using (MemoryKeyLock held = await _Store.LockKeyReadAsync(container, entry.Key, token).ConfigureAwait(false))
+            {
+                // Again under the key's lock: the value may change in place, and a script may be changing it now.
+                entry = _Store.GetReadableEntryById(id);
+                if (entry == null || !String.Equals(entry.Metadata.StorageLocation, location, StringComparison.Ordinal)) return null;
+                text = entry.Value as MemoryStringValue;
+                metadata = entry.ToExtent();
+                metadataObject = entry.MetadataObject;
+                version = entry.Version;
+            }
+
             if (text == null || text.Payload == null) return null;
             if (text.Record != null) return text.Record.Header != null ? text.Record : null;
 
-            Extent metadata = entry.Metadata;
-            MemoryContainer? container = _Store.GetContainer(entry.ContainerId);
             ExtentHeader header = new ExtentHeader
             {
                 ExtentId = metadata.Id,
                 ContainerId = metadata.ContainerId,
-                ContainerName = container != null ? container.GetName() : String.Empty,
+                ContainerName = container.GetName(),
                 Key = metadata.Key,
                 ContentType = metadata.ContentType,
                 SizeBytes = text.Length,
@@ -682,16 +698,16 @@ namespace PepperX.Core.Storage.Memory
                 Md5 = text.Md5,
                 Labels = new List<string>(metadata.Labels),
                 Tags = new Dictionary<string, string>(metadata.Tags),
-                Object = entry.MetadataObject,
+                Object = metadataObject,
                 Etag = metadata.Etag,
                 Attributes = metadata.Attributes,
                 ExpiresUtc = metadata.ExpiresUtc,
                 CreatedUtc = metadata.CreatedUtc,
                 ValueType = ValueTypeEnum.String,
-                Version = entry.Version,
+                Version = version,
                 FormatVersion = ExtentFormatConstants.StringFormatVersion
             };
-            return new MemoryPayloadRecord(location, entry.ContainerId, null, header, text.Payload, 0, text.Md5, text.Sha256, metadata.LastUpdateUtc);
+            return new MemoryPayloadRecord(location, container.Id, null, header, text.Payload, 0, text.Md5, text.Sha256, metadata.LastUpdateUtc);
         }
 
         private static void VerifyChecksum(MemoryPayloadRecord record)

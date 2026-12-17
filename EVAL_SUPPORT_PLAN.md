@@ -64,7 +64,7 @@ relative (S, M, L, XL) and are not time estimates.
 | E8 | Functions: libraries, persistence, backup | E6, E7 | L | Done on branch |
 | E9 | Transactions, events, analytics, telemetry | E6 | M | Done on branch |
 | E10 | Warden | E7, E8, E9 | XL | In progress |
-| E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | In progress (review findings) |
+| E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | Done on branch |
 | E12 | Differential, client, and fuzz tests | E6 to E11 | L | In progress |
 | E13 | Benchmarks | E11 | M | In progress |
 | E14 | REST, WebSockets, MCP, SDKs, dashboards, Postman | E10 | L | Done on branch |
@@ -1351,6 +1351,15 @@ Log:
   3. REST reads can see values from the middle of a shared script.
   4. A slow shared script never leads to `BUSY`.
   Older than E11: `FT.SEARCH` sees uncommitted values of a running script, and scripts get a false `OOM` while keys are evicted.
+- 2026-12-16, review findings fixed (`wt/e11-fixes`). `RENAME`, `RENAMENX`, and `RESTORE` run alone. `MULTI` locks linked time series too;
+  plain `MULTI` with `RENAME` had the same fault (a compaction rule lost in 141 of 1,500 rounds). A shared script is bounded: 64 keys, 64
+  loop rounds, 512 calls, 8 commands on whole values, 2,000 members and 1 MiB, which takes about 10 ms at the limits. Reads over REST,
+  listings, and `FT.*` never see a running script. `BUSY` works for shared scripts. Memory is settled once for a script or `EXEC`, as
+  captured from Redis 8.12.1.
+  - The reviewer's cases, before and after: half-finished REST reads 1,198 and 0; the stalled `GET` in another database 22.2 s and 0 ms;
+    false `OOM` 17,138 and 0 of 32,000. T-SHARE-12 to 20.
+  - 252 of the 655 collected scripts share (280 before). The lock scripts of redis-py and node-redlock still do.
+  - Not tested: half-finished reads over S3, WebSockets, and MCP (the same store code), and throughput, which needs a quiet machine.
 
 ### E12. Differential, client, and fuzz tests
 

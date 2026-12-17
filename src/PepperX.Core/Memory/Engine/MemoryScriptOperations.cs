@@ -2,6 +2,7 @@ namespace PepperX.Core.Memory.Engine
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes;
@@ -9,6 +10,7 @@ namespace PepperX.Core.Memory.Engine
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Scripting;
+    using PepperX.Core.Scripting.Host;
 
     /// <summary>
     /// Runs scripts in Memory mode. A script holds the write side of its container's gate, or of every container's when it
@@ -58,7 +60,7 @@ namespace PepperX.Core.Memory.Engine
 
             // Once the gate is held, nothing in the container can be evicted, so make room first, as Redis does.
             MemoryStore store = _Core.Store;
-            if (IsOverLimit(store)) store.Evictor.EvictToLimit();
+            session.IsOverMemoryLimit = store.Evictor.SettleMemory();
             try
             {
                 if (request.ReachesOtherDatabases && request.Containers != null) return await RunInContainersAsync(context, request, session, token).ConfigureAwait(false);
@@ -72,9 +74,10 @@ namespace PepperX.Core.Memory.Engine
 
                 if (request.TouchesOnlyKeys)
                 {
-                    using (MemoryMultiLock held = await LockKeysAsync(context, request, token).ConfigureAwait(false))
+                    using (MemoryMultiLock held = await LockKeysAsync(context, request, session, token).ConfigureAwait(false))
                     {
-                        return await RunAsync(request, session, new MemoryWriteScope(context.Container.Id, request.Keys), token).ConfigureAwait(false);
+                        request.ExclusiveReason = TooLarge(_Core.FindContainer(context.Container), request.Keys.Select(k => k.Key).ToList(), request.ReadsWholeValues);
+                        if (request.ExclusiveReason == null) return await RunAsync(request, session, new MemoryWriteScope(context.Container.Id, request.Keys), token).ConfigureAwait(false);
                     }
                 }
 
@@ -92,6 +95,37 @@ namespace PepperX.Core.Memory.Engine
             {
                 if (IsOverLimit(store)) _ = store.Evictor.StartBackground();
             }
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// Whether the declared keys hold too much for a script that reads whole values and shares its container: it would keep
+        /// the stripes of its keys, which other containers use too, for much longer than one command does. Where there are search
+        /// indexes this is so for every script, because each write to a hash or JSON document indexes all of it again. The caller
+        /// holds the keys' locks.
+        /// </summary>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="keys">Declared keys.</param>
+        /// <param name="readsWholeValues">Whether the script's time grows with what its keys hold.</param>
+        /// <returns>The reason for the script to run alone, or null.</returns>
+        internal static string? TooLarge(MemoryContainer? container, IReadOnlyList<string> keys, bool readsWholeValues)
+        {
+            if (container == null || (!readsWholeValues && !container.HasSearchIndexes)) return null;
+            long bytes = 0;
+            long members = 0;
+            foreach (string key in keys)
+            {
+                if (!container.TryGetEntry(key, out MemoryEntry entry)) continue;
+                bytes += entry.Value.ValueBytes;
+                members += entry.Value.MemberCount;
+            }
+
+            if (bytes > ScriptSharingLimits.MaxValueBytes) return "its keys hold more than " + ScriptSharingLimits.MaxValueBytes + " bytes";
+            if (members > ScriptSharingLimits.MaxMembers) return "its keys hold more than " + ScriptSharingLimits.MaxMembers + " members";
+            return null;
         }
 
         #endregion
@@ -138,14 +172,14 @@ namespace PepperX.Core.Memory.Engine
             }
         }
 
-        private async Task<MemoryMultiLock> LockKeysAsync(DataTypeContext context, ScriptExecutionRequest request, CancellationToken token)
+        private async Task<MemoryMultiLock> LockKeysAsync(DataTypeContext context, ScriptExecutionRequest request, MemoryScriptSession session, CancellationToken token)
         {
             // The container's gate, read side, also for a script without keys
             string[] containers = new string[] { context.Container.Id };
             while (true)
             {
                 _Core.EnsureContainer(context.Container);
-                MemoryMultiLock held = await _Core.LockAcrossAsync(request.Keys, null, token, containers).ConfigureAwait(false);
+                MemoryMultiLock held = await _Core.LockAcrossAsync(request.Keys, null, token, containers, containers, new MemoryScriptHold(session)).ConfigureAwait(false);
                 if (_Core.FindContainer(context.Container) != null) return held;
 
                 // Deleted while this caller waited.
@@ -156,6 +190,7 @@ namespace PepperX.Core.Memory.Engine
         private async Task<ScriptExecutionResult> RunInTransactionAsync(DataTypeContext context, ScriptExecutionRequest request, MemoryScriptSession session, CancellationToken token)
         {
             MemoryWriteScope? outer = _Core.Scope;
+            session.IsOverMemoryLimit = outer != null && outer.IsOverMemoryLimit;
             if (outer != null && outer.IsScript) throw new InvalidOperationException("A script cannot run another script.");
             // The transaction holds the keys of every command in it, and a script's declared keys are among them.
             if (outer != null && request.TouchesOnlyKeys && !request.ReachesOtherDatabases)

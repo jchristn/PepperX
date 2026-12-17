@@ -64,6 +64,27 @@ namespace PepperX.Core.Memory
 
         #endregion
 
+        #region Internal-Members
+
+        /// <summary>
+        /// Keeps readers of the whole container apart from the scripts that hold only their own keys.
+        /// </summary>
+        internal MemoryScriptRoom Room { get; } = new MemoryScriptRoom();
+
+        /// <summary>
+        /// The script that keeps callers out of the container: the one that holds the write side, or the one that has run longest
+        /// beside other operations. Null when there is none.
+        /// </summary>
+        internal MemoryScriptHold? RunningScript
+        {
+            get
+            {
+                return ScriptHold ?? Room.OldestScript;
+            }
+        }
+
+        #endregion
+
         #region Private-Members
 
         private static readonly TimeSpan _ShortestWait = TimeSpan.FromMilliseconds(1);
@@ -251,7 +272,7 @@ namespace PepperX.Core.Memory
                         // Still waiting; see below whether a script is the reason.
                     }
 
-                    MemoryScriptHold? hold = ScriptHold;
+                    MemoryScriptHold? hold = RunningScript;
                     TimeSpan held = hold == null ? TimeSpan.Zero : hold.Elapsed;
                     if (held < busyAfter)
                     {

@@ -814,8 +814,52 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// A copy of the live entry's metadata for a key, or null, read while no script or other holder of the container's
-        /// write side runs. An expired entry is removed, as <see cref="GetLiveEntryAsync"/> does.
+        /// Take a container gate's read side and then a key's stripe shared, so that no script and no writer of the key is in the
+        /// middle of its work. Readers do not wait for each other. Waits as long as it takes.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The lock; dispose it.</returns>
+        internal ValueTask<MemoryKeyLock> LockKeyReadAsync(MemoryContainer container, string key, CancellationToken token)
+        {
+            MemoryGateAudit.Begin();
+            MemoryGateAudit.AssertNotHeld(container.Gate);
+            int stripe = _Locks.GetStripe(container.Id, key);
+            if (!container.Gate.TryEnterRead()) return LockKeyReadWaitAsync(container, stripe, false, token);
+            Task wait = _Locks.WaitReadAsync(stripe, token);
+            if (wait.IsCompletedSuccessfully) return new ValueTask<MemoryKeyLock>(new MemoryKeyLock(container, this, stripe, true, true));
+            return LockKeyReadWaitAsync(container, stripe, true, token, wait);
+        }
+
+        /// <summary>
+        /// Enter a container as a reader of all of it, so that no script is in the middle of its work there. Commands on single
+        /// keys go on. Waits as long as it takes.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The hold; dispose it.</returns>
+        internal async Task<MemorySnapshotHold> EnterSnapshotAsync(MemoryContainer container, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(container);
+            MemoryGateAudit.Begin();
+            await container.Gate.EnterReadAsync(token).ConfigureAwait(false);
+            try
+            {
+                await container.Gate.Room.EnterReaderAsync(TimeSpan.Zero, token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                container.Gate.ExitRead();
+                throw;
+            }
+
+            return new MemorySnapshotHold(container);
+        }
+
+        /// <summary>
+        /// A copy of the live entry's metadata for a key, or null, read while no script or writer is changing the key. An expired
+        /// entry is removed, as <see cref="GetLiveEntryAsync"/> does.
         /// </summary>
         /// <param name="container">Container.</param>
         /// <param name="key">Key.</param>
@@ -824,27 +868,32 @@ namespace PepperX.Core.Memory
         /// <returns>The extent, or null.</returns>
         internal async Task<Extent?> ReadLiveExtentAsync(MemoryContainer container, string key, bool touch, CancellationToken token)
         {
-            MemoryGateAudit.Begin();
-            await container.Gate.EnterReadAsync(token).ConfigureAwait(false);
-            try
+            using (MemoryKeyLock held = await LockKeyReadAsync(container, key, token).ConfigureAwait(false))
             {
-                MemoryEntry? entry;
-                if (!container.TryGetEntry(key, out entry) || entry.IsExpiredAt(_Clock.UtcNow)) entry = await GetLiveEntryInGateAsync(container, key, token).ConfigureAwait(false);
+                MemoryEntry entry;
+                if (!container.TryGetEntry(key, out entry)) return null;
+                if (!entry.IsExpiredAt(_Clock.UtcNow))
+                {
+                    if (touch) TouchEntry(entry);
+                    return entry.ToExtent();
+                }
+            }
+
+            // Expired. Removing it needs the stripe exclusively, and the key may have been written again meanwhile.
+            using (MemoryKeyLock held = await LockKeyAsync(container, key, token).ConfigureAwait(false))
+            {
+                MemoryEntry? entry = GetEntryForWrite(container, key);
                 if (entry == null) return null;
                 if (touch) TouchEntry(entry);
                 return entry.ToExtent();
             }
-            finally
-            {
-                container.Gate.ExitRead();
-            }
         }
 
         /// <summary>
-        /// The live entry for a key, without keeping its stripe. An expired entry is removed (taking the stripe
-        /// briefly), <see cref="EntryRemoved"/> fires once with <see cref="MemoryRemovalReasonEnum.Expired"/>, and
-        /// null is returned. Waits while a script or another caller holds the container's gate on the write side. The
-        /// returned entry may change concurrently; take the stripe to mutate it.
+        /// The live entry for a key, without keeping its stripe. An expired entry is removed,
+        /// <see cref="EntryRemoved"/> fires once with <see cref="MemoryRemovalReasonEnum.Expired"/>, and
+        /// null is returned. Waits while a script or another caller holds the container's gate on the write side, or the key's
+        /// stripe. The returned entry may change concurrently; take the stripe to mutate it.
         /// </summary>
         /// <param name="container">Container.</param>
         /// <param name="key">Key.</param>
@@ -853,15 +902,16 @@ namespace PepperX.Core.Memory
         public async Task<MemoryEntry?> GetLiveEntryAsync(MemoryContainer container, string key, CancellationToken token = default)
         {
             if (container == null) throw new ArgumentNullException(nameof(container));
-            MemoryGateAudit.Begin();
-            await container.Gate.EnterReadAsync(token).ConfigureAwait(false);
-            try
+            using (MemoryKeyLock held = await LockKeyReadAsync(container, key, token).ConfigureAwait(false))
             {
-                return await GetLiveEntryInGateAsync(container, key, token).ConfigureAwait(false);
+                MemoryEntry entry;
+                if (!container.TryGetEntry(key, out entry)) return null;
+                if (!entry.IsExpiredAt(_Clock.UtcNow)) return entry;
             }
-            finally
+
+            using (MemoryKeyLock held = await LockKeyAsync(container, key, token).ConfigureAwait(false))
             {
-                container.Gate.ExitRead();
+                return GetEntryForWrite(container, key);
             }
         }
 
@@ -2264,25 +2314,20 @@ namespace PepperX.Core.Memory
             return new MemoryKeyLock(container, this, stripe, true);
         }
 
-        private async ValueTask<MemoryEntry?> GetLiveEntryInGateAsync(MemoryContainer container, string key, CancellationToken token)
+        private async ValueTask<MemoryKeyLock> LockKeyReadWaitAsync(MemoryContainer container, int stripe, bool entered, CancellationToken token, Task? wait = null)
         {
-            MemoryEntry entry;
-            if (container.TryGetEntry(key, out entry) && !entry.IsExpiredAt(_Clock.UtcNow)) return entry;
-
-            // A miss, or an expired entry, is settled under the key's stripe. A replace removes the old entry and
-            // commits the new one under the stripe, so a lock-free miss can fall between the two; looking again
-            // under the stripe sees the committed entry, and a key overwritten concurrently never reads as absent
-            // (S13: an If-Match write racing a compare-and-swap must not see the key missing).
-            int stripe = _Locks.GetStripe(container.Id, key);
-            await _Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+            if (!entered) await container.Gate.EnterReadAsync(token).ConfigureAwait(false);
             try
             {
-                return GetEntryForWrite(container, key);
+                await (wait ?? _Locks.WaitReadAsync(stripe, token)).ConfigureAwait(false);
             }
-            finally
+            catch (Exception)
             {
-                _Locks.Release(stripe);
+                container.Gate.ExitRead();
+                throw;
             }
+
+            return new MemoryKeyLock(container, this, stripe, true, true);
         }
 
         private bool TryDetach(MemoryContainer container)

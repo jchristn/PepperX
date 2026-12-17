@@ -68,6 +68,17 @@ namespace PepperX.Core.Scripting
         public bool TouchesOnlyKeys { get; set; } = false;
 
         /// <summary>
+        /// Whether a script that touches only its keys may read whole values or ranges. Then it runs alone after all when its keys
+        /// hold much.
+        /// </summary>
+        public bool ReadsWholeValues { get; set; } = false;
+
+        /// <summary>
+        /// Set by the engine when a script that touches only its keys ran alone after all: why.
+        /// </summary>
+        public string? ExclusiveReason { get; set; } = null;
+
+        /// <summary>
         /// Whether the script may not write (<c>EVAL_RO</c>, the <c>no-writes</c> flag). Default false. Its write commands
         /// get an error reply.
         /// </summary>

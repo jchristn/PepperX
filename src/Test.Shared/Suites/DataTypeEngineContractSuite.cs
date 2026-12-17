@@ -200,6 +200,8 @@ namespace Test.Shared.Suites
             foreach (Type t in typeof(IDataTypeEngine).GetInterfaces())
             {
                 if (t == typeof(IDisposable)) continue;
+                // Scripts run commands of the other families; MemoryScriptEngineSuite and DurableScriptSuite test them.
+                if (t == typeof(PepperX.Core.Scripting.IScriptEngine)) continue;
                 Check.True(families.Contains(t), "IDataTypeEngine composes " + t.Name + ", which the suite does not cover");
             }
             foreach (Type t in families) Check.True(typeof(IDataTypeEngine).IsAssignableFrom(t) || t.IsAssignableFrom(typeof(IDataTypeEngine)), t.Name + " is part of IDataTypeEngine");

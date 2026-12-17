@@ -11,6 +11,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Memory;
     using PepperX.Core.Resp;
     using PepperX.Core.Scripting.Host;
     using PepperX.Server.Api.Resp;
@@ -100,13 +101,14 @@ namespace Test.Shared.Suites
                 string? skip = _Skips.Keys.FirstOrDefault(s => probe.Contains(s, StringComparison.Ordinal));
                 string source = probe;
                 bool readOnly = source.StartsWith("EVAL_RO:", StringComparison.Ordinal);
-                server.OverMemoryLimit = source.StartsWith("OOM:", StringComparison.Ordinal);
-                if (readOnly || server.OverMemoryLimit) source = source.Substring(source.IndexOf(':') + 1);
+                bool full = source.StartsWith("OOM:", StringComparison.Ordinal);
+                if (readOnly || full) source = source.Substring(source.IndexOf(':') + 1);
                 for (int protocol = 2; protocol <= 3; protocol++)
                 {
                     using IDataTypeEngine engine = MemoryTestHelper.NewEngine();
                     DataTypeContext context = new TestDatabases().Context(0);
                     foreach (string[] command in setup) await DataTypeCommandParser.Parse(command).ExecuteAsync(engine, context, token).ConfigureAwait(false);
+                    if (full) ((MemoryDataTypeEngine)engine).Store.Accountant.Charge(((MemoryDataTypeEngine)engine).Store.MaxMemoryBytes + 1);
                     CommandReply reply = await RunAsync(host, engine, context, source, readOnly, keys, arguments, token).ConfigureAwait(false);
                     string expected = result.GetProperty("resp" + protocol).GetString()!;
                     string actual = Encoding.Latin1.GetString(RespReplyWriter.ToBytes(reply, protocol == 3));
