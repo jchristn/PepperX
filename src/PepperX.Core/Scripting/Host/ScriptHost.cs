@@ -336,6 +336,7 @@ namespace PepperX.Core.Scripting.Host
                 using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(limit);
                 if (duration != TimeSpan.MaxValue) deadline.CancelAfter(duration);
                 state.Budget.Start(request.Limits.MaxMemoryBytes, duration, token, request.Limits.Pool);
+                run.HoldEarlier();
                 if (session.CanRestart) state.Budget.Preempt(ScriptSharingLimits.MaxDuration);
                 request.Control?.Start(() =>
                 {

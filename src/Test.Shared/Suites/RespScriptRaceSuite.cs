@@ -75,7 +75,8 @@ namespace Test.Shared.Suites
                 Case("T-SRAC-05", "A commit that fails leaves no value, event, message, waiter, or file", FailedCommitAsync),
                 Case("T-SRAC-06", "A commit that loses a race once runs the script again once, and its effects appear once", RetriedCommitAsync),
                 Case("T-SRAC-07", "A value that INCR and MULTI change in place: GET's body has its own ETag, and If-Match loses no update", InPlaceAsync),
-                Case("T-SRAC-08", "Only the last run of a script that runs again appears in commandstats, errorstats, and the log, also in MULTI", OneRunVisibleAsync)
+                Case("T-SRAC-08", "Only the last run of a script that runs again appears in commandstats, errorstats, and the log, also in MULTI", OneRunVisibleAsync),
+                Case("T-SRAC-09", "What waits for the end of a script keeps none of its large arguments, also in MULTI", HeldBackAsync)
             });
         }
 
@@ -511,6 +512,51 @@ namespace Test.Shared.Suites
             Check.Equal(":0\r\n", await client.CommandAsync("LLEN", "queue").ConfigureAwait(false), "one element was pushed, and the waiting client has it");
             // One new string, and the counter's file in place of the old one at the most.
             Check.True(Files(root).Split('\n').Length <= before + 3, "files under the storage root: " + before + " before, " + Files(root));
+        }
+
+        private static async Task HeldBackAsync(CancellationToken token)
+        {
+            const string loop = "for i = 1, # do redis.pcall(@) end return 'ok'";
+            const string large = "string.rep('x', 1048576)";
+            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            foreach (string call in new string[] { "'echo', " + large, "'get', " + large + ", 'one too many'", "'publish', 'news', string.rep('x', 5000)" })
+            foreach (bool multi in new bool[] { false, true })
+            {
+                string name = call.Split('\'')[1];
+                // Between two nodes a message has at most a few thousand bytes.
+                int calls = (name == "publish" ? 20000 : 100) * (multi ? 1 : 3);
+                string script = loop.Replace("@", call, StringComparison.Ordinal).Replace("#", calls.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+                string mark = name + (multi ? " in MULTI" : String.Empty);
+                await OkAsync(client, "CONFIG", "RESETSTAT").ConfigureAwait(false);
+                string reply = String.Empty;
+                long before = GC.GetTotalMemory(true);
+                Task run = Task.Run(async () =>
+                {
+                    if (multi) await OkAsync(client, "MULTI").ConfigureAwait(false);
+                    for (int i = 0; i < 3; i++) reply = await client.CommandAsync("EVAL", script, "0").ConfigureAwait(false);
+                    if (multi) reply = await client.CommandAsync("EXEC").ConfigureAwait(false);
+                }, token);
+                long peak = 0;
+                while (!run.IsCompleted)
+                {
+                    peak = Math.Max(peak, GC.GetTotalMemory(true) - before);
+                    await Task.Delay(5, token).ConfigureAwait(false);
+                }
+                await run.ConfigureAwait(false);
+                Console.WriteLine("T-SRAC-09: " + mark + ": peak of the live heap " + (peak / 1048576) + " MiB, reply " + reply.Replace("\r\n", " ", StringComparison.Ordinal));
+                Check.True(peak < 200L * 1024 * 1024, mark + ": the live heap grew by " + (peak / 1048576) + " MiB");
+                if (name == "publish" && TestTarget.Current == TestTargetEnum.Durable)
+                {
+                    // A transaction sends messages after its commit, so they count for the script's memory until then.
+                    Check.True(reply.Contains("memory", StringComparison.Ordinal), mark + ", reply " + reply);
+                    continue;
+                }
+                Check.True(reply.Contains("ok", StringComparison.Ordinal), mark + ", reply " + reply);
+                string commands = await client.CommandAsync("INFO", "commandstats").ConfigureAwait(false);
+                string expected = (name == "get" ? "rejected_calls=" : "calls=") + (calls * 3) + ",";
+                Check.True(commands.Split("\r\n").Any(line => line.StartsWith("cmdstat_" + name + ":", StringComparison.Ordinal) && line.Contains(expected, StringComparison.Ordinal)), mark + ", every call counted: " + commands);
+            }
         }
 
         private static async Task OneRunVisibleAsync(CancellationToken token)

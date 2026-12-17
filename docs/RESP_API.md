@@ -1036,6 +1036,7 @@ Things to know when you write scripts:
   `ERR the script could not run because of conflicting transactions; retry`, and nothing was written. So does one that meets another
   kind of conflict, such as a changed key, four times.
 - `PUBLISH` in a script sends the message when the script's writes are final. In Durable mode a stopped script sends nothing.
+  There the messages count toward `MaxMemoryBytes` until the commit, together with those of earlier scripts in the same `MULTI`.
 - `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every node. In Durable
   mode it works until the commit, also while a script waits for keys or is about to run again. The same holds for `FUNCTION KILL`, and
   for scripts and functions in `MULTI`.

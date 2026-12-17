@@ -189,6 +189,8 @@ namespace PepperX.Server.Api.Resp
         private readonly ConcurrentDictionary<string, bool> _KnownContainers = new ConcurrentDictionary<string, bool>();
         private readonly ConcurrentDictionary<string, ScriptContext> _ScriptContexts = new ConcurrentDictionary<string, ScriptContext>(StringComparer.Ordinal);
         private const int _MaxScriptContexts = 1024;
+        // The most that Storage.MaxKeyBytes can allow.
+        private const int _MaxSampleBytes = 2048;
         private long _NextClientId = 0;
 
         // Advances whenever a name or an index may mean another container. What a connection resolved before is then not used.
@@ -572,7 +574,34 @@ namespace PepperX.Server.Api.Resp
             AnalyticsRecorder? recorder = _Analytics?.Recorder;
             if (recorder == null || !recorder.Enabled) return;
             recorder.RecordDimension(AnalyticsDimensionKindEnum.ScriptCommand, ProtocolOf(source), spec.Name);
-            if (spec.KeySpecs.Count > 0 && args.Count > 1 && recorder.CaptureKeys && recorder.ShouldSampleKey()) recorder.RecordKey(containerId, args[1]);
+            byte[]? key = SampleScriptKey(spec, args);
+            if (key != null) recorder.RecordKey(containerId, key);
+        }
+
+        /// <summary>
+        /// Count commands that scripts called, all at once.
+        /// </summary>
+        /// <param name="tally">The calls.</param>
+        internal void RecordScriptCommands(ScriptCommandTally tally)
+        {
+            AnalyticsRecorder? recorder = _Analytics?.Recorder;
+            if (recorder == null || !recorder.Enabled) return;
+            recorder.RecordDimension(AnalyticsDimensionKindEnum.ScriptCommand, ProtocolOf(tally.Source), tally.Spec.Name, tally.Calls + tally.Rejected);
+            foreach (byte[] key in tally.Keys) recorder.RecordKey(tally.ContainerId, key);
+        }
+
+        /// <summary>
+        /// The key of a command that a script called, when the analytics want it as a sample.
+        /// </summary>
+        /// <param name="spec">Command.</param>
+        /// <param name="args">Arguments, index 0 being the command name.</param>
+        /// <returns>Key, or null.</returns>
+        internal byte[]? SampleScriptKey(RespCommandSpec spec, IReadOnlyList<byte[]> args)
+        {
+            AnalyticsRecorder? recorder = _Analytics?.Recorder;
+            // Nothing is stored under a key that is too long, and a sample would keep all of it.
+            if (recorder == null || spec.KeySpecs.Count == 0 || args.Count < 2 || args[1].Length > _MaxSampleBytes || !recorder.CaptureKeys || !recorder.ShouldSampleKey()) return null;
+            return args[1];
         }
 
         /// <summary>

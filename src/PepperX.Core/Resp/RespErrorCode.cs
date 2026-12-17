@@ -1,4 +1,4 @@
-namespace PepperX.Server.Api.Resp
+namespace PepperX.Core.Resp
 {
     using System;
     using System.Collections.Generic;

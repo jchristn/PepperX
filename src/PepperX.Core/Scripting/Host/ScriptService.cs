@@ -560,7 +560,7 @@ namespace PepperX.Core.Scripting.Host
                 if (command.Control != null) command.Batch!.Running = null;
                 else _Running.TryRemove(control, out bool _);
                 TimeSpan elapsed = Stopwatch.GetElapsedTime(created);
-                if (call.Effects != null) call.Effects.Add(() => ScriptTelemetry.RecordRun(outcome, elapsed, TimeSpan.Zero, result?.Commands ?? 0, 1));
+                if (call.Effects != null) call.Effects.AddRun(outcome, elapsed, result?.Commands ?? 0);
                 else ScriptTelemetry.RecordRun(outcome, elapsed, control.Waited, result?.Commands ?? 0, result?.Attempts ?? 1);
                 if (activity != null)
                 {
