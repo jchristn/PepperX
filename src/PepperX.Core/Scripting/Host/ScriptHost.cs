@@ -344,7 +344,7 @@ namespace PepperX.Core.Scripting.Host
                 using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(limit);
                 if (duration != TimeSpan.MaxValue) deadline.CancelAfter(duration);
                 state.Budget.Start(request.Limits.MaxMemoryBytes, duration, token, request.Limits.Pool);
-                run.HoldEarlier();
+                session.Memory?.Enter(state.Budget, request.Limits);
                 if (session.CanRestart) state.Budget.Preempt(ScriptSharingLimits.MaxDuration);
                 request.Control?.Start(() =>
                 {
@@ -405,6 +405,7 @@ namespace PepperX.Core.Scripting.Host
             }
             finally
             {
+                session.Memory?.Leave();
                 // Cleaning up must not run into the limits of the run. A state that is not used again needs none.
                 state.Budget.End();
                 state.GlobalState.HostData = null;

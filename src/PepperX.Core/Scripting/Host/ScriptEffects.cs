@@ -125,15 +125,6 @@ namespace PepperX.Core.Scripting.Host
         }
 
         /// <summary>
-        /// A script has the engine keep something until the commit.
-        /// </summary>
-        /// <param name="bytes">Size.</param>
-        internal void AddHeld(long bytes)
-        {
-            HeldBytes += bytes;
-        }
-
-        /// <summary>
         /// The scripts run again from the start: forget what the attempt before did.
         /// </summary>
         internal void Clear()

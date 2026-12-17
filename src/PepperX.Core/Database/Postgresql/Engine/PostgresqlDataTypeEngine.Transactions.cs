@@ -134,6 +134,7 @@ namespace PepperX.Core.Database.Postgresql
             PostgresqlScriptSession commands = new PostgresqlScriptSession(session, context, request, context.NowUtc ?? session.Now, token);
             CommandReply reply;
             bool raised = false;
+            session.RunsScript = true;
             try
             {
                 reply = await request.Body(commands, token).ConfigureAwait(false);
@@ -148,6 +149,10 @@ namespace PepperX.Core.Database.Postgresql
             {
                 commands.Abort(ex);
                 reply = CommandReply.Nil;
+            }
+            finally
+            {
+                session.RunsScript = false;
             }
             commands.Close();
             return new ScriptExecutionResult(reply, commands.HasWritten) { RaisedError = raised, Attempts = session.Attempt + 1, Commands = commands.Commands };
@@ -242,7 +247,8 @@ namespace PepperX.Core.Database.Postgresql
                     PostgresqlEngineSession session = new PostgresqlEngineSession(this, connection, tx, true)
                     {
                         Attempt = attempt,
-                        GivesWay = hasScripts && attempt < ScriptLockRetries()
+                        GivesWay = hasScripts && attempt < ScriptLockRetries(),
+                        Memory = hasScripts ? new ScriptTransactionMemory() : null
                     };
                     bool locked = false;
                     bool committed = false;
@@ -291,12 +297,21 @@ namespace PepperX.Core.Database.Postgresql
                     finally
                     {
                         session.ReturnLocks();
+                        // After a commit the values are still needed for a moment.
+                        if (done == null) session.Memory?.End();
                     }
                 }
                 if (done != null && outcome != null)
                 {
                     // After the connection is back in the pool (see RunLockedAttemptsAsync).
-                    await done.AfterCommitAsync().ConfigureAwait(false);
+                    try
+                    {
+                        await done.AfterCommitAsync().ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        done.Memory?.End();
+                    }
                     return outcome.Value;
                 }
                 await Task.Delay(5 * Math.Min(attempt + 1, 10), waitToken).ConfigureAwait(false);

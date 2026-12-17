@@ -140,14 +140,6 @@ namespace PepperX.Core.Scripting.Host
         }
 
         /// <summary>
-        /// The script's budget has started: count what earlier scripts of its transaction hold until the commit.
-        /// </summary>
-        internal void HoldEarlier()
-        {
-            if (_Effects != null) Hold(0);
-        }
-
-        /// <summary>
         /// The script does not run again: show what it did.
         /// </summary>
         internal void Settle()
@@ -230,7 +222,7 @@ namespace PepperX.Core.Scripting.Host
             long held = _Effects.HeldBytes;
             _Effects.AddCommand(Server, spec, args, source, containerId, elapsed, reply);
             // Only a transaction that can be undone has effects after the first write. It sends messages after its commit.
-            if (!_CanRestart && !reply.IsError && (spec.Name == "publish" || spec.Name == "spublish")) _Effects.AddHeld(_MessageBytes + args[1].Length + args[2].Length);
+            if (!_CanRestart && !reply.IsError && (spec.Name == "publish" || spec.Name == "spublish")) HoldBytes(_MessageBytes + args[1].Length + args[2].Length);
             Hold(held);
         }
 
@@ -238,7 +230,14 @@ namespace PepperX.Core.Scripting.Host
         private void Hold(long before)
         {
             long bytes = _Effects!.HeldBytes - before;
-            if (bytes > 0) _Budget.Hold(bytes);
+            if (bytes > 0) HoldBytes(bytes);
+        }
+
+        // Until the transaction ends, or until the script that may have to run again does not.
+        private void HoldBytes(long bytes)
+        {
+            if (_Session.Memory != null) _Session.Memory.Add(bytes);
+            else _Budget.Hold(bytes);
         }
 
         private CommandReply? Refuse(RespCommandSpec spec, IReadOnlyList<byte[]> args)
@@ -295,6 +294,11 @@ namespace PepperX.Core.Scripting.Host
             catch (ScriptAbortedException e) when (e.InnerException is OperationCanceledException && token.IsCancellationRequested)
             {
                 // The time limit or the caller ended a command that was waiting.
+                throw new ScriptStoppedException(e);
+            }
+            catch (ScriptAbortedException e) when (e.InnerException is LuaAbortException)
+            {
+                // The command would have held too much memory.
                 throw new ScriptStoppedException(e);
             }
             catch (Exception e)

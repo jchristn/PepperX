@@ -234,6 +234,7 @@ namespace PepperX.Core.Database.Postgresql
             long needed = (maxBit >> 3) + 1;
             if (needed > MaxStringBytes) throw new CommandException(RedisErrors.StringTooLong);
             byte[] current = e == null ? Array.Empty<byte>() : await s.ReadStringAsync(context.Container, e, token).ConfigureAwait(false);
+            s.RequireMemory(Math.Max(current.LongLength, needed));
             byte[] value = new byte[Math.Max(current.LongLength, needed)];
             Buffer.BlockCopy(current, 0, value, 0, current.Length);
             return value;

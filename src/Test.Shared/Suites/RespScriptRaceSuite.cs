@@ -34,7 +34,10 @@ namespace Test.Shared.Suites
             { "T-SRAC-04", "Durable only (two nodes)" },
             { "T-SRAC-05", "Durable only (commit)" },
             { "T-SRAC-06", "Durable only (commit)" },
-            { "T-SRAC-08", "Durable only (commit)" }
+            { "T-SRAC-08", "Durable only (commit)" },
+            { "T-SRAC-10", "Durable only (commit)" },
+            { "T-SRAC-11", "Durable only (commit)" },
+            { "T-SRAC-12", "Durable only (commit)" }
         };
 
         #endregion
@@ -76,7 +79,10 @@ namespace Test.Shared.Suites
                 Case("T-SRAC-06", "A commit that loses a race once runs the script again once, and its effects appear once", RetriedCommitAsync),
                 Case("T-SRAC-07", "A value that INCR and MULTI change in place: GET's body has its own ETag, and If-Match loses no update", InPlaceAsync),
                 Case("T-SRAC-08", "Only the last run of a script that runs again appears in commandstats, errorstats, and the log, also in MULTI", OneRunVisibleAsync),
-                Case("T-SRAC-09", "What waits for the end of a script keeps none of its large arguments, also in MULTI", HeldBackAsync)
+                Case("T-SRAC-09", "What waits for the end of a script keeps none of its large arguments, also in MULTI", HeldBackAsync),
+                Case("T-SRAC-10", "The values that a script writes count for its memory until the commit, also in MULTI", WrittenHeapAsync),
+                Case("T-SRAC-11", "Only what a transaction still needs counts: not a value that was replaced, deleted, moved, or undone", WrittenLiveAsync),
+                Case("T-SRAC-12", "The memory of all scripts is free again after a commit, an undo, a conflict, a kill, and a lost client", WrittenReturnedAsync)
             });
         }
 
@@ -557,6 +563,230 @@ namespace Test.Shared.Suites
                 string expected = (name == "get" ? "rejected_calls=" : "calls=") + (calls * 3) + ",";
                 Check.True(commands.Split("\r\n").Any(line => line.StartsWith("cmdstat_" + name + ":", StringComparison.Ordinal) && line.Contains(expected, StringComparison.Ordinal)), mark + ", every call counted: " + commands);
             }
+        }
+
+        private static async Task WrittenHeapAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, settings => settings.Resp.Scripting.MaxDurationMs = 300000, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            foreach (bool one in new bool[] { false, true })
+            foreach (bool multi in new bool[] { false, true })
+            {
+                // 300 MiB in all.
+                string script = "for i = 1, " + (multi ? 100 : 300) + " do redis.pcall('set', " + (one ? "'k'" : "ARGV[1] .. i") + ", string.rep('x', 1048576)) end return 'ok'";
+                string mark = (one ? "one key" : "300 keys") + (multi ? " in MULTI" : String.Empty);
+                string reply = await PeakAsync(client, mark, script, multi, token).ConfigureAwait(false);
+                Check.Equal(one, reply.Contains("ok", StringComparison.Ordinal), mark + ", reply " + reply);
+                if (!one) Check.True(reply.Contains("bytes of memory", StringComparison.Ordinal), mark + ", reply " + reply);
+                Check.Equal(one ? ":1\r\n" : ":0\r\n", await client.CommandAsync("DBSIZE").ConfigureAwait(false), mark + ", keys");
+                await OkAsync(client, "FLUSHDB").ConfigureAwait(false);
+            }
+
+            // Each command in a transaction loads the whole set.
+            const string vectors = "local v = {} for d = 1, 1000 do v[d] = d end v[1002] = 'NOQUANT' for i = 1, 180 do v[1] = i v[1001] = 'e' .. i redis.call('vadd', 'v', 'VALUES', 1000, unpack(v, 1, 1002)) end return 'ok'";
+            Check.Equal("$2\r\nok\r\n", await PeakAsync(client, "a vector set", vectors, false, token).ConfigureAwait(false), "vectors");
+            Check.Equal(":180\r\n", await client.CommandAsync("VCARD", "v").ConfigureAwait(false), "elements");
+        }
+
+        // The reply of the last script, or of EXEC for three in a transaction.
+        private static async Task<string> PeakAsync(RespPushClient client, string mark, string script, bool multi, CancellationToken token)
+        {
+            string reply = String.Empty;
+            long before = GC.GetTotalMemory(true);
+            Task run = Task.Run(async () =>
+            {
+                if (multi) await OkAsync(client, "MULTI").ConfigureAwait(false);
+                for (int i = 0; i < (multi ? 3 : 1); i++) reply = await client.CommandAsync("EVAL", script, "0", "k" + i + ":").ConfigureAwait(false);
+                if (multi) reply = await client.CommandAsync("EXEC").ConfigureAwait(false);
+            }, token);
+            long peak = 0;
+            while (!run.IsCompleted)
+            {
+                peak = Math.Max(peak, GC.GetTotalMemory(true) - before);
+                await Task.Delay(5, token).ConfigureAwait(false);
+            }
+            await run.ConfigureAwait(false);
+            Console.WriteLine("T-SRAC-10: " + mark + ": peak of the live heap " + (peak / 1048576) + " MiB, reply " + reply.Replace("\r\n", " ", StringComparison.Ordinal));
+            Check.True(peak < 120L * 1024 * 1024, mark + ": the live heap grew by " + (peak / 1048576) + " MiB");
+            return reply;
+        }
+
+        private static async Task WrittenLiveAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            const string big = "local big = string.rep('x', 1048576) ";
+            // Each writes 100 MiB and keeps little of it.
+            foreach (string step in new string[]
+            {
+                "call('set', 'a', big) call('del', 'a')",
+                "call('set', 'a' .. i, big) call('unlink', 'a' .. i)",
+                "call('set', 'a' .. i, big) call('getdel', 'a' .. i)",
+                "call('set', 'a' .. i, big) call('pexpire', 'a' .. i, -1)",
+                "call('set', 'a' .. i, big, 'px', 100000) call('set', 'a' .. i, 'small')",
+                "call('set', 'a' .. i, big) call('flushdb')",
+                "call('set', 'a', big) call('rename', 'a', 'b')",
+                "call('set', 'a', big) call('copy', 'a', 'b', 'replace')",
+                "call('set', 'a' .. i, big) call('lpush', 'l', 'x') call('rename', 'l', 'a' .. i)",
+                "call('set', 'a' .. i, big) call('move', 'a' .. i, 8) call('select', 8) call('del', 'a' .. i) call('select', 9)",
+                "call('setrange', 'a', 1048576, 'x')",
+                "if i == 1 then call('set', 'a', big) end call('append', 'a', 'x')",
+                "if i == 1 then call('set', 'a', big) end call('copy', 'a', 'a' .. i)",
+                "call('mset', 'a', big, 'b', big)",
+                "redis.pcall('mset', 'a', big, string.rep('k', 5000), 'x')"
+            })
+            {
+                string reply = await client.CommandAsync("EVAL", big + "local call = redis.call for i = 1, 100 do " + step + " end return 'ok'", "0").ConfigureAwait(false);
+                Check.Equal("$2\r\nok\r\n", reply, step);
+                await OkAsync(client, "FLUSHDB").ConfigureAwait(false);
+            }
+
+            // A command that fails keeps the value that it replaced, and that value's memory.
+            await OkAsync(client, "SET", "before", "x").ConfigureAwait(false);
+            string kept = await client.CommandAsync("EVAL", big + "redis.call('set', 'a', big .. 'y') for i = 1, 30 do redis.pcall('mset', 'a', big, string.rep('k', 5000), 'x') end return string.sub(redis.call('get', 'a'), -1)", "0").ConfigureAwait(false);
+            Check.Equal("$1\r\ny\r\n", kept, "the value before the command that failed");
+            Check.Equal(":1048577\r\n", await client.CommandAsync("STRLEN", "a").ConfigureAwait(false), "its length after the commit");
+            await OkAsync(client, "SET", "old", new string('x', 1048576)).ConfigureAwait(false);
+            string keys = await client.CommandAsync("DBSIZE").ConfigureAwait(false);
+
+            // Each holds more than the limit, some of it in one small call.
+            foreach (string script in new string[]
+            {
+                "redis.pcall('setrange', 'c', 100000000, 'x')",
+                "redis.pcall('setbit', 'c', 800000000, 1)",
+                "redis.pcall('bitfield', 'c', 'set', 'u8', 800000000, 1)",
+                "for i = 1, 100 do redis.pcall('setrange', 'c' .. i, 1048576, 'x') end",
+                "for i = 1, 100 do redis.pcall('copy', 'old', 'c' .. i) end",
+                "redis.pcall('set', 'c', string.rep('x', 10000000)) for i = 1, 100 do redis.pcall('append', 'c' .. i, redis.call('get', 'c')) end",
+                "for i = 1, 100 do redis.pcall('mset', 'c' .. i, string.rep('x', 1000000), 'd' .. i, 'x') end",
+                "local dump = redis.call('dump', 'old') for i = 1, 100 do redis.pcall('restore', 'c' .. i, 0, dump) end"
+            })
+            foreach (bool multi in new bool[] { false, true })
+            {
+                if (multi)
+                {
+                    await OkAsync(client, "MULTI").ConfigureAwait(false);
+                    await OkAsync(client, "SET", "plain", "x").ConfigureAwait(false);
+                }
+                string reply = await client.CommandAsync("EVAL", script + " return 'ok'", "0").ConfigureAwait(false);
+                if (multi) reply = await client.CommandAsync("EXEC").ConfigureAwait(false);
+                Check.True(reply.Contains("bytes of memory", StringComparison.Ordinal), script + ", reply " + reply.Substring(0, Math.Min(300, reply.Length)));
+                Check.Equal(keys, await client.CommandAsync("DBSIZE").ConfigureAwait(false), script + ", keys");
+            }
+
+            // The client sent these itself, so a transaction without scripts has no such limit, and beside a script they do not count.
+            string large = new string('x', 8 * 1048576);
+            await OkAsync(client, "MULTI").ConfigureAwait(false);
+            for (int i = 0; i < 10; i++) await OkAsync(client, "SET", "plain" + i, large).ConfigureAwait(false);
+            await OkAsync(client, "EVAL", "return redis.call('strlen', 'plain0')", "0").ConfigureAwait(false);
+            string plain = await client.CommandAsync("EXEC").ConfigureAwait(false);
+            Check.True(plain.EndsWith(":8388608\r\n", StringComparison.Ordinal), "plain commands beside a script: " + plain);
+
+            // A container that keeps versions needs each old value. Suspended, it needs only the last.
+            await server.Client.PutAsync("/v1.0/containers", new StringContent("{\"Name\":\"versions\"}", Encoding.UTF8, "application/json"), token).ConfigureAwait(false);
+            await OkAsync(client, "PEPPERX.SELECT", "versions").ConfigureAwait(false);
+            foreach (string state in new string[] { "Enabled", "Suspended" })
+            {
+                using HttpResponseMessage set = await server.Client.PutAsync("/v1.0/containers/versions/versioning", new StringContent("{\"State\":\"" + state + "\"}", Encoding.UTF8, "application/json"), token).ConfigureAwait(false);
+                Check.True(set.IsSuccessStatusCode, "versioning: " + set.StatusCode);
+                foreach (string step in new string[] { "call('set', 'a', big)", "call('set', 'a', big) call('del', 'a')" })
+                {
+                    string reply = await client.CommandAsync("EVAL", big + "local call = redis.call for i = 1, 100 do " + step + " end return 'ok'", "0").ConfigureAwait(false);
+                    Check.True(reply.Contains(state == "Enabled" ? "bytes of memory" : "ok", StringComparison.Ordinal), state + ", " + step + ", reply " + reply);
+                }
+            }
+
+            // No large value at all: what a command leaves for the time after the commit has the long name of its key.
+            await using RestTestServer small = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, settings => settings.Resp.Scripting.MaxMemoryBytes = 2L * 1024 * 1024, token).ConfigureAwait(false);
+            using RespPushClient writer = await ConnectAsync(small.RespPort, 9, token).ConfigureAwait(false);
+            foreach (string step in new string[] { "'set', k .. i, 'v'", "'hset', k, 'f', i", "'del', 'd' .. i", "'pexpire', 'd' .. i, 100000", "'rename', 'd' .. i, 'e' .. i" })
+            {
+                for (int i = 0; i < 6; i++) await OkAsync(writer, "EVAL", "for i = 1, 500 do redis.call('set', 'd' .. " + (i * 500) + " + i, 'v') end", "0").ConfigureAwait(false);
+                string reply = await writer.CommandAsync("EVAL", "local k = string.rep('k', 1000) for i = 1, 3000 do redis.pcall(" + step + ") end return 'ok'", "0").ConfigureAwait(false);
+                Check.True(reply.Contains("bytes of memory", StringComparison.Ordinal), step + ", reply " + reply);
+                Check.Equal(":3000\r\n", await writer.CommandAsync("DBSIZE").ConfigureAwait(false), step + ", keys");
+            }
+        }
+
+        private static async Task WrittenReturnedAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, settings =>
+            {
+                settings.Resp.Scripting.MaxDurationMs = 5000;
+                settings.Resp.Scripting.BusyReplyThresholdMs = 100;
+            }, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            using RespPushClient other = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            const string write = "for i = 1, 40 do redis.call('set', 'k' .. i, string.rep('x', 1048576)) end ";
+            Check.Equal(0L, await ReservedAsync(other).ConfigureAwait(false), "before");
+            foreach (string end in new string[] { "commit", "error", "memory", "conflict", "failed commit", "time", "kill", "client" })
+            foreach (bool multi in new bool[] { false, true })
+            {
+                string mark = end + (multi ? " in MULTI" : String.Empty);
+                string script = write + "return 'ok'";
+                if (end == "error") script = write + "error('no')";
+                if (end == "memory") script = write + write.Replace("'k'", "'l'", StringComparison.Ordinal);
+                if (end == "time" || end == "kill" || end == "client") script = write + "while true do end";
+                int commits = 0;
+                long atCommit = 0;
+                server.Server.DurableEngine!.BeforeCommitHook = async (_, _) =>
+                {
+                    atCommit = Math.Max(atCommit, await ReservedAsync(other).ConfigureAwait(false));
+                    commits++;
+                    if (end == "conflict" && commits < 3) throw new PostgresException("injected", "ERROR", "ERROR", "40P01");
+                    if (end == "failed commit") throw new IOException("injected");
+                };
+                RespPushClient own = end == "client" ? await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false) : client;
+                if (multi)
+                {
+                    await OkAsync(own, "MULTI").ConfigureAwait(false);
+                    await OkAsync(own, "EVAL", "return redis.call('set', 'first', string.rep('x', 1048576))", "0").ConfigureAwait(false);
+                    await OkAsync(own, "EVAL", script, "0").ConfigureAwait(false);
+                    await OkAsync(own, "EVAL", "return 'last'", "0").ConfigureAwait(false);
+                    await own.SendAsync("EXEC").ConfigureAwait(false);
+                }
+                else
+                {
+                    await own.SendAsync("EVAL", script, "0").ConfigureAwait(false);
+                }
+                if (end == "kill" || end == "client")
+                {
+                    for (int i = 0; i < 200 && await ReservedAsync(other).ConfigureAwait(false) < 40L * 1024 * 1024; i++) await Task.Delay(20, token).ConfigureAwait(false);
+                    Check.True(await ReservedAsync(other).ConfigureAwait(false) >= 40L * 1024 * 1024, mark + ": the values count while the script runs");
+                    if (end == "client") own.Dispose();
+                    string killed = end == "kill" ? "-" : String.Empty;
+                    for (int i = 0; i < 100 && killed.StartsWith('-'); i++)
+                    {
+                        await Task.Delay(20, token).ConfigureAwait(false);
+                        killed = await other.CommandAsync("SCRIPT", "KILL").ConfigureAwait(false);
+                    }
+                    Check.False(killed.StartsWith('-'), mark + ": " + killed);
+                }
+                if (end != "client")
+                {
+                    string reply = await own.ReadAsync(TimeSpan.FromSeconds(60), token).ConfigureAwait(false);
+                    server.Server.DurableEngine!.BeforeCommitHook = null;
+                    bool stands = end == "commit" || end == "error" || end == "conflict";
+                    Check.Equal(stands ? ":40\r\n" : ":0\r\n", await client.CommandAsync("EVAL", "local n = 0 for i = 1, 40 do n = n + redis.call('exists', 'k' .. i) end return n", "0").ConfigureAwait(false), mark + ", reply " + reply);
+                    if (commits > 0) Check.True(atCommit >= 40L * 1024 * 1024, mark + ": " + atCommit + " bytes reserved at the commit");
+                }
+                long left = -1;
+                for (int i = 0; i < 250 && left != 0; i++)
+                {
+                    if (i > 0) await Task.Delay(20, token).ConfigureAwait(false);
+                    left = await ReservedAsync(other).ConfigureAwait(false);
+                }
+                server.Server.DurableEngine!.BeforeCommitHook = null;
+                Check.Equal(0L, left, mark + ": bytes still reserved");
+                await OkAsync(client, "FLUSHDB").ConfigureAwait(false);
+            }
+        }
+
+        private static async Task<long> ReservedAsync(RespPushClient client)
+        {
+            string info = await client.CommandAsync("INFO", "memory").ConfigureAwait(false);
+            string line = info.Split("\r\n").First(l => l.StartsWith("used_memory_vm_total:", StringComparison.Ordinal));
+            return Int64.Parse(line.Split(':')[1], CultureInfo.InvariantCulture);
         }
 
         private static async Task OneRunVisibleAsync(CancellationToken token)

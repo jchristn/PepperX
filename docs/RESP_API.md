@@ -1036,7 +1036,14 @@ Things to know when you write scripts:
   `ERR the script could not run because of conflicting transactions; retry`, and nothing was written. So does one that meets another
   kind of conflict, such as a changed key, for the fourth time; lost locks do not count for that.
 - `PUBLISH` in a script sends the message when the script's writes are final. In Durable mode a stopped script sends nothing.
-  There the messages count toward `MaxMemoryBytes` until the commit, together with those of earlier scripts in the same `MULTI`.
+- In Durable mode, what a script writes stays in memory until the commit, so it counts toward `MaxMemoryBytes` and
+  `MaxTotalMemoryBytes` until then: string values, published messages, and about 500 to 3,000 bytes for each write, deletion, or
+  flushed key. Elements of hashes, lists, and the other structured types go to PostgreSQL at once and do not count. Only
+  what is still needed counts: a string that the script replaces or deletes again is freed, unless the container keeps versions. In
+  `MULTI`, all scripts share one `MaxMemoryBytes` for this. Plain commands in the `MULTI` do not count. Over the limit, the script is
+  stopped, `pcall` cannot catch that, and everything is undone. With the default of 64 MiB, a script can write about 50 MiB of strings.
+  To write more, use several scripts or raise `MaxMemoryBytes`. To empty a large database, send `FLUSHDB` outside of scripts. In
+  Memory mode the values are data of the database at once and count toward `maxmemory` instead.
 - `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every node. In Durable
   mode it works until the commit, also while a script waits for keys or is about to run again. The same holds for `FUNCTION KILL`, and
   for scripts and functions in `MULTI`.
@@ -1141,8 +1148,8 @@ The limits are in `Resp.Scripting`:
 | `MaxDurationMs` | 30000 | Run time of one script; 0 for no limit |
 | `BusyReplyThresholdMs` | 5000 | See above. `CONFIG SET busy-reply-threshold` (or `lua-time-limit`) changes it until the restart |
 | `MaxConcurrent` | 0 | Scripts that run at once on the node; 0 for the number of processors. In Durable mode never more than a quarter of `Database.MaxPoolSize` |
-| `MaxMemoryBytes` | 64 MiB | Lua memory of one script |
-| `MaxTotalMemoryBytes` | 512 MiB | Lua memory of all scripts on the node, with their replies until they are in the output buffer |
+| `MaxMemoryBytes` | 64 MiB | Memory of one script. In Durable mode with what its transaction holds until the commit |
+| `MaxTotalMemoryBytes` | 512 MiB | Memory of all scripts on the node, counted in the same way, with their replies until they are in the output buffer |
 | `MaxCommandsPerScript` | 100000 | `redis.call` and `redis.pcall` in one script |
 | `MaxScriptBytes` | 1 MiB | Size of the source |
 | `MaxReplyDepth` | 128 | Nesting of the reply |

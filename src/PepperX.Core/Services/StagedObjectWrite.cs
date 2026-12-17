@@ -28,12 +28,12 @@ namespace PepperX.Core.Services
         /// <summary>
         /// The payload written, kept so later commands in the same transaction can read it before commit.
         /// </summary>
-        public byte[] Payload { get; }
+        public byte[] Payload { get; private set; }
 
         /// <summary>
         /// The freeform metadata object written into the header, or null.
         /// </summary>
-        public object? MetadataObject { get; }
+        public object? MetadataObject { get; private set; }
 
         /// <summary>
         /// The Redis event name the <c>Written</c> event carries (<c>set</c>, <c>append</c>, <c>incrby</c>, ...), or
@@ -67,6 +67,32 @@ namespace PepperX.Core.Services
         /// </summary>
         internal Func<CancellationToken, Task>? WriteFile { get; set; } = null;
 
+        /// <summary>
+        /// Length of the metadata object as JSON.
+        /// </summary>
+        internal long MetadataBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Whether the payload and the metadata object count for the memory of a script's transaction.
+        /// </summary>
+        internal bool IsHeld { get; set; } = false;
+
+        /// <summary>
+        /// Whether the payload is gone, because a later command of the transaction replaced or deleted the value.
+        /// </summary>
+        internal bool IsDropped { get; private set; } = false;
+
+        /// <summary>
+        /// Whether the extent file may exist: it was not staged without one, or has been written since.
+        /// </summary>
+        internal bool MayHaveFile => WriteFile == null && !_DroppedUnwritten;
+
+        #endregion
+
+        #region Private-Members
+
+        private bool _DroppedUnwritten = false;
+
         #endregion
 
         #region Constructors-and-Factories
@@ -85,6 +111,23 @@ namespace PepperX.Core.Services
             Extent = extent ?? throw new ArgumentNullException(nameof(extent));
             Payload = payload ?? throw new ArgumentNullException(nameof(payload));
             MetadataObject = metadataObject;
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// Let go of the payload and the metadata object. The row stays, because its event is still published and its intent
+        /// has to be abandoned when the transaction is undone.
+        /// </summary>
+        internal void Drop()
+        {
+            _DroppedUnwritten = WriteFile != null;
+            IsDropped = true;
+            Payload = Array.Empty<byte>();
+            MetadataObject = null;
+            WriteFile = null;
         }
 
         #endregion

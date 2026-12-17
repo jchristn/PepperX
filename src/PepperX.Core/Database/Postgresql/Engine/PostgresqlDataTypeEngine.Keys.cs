@@ -584,7 +584,12 @@ namespace PepperX.Core.Database.Postgresql
                 cmd.Parameters.AddWithValue("cid", container.Id);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) tombs.Add(Converters.ReadExtent(reader));
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        Extent tomb = Converters.ReadExtent(reader);
+                        s.HoldRow(tomb);
+                        tombs.Add(tomb);
+                    }
                 }
             }
 
@@ -597,8 +602,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 bool expired = t.ExpiresUtc.HasValue && t.ExpiresUtc.Value <= s.Now;
                 s.QueueEvent(expired ? ObjectEventTypeEnum.Expired : ObjectEventTypeEnum.Deleted, container, t, "flushdb");
-                Extent tomb = t;
-                s.AfterCommit(() => DestroyAsync(tomb));
+                s.DeferDestroy(t, true);
             }
         }
 

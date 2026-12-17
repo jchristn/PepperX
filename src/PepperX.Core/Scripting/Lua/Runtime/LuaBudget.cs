@@ -117,6 +117,24 @@ internal sealed class LuaBudget
         pool = null;
     }
 
+    /// <summary>Takes over memory that the caller has reserved from the shared pool. Call after <see cref="Start"/>.</summary>
+    internal void Adopt(long bytes)
+    {
+        reserved += bytes;
+        extra += bytes;
+    }
+
+    /// <summary>Leaves up to this much of what the run has reserved to the caller, who releases it later. Call before
+    /// <see cref="End"/>.</summary>
+    /// <returns>The bytes that now belong to the caller.</returns>
+    internal long HandOver(long bytes)
+    {
+        var kept = Math.Clamp(bytes, 0, extra);
+        reserved -= kept;
+        extra -= kept;
+        return kept;
+    }
+
     LuaMemoryPool? pool;
     long reserved;
     long extra;

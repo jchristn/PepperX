@@ -42,6 +42,9 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc/>
         public int Attempt => _Session.Attempt;
 
+        /// <inheritdoc/>
+        ScriptTransactionMemory? IScriptSession.Memory => _Session.Memory;
+
         #endregion
 
         #region Internal-Members
