@@ -172,6 +172,47 @@ d LRANGE {p}l 0 -1
                     Check.Equal(":1\r\n", await check.CommandAsync("LLEN", p + "l").ConfigureAwait(false), "the push was not consumed by the gone waiter");
                 }
             }));
+            cases.Add(Pepper("T-BLK-13B", "Commands behind the wait of a client that left do not run, and nothing is left of its connection", async (server, p, ct) =>
+            {
+                using (RespPushClient check = await Db9Async(server.RespPort, ct).ConfigureAwait(false))
+                {
+                    for (int i = 0; i < 20; i++)
+                    {
+                        using (RespPushClient a = await Db9Async(server.RespPort, ct).ConfigureAwait(false))
+                        {
+                            await a.CommandAsync("CLIENT", "SETNAME", p + "gone").ConfigureAwait(false);
+                            await a.SendAsync("BLPOP", p + "l", "0").ConfigureAwait(false);
+                            await a.SendAsync("SET", p + "b", "x").ConfigureAwait(false);
+                            await a.SendAsync("SUBSCRIBE", p + "c").ConfigureAwait(false);
+                            Check.True(await TestWait.UntilAsync(async () => InfoField(await check.CommandAsync("INFO", "clients").ConfigureAwait(false), "blocked_clients") > 0, ct).ConfigureAwait(false), "blocked");
+                        }
+                    }
+
+                    Check.True(await TestWait.UntilAsync(async () => InfoField(await check.CommandAsync("INFO", "clients").ConfigureAwait(false), "connected_clients") == 1, ct).ConfigureAwait(false), "connections left: " + await check.CommandAsync("CLIENT", "LIST").ConfigureAwait(false));
+                    Check.Equal("*2\r\n$" + (p.Length + 1) + "\r\n" + p + "c\r\n:0\r\n", await check.CommandAsync("PUBSUB", "NUMSUB", p + "c").ConfigureAwait(false), "no subscription is left");
+                    Check.Equal(":0\r\n", await check.CommandAsync("EXISTS", p + "b").ConfigureAwait(false), "not run");
+                    await check.CommandAsync("SELECT", "0").ConfigureAwait(false);
+                    Check.Equal(":0\r\n", await check.CommandAsync("EXISTS", p + "b").ConfigureAwait(false), "not run in database 0 either");
+                }
+            }));
+            cases.Add(Pepper("T-BLK-13C", "Commands behind a script of a client that left still run, in the database that the client selected", async (server, p, ct) =>
+            {
+                using (RespPushClient check = await Db9Async(server.RespPort, ct).ConfigureAwait(false))
+                {
+                    using (RespPushClient a = await Db9Async(server.RespPort, ct).ConfigureAwait(false))
+                    {
+                        string script = "redis.call('SET','" + p + "s','1') while true do end";
+                        await a.SendAsync("EVAL", script, "0").ConfigureAwait(false);
+                        await a.SendAsync("SET", p + "b", "x").ConfigureAwait(false);
+                        await Task.Delay(500, ct).ConfigureAwait(false);
+                    }
+
+                    Check.True(await TestWait.UntilAsync(async () => await check.CommandAsync("EXISTS", p + "b").ConfigureAwait(false) == ":1\r\n", ct).ConfigureAwait(false), "run in database 9");
+                    Check.True(await TestWait.UntilAsync(async () => InfoField(await check.CommandAsync("INFO", "clients").ConfigureAwait(false), "connected_clients") == 1, ct).ConfigureAwait(false), "nothing is left");
+                    await check.CommandAsync("SELECT", "0").ConfigureAwait(false);
+                    Check.Equal(":0\r\n", await check.CommandAsync("EXISTS", p + "b").ConfigureAwait(false), "not in database 0");
+                }
+            }));
             Parity(cases, "T-BLK-14", "BLMOVE waits and moves to the destination", @"
 a SEND BLMOVE {p}src {p}dst LEFT RIGHT 0
 a QUIET

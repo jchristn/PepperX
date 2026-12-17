@@ -159,6 +159,11 @@ namespace PepperX.Server.Api.Resp
         public bool Blocked { get; set; } = false;
 
         /// <summary>
+        /// Whether the connection closed while a blocking command waited. The commands behind it do not run, as in Redis.
+        /// </summary>
+        internal bool LeftWhileBlocked { get; set; } = false;
+
+        /// <summary>
         /// Cancelled when the connection closes (ends a blocked wait).
         /// </summary>
         public CancellationTokenSource Closing { get; } = new CancellationTokenSource();
