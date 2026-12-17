@@ -1,0 +1,101 @@
+# Command lines for T-SCAT-03 that no other suite has in a parity script, in the format of RedisScript.
+PING
+DBSIZE
+@type RANDOMKEY
+@type TIME
+@type LASTSAVE
+@type INFO server
+COMMAND COUNT
+@type PUBSUB NUMPAT
+
+CLIENT HELP
+
+COMMAND HELP
+
+CONFIG HELP
+
+FUNCTION HELP
+
+SCRIPT HELP
+
+SET {p}str hello
+DIGEST {p}str
+OBJECT IDLETIME {p}str
+DELEX {p}str IFEQ other
+DELEX {p}str IFEQ hello
+RESTORE {p}restored 0 "\x00\x05hello\x11\x00\xf4\xc8\xc8\xe2\x89?b\xb6"
+GET {p}restored
+MSETEX 2 {p}m1 a {p}m2 b EX 1000
+@near=2 TTL {p}m1
+MGET {p}m1 {p}m2
+INCREX {p}counter
+INCREX {p}counter BYINT 5 UBOUND 100 EX 1000
+INCREX {p}counter BYFLOAT 0.5
+GET {p}counter
+
+HSET {p}hash a 1 b 2
+HEXPIREAT {p}hash 9999999999 FIELDS 2 a missing
+HEXPIRETIME {p}hash FIELDS 1 a
+
+RPUSH {p}list a b c d
+BLMOVEM {p}list {p}list2 LEFT RIGHT 0.1 COUNT 2 ATMOST
+LRANGE {p}list2 0 -1
+BLMOVEM {p}list {p}list2 LEFT RIGHT 0.1
+ZADD {p}zset 1 a 2 b 3 c
+BZMOVE {p}zset {p}zset2 MIN 0.1
+ZRANGE {p}zset2 0 -1 WITHSCORES
+
+SADDEX {p}set EX 1000 MEMBERS 2 a b
+SADD {p}set c
+@near=2 STTL {p}set MEMBERS 1 a
+SEXPIRE {p}set 1000 MEMBERS 2 c missing
+SEXPIREAT {p}set 9999999999 MEMBERS 1 a
+SEXPIRETIME {p}set MEMBERS 2 a missing
+SPEXPIRE {p}set 100000 MEMBERS 1 b
+SPEXPIREAT {p}set 9999999999000 MEMBERS 1 b
+SPEXPIRETIME {p}set MEMBERS 1 b
+@type SPTTL {p}set MEMBERS 1 c
+SPERSIST {p}set MEMBERS 2 a c
+STTL {p}set MEMBERS 1 a
+
+XADD {p}stream 1-1 a 1
+XADD {p}stream 2-1 b 2
+XGROUP CREATE {p}stream g 0
+XREADGROUP GROUP g c COUNT 2 STREAMS {p}stream >
+XNACK {p}stream g FAIL IDS 1 1-1
+XPENDING {p}stream g
+
+FT.CREATE {p}i PREFIX 1 {p}doc SCHEMA t TEXT n NUMERIC SORTABLE g TAG v VECTOR FLAT 6 TYPE FLOAT32 DIM 2 DISTANCE_METRIC L2
+HSET {p}doc1 t "hello world" n 1 g red v "\x00\x00\x80?\x00\x00\x00\x00"
+HSET {p}doc2 t "hello redis" n 2 g blue v "\x00\x00\x00\x00\x00\x00\x80?"
+@type FT._LIST
+FT.SEARCH {p}i hello SORTBY n
+FT.SEARCH {p}i "@n:[2 3]" NOCONTENT
+FT.AGGREGATE {p}i * GROUPBY 1 @g REDUCE SUM 1 @n AS total SORTBY 2 @total DESC
+FT.AGGREGATE {p}i * LOAD 1 @n SORTBY 2 @n ASC WITHCURSOR COUNT 5
+@type FT.HYBRID {p}i SEARCH hello VSIM @v $q PARAMS 2 q "\x00\x00\x80?\x00\x00\x00\x00"
+FT.EXPLAIN {p}i "hello @n:[1 2]"
+FT.EXPLAINCLI {p}i "hello @n:[1 2]"
+@type FT.INFO {p}i
+@type FT.PROFILE {p}i SEARCH QUERY hello
+FT.SPELLCHECK {p}i helo
+FT.TAGVALS {p}i g
+FT.ALTER {p}i SCHEMA ADD extra TEXT
+FT.ALIASADD {p}al {p}i
+FT.ALIASUPDATE {p}al {p}i
+FT.ALIASLIST {p}i
+FT.SEARCH {p}al redis NOCONTENT
+FT.ALIASDEL {p}al
+FT.SYNUPDATE {p}i grp hello hi
+FT.SYNDUMP {p}i
+@type FT.CONFIG HELP TIMEOUT
+FT.CONFIG SET TIMEOUT 500
+@ignore FT.CURSOR GC {p}i 0
+FT.CURSOR READ {p}i 12345
+FT.CURSOR DEL {p}i 12345
+FT.SUGADD {p}sug hello 1
+FT.SUGADD {p}sug help 2
+FT.SUGGET {p}sug hel
+FT.SUGLEN {p}sug
+FT.SUGDEL {p}sug hello
+FT.DROPINDEX {p}i

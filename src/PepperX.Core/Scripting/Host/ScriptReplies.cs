@@ -160,6 +160,27 @@ namespace PepperX.Core.Scripting.Host
         }
 
         /// <summary>
+        /// The part of a text before its first NUL. Redis shows no more of an error or a status.
+        /// </summary>
+        /// <param name="text">Text.</param>
+        /// <returns>The part.</returns>
+        internal static string UntilNul(string text)
+        {
+            int end = text.IndexOf('\0');
+            return end < 0 ? text : text.Substring(0, end);
+        }
+
+        /// <summary>
+        /// The text of an error object: up to a NUL, and without line ends at the end.
+        /// </summary>
+        /// <param name="text">Text.</param>
+        /// <returns>The text that counts.</returns>
+        internal static string ErrorText(string text)
+        {
+            return UntilNul(text).TrimEnd('\r', '\n');
+        }
+
+        /// <summary>
         /// Encode a text for one line of a reply: a line end becomes a space.
         /// </summary>
         /// <param name="text">Text, one character for each byte.</param>
@@ -212,11 +233,11 @@ namespace PepperX.Core.Scripting.Host
         private static CommandReply Table(LuaTable table, bool resp3, int maxDepth, LuaBudget budget)
         {
             LuaValue value;
-            if (table.TryGetValue("err", out value) && value.Type == LuaValueType.String) return CommandReply.FromBytes(CommandReplyKindEnum.Error, HeldLine(value, budget));
-            if (table.TryGetValue("ok", out value) && value.Type == LuaValueType.String) return CommandReply.FromBytes(CommandReplyKindEnum.SimpleString, HeldLine(value, budget));
+            if (table.TryGetValue("err", out value) && value.Type == LuaValueType.String) return CommandReply.FromBytes(CommandReplyKindEnum.Error, HeldLine(ErrorText(value.Read<string>()), budget));
+            if (table.TryGetValue("ok", out value) && value.Type == LuaValueType.String) return CommandReply.FromBytes(CommandReplyKindEnum.SimpleString, HeldLine(UntilNul(value.Read<string>()), budget));
             if (table.TryGetValue("double", out value) && value.Type == LuaValueType.Number) return CommandReply.Dbl(value.Read<double>());
 
-            if (table.TryGetValue("big_number", out value) && value.Type == LuaValueType.String) return CommandReply.FromBytes(CommandReplyKindEnum.BigNumber, HeldLine(value, budget));
+            if (table.TryGetValue("big_number", out value) && value.Type == LuaValueType.String) return CommandReply.FromBytes(CommandReplyKindEnum.BigNumber, HeldLine(value.Read<string>(), budget));
 
             if (table.TryGetValue("verbatim_string", out value) && value.TryRead(out LuaTable verbatim)
                 && verbatim.TryGetValue("string", out LuaValue text) && text.Type == LuaValueType.String
@@ -260,9 +281,8 @@ namespace PepperX.Core.Scripting.Host
             return Encoding.Latin1.GetBytes(text);
         }
 
-        private static byte[] HeldLine(LuaValue value, LuaBudget budget)
+        private static byte[] HeldLine(string text, LuaBudget budget)
         {
-            string text = value.Read<string>();
             budget.Hold(_BytesSize + text.Length);
             return Line(text);
         }

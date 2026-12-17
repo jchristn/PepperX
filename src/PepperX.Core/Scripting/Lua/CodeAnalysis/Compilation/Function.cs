@@ -1205,7 +1205,7 @@ class Function : IPoolNode<Function>
             case OpCode.Mod:
                 return v1 - (Math.Floor(v1 / v2) * v2);
             case OpCode.Pow:
-                return Math.Pow(v1, v2);
+                return LuaNumber.Pow(v1, v2);
             case OpCode.Unm:
                 return -v1;
         }
@@ -1229,7 +1229,7 @@ class Function : IPoolNode<Function>
         return (e1, true);
     }
 
-    public ExprDesc EncodeArithmetic(OpCode op, ExprDesc e1, ExprDesc e2, int line)
+    public ExprDesc EncodeArithmetic(OpCode op, ExprDesc e1, ExprDesc e2)
     {
         var (e, folded) = FoldConstants(op, e1, e2);
         if (folded)
@@ -1256,12 +1256,12 @@ class Function : IPoolNode<Function>
         }
 
         e1.Info = EncodeABC(op, 0, o1, o2);
+        // As in Lua 5.1, an error names the line where the right operand ends, which is what EncodeABC has recorded.
         e1.Kind = Kind.Relocatable;
-        FixLine(line);
         return e1;
     }
 
-    public ExprDesc Prefix(int op, ExprDesc e, int line)
+    public ExprDesc Prefix(int op, ExprDesc e)
     {
         switch (op)
         {
@@ -1275,8 +1275,7 @@ class Function : IPoolNode<Function>
                 return EncodeArithmetic(
                     OpCode.Unm,
                     ExpressionToAnyRegister(e),
-                    MakeExpression(Kind.Number, 0),
-                    line
+                    MakeExpression(Kind.Number, 0)
                 );
             case OprNot:
                 return EncodeNot(e);
@@ -1284,8 +1283,7 @@ class Function : IPoolNode<Function>
                 return EncodeArithmetic(
                     OpCode.Len,
                     ExpressionToAnyRegister(e),
-                    MakeExpression(Kind.Number, 0),
-                    line
+                    MakeExpression(Kind.Number, 0)
                 );
         }
 
@@ -1339,7 +1337,7 @@ class Function : IPoolNode<Function>
         return MakeExpression(Kind.Jump, ConditionalJump(op, cond, o1, o2));
     }
 
-    public ExprDesc Postfix(int op, ExprDesc e1, ExprDesc e2, int line)
+    public ExprDesc Postfix(int op, ExprDesc e1, ExprDesc e2)
     {
         switch (op)
         {
@@ -1363,14 +1361,14 @@ class Function : IPoolNode<Function>
                     return MakeExpression(Kind.Relocatable, e2.Info);
                 }
 
-                return EncodeArithmetic(OpCode.Concat, e1, ExpressionToNextRegister(e2), line);
+                return EncodeArithmetic(OpCode.Concat, e1, ExpressionToNextRegister(e2));
             case OprAdd:
             case OprSub:
             case OprMul:
             case OprDiv:
             case OprMod:
             case OprPow:
-                return EncodeArithmetic((OpCode)(op - OprAdd + (byte)OpCode.Add), e1, e2, line);
+                return EncodeArithmetic((OpCode)(op - OprAdd + (byte)OpCode.Add), e1, e2);
             case OprEq:
             case OprLT:
             case OprLE:

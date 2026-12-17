@@ -235,7 +235,11 @@ namespace PepperX.Server.Api.Resp
                 "engines", Map("LUA", Map("libraries_count", CommandReply.Int(catalog.Libraries.Count), "functions_count", CommandReply.Int(catalog.FunctionCount))));
         }
 
-        private static CommandReply Help()
+        /// <summary>
+        /// The reply to <c>HELP</c>. Needs no connection, so a script can ask for it.
+        /// </summary>
+        /// <returns>Reply.</returns>
+        internal static CommandReply Help()
         {
             return DataTypeCommandParser.HelpReply("FUNCTION", new string[]
             {

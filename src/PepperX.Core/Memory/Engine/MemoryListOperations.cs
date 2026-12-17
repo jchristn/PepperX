@@ -196,6 +196,7 @@ namespace PepperX.Core.Memory.Engine
                 MemoryListValue? list = _Core.ReadLookup<MemoryListValue>(held.Shared, held.Container, request.Key, out entry);
                 _Core.Accessed(context, entry);
                 if (list == null) return result;
+                if (request.IndexError != null) throw new CommandException(request.IndexError);
                 long index = request.Index < 0 ? list.Count + request.Index : request.Index;
                 if (index >= 0 && index < list.Count) result.Element = list.Get((int)index);
                 return result;
@@ -216,6 +217,7 @@ namespace PepperX.Core.Memory.Engine
                 MemoryEntry? entry;
                 MemoryListValue? list = _Core.Lookup<MemoryListValue>(held.Container, request.Key, out entry);
                 if (list == null || entry == null) throw new CommandException(RedisErrors.NoSuchKey);
+                if (request.IndexError != null) throw new CommandException(request.IndexError);
                 long index = request.Index < 0 ? list.Count + request.Index : request.Index;
                 if (index < 0 || index >= list.Count) throw new CommandException(RedisErrors.IndexOutOfRange);
                 long growth = request.Element.Length - list.Get((int)index).Length;

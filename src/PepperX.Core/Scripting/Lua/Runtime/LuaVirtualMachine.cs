@@ -669,7 +669,7 @@ internal static class LuaVirtualMachine
                             goto ArithmeticSlowPath;
                         }
 
-                        registers[iA] = Math.Pow(
+                        registers[iA] = LuaNumber.Pow(
                             vb.UnsafeReadDouble(),
                             vc.UnsafeReadDouble()
                         );
@@ -1118,7 +1118,7 @@ internal static class LuaVirtualMachine
             OpCode.Mul => a * b,
             OpCode.Div => a / b,
             OpCode.Mod => Mod(a, b),
-            OpCode.Pow => Math.Pow(a, b),
+            OpCode.Pow => LuaNumber.Pow(a, b),
             _ => 0,
         };
     }

@@ -25,6 +25,11 @@ namespace PepperX.Core.DataTypes.Lists
         public long Index { get; set; }
 
         /// <summary>
+        /// Argument error of the index, raised after the key check.
+        /// </summary>
+        public string? IndexError { get; set; } = null;
+
+        /// <summary>
         /// New element.
         /// </summary>
         public byte[] Element { get; set; } = Array.Empty<byte>();
