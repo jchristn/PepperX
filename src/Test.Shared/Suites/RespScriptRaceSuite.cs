@@ -103,6 +103,8 @@ namespace Test.Shared.Suites
         {
             return RestTestServer.StartAsync(TestTarget.Current, s3, true, false, false, settings =>
             {
+                // Off by default. In Durable mode it changes nothing.
+                settings.Resp.Scripting.SharedPathEnabled = true;
                 settings.Storage.Memory.MaxMemoryBytes = 32L * 1024 * 1024;
                 settings.Storage.Memory.EvictionPolicy = "volatile-lru";
             }, token);
