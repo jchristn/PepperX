@@ -608,6 +608,8 @@ Expiry follows Redis's rules for every type:
   as an infinite TTL. The invalid combinations fail with Redis's messages.
 - A time at or before now expires the key at once and returns `1`. `SET ... EXAT` with a past time
   replies `OK` and the key is gone.
+- The latest expiry is the end of the year 9999. A later one is accepted and stored as that moment, so `PTTL` shows a smaller
+  number than the one given; Redis stores it as given.
 - `SET` without `KEEPTTL`, `GETSET`, and `MSET` clear the TTL; `SET ... KEEPTTL` and the `INCR`
   family keep it.
 - An expired key is gone at once for every command and every protocol, before it is physically
@@ -1177,6 +1179,10 @@ the differences above. It is checked four ways:
   Redis and compares every reply (`PEPPERX_FUZZ_COMMANDS`, `PEPPERX_FUZZ_SEED`).
 - **Client interop.** StackExchange.Redis drives the test suites; `tests/redis-py/interop.py` and
   `tests/ioredis/interop.mjs` exercise `redis-py` and `ioredis`.
+- **Libraries that use Lua scripts.** `tests/ScriptClientMatrix.sh` (`.bat`) runs redis-py, ioredis, BullMQ, node-redlock,
+  StackExchange.Redis, DistributedLock.Redis, asynq, Sidekiq, and Redisson in containers against the addresses you give it, with two
+  addresses for two Durable nodes: `tests/ScriptClientMatrix.sh --target memory=127.0.0.1:6381 --target
+  durable=127.0.0.1:6379,127.0.0.1:6380`. The versions are in `tests/clients.env`.
 - **Payload fixtures.** `DUMP` payloads for every type are compared byte for byte with Redis's.
 
 Without the reference Redis, the differential cases are skipped rather than failed.
