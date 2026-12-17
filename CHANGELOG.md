@@ -49,6 +49,9 @@ filled in as each item lands.
 - **Durable mode: a transaction published the events of string writes after all its other events.** Notifications now follow the
   order of the commands.
 - A transaction that was undone no longer leaves the expiry file of its `EXPIRE` behind.
+- `RESTORE` refuses a compressed value whose stated length is impossible before it reserves memory for it.
+- An unexpected error of a command that `EXEC` runs after the transaction, such as `CONFIG`, is answered in its place. It used to replace
+  the replies of the whole `EXEC`, although the other commands had been applied.
 - **Warden dashboard, Govern > Access > Users**: the note that points a system administrator to System > Administrators, added
   in 0.3.0, never appeared.
 

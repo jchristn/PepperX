@@ -190,7 +190,7 @@ A proxy that authorizes commands, such as PepperX.Warden, sees `EVAL` but not th
 
 | Property | Meaning |
 | --- | --- |
-| `Scope` | Required. Scripts and function libraries with the same scope see each other, and no others. Empty for the node's own |
+| `Scope` | Required, at most 128 characters. Scripts and function libraries with the same scope see each other, and no others. Empty for the node's own |
 | `Containers` | The only containers scripts may use. `Database` is the number that `SELECT` in a script uses; leave it out for a container without one. The connection's own container must be listed, or its scripts may run nothing |
 | `CommandSets` | Lists of command names as in `COMMAND LIST`. `Commands` in a container is a position in this list. Whatever is not listed is refused |
 | `AnyDatabase` | Instead of `Containers`: a position in `CommandSets` that applies to every database of the node |
@@ -1015,6 +1015,17 @@ values that the library had when it was loaded. In Redis a counter in such a var
 values in keys.
 
 `FUNCTION STATS` shows a function that runs on this node. `FUNCTION KILL` reaches every node, like `SCRIPT KILL`.
+
+- A library may take 500 ms to load, and all libraries of one `FUNCTION RESTORE` 5 seconds together. `MaxDurationMs` can lower both.
+- Names of libraries and functions may have at most 1,024 characters. Redis has no limit.
+- A node compiles a library from another node when one of its functions is called. If that fails, only the functions of that library
+  answer an error, and it can still be listed, replaced, and deleted.
+- In Memory mode, if one function of a library uses `SELECT`, `MOVE`, `COPY ... DB`, or `FLUSHALL`, every function of that library holds
+  all databases while it runs. Put such functions into a library of their own.
+- Every `FUNCTION LOAD` in Durable mode writes the copy of all libraries on the extent volume. With tens of megabytes of libraries that
+  takes a few hundred milliseconds.
+- If the database is lost and the extent volume is not, the first change of the libraries puts the old ones back first, as
+  `rehydrate` does.
 
 The limits are in `Resp.Scripting`:
 

@@ -275,11 +275,20 @@ namespace PepperX.Core.Storage
         Task WriteFunctionManifestAsync(FunctionLibraryManifest manifest, CancellationToken token = default) => Task.CompletedTask;
 
         /// <summary>
+        /// Read the function libraries of a script scope.
+        /// </summary>
+        /// <param name="scope">Script scope.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Libraries, or null when there are none or the file is not valid.</returns>
+        Task<FunctionLibraryManifest?> ReadFunctionManifestAsync(string scope, CancellationToken token = default) => Task.FromResult<FunctionLibraryManifest?>(null);
+
+        /// <summary>
         /// Read the function libraries of every script scope.
         /// </summary>
+        /// <param name="problems">Receives a line for each file that is not valid.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Libraries by scope.</returns>
-        Task<IReadOnlyList<FunctionLibraryManifest>> ReadAllFunctionManifestsAsync(CancellationToken token = default) => Task.FromResult<IReadOnlyList<FunctionLibraryManifest>>(Array.Empty<FunctionLibraryManifest>());
+        Task<IReadOnlyList<FunctionLibraryManifest>> ReadAllFunctionManifestsAsync(ICollection<string> problems, CancellationToken token = default) => Task.FromResult<IReadOnlyList<FunctionLibraryManifest>>(Array.Empty<FunctionLibraryManifest>());
 
         /// <summary>
         /// Delete a container's directory, including its manifest and any remaining extents.

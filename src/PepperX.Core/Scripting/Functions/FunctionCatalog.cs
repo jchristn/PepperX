@@ -3,7 +3,6 @@ namespace PepperX.Core.Scripting.Functions
     using System;
     using System.Collections.Generic;
     using PepperX.Core.Exceptions;
-    using PepperX.Core.Scripting.Host;
 
     /// <summary>
     /// The libraries of a script scope at one moment. Immutable: a change gives a new catalog.
@@ -13,7 +12,7 @@ namespace PepperX.Core.Scripting.Functions
         #region Internal-Members
 
         /// <summary>A catalog without libraries, for a scope that never had one.</summary>
-        internal static FunctionCatalog Empty { get; } = new FunctionCatalog(0, new List<FunctionLibrary>());
+        internal static FunctionCatalog Empty { get; } = new FunctionCatalog(0, Array.Empty<FunctionLibrary>(), Array.Empty<FunctionLibrary>());
 
         /// <summary>Epoch of the scope. It grows with each change.</summary>
         internal long Epoch { get; }
@@ -22,9 +21,9 @@ namespace PepperX.Core.Scripting.Functions
         internal IReadOnlyDictionary<string, FunctionLibrary> Libraries => _Libraries;
 
         /// <summary>How many functions there are.</summary>
-        internal int FunctionCount => _Functions.Count;
+        internal int FunctionCount => _Owners.Count;
 
-        /// <summary>Source bytes of all libraries.</summary>
+        /// <summary>Memory of all libraries, see <see cref="FunctionLibrary.Size"/>.</summary>
         internal long Bytes { get; } = 0;
 
         #endregion
@@ -32,7 +31,7 @@ namespace PepperX.Core.Scripting.Functions
         #region Private-Members
 
         private readonly SortedDictionary<string, FunctionLibrary> _Libraries = new SortedDictionary<string, FunctionLibrary>(StringComparer.Ordinal);
-        private readonly Dictionary<string, ScriptDefinition> _Functions = new Dictionary<string, ScriptDefinition>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, FunctionLibrary> _Owners = new Dictionary<string, FunctionLibrary>(StringComparer.OrdinalIgnoreCase);
 
         #endregion
 
@@ -42,20 +41,29 @@ namespace PepperX.Core.Scripting.Functions
         /// Instantiate.
         /// </summary>
         /// <param name="epoch">Epoch.</param>
-        /// <param name="libraries">Libraries.</param>
-        /// <exception cref="CommandException">Two libraries have the same name or the same function.</exception>
-        internal FunctionCatalog(long epoch, IEnumerable<FunctionLibrary> libraries)
+        /// <param name="existing">Libraries that are there already. When two have the same function, the first one keeps it: what is
+        /// stored must not make the other libraries unusable.</param>
+        /// <param name="added">New libraries.</param>
+        /// <exception cref="CommandException">A new library has the name or a function of another one.</exception>
+        internal FunctionCatalog(long epoch, IEnumerable<FunctionLibrary> existing, IEnumerable<FunctionLibrary> added)
         {
-            ArgumentNullException.ThrowIfNull(libraries);
+            ArgumentNullException.ThrowIfNull(existing);
+            ArgumentNullException.ThrowIfNull(added);
             Epoch = epoch;
-            foreach (FunctionLibrary library in libraries)
+            foreach (FunctionLibrary library in existing)
+            {
+                if (!_Libraries.TryAdd(library.Name, library)) continue;
+                foreach (string function in library.FunctionNames) _Owners.TryAdd(function, library);
+                Bytes += library.Size;
+            }
+            foreach (FunctionLibrary library in added)
             {
                 if (!_Libraries.TryAdd(library.Name, library)) throw new CommandException("ERR Library " + library.Name + " already exists");
-                foreach (KeyValuePair<string, ScriptDefinition> function in library.Functions)
+                foreach (string function in library.FunctionNames)
                 {
-                    if (!_Functions.TryAdd(function.Key, function.Value)) throw new CommandException("ERR Function " + function.Key + " already exists");
+                    if (!_Owners.TryAdd(function, library)) throw new CommandException("ERR Function " + function + " already exists");
                 }
-                Bytes += library.Source.Length + library.Code.Size;
+                Bytes += library.Size;
             }
         }
 
@@ -64,14 +72,27 @@ namespace PepperX.Core.Scripting.Functions
         #region Internal-Methods
 
         /// <summary>
-        /// Find a function.
+        /// Find the library of a function.
         /// </summary>
-        /// <param name="name">Name in any letter case.</param>
-        /// <returns>The function, or null.</returns>
-        internal ScriptDefinition? Find(string name)
+        /// <param name="name">Function name in any letter case.</param>
+        /// <returns>The library, or null.</returns>
+        internal FunctionLibrary? Owner(string name)
         {
             ArgumentNullException.ThrowIfNull(name);
-            return _Functions.GetValueOrDefault(name);
+            return _Owners.GetValueOrDefault(name);
+        }
+
+        /// <summary>
+        /// Put the compiled form of a library in its place. That is no change, so the epoch stays.
+        /// </summary>
+        /// <param name="compiled">Compiled library.</param>
+        /// <returns>New catalog.</returns>
+        internal FunctionCatalog WithCompiled(FunctionLibrary compiled)
+        {
+            ArgumentNullException.ThrowIfNull(compiled);
+            Dictionary<string, FunctionLibrary> all = new Dictionary<string, FunctionLibrary>(_Libraries, StringComparer.Ordinal);
+            all[compiled.Name] = compiled;
+            return new FunctionCatalog(Epoch, all.Values, Array.Empty<FunctionLibrary>());
         }
 
         /// <summary>
@@ -89,10 +110,7 @@ namespace PepperX.Core.Scripting.Functions
             {
                 foreach (FunctionLibrary library in added) kept.Remove(library.Name);
             }
-            // The library that comes later gets the error, so the new ones come last.
-            List<FunctionLibrary> all = new List<FunctionLibrary>(kept.Values);
-            all.AddRange(added);
-            return new FunctionCatalog(Epoch + 1, all);
+            return new FunctionCatalog(Epoch + 1, kept.Values, added);
         }
 
         /// <summary>
@@ -110,7 +128,7 @@ namespace PepperX.Core.Scripting.Functions
             {
                 if (!String.Equals(library.Name, name, StringComparison.Ordinal)) kept.Add(library);
             }
-            return new FunctionCatalog(Epoch + 1, kept);
+            return new FunctionCatalog(Epoch + 1, kept, Array.Empty<FunctionLibrary>());
         }
 
         /// <summary>
@@ -119,7 +137,7 @@ namespace PepperX.Core.Scripting.Functions
         /// <returns>New catalog with the next epoch.</returns>
         internal FunctionCatalog Cleared()
         {
-            return new FunctionCatalog(Epoch + 1, new List<FunctionLibrary>());
+            return new FunctionCatalog(Epoch + 1, Array.Empty<FunctionLibrary>(), Array.Empty<FunctionLibrary>());
         }
 
         #endregion

@@ -196,7 +196,8 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(10, "Container counter slots", ContainerCounterSlots()),
 
                 new SchemaMigration(11, "Lua scripts", Scripts()),
-                new SchemaMigration(12, "Function libraries", Functions())
+                new SchemaMigration(12, "Function libraries", Functions()),
+                new SchemaMigration(13, "Function library sizes", new List<string> { "ALTER TABLE function_libraries ADD COLUMN IF NOT EXISTS size bigint NOT NULL DEFAULT 0;" })
             };
         }
 

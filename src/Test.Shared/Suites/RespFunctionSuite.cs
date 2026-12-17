@@ -2,6 +2,7 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.IO;
     using System.Net;
     using System.Net.Http;
@@ -9,11 +10,23 @@ namespace Test.Shared.Suites
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Parsing;
+    using PepperX.Core.DataTypes.Rdb;
+    using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
+    using PepperX.Core.Resp;
     using PepperX.Core.Responses;
+    using PepperX.Core.Scripting.Functions;
+    using PepperX.Core.Scripting.Host;
     using PepperX.Core.Services;
+    using PepperX.Core.Settings;
+    using PepperX.Core.Storage;
     using PepperX.Core.Storage.Disk;
+    using Test.Shared.Scripting;
     using Touchstone.Core;
 
     /// <summary>
@@ -29,12 +42,17 @@ namespace Test.Shared.Suites
         public static IReadOnlyDictionary<string, string> MemorySkips { get; } = new Dictionary<string, string>
         {
             { "T-FUNC-20", "Durable only (two nodes)" },
-            { "T-FUNC-21", "Durable only (backups and rebuild)" }
+            { "T-FUNC-21", "Durable only (backups and rebuild)" },
+            { "T-FUNC-42", "Durable only (two nodes)" },
+            { "T-FUNC-43", "Durable only (rebuild)" },
+            { "T-FUNC-44", "Durable only (backups)" }
         };
 
         #endregion
 
         #region Private-Members
+
+        private static readonly RespCommandTable _Table = new RespCommandTable(RespServerCommandNames.All, DataTypeCommandParser.Specs, null, RespServerCommandNames.Extensions);
 
         private const string SuiteId = "RespFunction";
 
@@ -559,6 +577,13 @@ a FUNCTION FLUSH
             cases.Add(Pepper("T-FUNC-13", "Many clients load libraries at the same time and none is lost", ConcurrentAsync));
             cases.Add(Pepper("T-FUNC-20", "A library loaded, replaced, or deleted on one node is so on the other at once", TwoNodesAsync));
             cases.Add(Pepper("T-FUNC-21", "Libraries are in a full backup, and a metadata rebuild puts them back", BackupAsync));
+            cases.Add(Pepper("T-FUNC-40", "Descriptions and registered functions count as memory of a library", SizeAsync));
+            cases.Add(Pepper("T-FUNC-41", "FUNCTION RESTORE checks the size of a library before it decompresses it, and limits the time of all", RestoreLimitsAsync));
+            cases.Add(Pepper("T-FUNC-42", "A library that a node cannot load concerns only its own functions", BrokenAsync));
+            cases.Add(Pepper("T-FUNC-43", "The first change after a loss of the database keeps the libraries on the extent volume, and a bad file does not stop a rebuild", LostDatabaseAsync));
+            cases.Add(Pepper("T-FUNC-44", "Restoring with Flush a backup without libraries deletes them", FlushAsync));
+            cases.Add(Pepper("T-FUNC-45", "Names have a limit, and a command that fails in EXEC has its error in its place", NamesAsync));
+            cases.Add(Pepper("T-FUNC-46", "A library logs when it is loaded, with a limit, and not on every call", LogAsync));
             cases.Add(new TestCaseDescriptor(SuiteId, "T-FUNC-30", "T-FUNC-30: Memory mode loads FunctionDirectory, and a bad file stops the start and is named", DirectoryAsync));
             return new TestSuiteDescriptor(SuiteId, "Functions over RESP", cases);
         }
@@ -721,7 +746,7 @@ a FUNCTION FLUSH
 
             await DurableTestHelper.WithFreshDriverAsync(async fresh =>
             {
-                DiskExtentStorageDriver storage = new DiskExtentStorageDriver(new PepperX.Core.Settings.DiskStorageSettings { RootDirectory = root });
+                DiskExtentStorageDriver storage = new DiskExtentStorageDriver(new DiskStorageSettings { RootDirectory = root });
                 RehydrationReport report = await new RehydrationService(fresh, storage).RehydrateAsync(RehydrationModeEnum.Rebuild, token).ConfigureAwait(false);
                 Check.Equal(2L, report.FunctionLibrariesRestored, "restored by the rebuild");
                 FunctionLibraryManifest rebuilt = await fresh.Functions!.ReadAsync(String.Empty, token).ConfigureAwait(false);
@@ -730,6 +755,188 @@ a FUNCTION FLUSH
                 report = await new RehydrationService(fresh, storage).RehydrateAsync(RehydrationModeEnum.Repair, token).ConfigureAwait(false);
                 Check.Equal(0L, report.FunctionLibrariesRestored, "a scope that the database knows is left alone");
             }, token).ConfigureAwait(false);
+        }
+
+        private static async Task SizeAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            await using RestTestServer own = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, settings => settings.Resp.Scripting.MaxCacheBytes = 4 * 1024 * 1024, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(own.RespPort, token).ConfigureAwait(false);
+            string large = await client.CommandAsync("FUNCTION", "LOAD", "#!lua name=large\nredis.register_function{function_name='large_f', description=('x'):rep(3000000), callback=function() end}").ConfigureAwait(false);
+            Check.True(large.StartsWith("-ERR there is no room for another library", StringComparison.Ordinal), "a long description: " + large);
+            string many = await client.CommandAsync("FUNCTION", "LOAD", "#!lua name=many\nfor i = 1, 20000 do redis.register_function('f' .. i, function() end) end").ConfigureAwait(false);
+            Check.True(many.StartsWith("-ERR there is no room for another library", StringComparison.Ordinal), "many functions: " + many);
+            Check.Equal("$3\r\none\r\n", await client.CommandAsync("FUNCTION", "LOAD", Library("one", "one_f", "return 1")).ConfigureAwait(false), "an ordinary one");
+        }
+
+        private static byte[] Payload(Action<RdbWriter> write)
+        {
+            RdbWriter writer = new RdbWriter();
+            write(writer);
+            return new RdbValueCodec().AppendFooter(writer.ToArray());
+        }
+
+        private static async Task RestoreLimitsAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            using RespPushClient client = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            byte[] large = Encoding.UTF8.GetBytes("#!lua name=bomb\n--" + new string('x', 50_000_000));
+            byte[] bomb = Payload(writer =>
+            {
+                writer.WriteByte(245);
+                writer.WriteString(large);
+            });
+            Check.True(bomb.Length < 5_000_000, "the payload is compressed: " + bomb.Length);
+            byte[] function = Encoding.ASCII.GetBytes("FUNCTION");
+            byte[] restore = Encoding.ASCII.GetBytes("RESTORE");
+            string refused = await client.CommandAsync(new byte[][] { function, restore, bomb }).ConfigureAwait(false);
+            Check.Equal("-ERR the library has " + large.Length + " bytes; the limit is 1048576 (Resp.Scripting.MaxScriptBytes)\r\n", refused, "refused by its length");
+
+            byte[] slow = Payload(writer =>
+            {
+                for (int i = 0; i < 60; i++)
+                {
+                    writer.WriteByte(245);
+                    writer.WriteString(Encoding.UTF8.GetBytes("#!lua name=slow" + i + "\nlocal n = 0 for i = 1, 6000000 do n = n + 1 end redis.register_function('slow_f" + i + "', function() end)"));
+                }
+            });
+            await using RestTestServer own = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, settings => settings.Resp.Scripting.MaxDurationMs = 300, token).ConfigureAwait(false);
+            using RespPushClient other = await ConnectAsync(own.RespPort, token).ConfigureAwait(false);
+            Stopwatch watch = Stopwatch.StartNew();
+            string late = await other.CommandAsync(new byte[][] { function, restore, slow }).ConfigureAwait(false);
+            Check.True(late.Contains("timeout", StringComparison.Ordinal), late);
+            Check.True(watch.Elapsed < TimeSpan.FromSeconds(3), "one limit for all libraries: " + watch.Elapsed);
+            Check.Equal("*0\r\n", await other.CommandAsync("FUNCTION", "LIST").ConfigureAwait(false), "nothing is restored");
+        }
+
+        private static async Task BrokenAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            await DurableTestHelper.WithFreshDriverAsync(async fresh =>
+            {
+                // What is stored can be unusable for this node: by its own settings, by its speed, or because it is damaged.
+                List<FunctionLibraryRecord> stored = new List<FunctionLibraryRecord>
+                {
+                    new FunctionLibraryRecord { Name = "bad", Functions = new List<string> { "bad_f" }, Code = Encoding.UTF8.GetBytes("#!lua name=bad\nnot lua") },
+                    new FunctionLibraryRecord { Name = "good", Functions = new List<string> { "good_f" }, Code = Encoding.UTF8.GetBytes(Library("good", "good_f", "return 7")) },
+                    new FunctionLibraryRecord { Name = "twice", Functions = new List<string> { "good_f", "twice_f" }, Code = Encoding.UTF8.GetBytes("#!lua name=twice\nredis.register_function('good_f', function() return 8 end) redis.register_function('twice_f', function() return 9 end)") }
+                };
+                Check.True(await fresh.Functions!.ChangeAsync(String.Empty, 0, Array.Empty<string>(), stored, null, token).ConfigureAwait(false), "stored");
+                FunctionService service = NewService(fresh.Functions, null);
+                ScriptLimits limits = new ScriptLimits();
+                FunctionCatalog catalog = await service.CurrentAsync(String.Empty, token).ConfigureAwait(false);
+                Check.Equal(3, catalog.Libraries.Count, "all are known");
+                Check.True(await service.FindAsync(String.Empty, catalog, "GOOD_F", limits, token).ConfigureAwait(false) != null, "another library works");
+                Check.True(await service.FindAsync(String.Empty, catalog, "twice_f", limits, token).ConfigureAwait(false) != null, "one with a function that is taken works");
+                Check.True(await service.FindAsync(String.Empty, catalog, "none", limits, token).ConfigureAwait(false) == null, "unknown");
+                string message = String.Empty;
+                try
+                {
+                    await service.FindAsync(String.Empty, catalog, "bad_f", limits, token).ConfigureAwait(false);
+                }
+                catch (CommandException e)
+                {
+                    message = e.Message;
+                }
+                Check.True(message.StartsWith("ERR this node cannot load the function library 'bad': Error compiling function", StringComparison.Ordinal), message);
+                Check.True((await service.CurrentAsync(String.Empty, token).ConfigureAwait(false)).Libraries["good"].Code != null, "compiled once");
+                await service.ChangeAsync(String.Empty, current => current.Without("bad"), token).ConfigureAwait(false);
+                Check.Equal(2, (await fresh.Functions.ReadAsync(String.Empty, token).ConfigureAwait(false)).Libraries.Count, "and can be deleted");
+                await service.ChangeAsync(String.Empty, current => current.Cleared(), token).ConfigureAwait(false);
+            }, token).ConfigureAwait(false);
+
+            await using TwoNodeCluster cluster = await TwoNodeCluster.StartAsync(null, token).ConfigureAwait(false);
+            using RespPushClient a = await ConnectAsync(cluster.RespPortA, token).ConfigureAwait(false);
+            using RespPushClient b = await ConnectAsync(cluster.RespPortB, token).ConfigureAwait(false);
+            await a.CommandAsync("FUNCTION", "LOAD", "#!lua name=listed\nredis.register_function{function_name='listed_f', description='what', callback=function() return 1 end, flags={'no-writes'}}").ConfigureAwait(false);
+            Check.Equal(await a.CommandAsync("FUNCTION", "LIST", "WITHCODE").ConfigureAwait(false), await b.CommandAsync("FUNCTION", "LIST", "WITHCODE").ConfigureAwait(false), "a node that never used the library lists it in full");
+            Check.Equal(await a.CommandAsync("FUNCTION", "DUMP").ConfigureAwait(false), await b.CommandAsync("FUNCTION", "DUMP").ConfigureAwait(false), "dump");
+        }
+
+        private static FunctionService NewService(IFunctionMethods store, IExtentStorageDriver? storage)
+        {
+            ScriptHost host = new ScriptHost(_Table, new TestScriptServer(), "8.12.1", 2);
+            return new FunctionService(host, new ScriptingSettings(), store, storage);
+        }
+
+        private static async Task LostDatabaseAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            string root = Path.Combine(Path.GetTempPath(), "pepperx-functions-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                DiskExtentStorageDriver storage = new DiskExtentStorageDriver(new DiskStorageSettings { RootDirectory = root });
+                FunctionLibraryManifest kept = new FunctionLibraryManifest { Scope = String.Empty, Epoch = 9 };
+                foreach (string name in new string[] { "one", "two", "three" })
+                    kept.Libraries.Add(new FunctionLibraryRecord { Name = name, Functions = new List<string> { name + "_f" }, Code = Encoding.UTF8.GetBytes(Library(name, name + "_f", "return 1")) });
+                await storage.WriteFunctionManifestAsync(kept, token).ConfigureAwait(false);
+                await DurableTestHelper.WithFreshDriverAsync(async fresh =>
+                {
+                    FunctionService service = NewService(fresh.Functions!, storage);
+                    List<FunctionLibrary> added = new List<FunctionLibrary> { await service.CompileAsync(Encoding.UTF8.GetBytes(Library("one", "one_f", "return 11")), new ScriptLimits(), token).ConfigureAwait(false) };
+                    await service.ChangeAsync(String.Empty, current => current.With(added, true), token).ConfigureAwait(false);
+                    FunctionLibraryManifest after = await fresh.Functions!.ReadAsync(String.Empty, token).ConfigureAwait(false);
+                    Check.Equal(3, after.Libraries.Count, "the others are still there");
+                    Check.True(after.Epoch > 9, "a later epoch");
+                    Check.Equal(3, (await storage.ReadFunctionManifestAsync(String.Empty, token).ConfigureAwait(false))!.Libraries.Count, "on the volume too");
+                }, token).ConfigureAwait(false);
+
+                await File.WriteAllTextAsync(Path.Combine(root, ".functions", "truncated.json"), "{\"Scope\":\"x\",\"Libr", token).ConfigureAwait(false);
+                await DurableTestHelper.WithFreshDriverAsync(async fresh =>
+                {
+                    RehydrationReport report = await new RehydrationService(fresh, storage).RehydrateAsync(RehydrationModeEnum.Rebuild, token).ConfigureAwait(false);
+                    Check.Equal(3L, report.FunctionLibrariesRestored, "the good file is restored");
+                    Check.True(report.Drift.Exists(line => line.Contains("truncated.json", StringComparison.Ordinal)), "the bad one is reported");
+                }, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        private static async Task FlushAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            await using RestTestServer own = await RestTestServer.StartAsync(TestTargetEnum.Durable, false, true, false, false, null, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(own.RespPort, token).ConfigureAwait(false);
+            string id = (await PostAsync(own.Client, "/v1.0/backups", "{\"Name\":\"empty\"}", HttpStatusCode.Created, token).ConfigureAwait(false)).GetProperty("Id").GetString()!;
+            await client.CommandAsync("FUNCTION", "LOAD", Library("later", "later_f", "return 1")).ConfigureAwait(false);
+            await PostAsync(own.Client, "/v1.0/backups/" + id + "/restore", "{}", HttpStatusCode.OK, token).ConfigureAwait(false);
+            Check.Equal(":1\r\n", await client.CommandAsync("FCALL", "later_f", "0").ConfigureAwait(false), "Append keeps it");
+            await PostAsync(own.Client, "/v1.0/backups/" + id + "/restore", "{\"Functions\":\"Flush\"}", HttpStatusCode.OK, token).ConfigureAwait(false);
+            Check.Equal("*0\r\n", await client.CommandAsync("FUNCTION", "LIST").ConfigureAwait(false), "Flush deletes it");
+        }
+
+        private static async Task NamesAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            using RespPushClient client = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            const string error = "ERR the name of a library or function may have at most 1024 characters";
+            string name = new string('n', 1025);
+            Check.Equal("-" + error + "\r\n", await client.CommandAsync("FUNCTION", "LOAD", Library(name, "f", "return 1")).ConfigureAwait(false), "a library");
+            string function = await client.CommandAsync("FUNCTION", "LOAD", Library("names", name, "return 1")).ConfigureAwait(false);
+            Check.True(function.Contains(error, StringComparison.Ordinal), "a function: " + function);
+            StringBuilder random = new StringBuilder();
+            for (int i = 0; i < 1024; i++) random.Append((char)('a' + Random.Shared.Next(26)));
+            Check.True((await client.CommandAsync("FUNCTION", "LOAD", Library(random.ToString(), "names_f", "return 1")).ConfigureAwait(false)).StartsWith("$1024\r\n", StringComparison.Ordinal), "the longest one");
+            await client.CommandAsync("FUNCTION", "DELETE", random.ToString()).ConfigureAwait(false);
+
+            await client.CommandAsync("MULTI").ConfigureAwait(false);
+            await client.CommandAsync("SET", p + "a", "1").ConfigureAwait(false);
+            await client.CommandAsync("FUNCTION", "LOAD", Library(name, "f", "return 1")).ConfigureAwait(false);
+            await client.CommandAsync("SET", p + "b", "1").ConfigureAwait(false);
+            Check.Equal("*3\r\n+OK\r\n-" + error + "\r\n+OK\r\n", await client.CommandAsync("EXEC").ConfigureAwait(false), "EXEC");
+        }
+
+        private static async Task LogAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            TestScriptServer log = new TestScriptServer();
+            ScriptHost host = new ScriptHost(_Table, log, "8.12.1", 2);
+            byte[] source = Encoding.UTF8.GetBytes("#!lua name=noisy\nfor i = 1, 200 do redis.log(3, 'loaded') end redis.register_function('f', function() redis.log(3, 'called') end)");
+            FunctionLibrary library = await host.CompileLibraryAsync(source, FunctionLibraryHeader.Parse(source), new ScriptLimits(), false, token).ConfigureAwait(false);
+            Check.Equal(50, log.Messages.Count, "the limit");
+            await host.CompileLibraryAsync(source, FunctionLibraryHeader.Parse(source), new ScriptLimits(), true, token).ConfigureAwait(false);
+            Check.Equal(50, log.Messages.Count, "a stored library is silent");
+            using IDataTypeEngine engine = MemoryTestHelper.NewEngine();
+            TestDatabases databases = new TestDatabases();
+            await host.ExecuteAsync(engine, new ScriptCall(library.Functions["f"], databases.Context(0)), token).ConfigureAwait(false);
+            Check.Equal(51, log.Messages.Count, "a call logs only what the function says");
         }
 
         private static async Task DirectoryAsync(CancellationToken token)

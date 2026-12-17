@@ -1237,6 +1237,27 @@ Log:
   with a higher epoch. If a commit fails after the copy was written, the copy is one change ahead until the next change.
 - A full restore stores the libraries before the objects and checks all of them first. A conflict answers 409 and changes nothing.
   Libraries that are the same are no conflict. The names of functions are stored after all, so that restoring needs no Lua.
+- 2026-12-16 (separate agent that did not write it): security review of E8 and of what the review of M1 had left out, at `35e0665d`.
+  3 high, 5 medium, and 6 low findings, each reproduced. No crash, no way out of the load environment, no state that leaks between
+  calls, and no read-only function that changed a key (397,000 calls). Forged `NOTIFY` messages, containers deleted during scripts,
+  eviction, and races between two nodes gave no finding. Fixed, with tests T-FUNC-40 to 46:
+  - High: descriptions and the objects of registered functions did not count, so 25 KB of libraries took 3.6 GB. They count now, and
+    the size is stored with the library (migration 13).
+  - High: one stored library that a node could not load made every `FUNCTION` and `FCALL` fail there, `FUNCTION FLUSH` as well. A node now
+    compiles a stored library when one of its functions is called. Only that library's callers see an error.
+  - High: `FUNCTION RESTORE` decompressed everything before it checked the sizes. Now it reads one library at a time, checks the length
+    first, and counts the memory. A data `RESTORE` refuses an impossible compressed length as well.
+  - Medium: the first `FUNCTION LOAD` after a loss of the database overwrote the last copy of the others. They are put back first.
+  - Medium: `FUNCTION RESTORE` had no limit for all libraries together (now 5 s). `FUNCTION KILL` still does not stop it, as in Redis.
+  - Medium: an error of `FUNCTION LOAD` after the commit replaced the replies of the whole `EXEC`. It is now in its own place. Names have
+    a limit of 1,024 characters, because PostgreSQL cannot index longer ones.
+  - Medium: one damaged file in `.functions/` stopped a whole metadata rebuild. It is reported now.
+  - Low: restoring with `Flush` a backup without libraries deleted nothing; `redis.log` at load had no limit and ran again on each call;
+    the replies of `FUNCTION LIST` and `DUMP` did not count as memory.
+- Left as it is: `SELECT` in a read-only function can create the empty container, as a direct `SELECT` and `GET` do. Documented: one function
+  with `SELECT` makes its whole library hold all databases in Memory mode; each `FUNCTION LOAD` rewrites the copy on the extent volume.
+- The review also found that a RESP connection keeps using a container that was deleted and created again. That is older than this work and
+  is fixed separately.
 
 ### E9. Transactions, events, analytics, telemetry
 
