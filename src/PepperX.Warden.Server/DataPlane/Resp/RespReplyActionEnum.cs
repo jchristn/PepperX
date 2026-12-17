@@ -39,6 +39,12 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         ScriptDenials,
 
         /// <summary>A <c>SCRIPT</c> or <c>FUNCTION</c> command that changes or stops something: audit its outcome, relay the reply.</summary>
-        ScriptManaged
+        ScriptManaged,
+
+        /// <summary>A <c>MULTI</c> or <c>DISCARD</c> that later commands did not wait for: relay <c>+OK</c>, close on anything else.</summary>
+        TransactionOk,
+
+        /// <summary>An <c>EXEC</c> that later commands did not wait for: relay an answer that ends the transaction, close on anything else.</summary>
+        TransactionResult
     }
 }

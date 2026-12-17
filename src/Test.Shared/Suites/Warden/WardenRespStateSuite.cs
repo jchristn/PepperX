@@ -38,6 +38,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenRespState", "RawNames", "Channel names that are not valid UTF-8 keep the replies in step", _ => RawNamesAsync()),
                     new TestCaseDescriptor("WardenRespState", "SubscriptionLimit", "Names refused over the node's limit keep the replies in step", _ => SubscriptionLimitAsync()),
                     new TestCaseDescriptor("WardenRespState", "Doubt", "An unexpected answer of the node closes the connection and forwards nothing more", _ => DoubtAsync()),
+                    new TestCaseDescriptor("WardenRespState", "Ahead", "Behind an unanswered MULTI, EXEC, or DISCARD only ordinary commands go to the node", _ => AheadAsync()),
                     new TestCaseDescriptor("WardenRespState", "Waiting", "Input sent while a SELECT waits behind a blocking command is kept, and a client that leaves is noticed", _ => WaitingAsync()),
                     new TestCaseDescriptor("WardenRespState", "InlineForms", "Inline commands reach the node as Warden read them", _ => InlineFormsAsync()),
                     new TestCaseDescriptor("WardenRespState", "SameReading", "Whatever form a request has, the node reads the command that Warden authorized", _ => SameReadingAsync()),
@@ -329,19 +330,92 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal(_Ok, await c.CommandAsync("AUTH", token).ConfigureAwait(false), "AUTH");
                 node.Answers[command] = answer;
                 foreach (string[] args in commands) await c.SendAsync(args).ConfigureAwait(false);
-                await c.SendAsync("SET", "after", "doubt").ConfigureAwait(false);
+
+                // Ordinary commands do not wait for MULTI, EXEC, and DISCARD. ECHO does.
+                bool ahead = commands[0][0] == "MULTI";
+                if (ahead) await c.SendAsync("SET", "before", "answer").ConfigureAwait(false);
+                await c.SendAsync(ahead ? "ECHO" : "SET", "after", "doubt").ConfigureAwait(false);
                 string frame = String.Empty;
+                int replies = 0;
                 for (int i = 0; i < 5 && frame != RespPushClient.Closed; i++)
                 {
                     frame = await c.ReadAsync().ConfigureAwait(false);
                     Check.False(frame == RespPushClient.Nothing, what + ": the connection stayed open");
+                    if (frame != RespPushClient.Closed) replies++;
                 }
+
+                if (ahead) Check.Equal(commands.Length - 1, replies, what + ": replies before the close");
 
                 Check.Equal(RespPushClient.Closed, frame, what + ": closed");
             }
 
-            foreach (string received in node.Commands) Check.False(received.StartsWith("SET AFTER", StringComparison.Ordinal), what + ": a command went to a node in doubt");
+            foreach (string received in node.Commands) Check.False(received.Contains(" AFTER", StringComparison.Ordinal), what + ": a command went to a node in doubt");
             node.Answers.Clear();
+        }
+
+        private static async Task AheadAsync()
+        {
+            using (RespTamperNode node = new RespTamperNode())
+            {
+                WardenHarnessOptions options = new WardenHarnessOptions();
+                options.NodeCount = 1;
+                options.Rest = false;
+                options.S3 = false;
+                options.Websockets = false;
+                options.McpHttp = false;
+                options.McpTcp = false;
+                options.Configure = s => s.Backend.RespPort = node.Port;
+                options.BeforeStart = w => w.RespContainerResolver = new FakeRespContainerResolver();
+                await using (WardenHarness h = await WardenHarness.StartAsync(options, CancellationToken.None).ConfigureAwait(false))
+                {
+                    Tenant tenant = await h.TenantAsync("StateAhead", CancellationToken.None).ConfigureAwait(false);
+                    User user = await h.UserAsync(tenant.Id, "ahead@example.com", BuiltInRoles.Editor, null, CancellationToken.None).ConfigureAwait(false);
+                    string token = await h.UserTokenAsync(tenant.Id, user.Email, CancellationToken.None).ConfigureAwait(false);
+                    foreach (string silent in new string[] { "MULTI", "EXEC", "DISCARD" })
+                    {
+                        foreach (string line in new string[]
+                        {
+                            "SELECT 1", "PEPPERX.SELECT files", "RESET", "RESET x", "HELLO 3", "HELLO", "AUTH " + token, "AUTH wrong", "QUIT",
+                            "SUBSCRIBE x", "PSUBSCRIBE x", "SSUBSCRIBE x", "UNSUBSCRIBE", "PUNSUBSCRIBE", "SUNSUBSCRIBE", "PUBLISH x m", "SPUBLISH x m", "PUBSUB CHANNELS",
+                            "EVAL x 0", "EVALSHA x 0", "FCALL x 0", "SCRIPT LOAD x", "FUNCTION LIST", "PEPPERX.SCRIPTCONTEXT x", "PEPPERX.SCRIPTDENIALS",
+                            "MULTI x", "EXEC x", "DISCARD x", "INFO", "CONFIG GET x", "CLIENT LIST", "CLIENT SETNAME x", "COPY a b DB 1", "MOVE a 1", "FLUSHALL", "NOSUCHCOMMAND", "PING"
+                        })
+                        {
+                            await AheadCaseAsync(h, node, token, silent, line).ConfigureAwait(false);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static async Task AheadCaseAsync(WardenHarness h, RespTamperNode node, string token, string silent, string line)
+        {
+            string what = line.Split(' ')[0] + " behind an unanswered " + silent;
+            node.Answers.Clear();
+            using (RespPushClient c = await RespPushClient.ConnectAsync(h.RespPort, CancellationToken.None).ConfigureAwait(false))
+            {
+                await c.SendAsync("AUTH", token).ConfigureAwait(false);
+                Check.Equal(_Ok, await c.ReadAsync().ConfigureAwait(false), "AUTH");
+                if (silent != "MULTI")
+                {
+                    await c.SendAsync("MULTI").ConfigureAwait(false);
+                    Check.Equal(_Ok, await c.ReadAsync().ConfigureAwait(false), "MULTI");
+                }
+
+                node.Answers[silent] = String.Empty;
+                node.Commands.Clear();
+                StringBuilder batch = new StringBuilder();
+                foreach (string command in new string[] { silent, "SET k v", line, "SET later v" }) batch.Append(command).Append("\r\n");
+                await c.SendRawAsync(Encoding.ASCII.GetBytes(batch.ToString())).ConfigureAwait(false);
+                DateTime end = DateTime.UtcNow.AddSeconds(20);
+                while (node.Commands.Count < 2 && DateTime.UtcNow < end) await Task.Delay(5).ConfigureAwait(false);
+                Check.Equal(silent + " | SET K V", String.Join(" | ", node.Commands), what);
+
+                // Nothing may follow, and the client sees no reply.
+                string frame = await c.ReadAsync(TimeSpan.FromMilliseconds(30), CancellationToken.None).ConfigureAwait(false);
+                Check.Equal(RespPushClient.Nothing, frame, what + ": the client's reply");
+                Check.Equal(2, node.Commands.Count, what + ": commands at the node: " + String.Join(" | ", node.Commands));
+            }
         }
 
         private static async Task WaitingAsync()

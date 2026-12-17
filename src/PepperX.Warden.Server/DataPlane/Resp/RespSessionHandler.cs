@@ -106,6 +106,9 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private TaskCompletionSource? _IdleWaiter = null;
         private TaskCompletionSource<string>? _StateWaiter = null;
         private volatile bool _StatePending = false;
+        private TaskCompletionSource<string>? _SettledWaiter = null;
+        private int _Unconfirmed = 0;
+        private volatile bool _Unfit = false;
         private Task<int>? _ReadAhead = null;
         private byte[] _Ahead = Array.Empty<byte>();
         private TaskCompletionSource<bool>? _ContextWaiter = null;
@@ -375,6 +378,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private async ValueTask<bool> AuthenticatedAsync(List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
         {
             byte[] name = args[0];
+            if (!GoesAhead(args)) await SettleAsync(token).ConfigureAwait(false);
             if (RespAscii.Is(name, "quit"))
             {
                 EnqueueLocal(_Ok);
@@ -477,6 +481,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 RespContainerTarget? target = _Target;
                 if (target == null)
                 {
+                    await SettleAsync(token).ConfigureAwait(false);
                     DenyLocal(scope, args[0], "no container selected", null);
                     return true;
                 }
@@ -486,6 +491,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
             if (!await AuthorizeAsync(scope, resourceId, args[0], true, token).ConfigureAwait(false))
             {
+                await SettleAsync(token).ConfigureAwait(false);
                 Denied(scope, args[0]);
                 return true;
             }
@@ -960,6 +966,72 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
         #region Transactions
 
+        // Warden's view runs ahead of the node only by well-formed MULTI, EXEC and DISCARD commands, each with a single
+        // outcome that Warden accepts, and none of them changes the container. Until the node has answered them all, only
+        // commands that GoesAhead names are forwarded: their authorization depends on the container alone, so it holds
+        // whatever the answer is. Everything else, a refusal included, first waits in SettleAsync. The node loop compares
+        // each answer before it reaches the client. One that does not fit closes the connection, with every reply behind it.
+        private bool GoesAhead(List<byte[]> args)
+        {
+            byte[] name = args[0];
+            if (RespAscii.Is(name, "multi")) return args.Count == 1 && !_InMulti;
+            if (RespAscii.Is(name, "exec") || RespAscii.Is(name, "discard")) return EndsAsExpected(args);
+
+            // COPY and MOVE may name another database. Scripts are not mapped here.
+            if (RespAscii.Is(name, "copy") || RespAscii.Is(name, "move")) return false;
+            OperationScope scope = RespCommandClassifier.Classify(args);
+            return scope.IsMapped && scope.ResourceParameter != null && (scope.ResourceType == ResourceTypeEnum.Object || scope.ResourceType == ResourceTypeEnum.SearchIndex);
+        }
+
+        private bool EndsAsExpected(List<byte[]> args)
+        {
+            return args.Count == 1 && _InMulti && !_MultiDirty && _QueuedScripts.Count == 0;
+        }
+
+        private void GoAhead(ReadOnlyMemory<byte> raw, RespReplyActionEnum action, bool inMulti)
+        {
+            lock (_Lock)
+            {
+                _Replies.Enqueue(new RespPendingReply { Action = action, Remaining = 1 });
+                _Unconfirmed++;
+                _InMulti = inMulti;
+            }
+
+            _MultiDirty = false;
+            _BackendOut.Append(raw.Span);
+        }
+
+        private async Task SettleAsync(CancellationToken token)
+        {
+            TaskCompletionSource<string> waiter;
+            lock (_Lock)
+            {
+                if (_Unconfirmed == 0) return;
+                waiter = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _SettledWaiter = waiter;
+            }
+
+            await FlushBackendAsync(token).ConfigureAwait(false);
+            await AnswerAsync(waiter.Task, token).ConfigureAwait(false);
+        }
+
+        private bool Settle(RespReplyActionEnum action, ReadOnlySpan<byte> raw)
+        {
+            bool fits = action == RespReplyActionEnum.TransactionOk ? raw.SequenceEqual(_Ok) : raw[0] == (byte)'*' || raw[0] == (byte)'_' || raw.StartsWith("-EXECABORT "u8);
+            if (!fits)
+            {
+                _Unfit = true;
+                return Doubt(action == RespReplyActionEnum.TransactionOk ? "MULTI or DISCARD" : "EXEC", FirstLine(raw));
+            }
+
+            _Out.Append(raw);
+            _Unconfirmed--;
+            if (_Unconfirmed > 0) return true;
+            _SettledWaiter?.TrySetResult(String.Empty);
+            _SettledWaiter = null;
+            return true;
+        }
+
         private async ValueTask<bool> MultiAsync(List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
         {
             bool permitted = true;
@@ -977,6 +1049,20 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 }
             }
 
+            // A RESP2 connection with subscriptions gets an error, and that is an answer to pass on.
+            bool subscribed;
+            lock (_Lock)
+            {
+                subscribed = _Subscriptions.Total > 0;
+            }
+
+            if (permitted && !subscribed && GoesAhead(args))
+            {
+                GoAhead(raw, RespReplyActionEnum.TransactionOk, true);
+                return true;
+            }
+
+            await SettleAsync(token).ConfigureAwait(false);
             string answer = await StateAsync(raw, token).ConfigureAwait(false);
             if (IsError(answer)) return true;
             if (answer != _Accepted || _InMulti || args.Count != 1) return Doubt("MULTI", answer);
@@ -987,6 +1073,12 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
         private async ValueTask<bool> DiscardAsync(List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
         {
+            if (EndsAsExpected(args))
+            {
+                GoAhead(raw, RespReplyActionEnum.TransactionOk, false);
+                return true;
+            }
+
             string answer = await StateAsync(raw, token).ConfigureAwait(false);
             if (IsError(answer))
             {
@@ -1001,6 +1093,12 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
         private async ValueTask<bool> ExecAsync(List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
         {
+            if (EndsAsExpected(args))
+            {
+                GoAhead(raw, RespReplyActionEnum.TransactionResult, false);
+                return true;
+            }
+
             string answer;
             if (!_InMulti)
             {
@@ -1724,6 +1822,10 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 case RespReplyActionEnum.StateQuiet:
                     Answered(raw);
                     break;
+                case RespReplyActionEnum.TransactionOk:
+                case RespReplyActionEnum.TransactionResult:
+                    if (!Settle(head.Action, raw)) return false;
+                    break;
                 case RespReplyActionEnum.PubSubConfirm:
                     if (!Confirmation(reply, raw)) return false;
 
@@ -1760,9 +1862,14 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
         private void Answered(ReadOnlySpan<byte> raw)
         {
-            int end = raw.IndexOf((byte)'\r');
-            _StateWaiter?.TrySetResult(Encoding.Latin1.GetString(raw.Slice(0, Math.Min(end < 0 ? raw.Length : end, _MaxAnswerLength))));
+            _StateWaiter?.TrySetResult(FirstLine(raw));
             _StateWaiter = null;
+        }
+
+        private static string FirstLine(ReadOnlySpan<byte> raw)
+        {
+            int end = raw.IndexOf((byte)'\r');
+            return Encoding.Latin1.GetString(raw.Slice(0, Math.Min(end < 0 ? raw.Length : end, _MaxAnswerLength)));
         }
 
         private void Advance()
@@ -1973,9 +2080,14 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             }
 
             await FlushBackendAsync(token).ConfigureAwait(false);
+            return await AnswerAsync(waiter.Task, token).ConfigureAwait(false);
+        }
+
+        private async Task<string> AnswerAsync(Task<string> answer, CancellationToken token)
+        {
             try
             {
-                return await waiter.Task.WaitAsync(TimeSpan.FromMilliseconds(_ReadAheadAfterMs), token).ConfigureAwait(false);
+                return await answer.WaitAsync(TimeSpan.FromMilliseconds(_ReadAheadAfterMs), token).ConfigureAwait(false);
             }
             catch (TimeoutException)
             {
@@ -1989,8 +2101,8 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             }
 
             Task<int> read = _ReadAhead;
-            if (await Task.WhenAny(waiter.Task, read).ConfigureAwait(false) == read && (!read.IsCompletedSuccessfully || read.Result == 0)) Cancel();
-            return await waiter.Task.WaitAsync(token).ConfigureAwait(false);
+            if (await Task.WhenAny(answer, read).ConfigureAwait(false) == read && (!read.IsCompletedSuccessfully || read.Result == 0)) Cancel();
+            return await answer.WaitAsync(token).ConfigureAwait(false);
         }
 
         private bool Doubt(string command, string answer)
@@ -2008,7 +2120,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         {
             TcpOriginConnection? origin = _Origin;
             if (_BackendOut.Count == 0) return;
-            if (origin == null)
+            if (origin == null || _Unfit)
             {
                 _BackendOut.Reset();
                 return;
@@ -2131,6 +2243,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             {
                 unanswered = _Replies.Records(RespReplyActionEnum.ScriptManaged);
                 _Replies.Clear();
+                _Unconfirmed = 0;
                 _DenialsOutstanding = 0;
             }
 

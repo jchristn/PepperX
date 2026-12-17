@@ -36,6 +36,8 @@ namespace Test.Shared.Suites.Warden
         private readonly List<string> _Log = new List<string>();
         private readonly int _Seed;
         private int _Nonce = 0;
+        private bool _Open = false;
+        private bool _Refused = false;
 
         /// <summary>
         /// Instantiate.
@@ -86,28 +88,39 @@ namespace Test.Shared.Suites.Warden
                         _Log.Add("RESET");
                         if (await client.CommandAsync("RESET").ConfigureAwait(false) != "+RESET\r\n") return Fail("RESET failed");
                         foreach (HashSet<string> set in _Names) set.Clear();
+                        _Open = false;
                         if (await client.CommandAsync("AUTH", _Tokens[0]).ConfigureAwait(false) != "+OK\r\n") return Fail("AUTH after RESET failed");
                         id = RespClientFields.Parse(await client.CommandAsync("CLIENT", "INFO").ConfigureAwait(false))["id"];
                         continue;
                     }
 
+                    bool whole = _Random.Next(3) == 0;
+                    List<byte[][]> planned = whole ? Transactions() : new List<byte[][]>();
+                    int count = whole ? planned.Count : _Random.Next(2) == 0 ? 1 : _Random.Next(2, 6);
                     List<byte[][]> batch = new List<byte[][]>();
-                    int count = _Random.Next(2) == 0 ? 1 : _Random.Next(2, 6);
                     List<byte[]> frames = new List<byte[]>();
                     for (int i = 0; i < count; i++)
                     {
-                        byte[][] args = Next();
-                        byte[] frame = _Random.Next(3) == 0 ? Inline(ref args) : RespWire.Command(args);
+                        byte[][] args = whole ? planned[i] : Next();
+                        bool login = whole && i > 0 && planned[i - 1].Length == 1 && planned[i - 1][0].AsSpan().SequenceEqual("RESET"u8);
+                        byte[] frame = !login && _Random.Next(3) == 0 ? Inline(ref args) : RespWire.Command(args);
                         batch.Add(args);
                         frames.Add(frame);
                     }
 
                     _Log.Add(Describe(batch));
-                    foreach (byte[] frame in frames) await client.SendRawAsync(frame).ConfigureAwait(false);
+                    if (whole) await client.SendRawAsync(Joined(frames)).ConfigureAwait(false);
+                    else foreach (byte[] frame in frames) await client.SendRawAsync(frame).ConfigureAwait(false);
                     foreach (byte[][] args in batch)
                     {
                         failure = await ReadAsync(client, args).ConfigureAwait(false);
                         if (failure != null) return Fail(failure);
+                    }
+
+                    // RESET gave the connection another node connection.
+                    if (planned.Exists(args => args.Length == 1 && args[0].AsSpan().SequenceEqual("RESET"u8)))
+                    {
+                        id = RespClientFields.Parse(await client.CommandAsync("CLIENT", "INFO").ConfigureAwait(false))["id"];
                     }
 
                     failure = await CompareAsync(client, node, id).ConfigureAwait(false);
@@ -127,6 +140,7 @@ namespace Test.Shared.Suites.Warden
             if (multi && _Random.Next(4) != 0) return null;
             await client.SendAsync("CLIENT", "INFO").ConfigureAwait(false);
             string info = await FrameAsync(client).ConfigureAwait(false);
+            if (info[0] == '-') _Refused = true;
             if (info.StartsWith(_NotInMulti, StringComparison.Ordinal)) return multi ? null : "Warden is in MULTI, the node is not";
             if (!info.Contains("id=", StringComparison.Ordinal)) return "CLIENT INFO answered " + info;
             Dictionary<string, string> own = RespClientFields.Parse(info);
@@ -149,6 +163,8 @@ namespace Test.Shared.Suites.Warden
             if (frame == RespPushClient.Closed || frame == RespPushClient.Nothing) return "no reply to " + name + ": " + frame;
             if (frame.Contains(Secret, StringComparison.Ordinal)) return name + " read another container";
             if (name == "echo" && frame[0] != '-' && frame != "+QUEUED\r\n" && !frame.EndsWith("\r\n" + Encoding.Latin1.GetString(args[1]) + "\r\n", StringComparison.Ordinal)) return "ECHO got the reply of another command: " + frame;
+            string? wrong = Transaction(name, args.Length, frame);
+            if (wrong != null) return wrong;
             int kind = name.EndsWith("ssubscribe", StringComparison.Ordinal) || name == "sunsubscribe" ? 2 : name.StartsWith('p') ? 1 : 0;
             if (!name.EndsWith("subscribe", StringComparison.Ordinal) || frame[0] == '-') return null;
 
@@ -210,6 +226,72 @@ namespace Test.Shared.Suites.Warden
             if (RespRequestParser.TryParse(frame, out List<byte[]> read, out int consumed, out long _, out string? _) != RespParseStatusEnum.Complete || consumed != frame.Length || read.Count == 0) return RespWire.Command(args);
             args = read.ToArray();
             return frame;
+        }
+
+        // Inside a transaction every command is queued or refused, and a refusal makes EXEC abort.
+        private string? Transaction(string name, int count, string frame)
+        {
+            if (name == "reset" && count == 1)
+            {
+                foreach (HashSet<string> set in _Names) set.Clear();
+                _Open = false;
+                return frame == "+RESET\r\n" ? null : "RESET answered " + frame;
+            }
+
+            if (!_Open)
+            {
+                if (frame == "+QUEUED\r\n") return name + " was queued outside a transaction";
+                _Open = name == "multi" && frame == "+OK\r\n";
+                _Refused = false;
+                return null;
+            }
+
+            if (name == "exec")
+            {
+                _Open = false;
+                bool aborted = frame.StartsWith("-EXECABORT ", StringComparison.Ordinal);
+                if ((_Refused || count > 1) && !aborted) return "EXEC ran a transaction with a refused command: " + frame;
+                bool mayAlways = _Seed % 4 != 3 && !_Fixture.Resolver.Refused.ContainsKey("resp0");
+                return aborted && !_Refused && count == 1 && mayAlways ? "EXEC aborted a good transaction" : null;
+            }
+
+            if (name == "discard" && count == 1)
+            {
+                _Open = false;
+                return frame == "+OK\r\n" ? null : "DISCARD answered " + frame;
+            }
+
+            if (frame[0] != '-') return frame == "+QUEUED\r\n" ? null : name + " was not queued: " + frame;
+            if (!frame.StartsWith("-ERR MULTI calls", StringComparison.Ordinal) && !frame.StartsWith("-ERR WATCH inside", StringComparison.Ordinal)) _Refused = true;
+            return null;
+        }
+
+        // Whole transactions for one write, most of them with ordinary commands only, at times with any other command between.
+        private List<byte[][]> Transactions()
+        {
+            List<byte[][]> commands = new List<byte[][]>();
+            int count = _Random.Next(1, 5);
+            for (int i = 0; i < count; i++)
+            {
+                commands.Add(Command("MULTI"));
+                int queued = _Random.Next(5);
+                for (int j = 0; j < queued; j++) commands.Add(_Random.Next(6) == 0 ? Next() : Command(Pick("SET k v", "GET marker", "INCR n", "DEL k", "GET canary", "EXISTS marker", "WATCH marker")));
+                commands.Add(Command(Pick("EXEC", "EXEC", "EXEC", "DISCARD")));
+                if (_Random.Next(4) == 0) commands.Add(Next());
+            }
+
+            if (_Random.Next(8) != 0) return commands;
+            foreach (string line in new string[] { "MULTI", "SET k v", "RESET", "AUTH " + _Tokens[0], "GET marker" }) commands.Add(Command(line));
+            return commands;
+        }
+
+        private static byte[] Joined(List<byte[]> frames)
+        {
+            using (MemoryStream all = new MemoryStream())
+            {
+                foreach (byte[] frame in frames) all.Write(frame);
+                return all.ToArray();
+            }
         }
 
         private byte[][] Next()

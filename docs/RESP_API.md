@@ -392,9 +392,11 @@ Selecting an index or a name the tenant has no container for creates one at once
 a new, empty container of your own, never theirs.
 
 Warden waits for the node's answer to a command that changes the state of the connection before it looks at the next one:
-`SELECT`, `PEPPERX.SELECT`, `MULTI`, `EXEC`, `DISCARD`, `HELLO`, and the subscribe and unsubscribe commands. You may still
-pipeline them; each costs one more round trip between Warden and the node. If a node's answer leaves the state in doubt,
-Warden closes the connection. While no container is selected, the node connection is on a name that no container has, never
+`SELECT`, `PEPPERX.SELECT`, `HELLO`, and the subscribe and unsubscribe commands. You may still pipeline them; each costs one
+more round trip between Warden and the node. `MULTI`, `EXEC`, and `DISCARD` do not change the container, so the commands that
+read or write keys, and the next `MULTI`, do not wait for their answers. Any other command behind them does (`PING`,
+`COPY`, a script, a command that Warden refuses), as does an `EXEC` or `DISCARD` of a transaction with a script or a refused
+command. If a node's answer leaves the state in doubt, Warden closes the connection. While no container is selected, the node connection is on a name that no container has, never
 on a database of the node itself, and commands that need a container answer `-NOPERM no container is selected ...`.
 
 ### Permissions

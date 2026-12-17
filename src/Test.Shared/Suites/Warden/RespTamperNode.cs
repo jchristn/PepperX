@@ -78,6 +78,7 @@ namespace Test.Shared.Suites.Warden
                     byte[] buffer = new byte[256 * 1024];
                     int filled = 0;
                     bool header = true;
+                    bool silent = false;
                     while (true)
                     {
                         int read = await stream.ReadAsync(buffer.AsMemory(filled), _Stop.Token).ConfigureAwait(false);
@@ -105,7 +106,9 @@ namespace Test.Shared.Suites.Warden
                             if (RespRequestParser.TryParse(new ReadOnlySpan<byte>(buffer, offset, filled - offset), out args, out consumed, out _, out _) != RespParseStatusEnum.Complete) break;
                             offset += consumed;
                             if (args.Count == 0) continue;
-                            await stream.WriteAsync(Encoding.Latin1.GetBytes(Answer(args)), _Stop.Token).ConfigureAwait(false);
+                            string answer = Answer(args);
+                            silent |= answer.Length == 0;
+                            if (!silent) await stream.WriteAsync(Encoding.Latin1.GetBytes(answer), _Stop.Token).ConfigureAwait(false);
                         }
 
                         Buffer.BlockCopy(buffer, offset, buffer, 0, filled - offset);
