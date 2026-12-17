@@ -281,6 +281,8 @@ scripts, set `Resp.Scripting.Enabled` to `false`. Behind PepperX.Warden a script
   values in keys.
 - `pairs` goes through a table in the order in which its keys were added, and so does `cjson.encode`. Redis follows its hash
   function. Lua promises no order.
+- `x ^ y` can differ in the last of about 17 digits, and `#` of a table with holes can differ after the table has grown. Lua leaves the
+  second one open.
 - There is no script debugger, and Lua bytecode cannot be loaded.
 - In Durable mode, a script can run more than once before it succeeds, `SCRIPT KILL` works after a write, and scripts are
   still there after a restart.

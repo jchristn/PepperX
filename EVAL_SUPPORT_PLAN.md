@@ -459,6 +459,13 @@ Document these in `docs/RESP_API.md`; add to the list only with the maintainer's
 5. `SCRIPT DEBUG` is refused.
 6. Local variables of a function library do not keep their values between calls. Each `FCALL` starts with the values that the
    library had when it was loaded. Redis keeps them in the process until a restart. (Accepted by the maintainer, 2026-12-16.)
+7. The last digit of `^` can differ (about 0.2% of random powers in the Alpine image), because the C libraries round differently.
+8. `#` of a table with holes can differ after the table has grown. Lua leaves the value open.
+9. In Durable mode, what a script writes counts toward its memory limit until the commit: about 50 MiB of strings at the default 64 MiB.
+10. What one command returns to a script counts toward the same limit: about 225,000 items of 100 bytes at the default.
+11. Extreme requests are refused: more than 67,108,864 empty time-series rows per series, and random-member counts below -1,073,741,823.
+
+Numbers 7 to 11 were accepted by the maintainer on 2026-12-17.
 
 ## Atomicity and isolation
 
@@ -1398,7 +1405,7 @@ Log:
   - Afterwards: a constructor sizes its array as Lua 5.1 does (300,000 items: 0.25 s, about 12 s before), and `SORT ... ALPHA` compares up
     to a NUL as Redis does (T-SFZ-27 and 28). 411 of 411 cases in the affected suites pass against Redis on amd64.
   - The references are from amd64. Against an arm64 Redis, the NaN, `ldexp`, and geo cases fail because Redis itself answers differently.
-  - **For the maintainer to decide** (new accepted differences): the last digit of `^` (75 of 40,000 random powers in the Alpine image,
+  - **Accepted by the maintainer, 2026-12-17**: the last digit of `^` (75 of 40,000 random powers in the Alpine image,
     0.2%; the C libraries round ties differently), and `#` of a table with holes after it has grown (223 of 3,000 random cases made
     to provoke it; Lua leaves the value open).
   - Open: one early mismatch that was not reproduced (seed 5853546); a kill for another node answers `NOTBUSY` after 1 s when

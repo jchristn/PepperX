@@ -1253,6 +1253,7 @@ Both modes:
 - Scripts: a script blocks its container or its keys instead of the server, and has limits for time, memory, and commands
   ([Lua scripts](#lua-scripts)). Local variables of a function library start again with each call. `pairs` and `cjson.encode` go
   through a table in the order in which its keys were added. There is no script debugger, and bytecode (`string.dump`) is refused.
+  `^` can differ in the last digit, and `#` of a table with holes can give another of the lengths that Lua allows.
 - `FT.*` indexes are per container: they are created in database 0 and only visible from database 0.
   `FT.SUG*` is refused; see [`SEARCH.md`](SEARCH.md#differences-from-redis) for the rest.
 - Keyspace notification flags `o`, `c`, and `m` produce no events, and neither do the flags for hash fields (`S`, `T`, `I`, and
