@@ -328,7 +328,8 @@
     "detected": "Détecté",
     "container": "Conteneur",
     "s3Endpoint": "Point de terminaison S3",
-    "statusDescription": "Description de l'état"
+    "statusDescription": "Description de l'état",
+    "details": "Détails"
   },
   "help": {
     "accountId": "Le compte auquel appartient ce locataire. Laissez vide pour utiliser le compte par défaut.",
@@ -392,6 +393,7 @@
       "objectVersion": "Version d'objet",
       "searchIndex": "Index de recherche",
       "channel": "Canal",
+      "script": "Script",
       "backup": "Sauvegarde",
       "analytics": "Analytique",
       "requestHistory": "Historique des requêtes",
@@ -505,7 +507,8 @@
       "tenantNuked": "Locataire purgé",
       "tenantNukeIncomplete": "Purge du locataire inachevée",
       "userNuked": "Utilisateur purgé",
-      "objectVersionDeleted": "Version d'objet supprimée définitivement"
+      "objectVersionDeleted": "Version d'objet supprimée définitivement",
+      "scriptManaged": "Script ou bibliothèque de fonctions modifiés"
     }
   },
   "pages": {
@@ -821,7 +824,11 @@
     "restartRequired": "Enregistré. Ces éléments nécessitent un redémarrage pour prendre effet : {{fields}}",
     "appliedLive": "Appliqué immédiatement : {{fields}}",
     "sections": {
-      "general": "Général"
+      "general": "Général",
+      "scripting": "Scripts"
+    },
+    "sectionHelp": {
+      "scripting": "Scripts Lua et fonctions via RESP. Tant que enabled est désactivé, Warden refuse toutes les commandes de script. Chaque champ s'applique immédiatement. 0 dans maxConcurrentPerTenant ou maxDurationMs signifie la limite du nœud."
     },
     "notPersisted": "Appliqué au serveur en cours d'exécution, mais le fichier de paramètres n'a pas pu être écrit ; la modification sera perdue au redémarrage.",
     "s3": {
@@ -853,6 +860,7 @@
     "retry": "Relancer",
     "completed": "Terminé. Tout ce qui est listé ci-dessous a été supprimé. Un enregistrement d'audit de cette action est conservé.",
     "incompleteTitle": "Inachevé.",
+    "scriptFailures": "Les scripts et bibliothèques de fonctions n'ont pas pu être supprimés de ces nœuds :",
     "incompleteMessage_one": "{{count}} conteneur du backend n'a pas pu être supprimé. Le locataire est désactivé et conservé ; relancez la purge pour terminer.",
     "incompleteMessage_other": "{{count}} conteneurs du backend n'ont pas pu être supprimés. Le locataire est désactivé et conservé ; relancez la purge pour terminer.",
     "irreversible": "Cette action est irréversible et il n'y a pas de sauvegarde.",

@@ -64,7 +64,7 @@ relative (S, M, L, XL) and are not time estimates.
 | E8 | Functions: libraries, persistence, backup | E6, E7 | L | Done on branch |
 | E9 | Transactions, events, analytics, telemetry | E6 | M | Done on branch |
 | E10 | Warden | E7, E8, E9 | XL | In progress |
-| E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | Not started |
+| E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | Done on branch |
 | E12 | Differential, client, and fuzz tests | E6 to E11 | L | Not started |
 | E13 | Benchmarks | E11 | M | Not started |
 | E14 | REST, WebSockets, MCP, SDKs, dashboards, Postman | E10 | L | Not started |
@@ -1237,6 +1237,27 @@ Log:
   with a higher epoch. If a commit fails after the copy was written, the copy is one change ahead until the next change.
 - A full restore stores the libraries before the objects and checks all of them first. A conflict answers 409 and changes nothing.
   Libraries that are the same are no conflict. The names of functions are stored after all, so that restoring needs no Lua.
+- 2026-12-16 (separate agent that did not write it): security review of E8 and of what the review of M1 had left out, at `35e0665d`.
+  3 high, 5 medium, and 6 low findings, each reproduced. No crash, no way out of the load environment, no state that leaks between
+  calls, and no read-only function that changed a key (397,000 calls). Forged `NOTIFY` messages, containers deleted during scripts,
+  eviction, and races between two nodes gave no finding. Fixed, with tests T-FUNC-40 to 46:
+  - High: descriptions and the objects of registered functions did not count, so 25 KB of libraries took 3.6 GB. They count now, and
+    the size is stored with the library (migration 13).
+  - High: one stored library that a node could not load made every `FUNCTION` and `FCALL` fail there, `FUNCTION FLUSH` as well. A node now
+    compiles a stored library when one of its functions is called. Only that library's callers see an error.
+  - High: `FUNCTION RESTORE` decompressed everything before it checked the sizes. Now it reads one library at a time, checks the length
+    first, and counts the memory. A data `RESTORE` refuses an impossible compressed length as well.
+  - Medium: the first `FUNCTION LOAD` after a loss of the database overwrote the last copy of the others. They are put back first.
+  - Medium: `FUNCTION RESTORE` had no limit for all libraries together (now 5 s). `FUNCTION KILL` still does not stop it, as in Redis.
+  - Medium: an error of `FUNCTION LOAD` after the commit replaced the replies of the whole `EXEC`. It is now in its own place. Names have
+    a limit of 1,024 characters, because PostgreSQL cannot index longer ones.
+  - Medium: one damaged file in `.functions/` stopped a whole metadata rebuild. It is reported now.
+  - Low: restoring with `Flush` a backup without libraries deleted nothing; `redis.log` at load had no limit and ran again on each call;
+    the replies of `FUNCTION LIST` and `DUMP` did not count as memory.
+- Left as it is: `SELECT` in a read-only function can create the empty container, as a direct `SELECT` and `GET` do. Documented: one function
+  with `SELECT` makes its whole library hold all databases in Memory mode; each `FUNCTION LOAD` rewrites the copy on the extent volume.
+- The review also found that a RESP connection keeps using a container that was deleted and created again. That is older than this work and
+  is fixed separately.
 
 ### E9. Transactions, events, analytics, telemetry
 
@@ -1289,15 +1310,25 @@ Log:
 
 ### E11. Shared path
 
-Status: Not started · Depends on: E6, E9 · Size: M
+Status: Done on branch · Depends on: E6, E9 · Size: M
 
-- [ ] E11.1 Compile-time analysis, with a recorded reason whenever a script is exclusive.
-- [ ] E11.2 Shared execution with the run-time key check and the off switch.
-- [ ] E11.3 Property test: no generated script that reaches an undeclared key is ever classed as shared.
+- [x] E11.1 Compile-time analysis, with a recorded reason whenever a script is exclusive.
+- [x] E11.2 Shared execution with the run-time key check and the off switch.
+- [x] E11.3 Property test: no generated script that reaches an undeclared key is ever classed as shared.
 
 Acceptance: redis-py lock scripts take the shared path; the isolation suites pass with it on and off.
 
 Log:
+- 2026-12-16. A parser accepts only constructs known to be harmless and gives every other script a reason, which is on the
+  `script.execute` span. It accepts `ipairs(KEYS)` and `unpack(KEYS)`. All scripts of redis-py and node-redlock share, and 280 of the 655
+  in the corpus.
+- Key locks are shared by all databases, so a shared script must also be short: no `while`, `repeat`, functions, nested loops, or pattern
+  matching. Functions of libraries always run alone. Each command is checked again when it runs, before it changes anything.
+- 300,000 generated scripts: 34,831 reached a key that is not declared, and none of them was classed as shared. 30,795 shared ones gave
+  the same result on both paths. Seven deliberate faults in the analyzer: the test finds six, and the sandbox makes the seventh harmless.
+- The script, function, transaction, and isolation suites pass with sharing on and off. T-KSN-25 (eviction, no scripts) fails now and then,
+  also without this change.
+- Commands that wait for the key of a shared script get no `BUSY`, as with `EXEC`. Durable mode is unchanged. Throughput is open (E13).
 
 ### E12. Differential, client, and fuzz tests
 

@@ -8,6 +8,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
+    using PepperX.Core.Scripting.Functions;
     using PepperX.Core.Storage;
 
     /// <summary>
@@ -65,6 +66,20 @@ namespace PepperX.Core.Services
         {
             ArgumentNullException.ThrowIfNull(manifests);
             if (mode == FunctionRestoreModeEnum.Skip) return 0;
+            if (mode == FunctionRestoreModeEnum.Flush)
+            {
+                // Scopes that had no libraries when the backup was made end up without any.
+                List<FunctionLibraryManifest> all = new List<FunctionLibraryManifest>(manifests);
+                foreach (string scope in await _Functions.ReadScopesAsync(token).ConfigureAwait(false))
+                {
+                    if (!all.Exists(manifest => String.Equals(manifest.Scope, scope, StringComparison.Ordinal))) all.Add(new FunctionLibraryManifest { Scope = scope });
+                }
+                manifests = all;
+            }
+            foreach (FunctionLibraryManifest manifest in manifests)
+            {
+                if (await _Functions.ReadEpochAsync(manifest.Scope, token).ConfigureAwait(false) == 0) await FunctionService.RecoverAsync(_Functions, _Storage, manifest.Scope, token).ConfigureAwait(false);
+            }
             foreach (FunctionLibraryManifest manifest in manifests) Merge(await _Functions.ReadAsync(manifest.Scope, token).ConfigureAwait(false), manifest, mode, new List<FunctionLibraryRecord>());
 
             long restored = 0;

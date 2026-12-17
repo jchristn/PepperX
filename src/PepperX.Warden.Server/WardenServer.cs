@@ -434,6 +434,7 @@ namespace PepperX.Warden.Server
                     respOptions.IsTls = _Settings.DataPlane.Resp.Ssl;
                     respOptions.Certificate = _Certificates.Listener(DataPlaneIds.RespListener);
                     respOptions.ListenerPort = _Settings.DataPlane.Resp.Port;
+                    respOptions.Scripting = () => _Settings.Scripting;
                     RespSessions = new RespSessionHandlerFactory(Authentication, Authorization!, RespContainerResolver, respOptions, Audit, _AuthzMonitor, _Logging);
                     host.RegisterTcpHandler(DataPlaneIds.RespHandler, RespSessions);
                 }
@@ -589,6 +590,12 @@ namespace PepperX.Warden.Server
             api.RespIndexes = _ContainerRespIndexes;
             api.Reconciler = _ContainerReconciler;
             if (_ContainerBackend != null) api.TenantNuke = new TenantNukeService(database, _ContainerBackend, _ContainerNamespace, Audit, _AuthzMonitor, _Logging);
+            if (_Settings.DataPlane.Resp.Enabled)
+            {
+                api.Scripts = new ScriptScopeCleaner(_Settings.Backend.RespEndpoints(), () => _Settings.Scripting.Enabled, TimeSpan.FromSeconds(5));
+                if (api.TenantNuke != null) api.TenantNuke.Scripts = api.Scripts;
+            }
+
             api.DataPlane = DataPlane;
             api.Proxy = Proxy;
             api.SettingsFilePath = SettingsFilePath;

@@ -33,6 +33,11 @@ namespace PepperX.Warden.Server.Routes
         /// </summary>
         public const string NukeIncompleteCode = "TenantNukeIncomplete";
 
+        /// <summary>
+        /// The error code when a tenant is not deleted because a node still holds its scripts or function libraries.
+        /// </summary>
+        public const string ScriptsRemainCode = "TenantScriptsRemain";
+
         private const string _Tag = "Tenants";
         private readonly ManagementApi _Api;
         private readonly TenantService _Tenants;
@@ -56,7 +61,7 @@ namespace PepperX.Warden.Server.Routes
         {
             _Api.Delete(server, "/v1.0/tenants/{tenantGuid}/nuke", r => _Api.HandleAsync(r, c => NukeAsync(c, r)), o => ManagementOpenApi.Tenant(o)
                 .WithTag(_Tag)
-                .WithDescription("System administrators only. Delete the tenant and everything it owns: backend containers and their data in PepperX, container and RESP index mappings, users, credentials, sessions, roles, permissions, assignments, credential scopes, request history, and audit records. Confirm with ?confirm=<tenantGuid> or a body {\"confirm\": \"<tenantGuid>\"}. Protected tenants are refused. Resumable, not idempotent: when a backend container cannot be deleted the tenant stays (disabled) and the 503 body's details list what remains; run it again to finish. Once a nuke has completed the tenant is gone, so repeating it answers 404. One system audit record with the counts survives.")
+                .WithDescription("System administrators only. Delete the tenant and everything it owns: backend containers and their data in PepperX, container and RESP index mappings, users, credentials, sessions, roles, permissions, assignments, credential scopes, request history, and audit records. Confirm with ?confirm=<tenantGuid> or a body {\"confirm\": \"<tenantGuid>\"}. Protected tenants are refused. Resumable, not idempotent: when a backend container cannot be deleted, or with scripting enabled a node keeps the tenant's scripts, the tenant stays (disabled) and the 503 body's details list what remains; run it again to finish. Once a nuke has completed the tenant is gone, so repeating it answers 404. One system audit record with the counts survives.")
                 .WithParameter(OpenApiParameterMetadata.Query("confirm", "The tenant ID, echoed", false, null))
                 .WithRequestBody(OpenApiRequestBodyMetadata.Json(OpenApiSchemaMetadata.CreateRef(nameof(TenantNukeRequest)), "Confirmation", false))
                 .WithResponse(200, OpenApiResponseMetadata.Json("Nuked", OpenApiSchemaMetadata.CreateRef(nameof(TenantNukeResult))))
@@ -125,6 +130,18 @@ namespace PepperX.Warden.Server.Routes
                 throw new ManagementException(409, HasContainersCode, "The tenant still has " + containers + " container(s). Delete or release them first, or nuke the tenant.", details);
             }
 
+            IScriptScopeCleaner? scripts = _Api.Scripts;
+            if (scripts != null)
+            {
+                List<string> failures = await scripts.RemoveAsync(id, request.CancellationToken).ConfigureAwait(false);
+                if (failures.Count > 0 && scripts.IsRequired)
+                {
+                    throw new ManagementException(503, ScriptsRemainCode, "The tenant was not deleted: its scripts and functions could not be removed from " + failures.Count + " node(s). Delete it again.", failures);
+                }
+
+                foreach (string failure in failures) _Api.Logging?.Warn("[TenantRoutes] scripts of deleted tenant " + id + " may remain: " + failure);
+            }
+
             await _Api.Database.Tenants.PurgeAuxiliaryAsync(id, request.CancellationToken).ConfigureAwait(false);
             await _Tenants.DeleteAsync(id, request.CancellationToken).ConfigureAwait(false);
             await _Api.NotifyAsync(id, request.CancellationToken).ConfigureAwait(false);
@@ -147,7 +164,7 @@ namespace PepperX.Warden.Server.Routes
             TenantNukeResult result = await nuke.NukeAsync(context, id, request.CancellationToken).ConfigureAwait(false);
             if (!result.Completed)
             {
-                throw new ManagementException(503, NukeIncompleteCode, result.RemainingContainers.Count + " backend container(s) could not be deleted. The tenant is disabled and kept; run the nuke again.", result);
+                throw new ManagementException(503, NukeIncompleteCode, result.RemainingContainers.Count + " backend container(s) could not be deleted, and " + result.ScriptFailures.Count + " node(s) may still hold the tenant's scripts. The tenant is disabled and kept; run the nuke again.", result);
             }
 
             // The tenant is gone: record this request's history at system level so no row points at it.

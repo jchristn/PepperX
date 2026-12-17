@@ -711,24 +711,59 @@ namespace PepperX.Core.Storage.Disk
             EnsureDirectory(dir);
             Directory.CreateDirectory(_TempDir);
 
-            // A scope can hold any character, so the file is named by its hash.
-            string name = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.Scope)));
+            string name = FunctionManifestName(manifest.Scope);
             string temp = Path.Combine(_TempDir, name + "." + Guid.NewGuid().ToString("N") + ".functions.tmp");
             await WriteTextDurablyAsync(temp, Path.Combine(dir, name + ".json"), _Serializer.SerializeJson(manifest, true) ?? "{}", token).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
-        public async Task<IReadOnlyList<FunctionLibraryManifest>> ReadAllFunctionManifestsAsync(CancellationToken token = default)
+        public async Task<FunctionLibraryManifest?> ReadFunctionManifestAsync(string scope, CancellationToken token = default)
         {
+            ArgumentNullException.ThrowIfNull(scope);
+            string path = Path.Combine(_Root, _FunctionDirName, FunctionManifestName(scope) + ".json");
+            return File.Exists(path) ? await ReadFunctionManifestFileAsync(path, new List<string>(), token).ConfigureAwait(false) : null;
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<FunctionLibraryManifest>> ReadAllFunctionManifestsAsync(ICollection<string> problems, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(problems);
             List<FunctionLibraryManifest> manifests = new List<FunctionLibraryManifest>();
             string dir = Path.Combine(_Root, _FunctionDirName);
             if (!Directory.Exists(dir)) return manifests;
             foreach (string path in Directory.EnumerateFiles(dir, "*.json"))
             {
-                FunctionLibraryManifest? manifest = _Serializer.DeserializeJson<FunctionLibraryManifest>(await File.ReadAllTextAsync(path, token).ConfigureAwait(false));
+                FunctionLibraryManifest? manifest = await ReadFunctionManifestFileAsync(path, problems, token).ConfigureAwait(false);
                 if (manifest != null) manifests.Add(manifest);
             }
             return manifests;
+        }
+
+        // A scope can hold any character, so the file is named by its hash.
+        private static string FunctionManifestName(string scope)
+        {
+            return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(scope)));
+        }
+
+        private async Task<FunctionLibraryManifest?> ReadFunctionManifestFileAsync(string path, ICollection<string> problems, CancellationToken token)
+        {
+            string problem = "it is empty";
+            try
+            {
+                FunctionLibraryManifest? manifest = _Serializer.DeserializeJson<FunctionLibraryManifest>(await File.ReadAllTextAsync(path, token).ConfigureAwait(false));
+                if (manifest != null)
+                {
+                    HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
+                    manifest.Libraries.RemoveAll(library => library == null || library.Name.Length == 0 || library.Code.Length == 0 || library.Functions.Contains(null!) || !names.Add(library.Name));
+                    return manifest;
+                }
+            }
+            catch (Exception e) when (e is System.Text.Json.JsonException || e is ArgumentException || e is IOException || e is UnauthorizedAccessException)
+            {
+                problem = e.Message;
+            }
+            problems.Add("Unreadable function libraries at " + path + ": " + problem);
+            return null;
         }
 
         /// <summary>

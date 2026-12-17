@@ -1,5 +1,6 @@
 namespace PepperX.Warden.Server.DataPlane.Resp
 {
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Security;
@@ -32,5 +33,14 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         /// <returns>The target, or null when the tenant has no such container and the principal may not create it, or
         /// the name is invalid or reserved.</returns>
         Task<RespContainerTarget?> ResolveNameAsync(RequestContext context, string name, CancellationToken token);
+
+        /// <summary>
+        /// Every database index of the caller's tenant that selects a container now. Creates nothing and checks no
+        /// permission.
+        /// </summary>
+        /// <param name="context">The authenticated connection, as for <see cref="ResolveIndexAsync"/>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The targets by index. Never null.</returns>
+        Task<SortedDictionary<int, RespContainerTarget>> ListIndexesAsync(RequestContext context, CancellationToken token);
     }
 }

@@ -89,6 +89,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
         }
 
         private const string _Header = "[WebsocketInterceptor] ";
+        private const string _Unreadable = "The message must be one JSON object with no repeated property.";
         private const string _SessionClosedReason = "Session expired or revoked.";
         private readonly WebsocketInterceptorFactory _Owner;
         private readonly WebsocketConnectionState _State;
@@ -119,11 +120,11 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             ArgumentNullException.ThrowIfNull(message);
             if (_Closed) return WebSocketVerdict.Close(SessionClosedCode, _SessionClosedReason);
             JsonObject? obj = WebsocketEnvelope.ParseObject(message.Payload.Span);
-            if (_State.IsRaw) return await RawClientAsync(obj, token).ConfigureAwait(false);
+            if (_State.IsRaw) return await RawClientAsync(obj, message.Payload, token).ConfigureAwait(false);
             if (obj == null)
             {
                 _State.CountCommand(false);
-                return Reply(WebsocketOperations.BadRequest("The message must be one JSON object with no repeated property.").Reply!, WebsocketEnvelope.LooseRequestId(message.Payload.Span));
+                return Reply(WebsocketOperations.BadRequest(_Unreadable).Reply!, WebsocketEnvelope.LooseRequestId(message.Payload.Span));
             }
 
             string? problem;
@@ -291,13 +292,14 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             WardenTelemetry.ConnectionClosed(ProtocolEnum.WebSocket);
         }
 
-        private async Task<WebSocketVerdict> RawClientAsync(JsonObject? obj, CancellationToken token)
+        private async Task<WebSocketVerdict> RawClientAsync(JsonObject? obj, ReadOnlyMemory<byte> payload, CancellationToken token)
         {
-            // A system administrator without a tenant: classified and authorized, forwarded unchanged (Q9).
+            // A system administrator without a tenant: classified and authorized, forwarded unchanged (Q9). What Warden
+            // cannot read it cannot classify, and the node's reader is more lenient, so that is refused, not forwarded.
             if (obj == null)
             {
                 _State.CountCommand(false);
-                return WebSocketVerdict.Forward();
+                return Reply(WebsocketOperations.BadRequest(_Unreadable).Reply!, WebsocketEnvelope.LooseRequestId(payload.Span));
             }
 
             string? problem;
@@ -305,7 +307,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             if (problem != null)
             {
                 _State.CountCommand(false);
-                return WebSocketVerdict.Forward();
+                return Reply(WebsocketOperations.BadRequest(problem).Reply!, request.ClientRequestId);
             }
 
             RequestContext context = NewContext(request.Operation);

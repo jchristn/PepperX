@@ -2,6 +2,8 @@ namespace PepperX.Core.Scripting.Functions
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
+    using System.Globalization;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database.Interfaces;
@@ -28,6 +30,7 @@ namespace PepperX.Core.Scripting.Functions
 
         private const int _MaxAttempts = 20;
         private const int _CachedBytesFactor = 4;
+        private static readonly TimeSpan _RestoreDuration = TimeSpan.FromSeconds(5);
 
         private readonly ScriptHost _Host;
         private readonly ScriptingSettings _Settings;
@@ -64,16 +67,15 @@ namespace PepperX.Core.Scripting.Functions
         #region Internal-Methods
 
         /// <summary>
-        /// The libraries of a scope as they are now. The caller has a script slot, because this can compile.
+        /// The libraries of a scope as they are now. Those that this node has not used yet are not compiled, so that one that fails
+        /// or takes long concerns only its own callers.
         /// </summary>
         /// <param name="scope">Script scope.</param>
-        /// <param name="limits">Limits for the compilation.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Catalog.</returns>
-        internal async Task<FunctionCatalog> CurrentAsync(string scope, ScriptLimits limits, CancellationToken token)
+        internal async Task<FunctionCatalog> CurrentAsync(string scope, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(scope);
-            ArgumentNullException.ThrowIfNull(limits);
             FunctionCatalog known = Cached(scope);
             if (_Store == null) return known;
             if (await _Store.ReadEpochAsync(scope, token).ConfigureAwait(false) == known.Epoch) return known;
@@ -83,12 +85,65 @@ namespace PepperX.Core.Scripting.Functions
             foreach (FunctionLibraryRecord entry in stored.Libraries)
             {
                 FunctionLibrary? same = known.Libraries.GetValueOrDefault(entry.Name);
-                if (same == null || !same.Source.AsSpan().SequenceEqual(entry.Code)) same = await CompileAsync(entry.Code, limits, token).ConfigureAwait(false);
+                if (same == null || !same.Source.AsSpan().SequenceEqual(entry.Code)) same = new FunctionLibrary(entry);
                 libraries.Add(same);
             }
-            FunctionCatalog catalog = new FunctionCatalog(stored.Epoch, libraries);
+            FunctionCatalog catalog = new FunctionCatalog(stored.Epoch, libraries, Array.Empty<FunctionLibrary>());
             Keep(scope, catalog);
             return catalog;
+        }
+
+        /// <summary>
+        /// Find a function and compile its library if this node has not used it yet. The caller has a script slot.
+        /// </summary>
+        /// <param name="scope">Script scope.</param>
+        /// <param name="catalog">Libraries of the scope.</param>
+        /// <param name="name">Function name in any letter case.</param>
+        /// <param name="limits">Limits.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The function, or null when there is none.</returns>
+        /// <exception cref="CommandException">This node cannot load the library.</exception>
+        internal async Task<ScriptDefinition?> FindAsync(string scope, FunctionCatalog catalog, string name, ScriptLimits limits, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(catalog);
+            FunctionLibrary? library = catalog.Owner(name);
+            if (library == null) return null;
+            return (await CompiledAsync(scope, library, limits, token).ConfigureAwait(false)).Functions.GetValueOrDefault(name);
+        }
+
+        /// <summary>
+        /// The compiled form of a library. The caller has a script slot.
+        /// </summary>
+        /// <param name="scope">Script scope.</param>
+        /// <param name="library">Library.</param>
+        /// <param name="limits">Limits.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Compiled library.</returns>
+        /// <exception cref="CommandException">This node cannot load the library.</exception>
+        internal async Task<FunctionLibrary> CompiledAsync(string scope, FunctionLibrary library, ScriptLimits limits, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(scope);
+            ArgumentNullException.ThrowIfNull(library);
+            if (library.Code != null) return library;
+            FunctionLibrary? known = Cached(scope).Libraries.GetValueOrDefault(library.Name);
+            if (known != null && known.Code != null && ReferenceEquals(known.Source, library.Source)) return known;
+
+            FunctionLibrary compiled;
+            try
+            {
+                compiled = await _Host.CompileLibraryAsync(library.Source, FunctionLibraryHeader.Parse(library.Source), limits, true, token).ConfigureAwait(false);
+            }
+            catch (CommandException e)
+            {
+                string reason = e.Message.StartsWith("ERR ", StringComparison.Ordinal) ? e.Message.Substring(4) : e.Message;
+                throw new CommandException("ERR this node cannot load the function library '" + library.Name + "': " + reason);
+            }
+            lock (_Sync)
+            {
+                if (_Catalogs.TryGetValue(scope, out LinkedListNode<KeyValuePair<string, FunctionCatalog>>? node) && node.Value.Value.Libraries.GetValueOrDefault(library.Name) == library)
+                    Set(scope, node.Value.Value.WithCompiled(compiled));
+            }
+            return compiled;
         }
 
         /// <summary>
@@ -113,11 +168,10 @@ namespace PepperX.Core.Scripting.Functions
         /// </summary>
         /// <param name="scope">Script scope.</param>
         /// <param name="edit">Gives the new catalog. It must not have side effects.</param>
-        /// <param name="limits">Limits for compiling what other nodes have stored.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
         /// <exception cref="CommandException">The edit is refused.</exception>
-        internal async Task ChangeAsync(string scope, Func<FunctionCatalog, FunctionCatalog> edit, ScriptLimits limits, CancellationToken token)
+        internal async Task ChangeAsync(string scope, Func<FunctionCatalog, FunctionCatalog> edit, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(scope);
             ArgumentNullException.ThrowIfNull(edit);
@@ -126,7 +180,7 @@ namespace PepperX.Core.Scripting.Functions
             await turn.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                await ChangeInTurnAsync(scope, edit, limits, token).ConfigureAwait(false);
+                await ChangeInTurnAsync(scope, edit, token).ConfigureAwait(false);
             }
             finally
             {
@@ -145,8 +199,8 @@ namespace PepperX.Core.Scripting.Functions
         internal Task<FunctionLibrary> CompileAsync(byte[] source, ScriptLimits limits, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(source);
-            if (source.Length > _Settings.MaxScriptBytes) throw new CommandException("ERR the library has " + source.Length + " bytes; the limit is " + _Settings.MaxScriptBytes + " (Resp.Scripting.MaxScriptBytes)");
-            return _Host.CompileLibraryAsync(source, FunctionLibraryHeader.Parse(source), limits, token);
+            if (source.Length > _Settings.MaxScriptBytes) throw TooLong(source.Length, _Settings.MaxScriptBytes);
+            return _Host.CompileLibraryAsync(source, FunctionLibraryHeader.Parse(source), limits, false, token);
         }
 
         /// <summary>
@@ -154,21 +208,61 @@ namespace PepperX.Core.Scripting.Functions
         /// </summary>
         /// <param name="payload">Payload.</param>
         /// <param name="limits">Limits.</param>
+        /// <param name="memory">Counts the libraries until the command has ended.</param>
+        /// <param name="owner">Owner of that memory.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Libraries, which have different names and functions.</returns>
         /// <exception cref="CommandException">The payload or a library is not valid.</exception>
-        internal async Task<List<FunctionLibrary>> DecodeAsync(byte[] payload, ScriptLimits limits, CancellationToken token)
+        internal async Task<List<FunctionLibrary>> DecodeAsync(byte[] payload, ScriptLimits limits, ScriptReplyMemory memory, ScriptAdmission owner, CancellationToken token)
         {
             List<FunctionLibrary> libraries = new List<FunctionLibrary>();
             HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
-            foreach (byte[] source in FunctionPayload.Decode(payload))
+            TimeSpan most = limits.MaxDuration < _RestoreDuration ? limits.MaxDuration : _RestoreDuration;
+            long start = Stopwatch.GetTimestamp();
+            long bytes = 0;
+            foreach (byte[] source in FunctionPayload.Decode(payload, _Settings.MaxScriptBytes))
             {
+                limits.MaxDuration = most - Stopwatch.GetElapsedTime(start);
+                if (limits.MaxDuration <= TimeSpan.Zero) throw new CommandException("ERR FUNCTION RESTORE timeout: the libraries took longer than " + most.TotalMilliseconds.ToString("0", CultureInfo.InvariantCulture) + " ms to load");
                 string name = FunctionLibraryHeader.Parse(source).Name;
                 if (!names.Add(name)) throw Exists(name);
-                libraries.Add(await CompileAsync(source, limits, token).ConfigureAwait(false));
+                FunctionLibrary library = await CompileAsync(source, limits, token).ConfigureAwait(false);
+                bytes += library.Size;
+                if (bytes > _Settings.MaxCacheBytes) throw NoRoom();
+                if (library.Size > owner.Memory.Capacity - owner.Memory.ReservedBytes) throw new CommandException("ERR the scripts of this node use too much memory to restore the libraries now; try again");
+                memory.Add(owner, library.Size);
+                libraries.Add(library);
             }
-            FunctionCatalog together = new FunctionCatalog(0, libraries);
+            FunctionCatalog together = new FunctionCatalog(0, Array.Empty<FunctionLibrary>(), libraries);
             return libraries;
+        }
+
+        /// <summary>
+        /// The error for a source that is too long.
+        /// </summary>
+        /// <param name="length">Its bytes.</param>
+        /// <param name="limit">Most bytes.</param>
+        /// <returns>Exception.</returns>
+        internal static CommandException TooLong(long length, int limit)
+        {
+            return new CommandException("ERR the library has " + length + " bytes; the limit is " + limit + " (Resp.Scripting.MaxScriptBytes)");
+        }
+
+        /// <summary>
+        /// Put back the libraries of a scope from the extent volume when the database does not know the scope, as after a loss of the
+        /// metadata. Without this, the first change would overwrite their last copy.
+        /// </summary>
+        /// <param name="store">Stored libraries, which do not have the scope.</param>
+        /// <param name="storage">Extent storage.</param>
+        /// <param name="scope">Script scope.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when there were any.</returns>
+        internal static async Task<bool> RecoverAsync(IFunctionMethods store, IExtentStorageDriver storage, string scope, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(store);
+            ArgumentNullException.ThrowIfNull(storage);
+            FunctionLibraryManifest? kept = await storage.ReadFunctionManifestAsync(scope, token).ConfigureAwait(false);
+            return kept != null && kept.Libraries.Count > 0 && await store.RebuildAsync(kept, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -193,7 +287,7 @@ namespace PepperX.Core.Scripting.Functions
         {
             ArgumentNullException.ThrowIfNull(catalog);
             ArgumentNullException.ThrowIfNull(libraries);
-            if (policy == FunctionRestorePolicyEnum.Flush) return new FunctionCatalog(catalog.Epoch + 1, libraries);
+            if (policy == FunctionRestorePolicyEnum.Flush) return new FunctionCatalog(catalog.Epoch + 1, Array.Empty<FunctionLibrary>(), libraries);
             return catalog.With(libraries, policy == FunctionRestorePolicyEnum.Replace);
         }
 
@@ -201,14 +295,14 @@ namespace PepperX.Core.Scripting.Functions
 
         #region Private-Methods
 
-        private async Task ChangeInTurnAsync(string scope, Func<FunctionCatalog, FunctionCatalog> edit, ScriptLimits limits, CancellationToken token)
+        private async Task ChangeInTurnAsync(string scope, Func<FunctionCatalog, FunctionCatalog> edit, CancellationToken token)
         {
             for (int attempt = 0; attempt < _MaxAttempts; attempt++)
             {
-                FunctionCatalog before = await CurrentAsync(scope, limits, token).ConfigureAwait(false);
+                FunctionCatalog before = await CurrentAsync(scope, token).ConfigureAwait(false);
+                if (before.Epoch == 0 && _Store != null && _Storage != null && await RecoverAsync(_Store, _Storage, scope, token).ConfigureAwait(false)) continue;
                 FunctionCatalog after = edit(before);
-                if (after.Bytes > _Settings.MaxCacheBytes && after.Bytes > before.Bytes)
-                    throw new CommandException("ERR there is no room for another library; they may have " + _Settings.MaxCacheBytes + " bytes in all (Resp.Scripting.MaxCacheBytes)");
+                if (after.Bytes > _Settings.MaxCacheBytes && after.Bytes > before.Bytes) throw NoRoom();
                 if (_Store == null)
                 {
                     if (TryReplace(scope, before, after)) return;
@@ -232,11 +326,14 @@ namespace PepperX.Core.Scripting.Functions
             throw new CommandException("ERR the function libraries are being changed by others; try again");
         }
 
+        private CommandException NoRoom()
+        {
+            return new CommandException("ERR there is no room for another library; they may have " + _Settings.MaxCacheBytes + " bytes in all (Resp.Scripting.MaxCacheBytes)");
+        }
+
         private static FunctionLibraryRecord ToRecord(FunctionLibrary library)
         {
-            FunctionLibraryRecord record = new FunctionLibraryRecord { Name = library.Name, Code = library.Source };
-            foreach (ScriptDefinition function in library.Functions.Values) record.Functions.Add(function.Label);
-            return record;
+            return new FunctionLibraryRecord { Name = library.Name, Code = library.Source, Size = library.Size, Functions = new List<string>(library.FunctionNames) };
         }
 
         // The database holds the lock of the scope meanwhile, so an older copy never replaces a newer one. If the commit fails after

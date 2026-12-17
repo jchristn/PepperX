@@ -228,6 +228,7 @@ namespace PepperX.Core.Settings
 
             ScriptingSettings scripting = settings.Resp.Scripting;
             scripting.Enabled = OverrideBool("PEPPERX_RESP_SCRIPTING_ENABLED", scripting.Enabled);
+            scripting.SharedPathEnabled = OverrideBool("PEPPERX_RESP_SCRIPTING_SHARED_PATH_ENABLED", scripting.SharedPathEnabled);
             scripting.BusyReplyThresholdMs = OverrideInt("PEPPERX_RESP_SCRIPTING_BUSY_REPLY_THRESHOLD_MS", scripting.BusyReplyThresholdMs);
             scripting.MaxDurationMs = OverrideInt("PEPPERX_RESP_SCRIPTING_MAX_DURATION_MS", scripting.MaxDurationMs);
             scripting.MaxConcurrent = OverrideInt("PEPPERX_RESP_SCRIPTING_MAX_CONCURRENT", scripting.MaxConcurrent);

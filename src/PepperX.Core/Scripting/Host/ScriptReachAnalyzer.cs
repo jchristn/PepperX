@@ -19,14 +19,13 @@ namespace PepperX.Core.Scripting.Host
         /// Analyze a script that compiles.
         /// </summary>
         /// <param name="state">State whose budget pays for the work.</param>
-        /// <param name="source">Source, one character for each byte, without its <c>#!</c> line.</param>
+        /// <param name="tokens">The script's tokens, see <see cref="Scan"/>.</param>
         /// <returns>Why the script may leave its database, or null when it cannot.</returns>
-        internal static string? Analyze(LuaState state, string source)
+        internal static string? Analyze(LuaState state, List<Token> tokens)
         {
             ArgumentNullException.ThrowIfNull(state);
-            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(tokens);
 
-            List<Token> tokens = Scan(state, source);
             HashSet<string> aliases = new HashSet<string>(StringComparer.Ordinal);
             HashSet<int> declarations = new HashSet<int>();
             for (int i = 0; i + 5 < tokens.Count; i++)
@@ -82,12 +81,16 @@ namespace PepperX.Core.Scripting.Host
             return null;
         }
 
-        #endregion
-
-        #region Private-Methods
-
-        private static List<Token> Scan(LuaState state, string source)
+        /// <summary>
+        /// Split a script that compiles into its tokens.
+        /// </summary>
+        /// <param name="state">State whose budget pays for the work.</param>
+        /// <param name="source">Source, one character for each byte, without its <c>#!</c> line.</param>
+        /// <returns>Tokens, without the one for the end.</returns>
+        internal static List<Token> Scan(LuaState state, string source)
         {
+            ArgumentNullException.ThrowIfNull(state);
+            ArgumentNullException.ThrowIfNull(source);
             List<Token> tokens = new List<Token>();
             using StringInternPool names = new StringInternPool(4);
             Scanner scanner = new Scanner
@@ -116,6 +119,10 @@ namespace PepperX.Core.Scripting.Host
             }
             return tokens;
         }
+
+        #endregion
+
+        #region Private-Methods
 
         private static bool IsCall(List<Token> tokens, int index)
         {

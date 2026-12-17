@@ -2,6 +2,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 {
     using System;
     using System.Security.Cryptography.X509Certificates;
+    using PepperX.Warden.Server.Settings;
 
     /// <summary>
     /// Settings of the RESP data plane (W12) taken from Warden's settings when the handler factory is built.
@@ -79,6 +80,25 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             }
         }
 
+        /// <summary>
+        /// Reads the scripting settings, which can change while connections are open. The default answers settings with
+        /// scripting off. Never null.
+        /// </summary>
+        /// <exception cref="ArgumentNullException">The value is null.</exception>
+        public Func<ScriptingSettings> Scripting
+        {
+            get
+            {
+                return _Scripting;
+            }
+            set
+            {
+                _Scripting = value ?? throw new ArgumentNullException(nameof(Scripting));
+            }
+        }
+
+        private static readonly ScriptingSettings _ScriptingOff = new ScriptingSettings();
+        private Func<ScriptingSettings> _Scripting = () => _ScriptingOff;
         private int _DatabasesPerTenant = 16;
         private long _MaxRequestBytes = 512L * 1024 * 1024 + 65536;
         private int _TlsHandshakeTimeoutMs = 10000;

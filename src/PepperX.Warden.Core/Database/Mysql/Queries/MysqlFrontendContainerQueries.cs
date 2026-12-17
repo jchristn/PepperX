@@ -36,6 +36,11 @@ namespace PepperX.Warden.Core.Database.Mysql.Queries
         public const string SelectByBackendNames = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers WHERE backendname IN ({0})";
 
         /// <summary>
+        /// Select a tenant's records by several frontend names; <c>{0}</c> is the parameter list.
+        /// </summary>
+        public const string SelectByNames = "SELECT guid, tenantguid, name, backendname, createdbyguid, state, active, createdutc, lastupdateutc FROM containers WHERE tenantguid = @tenantguid AND name IN ({0})";
+
+        /// <summary>
         /// Compare-and-set the state; reports the row it changed.
         /// </summary>
         public const string Transition = "UPDATE containers SET state = @tostate, lastupdateutc = @now WHERE tenantguid = @tenantguid AND guid = @guid AND state = @fromstate";

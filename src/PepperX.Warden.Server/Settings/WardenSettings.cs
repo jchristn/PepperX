@@ -80,6 +80,11 @@ namespace PepperX.Warden.Server.Settings
         public BootstrapSettings Bootstrap { get { return _Bootstrap; } set { _Bootstrap = value ?? new BootstrapSettings(); } }
 
         /// <summary>
+        /// Lua scripts and functions over RESP. Never null.
+        /// </summary>
+        public ScriptingSettings Scripting { get { return _Scripting; } set { _Scripting = value ?? new ScriptingSettings(); } }
+
+        /// <summary>
         /// Settings paths set by environment variables (for example <c>Database.Type</c>), reported by the settings
         /// API. Not stored in the file. Never null.
         /// </summary>
@@ -100,5 +105,6 @@ namespace PepperX.Warden.Server.Settings
         private WardenTelemetrySettings _Telemetry = new WardenTelemetrySettings();
         private ShutdownSettings _Shutdown = new ShutdownSettings();
         private BootstrapSettings _Bootstrap = new BootstrapSettings();
+        private ScriptingSettings _Scripting = new ScriptingSettings();
     }
 }

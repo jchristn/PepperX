@@ -219,7 +219,7 @@ namespace PepperX.Core.Scripting.Host
             context.State.Budget.Spend(_MaxLogLength);
             if (context.State.GlobalState.HostData is FunctionLoader loader)
             {
-                if (loader.AllowLog) loader.Server.Log(number, loader.Library, message.ToString());
+                if (loader.AllowLog && loader.Messages++ < _MaxMessages) loader.Server.Log(number, loader.Library, message.ToString());
                 return new ValueTask<int>(context.Return());
             }
             ScriptRun run = Run(context);
@@ -323,6 +323,7 @@ namespace PepperX.Core.Scripting.Host
 
             context.State.Budget.Spend(name.Length);
             if (!FunctionLibraryHeader.IsValidName(name)) throw Raise(context, FunctionLibraryHeader.InvalidName);
+            if (name.Length > FunctionLibraryHeader.MaxNameLength) throw Raise(context, FunctionLibraryHeader.NameTooLong);
             loader.Add(new FunctionDefinition(name, description, flags), callback);
             return new ValueTask<int>(context.Return());
         }

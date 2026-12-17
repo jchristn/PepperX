@@ -25,6 +25,11 @@ namespace PepperX.Core.Scripting
         /// <summary>Why the script may leave the database that it starts in, or null when it cannot.</summary>
         internal string? ReachReason { get; }
 
+        /// <summary>
+        /// Why the script has to run alone in its database, or null when it touches only the keys that its caller declares.
+        /// </summary>
+        internal string? ExclusiveReason { get; }
+
         #endregion
 
         #region Constructors-and-Factories
@@ -35,7 +40,8 @@ namespace PepperX.Core.Scripting
         /// <param name="name">Name in error messages.</param>
         /// <param name="prototype">Compiled code.</param>
         /// <param name="reachReason">Why the script may leave its database, or null when it cannot.</param>
-        internal CompiledScript(string name, Prototype prototype, string? reachReason)
+        /// <param name="exclusiveReason">Why the script has to run alone in its database, or null when its keys are enough.</param>
+        internal CompiledScript(string name, Prototype prototype, string? reachReason, string? exclusiveReason)
         {
             ArgumentException.ThrowIfNullOrEmpty(name);
             ArgumentNullException.ThrowIfNull(prototype);
@@ -43,6 +49,7 @@ namespace PepperX.Core.Scripting
             Prototype = prototype;
             Size = Measure(prototype, new HashSet<string>(ReferenceEqualityComparer.Instance));
             ReachReason = reachReason;
+            ExclusiveReason = reachReason ?? exclusiveReason;
         }
 
         #endregion

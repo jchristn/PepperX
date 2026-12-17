@@ -28,6 +28,7 @@ namespace Test.Shared.Suites.Warden
                     WardenSigningVectorsSuite.Build(),
                     WardenDataPlaneSuite.Build(),
                     WardenRespSuite.Build(),
+                    WardenScriptSuite.Build(),
                     WardenLeaseSuite.Build(),
                     WardenSharedStateSuite.Build(),
                     WardenAuthorizationSuite.Build(),
@@ -52,6 +53,7 @@ namespace Test.Shared.Suites.Warden
                     WardenExampleDataSuite.Build(),
                     WardenBalanceSuite.Build(),
                     WardenBreachSuite.Build(),
+                    WardenJsonAmbiguitySuite.Build(),
                     WardenVersioningSuite.Build()
                 };
             }

@@ -328,7 +328,8 @@
     "detected": "Detectado",
     "container": "Contenedor",
     "s3Endpoint": "Endpoint S3",
-    "statusDescription": "Descripción del estado"
+    "statusDescription": "Descripción del estado",
+    "details": "Detalles"
   },
   "help": {
     "accountId": "La cuenta a la que pertenece este inquilino. Déjalo vacío para usar la cuenta predeterminada.",
@@ -392,6 +393,7 @@
       "objectVersion": "Versión de objeto",
       "searchIndex": "Índice de búsqueda",
       "channel": "Canal",
+      "script": "Script",
       "backup": "Copia de seguridad",
       "analytics": "Analítica",
       "requestHistory": "Historial de solicitudes",
@@ -505,7 +507,8 @@
       "tenantNuked": "Inquilino eliminado por completo",
       "tenantNukeIncomplete": "Eliminación del inquilino incompleta",
       "userNuked": "Usuario eliminado por completo",
-      "objectVersionDeleted": "Versión de objeto eliminada definitivamente"
+      "objectVersionDeleted": "Versión de objeto eliminada definitivamente",
+      "scriptManaged": "Script o biblioteca de funciones modificados"
     }
   },
   "pages": {
@@ -821,7 +824,11 @@
     "restartRequired": "Guardado. Estos cambios requieren un reinicio para aplicarse: {{fields}}",
     "appliedLive": "Aplicado ahora: {{fields}}",
     "sections": {
-      "general": "General"
+      "general": "General",
+      "scripting": "Scripts"
+    },
+    "sectionHelp": {
+      "scripting": "Scripts Lua y funciones por RESP. Mientras enabled está desactivado, Warden deniega todos los comandos de scripts. Todos los campos se aplican al instante. 0 en maxConcurrentPerTenant o maxDurationMs significa el límite del nodo."
     },
     "notPersisted": "Se aplicó al servidor en ejecución, pero no se pudo escribir el archivo de configuración; el cambio se pierde al reiniciar.",
     "s3": {
@@ -853,6 +860,7 @@
     "retry": "Ejecutar de nuevo",
     "completed": "Listo. Se eliminó todo lo que aparece abajo. Se conserva un registro de auditoría de esta acción.",
     "incompleteTitle": "Sin terminar.",
+    "scriptFailures": "No se pudieron eliminar los scripts ni las bibliotecas de funciones de estos nodos:",
     "incompleteMessage_one": "No se pudo eliminar {{count}} contenedor del backend. El inquilino queda desactivado y se conserva; vuelve a ejecutar la eliminación para terminar.",
     "incompleteMessage_other": "No se pudieron eliminar {{count}} contenedores del backend. El inquilino queda desactivado y se conserva; vuelve a ejecutar la eliminación para terminar.",
     "irreversible": "No se puede deshacer y no hay copia de seguridad.",

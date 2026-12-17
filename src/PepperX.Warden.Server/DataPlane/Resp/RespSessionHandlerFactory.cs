@@ -58,6 +58,11 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             }
         }
 
+        /// <summary>
+        /// The rules for commands inside scripts, per principal.
+        /// </summary>
+        public RespScriptPolicyCache ScriptPolicies { get; }
+
         private readonly AuthzVersionMonitor? _Monitor;
         private readonly ConcurrentDictionary<RespSessionHandler, byte> _Sessions = new ConcurrentDictionary<RespSessionHandler, byte>();
         private bool _Disposed = false;
@@ -88,6 +93,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             Options = options ?? new RespSessionOptions();
             Audit = audit;
             Logging = logging;
+            ScriptPolicies = new RespScriptPolicyCache(new RespScriptPolicyBuilder(Authorization, Resolver));
             _Monitor = monitor;
             if (_Monitor != null) _Monitor.Changed += OnAuthorizationChanged;
         }
@@ -107,6 +113,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         public void Recheck(string scope)
         {
             ArgumentException.ThrowIfNullOrEmpty(scope);
+            ScriptPolicies.Invalidate(scope);
             bool all = String.Equals(scope, AuthzScopes.Global, StringComparison.Ordinal);
             foreach (KeyValuePair<RespSessionHandler, byte> entry in _Sessions)
             {

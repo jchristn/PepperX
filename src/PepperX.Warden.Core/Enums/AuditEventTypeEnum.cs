@@ -309,6 +309,13 @@ namespace PepperX.Warden.Core.Enums
         /// A permanent delete of object versions or delete markers (<c>ObjectVersion:Delete</c>) succeeded on the data
         /// plane. The record's status description names the version IDs.
         /// </summary>
-        ObjectVersionDeleted
+        ObjectVersionDeleted,
+
+        /// <summary>
+        /// A script or function command that loads, removes, restores, or kills (<c>SCRIPT LOAD</c>,
+        /// <c>FUNCTION DELETE</c>). <c>RequestType</c> names the command; the description has the script's SHA1 or the
+        /// library's name, and the size, never the arguments of a call.
+        /// </summary>
+        ScriptManaged
     }
 }

@@ -156,7 +156,7 @@ namespace PepperX.Core.Memory.Engine
             MemoryScriptHold? hold = null;
             foreach (DataTypeTransactionEntry entry in request.Entries)
             {
-                if (entry.Command is not ScriptCommand) continue;
+                if (entry.Command is not ScriptCommand || !entry.Command.IsContainerWide) continue;
                 hold ??= new MemoryScriptHold(null);
                 _Core.FindContainer(entry.Context.Container)?.Gate.SetScriptHold(hold);
             }

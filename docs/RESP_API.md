@@ -190,7 +190,7 @@ A proxy that authorizes commands, such as PepperX.Warden, sees `EVAL` but not th
 
 | Property | Meaning |
 | --- | --- |
-| `Scope` | Required. Scripts and function libraries with the same scope see each other, and no others. Empty for the node's own |
+| `Scope` | Required, at most 128 characters. Scripts and function libraries with the same scope see each other, and no others. Empty for the node's own |
 | `Containers` | The only containers scripts may use. `Database` is the number that `SELECT` in a script uses; leave it out for a container without one. The connection's own container must be listed, or its scripts may run nothing |
 | `CommandSets` | Lists of command names as in `COMMAND LIST`. `Commands` in a container is a position in this list. Whatever is not listed is refused |
 | `AnyDatabase` | Instead of `Containers`: a position in `CommandSets` that applies to every database of the node |
@@ -383,6 +383,11 @@ the rest), are refused for every principal (`-NOPERM '<command>' is not availabl
 commands (`FLUSHALL`, `CONFIG SET`, `CONFIG RESETSTAT`, `CLIENT UNBLOCK`, `FT.CONFIG GET`, and `FT.CONFIG SET`)
 are reserved to system administrators; `INFO`, `CONFIG GET`, and `CLIENT LIST` are too, but Warden answers them
 itself for tenants ([below](#node-wide-commands-answered-by-warden)).
+
+Scripts and functions are refused until an administrator sets `scripting.enabled` on Warden. After that, a script may
+run exactly the commands that its caller may send directly, with a few exceptions, and each tenant has its own scripts
+and libraries. See [`WARDEN.md`](WARDEN.md#scripts-and-functions). `PEPPERX.SCRIPTCONTEXT` and `PEPPERX.SCRIPTDENIALS`
+are always refused through Warden, because Warden uses them itself.
 
 When a principal's session or credential stops being valid (deleted, deactivated, or revoked), Warden writes
 `-ERR Warden closed the connection: its session or credential is no longer valid` and closes the connection.
@@ -985,7 +990,7 @@ A script is atomic. Nothing on any protocol sees or changes what it uses until i
 
 | | Memory mode | Durable mode |
 |---|---|---|
-| While a script runs | Its whole container waits. Other containers go on, unless the script can reach other databases (`SELECT`, `MOVE`, `COPY ... DB`, `FLUSHALL`): then all of them wait. | Only the keys that it has used wait, for reads as well as writes. |
+| While a script runs | Its whole container waits, or only the keys in `KEYS` for [scripts that use no others](#scripts-that-use-only-their-declared-keys). Other containers go on, unless the script can reach other databases (`SELECT`, `MOVE`, `COPY ... DB`, `FLUSHALL`): then all of them wait. | Only the keys that it has used wait, for reads as well as writes. |
 | A command that waits too long | `BUSY`, after `busy-reply-threshold` (5 seconds) | It waits. The script's time limit ends the wait. |
 | A script that raises an error | Keeps what it wrote, as in Redis | Same |
 | A script that is stopped (limit, kill) | Keeps what it wrote | Everything is undone. Inside `MULTI`, so is the whole transaction, and `EXEC` answers `EXECABORT`. |
@@ -1002,6 +1007,31 @@ Things to know when you write scripts:
 - `SCRIPT DEBUG YES` and `SYNC` are refused. There is no debugger.
 - Upgrade every node before applications start to use scripts. Older nodes do not know the commands.
 
+### Scripts that use only their declared keys
+
+In Memory mode a script normally holds its whole container, because it could touch any key. PepperX reads each script when it compiles
+it. If the source shows that the script touches only the keys in `KEYS` and is short, other commands and scripts on other keys run
+at the same time. It is still atomic for its own keys. The lock scripts of redis-py and node-redlock are such scripts.
+
+A script qualifies when all of this holds:
+
+- Every command name is a string in the source, called with `redis.call` or `redis.pcall`, directly, through a local alias
+  (`local call = redis.call`), or with `pcall(redis.call, ...)`.
+- The commands are common ones for single keys, or with a fixed layout of keys (`MGET`, `DEL`, `MSET`, `RENAME`, `SINTERSTORE`).
+  `SORT`, `ZUNIONSTORE`, `SCAN`, `KEYS`, the module commands, and commands that reach other databases do not qualify.
+- Every key is `KEYS[n]`, a local variable that is set once from it, the loop variable of `ipairs(KEYS)`, or `unpack(KEYS)`. A key that
+  the script builds (`KEYS[1] .. ':lock'`) does not qualify: pass it in `KEYS`.
+- `KEYS` and `ARGV` are only read, by index or with `#`, `ipairs`, `pairs`, and `unpack`.
+- The only loops are over `KEYS` or `ARGV`, or have a number up to 10,000 as their end. There is no loop in a loop, no `while` or `repeat`,
+  no function, and no pattern matching or `string.rep`.
+
+Any other script runs alone in its container, as before, and so does every function of a library. The results are the same. In a
+trace, the span `script.execute` has `pepperx.script.shared`, and `pepperx.script.exclusive_reason` when that is false.
+
+In Durable mode there is no difference: scripts lock their keys one by one.
+
+`Resp.Scripting.SharedPathEnabled` set to `false` makes every script run alone in its container.
+
 ### Functions
 
 `FUNCTION LOAD|DELETE|LIST|STATS|DUMP|RESTORE|FLUSH|KILL|HELP`, `FCALL`, and `FCALL_RO` work as in Redis 8.12. `FUNCTION DUMP` writes
@@ -1015,6 +1045,17 @@ values that the library had when it was loaded. In Redis a counter in such a var
 values in keys.
 
 `FUNCTION STATS` shows a function that runs on this node. `FUNCTION KILL` reaches every node, like `SCRIPT KILL`.
+
+- A library may take 500 ms to load, and all libraries of one `FUNCTION RESTORE` 5 seconds together. `MaxDurationMs` can lower both.
+- Names of libraries and functions may have at most 1,024 characters. Redis has no limit.
+- A node compiles a library from another node when one of its functions is called. If that fails, only the functions of that library
+  answer an error, and it can still be listed, replaced, and deleted.
+- In Memory mode, if one function of a library uses `SELECT`, `MOVE`, `COPY ... DB`, or `FLUSHALL`, every function of that library holds
+  all databases while it runs. Put such functions into a library of their own.
+- Every `FUNCTION LOAD` in Durable mode writes the copy of all libraries on the extent volume. With tens of megabytes of libraries that
+  takes a few hundred milliseconds.
+- If the database is lost and the extent volume is not, the first change of the libraries puts the old ones back first, as
+  `rehydrate` does.
 
 The limits are in `Resp.Scripting`:
 
@@ -1031,6 +1072,7 @@ The limits are in `Resp.Scripting`:
 | `MaxReplyDepth` | 128 | Nesting of the reply |
 | `MaxCachedScripts` | 500 | Scripts kept from `EVAL`. The oldest go first; those from `SCRIPT LOAD` stay until `SCRIPT FLUSH` |
 | `MaxCacheBytes` | 64 MiB | Memory of all kept scripts, and separately of all function libraries, compiled. In PostgreSQL it limits the size of the sources, with 512 bytes more for each script |
+| `SharedPathEnabled` | `true` | Memory mode: whether [scripts that use only their declared keys](#scripts-that-use-only-their-declared-keys) run beside other commands |
 | `FunctionDirectory` | empty | Memory mode: directory with function libraries to load at the start |
 
 Other limits have no setting:
@@ -1043,7 +1085,7 @@ Other limits have no setting:
 - `INFO errorstats` counts the error codes that scripts make up, such as `MYERR`, up to 128 different codes. Other codes, and first
   words that are no code (32 characters at most: capital letters, digits, and `_`), are counted as `OTHER`.
 
-The environment variables `PEPPERX_RESP_SCRIPTING_ENABLED`, `_MAX_DURATION_MS`, `_BUSY_REPLY_THRESHOLD_MS`, `_MAX_CONCURRENT`,
+The environment variables `PEPPERX_RESP_SCRIPTING_ENABLED`, `_SHARED_PATH_ENABLED`, `_MAX_DURATION_MS`, `_BUSY_REPLY_THRESHOLD_MS`, `_MAX_CONCURRENT`,
 `_MAX_MEMORY_BYTES`, `_MAX_TOTAL_MEMORY_BYTES`, and `_MAX_COMMANDS` (all with the prefix `PEPPERX_RESP_SCRIPTING`) set the ones
 that operators change most.
 
