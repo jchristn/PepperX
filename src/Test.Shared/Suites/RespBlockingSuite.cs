@@ -201,6 +201,7 @@ d LRANGE {p}l 0 -1
                 {
                     using (RespPushClient a = await Db9Async(server.RespPort, ct).ConfigureAwait(false))
                     {
+                        await a.CommandAsync("CLIENT", "SETNAME", p + "gone").ConfigureAwait(false);
                         string script = "redis.call('SET','" + p + "s','1') while true do end";
                         await a.SendAsync("EVAL", script, "0").ConfigureAwait(false);
                         await a.SendAsync("SET", p + "b", "x").ConfigureAwait(false);
@@ -208,7 +209,7 @@ d LRANGE {p}l 0 -1
                     }
 
                     Check.True(await TestWait.UntilAsync(async () => await check.CommandAsync("EXISTS", p + "b").ConfigureAwait(false) == ":1\r\n", ct).ConfigureAwait(false), "run in database 9");
-                    Check.True(await TestWait.UntilAsync(async () => InfoField(await check.CommandAsync("INFO", "clients").ConfigureAwait(false), "connected_clients") == 1, ct).ConfigureAwait(false), "nothing is left");
+                    Check.True(await TestWait.UntilAsync(async () => !(await check.CommandAsync("CLIENT", "LIST").ConfigureAwait(false)).Contains("name=" + p + "gone", StringComparison.Ordinal), ct).ConfigureAwait(false), "nothing is left");
                     await check.CommandAsync("SELECT", "0").ConfigureAwait(false);
                     Check.Equal(":0\r\n", await check.CommandAsync("EXISTS", p + "b").ConfigureAwait(false), "not in database 0");
                 }
