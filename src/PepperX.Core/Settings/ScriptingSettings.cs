@@ -156,8 +156,8 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
-        /// Most source bytes to keep for each script scope, for scripts and again for function libraries. <c>EVAL</c> scripts are dropped to stay under it, and <c>SCRIPT LOAD</c>
-        /// answers an error when loaded scripts alone reach it. Range: 1 MiB to 16 GiB. Default: 64 MiB.
+        /// Most bytes to keep for each script scope, for scripts and again for function libraries. <c>EVAL</c> scripts are dropped to
+        /// stay under it, and <c>SCRIPT LOAD</c> answers an error when loaded scripts alone reach it. Range: 1 MiB to 16 GiB. Default: 64 MiB.
         /// </summary>
         public long MaxCacheBytes
         {
@@ -187,6 +187,19 @@ namespace PepperX.Core.Settings
                 _FunctionDirectory = value ?? String.Empty;
             }
         }
+
+        /// <summary>
+        /// Whether <c>EVAL</c>, <c>EVALSHA</c>, <c>FCALL</c>, and their read-only forms may be sent over REST (<c>/command</c> and
+        /// <c>/transaction</c>) and WebSockets. <c>SCRIPT</c> and <c>FUNCTION</c> stay on RESP. Changes apply to the next request.
+        /// Default: false.
+        /// </summary>
+        public bool AllowOnCommandInterface { get; set; } = false;
+
+        /// <summary>
+        /// Whether the same commands may be sent through the MCP tools <c>pepperx_command</c> and <c>pepperx_transaction</c>. An AI
+        /// agent can then write and run code against the stored data. Changes apply to the next request. Default: false.
+        /// </summary>
+        public bool AllowOnMcp { get; set; } = false;
 
         #endregion
 

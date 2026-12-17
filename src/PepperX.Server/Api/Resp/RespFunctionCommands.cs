@@ -205,11 +205,7 @@ namespace PepperX.Server.Api.Resp
         private static List<CommandReply> FlagNames(ScriptFlagsEnum flags)
         {
             List<CommandReply> names = new List<CommandReply>();
-            if ((flags & ScriptFlagsEnum.NoWrites) != 0) names.Add(CommandReply.Simple("no-writes"));
-            if ((flags & ScriptFlagsEnum.AllowOom) != 0) names.Add(CommandReply.Simple("allow-oom"));
-            if ((flags & ScriptFlagsEnum.AllowStale) != 0) names.Add(CommandReply.Simple("allow-stale"));
-            if ((flags & ScriptFlagsEnum.NoCluster) != 0) names.Add(CommandReply.Simple("no-cluster"));
-            if ((flags & ScriptFlagsEnum.AllowCrossSlotKeys) != 0) names.Add(CommandReply.Simple("allow-cross-slot-keys"));
+            foreach (string name in FunctionDefinition.FlagNames(flags)) names.Add(CommandReply.Simple(name));
             return names;
         }
 

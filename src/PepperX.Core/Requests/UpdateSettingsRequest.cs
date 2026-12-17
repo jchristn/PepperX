@@ -155,6 +155,71 @@ namespace PepperX.Core.Requests
         public long? RespStreamNodeMaxBytes { get; set; } = null;
 
         /// <summary>
+        /// <c>Resp.Scripting.Enabled</c>: whether scripts may run. Needs a restart.
+        /// </summary>
+        public bool? ScriptingEnabled { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.Scripting.BusyReplyThresholdMs</c>: milliseconds before other callers stop waiting for a script; 0 for never. Range: 0 to 2,147,483,647. Live.
+        /// </summary>
+        public int? ScriptingBusyReplyThresholdMs { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.Scripting.MaxDurationMs</c>: longest time of one script, in milliseconds; 0 for no limit. Range: 0 to 86,400,000. Live.
+        /// </summary>
+        public int? ScriptingMaxDurationMs { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.Scripting.MaxMemoryBytes</c>: memory of one script. Range: 1 MiB to 16 GiB. Live.
+        /// </summary>
+        public long? ScriptingMaxMemoryBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.Scripting.MaxTotalMemoryBytes</c>: memory of all scripts on the node; at least <see cref="ScriptingMaxMemoryBytes"/>. Range: 1 MiB to 1 TiB. Needs a restart.
+        /// </summary>
+        public long? ScriptingMaxTotalMemoryBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.Scripting.MaxConcurrent</c>: scripts that may run at once; 0 for one for each processor. Range: 0 to 4,096. Live.
+        /// </summary>
+        public int? ScriptingMaxConcurrent { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.Scripting.MaxCommandsPerScript</c>: commands that one script may call. Range: 1 to 2,147,483,647. Live.
+        /// </summary>
+        public int? ScriptingMaxCommandsPerScript { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.Scripting.MaxScriptBytes</c>: largest script source. Range: 1 KiB to 64 MiB. Live.
+        /// </summary>
+        public int? ScriptingMaxScriptBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.Scripting.MaxReplyDepth</c>: deepest nesting of a script's reply. Range: 1 to 512. Live.
+        /// </summary>
+        public int? ScriptingMaxReplyDepth { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.Scripting.MaxCachedScripts</c>: <c>EVAL</c> scripts to keep. Range: 1 to 100,000. Live.
+        /// </summary>
+        public int? ScriptingMaxCachedScripts { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.Scripting.MaxCacheBytes</c>: bytes of scripts to keep, and again of function libraries; at least <see cref="ScriptingMaxScriptBytes"/>. Range: 1 MiB to 16 GiB. Live.
+        /// </summary>
+        public long? ScriptingMaxCacheBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.Scripting.AllowOnCommandInterface</c>: whether REST and WebSockets may send scripts. Live.
+        /// </summary>
+        public bool? ScriptingAllowOnCommandInterface { get; set; } = null;
+
+        /// <summary>
+        /// <c>Resp.Scripting.AllowOnMcp</c>: whether MCP may send scripts. Live.
+        /// </summary>
+        public bool? ScriptingAllowOnMcp { get; set; } = null;
+
+        /// <summary>
         /// <c>RequestHistory.MemoryMaxEntries</c>: 0 to 1,000,000 (0 disables capture). Live in Memory mode.
         /// </summary>
         public int? RequestHistoryMemoryMaxEntries { get; set; } = null;
@@ -361,6 +426,19 @@ namespace PepperX.Core.Requests
             if (RespPubSubOutputBufferBytes.HasValue) settings.Resp.PubSubOutputBufferBytes = RespPubSubOutputBufferBytes.Value;
             if (RespStreamNodeMaxEntries.HasValue) settings.Resp.StreamNodeMaxEntries = RespStreamNodeMaxEntries.Value;
             if (RespStreamNodeMaxBytes.HasValue) settings.Resp.StreamNodeMaxBytes = RespStreamNodeMaxBytes.Value;
+            if (ScriptingEnabled.HasValue) settings.Resp.Scripting.Enabled = ScriptingEnabled.Value;
+            if (ScriptingBusyReplyThresholdMs.HasValue) settings.Resp.Scripting.BusyReplyThresholdMs = ScriptingBusyReplyThresholdMs.Value;
+            if (ScriptingMaxDurationMs.HasValue) settings.Resp.Scripting.MaxDurationMs = ScriptingMaxDurationMs.Value;
+            if (ScriptingMaxMemoryBytes.HasValue) settings.Resp.Scripting.MaxMemoryBytes = ScriptingMaxMemoryBytes.Value;
+            if (ScriptingMaxTotalMemoryBytes.HasValue) settings.Resp.Scripting.MaxTotalMemoryBytes = ScriptingMaxTotalMemoryBytes.Value;
+            if (ScriptingMaxConcurrent.HasValue) settings.Resp.Scripting.MaxConcurrent = ScriptingMaxConcurrent.Value;
+            if (ScriptingMaxCommandsPerScript.HasValue) settings.Resp.Scripting.MaxCommandsPerScript = ScriptingMaxCommandsPerScript.Value;
+            if (ScriptingMaxScriptBytes.HasValue) settings.Resp.Scripting.MaxScriptBytes = ScriptingMaxScriptBytes.Value;
+            if (ScriptingMaxReplyDepth.HasValue) settings.Resp.Scripting.MaxReplyDepth = ScriptingMaxReplyDepth.Value;
+            if (ScriptingMaxCachedScripts.HasValue) settings.Resp.Scripting.MaxCachedScripts = ScriptingMaxCachedScripts.Value;
+            if (ScriptingMaxCacheBytes.HasValue) settings.Resp.Scripting.MaxCacheBytes = ScriptingMaxCacheBytes.Value;
+            if (ScriptingAllowOnCommandInterface.HasValue) settings.Resp.Scripting.AllowOnCommandInterface = ScriptingAllowOnCommandInterface.Value;
+            if (ScriptingAllowOnMcp.HasValue) settings.Resp.Scripting.AllowOnMcp = ScriptingAllowOnMcp.Value;
             if (RequestHistoryMemoryMaxEntries.HasValue) settings.RequestHistory.MemoryMaxEntries = RequestHistoryMemoryMaxEntries.Value;
             if (AnalyticsEnabled.HasValue) settings.Analytics.Enabled = AnalyticsEnabled.Value;
             if (AnalyticsFlushIntervalSeconds.HasValue) settings.Analytics.FlushIntervalSeconds = AnalyticsFlushIntervalSeconds.Value;

@@ -4,6 +4,7 @@ namespace PepperX.Core.Services
     using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
+    using System.Linq;
     using System.Security.Cryptography;
     using System.Text;
     using System.Text.Json;
@@ -20,6 +21,9 @@ namespace PepperX.Core.Services
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
+    using PepperX.Core.Scripting;
+    using PepperX.Core.Scripting.Functions;
+    using PepperX.Core.Scripting.Host;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
 
@@ -46,8 +50,19 @@ namespace PepperX.Core.Services
 
         #endregion
 
+        #region Internal-Members
+
+        /// <summary>
+        /// The node's scripts and functions, or null until the RESP handler has them (<see cref="AttachScripts"/>).
+        /// </summary>
+        internal ScriptAccess? Scripts { get; private set; } = null;
+
+        #endregion
+
         #region Private-Members
 
+        private Action? _MakeRoom = null;
+        private static readonly Dictionary<string, DataTypeCommandSpec> _ScriptSpecs = ScriptCommandParser.Specs.ToDictionary(spec => spec.Name, StringComparer.Ordinal);
         private static readonly Dictionary<string, string> _NotAllowed = BuildNotAllowed();
         private static readonly HashSet<string> _KeylessCommands = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -105,10 +120,95 @@ namespace PepperX.Core.Services
         /// <exception cref="ArgumentException">The request is malformed (no command, an argument that is not a string or number).</exception>
         public async Task<CommandReply> ExecuteAsync(string containerName, CommandRequest request, CommandSourceEnum source, CancellationToken token = default)
         {
-            if (request == null) throw new ArgumentNullException(nameof(request));
-            DataTypeCommand command = Prepare(request, -1);
-            DataTypeContext context = await ContextAsync(containerName, true, source, token).ConfigureAwait(false);
-            return await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
+            return await ExecuteAsync(containerName, request, source, null, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// <see cref="ExecuteAsync(string, CommandRequest, CommandSourceEnum, CancellationToken)"/> with the response body. Dispose the
+        /// result once the body is sent: the reply of a script counts as script memory until then.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="request">The command.</param>
+        /// <param name="source">Calling protocol.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The response body.</returns>
+        /// <exception cref="CommandNotAllowedException">The command is not allowed on the command interface.</exception>
+        /// <exception cref="CommandException">A Redis error, with Redis's text.</exception>
+        /// <exception cref="ArgumentException">The request is malformed.</exception>
+        public async Task<CommandJson> ExecuteJsonAsync(string containerName, CommandRequest request, CommandSourceEnum source, CancellationToken token = default)
+        {
+            ScriptReplyMemory memory = new ScriptReplyMemory();
+            try
+            {
+                return new CommandJson(CommandReplyJsonMapper.ToResponseJson(await ExecuteAsync(containerName, request, source, memory, token).ConfigureAwait(false)), memory);
+            }
+            catch (Exception)
+            {
+                memory.Release();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// <see cref="TransactionAsync(string, TransactionRequest, CommandSourceEnum, CancellationToken)"/> with the response body. Dispose
+        /// the result once the body is sent.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="request">The transaction.</param>
+        /// <param name="source">Calling protocol.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The response body.</returns>
+        /// <exception cref="CommandNotAllowedException">A command is not allowed on the command interface.</exception>
+        /// <exception cref="CommandException">The transaction was discarded.</exception>
+        /// <exception cref="ArgumentException">The request is malformed.</exception>
+        public async Task<CommandJson> TransactionJsonAsync(string containerName, TransactionRequest request, CommandSourceEnum source, CancellationToken token = default)
+        {
+            ScriptReplyMemory memory = new ScriptReplyMemory();
+            try
+            {
+                DataTypeTransactionResult result = await TransactionAsync(containerName, request, source, memory, token).ConfigureAwait(false);
+                return new CommandJson(CommandReplyJsonMapper.ToTransactionJson(result.Executed ? result.Replies : null), memory);
+            }
+            catch (Exception)
+            {
+                memory.Release();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// The function libraries of the node.
+        /// </summary>
+        /// <param name="withCode">Whether to include the source of each library.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Libraries in the order of their names.</returns>
+        public async Task<FunctionListResponse> FunctionsAsync(bool withCode, CancellationToken token = default)
+        {
+            FunctionListResponse response = new FunctionListResponse();
+            ScriptAccess? scripts = Scripts;
+            if (scripts == null) return response;
+
+            response.Enabled = true;
+            FunctionCatalog catalog = await scripts.Service.Functions.CurrentAsync(scripts.Scope, scripts.Service.Limits(), token).ConfigureAwait(false);
+            foreach (FunctionLibrary library in catalog.Libraries.Values)
+            {
+                FunctionLibraryEntry entry = new FunctionLibraryEntry { Name = library.Name, SizeBytes = library.Source.Length };
+                if (withCode) entry.Code = Encoding.UTF8.GetString(library.Source);
+                foreach (ScriptDefinition script in library.Functions.Values)
+                {
+                    FunctionDefinition function = script.Function!;
+                    entry.Functions.Add(new FunctionEntry
+                    {
+                        Name = function.Name,
+                        Description = function.Description == null ? null : Encoding.UTF8.GetString(Encoding.Latin1.GetBytes(function.Description)),
+                        Flags = FunctionDefinition.FlagNames(function.Flags)
+                    });
+                }
+                entry.Functions.Sort((a, b) => String.CompareOrdinal(a.Name, b.Name));
+                response.Libraries.Add(entry);
+            }
+            response.Libraries.Sort((a, b) => String.CompareOrdinal(a.Name, b.Name));
+            return response;
         }
 
         /// <summary>
@@ -146,43 +246,7 @@ namespace PepperX.Core.Services
         /// <exception cref="ArgumentException">No commands, more than <c>Resp.MaxTransactionCommands</c>, or a malformed entry.</exception>
         public async Task<DataTypeTransactionResult> TransactionAsync(string containerName, TransactionRequest request, CommandSourceEnum source, CancellationToken token = default)
         {
-            if (request == null) throw new ArgumentNullException(nameof(request));
-            if (request.Commands == null || request.Commands.Count == 0) throw new ArgumentException("A transaction needs at least one command in Commands.");
-            int limit = _Settings.Resp.MaxTransactionCommands;
-            if (request.Commands.Count > limit)
-                throw new ArgumentException("The transaction has " + request.Commands.Count + " commands; the limit is " + limit + " (Resp.MaxTransactionCommands).");
-
-            List<DataTypeCommand> commands = new List<DataTypeCommand>();
-            for (int i = 0; i < request.Commands.Count; i++)
-            {
-                CommandRequest entry = request.Commands[i] ?? throw new ArgumentException("Commands[" + i + "] is null.");
-                try
-                {
-                    commands.Add(Prepare(entry, i));
-                }
-                catch (CommandException ex)
-                {
-                    DataTypeTelemetry.RecordTransaction(DataTypeTelemetry.OutcomeExecAborted);
-                    throw new CommandException("EXECABORT Transaction discarded because of previous errors: Commands[" + i + "] (" + (entry.Command ?? String.Empty) + "): " + ex.Message);
-                }
-            }
-
-            DataTypeContext context = await ContextAsync(containerName, true, source, token).ConfigureAwait(false);
-            DataTypeTransactionRequest transaction = new DataTypeTransactionRequest();
-            if (request.Watch != null)
-            {
-                for (int i = 0; i < request.Watch.Count; i++)
-                {
-                    TransactionWatch? watch = request.Watch[i];
-                    string? watchKey = watch == null ? null : RequestKeys.Resolve(watch.Key, watch.KeyBase64, "Watch[" + i + "].");
-                    if (watch == null || watchKey == null) throw new ArgumentException("Watch[" + i + "] needs a Key or KeyBase64 (\"\" is the empty key).");
-                    KeyVersionResult expected = new KeyVersionResult { Exists = watch.Version > 0, Version = watch.Version };
-                    transaction.Watches.Add(new DataTypeWatch(context.Container, watchKey, expected, false));
-                }
-            }
-
-            foreach (DataTypeCommand command in commands) transaction.Entries.Add(new DataTypeTransactionEntry(context.Clone(), command));
-            return await _Engine.TransactionExecuteAsync(context, transaction, token).ConfigureAwait(false);
+            return await TransactionAsync(containerName, request, source, null, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -190,11 +254,12 @@ namespace PepperX.Core.Services
         /// </summary>
         /// <param name="request">The command.</param>
         /// <param name="index">Its index in a transaction, or -1, for error messages.</param>
+        /// <param name="source">Calling protocol, which decides whether a script may run.</param>
         /// <returns>The parsed command.</returns>
         /// <exception cref="CommandNotAllowedException">The command is not allowed on the command interface.</exception>
         /// <exception cref="CommandException">A Redis parse error.</exception>
         /// <exception cref="ArgumentException">The request is malformed.</exception>
-        public DataTypeCommand Prepare(CommandRequest request, int index = -1)
+        public DataTypeCommand Prepare(CommandRequest request, int index = -1, CommandSourceEnum source = CommandSourceEnum.Rest)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             string where = index < 0 ? String.Empty : "Commands[" + index + "]: ";
@@ -212,6 +277,9 @@ namespace PepperX.Core.Services
             string? reason;
             if (_NotAllowed.TryGetValue(name, out reason)) throw new CommandNotAllowedException(name, reason);
 
+            DataTypeCommandSpec? script;
+            if (_ScriptSpecs.TryGetValue(name, out script)) CheckScriptsAllowed(name, source);
+
             DataTypeCommandSpec? spec;
             bool known = DataTypeCommandParser.TryGetSpec(name, out spec) && spec != null;
             if (known && spec!.IsBlocking && name != "XREAD" && name != "XREADGROUP")
@@ -225,6 +293,7 @@ namespace PepperX.Core.Services
             string? key = RequestKeys.Resolve(request.Key, request.KeyBase64, where);
             if (key != null)
             {
+                if (script != null) throw new ArgumentException(where + name + " takes no Key; put the script, the number of keys, the keys, and the other arguments in Arguments.");
                 if (IsKeyless(name, spec)) throw new ArgumentException(where + name + " takes no key; send it without one and put any names it needs in Arguments.");
                 rest.Insert(KeyIndex(name, spec, rest), RedisKeyCodec.Encode(key));
             }
@@ -232,6 +301,12 @@ namespace PepperX.Core.Services
             List<ReadOnlyMemory<byte>> args = new List<ReadOnlyMemory<byte>>(rest.Count + 1);
             args.Add(Encoding.UTF8.GetBytes(name));
             foreach (byte[] a in rest) args.Add(a);
+
+            if (script != null)
+            {
+                if (args.Count < 3) throw new CommandException(RedisErrors.WrongArgumentCount(name.ToLowerInvariant()));
+                return script.Parse(new CommandArguments(args, true));
+            }
 
             DataTypeCommand command = DataTypeCommandParser.Parse(args);
             if (command.BlockTimeoutSeconds.HasValue)
@@ -497,7 +572,133 @@ namespace PepperX.Core.Services
 
         #endregion
 
+        #region Internal-Methods
+
+        /// <summary>
+        /// Give the service the scripts of the node. They are the ones RESP clients see, but a script sent here reaches only the
+        /// container of its request.
+        /// </summary>
+        /// <param name="scripts">The node's scripts.</param>
+        /// <param name="makeRoom">Evicts keys when the node is over its memory limit. Called before a script runs.</param>
+        internal void AttachScripts(ScriptAccess scripts, Action makeRoom)
+        {
+            ArgumentNullException.ThrowIfNull(scripts);
+            ArgumentNullException.ThrowIfNull(makeRoom);
+            _MakeRoom = makeRoom;
+            Scripts = new ScriptAccess(scripts.Service, scripts.Scope, new SingleContainerScriptPolicy());
+        }
+
+        #endregion
+
         #region Private-Methods
+
+        private async Task<CommandReply> ExecuteAsync(string containerName, CommandRequest request, CommandSourceEnum source, ScriptReplyMemory? memory, CancellationToken token)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            DataTypeCommand command = Prepare(request, -1, source);
+            DataTypeContext context = await ContextAsync(containerName, true, source, token).ConfigureAwait(false);
+            if (!(command is ScriptCommand)) return await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
+
+            AllowScripts(context, memory, token);
+            // Only Closing ends the script when the caller leaves, because Memory mode cannot undo the writes it has made.
+            return await command.ExecuteAsync(_Engine, context, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        private async Task<DataTypeTransactionResult> TransactionAsync(string containerName, TransactionRequest request, CommandSourceEnum source, ScriptReplyMemory? memory, CancellationToken token)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            if (request.Commands == null || request.Commands.Count == 0) throw new ArgumentException("A transaction needs at least one command in Commands.");
+            int limit = _Settings.Resp.MaxTransactionCommands;
+            if (request.Commands.Count > limit)
+                throw new ArgumentException("The transaction has " + request.Commands.Count + " commands; the limit is " + limit + " (Resp.MaxTransactionCommands).");
+
+            List<DataTypeCommand> commands = new List<DataTypeCommand>();
+            for (int i = 0; i < request.Commands.Count; i++)
+            {
+                CommandRequest entry = request.Commands[i] ?? throw new ArgumentException("Commands[" + i + "] is null.");
+                try
+                {
+                    commands.Add(Prepare(entry, i, source));
+                }
+                catch (CommandException ex)
+                {
+                    DataTypeTelemetry.RecordTransaction(DataTypeTelemetry.OutcomeExecAborted);
+                    throw new CommandException("EXECABORT Transaction discarded because of previous errors: Commands[" + i + "] (" + (entry.Command ?? String.Empty) + "): " + ex.Message);
+                }
+            }
+
+            bool hasScripts = commands.Exists(command => command is ScriptCommand);
+            DataTypeContext context = await ContextAsync(containerName, true, source, token).ConfigureAwait(false);
+            if (hasScripts) AllowScripts(context, memory, token);
+            DataTypeTransactionRequest transaction = new DataTypeTransactionRequest();
+            if (request.Watch != null)
+            {
+                for (int i = 0; i < request.Watch.Count; i++)
+                {
+                    TransactionWatch? watch = request.Watch[i];
+                    string? watchKey = watch == null ? null : RequestKeys.Resolve(watch.Key, watch.KeyBase64, "Watch[" + i + "].");
+                    if (watch == null || watchKey == null) throw new ArgumentException("Watch[" + i + "] needs a Key or KeyBase64 (\"\" is the empty key).");
+                    KeyVersionResult expected = new KeyVersionResult { Exists = watch.Version > 0, Version = watch.Version };
+                    transaction.Watches.Add(new DataTypeWatch(context.Container, watchKey, expected, false));
+                }
+            }
+
+            foreach (DataTypeCommand command in commands) transaction.Entries.Add(new DataTypeTransactionEntry(context.Clone(), command));
+            if (hasScripts) return await TransactionWithScriptsAsync(context, transaction, commands, token).ConfigureAwait(false);
+            return await _Engine.TransactionExecuteAsync(context, transaction, token).ConfigureAwait(false);
+        }
+
+        private void CheckScriptsAllowed(string name, CommandSourceEnum source)
+        {
+            ScriptingSettings settings = _Settings.Resp.Scripting;
+            if (Scripts == null) throw new CommandNotAllowedException(name, "this node runs no scripts (Resp.Enabled and Resp.Scripting.Enabled must be true).");
+            if (source == CommandSourceEnum.Mcp && !settings.AllowOnMcp) throw new CommandNotAllowedException(name, "scripts are off for MCP (Resp.Scripting.AllowOnMcp).");
+            if (source != CommandSourceEnum.Mcp && !settings.AllowOnCommandInterface) throw new CommandNotAllowedException(name, "scripts run only over RESP (Resp.Scripting.AllowOnCommandInterface is false).");
+        }
+
+        private void AllowScripts(DataTypeContext context, ScriptReplyMemory? memory, CancellationToken token)
+        {
+            context.Scripts = Scripts;
+            context.ContainerResolver = new ScriptContainerResolver(context.Container);
+            context.Closing = token;
+            context.ScriptReplies = memory;
+            _MakeRoom?.Invoke();
+        }
+
+        private async Task<DataTypeTransactionResult> TransactionWithScriptsAsync(DataTypeContext context, DataTypeTransactionRequest transaction, List<DataTypeCommand> commands, CancellationToken token)
+        {
+            ScriptAccess access = context.Scripts!;
+            try
+            {
+                // One slot and every compiled script first, so that the transaction waits for neither while it holds locks.
+                using (ScriptSlot slot = await access.Service.EnterAsync(access, token).ConfigureAwait(false))
+                using (ScriptBatch batch = new ScriptBatch(access.Service.Admission))
+                {
+                    foreach (DataTypeCommand command in commands)
+                    {
+                        if (!(command is ScriptCommand script)) continue;
+                        script.Batch = batch;
+                        try
+                        {
+                            script.Prepared = await access.Service.ResolveAsync(access, script, batch, token).ConfigureAwait(false);
+                            batch.Count(script.Prepared.Code);
+                        }
+                        catch (CommandException e) when (!(e is ScriptBusyException))
+                        {
+                            // The command answers it in its place.
+                            script.PreparationError = e;
+                        }
+                    }
+                    return await _Engine.TransactionExecuteAsync(context, transaction, CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+            catch (Exception e) when (e is ScriptBusyException || e is ScriptLimitException)
+            {
+                DataTypeTelemetry.RecordTransaction(DataTypeTelemetry.OutcomeExecAborted);
+                string reason = e.Message.StartsWith("ERR ", StringComparison.Ordinal) ? e.Message.Substring(4) : e.Message;
+                throw new CommandException("EXECABORT Transaction discarded because of: " + reason);
+            }
+        }
 
         private static bool ParseArgumentEncoding(string? encoding, string where)
         {
@@ -595,13 +796,13 @@ namespace PepperX.Core.Services
             const string server = "server commands run only over RESP or the admin API.";
             const string transaction = "use the transaction endpoint (POST /transaction) instead of MULTI, EXEC, WATCH, and DISCARD.";
             const string pubsub = "pub/sub runs only over RESP.";
-            const string scripting = "scripting is not supported.";
+            const string scripting = "SCRIPT and FUNCTION run only over RESP.";
             const string blocking = "blocking commands run only over RESP.";
             foreach (string c in new string[] { "PING", "ECHO", "HELLO", "SELECT", "QUIT", "RESET", "AUTH", "CLIENT", "COMMAND", "READONLY", "READWRITE" }) map[c] = connection;
             foreach (string c in new string[] { "CONFIG", "INFO", "TIME", "LASTSAVE", "FLUSHALL", "SAVE", "BGSAVE", "BGREWRITEAOF", "SHUTDOWN", "DEBUG", "MONITOR", "SWAPDB", "REPLICAOF", "SLAVEOF", "CLUSTER", "FAILOVER", "WAIT", "WAITAOF", "ACL", "MODULE", "SLOWLOG", "LATENCY", "LOLWUT", "ROLE", "SYNC", "PSYNC", "MIGRATE" }) map[c] = server;
             foreach (string c in new string[] { "MULTI", "EXEC", "DISCARD", "WATCH", "UNWATCH" }) map[c] = transaction;
             foreach (string c in new string[] { "SUBSCRIBE", "UNSUBSCRIBE", "PSUBSCRIBE", "PUNSUBSCRIBE", "SSUBSCRIBE", "SUNSUBSCRIBE", "PUBLISH", "SPUBLISH", "PUBSUB" }) map[c] = pubsub;
-            foreach (string c in new string[] { "EVAL", "EVALSHA", "EVAL_RO", "EVALSHA_RO", "SCRIPT", "FUNCTION", "FCALL", "FCALL_RO" }) map[c] = scripting;
+            foreach (string c in new string[] { "SCRIPT", "FUNCTION" }) map[c] = scripting;
             foreach (string c in new string[] { "BLPOP", "BRPOP", "BLMOVE", "BRPOPLPUSH", "BLMPOP", "BZPOPMIN", "BZPOPMAX", "BZMPOP", "BLMOVEM", "BZMOVE" }) map[c] = blocking;
             return map;
         }
@@ -627,6 +828,25 @@ namespace PepperX.Core.Services
             {
                 if (_Container.DatabaseIndex.HasValue && _Container.DatabaseIndex.Value == databaseIndex) return Task.FromResult<DataTypeContainer?>(_Container);
                 throw new CommandNotAllowedException("DB " + databaseIndex.ToString(CultureInfo.InvariantCulture), "every key a command reaches must be in the URL's container (" + _Container.Name + ").");
+            }
+        }
+
+        /// <summary>
+        /// The same for a script, which gets an error that it can catch.
+        /// </summary>
+        private sealed class ScriptContainerResolver : IDataTypeContainerResolver
+        {
+            private readonly DataTypeContainer _Container;
+
+            internal ScriptContainerResolver(DataTypeContainer container)
+            {
+                _Container = container;
+            }
+
+            public Task<DataTypeContainer?> ResolveDatabaseAsync(int databaseIndex, CancellationToken token = default)
+            {
+                if (_Container.DatabaseIndex.HasValue && _Container.DatabaseIndex.Value == databaseIndex) return Task.FromResult<DataTypeContainer?>(_Container);
+                throw new CommandException("ERR a script on the command interface reaches only the container of its request");
             }
         }
 

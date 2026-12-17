@@ -5,6 +5,7 @@ namespace Test.Shared.Scripting
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes;
+    using PepperX.Core.Enums;
     using PepperX.Core.Scripting;
     using PepperX.Core.Resp;
     using PepperX.Core.Scripting.Host;
@@ -63,7 +64,7 @@ namespace Test.Shared.Scripting
         }
 
         /// <inheritdoc/>
-        public void Record(RespCommandSpec spec, IReadOnlyList<byte[]> args, string containerId, TimeSpan? elapsed, CommandReply reply)
+        public void Record(RespCommandSpec spec, IReadOnlyList<byte[]> args, CommandSourceEnum source, string containerId, TimeSpan? elapsed, CommandReply reply)
         {
         }
 

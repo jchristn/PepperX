@@ -296,6 +296,8 @@ namespace PepperX.Server.Api.Websockets
             {
                 request = _Serializer.DeserializeJson<WsRequestEnvelope>(Encoding.UTF8.GetString(data));
                 if (request == null) return Malformed("Empty request.");
+                string? repeated = CommandBody.Repeated(data);
+                if (repeated != null) throw new System.Text.Json.JsonException("The property '" + repeated + "' is given twice.");
             }
             catch (Exception ex)
             {
@@ -456,20 +458,24 @@ namespace PepperX.Server.Api.Websockets
 
                 case WsOperationEnum.Command:
                 {
-                    CommandRequest command = Bind<CommandRequest>(request.Body) ?? new CommandRequest();
+                    CommandRequest command = BindCommand<CommandRequest>(request.Body) ?? new CommandRequest();
                     // The envelope's Key or KeyBase64 and the body's may all be given ("" is the empty key, D40); every
                     // source given must name the same bytes (M24.6).
                     command.Key = RequestKeys.Merge(RequestKeys.Resolve(request.Key, request.KeyBase64), RequestKeys.Resolve(command.Key, command.KeyBase64));
                     command.KeyBase64 = null;
-                    CommandReply reply = await RequireDataTypes().ExecuteAsync(RequireContainer(request), command, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false);
-                    return Ok(request, DataTypeService.ToElement(CommandReplyJsonMapper.ToResponseJson(reply)));
+                    using (CommandJson reply = await RequireDataTypes().ExecuteJsonAsync(RequireContainer(request), command, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false))
+                    {
+                        return Ok(request, DataTypeService.ToElement(reply.Json));
+                    }
                 }
 
                 case WsOperationEnum.Transaction:
                 {
-                    TransactionRequest transaction = Bind<TransactionRequest>(request.Body) ?? new TransactionRequest();
-                    DataTypeTransactionResult result = await RequireDataTypes().TransactionAsync(RequireContainer(request), transaction, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false);
-                    return Ok(request, DataTypeService.ToElement(CommandReplyJsonMapper.ToTransactionJson(result.Executed ? result.Replies : null)));
+                    TransactionRequest transaction = BindCommand<TransactionRequest>(request.Body) ?? new TransactionRequest();
+                    using (CommandJson result = await RequireDataTypes().TransactionJsonAsync(RequireContainer(request), transaction, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false))
+                    {
+                        return Ok(request, DataTypeService.ToElement(result.Json));
+                    }
                 }
 
                 case WsOperationEnum.BackupCreate:
@@ -765,11 +771,21 @@ namespace PepperX.Server.Api.Websockets
 
         private T? Bind<T>(object? body) where T : class
         {
+            return Bind(body, json => _Serializer.DeserializeJson<T>(json));
+        }
+
+        private T? BindCommand<T>(object? body) where T : class
+        {
+            return Bind(body, json => CommandBody.Read<T>(Encoding.UTF8.GetBytes(json)));
+        }
+
+        private T? Bind<T>(object? body, Func<string, T?> read) where T : class
+        {
             if (body == null) return null;
             string json = _Serializer.SerializeJson(body, false) ?? "null";
             try
             {
-                return _Serializer.DeserializeJson<T>(json);
+                return read(json);
             }
             catch (System.Text.Json.JsonException ex)
             {

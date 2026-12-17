@@ -1,6 +1,7 @@
 namespace PepperX.Core.Scripting.Functions
 {
     using System;
+    using System.Collections.Generic;
     using PepperX.Core.Scripting.Host;
 
     /// <summary>
@@ -35,6 +36,26 @@ namespace PepperX.Core.Scripting.Functions
             Name = name;
             Description = description;
             Flags = flags;
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// The Redis names of a function's flags.
+        /// </summary>
+        /// <param name="flags">Flags.</param>
+        /// <returns>Names.</returns>
+        internal static List<string> FlagNames(ScriptFlagsEnum flags)
+        {
+            List<string> names = new List<string>();
+            if ((flags & ScriptFlagsEnum.NoWrites) != 0) names.Add("no-writes");
+            if ((flags & ScriptFlagsEnum.AllowOom) != 0) names.Add("allow-oom");
+            if ((flags & ScriptFlagsEnum.AllowStale) != 0) names.Add("allow-stale");
+            if ((flags & ScriptFlagsEnum.NoCluster) != 0) names.Add("no-cluster");
+            if ((flags & ScriptFlagsEnum.AllowCrossSlotKeys) != 0) names.Add("allow-cross-slot-keys");
+            return names;
         }
 
         #endregion

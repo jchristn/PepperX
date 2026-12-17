@@ -91,6 +91,21 @@ namespace PepperX.Server.Api.Rest
                 KeysScanned = 1520,
                 Keys = new object[] { new { Container = "default", Key = "leaderboard", ValueType = "SortedSet", AccountedBytes = 8388608L, MemberCount = 100000, ExpiresUtc = (string?)null, IdleSeconds = 3 } }
             });
+            Add(s, typeof(FunctionListResponse), "Function libraries (GET /v1.0/admin/functions). Code is null unless the request has withCode=true.", new
+            {
+                Enabled = true,
+                Libraries = new object[]
+                {
+                    new
+                    {
+                        Name = "counters",
+                        Engine = "LUA",
+                        SizeBytes = 182,
+                        Code = (string?)null,
+                        Functions = new object[] { new { Name = "bump", Description = "Add to a counter", Flags = new string[0] }, new { Name = "peek", Description = (string?)null, Flags = new string[] { "no-writes" } } }
+                    }
+                }
+            });
             Add(s, typeof(MemoryUpdateRequest), "A live memory change (PUT /v1.0/admin/memory). Every field is optional.", new { MaxMemoryBytes = 2147483648L, EvictionPolicy = "allkeys-lfu" });
             Add(s, typeof(ServerSettingsResponse), "Non-secret settings view (GET and PUT /v1.0/admin/settings). After a PUT, AppliedLive and RestartRequired name the changed settings and Warnings carries data-loss notices for a mode switch.", new
             {
@@ -101,6 +116,7 @@ namespace PepperX.Server.Api.Rest
                 Memory = new { MaxMemoryBytes = 2147483648L, EvictionPolicy = "allkeys-lfu", EvictionSampleSize = 5, MaxObjectBytes = 536870912L, ActiveExpiryIntervalMs = 100, ActiveExpirySampleSize = 20, LockStripes = 4096 },
                 StructuredValues = new { StructuredSnapshotDelaySeconds = 5, MaxStructuredWriteBytes = 67108864L, MaxRenderMembers = 100000, MaxJsonDocumentBytes = 67108864L, VectorExactScanThreshold = 1000 },
                 RespDataTypes = new { NotifyKeyspaceEvents = "KEA", MaxTransactionCommands = 10000, MaxSubscriptionsPerConnection = 10000, PubSubOutputBufferBytes = 33554432L, StreamNodeMaxEntries = 100, StreamNodeMaxBytes = 4096L },
+                Scripting = new { Enabled = true, BusyReplyThresholdMs = 5000, MaxDurationMs = 30000, MaxMemoryBytes = 67108864L, MaxTotalMemoryBytes = 536870912L, MaxConcurrent = 0, MaxCommandsPerScript = 100000, MaxScriptBytes = 1048576, MaxReplyDepth = 128, MaxCachedScripts = 500, MaxCacheBytes = 67108864L, AllowOnCommandInterface = false, AllowOnMcp = false, FunctionDirectory = "" },
                 RequestHistoryMemoryMaxEntries = 10000,
                 AppliedLive = new string[] { "Storage.Memory.EvictionPolicy", "Storage.Memory.MaxMemoryBytes" },
                 RestartRequired = new string[] { "Storage.Memory.LockStripes" },
