@@ -1525,7 +1525,7 @@ Log:
     `MULTI`: 47 s before, 1.6 s after). Independent review: 54 rounds of `kill -9` on two nodes and 300 random rounds against Redis without
     a lost write, a returning key, or an orphan; two faults and five smaller ones found, six fixed (T-SRAC-18 to 21, T-BKP-11B).
     Open: a rebuild from files alone can revive flushed keys whose files are not yet removed (documented); versioned containers flush key
-    by key; a string restored from a backup shares a marked file, so a rebuild from files might miss it (read in the code, to be tested).
+    by key. Restored values survive a rebuild from files now (suite `BackupRebuild`): strings had this fault in 0.3.0.
   - Open: `WARDEN.md`, the trial through Warden, its report in `user-testing/`, and the version in the README and Docker Hub pages.
 
 ## Rollout

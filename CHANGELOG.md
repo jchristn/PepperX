@@ -75,6 +75,7 @@ filled in as each item lands.
 - Durable mode: `FLUSHDB` and `FLUSHALL` need no memory per key. They reply once the keys are deleted, and files are removed in the
   background: 10 to 20 seconds per million keys, up to twice that on a busy machine. Containers with versions manage 700 to 1,000 keys a
   second.
+- Restoring strings from a backup into another container copies their files, so it takes more time and disk space.
 - Durable mode: deleting a value over RESP no longer waits for its readers, and large transactions and vector sets use less memory.
 - Durable nodes check idle PostgreSQL notification connections every 15 seconds, so one that was dropped silently is replaced within about
   a minute.
@@ -84,6 +85,9 @@ filled in as each item lands.
 ### Fixed
 
 - Durable mode: a connection to PostgreSQL that failed to close after a commit cost the reply, and could run a command such as `INCR` twice.
+- **Strings that were restored from a backup were missing after `rehydrate --mode Rebuild`.** 0.3.0 has this fault. Strings that were
+  restored with 0.3.0 become safe when they are restored again.
+- In a versioned container, a rebuild could make a newer version current instead of the restored one.
 - A rebuild from files no longer restores deleted hashes, lists, and other structured values that only a backup keeps.
 - **A node could stop answering when one object was read and overwritten many times at once**, over REST, S3, WebSocket, or MCP. The
   clean-up after each overwrite blocked a thread until the reads in progress ended, and those reads needed a thread to end. Memory mode
