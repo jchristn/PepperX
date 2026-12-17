@@ -1,5 +1,6 @@
 namespace PepperX.Sdk
 {
+    using System;
     using PepperX.Sdk.Models;
 
     /// <summary>
@@ -27,6 +28,15 @@ namespace PepperX.Sdk
             {
                 int space = Message.IndexOf(' ');
                 return space > 0 ? Message.Substring(0, space) : Message;
+            }
+        }
+
+        /// <summary>Whether the node does not know the script of an <c>EVALSHA</c>, so nothing ran and the source must be sent.</summary>
+        public bool IsNoScript
+        {
+            get
+            {
+                return Message.StartsWith("NOSCRIPT No matching script", StringComparison.Ordinal);
             }
         }
 

@@ -21,11 +21,20 @@ namespace PepperX.Core.Scripting.Host
         /// <summary>Rules for the caller's scripts, or null for none.</summary>
         internal ScriptContext? Context { get; } = null;
 
+        /// <summary>Refuses commands of the caller's scripts, or null for none.</summary>
+        internal IScriptCommandPolicy? Policy { get; } = null;
+
         /// <summary>Finds the databases of the caller's scripts, or null for those of the server.</summary>
         internal IDataTypeContainerResolver? Resolver { get; } = null;
 
         /// <summary>Commands that <see cref="Context"/> refused, or null without one.</summary>
         internal ScriptDenials? Denials { get; } = null;
+
+        #endregion
+
+        #region Private-Members
+
+        private static readonly IScriptCommandPolicy _SingleContainer = new SingleContainerScriptPolicy();
 
         #endregion
 
@@ -50,9 +59,21 @@ namespace PepperX.Core.Scripting.Host
         internal ScriptAccess(ScriptService service, ScriptContext context, IDataTypeContainerResolver? resolver, ScriptDenials denials) : this(service)
         {
             Context = context ?? throw new ArgumentNullException(nameof(context));
+            Policy = context;
             Denials = denials ?? throw new ArgumentNullException(nameof(denials));
             if (context.Databases != null && resolver == null) throw new ArgumentNullException(nameof(resolver));
             Resolver = resolver;
+        }
+
+        /// <summary>
+        /// Instantiate for a caller whose scripts stay in one container.
+        /// </summary>
+        /// <param name="service">Service.</param>
+        /// <param name="resolver">Finds that container only. It lists no other, so a script never waits for one.</param>
+        internal ScriptAccess(ScriptService service, IDataTypeContainerResolver resolver) : this(service)
+        {
+            Resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
+            Policy = _SingleContainer;
         }
 
         #endregion

@@ -459,7 +459,7 @@ namespace PepperX.Core.Scripting.Host
                 Arguments = command.Script.Arguments,
                 ReadOnly = command.IsReadOnly,
                 Limits = limits,
-                Policy = context.Scripts.Context,
+                Policy = context.Scripts.Policy,
                 Control = control,
                 InTransaction = inTransaction,
                 IsShared = command.IsShared

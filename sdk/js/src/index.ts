@@ -35,8 +35,8 @@ export {
 export type { PepperXAuthMode, PepperXAuthOptions, SignatureInput, TokenDetails, TokenPermission, TokenResult } from './auth.js';
 export { PepperXClient, isEnvelope, readConditionHeaders, writeConditionHeaders, writeObjectToWire } from './client.js';
 export type { ObjectPayload, PepperXClientOptions, WriteValueOptions } from './client.js';
-export { PepperXDataTypeClient } from './datatypes.js';
-export type { TimeSeriesCreateOptions, TimeSeriesRangeOptions, VectorMatch } from './datatypes.js';
+export { PepperXDataTypeClient, scriptSha1 } from './datatypes.js';
+export type { ScriptOptions, TimeSeriesCreateOptions, TimeSeriesRangeOptions, VectorMatch } from './datatypes.js';
 export {
   CommandError,
   CommandNotAllowedError,
@@ -192,6 +192,7 @@ export type {
   OverflowNotification,
   ProtocolSettings,
   RespDataTypeSettings,
+  ScriptingSettings,
   RetentionSettings,
   ServerMode,
   ServerSettings,

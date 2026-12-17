@@ -427,7 +427,12 @@ does not parse cancels the whole transaction (`EXECABORT`). See
 [`DATA_TYPES.md`](DATA_TYPES.md#transactions).
 
 Blocking commands (`BLPOP` and the rest, and `XREAD`/`XREADGROUP` with `BLOCK`), pub/sub, connection,
-server, scripting, and `MULTI`/`EXEC`/`WATCH` are refused with `CommandNotAllowed`.
+server, and `MULTI`/`EXEC`/`WATCH` are refused with `CommandNotAllowed`.
+
+Lua scripts and functions (`EVAL`, `EVALSHA`, `FCALL`, and their `_RO` forms) are refused too, unless the node's
+`Resp.Scripting.AllowOnMcp` is `true`. It is `false` by default and separate from the setting for REST and WebSockets: with it
+on, an agent can write and run code against the stored data. Leave `key` out of a script call and put the script, the
+number of keys, the keys, and the other arguments in `arguments`. The rest is as [on REST](REST_API.md#lua-scripts).
 
 ### Binary keys and the empty key
 

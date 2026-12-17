@@ -436,6 +436,7 @@ namespace PepperX.Server
                 _AnalyticsGauges.Resp = _RespHandler;
                 await _RespHandler.LoadFunctionDirectoryAsync(token).ConfigureAwait(false);
                 _RespHandler.Start();
+                if (dataTypeService != null && _RespHandler.SharedScripts != null) dataTypeService.AttachScripts(_RespHandler.SharedScripts, _RespHandler.MakeRoomForScript);
                 _Logging.Info(_Header + "RESP listener started on port " + _Settings.Resp.Port);
                 _Logging.Info(_Header + DescribeScripting(_Settings.Resp.Scripting));
             }
@@ -584,7 +585,8 @@ namespace PepperX.Server
         private static string DescribeScripting(ScriptingSettings settings)
         {
             if (!settings.Enabled) return "scripts are turned off";
-            return "scripts are on: "
+            string also = settings.AllowOnCommandInterface ? (settings.AllowOnMcp ? " for RESP, REST, WebSockets, and MCP" : " for RESP, REST, and WebSockets") : (settings.AllowOnMcp ? " for RESP and MCP" : " for RESP");
+            return "scripts are on" + also + ": "
                 + (settings.MaxDurationMs > 0 ? settings.MaxDurationMs + " ms" : "no time limit") + ", "
                 + settings.MaxMemoryBytes + " bytes each, " + settings.MaxTotalMemoryBytes + " bytes in all, "
                 + settings.MaxCommandsPerScript + " commands, "
@@ -696,7 +698,7 @@ namespace PepperX.Server
             new CommandRoutes(dataTypes).Register(_RestServer);
             new SearchRoutes(search).Register(_RestServer);
             new IndexRoutes(dataTypes).Register(_RestServer);
-            new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)) { Backups = Backups, SettingsUpdates = SettingsUpdates, MemoryAdmin = MemoryAdmin }.Register(_RestServer);
+            new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)) { Backups = Backups, SettingsUpdates = SettingsUpdates, MemoryAdmin = MemoryAdmin, DataTypes = dataTypes }.Register(_RestServer);
             if (Backups != null) new BackupRoutes(Backups).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
             if (Analytics != null) new AnalyticsRoutes(Analytics).Register(_RestServer);

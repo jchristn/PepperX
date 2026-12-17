@@ -5,6 +5,8 @@
  * offer the same surface. Wrappers that address a key take the container and key first.
  */
 
+import { subtle } from './auth.js';
+import { CommandError } from './errors.js';
 import { formatKey, type ObjectKey } from './keys.js';
 import {
   CommandReply,
@@ -22,6 +24,21 @@ import {
   type ValueType,
   type ValueTypeMap,
 } from './values.js';
+
+/** Options of {@link PepperXDataTypeClient.eval} and the other script helpers. */
+export interface ScriptOptions {
+  /** Use the read-only form (`EVAL_RO`, `EVALSHA_RO`, `FCALL_RO`), which refuses writes. */
+  readOnly?: boolean;
+}
+
+/**
+ * The name `EVALSHA` knows a script by: the SHA-1 of its UTF-8 source in lowercase hexadecimal. Rejects in a browser page
+ * that is not a secure context, because the platform offers no SHA-1 there.
+ */
+export async function scriptSha1(script: string): Promise<string> {
+  const digest = await (await subtle()).digest('SHA-1', new TextEncoder().encode(script));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
 
 /** One vector-similarity match. */
 export interface VectorMatch {
@@ -390,6 +407,41 @@ export abstract class PepperXDataTypeClient {
     const matches: VectorMatch[] = [];
     for (const [element, score] of reply.asMap()) matches.push({ element, score: score.asDouble() ?? 0 });
     return matches;
+  }
+
+  // ---------------------------------------------------------------------------- scripts
+
+  /**
+   * Run a Lua script. The client sends the SHA-1 of the source (`EVALSHA`) and sends the source itself (`EVAL`) only when the
+   * node answers `NOSCRIPT`, so a script that runs often is sent once per node. A script reaches only this container.
+   * @throws {CommandError} When the script fails or exceeds a limit.
+   * @throws {CommandNotAllowedError} Unless the node's setting `Resp.Scripting.AllowOnCommandInterface` is on.
+   */
+  async eval(container: string, script: string, keys: ObjectKey[] = [], args: CommandArgument[] = [], options: ScriptOptions = {}): Promise<CommandReply> {
+    const suffix = options.readOnly ? '_RO' : '';
+    const sha1 = await scriptSha1(script).catch(() => null);
+    // A browser page on plain HTTP has no SHA-1, so the source is sent every time.
+    if (sha1 !== null) {
+      try {
+        return await this.executeCommand(container, null, `EVALSHA${suffix}`, sha1, keys.length, ...keys, ...args);
+      } catch (error) {
+        if (!(error instanceof CommandError && error.isNoScript)) throw error;
+      }
+    }
+    return this.executeCommand(container, null, `EVAL${suffix}`, script, keys.length, ...keys, ...args);
+  }
+
+  /**
+   * `EVALSHA`: run a script that the node already knows; see {@link scriptSha1}.
+   * @throws {CommandError} With `isNoScript` when the node does not know it.
+   */
+  evalSha(container: string, sha1: string, keys: ObjectKey[] = [], args: CommandArgument[] = [], options: ScriptOptions = {}): Promise<CommandReply> {
+    return this.executeCommand(container, null, options.readOnly ? 'EVALSHA_RO' : 'EVALSHA', sha1, keys.length, ...keys, ...args);
+  }
+
+  /** `FCALL`: call a function of a library, which is loaded over RESP with `FUNCTION LOAD`. */
+  fcall(container: string, name: string, keys: ObjectKey[] = [], args: CommandArgument[] = [], options: ScriptOptions = {}): Promise<CommandReply> {
+    return this.executeCommand(container, null, options.readOnly ? 'FCALL_RO' : 'FCALL', name, keys.length, ...keys, ...args);
   }
 
   // ----------------------------------------------------------------------------- search

@@ -258,6 +258,8 @@ namespace Test.Shared
                     RespScriptRaceSuite.Build(),
                     TestTarget.Retarget(RespScriptRaceSuite.Build(), TestTargetEnum.Memory, RespScriptRaceSuite.MemorySkips),
                     RespScriptClusterSuite.Build(),
+                    ScriptInterfaceSuite.Build(),
+                    TestTarget.Retarget(ScriptInterfaceSuite.Build(), TestTargetEnum.Memory, ScriptInterfaceSuite.MemorySkips),
                     RespFunctionSuite.Build(),
                     TestTarget.Retarget(RespFunctionSuite.Build(), TestTargetEnum.Memory, RespFunctionSuite.MemorySkips),
                     RespBlockingSuite.Build(),

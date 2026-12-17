@@ -348,8 +348,10 @@ and the others still run, as in Redis; a command that does not parse cancels the
 with a `CommandError` whose message starts with `EXECABORT`. The number of commands is capped by
 `Resp.MaxTransactionCommands`. See [`DATA_TYPES.md`](DATA_TYPES.md#transactions).
 
-Blocking commands, pub/sub, connection, server, scripting, and `MULTI`/`EXEC`/`WATCH` are refused with
-`CommandNotAllowed`. A Redis error reply becomes a failed response with `StatusCode` `400`, `Error`
+Blocking commands, pub/sub, connection, server, and `MULTI`/`EXEC`/`WATCH` are refused with
+`CommandNotAllowed`. So are Lua scripts and functions, unless the node's `Resp.Scripting.AllowOnCommandInterface` is
+`true`; then they work as [on REST](REST_API.md#lua-scripts): no `Key`, and the script, the number of keys, the keys, and
+the other arguments in `Arguments`. A body with a property given twice is a `BadRequest`. A Redis error reply becomes a failed response with `StatusCode` `400`, `Error`
 `CommandError`, and the Redis text as the message.
 
 ---
@@ -729,7 +731,7 @@ A failed operation returns a response envelope, not a closed connection:
 | `Error` | `StatusCode` | When |
 |---|---|---|
 | `CommandError` | 400 | A command returned a Redis error (the message is the Redis text, for example `WRONGTYPE Operation against a key holding the wrong kind of value`), or a transaction was cancelled with `EXECABORT` |
-| `CommandNotAllowed` | 400 | `Command` or `Transaction` named a blocking, pub/sub, connection, server, scripting, or transaction-control command, or reached a key in another database |
+| `CommandNotAllowed` | 400 | `Command` or `Transaction` named a blocking, pub/sub, connection, server, or transaction-control command, or a script that the node does not allow, or reached a key in another database |
 | `InvalidValueEnvelope` | 400 | A structured write's envelope is malformed; the message names the problem and its JSON path |
 | `TooLarge` | 413 | A payload over the object size limit, an envelope larger than `Storage.MaxStructuredWriteBytes`, or user metadata over `Storage.MaxUserMetadataBytes` |
 | `InsufficientStorage` | 507 | Memory mode: the write would exceed `Storage.Memory.MaxMemoryBytes` and nothing can be evicted |

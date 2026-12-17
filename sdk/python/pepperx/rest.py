@@ -36,6 +36,7 @@ from .auth import (
 )
 from .datatypes import DataTypeCommands
 from .errors import (
+    CommandError,
     ConditionalWriteConflictError,
     PepperXError,
     classify_error,
@@ -1307,6 +1308,14 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
     def _run(self, container: str, request: CommandRequest, convert: Callable[[CommandReply], R]) -> R:
         return convert(self.execute_command(container, request.key, request))
 
+    def _run_script(self, container: str, by_sha: CommandRequest, by_source: CommandRequest) -> CommandReply:
+        try:
+            return self.execute_command(container, None, by_sha)
+        except CommandError as ex:
+            if not ex.is_no_script:
+                raise
+        return self.execute_command(container, None, by_source)
+
     # ------------------------------------------------------------------------ backups
 
     def create_backup(self, request: BackupCreateRequest | None = None, run_async: bool = False) -> Backup:
@@ -1907,6 +1916,14 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
 
     async def _run_async(self, container: str, request: CommandRequest, convert: Callable[[CommandReply], R]) -> R:
         return convert(await self.execute_command(container, request.key, request))
+
+    async def _run_script(self, container: str, by_sha: CommandRequest, by_source: CommandRequest) -> CommandReply:
+        try:
+            return await self.execute_command(container, None, by_sha)
+        except CommandError as ex:
+            if not ex.is_no_script:
+                raise
+        return await self.execute_command(container, None, by_source)
 
     # ------------------------------------------------------------------------ backups
 

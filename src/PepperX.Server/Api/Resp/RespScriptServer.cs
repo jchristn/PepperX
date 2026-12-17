@@ -86,12 +86,16 @@ namespace PepperX.Server.Api.Resp
         }
 
         /// <inheritdoc />
-        public void Record(RespCommandSpec spec, IReadOnlyList<byte[]> args, string containerId, TimeSpan? elapsed, CommandReply reply)
+        public void Record(RespCommandSpec spec, IReadOnlyList<byte[]> args, CommandSourceEnum source, string containerId, TimeSpan? elapsed, CommandReply reply)
         {
-            if (elapsed == null) _Handler.Statistics.RecordRejected(spec.Name);
-            else _Handler.Statistics.RecordCall(spec.Name, (long)elapsed.Value.TotalMicroseconds, reply.IsError);
-            if (reply.IsError) _Handler.Statistics.RecordError(reply.AsString() ?? String.Empty);
-            _Handler.RecordScriptCommand(spec, args, containerId);
+            // INFO commandstats and errorstats count RESP only, so the commands of a script that came over HTTP stay out of them.
+            if (source == CommandSourceEnum.Resp)
+            {
+                if (elapsed == null) _Handler.Statistics.RecordRejected(spec.Name);
+                else _Handler.Statistics.RecordCall(spec.Name, (long)elapsed.Value.TotalMicroseconds, reply.IsError);
+                if (reply.IsError) _Handler.Statistics.RecordError(reply.AsString() ?? String.Empty);
+            }
+            _Handler.RecordScriptCommand(spec, args, source, containerId);
         }
 
         /// <inheritdoc />

@@ -88,6 +88,9 @@ namespace PepperX.Sdk.Models
         /// <summary>RESP settings that concern data types.</summary>
         public RespDataTypeSettings RespDataTypes { get; set; } = new RespDataTypeSettings();
 
+        /// <summary>Lua scripts and functions.</summary>
+        public ScriptingSettings Scripting { get; set; } = new ScriptingSettings();
+
         /// <summary>Analytics recording, retention, bounds, and privacy (the <c>Analytics</c> block).</summary>
         public AnalyticsSettings Analytics { get; set; } = new AnalyticsSettings();
 

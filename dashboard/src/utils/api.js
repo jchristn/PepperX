@@ -879,6 +879,11 @@ export default class ApiClient {
     return this._request('GET', '/v1.0/admin/settings');
   }
 
+  /** The node's function libraries: `{ Enabled, Libraries }`; `withCode` adds each library's source. */
+  functionLibraries({ withCode = false } = {}) {
+    return this._request('GET', `/v1.0/admin/functions${withCode ? '?withCode=true' : ''}`);
+  }
+
   /** Persist a partial settings update. Changes take effect after a restart. */
   updateServerSettings(update) {
     return this._request('PUT', '/v1.0/admin/settings', { body: update });

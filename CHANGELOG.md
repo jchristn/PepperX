@@ -45,13 +45,23 @@ filled in as each item lands.
 - **Scripts that use only their declared keys run side by side** in Memory mode. PepperX decides from the source whether a script can touch
   anything but `KEYS`; the lock scripts of redis-py and node-redlock qualify. Other scripts still hold their container.
   `Resp.Scripting.SharedPathEnabled` false turns this off. See `docs/RESP_API.md`.
+- **Lua scripts and functions through PepperX.Warden**, over RESP and off by default (`scripting.enabled`). A script may run the commands
+  that its caller may send directly, except the `PUBSUB` subcommands and `INFO`. Each tenant has its own scripts and libraries, which go
+  when the tenant is deleted or nuked. New: the resource type `Script`, the audit event `ScriptManaged`, and the audit field `details`.
+  The built-in roles `Editor` and `Viewer` include `Script`.
+- **Lua scripts and functions over REST, WebSockets, and MCP**, off by default: `Resp.Scripting.AllowOnCommandInterface` and
+  `Resp.Scripting.AllowOnMcp`. Such a script reaches only the container of its request. PepperX.Warden refuses them on these protocols.
+- Scripting settings in the settings API, the environment (`PEPPERX_RESP_SCRIPTING_*`), and the dashboard, which also has a script
+  editor and a list of the function libraries (`GET /v1.0/admin/functions`).
+- SDK helpers: `EvalAsync`, `EvalShaAsync`, `FCallAsync` (C#); `eval`, `evalSha`, `fcall` (JavaScript); `eval`, `evalsha`, `fcall` (Python).
 - **Script figures**: the `pepperx.script.*` metrics, one `script.execute` span for each script, the script fields of `INFO`, and
   `groupBy=scriptCommand` in analytics. None of them holds script text, keys, or arguments.
 
 ### Changed
 
 - Fewer round trips to PostgreSQL inside `MULTI`/`EXEC` in Durable mode.
-- **PepperX.Warden refuses the script commands** to every caller until it can apply a tenant's rules inside a script.
+- Request history stores the SHA-1 and the size of a script instead of its source, keys, and arguments.
+- Command and transaction requests, and MCP tool arguments, that give a JSON property twice (also in another letter case) are refused.
 
 ### Fixed
 

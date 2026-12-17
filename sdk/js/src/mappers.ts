@@ -570,6 +570,7 @@ export function toServerSettings(d: Record<string, any>): ServerSettings {
   const m = (d.Memory ?? {}) as Record<string, any>;
   const sv = (d.StructuredValues ?? {}) as Record<string, any>;
   const r = (d.RespDataTypes ?? {}) as Record<string, any>;
+  const l = (d.Scripting ?? {}) as Record<string, any>;
   return {
     protocols: (d.Protocols ?? []).map((p: Record<string, any>) => ({
       name: p.Name ?? '',
@@ -617,6 +618,23 @@ export function toServerSettings(d: Record<string, any>): ServerSettings {
       pubSubOutputBufferBytes: r.PubSubOutputBufferBytes ?? 0,
       streamNodeMaxEntries: r.StreamNodeMaxEntries ?? 0,
     },
+    scripting: {
+      enabled: l.Enabled ?? false,
+      busyReplyThresholdMs: l.BusyReplyThresholdMs ?? 0,
+      maxDurationMs: l.MaxDurationMs ?? 0,
+      maxMemoryBytes: l.MaxMemoryBytes ?? 0,
+      maxTotalMemoryBytes: l.MaxTotalMemoryBytes ?? 0,
+      maxConcurrent: l.MaxConcurrent ?? 0,
+      maxCommandsPerScript: l.MaxCommandsPerScript ?? 0,
+      maxScriptBytes: l.MaxScriptBytes ?? 0,
+      maxReplyDepth: l.MaxReplyDepth ?? 0,
+      maxCachedScripts: l.MaxCachedScripts ?? 0,
+      maxCacheBytes: l.MaxCacheBytes ?? 0,
+      allowOnCommandInterface: l.AllowOnCommandInterface ?? false,
+      allowOnMcp: l.AllowOnMcp ?? false,
+      sharedPathEnabled: l.SharedPathEnabled ?? true,
+      functionDirectory: l.FunctionDirectory ?? '',
+    },
     analytics: toAnalyticsSettings(d.Analytics),
     appliedLive: d.AppliedLive ?? [],
     restartRequired: d.RestartRequired ?? [],
@@ -652,6 +670,20 @@ const settingsUpdateNames: Record<keyof SettingsUpdateRequest, string> = {
   respMaxSubscriptionsPerConnection: 'RespMaxSubscriptionsPerConnection',
   respPubSubOutputBufferBytes: 'RespPubSubOutputBufferBytes',
   respStreamNodeMaxEntries: 'RespStreamNodeMaxEntries',
+  scriptingEnabled: 'ScriptingEnabled',
+  scriptingBusyReplyThresholdMs: 'ScriptingBusyReplyThresholdMs',
+  scriptingMaxDurationMs: 'ScriptingMaxDurationMs',
+  scriptingMaxMemoryBytes: 'ScriptingMaxMemoryBytes',
+  scriptingMaxTotalMemoryBytes: 'ScriptingMaxTotalMemoryBytes',
+  scriptingMaxConcurrent: 'ScriptingMaxConcurrent',
+  scriptingMaxCommandsPerScript: 'ScriptingMaxCommandsPerScript',
+  scriptingMaxScriptBytes: 'ScriptingMaxScriptBytes',
+  scriptingMaxReplyDepth: 'ScriptingMaxReplyDepth',
+  scriptingMaxCachedScripts: 'ScriptingMaxCachedScripts',
+  scriptingMaxCacheBytes: 'ScriptingMaxCacheBytes',
+  scriptingAllowOnCommandInterface: 'ScriptingAllowOnCommandInterface',
+  scriptingAllowOnMcp: 'ScriptingAllowOnMcp',
+  scriptingSharedPathEnabled: 'ScriptingSharedPathEnabled',
   ...analyticsSettingsUpdateNames,
 };
 

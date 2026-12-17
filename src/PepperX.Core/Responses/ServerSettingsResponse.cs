@@ -182,6 +182,21 @@ namespace PepperX.Core.Responses
         }
 
         /// <summary>
+        /// The <c>Resp.Scripting</c> settings: Lua scripts and functions.
+        /// </summary>
+        public ScriptingSettingsView Scripting
+        {
+            get
+            {
+                return _Scripting;
+            }
+            set
+            {
+                _Scripting = value ?? new ScriptingSettingsView();
+            }
+        }
+
+        /// <summary>
         /// <c>RequestHistory.MemoryMaxEntries</c>: the Memory-mode request history ring buffer (D24).
         /// </summary>
         public int RequestHistoryMemoryMaxEntries { get; set; } = 0;
@@ -257,6 +272,7 @@ namespace PepperX.Core.Responses
         private MemoryStorageSettings _Memory = new MemoryStorageSettings();
         private StructuredValueSettingsView _StructuredValues = new StructuredValueSettingsView();
         private RespDataTypeSettingsView _RespDataTypes = new RespDataTypeSettingsView();
+        private ScriptingSettingsView _Scripting = new ScriptingSettingsView();
         private S3SettingsView _S3 = new S3SettingsView();
         private AnalyticsSettingsView _Analytics = new AnalyticsSettingsView();
 
@@ -305,6 +321,7 @@ namespace PepperX.Core.Responses
                 Memory = settings.Storage.Memory.Clone(),
                 StructuredValues = StructuredValueSettingsView.FromSettings(settings.Storage),
                 RespDataTypes = RespDataTypeSettingsView.FromSettings(settings.Resp),
+                Scripting = ScriptingSettingsView.FromSettings(settings.Resp.Scripting),
                 S3 = S3SettingsView.FromSettings(settings),
                 RequestHistoryMemoryMaxEntries = settings.RequestHistory.MemoryMaxEntries,
                 Analytics = AnalyticsSettingsView.FromSettings(settings.Analytics)

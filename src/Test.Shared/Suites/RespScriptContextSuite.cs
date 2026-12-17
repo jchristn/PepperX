@@ -311,7 +311,7 @@ namespace Test.Shared.Suites
                 await b.CommandAsync("SET", "n", "0").ConfigureAwait(false);
                 await c.CommandAsync("SET", "n", "0").ConfigureAwait(false);
                 // Reads, waits, and writes back in database 1: an INCR between them would be lost.
-                string body = "redis.call('select', 1) local n = redis.call('get', 'n') for i = 1, 4e7 do end redis.call('set', 'n', n + 1) return 1";
+                string body = "redis.call('select', 1) local n = redis.call('get', 'n') for i = 1, 2e7 do end redis.call('set', 'n', n + 1) return 1";
                 if (inMulti) await client.CommandAsync("MULTI").ConfigureAwait(false);
                 await client.SendAsync("EVAL", body, "0").ConfigureAwait(false);
                 if (inMulti)

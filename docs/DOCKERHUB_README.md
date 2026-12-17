@@ -202,6 +202,7 @@ A few environment variables override the file at startup:
 | `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` | `S3.DefaultChecksumAlgorithm`: `CRC64NVME` (default) or `None`, the checksum stored for a write that sends none |
 | `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES` | `S3.VerifyChunkSignatures`: `true` (default) checks streamed uploads' chunk and trailer signatures when `S3.AllowAnonymous` is false |
 | `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST` | `S3.AttestEncryptionAtRest`: `true` only when the extent volume is encrypted; then `x-amz-server-side-encryption: AES256` is accepted instead of refused |
+| `PEPPERX_RESP_SCRIPTING_*` | `Resp.Scripting.*`: `PEPPERX_RESP_SCRIPTING_ENABLED` (default `true`) runs Lua scripts over RESP; `_ALLOW_ON_COMMAND_INTERFACE` and `_ALLOW_ON_MCP` (both `false`) also over REST and WebSockets, and over MCP; `_FUNCTION_DIRECTORY` names a directory of libraries for Memory mode; the others are limits |
 | `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`, `PEPPERX_MCP_HTTP_TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For` is trusted (addresses or CIDR ranges). Behind Warden, browser POST uploads need `S3.TrustedProxies` to include Warden and `PEPPERX_S3_BEHIND_WARDEN=true` |
 | `PEPPERX_TELEMETRY_ENABLED`, `PEPPERX_TELEMETRY_OTLP_ENDPOINT`, `PEPPERX_TELEMETRY_OTLP_PROTOCOL` | OpenTelemetry export |
 

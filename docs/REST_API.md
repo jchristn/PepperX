@@ -1536,14 +1536,15 @@ string in the reply is not valid UTF-8, every string in it is base64 and the res
 | Server | `CONFIG`, `INFO`, `TIME`, `LASTSAVE`, `FLUSHALL`, `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `SHUTDOWN`, `DEBUG`, `MONITOR`, `SWAPDB`, `REPLICAOF`, `SLAVEOF`, `CLUSTER`, `FAILOVER`, `WAIT`, `WAITAOF`, `ACL`, `MODULE`, `SLOWLOG`, `LATENCY`, `LOLWUT`, `ROLE`, `SYNC`, `PSYNC`, `MIGRATE` |
 | Transaction control | `MULTI`, `EXEC`, `DISCARD`, `WATCH`, `UNWATCH` (use [`/transaction`](#post-v10containerscontainertransaction)) |
 | Pub/sub | `SUBSCRIBE`, `UNSUBSCRIBE`, `PSUBSCRIBE`, `PUNSUBSCRIBE`, `SSUBSCRIBE`, `SUNSUBSCRIBE`, `PUBLISH`, `SPUBLISH`, `PUBSUB` |
-| Scripting | `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `SCRIPT`, `FUNCTION`, `FCALL`, `FCALL_RO` |
+| Scripting | `SCRIPT` and `FUNCTION` always; `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `FCALL`, and `FCALL_RO` unless the node allows them ([Lua scripts](#lua-scripts)) |
 | Blocking | `BLPOP`, `BRPOP`, `BLMOVE`, `BRPOPLPUSH`, `BLMPOP`, `BZPOPMIN`, `BZPOPMAX`, `BZMPOP`, and `XREAD`/`XREADGROUP` with `BLOCK` (without `BLOCK` they are allowed) |
 
 Every other command the server parses is allowed: strings, bits, HyperLogLog, keys, hashes and hash
 field expiry, lists, sets and set-member expiry, sorted sets, geo, streams, JSON, the probabilistic
 types, time series, vector sets, the Query Engine, `DUMP`, and `RESTORE`.
 
-Other statuses: `400 BadRequest` for a missing body, invalid JSON, or an empty `Command`; `507
+Other statuses: `400 BadRequest` for a missing body, invalid JSON, a property given twice (also in another
+letter case), or an empty `Command`; `507
 InsufficientStorage` in Memory mode when a write needs memory the limit does not allow.
 
 ### `POST /v1.0/containers/{container}/transaction`
@@ -1587,6 +1588,38 @@ Outcomes:
 In Memory mode the transaction holds the lock stripes of every key it touches; in Durable mode it runs
 in one PostgreSQL transaction holding every key's advisory lock, so it is atomic across nodes. See
 [`DATA_TYPES.md`](DATA_TYPES.md#transactions).
+
+### Lua scripts
+
+`/command` and `/transaction` run `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `FCALL`, and `FCALL_RO` when
+`Resp.Scripting.AllowOnCommandInterface` is `true`. It is `false` by default, and the commands are then refused with
+`400 CommandNotAllowed`. The WebSocket `Command` and `Transaction` operations follow the same setting. MCP has its own,
+`Resp.Scripting.AllowOnMcp`.
+
+A script request has no `Key`. `Arguments` holds the script (or its SHA-1, or the function name), the number of keys, the
+keys, and the other arguments, as in Redis:
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/shop/command' \
+  -H 'Content-Type: application/json' \
+  -d '{"Command":"EVAL","Arguments":["return redis.call(\"incrby\", KEYS[1], ARGV[1])",1,"visits",5]}'
+```
+```json
+{ "Reply": 5 }
+```
+
+- Replies, errors, and [limits](RESP_API.md#lua-scripts) are those of the same script over RESP. An unknown SHA-1 is
+  `400 CommandError` with `NOSCRIPT No matching script. Please use EVAL.`
+- Scripts and libraries are shared with RESP: `EVALSHA` finds a script that a RESP client loaded, and the reverse. `SCRIPT`
+  and `FUNCTION` run only over RESP, so libraries are loaded there.
+- A script reaches only the container of its request. `SELECT`, `MOVE`, `FLUSHALL`, and `COPY` to another database fail inside it.
+- In a transaction, a script that fails puts `{ "Error": "..." }` in its place. In Durable mode a script that exceeds a limit
+  undoes the whole transaction, and the answer is `400 CommandError` starting with `EXECABORT`.
+- When the client closes the connection, its script stops. A Memory-mode script that has already written runs to its end.
+- Scripts need the RESP listener (`Resp.Enabled`), although the request does not use it.
+- PepperX.Warden refuses scripts over REST, WebSockets, and MCP, whatever the node allows. Over RESP it has its own setting.
+
+Turning the setting on lets everyone who can reach the REST or WebSocket port run Lua on the node, within the limits.
 
 ---
 
@@ -1783,6 +1816,23 @@ database location, node identity, mode, request-history retention, and the 0.2.0
     "StreamNodeMaxEntries": 100,
     "StreamNodeMaxBytes": 4096
   },
+  "Scripting": {
+    "Enabled": true,
+    "BusyReplyThresholdMs": 5000,
+    "MaxDurationMs": 30000,
+    "MaxMemoryBytes": 67108864,
+    "MaxTotalMemoryBytes": 536870912,
+    "MaxConcurrent": 0,
+    "MaxCommandsPerScript": 100000,
+    "MaxScriptBytes": 1048576,
+    "MaxReplyDepth": 128,
+    "MaxCachedScripts": 500,
+    "MaxCacheBytes": 67108864,
+    "AllowOnCommandInterface": false,
+    "AllowOnMcp": false,
+    "SharedPathEnabled": true,
+    "FunctionDirectory": ""
+  },
   "S3": {
     "Region": "us-west-1",
     "AllowAnonymous": true,
@@ -1808,6 +1858,9 @@ Durable mode`. It is set in the settings file and applies after a restart.
 `S3` carries the S3 settings the dashboard shows and its Connect snippets read: `S3.Region`, `S3.AllowAnonymous`,
 `S3.BaseDomains` (normalized), `S3.CorsOrigins`, `S3.DefaultChecksumAlgorithm`, `S3.VerifyChunkSignatures`,
 `S3.AttestEncryptionAtRest`, and the user metadata limit `Storage.MaxUserMetadataBytes`.
+
+`Scripting` is `Resp.Scripting`, explained in [RESP_API.md](RESP_API.md#lua-scripts). `FunctionDirectory` can only be set in
+the settings file or the environment.
 
 The example omits the fields that predate 0.2.0. The database password and the S3 static keys are
 deliberately absent. This endpoint is unauthenticated like everything else, and serving credentials
@@ -1853,6 +1906,20 @@ curl -X PUT http://127.0.0.1:8000/v1.0/admin/settings \
 | `RespPubSubOutputBufferBytes` | `Resp.PubSubOutputBufferBytes` | 1 MiB to 1 GiB | Restart |
 | `RespStreamNodeMaxEntries` | `Resp.StreamNodeMaxEntries` | 0 to 1,000,000 (0: no entry limit per node) | Live |
 | `RespStreamNodeMaxBytes` | `Resp.StreamNodeMaxBytes` | 0 or more (0: no byte limit per node); `stream-node-max-bytes` | Live |
+| `ScriptingEnabled` | `Resp.Scripting.Enabled` | bool | Restart |
+| `ScriptingBusyReplyThresholdMs` | `Resp.Scripting.BusyReplyThresholdMs` | 0 (never) to 2,147,483,647 | Live |
+| `ScriptingMaxDurationMs` | `Resp.Scripting.MaxDurationMs` | 0 (no limit) to 86,400,000 | Live |
+| `ScriptingMaxMemoryBytes` | `Resp.Scripting.MaxMemoryBytes` | 1 MiB to 16 GiB, at most `MaxTotalMemoryBytes` | Live |
+| `ScriptingMaxTotalMemoryBytes` | `Resp.Scripting.MaxTotalMemoryBytes` | 1 MiB to 1 TiB | Restart |
+| `ScriptingMaxConcurrent` | `Resp.Scripting.MaxConcurrent` | 0 (processor count) to 4,096 | Live |
+| `ScriptingMaxCommandsPerScript` | `Resp.Scripting.MaxCommandsPerScript` | 1 to 2,147,483,647 | Live |
+| `ScriptingMaxScriptBytes` | `Resp.Scripting.MaxScriptBytes` | 1 KiB to 64 MiB, at most `MaxCacheBytes` | Live |
+| `ScriptingMaxReplyDepth` | `Resp.Scripting.MaxReplyDepth` | 1 to 512 | Live |
+| `ScriptingMaxCachedScripts` | `Resp.Scripting.MaxCachedScripts` | 1 to 100,000 | Live |
+| `ScriptingMaxCacheBytes` | `Resp.Scripting.MaxCacheBytes` | 1 MiB to 16 GiB | Live |
+| `ScriptingAllowOnCommandInterface` | `Resp.Scripting.AllowOnCommandInterface` | bool | Live |
+| `ScriptingAllowOnMcp` | `Resp.Scripting.AllowOnMcp` | bool | Live |
+| `ScriptingSharedPathEnabled` | `Resp.Scripting.SharedPathEnabled` | bool; Memory mode | Live |
 | `S3BaseDomains` | `S3.BaseDomains` | List of domain names (no scheme, port, path, or IP address), replacing the current list; `[]` turns virtual-hosted-style addressing off | Restart |
 | `S3DefaultChecksumAlgorithm` | `S3.DefaultChecksumAlgorithm` | `Crc64Nvme` or `None` | Live |
 | `S3VerifyChunkSignatures` | `S3.VerifyChunkSignatures` | bool | Live |
@@ -1887,6 +1954,23 @@ value would leave the node unable to start after the restart that applies it. Se
 here (for example `Storage.PendingExtentTimeoutSeconds`, `Backups.RetentionDays`,
 `Backups.MaxBackups`, `Backups.StaleCreatingSeconds`) are changed in the settings file; see
 [`BACKUPS.md`](BACKUPS.md) and [`MEMORY_MODE.md`](MEMORY_MODE.md#configuration).
+
+### `GET /v1.0/admin/functions`
+
+The function libraries that `FCALL` finds, sorted by name. Read-only: libraries are loaded and deleted over RESP with
+`FUNCTION`. `?withCode=true` adds the source of each library as `Code`.
+
+```json
+{
+  "Enabled": true,
+  "Libraries": [
+    { "Name": "counters", "Engine": "LUA", "SizeBytes": 148,
+      "Functions": [ { "Name": "bump", "Description": "Add to a counter", "Flags": [] } ] }
+  ]
+}
+```
+
+`Enabled` is `false`, with no libraries, on a node that runs no scripts.
 
 ### `GET /v1.0/admin/settings/raw`
 
@@ -2118,6 +2202,10 @@ default), with `RequestBodyTruncated` / `ResponseBodyTruncated` flagging it. Pat
 `RequestHistory.ExcludeBodyPaths` have their bodies dropped entirely. Object payload routes are
 excluded by default, since capturing them would double every write.
 
+A script in a `/command` or `/transaction` body is not stored. Its entry keeps the command, the number of arguments, the
+SHA-1 and size of the source (or the SHA-1 or function name that was sent), and no keys or arguments:
+`{"Command":"EVAL","ArgumentCount":4,"ScriptSha1":"a42059b3...","ScriptBytes":26}`. The response body is stored like any other.
+
 ### `GET /v1.0/api/request-history/summary`
 
 Time-bucketed counts, for charting.
@@ -2255,7 +2343,7 @@ Failures return a typed JSON body:
 | `BadRequest` | 400 | Malformed request or failed validation, including key sources that name different keys, invalid base64, and the empty key on an object route ("The empty key is reachable only over RESP and the command interface.") |
 | `InvalidValueEnvelope` | 400 | A structured-value envelope is malformed: bad JSON, an unknown `Type`, duplicate hash fields or set members, decreasing stream ids, bad base64, a non-numeric score. The message names the problem and the JSON path |
 | `CommandError` | 400 | A command on the command interface returned a Redis error; the message is the Redis text verbatim (`WRONGTYPE ...`, `ERR syntax error`, `EXECABORT ...`) |
-| `CommandNotAllowed` | 400 | The command does not run on the command interface (blocking, pub/sub, connection, server, scripting, or transaction control) |
+| `CommandNotAllowed` | 400 | The command does not run on the command interface (blocking, pub/sub, connection, server, or transaction control, or scripting that the node does not allow) |
 | `InvalidVersioningTransition` | 400 | A container that has been versioned was asked to return to `Unversioned` |
 | `NotFound` | 404 | No such container, object, index, backup, or record, or no such route |
 | `NoSuchVersion` | 404 | The key has no version with the `versionId` given |
@@ -2355,7 +2443,7 @@ token and health routes, and every refusal). On a response forwarded from a node
 replaced by Warden's, so a browser sees one set; the headers the node exposes (`ETag`, `x-pepperx-*`, and the
 rest) stay exposed.
 
-**System administrators only.** The `/v1.0/admin/*` routes (stats, nodes, settings, memory, restart, rehydrate,
+**System administrators only.** The `/v1.0/admin/*` routes (stats, nodes, settings, functions, memory, restart, rehydrate,
 node-wide analytics: `gauges`, `live`, `catalog`, and clearing analytics), request history
 (`/v1.0/api/request-history`), and a backup without a `Container` are for Warden's system administrators; they are
 forwarded unchanged and show backend names. The per-container analytics views (`series`, `breakdown`, `histogram`,
