@@ -1407,6 +1407,8 @@ Log:
   - Seen once each under heavy load: a lock check of redis-py counted 73 of 80, and a BullMQ script hit 30 s. The old check ignored a
     worker that stopped with an error; one that stopped after 3 of 10 rounds gives 73. A separate stress test made 10,996 lock rounds,
     6,743 of them across two nodes, with no lost count and never two owners.
+  - Through Warden, the new two-connection check showed an older fault: of several connections that selected a new database together, some got
+    `NOPERM`. Fixed (`WardenResp`, "SelectTogether"). On the merge, 3,030 of 3,062 cases passed and 31 were skipped; this was the only failure.
   - Durable mode changes one contended key about 30 to 120 times per second, with scripts as with plain `INCR`.
 
 ### E13. Benchmarks

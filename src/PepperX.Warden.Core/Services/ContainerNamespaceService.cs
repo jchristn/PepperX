@@ -47,6 +47,8 @@ namespace PepperX.Warden.Core.Services
             }
         }
 
+        private const int _CreateWaitMs = 5000;
+        private const int _CreatePollMs = 20;
         private readonly IContainerNamespaceChannel? _Channel;
         private readonly Func<DateTime> _Clock;
         private readonly ConcurrentDictionary<string, NamespaceCacheEntry> _ByName = new ConcurrentDictionary<string, NamespaceCacheEntry>(StringComparer.Ordinal);
@@ -96,6 +98,29 @@ namespace PepperX.Warden.Core.Services
             if (found == null || found.State != ContainerStateEnum.Active) return null;
             Store(found, generation);
             return found;
+        }
+
+        /// <summary>
+        /// Resolve a name that another request is creating now: wait, for a few seconds at most, until its container is active.
+        /// </summary>
+        /// <param name="tenantId">Tenant ID.</param>
+        /// <param name="name">Frontend name.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The active container, or null when it was not created, is being deleted, or is still not ready.</returns>
+        /// <exception cref="ArgumentException"><paramref name="tenantId"/> or <paramref name="name"/> is null or empty.</exception>
+        public async Task<FrontendContainer?> ResolveCreatedAsync(string tenantId, string name, CancellationToken token = default)
+        {
+            long start = Environment.TickCount64;
+            while (true)
+            {
+                FrontendContainer? found = await ResolveAsync(tenantId, name, token).ConfigureAwait(false);
+                if (found != null) return found;
+                found = await Database.Containers.ReadByNameAsync(tenantId, name, token).ConfigureAwait(false);
+                if (found == null) return null;
+                if (found.State == ContainerStateEnum.Active) continue;
+                if (found.State != ContainerStateEnum.Provisioning || Environment.TickCount64 - start > _CreateWaitMs) return null;
+                await Task.Delay(_CreatePollMs, token).ConfigureAwait(false);
+            }
         }
 
         /// <summary>

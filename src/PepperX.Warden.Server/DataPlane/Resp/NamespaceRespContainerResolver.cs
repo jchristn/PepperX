@@ -81,7 +81,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             if (created.Outcome == ContainerOperationResultEnum.Conflict)
             {
                 // Another connection created it first.
-                FrontendContainer? raced = await _Namespace.ResolveAsync(tenantId, name, token).ConfigureAwait(false);
+                FrontendContainer? raced = await _Namespace.ResolveCreatedAsync(tenantId, name, token).ConfigureAwait(false);
                 if (raced != null) return ToTarget(raced);
             }
 

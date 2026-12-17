@@ -50,6 +50,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenResp", "TenantNukeAndDeactivate", "Nuking or deactivating a tenant through the management API closes its open connections; other tenants stay open", _ => TenantNukeAndDeactivateAsync()),
                     new TestCaseDescriptor("WardenResp", "StackExchangeRedis", "StackExchange.Redis works through Warden", _ => StackExchangeAsync()),
                     new TestCaseDescriptor("WardenResp", "Namespace", "Containers come from the namespace (W7): tenants isolated by name, SELECT n creates resp<n> for creators only", _ => NamespaceAsync()),
+                    new TestCaseDescriptor("WardenResp", "SelectTogether", "Connections that select a new database at the same moment all get it", _ => SelectTogetherAsync()),
                     new TestCaseDescriptor("WardenResp", "CrossDatabase", "MOVE, COPY ... DB, SWAPDB, and FLUSHALL cannot reach another container", _ => CrossDatabaseAsync()),
                     new TestCaseDescriptor("WardenResp", "AllocationBudget", "Pipelined GET and SET through Warden allocate no more per command than the parser's share (W12.8)", _ => AllocationBudgetAsync())
                 });
@@ -457,6 +458,41 @@ namespace Test.Shared.Suites.Warden
             }
 
             Check.Equal(RespPushClient.Closed, frame, what + " is closed");
+        }
+
+        private static async Task SelectTogetherAsync()
+        {
+            await using (WardenRespFixture f = await WardenRespFixture.StartAsync(true).ConfigureAwait(false))
+            {
+                Tenant tenant = await f.TenantAsync("Together").ConfigureAwait(false);
+                User admin = await f.UserAsync(tenant.Id, "admin@together.example", BuiltInRoles.TenantAdmin).ConfigureAwait(false);
+                string token = await f.TokenAsync(tenant.Id, admin.Email).ConfigureAwait(false);
+                List<RespPushClient> clients = new List<RespPushClient>();
+                try
+                {
+                    for (int i = 0; i < 8; i++) clients.Add(await f.AuthenticatedAsync(token).ConfigureAwait(false));
+                    for (int database = 1; database < 12; database++)
+                    {
+                        string[][] selects = new string[][]
+                        {
+                            new string[] { "SELECT", database.ToString(CultureInfo.InvariantCulture) },
+                            new string[] { "PEPPERX.SELECT", "together" + database.ToString(CultureInfo.InvariantCulture) }
+                        };
+                        foreach (string[] select in selects)
+                        {
+                            List<Task<string>> replies = new List<Task<string>>();
+                            foreach (RespPushClient client in clients) replies.Add(client.CommandAsync(select));
+                            foreach (string reply in await Task.WhenAll(replies).ConfigureAwait(false)) Check.Equal("+OK\r\n", reply, String.Join(" ", select));
+                            foreach (RespPushClient client in clients) await client.CommandAsync("INCR", "n").ConfigureAwait(false);
+                            Check.Equal("$1\r\n8\r\n", await clients[0].CommandAsync("GET", "n").ConfigureAwait(false), "all are in the same database");
+                        }
+                    }
+                }
+                finally
+                {
+                    foreach (RespPushClient client in clients) client.Dispose();
+                }
+            }
         }
 
         private static async Task NamespaceAsync()

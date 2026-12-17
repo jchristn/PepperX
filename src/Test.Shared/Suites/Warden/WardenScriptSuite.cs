@@ -697,7 +697,7 @@ namespace Test.Shared.Suites.Warden
                 ExternalRunRequest one = new ExternalRunRequest(Path.Combine(dir, "check.mjs"), "--port", port, "--db", "3") { WorkDirectory = dir, Timeout = TimeSpan.FromMinutes(3) };
                 one.Environment["PEPPERX_RESP_PASSWORD"] = both.Environment["PEPPERX_RESP_PASSWORD_A"];
                 result = await node.RunAsync(one, ct).ConfigureAwait(false);
-                Check.True(result.ExitCode == 0 && result.Output.Contains("7 passed, 0 failed", StringComparison.Ordinal), "check.mjs: " + result.Output + result.Error);
+                Check.True(result.ExitCode == 0 && result.Output.Contains("10 passed, 0 failed", StringComparison.Ordinal), "check.mjs: " + result.Output + result.Error);
             }
         }
 

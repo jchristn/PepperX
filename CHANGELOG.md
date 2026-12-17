@@ -82,6 +82,8 @@ filled in as each item lands.
   or clearing a container's RESP database index moves open connections too.
 - **Memory mode: a `PUT` with `If-Match` beside `INCR` or `MULTI` could overwrite a newer value**, and a `GET` could return a new body with the
   old ETag and size.
+- **Warden: when several connections selected a new database at the same moment, some got `NOPERM`** and stayed in the old one. They now wait
+  until it is created.
 - `INCRBYFLOAT` and `HINCRBYFLOAT` add in decimal, keep 64-bit integers exact, and never store an exponent.
 - Memory mode: `SCAN`, `HSCAN`, `SSCAN`, and `ZSCAN` honor `COUNT` for small collections, and their cursors fit in 32 bits. `BZMOVE` from a key
   to itself returns at once.
