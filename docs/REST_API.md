@@ -2200,11 +2200,11 @@ Container filters, in short (the full rules, and what each view does with the li
   sends.
 - Otherwise the per-container rollups keep counts per protocol only, so `containers` with the
   `operation` filter (except on `slow-requests`), `excludeStatus`, a `groupBy` of `operation`,
-  `commandFamily`, `statusClass`, `statusCode`, `client`, or `errorKind`, or a histogram `measure`
+  `commandFamily`, `statusClass`, `statusCode`, `client`, `errorKind`, or `scriptCommand`, or a histogram `measure`
   other than `total` is a `400`. `breakdown` with `containers` therefore needs `groupBy` of
   `protocol`, `container`, or `node`.
 - The single `container` filter refuses the same `operation` filter, groupings, and histogram measures
-  with a `400`; `groupBy` of `statusCode`, `client`, or `errorKind` with it is a `400` rather than an
+  with a `400`; `groupBy` of `statusCode`, `client`, `errorKind`, or `scriptCommand` with it is a `400` rather than an
   answer counted across the whole node. A `container` that does not exist is a `400` ("The container
   'name' does not exist.").
 - Status codes, error kinds, clients, RESP command families, and request and response sizes are
@@ -2338,7 +2338,7 @@ without either, Warden sends the node every container you can read analytics for
 `403`, as long as the caller may read the tenant's analytics; Warden still sends the node a container filter (one
 that matches nothing), so the node never answers unscoped. Because the node always receives `containers`, a tenant
 that has containers gets the node's `400` for what its per-container rollups do not keep (`groupBy` of `operation`,
-`statusClass`, `statusCode`, `commandFamily`, `client`, or `errorKind`, the `operation` filter, `excludeStatus`, and
+`statusClass`, `statusCode`, `commandFamily`, `client`, `errorKind`, or `scriptCommand`, the `operation` filter, `excludeStatus`, and
 a histogram `measure` other than `total`); see [Analytics](#analytics) and
 [Restricting to a set of containers](ANALYTICS.md#restricting-to-a-set-of-containers). Those figures are node-wide
 only. A system administrator who sends `x-tenant-guid` sees that tenant's containers on these views, as its

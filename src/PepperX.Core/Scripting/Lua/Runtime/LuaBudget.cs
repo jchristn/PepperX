@@ -74,7 +74,7 @@ internal sealed class LuaBudget
         token = cancellationToken;
         limit = memoryLimit;
         deadline =
-            time == Timeout.InfiniteTimeSpan
+            time == Timeout.InfiniteTimeSpan || time == TimeSpan.MaxValue
                 ? long.MaxValue
                 : Stopwatch.GetTimestamp() + (long)(time.TotalSeconds * Stopwatch.Frequency);
         held = 0;

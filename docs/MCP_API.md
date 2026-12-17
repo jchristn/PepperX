@@ -541,7 +541,7 @@ On a Durable node the two reports return `Applicable: false` and `pepperx_memory
 | `operation`, `container`, `node`, `statusClass` | windowed views | Filters |
 | `excludeStatus` | windowed views | Status codes to leave out, comma-separated (`404`) |
 | `containers` | every view | Only these containers: an array of at most 1000 names (more is a `BadRequest` tool error); names that match no container are skipped, so a list of unknown names answers empty. `live` narrows its upload list and `catalog` its container list. Some groupings and filters cannot be combined with it; see [`ANALYTICS.md`](ANALYTICS.md#restricting-to-a-set-of-containers) |
-| `groupBy`, `top` | `series`, `breakdown`, `gauges` | `groupBy`: `none`, `protocol`, `operation`, `container`, `node`, `statusClass`, `commandFamily`, `statusCode`, `client`, `errorKind`, or (gauges) `valueType`. Groups past `top` (1 to 50, default 8) merge into `(other)` |
+| `groupBy`, `top` | `series`, `breakdown`, `gauges` | `groupBy`: `none`, `protocol`, `operation`, `container`, `node`, `statusClass`, `commandFamily`, `statusCode`, `client`, `errorKind`, `scriptCommand`, or (gauges) `valueType`. Groups past `top` (1 to 50, default 8) merge into `(other)` |
 | `latency`, `excludeBlocking` | `series`, `breakdown` | `ttfb` or `total` (default); blocking RESP commands are left out of latency by default |
 | `metric` | `series`, `gauges` | `requests`, `errors`, `latency`, `throughput`; or gauge names for `gauges` |
 | `orderBy`, `limit` | `breakdown`, `slowRequests`, `topKeys` | `orderBy` (breakdown): `count`, `errors`, `errorRate`, `p99`, `bytes`. `limit`: 1 to 1000 rows |

@@ -7,15 +7,23 @@ namespace PepperX.Core.Scripting.Host
     /// </summary>
     internal sealed class ScriptLimitException : OperationCanceledException
     {
+        #region Internal-Members
+
+        /// <summary>How the script ended.</summary>
+        internal ScriptResult Result { get; }
+
+        #endregion
+
         #region Constructors-and-Factories
 
         /// <summary>
         /// Instantiate.
         /// </summary>
-        /// <param name="message">The script's error.</param>
+        /// <param name="result">How the script ended.</param>
         /// <param name="inner">What the engine reported.</param>
-        internal ScriptLimitException(string message, Exception inner) : base(message, inner)
+        internal ScriptLimitException(ScriptResult result, Exception inner) : base(result.Reply.AsString(), inner)
         {
+            Result = result;
         }
 
         #endregion

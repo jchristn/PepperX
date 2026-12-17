@@ -481,7 +481,7 @@ namespace PepperX.Server.Api.Mcp
             // M25-08: one read-only tool over every analytics view; the result is the REST body of the view
             // (PascalCase). No reset tool.
             string description = "Request analytics of this PepperX cluster, built from per-minute rollups of every request on every protocol (REST, S3, RESP per command, WebSockets, MCP over HTTP and TCP). "
-                + "Pick a view: series (requests, errors, latency, or throughput over time; metric, groupBy, top), breakdown (one row per protocol, operation, container, node, statusClass, statusCode, client, or errorKind with counts, error rate 0 to 1, share percent 0 to 100, bytes, and latency percentiles; orderBy count, errors, errorRate, p99, or bytes; limit), "
+                + "Pick a view: series (requests, errors, latency, or throughput over time; metric, groupBy, top), breakdown (one row per protocol, operation, container, node, statusClass, statusCode, client, errorKind, or scriptCommand with counts, error rate 0 to 1, share percent 0 to 100, bytes, and latency percentiles; orderBy count, errors, errorRate, p99, or bytes; limit), "
                 + "histogram (distribution of ttfb, total, requestBytes, or responseBytes), gauges (sampled values such as Connections, MultipartUploadsActive, ContainerBytes, KeysByType, DiskFreeBytes, MemoryUsedBytes, KeyspaceHits; groupBy protocol, container, node, or valueType; capacity gauges carry a growth projection), "
                 + "live (connections, RESP clients, open multipart uploads, capacity now; maxUploads), slowRequests (requests slower than Analytics.SlowRequestThresholdMs, newest first), topKeys (most accessed keys per container, sampled), and catalog (protocols, operations seen, containers, nodes, tiers, settings). "
                 + "Ranges: hour (1-minute buckets), day (15-minute), week (hour), month (6-hour); or fromUtc and toUtc (ISO 8601) with an optional bucketMinutes of 1, 15, 60, or 360. "
@@ -504,7 +504,7 @@ namespace PepperX.Server.Api.Mcp
                 node = Prop("string", "Node id."),
                 statusClass = Prop("string", "Success, ClientError, or ServerError."),
                 excludeStatus = Prop("string", "Status codes to leave out, comma-separated (for example 404)."),
-                groupBy = Prop("string", "none, protocol, operation, container, node, statusClass, commandFamily, statusCode, client, errorKind, or (gauges) valueType."),
+                groupBy = Prop("string", "none, protocol, operation, container, node, statusClass, commandFamily, statusCode, client, errorKind, scriptCommand, or (gauges) valueType."),
                 orderBy = Prop("string", "breakdown order: count, errors, errorRate, p99, or bytes."),
                 top = Prop("integer", "series groups shown before the rest merge into (other), 1 to 50. Defaults to 8."),
                 limit = Prop("integer", "Rows of breakdown, slowRequests, and topKeys, 1 to 1000."),

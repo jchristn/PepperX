@@ -141,13 +141,14 @@ namespace PepperX.Core.Scripting.Host
             CommandReply? refused = Refuse(spec, args);
             if (refused != null)
             {
-                Server.Record(spec, null, refused);
+                Server.Record(spec, args, _Session.Context.Container.Id, null, refused);
                 return refused;
             }
 
+            string container = _Session.Context.Container.Id;
             long start = Stopwatch.GetTimestamp();
             CommandReply reply = await RunAsync(spec, args, token).ConfigureAwait(false);
-            Server.Record(spec, Stopwatch.GetElapsedTime(start), reply);
+            Server.Record(spec, args, container, Stopwatch.GetElapsedTime(start), reply);
             return reply;
         }
 

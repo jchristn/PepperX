@@ -79,11 +79,12 @@ namespace PepperX.Server.Api.Resp
         }
 
         /// <inheritdoc />
-        public void Record(RespCommandSpec spec, TimeSpan? elapsed, CommandReply reply)
+        public void Record(RespCommandSpec spec, IReadOnlyList<byte[]> args, string containerId, TimeSpan? elapsed, CommandReply reply)
         {
             if (elapsed == null) _Handler.Statistics.RecordRejected(spec.Name);
             else _Handler.Statistics.RecordCall(spec.Name, (long)elapsed.Value.TotalMicroseconds, reply.IsError);
             if (reply.IsError) _Handler.Statistics.RecordError(reply.AsString() ?? String.Empty);
+            _Handler.RecordScriptCommand(spec, args, containerId);
         }
 
         /// <inheritdoc />

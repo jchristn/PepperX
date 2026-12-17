@@ -253,7 +253,7 @@ namespace PepperX.Core.Analytics
 
         /// <summary>
         /// Distinct values counted per kind and protocol before new values go to <c>(other)</c>: status codes and
-        /// error kinds 64, clients 32, operation status codes 512.
+        /// error kinds 64, clients 32, operation status codes and script commands 512.
         /// </summary>
         public static int GetDimensionCap(AnalyticsDimensionKindEnum kind)
         {
@@ -261,6 +261,7 @@ namespace PepperX.Core.Analytics
             {
                 case AnalyticsDimensionKindEnum.Client: return 32;
                 case AnalyticsDimensionKindEnum.OperationStatusCode: return 512;
+                case AnalyticsDimensionKindEnum.ScriptCommand: return 512;
                 default: return 64;
             }
         }
@@ -301,7 +302,7 @@ namespace PepperX.Core.Analytics
 
         private readonly ConcurrentDictionary<AnalyticsRollupKey, AnalyticsDimensionCell> _DimensionsByKey = new ConcurrentDictionary<AnalyticsRollupKey, AnalyticsDimensionCell>();
         private readonly ConcurrentDictionary<long, AnalyticsDimensionCell[]> _OperationStatusCells = new ConcurrentDictionary<long, AnalyticsDimensionCell[]>();
-        private readonly int[] _DimensionValueCounts = new int[4 * ProtocolSlots];
+        private readonly int[] _DimensionValueCounts = new int[5 * ProtocolSlots];
         private AnalyticsDimensionCell[] _DimensionCells = new AnalyticsDimensionCell[64];
         private int _DimensionCellCount = 0;
         private readonly ConcurrentDictionary<string, SpaceSavingSketch> _KeySketches = new ConcurrentDictionary<string, SpaceSavingSketch>(StringComparer.Ordinal);
@@ -901,7 +902,7 @@ namespace PepperX.Core.Analytics
                 AnalyticsDimensionCell? existing;
                 if (_DimensionsByKey.TryGetValue(key, out existing)) return existing;
 
-                int slot = ((int)kind & 3) * ProtocolSlots + p;
+                int slot = (int)kind * ProtocolSlots + p;
                 if (_DimensionValueCounts[slot] >= GetDimensionCap(kind) && !String.Equals(name, OtherName, StringComparison.Ordinal))
                 {
                     AnalyticsRollupKey otherKey = new AnalyticsRollupKey(p, OtherName, (int)kind);

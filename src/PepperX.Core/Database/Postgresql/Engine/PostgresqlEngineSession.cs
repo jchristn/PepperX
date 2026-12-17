@@ -100,7 +100,6 @@ namespace PepperX.Core.Database.Postgresql
         private readonly List<ObjectEvent> _CommandEvents = new List<ObjectEvent>();
         private readonly List<Func<Task>> _CommandAfterCommit = new List<Func<Task>>();
         private readonly List<StagedObjectWrite> _CommandStaged = new List<StagedObjectWrite>();
-        private readonly List<ObjectEvent> _Events = new List<ObjectEvent>();
         private readonly List<Func<Task>> _AfterCommit = new List<Func<Task>>();
         private readonly List<StagedObjectWrite> _Staged = new List<StagedObjectWrite>();
         private readonly Dictionary<string, StagedObjectWrite> _StagedById = new Dictionary<string, StagedObjectWrite>(StringComparer.Ordinal);
@@ -545,7 +544,17 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         internal void KeepCommand()
         {
-            _Events.AddRange(_CommandEvents);
+            if (_CommandEvents.Count > 0)
+            {
+                // Before this command's deferred work, which publishes the events of string writes, and after the commands
+                // before it: a transaction then notifies in the order of its commands.
+                ObjectEvent[] events = _CommandEvents.ToArray();
+                _AfterCommit.Add(() =>
+                {
+                    foreach (ObjectEvent evt in events) Engine.Publish(evt);
+                    return Task.CompletedTask;
+                });
+            }
             _AfterCommit.AddRange(_CommandAfterCommit);
             _Staged.AddRange(_CommandStaged);
             _Superseded.UnionWith(_CommandSuperseded);
@@ -721,14 +730,13 @@ namespace PepperX.Core.Database.Postgresql
         #region Internal-Methods-Commit
 
         /// <summary>
-        /// After commit: publish events in order, then run deferred work (snapshot notifications, tombstone
+        /// After commit, command by command: publish its events, then run its deferred work (snapshot notifications, tombstone
         /// destruction, staged-write completion). Failures of deferred work are logged, never thrown: the
         /// command has committed.
         /// </summary>
         /// <returns>Task.</returns>
         internal async Task AfterCommitAsync()
         {
-            foreach (ObjectEvent evt in _Events) Engine.Publish(evt);
             foreach (Func<Task> action in _AfterCommit)
             {
                 try

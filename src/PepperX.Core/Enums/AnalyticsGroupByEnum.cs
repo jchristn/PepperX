@@ -58,6 +58,11 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// The kind of error: RESP error prefixes such as <c>WRONGTYPE</c> and S3 error codes (breakdown only).
         /// </summary>
-        ErrorKind = 10
+        ErrorKind = 10,
+
+        /// <summary>
+        /// Commands that Lua scripts called (counts only). A script counts as one request under its own name.
+        /// </summary>
+        ScriptCommand = 11
     }
 }

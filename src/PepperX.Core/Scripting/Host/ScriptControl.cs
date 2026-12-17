@@ -35,6 +35,24 @@ namespace PepperX.Core.Scripting.Host
             }
         }
 
+        /// <summary>Whether <see cref="Disconnect"/> has stopped the script.</summary>
+        internal bool IsDisconnected
+        {
+            get
+            {
+                lock (_Sync) return _Disconnected;
+            }
+        }
+
+        /// <summary>How long the script waited before it started, or null when it has not.</summary>
+        internal TimeSpan? Waited
+        {
+            get
+            {
+                lock (_Sync) return _Started == 0 ? null : Stopwatch.GetElapsedTime(_Created, _Started);
+            }
+        }
+
         /// <summary>How long the script has run. Zero while it waits for its container.</summary>
         internal TimeSpan Elapsed
         {
@@ -50,10 +68,12 @@ namespace PepperX.Core.Scripting.Host
 
         private readonly object _Sync = new object();
         private readonly bool _CanUndo;
+        private readonly long _Created;
         private Action? _Stop = null;
         private long _Started = 0;
         private bool _Wrote = false;
         private bool _Killed = false;
+        private bool _Disconnected = false;
 
         #endregion
 
@@ -67,13 +87,15 @@ namespace PepperX.Core.Scripting.Host
         /// <param name="functionName">Function name, or null for a script.</param>
         /// <param name="command">The caller's command.</param>
         /// <param name="canUndo">Whether the engine can undo what the script has written.</param>
-        internal ScriptControl(string scope, string containerId, string? functionName, IReadOnlyList<byte[]> command, bool canUndo)
+        /// <param name="created">When the call began (<see cref="Stopwatch.GetTimestamp"/>).</param>
+        internal ScriptControl(string scope, string containerId, string? functionName, IReadOnlyList<byte[]> command, bool canUndo, long created)
         {
             Scope = scope ?? throw new ArgumentNullException(nameof(scope));
             ContainerId = containerId ?? throw new ArgumentNullException(nameof(containerId));
             Command = command ?? throw new ArgumentNullException(nameof(command));
             FunctionName = functionName;
             _CanUndo = canUndo;
+            _Created = created;
         }
 
         #endregion
@@ -134,6 +156,20 @@ namespace PepperX.Core.Scripting.Host
                 _Killed = true;
                 _Stop();
                 return ScriptKillResultEnum.Killed;
+            }
+        }
+
+        /// <summary>
+        /// The caller is gone. Stops the script as <see cref="Kill"/> does, also one that has not started yet.
+        /// </summary>
+        internal void Disconnect()
+        {
+            lock (_Sync)
+            {
+                if (_Killed || (_Wrote && !_CanUndo) || (_Started != 0 && _Stop == null)) return;
+                _Killed = true;
+                _Disconnected = true;
+                _Stop?.Invoke();
             }
         }
 

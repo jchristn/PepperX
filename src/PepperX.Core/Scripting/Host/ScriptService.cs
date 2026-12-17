@@ -3,6 +3,7 @@ namespace PepperX.Core.Scripting.Host
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -13,6 +14,7 @@ namespace PepperX.Core.Scripting.Host
     using PepperX.Core.Exceptions;
     using PepperX.Core.Scripting.Cache;
     using PepperX.Core.Settings;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// The scripts of a node: finds and stores them, waits for a slot, runs them, and stops them. Thread-safe.
@@ -117,11 +119,13 @@ namespace PepperX.Core.Scripting.Host
             ArgumentNullException.ThrowIfNull(context);
             ArgumentNullException.ThrowIfNull(command);
             ScriptAccess access = context.Scripts ?? throw new CommandException("ERR scripts cannot run here");
-            if (command.Prepared != null) return await RunAsync(engine, context, command, command.Prepared, true, token).ConfigureAwait(false);
-            using (ScriptSlot slot = await EnterAsync(access, token).ConfigureAwait(false))
+            long created = Stopwatch.GetTimestamp();
+            if (command.Prepared != null) return await RunAsync(engine, context, command, command.Prepared, true, created, token).ConfigureAwait(false);
+            using (CancellationTokenSource waiting = CancellationTokenSource.CreateLinkedTokenSource(token, context.Closing))
+            using (ScriptSlot slot = await EnterAsync(access, waiting.Token).ConfigureAwait(false))
             {
-                ScriptDefinition script = await ResolveAsync(access, command, null, token).ConfigureAwait(false);
-                return await RunAsync(engine, context, command, script, false, token).ConfigureAwait(false);
+                ScriptDefinition script = await ResolveAsync(access, command, null, waiting.Token).ConfigureAwait(false);
+                return await RunAsync(engine, context, command, script, false, created, token).ConfigureAwait(false);
             }
         }
 
@@ -147,20 +151,25 @@ namespace PepperX.Core.Scripting.Host
             }
 
             string? sha = NormalizeSha(text);
-            if (sha == null) throw new CommandException(NoScript);
+            if (sha == null) throw Unknown();
             ScriptDefinition? script = batch?.Find(sha);
             if (script != null) return script;
-            if (batch != null && batch.IsFlushed) throw new CommandException(NoScript);
+            if (batch != null && batch.IsFlushed) throw Unknown();
 
             script = Cache.Find(access.Scope, sha, _StoreInterval, out bool stale);
-            if (script != null && (_Store == null || !stale)) return script;
-            if (_Store == null) throw new CommandException(NoScript);
+            if (script != null && (_Store == null || !stale))
+            {
+                ScriptTelemetry.RecordLookup(ScriptTelemetry.LookupHit);
+                return script;
+            }
+            if (_Store == null) throw Unknown();
             byte[]? source = await _Store.ReadAsync(access.Scope, sha, token).ConfigureAwait(false);
             if (source == null)
             {
                 Cache.Remove(access.Scope, sha);
-                throw new CommandException(NoScript);
+                throw Unknown();
             }
+            ScriptTelemetry.RecordLookup(ScriptTelemetry.LookupStored);
             script ??= Compile(source, token);
             Cache.Add(access.Scope, script, false, _Settings.MaxCachedScripts, _Settings.MaxCacheBytes);
             return script;
@@ -289,6 +298,12 @@ namespace PepperX.Core.Scripting.Host
             return settings.MaxConcurrent == 0 ? Environment.ProcessorCount : settings.MaxConcurrent;
         }
 
+        private static CommandException Unknown()
+        {
+            ScriptTelemetry.RecordLookup(ScriptTelemetry.LookupMiss);
+            return new CommandException(NoScript);
+        }
+
         private static string? NormalizeSha(byte[] text)
         {
             if (text.Length != 40) return null;
@@ -315,7 +330,12 @@ namespace PepperX.Core.Scripting.Host
         {
             string sha = ScriptHost.Sha(source);
             ScriptDefinition? script = Cache.Find(scope, sha, _StoreInterval, out bool stale);
-            if (script != null && !loaded && (_Store == null || !stale)) return script;
+            if (script != null && !loaded && (_Store == null || !stale))
+            {
+                ScriptTelemetry.RecordLookup(ScriptTelemetry.LookupHit);
+                return script;
+            }
+            ScriptTelemetry.RecordLookup(ScriptTelemetry.LookupStored);
 
             script ??= Compile(source, token);
             bool stored = _Store == null || await _Store.StoreAsync(scope, sha, source, loaded, _Settings.MaxCachedScripts, _Settings.MaxCacheBytes, token).ConfigureAwait(false);
@@ -324,9 +344,9 @@ namespace PepperX.Core.Scripting.Host
             return script;
         }
 
-        private async Task<CommandReply> RunAsync(IDataTypeEngine engine, DataTypeContext context, ScriptCommand command, ScriptDefinition script, bool inTransaction, CancellationToken token)
+        private async Task<CommandReply> RunAsync(IDataTypeEngine engine, DataTypeContext context, ScriptCommand command, ScriptDefinition script, bool inTransaction, long created, CancellationToken token)
         {
-            ScriptControl control = new ScriptControl(context.Scripts!.Scope, context.Container.Id, null, command.Command, engine.Mode == ServerModeEnum.Durable)
+            ScriptControl control = new ScriptControl(context.Scripts!.Scope, context.Container.Id, null, command.Command, engine.Mode == ServerModeEnum.Durable, created)
             {
                 ReachesOtherDatabases = script.Code.ReachReason != null
             };
@@ -340,15 +360,54 @@ namespace PepperX.Core.Scripting.Host
                 Control = control,
                 InTransaction = inTransaction
             };
+            using Activity? activity = PepperXTelemetry.StartActivity(ScriptTelemetry.SpanName);
+            ScriptResult? result = null;
+            string outcome = "failed";
             _Running[control] = true;
             try
             {
-                ScriptResult result = await _Host.ExecuteAsync(engine, call, token).ConfigureAwait(false);
+                using (CancellationTokenRegistration closing = context.Closing.Register(control.Disconnect))
+                {
+                    result = await _Host.ExecuteAsync(engine, call, token).ConfigureAwait(false);
+                }
+                outcome = OutcomeName(result.Outcome, control);
                 return result.Reply;
+            }
+            catch (ScriptLimitException e)
+            {
+                result = e.Result;
+                outcome = OutcomeName(result.Outcome, control);
+                throw;
+            }
+            catch (ScriptBusyException)
+            {
+                outcome = "busy";
+                throw;
             }
             finally
             {
                 _Running.TryRemove(control, out bool _);
+                ScriptTelemetry.RecordRun(outcome, Stopwatch.GetElapsedTime(created), control.Waited, result?.Commands ?? 0, result?.Attempts ?? 1);
+                if (activity != null)
+                {
+                    activity.SetTag("pepperx.script.sha", script.Sha);
+                    activity.SetTag("pepperx.outcome", outcome);
+                    activity.SetTag("pepperx.script.commands", result?.Commands ?? 0);
+                    activity.SetTag("pepperx.script.attempts", result?.Attempts ?? 1);
+                }
+            }
+        }
+
+        private static string OutcomeName(ScriptOutcomeEnum outcome, ScriptControl control)
+        {
+            switch (outcome)
+            {
+                case ScriptOutcomeEnum.Completed: return "completed";
+                case ScriptOutcomeEnum.Error: return "error";
+                case ScriptOutcomeEnum.TimeLimit: return "time_limit";
+                case ScriptOutcomeEnum.MemoryLimit: return "memory_limit";
+                case ScriptOutcomeEnum.CommandLimit: return "command_limit";
+                default: return control.IsDisconnected ? "disconnected" : "killed";
             }
         }
 

@@ -892,7 +892,8 @@ namespace PepperX.Core.Analytics
         {
             Collected c = new Collected();
             c.PointHistograms = perPoint && q.Metric == AnalyticsMetricEnum.Latency;
-            bool dimensionGroup = groupBy == AnalyticsGroupByEnum.StatusCode || groupBy == AnalyticsGroupByEnum.Client || groupBy == AnalyticsGroupByEnum.ErrorKind;
+            bool dimensionGroup = groupBy == AnalyticsGroupByEnum.StatusCode || groupBy == AnalyticsGroupByEnum.Client || groupBy == AnalyticsGroupByEnum.ErrorKind
+                || groupBy == AnalyticsGroupByEnum.ScriptCommand;
             bool containerRows = q.HasContainerFilter || groupBy == AnalyticsGroupByEnum.Container;
 
             string? containerId = null;
@@ -955,7 +956,8 @@ namespace PepperX.Core.Analytics
                 if (dimensionGroup)
                 {
                     AnalyticsDimensionKindEnum kind = groupBy == AnalyticsGroupByEnum.StatusCode ? AnalyticsDimensionKindEnum.StatusCode
-                        : groupBy == AnalyticsGroupByEnum.Client ? AnalyticsDimensionKindEnum.Client : AnalyticsDimensionKindEnum.RespErrorKind;
+                        : groupBy == AnalyticsGroupByEnum.Client ? AnalyticsDimensionKindEnum.Client
+                        : groupBy == AnalyticsGroupByEnum.ScriptCommand ? AnalyticsDimensionKindEnum.ScriptCommand : AnalyticsDimensionKindEnum.RespErrorKind;
                     foreach (AnalyticsDimensionRollup d in b.Rows.Dimensions)
                     {
                         if (d.Kind != kind || d.Count == 0) continue;

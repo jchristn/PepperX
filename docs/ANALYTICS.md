@@ -409,7 +409,7 @@ everything else in PepperX, there is no authentication.
 | `node` | Node id | Durable mode |
 | `statusClass` | `Success`, `ClientError`, `ServerError` | |
 | `excludeStatus` | Status codes from 400 to 599, comma-separated | Left out before aggregation, so charts and totals agree; for example `excludeStatus=404` |
-| `groupBy` | `none`, `protocol`, `operation`, `container`, `node`, `statusClass`, `commandFamily`, `statusCode`, `client`, `errorKind` | `commandFamily` groups RESP commands by data type (`@string`, `@hash`, ...); `errorKind` groups by RESP error prefix (`WRONGTYPE`), S3 error code (`NoSuchKey`), and the `Error` of a REST error body (`PreconditionFailed`). Gauges take their own set (see below) |
+| `groupBy` | `none`, `protocol`, `operation`, `container`, `node`, `statusClass`, `commandFamily`, `statusCode`, `client`, `errorKind`, `scriptCommand` | `commandFamily` groups RESP commands by data type (`@string`, `@hash`, ...); `errorKind` groups by RESP error prefix (`WRONGTYPE`), S3 error code (`NoSuchKey`), and the `Error` of a REST error body (`PreconditionFailed`). Gauges take their own set (see below) |
 | `top` | 1 to 50, default 8 | Groups past `top` (by request count) merge into `(other)`, so groups always add up to the total |
 | `latency` | `ttfb`, `total` | Default `total` |
 | `excludeBlocking` | `true`, `false` | Default `true` |
@@ -436,7 +436,7 @@ view rather than an error. With `container` as well, both apply.
 
 Per-container rollups keep counts per protocol, not per operation or status code, so with
 `containers` the `operation` filter (except on `slow-requests`), `excludeStatus`, `groupBy` of
-`operation`, `commandFamily`, `statusClass`, `statusCode`, `client`, or `errorKind`, and a histogram
+`operation`, `commandFamily`, `statusClass`, `statusCode`, `client`, `errorKind`, or `scriptCommand`, and a histogram
 `measure` other than `total` are refused with `400`. `breakdown` therefore needs `groupBy` of
 `protocol`, `container`, or `node` with `containers`. A list that matches no existing container is
 the exception: the answer is empty whatever else the query asks, which is what a gateway scoping a

@@ -222,6 +222,24 @@ namespace Test.Shared.Suites
                 }
             }));
 
+            cases.Add(Case("T-ANL-157", "A Lua script is one request, and its commands are counted apart", durable, async ct =>
+            {
+                await using (RestTestServer server = await AnalyticsTestApi.StartAsync(null, ct))
+                {
+                    using (RawResp resp = await AnalyticsTestApi.RespAsync(server, ct))
+                    {
+                        await resp.CommandAsync("EVAL", "for i = 1, 3 do redis.call('set', KEYS[1], i) end return redis.call('get', KEYS[1])", "1", "k");
+                        await resp.CommandAsync("GET", "k");
+                    }
+                    await RecordedAsync(server, 2, ct);
+                    Check.Equal(1L, (await OperationRowAsync(server, "Resp", "EVAL", ct)).GetProperty("Count").GetInt64(), "the script");
+                    Check.Equal(1L, (await OperationRowAsync(server, "Resp", "GET", ct)).GetProperty("Count").GetInt64(), "only the direct GET is a request");
+                    JsonElement inner = await AnalyticsTestApi.ViewAsync(server, "breakdown?range=hour&protocol=resp&groupBy=scriptCommand", ct);
+                    Check.Equal(3L, AnalyticsTestApi.RowCount(inner, "set"), "SET in the script");
+                    Check.Equal(1L, AnalyticsTestApi.RowCount(inner, "get"), "GET in the script");
+                }
+            }));
+
             cases.Add(Case("T-ANL-58", "WebSocket TTFB, total, and sizes", durable, async ct =>
             {
                 await using (RestTestServer server = await AnalyticsTestApi.StartAsync(null, ct))

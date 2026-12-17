@@ -1,6 +1,7 @@
 namespace PepperX.Core.DataTypes.Engine
 {
     using System;
+    using System.Threading;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -96,6 +97,11 @@ namespace PepperX.Core.DataTypes.Engine
         /// </summary>
         internal PepperX.Core.Scripting.Host.ScriptAccess? Scripts { get; set; } = null;
 
+        /// <summary>
+        /// Canceled when the caller is gone or the node stops. A script ends then, unless it has writes that cannot be undone.
+        /// </summary>
+        internal CancellationToken Closing { get; set; } = CancellationToken.None;
+
         #endregion
 
         #region Private-Members
@@ -136,6 +142,7 @@ namespace PepperX.Core.DataTypes.Engine
             copy.ContainerResolver = ContainerResolver;
             copy.SharesBuffers = SharesBuffers;
             copy.Scripts = Scripts;
+            copy.Closing = Closing;
             return copy;
         }
 

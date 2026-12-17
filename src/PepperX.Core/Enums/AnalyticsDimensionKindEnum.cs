@@ -25,6 +25,11 @@ namespace PepperX.Core.Enums
         /// A status code of 400 or more for one operation; the value is the code, a space, and the operation. Lets
         /// <c>excludeStatus</c> remove those requests before aggregation at every grouping.
         /// </summary>
-        OperationStatusCode = 3
+        OperationStatusCode = 3,
+
+        /// <summary>
+        /// A command that a Lua script called, in lower case (<c>groupBy=scriptCommand</c>). The script itself is the request.
+        /// </summary>
+        ScriptCommand = 4
     }
 }

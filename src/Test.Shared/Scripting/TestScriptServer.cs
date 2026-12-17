@@ -63,7 +63,7 @@ namespace Test.Shared.Scripting
         }
 
         /// <inheritdoc/>
-        public void Record(RespCommandSpec spec, TimeSpan? elapsed, CommandReply reply)
+        public void Record(RespCommandSpec spec, IReadOnlyList<byte[]> args, string containerId, TimeSpan? elapsed, CommandReply reply)
         {
         }
 

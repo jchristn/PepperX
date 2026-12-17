@@ -89,7 +89,7 @@ namespace PepperX.Core.Analytics
             {
                 return "The 'containers' and 'operation' filters cannot be combined: container rollups are kept per protocol, not per operation.";
             }
-            if (GroupBy.HasValue && (GroupBy.Value == AnalyticsGroupByEnum.StatusCode || GroupBy.Value == AnalyticsGroupByEnum.Client || GroupBy.Value == AnalyticsGroupByEnum.ErrorKind))
+            if (GroupBy.HasValue && (GroupBy.Value == AnalyticsGroupByEnum.StatusCode || GroupBy.Value == AnalyticsGroupByEnum.Client || GroupBy.Value == AnalyticsGroupByEnum.ErrorKind || GroupBy.Value == AnalyticsGroupByEnum.ScriptCommand))
             {
                 return "The 'containers' filter cannot be combined with groupBy=" + GroupBy.Value + ": status code, client, and error kind counts are not kept per container.";
             }

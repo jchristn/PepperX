@@ -2,6 +2,7 @@ namespace PepperX.Core.Scripting.Host
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Globalization;
     using System.Runtime.ExceptionServices;
     using System.Security.Cryptography;
@@ -16,6 +17,7 @@ namespace PepperX.Core.Scripting.Host
     using PepperX.Core.Scripting.Libraries;
     using PepperX.Core.Scripting.Lua;
     using PepperX.Core.Scripting.Lua.Runtime;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// Compiles scripts and runs them against an engine: the globals, the <c>redis</c> object, conversions, limits, and error texts.
@@ -81,7 +83,9 @@ namespace PepperX.Core.Scripting.Host
             ScriptShebang? shebang = ScriptShebang.Parse(source);
             try
             {
+                long start = Stopwatch.GetTimestamp();
                 CompiledScript code = _States.Compile(source.Slice(shebang?.Length ?? 0), _ChunkName, limits.MaxMemoryBytes, limits.MaxDuration, token, limits.Pool);
+                ScriptTelemetry.RecordCompile(Stopwatch.GetElapsedTime(start));
                 return new ScriptDefinition(Sha(source), code, shebang);
             }
             catch (LuaCompileException e)
@@ -110,10 +114,13 @@ namespace PepperX.Core.Scripting.Host
             for (int i = 0; i < keys.Length; i++) keys[i] = new DataTypeLockKey(request.Context.Container.Id, RedisKeyCodec.Decode(request.Keys[i]));
 
             ScriptResult? result = null;
+            int attempts = 0;
             ScriptExecutionRequest execution = new ScriptExecutionRequest(async (session, bodyToken) =>
             {
                 result = null;
+                attempts++;
                 ScriptResult run = await RunAsync(request, session, bodyToken).ConfigureAwait(false);
+                run.Attempts = attempts;
                 result = run;
                 // A script that raised an error keeps what it wrote. One that was stopped is undone where the engine can do that.
                 if (run.Outcome != ScriptOutcomeEnum.Completed && run.Outcome != ScriptOutcomeEnum.Error) throw session.Abort(new OperationCanceledException(run.Reply.AsString()));
@@ -132,7 +139,7 @@ namespace PepperX.Core.Scripting.Host
             }
             catch (OperationCanceledException e) when (result != null && !token.IsCancellationRequested)
             {
-                if (request.InTransaction && engine.Mode == ServerModeEnum.Durable) throw new ScriptLimitException(result.Reply.AsString() ?? String.Empty, e);
+                if (request.InTransaction && engine.Mode == ServerModeEnum.Durable) throw new ScriptLimitException(result, e);
                 // Stopped at a limit: the result says which.
             }
             return result!;

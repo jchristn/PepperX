@@ -216,14 +216,46 @@ a GET {p}a
 a CONFIG SET busy-reply-threshold 5000
 ");
 
+            Parity(cases, "T-EVAL-19", "Parity: keyspace notifications of a script", @"
+a CONFIG SET notify-keyspace-events KEA
+b SEND SUBSCRIBE __keyspace@9__:{p}a __keyspace@9__:{p}b
+b READ
+b READ
+a EVAL 'redis.call(""set"", KEYS[1], 1) redis.call(""incr"", KEYS[1]) redis.call(""rename"", KEYS[1], KEYS[2]) redis.call(""expire"", KEYS[2], 100) return redis.call(""del"", KEYS[2])' 2 {p}a {p}b
+b READ
+b READ
+b READ
+b READ
+b READ
+b READ
+a EVAL 'redis.call(""set"", KEYS[1], 1) return redis.call(""incr"", KEYS[1], ""x"")' 1 {p}a
+b READ
+b QUIET
+a MULTI
+a SET {p}a 1
+a LPUSH {p}b x
+a SET {p}a 2
+a DEL {p}b
+a EXEC
+b READ
+b READ
+b READ
+b READ
+b QUIET
+a CONFIG SET notify-keyspace-events """"
+");
+
             cases.Add(Pepper("T-EVAL-11", "BUSY answers in Memory mode, waiting in Durable mode, and other containers are not affected", BusyAsync));
             cases.Add(Pepper("T-EVAL-12", "SCRIPT KILL after a write: refused in Memory mode, undone in Durable mode", KillAfterWriteAsync));
-            cases.Add(Pepper("T-EVAL-13", "A script ends when its client disconnects", DisconnectAsync));
+            cases.Add(Pepper("T-EVAL-13", "A script ends when its client disconnects, unless it has writes that Memory mode cannot undo", DisconnectAsync));
             cases.Add(Pepper("T-EVAL-14", "Time, memory, and command limits answer an error and leave the connection usable", LimitsAsync));
             cases.Add(Pepper("T-EVAL-15", "INFO counts scripts and the commands in them", InfoAsync));
             cases.Add(Pepper("T-EVAL-16", "Counters in scripts and plain commands from many connections end exact", CountersAsync));
             cases.Add(Pepper("T-EVAL-17", "The cache keeps its limit and loaded scripts", CacheAsync));
             cases.Add(Pepper("T-EVAL-18", "A script stopped at its limit inside MULTI", LimitInMultiAsync));
+            cases.Add(Pepper("T-EVAL-23", "A client that leaves during EXEC never leaves half a transaction", DisconnectInMultiAsync));
+            cases.Add(Pepper("T-EVAL-24", "Metrics by outcome and one span, without script text, keys, or arguments", TelemetryAsync));
+            cases.Add(Pepper("T-EVAL-25", "A script without a time limit", NoTimeLimitAsync));
             cases.Add(Pepper("T-EVAL-20", "A script loaded on one node runs on the other, and a flush reaches both", TwoNodesAsync));
             cases.Add(Pepper("T-EVAL-21", "SCRIPT KILL on one node stops a script on the other", KillOnOtherNodeAsync));
             cases.Add(Pepper("T-EVAL-22", "A message of a script that is undone is never sent", UndonePublishAsync));
@@ -342,12 +374,69 @@ a CONFIG SET busy-reply-threshold 5000
             using RespPushClient other = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
             using (RespPushClient runner = await ConnectAsync(server.RespPort, token).ConfigureAwait(false))
             {
-                await runner.SendAsync("EVAL", "redis.call('set', KEYS[1], 'v') " + Endless, "1", p + "k").ConfigureAwait(false);
+                await runner.SendAsync("EVAL", (TestTarget.Current == TestTargetEnum.Memory ? "redis.call('get', KEYS[1]) " : "redis.call('set', KEYS[1], 'v') ") + Endless, "1", p + "k").ConfigureAwait(false);
                 await Task.Delay(300, token).ConfigureAwait(false);
             }
             Stopwatch watch = Stopwatch.StartNew();
             await other.CommandAsync("SET", p + "k", "after").ConfigureAwait(false);
             Check.True(watch.ElapsedMilliseconds < 4000, "the key is free after " + watch.ElapsedMilliseconds + " ms");
+        }
+
+        private static async Task DisconnectInMultiAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            using RespPushClient other = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            using (RespPushClient runner = await ConnectAsync(server.RespPort, token).ConfigureAwait(false))
+            {
+                await runner.CommandAsync("MULTI").ConfigureAwait(false);
+                await runner.CommandAsync("SET", p + "a", "1").ConfigureAwait(false);
+                await runner.CommandAsync("EVAL", Endless, "0").ConfigureAwait(false);
+                await runner.CommandAsync("SET", p + "b", "1").ConfigureAwait(false);
+                await runner.SendAsync("EXEC").ConfigureAwait(false);
+                await Task.Delay(300, token).ConfigureAwait(false);
+            }
+            string expected = TestTarget.Current == TestTargetEnum.Memory ? ":2\r\n" : ":0\r\n";
+            for (int i = 0; i < 40; i++)
+            {
+                if (await other.CommandAsync("EXISTS", p + "a", p + "b").ConfigureAwait(false) == expected) break;
+                await Task.Delay(100, token).ConfigureAwait(false);
+            }
+            Check.Equal(expected, await other.CommandAsync("EXISTS", p + "a", p + "b").ConfigureAwait(false), "all or nothing");
+        }
+
+        private static async Task TelemetryAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            using TelemetryCapture capture = new TelemetryCapture();
+            using RespPushClient client = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            string text = "local " + p.Replace(":", String.Empty, StringComparison.Ordinal) + " = 1 redis.call('set', KEYS[1], ARGV[1]) return 1";
+            await client.CommandAsync("EVAL", text, "1", p + "secretkey", p + "secretargument").ConfigureAwait(false);
+            await client.CommandAsync("EVAL", "return redis.call('nosuch')", "0").ConfigureAwait(false);
+            await client.CommandAsync("EVAL", "while true do redis.call('ping') end", "0").ConfigureAwait(false);
+            await client.CommandAsync("EVALSHA", new string('f', 40), "0").ConfigureAwait(false);
+            foreach (string outcome in new string[] { "completed", "error", "command_limit" }) Check.True(capture.Sum("pepperx.script.runs", "pepperx.outcome", outcome) >= 1, outcome);
+            Check.True(capture.Sum("pepperx.script.cache.lookups", "pepperx.outcome", "miss") >= 1, "a miss");
+            Check.True(capture.Sum("pepperx.script.commands") >= 100001, "commands");
+            Check.True(capture.Of("pepperx.script.wait.duration").Count >= 3, "waits");
+            Check.True(capture.Of("pepperx.script.compile.duration").Count >= 3, "compilations");
+            string sha = ScriptHost.Sha(Encoding.UTF8.GetBytes(text));
+            bool found = false;
+            foreach (Activity span in capture.Spans)
+            {
+                if (span.OperationName == "script.execute" && String.Equals(span.GetTagItem("pepperx.script.sha") as string, sha, StringComparison.Ordinal)) found = true;
+                foreach (KeyValuePair<string, object?> tag in span.TagObjects)
+                {
+                    string value = Convert.ToString(tag.Value, CultureInfo.InvariantCulture) ?? String.Empty;
+                    Check.False(value.Contains("secretargument", StringComparison.Ordinal) || value.Contains("redis.call", StringComparison.Ordinal), span.OperationName + " holds " + tag.Key);
+                    if (span.OperationName == "script.execute") Check.False(value.Contains("secretkey", StringComparison.Ordinal), "the span holds a key");
+                }
+            }
+            Check.True(found, "the script's span");
+        }
+
+        private static async Task NoTimeLimitAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            await using RestTestServer own = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, settings => settings.Resp.Scripting.MaxDurationMs = 0, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(own.RespPort, token).ConfigureAwait(false);
+            Check.Equal(":1\r\n", await client.CommandAsync("EVAL", "for i = 1, 1e6 do end redis.call('set', KEYS[1], 1) return 1", "1", p + "k").ConfigureAwait(false), "runs");
         }
 
         private static async Task LimitsAsync(RestTestServer server, string p, CancellationToken token)

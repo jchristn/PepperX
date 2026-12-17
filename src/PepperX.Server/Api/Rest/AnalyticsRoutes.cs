@@ -48,7 +48,7 @@ namespace PepperX.Server.Api.Rest
                 .WithDescription("Requests, errors, latency, or throughput over time: one point per bucket of the window (empty buckets are zeros, the last point is Open while its bucket fills), grouped by groupBy with the groups past top merged into (other). Totals summarize the whole window.")
                 .WithParameter(OpenApiParameterMetadata.Query("metric", "requests (default), errors, latency, or throughput", false))
                 .WithParameter(OpenApiParameterMetadata.Query("latency", "total (default) or ttfb, for metric=latency", false))
-                .WithParameter(OpenApiParameterMetadata.Query("groupBy", "none (default), protocol, operation, container, node, statusClass, commandFamily, statusCode, client, or errorKind", false))
+                .WithParameter(OpenApiParameterMetadata.Query("groupBy", "none (default), protocol, operation, container, node, statusClass, commandFamily, statusCode, client, errorKind, or scriptCommand", false))
                 .WithParameter(OpenApiParameterMetadata.Query("top", "Groups shown, 1 to 50 (default 8); the rest merge into (other)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("excludeBlocking", "Leave blocking RESP commands out of latency percentiles (default true)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("excludeStatus", "Status codes of 400 and up left out before aggregation, comma-separated (for example 404)", false))
@@ -57,7 +57,7 @@ namespace PepperX.Server.Api.Rest
 
             server.Get("/v1.0/admin/analytics/breakdown", request => ViewAsync(request, AnalyticsViewEnum.Breakdown), openApi => Window(openApi)
                 .WithDescription("One row per group over the window: counts, share percent (0 to 100), error rate (0 to 1), bytes, request and response sizes, and time to first byte and total time percentiles. groupBy statusCode, client, and errorKind rows carry Value and counts only.")
-                .WithParameter(OpenApiParameterMetadata.Query("groupBy", "operation (default), protocol, container, node, statusClass, commandFamily, statusCode, client, or errorKind", false))
+                .WithParameter(OpenApiParameterMetadata.Query("groupBy", "operation (default), protocol, container, node, statusClass, commandFamily, statusCode, client, errorKind, or scriptCommand", false))
                 .WithParameter(OpenApiParameterMetadata.Query("orderBy", "count (default), errors, errorRate, p99, or bytes", false))
                 .WithParameter(OpenApiParameterMetadata.Query("limit", "Rows, 1 to 1000 (default 50)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("excludeBlocking", "Leave blocking RESP commands out of latency percentiles (default true)", false))

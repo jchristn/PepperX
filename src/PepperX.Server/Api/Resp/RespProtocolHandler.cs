@@ -5,6 +5,7 @@ namespace PepperX.Server.Api.Resp
     using System.Collections.Generic;
     using System.Buffers;
     using System.Diagnostics;
+    using System.Globalization;
     using System.Net.Sockets;
     using System.Text;
     using System.Threading;
@@ -534,6 +535,20 @@ namespace PepperX.Server.Api.Resp
         }
 
         /// <summary>
+        /// Count a command that a script called. The script is the request, so this adds nothing to the request totals.
+        /// </summary>
+        /// <param name="spec">Command.</param>
+        /// <param name="args">Arguments, index 0 being the command name.</param>
+        /// <param name="containerId">Container.</param>
+        internal void RecordScriptCommand(RespCommandSpec spec, IReadOnlyList<byte[]> args, string containerId)
+        {
+            AnalyticsRecorder? recorder = _Analytics?.Recorder;
+            if (recorder == null || !recorder.Enabled) return;
+            recorder.RecordDimension(AnalyticsDimensionKindEnum.ScriptCommand, AnalyticsProtocolEnum.Resp, spec.Name);
+            if (spec.KeySpecs.Count > 0 && args.Count > 1 && recorder.CaptureKeys && recorder.ShouldSampleKey()) recorder.RecordKey(containerId, args[1]);
+        }
+
+        /// <summary>
         /// What a connection may do with scripts.
         /// </summary>
         /// <param name="state">Connection.</param>
@@ -909,12 +924,10 @@ namespace PepperX.Server.Api.Resp
         {
             // Redis makes room before every command. The script itself cannot, because it holds its container.
             if (_Store != null) HasMemoryFor();
-            using (CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, state.Closing.Token))
-            {
-                // The connection's reader goes on, so that it notices when the client leaves.
-                await Task.Yield();
-                return await command.ExecuteAsync(_Engine, context, linked.Token).ConfigureAwait(false);
-            }
+            context.Closing = state.Closing.Token;
+            // The connection's reader goes on, so that it notices when the client leaves.
+            await Task.Yield();
+            return await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
         }
 
         private async Task<CommandReply> WatchAsync(IReadOnlyList<byte[]> args, RespConnectionState state, CancellationToken token)
@@ -1137,7 +1150,9 @@ namespace PepperX.Server.Api.Resp
                         }
                     }
 
-                    return await _Transactions.ExecuteAsync(state.Transaction, own, entries, linked.Token).ConfigureAwait(false);
+                    // When the client leaves, only the running script ends: without undo, the batch must not stop halfway.
+                    foreach (DataTypeTransactionEntry entry in entries) entry.Context.Closing = state.Closing.Token;
+                    return await _Transactions.ExecuteAsync(state.Transaction, own, entries, token).ConfigureAwait(false);
                 }
             }
         }
@@ -1504,11 +1519,19 @@ namespace PepperX.Server.Api.Resp
             byte[]? key = null;
             if (spec != null && spec.KeySpecs.Count > 0 && args.Count > 1 && recorder.CaptureKeys)
             {
-                key = args[1];
+                key = FirstKey(spec, args);
                 DataTypeContainer? container = state.ResolvedContainer;
-                if (container != null && recorder.ShouldSampleKey()) recorder.RecordKey(container.Id, key);
+                if (key != null && container != null && recorder.ShouldSampleKey()) recorder.RecordKey(container.Id, key);
             }
             analytics.Add(series, cls, start, first, bytesIn, Math.Max(0, bytesOut), key);
+        }
+
+        private static byte[]? FirstKey(RespCommandSpec spec, IReadOnlyList<byte[]> args)
+        {
+            // Never the script's text, which can hold data of any kind.
+            if (spec.DataTypeSpec == null || spec.DataTypeSpec.Family != DataTypeFamilyEnum.Script) return args[1];
+            if (args.Count < 4 || !Int64.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out long keys) || keys == 0) return null;
+            return args[3];
         }
 
         private void AnalyticsFlushed(RespConnectionState state)

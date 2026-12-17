@@ -22,6 +22,9 @@ namespace PepperX.Core.Scripting.Host
         /// <summary>Whether the script called a command that can write.</summary>
         internal bool Wrote { get; }
 
+        /// <summary>How often the script ran: more than once after conflicts in Durable mode.</summary>
+        internal int Attempts { get; set; } = 1;
+
         #endregion
 
         #region Constructors-and-Factories

@@ -34,9 +34,11 @@ namespace PepperX.Core.Scripting.Host
         /// Count a command that a script has called.
         /// </summary>
         /// <param name="spec">The command, or the subcommand when it has one.</param>
+        /// <param name="args">Its arguments, index 0 being the command name.</param>
+        /// <param name="containerId">The container that the script has selected.</param>
         /// <param name="elapsed">How long it took, or null when it was refused before it ran.</param>
         /// <param name="reply">Its reply.</param>
-        void Record(RespCommandSpec spec, TimeSpan? elapsed, CommandReply reply);
+        void Record(RespCommandSpec spec, IReadOnlyList<byte[]> args, string containerId, TimeSpan? elapsed, CommandReply reply);
 
         /// <summary>
         /// Write a message of <c>redis.log</c> to the server's log. The text is already shortened and has no control characters.
