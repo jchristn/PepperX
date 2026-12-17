@@ -111,10 +111,51 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string CountKeys = "SELECT count(*) FROM extents WHERE container_id = @cid AND state = 'Active' AND " + Live + ";";
 
         /// <summary>
-        /// Tombstone every active row of a container; the column list is appended after <c>RETURNING</c>.
+        /// Tombstone the active rows of a container but for those in <c>@staged</c>. Returns how many there were, their bytes, and the
+        /// identifier of the (sub)transaction, which names exactly these rows (<see cref="TombstonedBy"/>).
         /// </summary>
-        internal const string TombstoneContainerReturning =
-            "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND state = 'Active' RETURNING ";
+        internal const string TombstoneContainer =
+            "WITH gone AS (UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND state = 'Active' AND NOT (id = ANY(@staged)) " +
+            "RETURNING size_bytes, xmin::text AS writer, ctid AS place) SELECT count(*), COALESCE(sum(size_bytes), 0)::bigint, min(writer), min(place), max(place) FROM gone;";
+
+        /// <summary>
+        /// The first active rows of a container, at most <c>@limit</c>. Run it between <see cref="InKeyOrder"/> and
+        /// <see cref="InAnyOrder"/>: the index has only active rows, and reading along it costs nothing for rows deleted before, of
+        /// which there can be millions. The statistics of the table may not know that yet.
+        /// </summary>
+        internal const string FirstActive = "SELECT id FROM extents WHERE container_id = @cid AND state = 'Active' ORDER BY object_key LIMIT @limit;";
+
+        /// <summary>
+        /// Before a statement that has to read along an index.
+        /// </summary>
+        internal const string InKeyOrder = "SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off; SET LOCAL enable_sort = off;";
+
+        /// <summary>
+        /// Before a statement that touches a large part of a table: read the rows in the order in which they are stored. In the order of
+        /// an index each row would be read from another page.
+        /// </summary>
+        internal const string InStoredOrder = "SET LOCAL enable_indexscan = off;";
+
+        /// <summary>
+        /// End <see cref="InStoredOrder"/> and <see cref="InKeyOrder"/>.
+        /// </summary>
+        internal const string InAnyOrder =
+            "SET LOCAL enable_indexscan TO DEFAULT; SET LOCAL enable_seqscan TO DEFAULT; SET LOCAL enable_bitmapscan TO DEFAULT; SET LOCAL enable_sort TO DEFAULT;";
+
+        /// <summary>
+        /// What an event says about the rows that <see cref="TombstoneContainer"/> has tombstoned. <c>@first</c> and <c>@last</c> are where
+        /// they are stored: without that all rows of the container that wait to be destroyed would be read. The rows come in that order,
+        /// with their place in the last column, so that reading can go on behind any of them: <c>@after</c>.
+        /// </summary>
+        internal const string TombstonedBy =
+            "SELECT id, object_key, size_bytes, value_type, version, expires_utc, ctid FROM extents WHERE container_id = @cid AND state = 'Deleting' AND ctid BETWEEN @first AND @last AND ctid > @after AND xmin::text = @writer ORDER BY ctid;";
+
+        /// <summary>
+        /// Tombstone the active rows of a container among <c>@ids</c>; the column list is appended after <c>RETURNING</c>.
+        /// The identifiers are the only condition that an index can serve: with old statistics PostgreSQL would choose the container's.
+        /// </summary>
+        internal const string TombstoneManyReturning =
+            "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE id = ANY(@ids) AND container_id || '' = @cid AND state || '' = 'Active' RETURNING ";
 
         /// <summary>
         /// Encoding statistics of a hash: live field count, longest field or value, and whether any field has an

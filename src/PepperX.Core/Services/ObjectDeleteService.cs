@@ -35,6 +35,8 @@ namespace PepperX.Core.Services
         private readonly LoggingModule? _Logging;
         private readonly ObjectEventBus? _Events;
         private readonly ExtentReclaimer _Reclaimer;
+        // For what FLUSHDB left, before a container is deleted.
+        private static readonly TimeSpan _LongestWait = TimeSpan.FromSeconds(10);
 
         #endregion
 
@@ -62,6 +64,7 @@ namespace PepperX.Core.Services
             _Cache = cache ?? throw new ArgumentNullException(nameof(cache));
             _Logging = logging;
             _Reclaimer = new ExtentReclaimer(db, storage, logging);
+            Sweeper = new TombstoneSweeper(db.Backups, _Reclaimer, _Cluster, _LocalLocks, logging);
         }
 
         #endregion
@@ -78,6 +81,15 @@ namespace PepperX.Core.Services
                 return _Reclaimer;
             }
         }
+
+        #endregion
+
+        #region Internal-Members
+
+        /// <summary>
+        /// Destroys many deleted extents in batches.
+        /// </summary>
+        internal TombstoneSweeper Sweeper { get; }
 
         #endregion
 
@@ -359,6 +371,8 @@ namespace PepperX.Core.Services
 
                 // A versioned container's deletes above left noncurrent versions and delete markers; they go too.
                 await PurgeVersionsAsync(containerId, token).ConfigureAwait(false);
+                // What FLUSHDB deleted may still be there.
+                await Sweeper.SweepAsync(containerId, _LongestWait, token).ConfigureAwait(false);
                 return deleted;
             }
             catch (Exception __ex)
@@ -527,7 +541,13 @@ namespace PepperX.Core.Services
             await _Reclaimer.ReclaimAsync(extent, token).ConfigureAwait(false);
         }
 
-        private static string LockKey(string containerId, string key)
+        /// <summary>
+        /// The local lock of a key.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Object key.</param>
+        /// <returns>Name of the lock.</returns>
+        internal static string LockKey(string containerId, string key)
         {
             return containerId + "\n" + key;
         }

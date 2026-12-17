@@ -2,6 +2,8 @@ namespace PepperX.Core.Database.Postgresql
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
+    using System.Globalization;
     using System.IO;
     using System.Threading;
     using System.Threading.Tasks;
@@ -97,11 +99,24 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         internal bool RunsScript { get; set; } = false;
 
+        /// <summary>
+        /// The graphs of the vector sets that this transaction uses.
+        /// </summary>
+        internal TransactionVectorGraphs VectorGraphs { get; }
+
         #endregion
 
         #region Private-Members
 
         private const int _FileParallelism = 16;
+        // Deleted rows that this session destroys itself after the commit, before the caller gets its reply. With more, the node
+        // destroys them all in the background.
+        private const int _MostTombs = 64;
+        private const int _ReadBackRows = 1000;
+        // How long the rows are asked for again when PostgreSQL has ended the connection. A restart takes seconds.
+        private static readonly TimeSpan _ReadBackPatience = TimeSpan.FromSeconds(30);
+        // Strings of plain commands that a transaction keeps in memory until its commit. Past that the oldest go to their files early.
+        private const long _MostUnspilledBytes = 64L * 1024 * 1024;
         // What small objects that live until the commit take, as measured, without the key in them.
         private const long _ActionBytes = 256;
         private const long _EventBytes = 320;
@@ -134,6 +149,14 @@ namespace PepperX.Core.Database.Postgresql
         private readonly List<Func<Task>> _CommandAfterCommit = new List<Func<Task>>();
         private readonly List<StagedObjectWrite> _CommandStaged = new List<StagedObjectWrite>();
         private readonly List<Func<Task>> _AfterCommit = new List<Func<Task>>();
+        private readonly List<Extent> _CommandTombs = new List<Extent>();
+        private readonly HashSet<string> _CommandSweeps = new HashSet<string>(StringComparer.Ordinal);
+        private readonly List<Extent> _Tombs = new List<Extent>();
+        private readonly HashSet<string> _Sweeps = new HashSet<string>(StringComparer.Ordinal);
+        private readonly LinkedList<StagedObjectWrite> _Unspilled = new LinkedList<StagedObjectWrite>();
+        private long _UnspilledBytes = 0;
+        private int _ReadBacks = 0;
+        private bool _IsPublished = false;
         private readonly List<StagedObjectWrite> _Staged = new List<StagedObjectWrite>();
         private readonly Dictionary<string, StagedObjectWrite> _StagedById = new Dictionary<string, StagedObjectWrite>(StringComparer.Ordinal);
         private readonly HashSet<string> _CreatedIds = new HashSet<string>(StringComparer.Ordinal);
@@ -160,6 +183,7 @@ namespace PepperX.Core.Database.Postgresql
             _Connection = connection;
             Transaction = transaction;
             IsTransaction = isTransaction;
+            VectorGraphs = new TransactionVectorGraphs(this, engine.VectorGraphs);
         }
 
         #endregion
@@ -642,13 +666,16 @@ namespace PepperX.Core.Database.Postgresql
                 });
             }
             _AfterCommit.AddRange(_CommandAfterCommit);
+            _Tombs.AddRange(_CommandTombs);
+            _Sweeps.UnionWith(_CommandSweeps);
             _Staged.AddRange(_CommandStaged);
             _Superseded.UnionWith(_CommandSuperseded);
             foreach (string id in _CommandSuperseded)
             {
                 // Nothing can undo this command alone any more, so nothing needs the value that it replaced or deleted.
-                if (!_StagedById.TryGetValue(id, out StagedObjectWrite? gone) || !gone.IsHeld) continue;
-                ReleaseValue(gone);
+                if (!_StagedById.TryGetValue(id, out StagedObjectWrite? gone)) continue;
+                if (gone.IsHeld) ReleaseValue(gone);
+                ForgetUnspilled(gone);
                 gone.Drop();
             }
             foreach (KeyValuePair<string, ExtentExpiryRecord> kv in _CommandExpiryRecords) _ExpiryRecords[kv.Key] = kv.Value;
@@ -662,6 +689,7 @@ namespace PepperX.Core.Database.Postgresql
                 }
                 for (int i = 0; i < kept.Length; i++) kept[i] += kv.Value[i];
             }
+            VectorGraphs.EndCommand(false);
             ClearCommand();
         }
 
@@ -677,8 +705,10 @@ namespace PepperX.Core.Database.Postgresql
             {
                 _StagedById.Remove(s.Extent.Id);
                 if (s.IsHeld) ReleaseValue(s);
+                ForgetUnspilled(s);
             }
             if (_CommandHeld > 0) Memory!.Release(_CommandHeld);
+            VectorGraphs.EndCommand(true);
             // Undoing the savepoint released the locks the command took after it.
             foreach (long id in _CommandLocks) _HeldLocks.Remove(id);
             ClearCommand();
@@ -828,13 +858,75 @@ namespace PepperX.Core.Database.Postgresql
         #region Internal-Methods-Commit
 
         /// <summary>
+        /// Right after the commit: let go of the values that this transaction has written, and of what they count for the memory of its
+        /// scripts. The cache gets those that it wants first. What follows can take long, and needs none of them.
+        /// </summary>
+        internal void ReleaseValues()
+        {
+            foreach (StagedObjectWrite staged in _Staged)
+            {
+                Engine.Writes.CacheStaged(staged);
+                staged.Drop();
+            }
+            _HeldPayloads.Clear();
+            Memory?.End();
+        }
+
+        /// <summary>
         /// After commit, command by command: publish its events, then run its deferred work (snapshot notifications, tombstone
-        /// destruction, staged-write completion). Failures of deferred work are logged, never thrown: the
-        /// command has committed.
+        /// destruction, staged-write completion). A deleted value that somebody still reads is destroyed in the background, when the
+        /// last reader is done. Failures of deferred work are logged, never thrown: the command has committed.
         /// </summary>
         /// <returns>Task.</returns>
         internal async Task AfterCommitAsync()
         {
+            await PublishAsync().ConfigureAwait(false);
+            if (_Sweeps.Count > 0)
+            {
+                // These include the rows below, and no connection is needed for each.
+                foreach (Extent tomb in _Tombs) _Sweeps.Add(tomb.ContainerId);
+                foreach (string container in _Sweeps) Engine.Deletes.Sweeper.Start(container);
+                return;
+            }
+            if (_Tombs.Count == 0) return;
+            List<Task<bool>> destroys = new List<Task<bool>>(_Tombs.Count);
+            foreach (Extent tomb in _Tombs) destroys.Add(TryDestroyAsync(tomb));
+            bool[] destroyed = await Task.WhenAll(destroys).ConfigureAwait(false);
+            for (int i = 0; i < destroyed.Length; i++)
+            {
+                // Two values of one key were in each other's way, or somebody reads it.
+                if (!destroyed[i] && !await TryDestroyAsync(_Tombs[i]).ConfigureAwait(false)) Engine.DestroyLater(_Tombs[i]);
+            }
+        }
+
+        /// <summary>
+        /// The part of <see cref="AfterCommitAsync"/> that needs this session's connection, if any: what <see cref="ReadBackAsync"/>
+        /// deferred, and for the order of events all that was deferred beside it. Call before the connection goes back to the pool.
+        /// </summary>
+        /// <returns>Task.</returns>
+        internal Task ReadBackAfterCommitAsync()
+        {
+            return _ReadBacks == 0 ? Task.CompletedTask : PublishAsync();
+        }
+
+        private async Task<bool> TryDestroyAsync(Extent tomb)
+        {
+            try
+            {
+                return await Engine.Deletes.TryFinishTombstonedAsync(tomb, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Engine.LogDebug("destroying extent " + tomb.Id + " failed: " + ex.Message);
+                return false;
+            }
+        }
+
+        private async Task PublishAsync()
+        {
+            if (_IsPublished) return;
+            _IsPublished = true;
+            VectorGraphs.Publish();
             foreach (Func<Task> action in _AfterCommit)
             {
                 try
@@ -1547,7 +1639,23 @@ namespace PepperX.Core.Database.Postgresql
         internal void QueueEvent(ObjectEventTypeEnum type, DataTypeContainer container, Extent extent, string? command, string? reason = null)
         {
             HoldMemory(_EventBytes + (extent.Key.Length * 2L));
-            _CommandEvents.Add(new ObjectEvent
+            ObjectEvent queued = NewEvent(type, container, extent, command, reason);
+            queued.Created = (type == ObjectEventTypeEnum.Modified || type == ObjectEventTypeEnum.Written) && _CreatedIds.Remove(extent.Id);
+            _CommandEvents.Add(queued);
+        }
+
+        /// <summary>
+        /// Describe what happened to a key.
+        /// </summary>
+        /// <param name="type">Event type.</param>
+        /// <param name="container">Container.</param>
+        /// <param name="extent">Row.</param>
+        /// <param name="command">Redis event name, or null.</param>
+        /// <param name="reason">Event reason, or null.</param>
+        /// <returns>Event.</returns>
+        internal static ObjectEvent NewEvent(ObjectEventTypeEnum type, DataTypeContainer container, Extent extent, string? command, string? reason)
+        {
+            return new ObjectEvent
             {
                 EventType = type,
                 ContainerId = container.Id,
@@ -1560,9 +1668,8 @@ namespace PepperX.Core.Database.Postgresql
                 Version = extent.Version,
                 ExpiresUtc = extent.ExpiresUtc,
                 Reason = reason,
-                Created = (type == ObjectEventTypeEnum.Modified || type == ObjectEventTypeEnum.Written) && _CreatedIds.Remove(extent.Id),
                 TimestampUtc = DateTime.UtcNow
-            });
+            };
         }
 
         /// <summary>
@@ -1629,7 +1736,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Bytes.</returns>
         internal async Task<byte[]> ReadStringAsync(DataTypeContainer container, Extent extent, CancellationToken token)
         {
-            if (_StagedById.TryGetValue(extent.Id, out StagedObjectWrite? staged)) return staged.Payload;
+            if (_StagedById.TryGetValue(extent.Id, out StagedObjectWrite? staged) && !staged.IsSpilled) return staged.Payload;
             if (extent.SizeBytes == 0) return Array.Empty<byte>();
 
             // The cache when it holds this very extent; otherwise the extent file. No read lease is taken: engine
@@ -1759,6 +1866,7 @@ namespace PepperX.Core.Database.Postgresql
             _CommandStaged.Add(staged);
             _StagedById[staged.Extent.Id] = staged;
             HoldValue(staged);
+            if (IsTransaction && !staged.IsHeld) await LimitUnspilledAsync(staged, token).ConfigureAwait(false);
 
             List<Extent> prior2 = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
             staged.Created = prior2.Count == 0;
@@ -1930,6 +2038,8 @@ namespace PepperX.Core.Database.Postgresql
             _CounterDeltas.Clear();
             _CommandEvents.Clear();
             _CommandAfterCommit.Clear();
+            _CommandTombs.Clear();
+            _CommandSweeps.Clear();
             _CommandStaged.Clear();
             _CommandSuperseded.Clear();
             _CreatedIds.Clear();
@@ -2128,17 +2238,124 @@ namespace PepperX.Core.Database.Postgresql
         /// transaction instead, and its file never written.
         /// </summary>
         /// <param name="tomb">Row.</param>
-        /// <param name="isHeld">Whether <see cref="HoldRow"/> has counted the row.</param>
-        internal void DeferDestroy(Extent tomb, bool isHeld = false)
+        internal void DeferDestroy(Extent tomb)
         {
             if (tomb.ValueType == ValueTypeEnum.String) Engine.Cache.Get(tomb.ContainerId)?.Remove(tomb.Key);
-            if (IsHeldValue(tomb.Id))
+            if (tomb.ValueType == ValueTypeEnum.VectorSet) VectorGraphs.Drop(tomb.Id);
+            if (IsTransaction && _StagedById.ContainsKey(tomb.Id))
             {
                 _CommandSuperseded.Add(tomb.Id);
                 return;
             }
-            if (!isHeld) HoldRow(tomb);
-            AfterCommit(() => Engine.DestroyAsync(tomb));
+            if (_Tombs.Count + _CommandTombs.Count >= _MostTombs)
+            {
+                DeferSweep(tomb.ContainerId);
+                return;
+            }
+            HoldRow(tomb);
+            _CommandTombs.Add(tomb);
+        }
+
+        /// <summary>
+        /// Destroy the deleted rows of a container in the background once the transaction commits. Nothing has to be kept of them.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        internal void DeferSweep(string containerId)
+        {
+            _CommandSweeps.Add(containerId);
+        }
+
+        /// <summary>
+        /// Identifiers of the strings that this transaction has written to a container and that have no row in the database that others
+        /// could know.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <returns>Identifiers.</returns>
+        internal List<string> StagedIn(string containerId)
+        {
+            List<string> ids = new List<string>();
+            foreach (KeyValuePair<string, StagedObjectWrite> pair in _StagedById)
+            {
+                if (String.Equals(pair.Value.Extent.ContainerId, containerId, StringComparison.Ordinal) && !_Superseded.Contains(pair.Key)) ids.Add(pair.Key);
+            }
+            return ids;
+        }
+
+        /// <summary>
+        /// Run a query now and handle its rows once the transaction commits, in the order of its commands. PostgreSQL keeps the rows
+        /// until then, on disk when there are many, and what others do after the commit does not change them. They go with the
+        /// connection: when that ends, the query runs again for the rows that are left.
+        /// </summary>
+        /// <param name="query">Fills in a command. It gets the text that has to come before the query. Called again, it has to ask only for
+        /// rows behind the last one that was handled.</param>
+        /// <param name="handle">Takes one row.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task ReadBackAsync(Action<NpgsqlCommand, string> query, Action<NpgsqlDataReader> handle, CancellationToken token)
+        {
+            string name = "pepperx_" + (++_ReadBacks).ToString(CultureInfo.InvariantCulture);
+            await using (NpgsqlCommand cmd = Command(String.Empty))
+            {
+                query(cmd, "DECLARE " + name + " NO SCROLL CURSOR WITH HOLD FOR ");
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+            AfterCommit(async () =>
+            {
+                long start = Stopwatch.GetTimestamp();
+                int pause = 50;
+                bool isHeld = true;
+                while (true)
+                {
+                    try
+                    {
+                        if (isHeld) await FetchAsync(name, handle).ConfigureAwait(false);
+                        else await QueryAgainAsync(query, handle).ConfigureAwait(false);
+                        return;
+                    }
+                    catch (Exception ex) when (Stopwatch.GetElapsedTime(start) < _ReadBackPatience)
+                    {
+                        isHeld = false;
+                        Engine.LogDebug("reading rows again after " + ex.Message);
+                    }
+                    await Task.Delay(pause).ConfigureAwait(false);
+                    pause = Math.Min(pause * 2, 2000);
+                }
+            });
+        }
+
+        private async Task FetchAsync(string cursor, Action<NpgsqlDataReader> handle)
+        {
+            bool any = true;
+            while (any)
+            {
+                any = false;
+                await using (NpgsqlCommand cmd = new NpgsqlCommand("FETCH " + _ReadBackRows.ToString(CultureInfo.InvariantCulture) + " FROM " + cursor + ";", _Connection))
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false))
+                    {
+                        any = true;
+                        handle(reader);
+                    }
+                }
+            }
+            await using (NpgsqlCommand cmd = new NpgsqlCommand("CLOSE " + cursor + ";", _Connection))
+            {
+                await cmd.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
+        private async Task QueryAgainAsync(Action<NpgsqlCommand, string> query, Action<NpgsqlDataReader> handle)
+        {
+            await using (NpgsqlConnection connection = await Engine.Pg.DataSource.OpenConnectionAsync(CancellationToken.None).ConfigureAwait(false))
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(String.Empty, connection))
+            {
+                query(cmd, String.Empty);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false)) handle(reader);
+                }
+            }
         }
 
         /// <summary>
@@ -2188,6 +2405,28 @@ namespace PepperX.Core.Database.Postgresql
             if (uses > 0) _HeldPayloads[staged.Payload] = uses;
             else _HeldPayloads.Remove(staged.Payload);
             Memory!.Release((uses == 0 ? staged.Payload.LongLength : 0) + (staged.MetadataBytes * _MetadataFactor));
+        }
+
+        // A small command can make a large value (SETRANGE, SETBIT, APPEND, COPY), and a transaction any number of them. A script is
+        // stopped at its limit instead. The newest value stays in memory: the next command often changes it again.
+        private async Task LimitUnspilledAsync(StagedObjectWrite staged, CancellationToken token)
+        {
+            staged.Unspilled = _Unspilled.AddLast(staged);
+            _UnspilledBytes += staged.Payload.LongLength;
+            while (_UnspilledBytes > _MostUnspilledBytes && _Unspilled.Count > 1)
+            {
+                StagedObjectWrite oldest = _Unspilled.First!.Value;
+                ForgetUnspilled(oldest);
+                await oldest.SpillAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        private void ForgetUnspilled(StagedObjectWrite staged)
+        {
+            if (staged.Unspilled == null) return;
+            _Unspilled.Remove(staged.Unspilled);
+            staged.Unspilled = null;
+            _UnspilledBytes -= staged.Payload.LongLength;
         }
 
         private bool IsHeldValue(string extentId)

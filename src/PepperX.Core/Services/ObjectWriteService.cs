@@ -745,9 +745,7 @@ namespace PepperX.Core.Services
         {
             if (staged == null) throw new ArgumentNullException(nameof(staged));
             staged.Extent.State = ExtentStateEnum.Active;
-            long ceiling = staged.Container.Cache.MaxCacheableObjectBytes;
-            byte[]? captured = !staged.IsDropped && staged.Container.Cache.Enabled && ceiling > 0 && staged.Payload.LongLength <= ceiling ? staged.Payload : null;
-            PopulateCacheOnWrite(staged.Container, staged.Extent.Key, staged.Extent, captured, staged.MetadataObject);
+            if (!staged.IsCached) CacheStaged(staged);
             if (replaced != null)
             {
                 foreach (Extent old in replaced) FinishOldExtent(old);
@@ -985,6 +983,18 @@ namespace PepperX.Core.Services
             {
                 PepperXTelemetry.RecordObject("update_metadata", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
             }
+        }
+
+        /// <summary>
+        /// Populate the container cache with a staged write whose row has committed. <see cref="CompleteStaged"/> does it otherwise.
+        /// </summary>
+        /// <param name="staged">Staged write.</param>
+        internal void CacheStaged(StagedObjectWrite staged)
+        {
+            long ceiling = staged.Container.Cache.MaxCacheableObjectBytes;
+            byte[]? captured = !staged.IsDropped && !staged.IsSpilled && staged.Container.Cache.Enabled && ceiling > 0 && staged.Payload.LongLength <= ceiling ? staged.Payload : null;
+            PopulateCacheOnWrite(staged.Container, staged.Extent.Key, staged.Extent, captured, staged.MetadataObject);
+            staged.IsCached = true;
         }
 
         private static ObjectEvent StagedEvent(StagedObjectWrite staged, ObjectEventTypeEnum type, string command)

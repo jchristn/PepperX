@@ -119,6 +119,7 @@ namespace PepperX.Core.Services
         private const int _ReclaimBatchSize = 500;
         private DateTime _LastOrphanPassUtc = DateTime.MinValue;
         private const int _OrphanBatchSize = 500;
+        private static readonly TimeSpan _LongestSweep = TimeSpan.FromSeconds(10);
 
         #endregion
 
@@ -347,6 +348,8 @@ namespace PepperX.Core.Services
 
         private async Task FinishTombstonedAsync(CancellationToken token)
         {
+            // After a FLUSHDB on a node that stopped there can be very many. The other tasks do not wait for all of them.
+            if (!await _DeleteService.Sweeper.SweepAsync(null, _LongestSweep, token).ConfigureAwait(false)) _DeleteService.Sweeper.Start(null);
             IReadOnlyList<Extent> deleting = await _Db.Extents.ListDeletingAsync(100, token).ConfigureAwait(false);
             foreach (Extent extent in deleting)
             {

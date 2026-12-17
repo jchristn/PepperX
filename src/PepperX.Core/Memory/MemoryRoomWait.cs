@@ -9,7 +9,9 @@ namespace PepperX.Core.Memory
     /// <summary>
     /// One caller's attempts to get below the memory limit, as Redis does before it runs a command, a script, or <c>EXEC</c>. While
     /// the keys to evict are in use the caller has to release its locks and wait, so that nobody waits for it meanwhile. All waits
-    /// together are bounded by <see cref="MemoryEvictor.MaxRoomWait"/>. Not thread-safe.
+    /// together are bounded by <see cref="MemoryEvictor.MaxRoomWait"/>. A script also queues for its place again after each wait. That
+    /// time does not count here, or a script would get an error for want of memory because others run, but it has a limit of its own,
+    /// which includes the queue before the first wait (<see cref="ScriptSlot.LeaveWhileAsync"/>). Not thread-safe.
     /// </summary>
     internal sealed class MemoryRoomWait
     {

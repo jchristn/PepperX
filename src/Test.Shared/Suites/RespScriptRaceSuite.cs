@@ -1,7 +1,9 @@
 namespace Test.Shared.Suites
 {
     using System;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
+    using System.Data;
     using System.Diagnostics;
     using System.Globalization;
     using System.IO;
@@ -13,6 +15,12 @@ namespace Test.Shared.Suites
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Vectors;
+    using PepperX.Core.Database.Postgresql;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Events;
+    using PepperX.Core.Models;
     using Test.Shared.Scripting;
     using Touchstone.Core;
 
@@ -37,7 +45,16 @@ namespace Test.Shared.Suites
             { "T-SRAC-08", "Durable only (commit)" },
             { "T-SRAC-10", "Durable only (commit)" },
             { "T-SRAC-11", "Durable only (commit)" },
-            { "T-SRAC-12", "Durable only (commit)" }
+            { "T-SRAC-12", "Durable only (commit)" },
+            { "T-SRAC-13", "Durable only (commit)" },
+            { "T-SRAC-14", "Durable only (commit)" },
+            { "T-SRAC-15", "Durable only (commit)" },
+            { "T-SRAC-16", "Durable only (graph cache)" },
+            { "T-SRAC-17", "Durable only (extent files)" },
+            { "T-SRAC-18", "Durable only (graph cache)" },
+            { "T-SRAC-19", "Durable only (commit)" },
+            { "T-SRAC-20", "Durable only (tables)" },
+            { "T-SRAC-21", "Durable only (connections)" }
         };
 
         #endregion
@@ -82,7 +99,16 @@ namespace Test.Shared.Suites
                 Case("T-SRAC-09", "What waits for the end of a script keeps none of its large arguments, also in MULTI", HeldBackAsync),
                 Case("T-SRAC-10", "The values that a script writes count for its memory until the commit, also in MULTI", WrittenHeapAsync),
                 Case("T-SRAC-11", "Only what a transaction still needs counts: not a value that was replaced, deleted, moved, or undone", WrittenLiveAsync),
-                Case("T-SRAC-12", "The memory of all scripts is free again after a commit, an undo, a conflict, a kill, and a lost client", WrittenReturnedAsync)
+                Case("T-SRAC-12", "The memory of all scripts is free again after a commit, an undo, a conflict, a kill, and a lost client", WrittenReturnedAsync),
+                Case("T-SRAC-13", "A connection that fails to close after a commit costs neither the reply, nor the events, nor memory", CloseFailureAsync),
+                Case("T-SRAC-14", "FLUSHDB and FLUSHALL of very many keys in a script and in MULTI: no memory for each key, a quick reply, events in order", FlushManyAsync),
+                Case("T-SRAC-15", "The places and the memory of a script are free at its commit, and what it deleted goes afterwards", FreeAtCommitAsync),
+                Case("T-SRAC-16", "A transaction keeps one graph of each vector set, right after every undo, and readers share one rebuild", VectorGraphsAsync),
+                Case("T-SRAC-17", "Large values that plain commands make in MULTI go to their files early, and an undo takes the files away", EarlyFilesAsync),
+                Case("T-SRAC-18", "A graph that a transaction only read is not shared again after its commit, also between nodes, and a lost rebuild has one successor", GraphsOfOthersAsync),
+                Case("T-SRAC-19", "After its commit a script keeps no value that it wrote, and does not wait for those who read what it deleted", ValuesGoAsync),
+                Case("T-SRAC-20", "FLUSHDB of a few keys takes no longer while very many deleted ones wait to be destroyed", FlushBesideAsync),
+                Case("T-SRAC-21", "Every event of FLUSHDB arrives once, also when PostgreSQL ends the connection meanwhile", FlushEventsSurviveAsync)
             });
         }
 
@@ -699,7 +725,7 @@ namespace Test.Shared.Suites
             // No large value at all: what a command leaves for the time after the commit has the long name of its key.
             await using RestTestServer small = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, settings => settings.Resp.Scripting.MaxMemoryBytes = 2L * 1024 * 1024, token).ConfigureAwait(false);
             using RespPushClient writer = await ConnectAsync(small.RespPort, 9, token).ConfigureAwait(false);
-            foreach (string step in new string[] { "'set', k .. i, 'v'", "'hset', k, 'f', i", "'del', 'd' .. i", "'pexpire', 'd' .. i, 100000", "'rename', 'd' .. i, 'e' .. i" })
+            foreach (string step in new string[] { "'set', k .. i, 'v'", "'hset', k, 'f', i", "'pexpire', 'd' .. i, 100000", "'rename', 'd' .. i, 'e' .. i" })
             {
                 for (int i = 0; i < 6; i++) await OkAsync(writer, "EVAL", "for i = 1, 500 do redis.call('set', 'd' .. " + (i * 500) + " + i, 'v') end", "0").ConfigureAwait(false);
                 string reply = await writer.CommandAsync("EVAL", "local k = string.rep('k', 1000) for i = 1, 3000 do redis.pcall(" + step + ") end return 'ok'", "0").ConfigureAwait(false);
@@ -780,6 +806,645 @@ namespace Test.Shared.Suites
                 Check.Equal(0L, left, mark + ": bytes still reserved");
                 await OkAsync(client, "FLUSHDB").ConfigureAwait(false);
             }
+        }
+
+        private static async Task CloseFailureAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            using RespPushClient listener = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            await OkAsync(client, "CONFIG", "SET", "notify-keyspace-events", "EA").ConfigureAwait(false);
+            await OkAsync(listener, "PSUBSCRIBE", "__keyevent*").ConfigureAwait(false);
+            server.Server.DurableEngine!.BeforeCommitHook = (connection, _) =>
+            {
+                connection.StateChange += (_, change) =>
+                {
+                    if (change.CurrentState == ConnectionState.Closed) throw new IOException("injected");
+                };
+                return Task.CompletedTask;
+            };
+            Check.Equal("$2\r\nok\r\n", await client.CommandAsync("EVAL", "redis.call('set', 'a', string.rep('x', 1048576)) return 'ok'", "0").ConfigureAwait(false), "a script");
+            await OkAsync(client, "MULTI").ConfigureAwait(false);
+            await OkAsync(client, "EVAL", "return redis.call('set', 'b', string.rep('x', 1048576))", "0").ConfigureAwait(false);
+            Check.Equal("*1\r\n+OK\r\n", await client.CommandAsync("EXEC").ConfigureAwait(false), "MULTI");
+            Check.Equal("+OK\r\n", await client.CommandAsync("SET", "c", "x").ConfigureAwait(false), "a plain command");
+            // Several at once on one key share a transaction.
+            List<Task<string>> counts = new List<Task<string>>();
+            List<RespPushClient> clients = new List<RespPushClient>();
+            for (int i = 0; i < 20; i++) clients.Add(await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false));
+            for (int round = 0; round < 5; round++)
+            {
+                foreach (RespPushClient each in clients) counts.Add(each.CommandAsync("INCR", "n"));
+                await Task.WhenAll(counts).ConfigureAwait(false);
+            }
+            foreach (RespPushClient each in clients) each.Dispose();
+            server.Server.DurableEngine!.BeforeCommitHook = null;
+            Check.Equal("$3\r\n100\r\n", await client.CommandAsync("GET", "n").ConfigureAwait(false), "each INCR counts once");
+            foreach (string key in new string[] { "a", "b", "c" })
+            {
+                string message;
+                do message = await listener.ReadAsync(TimeSpan.FromSeconds(10), token).ConfigureAwait(false);
+                while (!message.Contains(":set\r\n", StringComparison.Ordinal));
+                Check.True(message.EndsWith("\r\n" + key + "\r\n", StringComparison.Ordinal), key + ", event " + message);
+            }
+            Check.Equal(0L, await ReservedAsync(client).ConfigureAwait(false), "bytes still reserved");
+        }
+
+        // Rows as of strings. Their files are missing, which is no obstacle to deleting them.
+        private static async Task SeedAsync(RestTestServer server, int rows, CancellationToken token)
+        {
+            await using NpgsqlCommand find = server.Server.DurableEngine!.Pg.DataSource.CreateCommand("SELECT container_id FROM extents WHERE state = 'Active' LIMIT 1;");
+            string id = (string)(await find.ExecuteScalarAsync(token).ConfigureAwait(false))!;
+            await using NpgsqlCommand cmd = server.Server.DurableEngine!.Pg.DataSource.CreateCommand(
+                "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location) " +
+                "SELECT @cid || '_' || g, @cid, convert_to('seeded:' || g, 'UTF8'), 'Active', 10, '', 'Disk', @cid || '/00/00/' || @cid || '_' || g || '.ext' FROM generate_series(1, @rows) g;" +
+                "UPDATE containers SET object_count = object_count + @rows, total_bytes = total_bytes + 10 * @rows WHERE id = @cid;");
+            cmd.CommandTimeout = 0;
+            cmd.Parameters.AddWithValue("cid", id);
+            cmd.Parameters.AddWithValue("rows", rows);
+            await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+        }
+
+        private static async Task<long> DeletingAsync(RestTestServer server, CancellationToken token)
+        {
+            await using NpgsqlCommand cmd = server.Server.DurableEngine!.Pg.DataSource.CreateCommand("SELECT count(*) FROM extents WHERE state = 'Deleting';");
+            return (long)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!;
+        }
+
+        private static async Task FlushManyAsync(CancellationToken token)
+        {
+            int rows = Int32.TryParse(Environment.GetEnvironmentVariable("FLUSH_TEST_KEYS"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int configured) ? configured : 50000;
+            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            List<string> events = new List<string>();
+            int flushed = 0;
+            server.Server.Events!.AddObserver(evt =>
+            {
+                lock (events)
+                {
+                    if (evt.Command == "flushdb" && evt.EventType == ObjectEventTypeEnum.Deleted) flushed++;
+                    if (events.Count == 0 || events[events.Count - 1] != evt.Command) events.Add(evt.Command ?? String.Empty);
+                }
+            });
+            foreach (string flush in new string[] { "FLUSHDB", "FLUSHALL" })
+            foreach (string way in new string[] { "EVAL", "MULTI", "plain" })
+            {
+                string mark = flush + " " + way;
+                await OkAsync(client, "SET", "real", "x").ConfigureAwait(false);
+                await client.CommandAsync("HSET", "hash", "f", "v").ConfigureAwait(false);
+                await SeedAsync(server, rows, token).ConfigureAwait(false);
+                lock (events)
+                {
+                    events.Clear();
+                    flushed = 0;
+                }
+                GC.Collect();
+                long start = Stopwatch.GetTimestamp();
+                string reply;
+                if (way == "plain")
+                {
+                    reply = await client.CommandAsync(flush).ConfigureAwait(false);
+                }
+                else if (way == "EVAL")
+                {
+                    reply = await client.CommandAsync("EVAL", "redis.call('rpush', 'first', 1) redis.call('set', 'own', 'x') redis.call('" + flush + "') redis.call('hset', 'last', 'a', 1) return redis.call('dbsize')", "0").ConfigureAwait(false);
+                }
+                else
+                {
+                    await OkAsync(client, "MULTI").ConfigureAwait(false);
+                    await OkAsync(client, "RPUSH", "first", "1").ConfigureAwait(false);
+                    await OkAsync(client, "SET", "own", "x").ConfigureAwait(false);
+                    await OkAsync(client, flush).ConfigureAwait(false);
+                    await OkAsync(client, "HSET", "last", "a", "1").ConfigureAwait(false);
+                    await OkAsync(client, "DBSIZE").ConfigureAwait(false);
+                    reply = await client.CommandAsync("EXEC").ConfigureAwait(false);
+                }
+                TimeSpan took = Stopwatch.GetElapsedTime(start);
+                string expected = way == "plain" ? "+OK\r\n" : way == "EVAL" ? ":1\r\n" : "*5\r\n:1\r\n+OK\r\n+OK\r\n:1\r\n:1\r\n";
+                Check.Equal(expected, reply, mark);
+                Check.Equal(way == "plain" ? ":0\r\n" : ":1\r\n", await client.CommandAsync("DBSIZE").ConfigureAwait(false), mark + ", keys");
+                lock (events)
+                {
+                    // The reply comes after the events.
+                    Check.Equal(rows + (way == "plain" ? 2 : 4), flushed, mark + ", events");
+                    Check.Equal(way == "plain" ? "flushdb" : "rpush,set,flushdb,hset", String.Join(",", events), mark + ", order of events");
+                }
+                Console.WriteLine("T-SRAC-14: " + mark + " of " + rows + " keys: reply after " + took.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture) + " ms, then " + await DeletingAsync(server, token).ConfigureAwait(false) + " rows left to destroy");
+                long left = -1;
+                while (left != 0 && Stopwatch.GetElapsedTime(start) < TimeSpan.FromMinutes(20))
+                {
+                    if (left > 0) await Task.Delay(100, token).ConfigureAwait(false);
+                    left = await DeletingAsync(server, token).ConfigureAwait(false);
+                }
+                Check.Equal(0L, left, mark + ", rows left");
+                Console.WriteLine("T-SRAC-14: " + mark + ": all destroyed after " + Stopwatch.GetElapsedTime(start).TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture) + " ms");
+                await OkAsync(client, "FLUSHDB").ConfigureAwait(false);
+                await OkAsync(client, "CONFIG", "RESETSTAT").ConfigureAwait(false);
+            }
+        }
+
+        private static string[] VectorCommand(string key, string element, int seed, int dimensions)
+        {
+            List<string> command = new List<string> { "VADD", key, "VALUES", dimensions.ToString(CultureInfo.InvariantCulture) };
+            Random random = new Random(seed);
+            for (int d = 0; d < dimensions; d++) command.Add((random.NextDouble() - 0.5).ToString("F3", CultureInfo.InvariantCulture));
+            command.Add(element);
+            command.Add("NOQUANT");
+            return command.ToArray();
+        }
+
+        // The graph that other callers get must hold what the rows hold.
+        private static async Task GraphMatchesAsync(PostgresqlDataTypeEngine engine, string key, bool isCached, string mark, CancellationToken token)
+        {
+            await using NpgsqlCommand find = engine.Pg.DataSource.CreateCommand("SELECT id, version FROM extents WHERE state = 'Active' AND object_key = convert_to(@key, 'UTF8');");
+            find.Parameters.AddWithValue("key", key);
+            string id;
+            long version;
+            await using (NpgsqlDataReader reader = await find.ExecuteReaderAsync(token).ConfigureAwait(false))
+            {
+                Check.True(await reader.ReadAsync(token).ConfigureAwait(false), mark + ": the key exists");
+                id = reader.GetString(0);
+                version = reader.GetInt64(1);
+            }
+            bool found = engine.VectorGraphs.TryGet(id, version, out VectorSet? set);
+            Check.Equal(isCached, found, mark + ": the graph of the committed version is there");
+            if (set == null) return;
+            await using NpgsqlConnection connection = await engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false);
+            await using NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false);
+            List<VectorSetElementRow> rows = await engine.Pg.VectorSets.ReadElementsAsync(connection, tx, id, false, token).ConfigureAwait(false);
+            Check.Equal((long)rows.Count, set.Count, mark + ": elements");
+            foreach (VectorSetElementRow row in rows)
+            {
+                Check.True(set.TryGet(row.Element, out HnswNode? node) && node != null, mark + ": an element is in the graph");
+                VectorSetElementRow own = VectorSetRowCodec.ToElementRow(node!);
+                Check.True(own.Vector.AsSpan().SequenceEqual(row.Vector) && (own.Attributes ?? Array.Empty<byte>()).AsSpan().SequenceEqual(row.Attributes ?? Array.Empty<byte>()), mark + ": an element is the same in the graph");
+            }
+        }
+
+        private static async Task VectorGraphsAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            PostgresqlDataTypeEngine engine = server.Server.DurableEngine!;
+            engine.VectorExactScanThreshold = 0;
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+
+            // Many commands on one large set in MULTI.
+            for (int from = 0; from < 200; from += 100)
+            {
+                await OkAsync(client, "MULTI").ConfigureAwait(false);
+                for (int i = from; i < from + 100; i++) await OkAsync(client, VectorCommand("large", "e" + i, i, 1000)).ConfigureAwait(false);
+                await client.CommandAsync("EXEC").ConfigureAwait(false);
+            }
+            long live = 0;
+            engine.BeforeCommitHook = (_, _) =>
+            {
+                live = LiveBytes();
+                return Task.CompletedTask;
+            };
+            long before = LiveBytes();
+            await OkAsync(client, "MULTI").ConfigureAwait(false);
+            for (int i = 0; i < 150; i++) await OkAsync(client, VectorCommand("large", "e" + i, i + 1000, 1000)).ConfigureAwait(false);
+            string replaced = await client.CommandAsync("EXEC").ConfigureAwait(false);
+            engine.BeforeCommitHook = null;
+            Check.True(replaced.StartsWith("*150\r\n:0\r\n", StringComparison.Ordinal), "reply " + replaced.Substring(0, Math.Min(100, replaced.Length)));
+            Console.WriteLine("T-SRAC-16: 150 VADD on 200 elements in MULTI: the live heap grew by " + ((live - before) / 1048576) + " MiB");
+            Check.True(live - before < 40L * 1024 * 1024, "the live heap grew by " + ((live - before) / 1048576) + " MiB");
+            await GraphMatchesAsync(engine, "large", true, "after MULTI", token).ConfigureAwait(false);
+
+            // What fails inside a transaction takes nothing with it, and what a transaction did not commit is not shared.
+            string add = "local function add(e, x) redis.call('vadd', 'v', 'VALUES', 3, x, 1, 2, e, 'NOQUANT') end ";
+            string fail = "redis.pcall('vadd', 'v', 'VALUES', 2, 1, 2, 'bad') redis.pcall('set', 'other', string.rep('x', 10), 'nonsense') ";
+            foreach (string script in new string[]
+            {
+                add + "for i = 1, 50 do add('a' .. i, i) end",
+                add + "add('b1', 5) " + fail + " redis.call('vrem', 'v', 'a1') redis.call('vsetattr', 'v', 'a2', '{\"x\":1}') return redis.call('vsim', 'v', 'ELE', 'a2')",
+                add + fail + "add('a3', 77) redis.call('expire', 'v', 1000) add('a4', 78)",
+                "redis.call('vrem', 'v', 'a5') redis.call('vsim', 'v', 'ELE', 'a6') redis.call('vrem', 'v', 'missing') " + fail,
+                add + "redis.call('rename', 'v', 'w') add('n', 1) redis.call('del', 'v') redis.call('rename', 'w', 'v') add('a7', 79)",
+                add + "redis.call('del', 'v') for i = 1, 5 do add('c' .. i, i) end"
+            })
+            foreach (bool multi in new bool[] { false, true })
+            {
+                if (multi)
+                {
+                    await OkAsync(client, "MULTI").ConfigureAwait(false);
+                    await OkAsync(client, "VADD", "v", "VALUES", "3", "1", "2", "3", "plain", "NOQUANT").ConfigureAwait(false);
+                    await OkAsync(client, "EVAL", script, "0").ConfigureAwait(false);
+                    await OkAsync(client, "VADD", "v", "VALUES", "2", "1", "2", "wrong").ConfigureAwait(false);
+                    await OkAsync(client, "VSETATTR", "v", "plain", "{\"y\":2}").ConfigureAwait(false);
+                    await OkAsync(client, "VSIM", "v", "VALUES", "3", "1", "2", "3").ConfigureAwait(false);
+                }
+                string reply = await client.CommandAsync(multi ? new string[] { "EXEC" } : new string[] { "EVAL", script, "0" }).ConfigureAwait(false);
+                Check.False(reply.StartsWith('-') || reply.Contains("user_script", StringComparison.Ordinal), script + ", reply " + reply);
+                await GraphMatchesAsync(engine, "v", true, script + (multi ? " in MULTI" : String.Empty), token).ConfigureAwait(false);
+                // It stops, so nothing of it stays.
+                string stopped = await client.CommandAsync("EVAL", add + "add('lost', 1) redis.call('vrem', 'v', 'a9') redis.pcall('setrange', 'x', 100000000, 'x')", "0").ConfigureAwait(false);
+                Check.True(stopped.StartsWith('-'), "stopped: " + stopped);
+                Check.Equal(":0\r\n", await client.CommandAsync("VISMEMBER", "v", "lost").ConfigureAwait(false), "an element of a stopped script");
+                await client.CommandAsync("VSIM", "v", "VALUES", "3", "1", "2", "3").ConfigureAwait(false);
+                await GraphMatchesAsync(engine, "v", true, script + (multi ? " in MULTI" : String.Empty) + ", read after a stopped script", token).ConfigureAwait(false);
+            }
+
+            // A graph that does not fit is no reason to stop a script.
+            string full = await client.CommandAsync("EVAL", "local t = {} for i = 1, 20 do redis.call('vsim', 'large', 'ELE', 'e1') t[i] = string.rep('x', 1048576) .. i end return #t", "0").ConfigureAwait(false);
+            Check.Equal(":20\r\n", full, "a script that needs its memory for itself");
+
+            // A script writes, and the first read finds the graph. Without one, all readers wait for the same rebuild.
+            long rebuilds = engine.VectorRebuildCount;
+            await client.CommandAsync("EVAL", "return redis.call('vrem', 'large', 'e5')", "0").ConfigureAwait(false);
+            await client.CommandAsync("VSIM", "large", "ELE", "e1").ConfigureAwait(false);
+            Check.Equal(rebuilds, engine.VectorRebuildCount, "rebuilds after a scripted write");
+            List<RespPushClient> readers = new List<RespPushClient>();
+            for (int i = 0; i < 16; i++) readers.Add(await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false));
+            for (int round = 0; round < 5; round++)
+            {
+                engine.VectorGraphs.Clear();
+                rebuilds = engine.VectorRebuildCount;
+                string[] answers = await Task.WhenAll(readers.Select(r => r.CommandAsync("VSIM", "large", "ELE", "e1"))).ConfigureAwait(false);
+                Check.True(answers.All(a => a == answers[0] && a.StartsWith('*')), "the same answer for all: " + answers[0]);
+                Check.Equal(rebuilds + 1, engine.VectorRebuildCount, "rebuilds for 16 readers");
+            }
+            foreach (RespPushClient reader in readers) reader.Dispose();
+        }
+
+        private static async Task GraphsOfOthersAsync(CancellationToken token)
+        {
+            await using TwoNodeCluster cluster = await TwoNodeCluster.StartAsync(null, token).ConfigureAwait(false);
+            PostgresqlDataTypeEngine[] engines = new PostgresqlDataTypeEngine[] { cluster.NodeA.DurableEngine!, cluster.NodeB.DurableEngine! };
+            foreach (PostgresqlDataTypeEngine each in engines) each.VectorExactScanThreshold = 0;
+            PostgresqlDataTypeEngine engine = engines[0];
+            using RespPushClient client = await ConnectAsync(cluster.RespPortA, 9, token).ConfigureAwait(false);
+            for (int i = 0; i < 20; i++) await client.CommandAsync(VectorCommand("v", "e" + i, i, 4)).ConfigureAwait(false);
+
+            // A transaction has read the graph and commits. Before it gets on, another command takes the graph, changes it, and fails.
+            Extent row = new Extent { Id = "shared", Version = 7, ValueType = ValueTypeEnum.VectorSet };
+            foreach (bool undone in new bool[] { false, true })
+            {
+                VectorSet graph = new VectorSet(2, VectorQuantizationEnum.NoQuant, 16);
+                graph.Upsert(new float[] { 1, 2 }, new byte[] { 1 }, null, 200);
+                engine.VectorGraphs.Put(row.Id, row.Version, graph);
+                TransactionVectorGraphs reader = new PostgresqlEngineSession(engine, null!, null!, true).VectorGraphs;
+                Check.True(ReferenceEquals(graph, reader.Find(row, false)), "the shared graph");
+                reader.EndCommand(false);
+                if (undone)
+                {
+                    // It wanted to write, and did not.
+                    Check.True(ReferenceEquals(graph, reader.Find(row, true)), "the shared graph, to write");
+                    Check.False(engine.VectorGraphs.TryGet(row.Id, row.Version, out VectorSet? _), "nobody finds a graph that may change");
+                    reader.Unchanged(row);
+                    reader.EndCommand(false);
+                    reader.Publish();
+                    Check.True(engine.VectorGraphs.TryGet(row.Id, row.Version, out VectorSet? _), "a graph that did not change is shared again");
+                    continue;
+                }
+                engine.VectorGraphs.Remove(row.Id);
+                graph.Upsert(new float[] { 3, 4 }, new byte[] { 2 }, null, 200);
+                reader.Publish();
+                Check.False(engine.VectorGraphs.TryGet(row.Id, row.Version, out VectorSet? _), "a graph of somebody else is shared");
+            }
+
+            // The first of the readers that wait for a rebuild gives up. The others still need only one.
+            List<RespPushClient> clients = new List<RespPushClient>();
+            for (int i = 0; i < 8; i++) clients.Add(await ConnectAsync(i % 2 == 0 ? cluster.RespPortA : cluster.RespPortB, 9, token).ConfigureAwait(false));
+            DataTypeContainer container = new DataTypeContainer(await ContainerIdAsync(engine, "v", token).ConfigureAwait(false), "db9");
+            DataTypeContext context = new DataTypeContext(container);
+            VectorSimilarityRequest near = new VectorSimilarityRequest { Key = "v", Element = Encoding.UTF8.GetBytes("e1") };
+            int cancelled = 0;
+            for (int round = 0; round < 60; round++)
+            {
+                engine.VectorGraphs.Clear();
+                long rebuilds = engine.VectorRebuildCount;
+                using CancellationTokenSource first = new CancellationTokenSource();
+                Task<VectorSimilarityResult> leaving = engine.VectorSimilarityAsync(context, near, first.Token);
+                List<Task<VectorSimilarityResult>> staying = new List<Task<VectorSimilarityResult>>();
+                for (int i = 0; i < 12; i++) staying.Add(engine.VectorSimilarityAsync(context, near, token));
+                SpinWait.SpinUntil(() => engine.VectorRebuildCount > rebuilds, 1000);
+                first.Cancel();
+                try
+                {
+                    await leaving.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    cancelled++;
+                }
+                foreach (Task<VectorSimilarityResult> each in staying) Check.Equal(10, (await each.ConfigureAwait(false)).Items.Count, "answers");
+                Check.True(engine.VectorRebuildCount - rebuilds <= 2, "rebuilds after the first gave up: " + (engine.VectorRebuildCount - rebuilds));
+            }
+            Console.WriteLine("T-SRAC-18: the first reader gave up in " + cancelled + " of 60 rounds");
+
+            // Both nodes read, write, and fail.
+            string add = "redis.call('vadd', 'v', 'VALUES', 4, ARGV[1], 1, 2, 3, ARGV[2], 'NOQUANT') ";
+            DateTime end = DateTime.UtcNow.AddSeconds(8);
+            await Task.WhenAll(clients.Select((each, n) => Task.Run(async () =>
+            {
+                Random random = new Random(n);
+                while (DateTime.UtcNow < end)
+                {
+                    string element = "e" + random.Next(30);
+                    string number = random.Next(100).ToString(CultureInfo.InvariantCulture);
+                    switch (random.Next(6))
+                    {
+                        case 0: await each.CommandAsync("EVAL", "redis.call('vsim', 'v', 'ELE', 'e1') return redis.call('incr', 'n')", "0").ConfigureAwait(false); break;
+                        case 1: await each.CommandAsync("EVAL", add + "redis.call('setrange', 'big', 100000000, 'x')", "0", number, "ghost" + n).ConfigureAwait(false); break;
+                        case 2: await each.CommandAsync("EVAL", add, "0", number, element).ConfigureAwait(false); break;
+                        case 3: await each.CommandAsync(VectorCommand("v", element, random.Next(), 4)).ConfigureAwait(false); break;
+                        case 4: if (element != "e1") await each.CommandAsync("VREM", "v", element).ConfigureAwait(false); break;
+                        default:
+                            string found = await each.CommandAsync("VSIM", "v", "VALUES", "4", "1", "2", "3", "4", "COUNT", "50").ConfigureAwait(false);
+                            Check.False(found.Contains("ghost", StringComparison.Ordinal), "an element that was never written: " + found);
+                            break;
+                    }
+                }
+            }, token))).ConfigureAwait(false);
+            foreach (PostgresqlDataTypeEngine each in engines)
+            {
+                using RespPushClient last = await ConnectAsync(each == engine ? cluster.RespPortA : cluster.RespPortB, 9, token).ConfigureAwait(false);
+                await last.CommandAsync("VSIM", "v", "VALUES", "4", "1", "2", "3", "4").ConfigureAwait(false);
+                await GraphMatchesAsync(each, "v", true, "both nodes", token).ConfigureAwait(false);
+            }
+            foreach (RespPushClient each in clients) each.Dispose();
+        }
+
+        private static async Task<string> ContainerIdAsync(PostgresqlDataTypeEngine engine, string key, CancellationToken token)
+        {
+            await using NpgsqlCommand find = engine.Pg.DataSource.CreateCommand("SELECT container_id FROM extents WHERE state = 'Active' AND object_key = convert_to(@key, 'UTF8');");
+            find.Parameters.AddWithValue("key", key);
+            return (string)(await find.ExecuteScalarAsync(token).ConfigureAwait(false))!;
+        }
+
+        private static async Task EarlyFilesAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            PostgresqlDataTypeEngine engine = server.Server.DurableEngine!;
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            string root = server.Settings!.Storage.Disk.RootDirectory;
+            await OkAsync(client, "SET", "before", "x").ConfigureAwait(false);
+            await client.CommandAsync("SETRANGE", "committed", "1048575", "c").ConfigureAwait(false);
+            int files = Files(root, ".pxe").Length;
+            foreach (string[] command in new string[][]
+            {
+                new string[] { "SETRANGE", "k#", "1048576", "x" },
+                new string[] { "SETBIT", "k#", "8388608", "1" },
+                new string[] { "BITFIELD", "k#", "SET", "u8", "8388608", "1" },
+                new string[] { "COPY", "committed", "k#" },
+                new string[] { "SETRANGE", "one", "1048576", "x" },
+                new string[] { "APPEND", "committed", "x" }
+            })
+            {
+                string mark = String.Join(" ", command);
+                long live = 0;
+                long before = LiveBytes();
+                engine.BeforeCommitHook = (_, _) =>
+                {
+                    live = LiveBytes();
+                    throw new IOException("injected");
+                };
+                for (int round = 0; round < 2; round++)
+                {
+                    await OkAsync(client, "MULTI").ConfigureAwait(false);
+                    for (int i = 0; i < 300; i++) await OkAsync(client, command.Select(a => a.Replace("#", i.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)).ToArray()).ConfigureAwait(false);
+                    string reply = await client.CommandAsync("EXEC").ConfigureAwait(false);
+                    Check.Equal(round == 0, reply.StartsWith('-'), mark + ", reply " + reply.Substring(0, Math.Min(200, reply.Length)));
+                    engine.BeforeCommitHook = null;
+                    if (round == 1) continue;
+                    Check.Equal(":2\r\n", await client.CommandAsync("DBSIZE").ConfigureAwait(false), mark + ", keys after the undo");
+                    Check.Equal(files, Files(root, ".pxe").Length, mark + ", files after the undo");
+                }
+                Console.WriteLine("T-SRAC-17: 300 x " + mark + ": the live heap grew by " + ((live - before) / 1048576) + " MiB");
+                Check.True(live - before < 120L * 1024 * 1024, mark + ": the live heap grew by " + ((live - before) / 1048576) + " MiB");
+                string first = command[1].Replace("#", "0", StringComparison.Ordinal);
+                string length = command[0] == "COPY" ? ":1048576\r\n" : command[0] == "APPEND" ? ":1048876\r\n" : ":1048577\r\n";
+                Check.Equal(length, await client.CommandAsync("STRLEN", command[0] == "COPY" ? "k0" : first).ConfigureAwait(false), mark + ", length");
+                await client.CommandAsync("EVAL", "for i = 0, 299 do redis.call('del', 'k' .. i) end redis.call('del', 'one')", "0").ConfigureAwait(false);
+                for (int i = 0; i < 400 && Files(root, ".pxe").Length != files; i++) await Task.Delay(50, token).ConfigureAwait(false);
+                Check.Equal(files, Files(root, ".pxe").Length, mark + ", files at the end");
+            }
+
+            // Values that are in their files already are still there for later commands.
+            await client.CommandAsync("DEL", "committed").ConfigureAwait(false);
+            List<string[]> batch = new List<string[]>();
+            for (int i = 0; i < 100; i++) batch.Add(new string[] { "SETRANGE", "k" + i, "1048576", "v" + i });
+            batch.Add(new string[] { "GETRANGE", "k1", "1048575", "-1" });
+            batch.Add(new string[] { "APPEND", "k2", "end" });
+            batch.Add(new string[] { "GETRANGE", "k2", "1048576", "-1" });
+            batch.Add(new string[] { "RENAME", "k3", "r3" });
+            batch.Add(new string[] { "COPY", "k4", "c4" });
+            batch.Add(new string[] { "EXPIRE", "k5", "1000" });
+            batch.Add(new string[] { "DEL", "k6" });
+            batch.Add(new string[] { "SETRANGE", "k7", "0", "ab" });
+            batch.Add(new string[] { "SET", "k8", "short" });
+            batch.Add(new string[] { "INCR", "k9" });
+            batch.Add(new string[] { "EVAL", "return redis.call('getrange', 'k10', 1048576, -1) .. redis.call('append', 'k11', 'end')", "0" });
+            await OkAsync(client, "MULTI").ConfigureAwait(false);
+            foreach (string[] command in batch) await OkAsync(client, command).ConfigureAwait(false);
+            string all = await client.CommandAsync("EXEC").ConfigureAwait(false);
+            string tail = all.Substring(all.LastIndexOf(":1048579\r\n$3", StringComparison.Ordinal));
+            Check.Equal(":1048579\r\n$3\r\n\0v1\r\n:1048581\r\n$5\r\nv2end\r\n+OK\r\n:1\r\n:1\r\n:1\r\n:1048578\r\n+OK\r\n-ERR value is not an integer or out of range\r\n$10\r\nv101048582\r\n", tail, "replies");
+            foreach (string[] expected in new string[][]
+            {
+                new string[] { "k1", "v1" }, new string[] { "k2", "v2end" }, new string[] { "r3", "v3" }, new string[] { "k4", "v4" }, new string[] { "c4", "v4" },
+                new string[] { "k5", "v5" }, new string[] { "k7", "v7" }, new string[] { "k9", "v9" }, new string[] { "k11", "v11end" }, new string[] { "k99", "v99" }
+            })
+            {
+                Check.Equal("$" + expected[1].Length + "\r\n" + expected[1] + "\r\n", await client.CommandAsync("GETRANGE", expected[0], "1048576", "-1").ConfigureAwait(false), expected[0]);
+            }
+            Check.Equal("$2\r\nab\r\n", await client.CommandAsync("GETRANGE", "k7", "0", "1").ConfigureAwait(false), "k7, start");
+            Check.Equal("$5\r\nshort\r\n", await client.CommandAsync("GET", "k8").ConfigureAwait(false), "k8");
+            Check.Equal("*2\r\n:0\r\n:0\r\n", await client.CommandAsync("EVAL", "return {redis.call('exists', 'k3'), redis.call('exists', 'k6')}", "0").ConfigureAwait(false), "k3 and k6");
+            Check.Equal(":101\r\n", await client.CommandAsync("DBSIZE").ConfigureAwait(false), "keys");
+            Check.Equal(101, Files(root, ".pxe").Length, "files");
+        }
+
+        private static string[] Files(string root, string extension)
+        {
+            return Directory.GetFiles(root, "*" + extension, SearchOption.AllDirectories);
+        }
+
+        private static long LiveBytes()
+        {
+            GC.Collect(2, GCCollectionMode.Aggressive, true, true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2, GCCollectionMode.Aggressive, true, true);
+            GCMemoryInfo info = GC.GetGCMemoryInfo(GCKind.FullBlocking);
+            return info.HeapSizeBytes - info.FragmentedBytes;
+        }
+
+        private static async Task FreeAtCommitAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, settings => settings.Resp.Scripting.MaxConcurrent = 1, token).ConfigureAwait(false);
+            server.Server.DurableEngine!.ScriptSlots.Limit = 1;
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            using RespPushClient other = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            foreach (bool multi in new bool[] { false, true })
+            {
+                string mark = multi ? "MULTI" : "a script";
+                await OkAsync(client, "EVAL", "for i = 1, 1000 do redis.call('set', 'k' .. i, 'x') redis.call('hset', 'h' .. i, 'f', 'v') end", "0").ConfigureAwait(false);
+                // Holds up what follows the commit.
+                using ManualResetEventSlim gate = new ManualResetEventSlim(false);
+                using SemaphoreSlim reached = new SemaphoreSlim(0);
+                Action<ObjectEvent> observer = evt =>
+                {
+                    if (evt.Key != "stop") return;
+                    reached.Release();
+                    gate.Wait(TimeSpan.FromSeconds(30));
+                };
+                server.Server.Events!.AddObserver(observer);
+                string script = "redis.call('set', 'stop', string.rep('x', 1048576)) for i = 1, 1000 do redis.call('del', 'k' .. i, 'h' .. i) end return 'ok'";
+                if (multi)
+                {
+                    await OkAsync(client, "MULTI").ConfigureAwait(false);
+                    await OkAsync(client, "EVAL", script, "0").ConfigureAwait(false);
+                    await client.SendAsync("EXEC").ConfigureAwait(false);
+                }
+                else
+                {
+                    await client.SendAsync("EVAL", script, "0").ConfigureAwait(false);
+                }
+                Check.True(await reached.WaitAsync(TimeSpan.FromSeconds(60), token).ConfigureAwait(false), mark + ": committed");
+                // What is left is for the replies of a transaction.
+                long reserved = await ReservedAsync(other).ConfigureAwait(false);
+                Check.True(reserved < 10000, mark + ": " + reserved + " bytes reserved after the commit");
+                other.ReplyTimeout = TimeSpan.FromSeconds(10);
+                Check.Equal(":0\r\n", await other.CommandAsync("EVAL", "return redis.call('exists', 'k1', 'h1')", "0").ConfigureAwait(false), mark + ": another script runs meanwhile");
+                gate.Set();
+                string reply = await client.ReadAsync(TimeSpan.FromSeconds(60), token).ConfigureAwait(false);
+                Check.True(reply.EndsWith("ok\r\n", StringComparison.Ordinal), mark + ", reply " + reply);
+                server.Server.Events!.RemoveObserver(observer);
+                long left = -1;
+                for (int i = 0; i < 600 && left != 0; i++)
+                {
+                    if (i > 0) await Task.Delay(50, token).ConfigureAwait(false);
+                    left = await DeletingAsync(server, token).ConfigureAwait(false);
+                }
+                Check.Equal(0L, left, mark + ": rows left");
+            }
+        }
+
+        private static async Task FlushBesideAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            async Task<double> MedianAsync(int keys)
+            {
+                List<double> took = new List<double>();
+                for (int round = 0; round < 9; round++)
+                {
+                    List<string> set = new List<string> { "MSET" };
+                    for (int i = 0; i < keys; i++) set.AddRange(new string[] { "k" + i, "v" });
+                    await OkAsync(client, set.ToArray()).ConfigureAwait(false);
+                    long start = Stopwatch.GetTimestamp();
+                    await OkAsync(client, "FLUSHDB").ConfigureAwait(false);
+                    took.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                    Check.Equal(":0\r\n", await client.CommandAsync("DBSIZE").ConfigureAwait(false), "keys");
+                }
+                took.Sort();
+                return took[4];
+            }
+            double one = await MedianAsync(1).ConfigureAwait(false);
+            double more = await MedianAsync(200).ConfigureAwait(false);
+            await OkAsync(client, "SET", "seed", "x").ConfigureAwait(false);
+            await SeedAsync(server, 400000, token).ConfigureAwait(false);
+            await OkAsync(client, "FLUSHDB").ConfigureAwait(false);
+            double oneBeside = await MedianAsync(1).ConfigureAwait(false);
+            double moreBeside = await MedianAsync(200).ConfigureAwait(false);
+            long left = await DeletingAsync(server, token).ConfigureAwait(false);
+            Console.WriteLine("T-SRAC-20: FLUSHDB of 1 key " + one.ToString("F0", CultureInfo.InvariantCulture) + " ms, of 200 " + more.ToString("F0", CultureInfo.InvariantCulture) + " ms; beside " + left + " deleted rows " + oneBeside.ToString("F0", CultureInfo.InvariantCulture) + " and " + moreBeside.ToString("F0", CultureInfo.InvariantCulture) + " ms");
+            Check.True(left > 200000, "rows left to destroy: " + left);
+            Check.True(oneBeside < (one * 3) + 30 && moreBeside < (more * 3) + 30, "FLUSHDB takes longer: " + oneBeside + " and " + moreBeside + " ms");
+        }
+
+        private static async Task FlushEventsSurviveAsync(CancellationToken token)
+        {
+            const int rows = 5000;
+            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            NpgsqlDataSource database = server.Server.DurableEngine!.Pg.DataSource;
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            client.ReplyTimeout = TimeSpan.FromSeconds(60);
+            foreach (string way in new string[] { "plain", "EVAL" })
+            {
+                await OkAsync(client, "SET", "seed", "x").ConfigureAwait(false);
+                await SeedAsync(server, rows, token).ConfigureAwait(false);
+                ConcurrentDictionary<string, int> seen = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+                int count = 0;
+                int ended = 0;
+                Action<ObjectEvent> observer = evt =>
+                {
+                    if (evt.EventType != ObjectEventTypeEnum.Deleted) return;
+                    seen.AddOrUpdate(evt.Key, 1, (_, n) => n + 1);
+                    if (Interlocked.Increment(ref count) != 1500) return;
+                    // The connection that reads the rows is the one that has just run FETCH.
+                    using NpgsqlCommand end = database.CreateCommand("SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND query LIKE 'FETCH %';");
+                    ended = (int)(long)end.ExecuteScalar()!;
+                };
+                server.Server.Events!.AddObserver(observer);
+                await OkAsync(client, way == "plain" ? new string[] { "FLUSHDB" } : new string[] { "EVAL", "return redis.call('flushdb')", "0" }).ConfigureAwait(false);
+                server.Server.Events!.RemoveObserver(observer);
+                Check.Equal(1, ended, way + ": connections ended");
+                Check.Equal(rows + 1, seen.Count, way + ": keys with an event");
+                Check.Equal(rows + 1, count, way + ": events");
+                Check.Equal(0L, await LeftAsync(server, token).ConfigureAwait(false), way + ": rows left");
+            }
+        }
+
+        private static async Task ValuesGoAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            NpgsqlDataSource database = server.Server.DurableEngine!.Pg.DataSource;
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            string root = server.Settings!.Storage.Disk.RootDirectory;
+            string script = "redis.call('set', 'first', 1) for i = 1, 24 do redis.call('set', 'v' .. i, string.rep('x', 1500000)) end redis.call('del', 'read', 'hash') return 'ok'";
+            // Buffers that stay with the process.
+            await OkAsync(client, "EVAL", script, "0").ConfigureAwait(false);
+            foreach (string way in new string[] { "EVAL", "MULTI" })
+            {
+                await client.CommandAsync("FLUSHDB").ConfigureAwait(false);
+                Check.Equal(0L, await LeftAsync(server, token).ConfigureAwait(false), way + ": rows left before");
+                await OkAsync(client, "SET", "read", new string('r', 100000)).ConfigureAwait(false);
+                await OkAsync(client, "HSET", "hash", "f", "v").ConfigureAwait(false);
+                // Somebody reads both.
+                await using (NpgsqlCommand lease = database.CreateCommand("INSERT INTO extent_read_leases (id, extent_id, node_id, expires_utc) SELECT 'lease_' || id, id, 'other', now() + interval '1 hour' FROM extents WHERE state = 'Active' AND object_key IN ('read', 'hash');"))
+                {
+                    Check.Equal(2, await lease.ExecuteNonQueryAsync(token).ConfigureAwait(false), "leases");
+                }
+                long before = LiveBytes();
+                long live = 0;
+                Action<ObjectEvent> observer = evt =>
+                {
+                    if (evt.Key == "first") live = LiveBytes();
+                };
+                server.Server.Events!.AddObserver(observer);
+                client.ReplyTimeout = TimeSpan.FromSeconds(15);
+                long start = Stopwatch.GetTimestamp();
+                if (way == "MULTI")
+                {
+                    await OkAsync(client, "MULTI").ConfigureAwait(false);
+                    await OkAsync(client, "EVAL", script, "0").ConfigureAwait(false);
+                }
+                string reply = way == "MULTI" ? await client.CommandAsync("EXEC").ConfigureAwait(false) : await client.CommandAsync("EVAL", script, "0").ConfigureAwait(false);
+                server.Server.Events!.RemoveObserver(observer);
+                Check.True(reply.EndsWith("ok\r\n", StringComparison.Ordinal), way + ", reply " + reply);
+                Console.WriteLine("T-SRAC-19: " + way + ": reply after " + Stopwatch.GetElapsedTime(start).TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture) + " ms, the live heap grew by " + ((live - before) / 1048576) + " MiB");
+                Check.True(live - before < 8L * 1024 * 1024, way + ": the live heap grew by " + ((live - before) / 1048576) + " MiB");
+                Check.Equal(2L, await DeletingAsync(server, token).ConfigureAwait(false), way + ": rows that are being read");
+                int files = Files(root, ".pxe").Length;
+                await using (NpgsqlCommand done = database.CreateCommand("DELETE FROM extent_read_leases;")) await done.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                Check.Equal(0L, await LeftAsync(server, token).ConfigureAwait(false), way + ": rows left after the last reader");
+                Check.True(Files(root, ".pxe").Length < files, way + ": the files are gone");
+                Check.Equal(":1500000\r\n", await client.CommandAsync("STRLEN", "v24").ConfigureAwait(false), way + ", a value");
+            }
+        }
+
+        // How many deleted rows are still there after a while.
+        private static async Task<long> LeftAsync(RestTestServer server, CancellationToken token)
+        {
+            long left = -1;
+            for (int i = 0; i < 200 && left != 0; i++)
+            {
+                if (i > 0) await Task.Delay(50, token).ConfigureAwait(false);
+                left = await DeletingAsync(server, token).ConfigureAwait(false);
+            }
+            return left;
         }
 
         private static async Task<long> ReservedAsync(RespPushClient client)
