@@ -248,7 +248,7 @@ namespace PepperX.Server.Api.Resp
             _Blocking.ContainersChanged += OnContainersChanged;
             if (!_RespSettings.Scripting.Enabled) return;
 
-            if (db.Scripts != null) _ScriptCluster = new ScriptCluster(db.Events, db.Nodes, _NodeId, logging);
+            if (db.Scripts != null) _ScriptCluster = new ScriptCluster(db.Events, db.Nodes, _NodeId, logging, settings.Cluster.HeartbeatIntervalSeconds);
             int states = Math.Max(Environment.ProcessorCount, _RespSettings.Scripting.MaxConcurrent);
             ScriptHost host = new ScriptHost(_Table, new RespScriptServer(this, _Server, _PubSub, logging), RespInfoBuilder.RedisVersion, states);
             _Scripts = new ScriptAccess(new ScriptService(host, _RespSettings.Scripting, db.Scripts, _ScriptCluster, db.Functions, storage));

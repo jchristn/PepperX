@@ -79,6 +79,10 @@ filled in as each item lands.
   whichever node it was deleted: every write failed, and reads returned nil. They now use the new container, also in `MULTI` and scripts.
   Blocked commands go on waiting in the new container, and `EXEC` returns nil when the container of a watched key was deleted. Assigning
   or clearing a container's RESP database index moves open connections too.
+- **Memory mode: a `PUT` with `If-Match` beside `INCR` or `MULTI` could overwrite a newer value**, and a `GET` could return a new body with the
+  old ETag and size.
+- **Durable mode: a command or `MULTI` that was only waiting for its locks could fail with `ERR 40P01: deadlock detected`.** It is tried again.
+- `LSET` and `LINDEX` look at the key before the index, and score bounds and `SORT ... ALPHA` without `STORE` end at a NUL, as in Redis.
 - **Memory mode: `MULTI` with `RENAME` or time series writes could lose the compaction rules** of linked series when it raced with changes to
   them.
 - **Memory mode: REST and S3 writes ignored the lock that a container-wide operation holds**, so an update could be lost. They

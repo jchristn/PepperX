@@ -1,10 +1,11 @@
 namespace PepperX.Core.Memory.Engine
 {
     using System;
+    using PepperX.Core.DataTypes;
 
     /// <summary>
     /// Redis's <c>sortCompare</c> for <c>SORT</c>: numeric sorts compare scores and break ties by the element bytes
-    /// so the order is deterministic; <c>ALPHA</c> sorts compare bytes (the <c>BY</c> value, where a missing one
+    /// so the order is deterministic; <c>ALPHA</c> sorts use <see cref="SortText"/> (on the <c>BY</c> value, where a missing one
     /// sorts first); <c>DESC</c> reverses the result.
     /// </summary>
     internal sealed class MemorySortComparer
@@ -14,6 +15,7 @@ namespace PepperX.Core.Memory.Engine
         private readonly bool _Alpha;
         private readonly bool _ByPattern;
         private readonly bool _Descending;
+        private readonly bool _Store;
 
         #endregion
 
@@ -25,11 +27,13 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="alpha">Byte-wise comparison.</param>
         /// <param name="byPattern">Compare the <c>BY</c> values rather than the elements.</param>
         /// <param name="descending">Reverse the order.</param>
-        internal MemorySortComparer(bool alpha, bool byPattern, bool descending)
+        /// <param name="store">Whether the result is stored.</param>
+        internal MemorySortComparer(bool alpha, bool byPattern, bool descending, bool store)
         {
             _Alpha = alpha;
             _ByPattern = byPattern;
             _Descending = descending;
+            _Store = store;
         }
 
         #endregion
@@ -61,12 +65,12 @@ namespace PepperX.Core.Memory.Engine
                 }
                 else
                 {
-                    cmp = Bytes(a.CompareBytes, b.CompareBytes);
+                    cmp = SortText.Compare(a.CompareBytes, b.CompareBytes, _Store);
                 }
             }
             else
             {
-                cmp = Bytes(a.Element, b.Element);
+                cmp = SortText.Compare(a.Element, b.Element, _Store);
             }
 
             return _Descending ? -cmp : cmp;

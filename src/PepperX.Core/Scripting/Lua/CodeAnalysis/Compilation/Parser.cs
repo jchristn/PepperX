@@ -414,10 +414,9 @@ class Parser : IPoolNode<Parser>, IDisposable
         var u = UnaryOp(T);
         if (u != OprNoUnary)
         {
-            var line = Scanner.LineNumber;
             Next();
             (e, _) = SubExpression(UnaryPriority);
-            e = Function.Prefix(u, e, line);
+            e = Function.Prefix(u, e);
         }
         else
         {
@@ -427,11 +426,10 @@ class Parser : IPoolNode<Parser>, IDisposable
         var op = BinaryOp(T);
         while (op != OprNoBinary && priority[op].Left > limit)
         {
-            var line = Scanner.LineNumber;
             Next();
             e = Function.Infix(op, e);
             var (e2, next) = SubExpression(priority[op].Right);
-            e = Function.Postfix(op, e, e2, line);
+            e = Function.Postfix(op, e, e2);
             op = next;
         }
 

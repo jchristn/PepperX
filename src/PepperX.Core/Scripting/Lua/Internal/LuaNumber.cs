@@ -18,6 +18,24 @@ static class LuaNumber
     /// </summary>
     public static bool IsNegativeNaN(double value) => double.IsNegative(value) == GeneratedNaNIsNegative;
 
+    /// <summary>The absolute value. A NaN becomes a positive one.</summary>
+    public static double Abs(double value) => double.IsNaN(value) ? -NaN : Math.Abs(value);
+
+    /// <summary>A power, with the sign that C gives a NaN: the base's, unless an odd exponent makes a negative one positive.</summary>
+    public static double Pow(double x, double y)
+    {
+        var result = Math.Pow(x, y);
+        if (!double.IsNaN(result))
+            return result;
+        if (double.IsNaN(x))
+            return IsNegativeNaN(x) && Math.Abs(y % 2) == 1 ? -x : x;
+        return double.IsNaN(y) ? y : NaN;
+    }
+
+    /// <summary>The result of a function that gives a positive NaN for a number outside its domain, and keeps a NaN.</summary>
+    public static double OfDomain(double argument, double result) =>
+        !double.IsNaN(result) ? result : double.IsNaN(argument) ? argument : -NaN;
+
     /// <summary>Truncates to a signed 64-bit integer. Values that do not fit, and NaN, give the lowest integer.</summary>
     public static long ToInt64(double value) =>
         value >= -9223372036854775808d && value < 9223372036854775808d ? (long)value : long.MinValue;

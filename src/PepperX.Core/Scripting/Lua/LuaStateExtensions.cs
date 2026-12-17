@@ -248,7 +248,7 @@ internal static class LuaStateExtensions
     {
         if (x.TryReadDouble(out var numX) && y.TryReadDouble(out var numY))
         {
-            return new(Math.Pow(numX, numY));
+            return new(LuaNumber.Pow(numX, numY));
         }
 
         return LuaVirtualMachine.ExecuteBinaryOperationMetaMethod(

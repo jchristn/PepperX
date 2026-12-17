@@ -44,11 +44,12 @@ namespace PepperX.Core.Scripting.Host
 
         private const string _Header = "[ScriptCluster] ";
         private const string _Channel = "pepperx_scripts";
-        private const int _DeadAfterSeconds = 30;
+        private const int _DefaultDeadAfterSeconds = 30;
 
         private readonly IEventMethods _Events;
         private readonly INodeMethods _Nodes;
         private readonly string _NodeId;
+        private readonly int _DeadAfterSeconds;
         private readonly LoggingModule? _Logging;
         private readonly CancellationTokenSource _Cts = new CancellationTokenSource();
         private readonly ConcurrentDictionary<string, ScriptKillRound> _Rounds = new ConcurrentDictionary<string, ScriptKillRound>(StringComparer.Ordinal);
@@ -67,12 +68,14 @@ namespace PepperX.Core.Scripting.Host
         /// <param name="nodes">The nodes.</param>
         /// <param name="nodeId">This node.</param>
         /// <param name="logging">Log, or null.</param>
-        internal ScriptCluster(IEventMethods events, INodeMethods nodes, string nodeId, LoggingModule? logging)
+        /// <param name="heartbeatIntervalSeconds">How often a node reports that it is alive. A node that has missed several reports is not waited for.</param>
+        internal ScriptCluster(IEventMethods events, INodeMethods nodes, string nodeId, LoggingModule? logging, int heartbeatIntervalSeconds)
         {
             _Events = events ?? throw new ArgumentNullException(nameof(events));
             _Nodes = nodes ?? throw new ArgumentNullException(nameof(nodes));
             _NodeId = nodeId ?? throw new ArgumentNullException(nameof(nodeId));
             _Logging = logging;
+            _DeadAfterSeconds = Math.Max(_DefaultDeadAfterSeconds, heartbeatIntervalSeconds * 3);
         }
 
         #endregion

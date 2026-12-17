@@ -2,6 +2,7 @@ namespace PepperX.Core.Memory
 {
     using System;
     using System.Collections.Generic;
+    using System.Threading;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
 
@@ -276,13 +277,17 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
-        /// A detached snapshot of the entry as an extent, with labels and tags copied.
+        /// A detached snapshot of the entry as an extent, with labels and tags copied. When a command changes the value at the
+        /// same time, the snapshot may have the new value with the old version, but never the old value with the new version:
+        /// a conditional write that was evaluated against the old value then conflicts instead of replacing the new one.
         /// </summary>
         /// <returns>Extent.</returns>
         public Extent ToExtent()
         {
+            // Before the value, because SetVersion comes after SetValue.
+            long version = Volatile.Read(ref _Version);
             Extent source = _Metadata;
-            MemoryValue value = _Value;
+            MemoryValue value = Volatile.Read(ref _Value);
             Extent copy = new Extent
             {
                 Id = source.Id,
@@ -301,7 +306,7 @@ namespace PepperX.Core.Memory
                 Tags = source.TagsIfAny != null ? new Dictionary<string, string>(source.TagsIfAny) : null,
                 ExpiresUtc = source.ExpiresUtc,
                 ValueType = value.ValueType,
-                Version = _Version,
+                Version = version,
                 MemberCount = value.MemberCount,
                 MemberBytes = source.MemberBytes,
                 EncodingHint = source.EncodingHint,
@@ -358,7 +363,7 @@ namespace PepperX.Core.Memory
 
         internal void SetVersion(long version)
         {
-            _Version = version;
+            Volatile.Write(ref _Version, version);
             _Metadata.Version = version;
         }
 

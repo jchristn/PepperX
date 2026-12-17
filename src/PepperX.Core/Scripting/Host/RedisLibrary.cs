@@ -185,7 +185,8 @@ namespace PepperX.Core.Scripting.Host
             {
                 // The first word of an error is its code. A leading '-' belongs to the protocol.
                 if (text.StartsWith('-')) text = text.Substring(1);
-                if (!text.Contains(' ')) text = "ERR " + text;
+                text = ScriptReplies.ErrorText(text);
+                if (!text.Contains(' ')) text = "ERR " + text.TrimStart('\r', '\n');
                 budget.ChargeString(text.Length);
             }
             return new ValueTask<int>(context.Return(ScriptReplies.Single(field, text, budget)));

@@ -928,7 +928,7 @@ namespace PepperX.Core.Memory.Engine
                 bool alpha = request.Alpha;
                 bool byPattern = request.ByPattern != null;
                 bool descending = request.Descending;
-                MemorySortComparer comparer = new MemorySortComparer(alpha, byPattern, descending);
+                MemorySortComparer comparer = new MemorySortComparer(alpha, byPattern, descending, request.Destination != null);
                 items.Sort(comparer.Compare);
             }
 

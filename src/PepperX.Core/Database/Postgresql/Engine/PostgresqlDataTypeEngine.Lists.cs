@@ -118,6 +118,7 @@ namespace PepperX.Core.Database.Postgresql
                 ListElementResult result = new ListElementResult();
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.List, token).ConfigureAwait(false);
                 if (extent == null) return result;
+                if (request.IndexError != null) throw new CommandException(request.IndexError);
                 ListItem? item = await ListGetByIndexAsync(s, extent, request.Index, token).ConfigureAwait(false);
                 result.Element = item?.Value;
                 return result;
@@ -132,6 +133,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 Extent? extent = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.List, token).ConfigureAwait(false);
                 if (extent == null) throw new CommandException(RedisErrors.NoSuchKey);
+                if (request.IndexError != null) throw new CommandException(request.IndexError);
                 ListItem? item = await ListGetByIndexAsync(s, extent, request.Index, token).ConfigureAwait(false);
                 if (item == null) throw new CommandException(RedisErrors.IndexOutOfRange);
                 await s.PrepareChangeAsync(context.Container, extent, token).ConfigureAwait(false);

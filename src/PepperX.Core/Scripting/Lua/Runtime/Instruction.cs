@@ -186,6 +186,28 @@ internal partial struct Instruction(uint value)
         set => SetArg(PosA, SizeA, value);
     }
 
+    /// <summary>
+    /// Packs the number of items of a table constructor into 8 bits, rounded up, with three bits of precision: numbers below 16
+    /// are exact. The array of a table gets this size at once, as in Lua 5.1, where <c>#</c> of a table with holes depends on it.
+    /// </summary>
+    internal static int EncodeSize(int count)
+    {
+        var exponent = 0;
+        while (count >= 16)
+        {
+            count = (count + 1) >> 1;
+            exponent++;
+        }
+        return count < 8 ? count : ((exponent + 1) << 3) | (count - 8);
+    }
+
+    /// <summary>The number that <see cref="EncodeSize"/> packed, rounded up.</summary>
+    internal static int DecodeSize(int packed)
+    {
+        var exponent = packed >> 3;
+        return exponent == 0 ? packed : ((packed & 7) + 8) << (exponent - 1);
+    }
+
     public int B
     {
         get => (int)((Value >> PosB) & MaxArgB);

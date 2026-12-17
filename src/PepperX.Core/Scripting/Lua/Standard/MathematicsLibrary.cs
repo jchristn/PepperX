@@ -2,6 +2,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using PepperX.Core.Scripting.Lua.Internal;
 using PepperX.Core.Scripting.Lua.Standard.Internal;
 
 namespace PepperX.Core.Scripting.Lua.Standard;
@@ -55,7 +56,7 @@ internal sealed class MathematicsLibrary
     )
     {
         var arg0 = context.GetArgument<double>(0);
-        return new(context.Return(Math.Abs(arg0)));
+        return new(context.Return(LuaNumber.Abs(arg0)));
     }
 
     public ValueTask<int> Acos(
@@ -64,7 +65,7 @@ internal sealed class MathematicsLibrary
     )
     {
         var arg0 = context.GetArgument<double>(0);
-        return new(context.Return(Math.Acos(arg0)));
+        return new(context.Return(LuaNumber.OfDomain(arg0, Math.Acos(arg0))));
     }
 
     public ValueTask<int> Asin(
@@ -73,7 +74,7 @@ internal sealed class MathematicsLibrary
     )
     {
         var arg0 = context.GetArgument<double>(0);
-        return new(context.Return(Math.Asin(arg0)));
+        return new(context.Return(LuaNumber.OfDomain(arg0, Math.Asin(arg0))));
     }
 
     public ValueTask<int> Atan2(
@@ -182,7 +183,7 @@ internal sealed class MathematicsLibrary
         var arg1 = context.GetArgument<double>(1);
         var arg0 = context.GetArgument<double>(0);
 
-        return new(context.Return(MathEx.ScaleB(arg0, unchecked((int)(long)arg1))));
+        return new(context.Return(MathEx.ScaleB(arg0, LuaNumber.ToInt32(arg1))));
     }
 
     public ValueTask<int> Log(
@@ -198,7 +199,8 @@ internal sealed class MathematicsLibrary
         CancellationToken cancellationToken
     )
     {
-        return new(context.Return(Math.Log10(context.GetArgument<double>(0))));
+        var arg0 = context.GetArgument<double>(0);
+        return new(context.Return(LuaNumber.OfDomain(arg0, Math.Log10(arg0))));
     }
 
     public ValueTask<int> Max(
@@ -256,7 +258,7 @@ internal sealed class MathematicsLibrary
         var arg1 = context.GetArgument<double>(1);
         var arg0 = context.GetArgument<double>(0);
 
-        return new(context.Return(Math.Pow(arg0, arg1)));
+        return new(context.Return(LuaNumber.Pow(arg0, arg1)));
     }
 
     public ValueTask<int> Rad(
