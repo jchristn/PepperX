@@ -5,35 +5,54 @@ namespace PepperX.Warden.Core.Services
     using System.Threading.Tasks;
 
     /// <summary>
-    /// The events of one caller: a principal, or an address without one. <see cref="AuditQueue"/> guards it.
+    /// One caller in a share of the audit queue: a principal, a key or user that was tried, or a client address.
     /// </summary>
     internal sealed class AuditQueueCaller
     {
-        internal string Name { get; }
+        internal AuditQueueShare Share { get; }
 
-        internal bool IsAnonymous { get; }
+        internal string Name { get; }
 
         internal Dictionary<string, AuditQueueEntry> Entries { get; } = new Dictionary<string, AuditQueueEntry>(StringComparer.Ordinal);
 
         internal Queue<AuditQueueEntry> Ready { get; } = new Queue<AuditQueueEntry>();
 
-        // Entries listed one by one since WindowStart: denials, and everything else.
+        /// <summary>
+        /// Events listed one by one since <see cref="WindowStart"/>: denials, and everything else.
+        /// </summary>
         internal int[] Details { get; } = new int[2];
 
         internal long WindowStart { get; set; } = 0;
 
+        /// <summary>
+        /// Has no entries and is kept until its window ends, so that it does not get its <see cref="Details"/> again.
+        /// </summary>
+        internal bool IsIdle { get; set; } = false;
+
+        /// <summary>
+        /// Entries of merged events.
+        /// </summary>
         internal int Kinds { get; set; } = 0;
 
-        // Units of events that are never merged with different ones.
+        /// <summary>
+        /// This caller's part of <see cref="AuditQueueShare.Units"/>.
+        /// </summary>
+        internal int Units { get; set; } = 0;
+
+        /// <summary>
+        /// This caller's part of <see cref="AuditQueueShare.Listed"/>.
+        /// </summary>
         internal int Listed { get; set; } = 0;
 
-        // Completed when the caller may go on. Null when it may.
+        /// <summary>
+        /// Completed when the caller may go on. Null when it may.
+        /// </summary>
         internal TaskCompletionSource? Room { get; set; } = null;
 
-        internal AuditQueueCaller(string name, bool isAnonymous)
+        internal AuditQueueCaller(AuditQueueShare share, string name)
         {
+            Share = share;
             Name = name;
-            IsAnonymous = isAnonymous;
         }
     }
 }

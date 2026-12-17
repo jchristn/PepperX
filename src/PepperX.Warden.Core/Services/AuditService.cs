@@ -102,7 +102,8 @@ namespace PepperX.Warden.Core.Services
         public ValueTask WaitAsync(RequestContext context, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(context);
-            return _Queue.WaitAsync(context.IsAuthenticated ? AuditRecordFactory.PrincipalIdOf(context.Authentication) : null, token);
+            if (!_Queue.IsCrowded || !context.IsAuthenticated) return ValueTask.CompletedTask;
+            return _Queue.WaitAsync(AuditQueueSource.Of(AuditRecordFactory.FromContext(AuditEventTypeEnum.ScriptManaged, context)), token);
         }
 
         /// <summary>
@@ -364,39 +365,73 @@ namespace PepperX.Warden.Core.Services
                 problem = ex.GetType().Name + ": " + ex.Message;
             }
 
-            // One record may be the problem, so each is tried alone, unless the database does not answer at all.
-            int lost = 0;
+            // One record may be the problem, so each is tried alone.
             for (int i = 0; i < records.Count; i++)
             {
-                AuditRecord record = records[i];
-                try
-                {
-                    await _Database.AuditRecords.CreateManyAsync(new AuditRecord[] { record }, CancellationToken.None).ConfigureAwait(false);
-                    continue;
-                }
-                catch (Exception ex)
-                {
-                    problem = ex.GetType().Name + ": " + ex.Message;
-                }
-
-                try
-                {
-                    // It is there when only the answer to the first try was lost.
-                    if (await _Database.AuditRecords.ReadAsync(record.Id, CancellationToken.None).ConfigureAwait(false) != null) continue;
-                    WardenTelemetry.RecordAuditWriteError();
-                    lost++;
-                }
-                catch (Exception)
-                {
-                    _Logging?.Warn(_Header + "the audit store does not answer, trying again: " + problem);
-                    List<AuditRecord> rest = new List<AuditRecord>();
-                    for (int j = i; j < records.Count; j++) rest.Add(records[j]);
-                    return rest;
-                }
+                if (await StoreAloneAsync(records[i]).ConfigureAwait(false)) continue;
+                _Logging?.Warn(_Header + "the audit store takes no records, trying again: " + problem);
+                List<AuditRecord> rest = new List<AuditRecord>();
+                for (int j = i; j < records.Count; j++) rest.Add(records[j]);
+                return rest;
             }
 
-            if (lost > 0) _Logging?.Warn(_Header + "could not store " + lost + " of " + records.Count + " records: " + problem);
             return Array.Empty<AuditRecord>();
+        }
+
+        /// <summary>
+        /// Store one record. Its details are given up only when they are the problem: when the database takes a plain record
+        /// in its place, with the same ID, type, tenant, and time. False when it takes neither, so that it is tried again.
+        /// </summary>
+        private async Task<bool> StoreAloneAsync(AuditRecord record)
+        {
+            string problem;
+            try
+            {
+                await _Database.AuditRecords.CreateManyAsync(new AuditRecord[] { record }, CancellationToken.None).ConfigureAwait(false);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                problem = ex.GetType().Name + ": " + ex.Message;
+            }
+
+            try
+            {
+                // It is there when only the answer to an earlier try was lost.
+                if (await _Database.AuditRecords.ReadAsync(record.Id, CancellationToken.None).ConfigureAwait(false) != null) return true;
+                AuditRecord plain = AuditRecordFactory.System(record.EventType, record.TenantId, "the database refused the details of this event");
+                plain.Id = record.Id;
+                plain.CreatedUtc = record.CreatedUtc;
+                plain.LastUpdateUtc = record.CreatedUtc;
+                await _Database.AuditRecords.CreateManyAsync(new AuditRecord[] { plain }, CancellationToken.None).ConfigureAwait(false);
+                if (await ReplaceAsync(plain, record).ConfigureAwait(false)) return true;
+                WardenTelemetry.RecordAuditWriteError();
+                _Logging?.Warn(_Header + "stored audit record " + record.Id + " without its details: " + problem);
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// The database may have begun to take records only just before the plain one, so the record itself is tried once more.
+        /// </summary>
+        private async Task<bool> ReplaceAsync(AuditRecord plain, AuditRecord record)
+        {
+            record.Id = new AuditRecord().Id;
+            try
+            {
+                await _Database.AuditRecords.CreateManyAsync(new AuditRecord[] { record }, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+
+            await _Database.AuditRecords.DeleteAsync(plain.Id, CancellationToken.None).ConfigureAwait(false);
+            return true;
         }
     }
 }

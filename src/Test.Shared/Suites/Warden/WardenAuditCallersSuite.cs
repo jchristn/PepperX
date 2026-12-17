@@ -85,7 +85,9 @@ namespace Test.Shared.Suites.Warden
                         using (CancellationTokenSource stop = new CancellationTokenSource())
                         {
                             List<Task> loops = new List<Task>();
-                            for (int i = 0; now > 0 && i < 32; i++)
+
+                            // The embedded proxy answers 429 itself when more than 30 requests to a node are under way.
+                            for (int i = 0; now > 0 && i < 24; i++)
                             {
                                 loops.Add(Task.Run(async () =>
                                 {

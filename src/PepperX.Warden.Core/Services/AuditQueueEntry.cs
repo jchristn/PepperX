@@ -1,11 +1,11 @@
 namespace PepperX.Warden.Core.Services
 {
     using System;
-    using System.Collections.Generic;
     using PepperX.Warden.Core.Models;
 
     /// <summary>
-    /// One event of a caller and its repeats. <see cref="AuditQueue"/> guards it.
+    /// A record of the audit queue, with the number of events it stands for. It stays for a while after it was stored, to
+    /// collect repeats.
     /// </summary>
     internal sealed class AuditQueueEntry
     {
@@ -15,10 +15,9 @@ namespace PepperX.Warden.Core.Services
 
         internal AuditQueueEntryKindEnum Kind { get; }
 
-        // Only the event type and the caller are kept.
-        internal bool IsTypeOnly { get; }
-
-        // Not stored yet. Null when everything so far is stored.
+        /// <summary>
+        /// Not stored yet. Null when everything so far is stored.
+        /// </summary>
         internal AuditRecord? Pending { get; set; } = null;
 
         internal int Units { get; set; } = 0;
@@ -27,18 +26,33 @@ namespace PepperX.Warden.Core.Services
 
         internal DateTime LastUtc { get; set; } = DateTime.MinValue;
 
+        /// <summary>
+        /// To be stored in the next turns, not at the end of the window.
+        /// </summary>
         internal bool IsReady { get; set; } = false;
+
+        /// <summary>
+        /// Already in <see cref="AuditQueueCaller.Ready"/>.
+        /// </summary>
+        internal bool IsQueued { get; set; } = false;
 
         internal long StoredAt { get; set; } = 0;
 
-        internal List<AuditQueueFlush>? Flushes { get; set; } = null;
+        /// <summary>
+        /// The running flush of the share that waits for this entry, or null.
+        /// </summary>
+        internal AuditQueueFlush? Flush { get; set; } = null;
 
-        internal AuditQueueEntry(AuditQueueCaller caller, string key, AuditQueueEntryKindEnum kind, bool isTypeOnly)
+        /// <summary>
+        /// The running flush of the whole queue that waits for this entry, or null.
+        /// </summary>
+        internal AuditQueueFlush? FlushAll { get; set; } = null;
+
+        internal AuditQueueEntry(AuditQueueCaller caller, string key, AuditQueueEntryKindEnum kind)
         {
             Caller = caller;
             Key = key;
             Kind = kind;
-            IsTypeOnly = isTypeOnly;
         }
     }
 }

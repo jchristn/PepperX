@@ -1,17 +1,20 @@
 namespace PepperX.Warden.Core.Services
 {
     /// <summary>
-    /// What an <see cref="AuditQueueEntry"/> stands for.
+    /// What an entry of the audit queue stands for.
     /// </summary>
     internal enum AuditQueueEntryKindEnum
     {
-        /// <summary>One event, and equal ones.</summary>
+        /// <summary>One event, with its equal repeats.</summary>
         Detail,
 
-        /// <summary>One event that is never merged with different ones, and equal ones.</summary>
+        /// <summary>One event of a type that callers wait for (script changes and permanent version deletes).</summary>
         Listed,
 
-        /// <summary>Different events of one kind. The record is a sample.</summary>
-        Merged
+        /// <summary>Events of one caller, type, tenant, and operation, with one of them as an example.</summary>
+        Merged,
+
+        /// <summary>The number of events of one type and tenant, and of one caller while there are not too many callers.</summary>
+        Summary
     }
 }

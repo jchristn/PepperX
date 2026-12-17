@@ -662,7 +662,11 @@ namespace Test.Shared.Suites.Warden
             AuditRecord secret = Single(records, r => r.DenialReason == "secret mismatch", "wrong secret failure");
             Check.True(secret.StatusDescription!.Contains("attempted access key " + credential.Credential.AccessKey, StringComparison.Ordinal), "names the access key: " + secret.StatusDescription);
             Check.Equal(tenant.Id, secret.TenantId, "a known access key puts the failure in its credential's tenant");
-            Check.Equal(1L, (await audit.EnumerateAsync(tenant.Id, new AuditFilter { EventTypes = new List<AuditEventTypeEnum> { AuditEventTypeEnum.AuthFailure } }, null).ConfigureAwait(false)).TotalRecords, "the tenant sees the attempt on its credential, not the hinted user's");
+            Check.Equal(2L, (await audit.EnumerateAsync(tenant.Id, new AuditFilter { EventTypes = new List<AuditEventTypeEnum> { AuditEventTypeEnum.AuthFailure } }, null).ConfigureAwait(false)).TotalRecords, "the tenant sees the attempts on its credential and its user");
+            Check.Equal(credential.Credential.Id, secret.CredentialId, "names the credential");
+            Check.Equal(tenant.Id, user.TenantId, "an existing user puts the failure in its tenant");
+            Check.Equal(owner.Id, user.UserId, "names the user");
+            Check.True(user.PrincipalId == null && secret.PrincipalId == null, "nobody signed in");
 
             AuditRecord unknown = Single(records, r => r.DenialReason == "unknown access key", "unknown key failure");
             Check.True(unknown.StatusDescription!.Contains("attempted access key access_unknown0000000000000000000000", StringComparison.Ordinal), "names the unknown access key: " + unknown.StatusDescription);

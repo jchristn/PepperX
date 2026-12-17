@@ -78,28 +78,28 @@ namespace Test.Shared.Suites.Warden
         private static async Task BoundedAsync(CancellationToken token)
         {
             AuditStoreProbe store = new AuditStoreProbe();
-            AuditQueueOptions options = new AuditQueueOptions { ListedLimit = 100, TotalLimit = 1000, BatchSize = 10, MaxWait = TimeSpan.FromMilliseconds(300) };
+            AuditQueueOptions options = new AuditQueueOptions { CallerLimit = 100, ShareLimit = 1000, BatchSize = 10, MaxWait = TimeSpan.FromMilliseconds(300) };
             AuditQueue queue = new AuditQueue(options, store.StoreAsync);
             store.Hold();
             for (int i = 0; i < 99; i++) queue.Post(Managed("a", i));
-            Check.True(queue.WaitAsync("a", token).IsCompleted, "below the limit");
+            Check.True(queue.WaitAsync(Caller("a"), token).IsCompleted, "below the limit");
             for (int i = 99; i < 10000; i++) queue.Post(Managed("a", i));
             Check.True(queue.Units <= 210, "bounded: " + queue.Units);
-            Task waiting = queue.WaitAsync("a", token).AsTask();
+            Task waiting = queue.WaitAsync(Caller("a"), token).AsTask();
             Check.False(waiting.IsCompleted, "the principal waits");
-            Check.True(queue.WaitAsync("b", token).IsCompleted, "another principal does not");
-            Check.True(queue.WaitAsync(null, token).IsCompleted, "a caller without credentials does not");
+            Check.True(queue.WaitAsync(Caller("b"), token).IsCompleted, "another principal does not");
+            Check.True(queue.WaitAsync(AuditQueueSource.Of(Anonymous("10.0.0.1", 0)), token).IsCompleted, "a caller without credentials does not");
             await waiting.WaitAsync(TimeSpan.FromSeconds(20), token).ConfigureAwait(false);
 
-            // All together over the total: whoever has more than the reserved share waits.
+            // The whole tenant over its limit: whoever has more than the reserve waits.
             for (int t = 0; t < 50; t++)
             {
                 for (int i = 0; i < 40; i++) queue.Post(Managed("t" + t.ToString(CultureInfo.InvariantCulture), i));
             }
 
             queue.Post(Managed("b", 0));
-            Check.True(queue.WaitAsync("b", token).IsCompleted, "a principal within its share does not wait");
-            Check.False(queue.WaitAsync("t49", token).IsCompleted, "one beyond its share waits");
+            Check.True(queue.WaitAsync(Caller("b"), token).IsCompleted, "a principal within its share does not wait");
+            Check.False(queue.WaitAsync(Caller("t30"), token).IsCompleted, "one beyond its share waits");
             Check.True(queue.Units <= 2300, "bounded for all together: " + queue.Units);
             store.Release();
             await queue.FlushAsync(null, token).ConfigureAwait(false);
@@ -107,7 +107,7 @@ namespace Test.Shared.Suites.Warden
             Check.Equal(12001L, CountOf(stored), "every event is counted");
             Check.True(stored.Exists(r => r.PrincipalId == "a" && r.TenantId == "ten_x" && r.StatusDescription!.StartsWith(AuditQueue.NotListed, StringComparison.Ordinal)), "the record of the rest names the principal");
             Check.Equal(0, queue.Units, "nothing waits");
-            Check.True(queue.WaitAsync("a", token).IsCompleted, "nobody waits");
+            Check.True(queue.WaitAsync(Caller("a"), token).IsCompleted, "nobody waits");
         }
 
         private static async Task MergedAsync(CancellationToken token)
@@ -122,7 +122,7 @@ namespace Test.Shared.Suites.Warden
                 queue.Post(record);
             }
 
-            Check.True(queue.WaitAsync("a", token).IsCompleted, "nobody waits");
+            Check.True(queue.WaitAsync(Caller("a"), token).IsCompleted, "nobody waits");
             AuditRecord used = Denied("a", "credential used");
             used.EventType = AuditEventTypeEnum.CredentialUsed;
             queue.Post(used);
@@ -139,7 +139,7 @@ namespace Test.Shared.Suites.Warden
         private static async Task ClaimsAsync(CancellationToken token)
         {
             AuditStoreProbe store = new AuditStoreProbe();
-            AuditQueueOptions options = new AuditQueueOptions { AnonymousLimit = 500 };
+            AuditQueueOptions options = new AuditQueueOptions { ShareLimit = 500, SummaryLimit = 500 };
             AuditQueue queue = new AuditQueue(options, store.StoreAsync);
             store.Hold();
             for (int a = 0; a < 3000; a++)
@@ -148,12 +148,12 @@ namespace Test.Shared.Suites.Warden
             }
 
             for (int i = 0; i < 5000; i++) queue.Post(Anonymous("2001:db8:1:1::" + i.ToString("x", CultureInfo.InvariantCulture), i));
-            Check.True(queue.Units < 1500, "bounded: " + queue.Units);
+            Check.True(queue.Units <= 1600, "bounded: " + queue.Units);
             AuditRecord victim = Denied("victim", "important");
             victim.UrlPath = "/mine";
             queue.Post(victim);
             queue.Post(Managed("victim", 1));
-            Check.True(queue.WaitAsync("victim", token).IsCompleted, "the principal does not wait");
+            Check.True(queue.WaitAsync(Caller("victim"), token).IsCompleted, "the principal does not wait");
             store.Release();
             await queue.FlushAsync(null, token).ConfigureAwait(false);
             List<AuditRecord> stored = store.Take();
@@ -172,7 +172,7 @@ namespace Test.Shared.Suites.Warden
         private static async Task PrincipalsAsync(CancellationToken token)
         {
             AuditStoreProbe store = new AuditStoreProbe();
-            AuditQueue queue = new AuditQueue(new AuditQueueOptions { TotalLimit = 1000 }, store.StoreAsync);
+            AuditQueue queue = new AuditQueue(new AuditQueueOptions { ShareLimit = 500 }, store.StoreAsync);
             store.Hold();
             for (int p = 0; p < 2000; p++)
             {
@@ -375,6 +375,11 @@ namespace Test.Shared.Suites.Warden
             }
 
             return count;
+        }
+
+        private static AuditQueueSource Caller(string principalId)
+        {
+            return AuditQueueSource.Of(Managed(principalId, 0));
         }
 
         private static AuditRecord Denied(string principalId, string reason)

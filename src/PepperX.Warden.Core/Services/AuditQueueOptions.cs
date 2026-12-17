@@ -3,62 +3,70 @@ namespace PepperX.Warden.Core.Services
     using System;
 
     /// <summary>
-    /// Limits of <see cref="AuditQueue"/>. A unit is a record, and one more for each 1,024 characters of its text.
+    /// Limits of the audit queue. A unit is a record with up to 1,024 characters of text. A longer one counts as several.
     /// </summary>
     public sealed class AuditQueueOptions
     {
         /// <summary>
-        /// How long repeats of a stored event are collected before they are stored as one record. Default 5 seconds.
+        /// How long repeats of a stored event are collected before they are stored too.
         /// </summary>
         public TimeSpan Window { get; set; } = TimeSpan.FromSeconds(5);
 
         /// <summary>
-        /// Different denials, and apart from them different other events, that one caller gets listed one by one per
-        /// <see cref="Window"/>. Further ones are merged by kind of event and operation. Default 100.
+        /// Different denials of one caller that are listed in each window, and as many of its other events. Further ones are
+        /// merged by event type and operation.
         /// </summary>
         public int DetailLimit { get; set; } = 100;
 
         /// <summary>
-        /// Merged kinds per caller. Beyond them only the event type is left. Default 32.
+        /// Merged records of one caller. Beyond them only the event type is kept.
         /// </summary>
         public int KindLimit { get; set; } = 32;
 
         /// <summary>
-        /// Units of events that are never merged with different ones (script changes, permanent version deletes) that one
-        /// caller may have waiting before it has to wait itself. Default 1,000.
+        /// Units of one share: a tenant, refused attempts on a tenant's keys, administrators, or everyone without a valid
+        /// credential. Beyond it, only callers with less than <see cref="CallerReserve"/> waiting keep details, up to twice as
+        /// many units. Script changes and permanent version deletes have the same number again.
         /// </summary>
-        public int ListedLimit { get; set; } = 1000;
+        public int ShareLimit { get; set; } = 1000;
 
         /// <summary>
-        /// The part of <see cref="ListedLimit"/> that a caller has even when all callers together are over
-        /// <see cref="TotalLimit"/>. Default 20.
+        /// Units of a share that stay free for it whatever the other shares hold.
         /// </summary>
-        public int ReservedShare { get; set; } = 20;
+        public int ShareReserve { get; set; } = 100;
 
         /// <summary>
-        /// Waiting units of authenticated callers, once for events that are never merged and once for the others. Beyond it
-        /// only the event type is left for each caller. Default 20,000.
+        /// Units of one caller. With as many units of script changes and permanent version deletes, a caller waits.
+        /// </summary>
+        public int CallerLimit { get; set; } = 500;
+
+        /// <summary>
+        /// Units that a caller may have when its share is full. Nobody with less waits.
+        /// </summary>
+        public int CallerReserve { get; set; } = 20;
+
+        /// <summary>
+        /// Units of all shares. Beyond them, a share keeps details only within its <see cref="ShareReserve"/>.
         /// </summary>
         public int TotalLimit { get; set; } = 20000;
 
         /// <summary>
-        /// Waiting units of callers that are not authenticated, and the number of their addresses that are told apart.
-        /// Default 5,000.
+        /// Callers of one share with a summary of their own. Further ones are summarized together, by event type and tenant.
         /// </summary>
-        public int AnonymousLimit { get; set; } = 5000;
+        public int SummaryLimit { get; set; } = 2000;
 
         /// <summary>
-        /// Records stored in one transaction. Default 100.
+        /// Records in one batch.
         /// </summary>
         public int BatchSize { get; set; } = 100;
 
         /// <summary>
-        /// Pause before the next try when the database does not answer. Default 1 second.
+        /// Pause before a batch is tried again when the database does not take records.
         /// </summary>
         public TimeSpan RetryPause { get; set; } = TimeSpan.FromSeconds(1);
 
         /// <summary>
-        /// Longest time that a caller waits. Default 5 seconds.
+        /// The longest time that a caller waits for room.
         /// </summary>
         public TimeSpan MaxWait { get; set; } = TimeSpan.FromSeconds(5);
     }

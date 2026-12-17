@@ -737,9 +737,10 @@ a client has 10 seconds to complete it. Clients connect with `rediss://` (RESP) 
 
 Failed authentication is counted per client address, per email, and per access key. After
 `Auth.LoginRateLimitAttempts` failures (10) in `Auth.LoginRateLimitWindowSeconds` (300), further attempts get a `429`
-with `Retry-After` and an audit record, even with the right secret. Only failures count. Refused tokens are counted
-apart, an expired one per token and any other per address, and get a `429` after the same number; a valid token is never
-refused for them. The counters live in the shared state container, so all replicas share one budget; when that
+with `Retry-After` and an audit record, even with the right secret. Only failures count. Tokens
+that are not Warden's are counted apart, per address, and get a `429` after the same number. A token that has expired or was
+revoked always gets a `401`, on which clients end their session, and a valid token is never refused because of others. An
+IPv6 address counts with its whole /64 network. The counters live in the shared state container, so all replicas share one budget; when that
 container is unreachable, each replica counts on its own.
 
 Every failure is written to the shared counter at once. Reading the counters is what a successful request pays for,
@@ -783,20 +784,29 @@ so audit volume does not grow with traffic: a REST, WebSocket, RESP, or MCP obje
 upload, each writes no audit record when it succeeds. Each such HTTP request is in request history (with its
 request type, tenant, principal, and status), and each is counted in the metrics. A failed sign-in's record names its target, the access key
 or email that was tried, in `statusDescription`, and never the password, secret, token, or API key; a failure on an
-existing access key lands in that credential's tenant. Email addresses are personal data, so audit retention and
+existing access key or user lands in its tenant, with `credentialId` and `userId`. Email addresses are personal data, so audit retention and
 purges apply to them. An expired session token writes `SessionExpired` (in place of `AuthFailure`). A credential that authenticates writes `CredentialUsed`, at most once per credential every
 `Audit.CredentialUsedIntervalSeconds` (300) on each replica, so a credential on a hot path does not write a row per
 request. Each settings warning at startup (and each tenant name several tenants share, and each warning the embedded Switchboard returns) writes
 `ConfigurationWarning`. Data-plane events are stored in the background. Equal events of one caller within five seconds
-become one record whose reason or description ends in a count, such as `(250 times, last at 2026-12-16T20:15:04Z)`. A
-caller is the principal, or the client address (an IPv6 /64 network) when nobody signed in. After 100 different
-denials of a caller in five seconds, further ones are merged per event type and operation, with one path or reason as an
-example: `(250 times, also with other details, last at 2026-12-16T20:15:04Z)`. A caller's other events have their own
-100, so denials do not displace them. `ScriptManaged` and `ObjectVersionDeleted` are never merged this way; a principal
-that causes more than 1,000 of them faster than the database stores them waits for it, for up to five seconds at a time.
-Nobody else waits, and neither does a request without credentials. When too much arrives from everybody together, the
-record `events that were too many to store one by one` has the number, per principal and event type; addresses without a
-principal are summarized first. While the database does not answer, records wait in memory, within the same limits.
+become one record whose reason or description ends in a count, such as `(250 times, last at 2026-12-16T20:15:04Z)`. After
+100 different denials of a caller in five seconds, further ones are merged per event type and operation, with one path or
+reason as an example: `(250 times, also with other details, last at 2026-12-16T20:15:04Z)`. A caller's other events have
+their own 100, so denials do not displace them.
+
+The room for waiting records is divided first into shares: each tenant has one for its principals and one for refused
+attempts on its keys and users, administrators with their API keys have one, and so do all requests without a valid
+credential together. Inside a share it is divided between the callers: the principal, the key or user that was tried, or the
+client address (an IPv6 /64 network). Only the events of a share can shorten its
+records, unless more than 20,000 wait in all shares together: each is sure of 100 then. A caller keeps up to 500 records
+waiting and a share 1,000; beyond that, callers with fewer than 20 still get theirs, and for the rest the record
+`events that were too many to store one by one` has the number. Such a record always has one event type and one tenant, and
+the caller too unless a share has more than 2,000 of them. `ScriptManaged` and `ObjectVersionDeleted` have the same room
+again and are not merged by operation: a principal, or an administrator API key, that causes more of them than its part faster
+than the database stores them waits for it, for up to five seconds at a time. Nobody else waits.
+
+While the database does not take records, also when it can still be read, they wait in memory, within the same limits. A
+record loses its details only when the database refuses that record and takes others.
 Warden stores what it still has when it stops, for up to five seconds. Characters that a database cannot store (NUL and
 half of a surrogate pair) are replaced with U+FFFD, and text is cut to its column. A failed write is logged and counted
 (`warden_audit_write_errors_total`), never thrown back at the caller. A tenant that a request only names, in

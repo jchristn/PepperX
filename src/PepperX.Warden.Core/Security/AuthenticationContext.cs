@@ -65,10 +65,10 @@ namespace PepperX.Warden.Core.Security
         public string? FailureReason { get; set; } = null;
 
         /// <summary>
-        /// On a failure, the tenant that stored data names (the credential of an access key, the session of a token), so the audit record lands in that tenant; never taken
-        /// from a hint the client chose. Null otherwise.
+        /// On a failure, the existing key, user, or session that it was about, so that the audit record lands with it. Null
+        /// when there is none.
         /// </summary>
-        public string? FailedTenantId { get; set; } = null;
+        public FailedTarget? Failed { get; set; } = null;
 
         /// <summary>
         /// On a failure, the tenant in a token that Warden issued earlier but did not look up, so it may be gone. An audit

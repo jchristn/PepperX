@@ -36,7 +36,10 @@ namespace Test.Shared.Suites.Warden
 
         internal void Hold()
         {
-            lock (_Sync) _Open = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_Sync)
+            {
+                if (_Open.Task.IsCompleted) _Open = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
         }
 
         internal void Release()
