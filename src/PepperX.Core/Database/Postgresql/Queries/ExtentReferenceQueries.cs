@@ -164,6 +164,13 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "UPDATE extents SET state = 'Deleting', last_update_utc = now() WHERE source_extent_id = ANY(@ids) AND state = 'Snapshot' RETURNING ";
 
         /// <summary>
+        /// The end of a query for retained snapshots that only backups need: no row shares their files, so no version of a value is in
+        /// them. A condition on <c>e</c> follows.
+        /// </summary>
+        internal const string ForBackupsOnlyWhere =
+            " FROM extents e WHERE e.state = 'Retained' AND e.source_extent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM extents fr WHERE fr.file_extent_id = e.id) AND ";
+
+        /// <summary>
         /// Release a retained extent whose last reference went away; the column list is appended by the caller.
         /// </summary>
         internal static readonly string ReleaseRetainedReturning =
