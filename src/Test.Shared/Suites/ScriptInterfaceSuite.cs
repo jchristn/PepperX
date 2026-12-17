@@ -35,6 +35,7 @@ namespace Test.Shared.Suites
         #region Private-Members
 
         private const string SuiteId = "ScriptInterface";
+        private const string DenialsHeader = "x-pepperx-script-denials";
         private const string Library = "#!lua name=counters\nredis.register_function{function_name='bump', callback=function(k, a) return redis.call('incrby', k[1], a[1]) end, description='Add to a counter'}\nredis.register_function{function_name='peek', callback=function(k) return redis.call('get', k[1]) end, flags={'no-writes'}}";
 
         #endregion
@@ -63,7 +64,10 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(SuiteId, "T-EVALHTTP-11", "T-EVALHTTP-11 Request history stores the SHA-1 and length, not the script and its arguments", HistoryAsync, skipReason: skip),
                 new TestCaseDescriptor(SuiteId, "T-EVALHTTP-12", "T-EVALHTTP-12 What the history keeps of each kind of body", RedactAsync),
                 new TestCaseDescriptor(SuiteId, "T-EVALHTTP-13", "T-EVALHTTP-13 The settings API shows and changes the scripting settings", SettingsAsync, skipReason: skip),
-                new TestCaseDescriptor(SuiteId, "T-EVALHTTP-14", "T-EVALHTTP-14 A node without scripts refuses them everywhere", TurnedOffAsync, skipReason: skip)
+                new TestCaseDescriptor(SuiteId, "T-EVALHTTP-14", "T-EVALHTTP-14 A node without scripts refuses them everywhere", TurnedOffAsync, skipReason: skip),
+                new TestCaseDescriptor(SuiteId, "T-EVALHTTP-15", "T-EVALHTTP-15 A script follows the rules that came with it, and the reply lists what they refused", RulesAsync, skipReason: skip),
+                new TestCaseDescriptor(SuiteId, "T-EVALHTTP-16", "T-EVALHTTP-16 The rules in a transaction", RulesInTransactionAsync, skipReason: skip),
+                new TestCaseDescriptor(SuiteId, "T-EVALHTTP-17", "T-EVALHTTP-17 A request with half of the rules, or wrong ones, runs nothing", BrokenRulesAsync, skipReason: skip)
             };
             return new TestSuiteDescriptor(SuiteId, "Scripts over REST, WebSockets, and MCP", cases);
         }
@@ -419,6 +423,9 @@ namespace Test.Shared.Suites
             Check.Equal("{\"Command\":\"FCALL\",\"ArgumentCount\":3,\"Script\":\"bump\"}", ScriptBodyRedactor.Redact(path, "{\"Command\":\"FCALL\",\"Arguments\":[\"bump\",1,\"k\"]}"), "FCALL keeps the function name");
             Check.False(ScriptBodyRedactor.Redact(path, "{\"Command\":\"EVAL\",\"Arguments\":[\"secret\"")!.Contains("secret", StringComparison.Ordinal), "a body that is not JSON");
             Check.False(ScriptBodyRedactor.Redact(path, "{\"Command\":\"GET\",\"command\":\"EVAL\",\"Arguments\":[\"secret\",0]}")!.Contains("secret", StringComparison.Ordinal), "a name given twice");
+            string ruled = "{\"Command\":\"PEPPERX.SCRIPTCONTEXT EVAL\",\"ArgumentCount\":3,\"ScriptSha1\":\"" + sha + "\",\"ScriptBytes\":8}";
+            Check.Equal(ruled, ScriptBodyRedactor.Redact(path, "{\"Command\":\"pepperx.scriptcontext  eval\",\"Arguments\":[\"return 1\",0,\"x\"],\"scriptContext\":\"rules\"}"), "a script with rules");
+            Check.Equal("{\"Commands\":[" + ruled + "]}", ScriptBodyRedactor.Redact("/v1.0/containers/c/transaction", "{\"ScriptContext\":\"rules\",\"Commands\":[{\"Command\":\"PEPPERX.SCRIPTCONTEXT EVAL\",\"Arguments\":[\"return 1\",0,\"x\"]}]}"), "a transaction with rules");
             foreach (string same in new string[] { "{\"Key\":\"eval\",\"Command\":\"GET\"}", "{ \"Command\": \"SET\", \"Key\": \"k\", \"Arguments\": [\"v\"] }", "[\"EVAL\"]", "" })
             {
                 Check.Equal(same, ScriptBodyRedactor.Redact(path, same), "unchanged: " + same);
@@ -469,6 +476,148 @@ namespace Test.Shared.Suites
             string reply = await EvalAsync(server, "off", "return 1", 400, token).ConfigureAwait(false);
             Check.True(reply.Contains("CommandNotAllowed", StringComparison.Ordinal) && reply.Contains("runs no scripts", StringComparison.Ordinal), reply);
             Check.Equal("{\"Enabled\":false,\"Libraries\":[]}", Compact(await GetAsync(server, "/v1.0/admin/functions", token).ConfigureAwait(false)), "function list");
+        }
+
+        private static async Task RulesAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await StartAsync(true, false, token).ConfigureAwait(false);
+            using ClientWebSocket ws = await WebsocketAsync(server, token).ConfigureAwait(false);
+            using RespPushClient resp = await RespPushClient.ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            await ContainerAsync(server, "ruled", token).ConfigureAwait(false);
+            string rules = Rules("ruled", "\"get\",\"set\",\"select\",\"flushall\",\"move\"");
+            foreach (bool websocket in new bool[] { false, true })
+            {
+                string on = websocket ? "WebSocket: " : "REST: ";
+                Check.Equal("200 \"1\" []", await RuledAsync(server, ws, websocket, "redis.call('set', 'a', 1) return redis.call('get', 'a')", rules, token).ConfigureAwait(false), on + "allowed commands");
+                string refused = await RuledAsync(server, ws, websocket, "return redis.call('del', 'a')", rules, token).ConfigureAwait(false);
+                Check.True(refused.StartsWith("400 ", StringComparison.Ordinal) && refused.Contains("ACL failure in script", StringComparison.Ordinal), on + refused);
+                Check.True(refused.EndsWith(" [{\"Command\":\"del\",\"Script\":\"" + Sha("return redis.call('del', 'a')") + "\",\"Count\":1}]", StringComparison.Ordinal), on + "an error lists the refusal: " + refused);
+
+                const string hiding = "for i = 1, 3 do redis.pcall('del', 'a') end return 'fine'";
+                Check.Equal("200 \"fine\" [{\"Command\":\"del\",\"Script\":\"" + Sha(hiding) + "\",\"Count\":3}]", await RuledAsync(server, ws, websocket, hiding, rules, token).ConfigureAwait(false), on + "a script cannot hide a refusal");
+
+                // The rules do not widen what the interface allows.
+                foreach (string call in new string[] { "'select', 0", "'flushall'", "'move', 'a', 0" })
+                {
+                    string left = await RuledAsync(server, ws, websocket, "return redis.call(" + call + ")", rules, token).ConfigureAwait(false);
+                    Check.True(left.StartsWith("400 ", StringComparison.Ordinal), on + call + " left the container: " + left);
+                }
+                string missing = await RuledAsync(server, ws, websocket, "return redis.call('get', 'a')", Rules("another", "\"get\""), token).ConfigureAwait(false);
+                Check.True(missing.StartsWith("400 ", StringComparison.Ordinal), on + "rules that do not name the container: " + missing);
+            }
+
+            // A scope has its own scripts.
+            string sha = (await resp.CommandAsync("SCRIPT", "LOAD", "return 'of the server'").ConfigureAwait(false)).Split("\r\n")[1];
+            string other = await PostAsync(server, "ruled/command", "{\"Command\":\"PEPPERX.SCRIPTCONTEXT EVALSHA\",\"Arguments\":[\"" + sha + "\",0],\"ScriptContext\":" + JsonSerializer.Serialize(rules) + "}", 400, token).ConfigureAwait(false);
+            Check.True(other.Contains("NOSCRIPT", StringComparison.Ordinal), other);
+
+            // Without rules there is no list.
+            using (StringContent content = new StringContent("{\"Command\":\"EVAL\",\"Arguments\":[\"return 1\",0]}", Encoding.UTF8, "application/json"))
+            using (HttpResponseMessage plain = await server.Client.PostAsync("/v1.0/containers/ruled/command", content, token).ConfigureAwait(false))
+            {
+                Check.False(plain.Headers.Contains(DenialsHeader), "a plain script has no list");
+            }
+        }
+
+        private static async Task RulesInTransactionAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await StartAsync(true, false, token).ConfigureAwait(false);
+            using ClientWebSocket ws = await WebsocketAsync(server, token).ConfigureAwait(false);
+            await ContainerAsync(server, "rtx", token).ConfigureAwait(false);
+            string rules = JsonSerializer.Serialize(Rules("rtx", "\"incr\""));
+            string body = "{\"ScriptContext\":" + rules + ",\"Commands\":["
+                + "{\"Key\":\"n\",\"Command\":\"SET\",\"Arguments\":[10]},"
+                + "{\"Command\":\"PEPPERX.SCRIPTCONTEXT EVAL\",\"Arguments\":[\"return redis.call('incr', KEYS[1])\",1,\"n\"]},"
+                + "{\"Command\":\"PEPPERX.SCRIPTCONTEXT EVAL\",\"Arguments\":[\"redis.pcall('del', KEYS[1]) return 1\",1,\"n\"]},"
+                + "{\"Key\":\"n\",\"Command\":\"GET\"}]}";
+            string denied = "[{\"Command\":\"del\",\"Script\":\"" + Sha("redis.pcall('del', KEYS[1]) return 1") + "\",\"Count\":1}]";
+            foreach (bool websocket in new bool[] { false, true })
+            {
+                Check.Equal("200 {\"Executed\":true,\"Replies\":[\"OK\",11,1,\"11\"]} " + denied, await SendAsync(server, ws, websocket, "Transaction", "rtx", body, token).ConfigureAwait(false), "websocket " + websocket);
+            }
+        }
+
+        private static async Task BrokenRulesAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await StartAsync(true, true, token).ConfigureAwait(false);
+            await ContainerAsync(server, "broken", token).ConfigureAwait(false);
+            string rules = JsonSerializer.Serialize(Rules("broken", "\"set\""));
+            const string call = "\"Arguments\":[\"return redis.call('set', 'ran', 1)\",0]";
+            string marked = "\"Command\":\"PEPPERX.SCRIPTCONTEXT EVAL\"," + call;
+            foreach (string body in new string[]
+            {
+                "{" + marked + "}",
+                "{" + marked + ",\"ScriptContext\":null}",
+                "{" + marked + ",\"ScriptContext\":\"\"}",
+                "{" + marked + ",\"ScriptContext\":\"{}\"}",
+                "{" + marked + ",\"ScriptContext\":" + JsonSerializer.Serialize("{\"Scope\":\"a\",\"CommandSets\":[[\"set\"]],\"AnyDatabase\":0,\"ReadOnly\":true}") + "}",
+                "{\"Command\":\"EVAL\"," + call + ",\"ScriptContext\":" + rules + "}",
+                "{\"Command\":\"SET\",\"Key\":\"ran\",\"Arguments\":[1],\"ScriptContext\":" + rules + "}",
+                "{\"Command\":\"PEPPERX.SCRIPTCONTEXT\"," + call + ",\"ScriptContext\":" + rules + "}",
+                "{\"Command\":\"PEPPERX.SCRIPTCONTEXT SET\",\"Key\":\"ran\",\"Arguments\":[1],\"ScriptContext\":" + rules + "}",
+                "{\"Command\":\"PEPPERX.SCRIPTCONTEXT PEPPERX.SCRIPTCONTEXT EVAL\"," + call + ",\"ScriptContext\":" + rules + "}"
+            })
+            {
+                await PostAsync(server, "broken/command", body, 400, token).ConfigureAwait(false);
+            }
+            foreach (string body in new string[]
+            {
+                "{\"Commands\":[{" + marked + "}]}",
+                "{\"Commands\":[{" + marked + ",\"ScriptContext\":" + rules + "}]}",
+                "{\"ScriptContext\":" + rules + ",\"Commands\":[{" + marked + ",\"ScriptContext\":" + rules + "}]}",
+                "{\"ScriptContext\":" + rules + ",\"Commands\":[{\"Command\":\"EVAL\"," + call + "}]}",
+                "{\"ScriptContext\":" + rules + ",\"Commands\":[{\"Command\":\"SET\",\"Key\":\"ran\",\"Arguments\":[1]}]}",
+                "{\"ScriptContext\":\"{}\",\"Commands\":[{" + marked + "}]}"
+            })
+            {
+                await PostAsync(server, "broken/transaction", body, 400, token).ConfigureAwait(false);
+            }
+
+            // MCP replies have no place for the list of refusals.
+            await McpProtocolSuite.CallToolTcpAsync(server.McpTcpPort, "pepperx_command", "{\"container\":\"broken\",\"command\":\"PEPPERX.SCRIPTCONTEXT EVAL\",\"arguments\":[\"return redis.call('set', 'ran', 1)\",0]}", token).ConfigureAwait(false);
+            await McpProtocolSuite.CallToolTcpAsync(server.McpTcpPort, "pepperx_transaction", "{\"container\":\"broken\",\"commands\":[{" + marked + ",\"ScriptContext\":" + rules + "}]}", token).ConfigureAwait(false);
+            Check.Equal("{\"Reply\":0}", await PostAsync(server, "broken/command", "{\"Command\":\"DBSIZE\"}", 200, token).ConfigureAwait(false), "nothing ran");
+        }
+
+        private static string Rules(string container, string commands)
+        {
+            return "{\"Scope\":\"t:" + container + "\",\"CommandSets\":[[" + commands + "]],\"Containers\":[{\"Name\":\"" + container + "\",\"Commands\":0}]}";
+        }
+
+        private static string Sha(string script)
+        {
+            return Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(script))).ToLowerInvariant();
+        }
+
+        private static Task<string> RuledAsync(RestTestServer server, ClientWebSocket ws, bool websocket, string script, string rules, CancellationToken token)
+        {
+            string body = "{\"Command\":\"PEPPERX.SCRIPTCONTEXT EVAL\",\"Arguments\":[" + JsonSerializer.Serialize(script) + ",0],\"ScriptContext\":" + JsonSerializer.Serialize(rules) + "}";
+            return SendAsync(server, ws, websocket, "Command", "ruled", body, token);
+        }
+
+        // "status reply refusals"; the reply is the error message when there is none.
+        private static async Task<string> SendAsync(RestTestServer server, ClientWebSocket ws, bool websocket, string operation, string container, string body, CancellationToken token)
+        {
+            if (websocket)
+            {
+                JsonElement answer = await WsAsync(ws, operation, container, body, token).ConfigureAwait(false);
+                string list = answer.TryGetProperty("ScriptDenials", out JsonElement denials) ? denials.GetRawText() : "(none)";
+                return answer.GetProperty("StatusCode").GetInt32() + " " + Reply(answer.GetProperty("Success").GetBoolean() ? answer.GetProperty("Result") : answer.GetProperty("Error")) + " " + list;
+            }
+
+            using (StringContent content = new StringContent(body, Encoding.UTF8, "application/json"))
+            using (HttpResponseMessage response = await server.Client.PostAsync("/v1.0/containers/" + container + "/" + operation.ToLowerInvariant(), content, token).ConfigureAwait(false))
+            {
+                string text = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+                string list = response.Headers.TryGetValues(DenialsHeader, out IEnumerable<string>? values) ? String.Concat(values) : "(none)";
+                return (int)response.StatusCode + " " + Reply(DataTypeApi.Parse(text)) + " " + list;
+            }
+        }
+
+        private static string Reply(JsonElement body)
+        {
+            if (body.TryGetProperty("Reply", out JsonElement reply)) return Normal(reply);
+            return body.TryGetProperty("Message", out JsonElement message) ? Normal(message) : Normal(body);
         }
 
         private static async Task<RestTestServer> StartAsync(bool http, bool mcp, CancellationToken token)

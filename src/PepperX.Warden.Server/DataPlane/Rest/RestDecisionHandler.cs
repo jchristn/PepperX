@@ -15,6 +15,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.Security;
+    using PepperX.Warden.Server.Settings;
     using Switchboard.Core;
 
     /// <summary>
@@ -118,6 +119,20 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             if (state == null) return Task.CompletedTask;
             CorsPolicy.ReplaceForwarded(response.Headers, Surface.CorsOrigins(), state.Origin, _ExposedHeaders);
             Surface.AuditVersionDelete(state, response.OriginStatusCode);
+            string? denials = response.Headers.Get(RestScripts.DenialsHeader);
+            response.Headers.Remove(RestScripts.DenialsHeader);
+            RestScriptCall? script = state.TakeScript();
+            if (script != null && Surface.Scripts!.Report(script, denials, response.OriginStatusCode, response.Mode == GatewayResponseModeEnum.Buffered ? response.GetBodyText() : null))
+            {
+                if (response.Mode == GatewayResponseModeEnum.Buffered)
+                {
+                    response.StatusCode = 403;
+                    response.ReplaceBodyText(Surface.ErrorJson(script.Context.RequestId, AuthorizationFailure.DeniedCode, RestScripts.UnavailableMessage), PepperX.Warden.Core.Constants.JsonContentType);
+                }
+
+                return Task.CompletedTask;
+            }
+
             if (state.Mode == RestRewriteModeEnum.None) return Task.CompletedTask;
             Stopwatch watch = Stopwatch.StartNew();
             using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.RewriteOut))
@@ -242,6 +257,15 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 {
                     AuthorizationDecision raw = await Surface.AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
                     if (!raw.IsPermitted) return Surface.Denied(state, context, scope, raw);
+                    if (scope.IsPayloadDependent)
+                    {
+                        // The rules for a script belong to a tenant, so there are none to send.
+                        JsonObject? payload;
+                        GatewayDecision? unreadable = Surface.ReadJson(gateway, state, context, out payload);
+                        if (unreadable != null) return unreadable;
+                        if (RestPayload.ConcernsScripts(payload!)) return Surface.DeniedNone(state, context, OperationScopeMap.Unmapped, RestScripts.TenantNeeded);
+                    }
+
                     state.Mode = RestRewriteModeEnum.None;
                     return Surface.Forward(state, context, CanonicalPath(route, gateway.Path, null), null, false);
                 }
@@ -287,12 +311,13 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             string tenantId = context.TenantId!;
             List<OperationScope> scopes = new List<OperationScope>();
             JsonObject? body = null;
+            ScriptingSettings? scripting = scope.IsPayloadDependent ? Surface.Scripts?.Current() : null;
             if (scope.IsPayloadDependent)
             {
                 GatewayDecision? refusal = Surface.ReadJson(gateway, state, context, out body);
                 if (refusal != null) return refusal;
-                if (scope.RequestType == "Command") scopes.Add(RestPayload.ClassifyCommand(body!));
-                else scopes.AddRange(RestPayload.ClassifyTransaction(body!));
+                if (scope.RequestType == "Command") scopes.Add(RestPayload.ClassifyCommand(body!, scripting != null));
+                else scopes.AddRange(RestPayload.ClassifyTransaction(body!, scripting != null));
                 foreach (OperationScope s in scopes)
                 {
                     if (!s.IsMapped)
@@ -307,6 +332,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 scopes.Add(scope);
             }
 
+            OperationScope? script = scripting == null ? null : RestScripts.ScopeOf(scopes);
+            if (script != null) scopes.Add(OperationScopeMap.ScriptContainer);
             FrontendContainer? container = await Surface.Namespace.ResolveAsync(tenantId, name, token).ConfigureAwait(false);
             if (container == null)
             {
@@ -332,7 +359,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             foreach (OperationScope s in scopes)
             {
                 if (!checkedScopes.Add(s.ResourceType + ":" + s.OperationType)) continue;
-                AuthorizationDecision decision = await Surface.AuthorizeAsync(context, s, container.Id, token).ConfigureAwait(false);
+                AuthorizationDecision decision = await Surface.AuthorizeAsync(context, s, s.ResourceType == ResourceTypeEnum.Script ? null : container.Id, token).ConfigureAwait(false);
                 if (!decision.IsPermitted) return Surface.Denied(state, context, s, decision);
             }
 
@@ -350,6 +377,18 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
 
             byte[]? replacement = null;
+            if (script != null)
+            {
+                state.Script = await Surface.Scripts!.ApplyAsync(body!, scope.RequestType == "Transaction", context, container, script, scripting!, token).ConfigureAwait(false);
+                if (state.Script == null)
+                {
+                    RestScripts.NotConfirmed(Surface, context, script);
+                    return Surface.Error(state, context, 403, AuthorizationFailure.DeniedCode, RestScripts.UnavailableMessage);
+                }
+
+                replacement = RestPayload.ToBytes(body!);
+            }
+
             if (scope.RequestType == "ObjectEnumerate" || scope.RequestType == "ObjectVersionEnumerate")
             {
                 GatewayDecision? refusal = Surface.ReadJson(gateway, state, context, out body);

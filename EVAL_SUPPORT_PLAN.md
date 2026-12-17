@@ -66,8 +66,8 @@ relative (S, M, L, XL) and are not time estimates.
 | E10 | Warden | E7, E8, E9 | XL | In progress |
 | E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | In progress (review findings) |
 | E12 | Differential, client, and fuzz tests | E6 to E11 | L | In progress |
-| E13 | Benchmarks | E11 | M | Not started |
-| E14 | REST, WebSockets, MCP, SDKs, dashboards, Postman | E10 | L | In progress |
+| E13 | Benchmarks | E11 | M | In progress |
+| E14 | REST, WebSockets, MCP, SDKs, dashboards, Postman | E10 | L | Done on branch |
 | E15 | Documentation and rollout | all others | M | Not started |
 
 E1, E4, and E5 are independent after E0. E4 and E5 need no interpreter: their tests drive the isolation layer from C#.
@@ -1366,25 +1366,30 @@ Log:
 
 ### E13. Benchmarks
 
-Status: Not started · Depends on: E11 · Size: M
+Status: In progress · Depends on: E11 · Size: M
 
-- [ ] E13.1 Script workloads in `bench/` and `WorkloadCatalog`: compare-and-delete, token bucket, a BullMQ-like mix, and
+- [x] E13.1 Script workloads in `bench/` and `WorkloadCatalog`: compare-and-delete, token bucket, a BullMQ-like mix, and
       a compute-heavy script.
 - [ ] E13.2 Run them, profile misses, and publish the results with the method.
 
 Acceptance: every target is met, or the maintainer accepts the miss and the docs state the number.
 
 Log:
+- 2026-12-16 (E13.1). `bench/scripts.sh` runs the whole pass: it builds the images, compares in paired rounds of fresh launches, judges each
+  target by its 95% interval, and removes what it made. Method: `bench/README.md`. Only smoke runs so far, on a busy machine, so no speed
+  is known. Counted: `FCALL` costs one round trip more than `EVALSHA` (4 against 3 for a compare-and-delete that does not match);
+  `EVALSHA` looks up no script; 5 `INCR` cost about 62 round trips as a script and as `MULTI`. E13.2 needs a quiet machine for about 4.5
+  hours, at most 9.
 
 ### E14. REST, WebSockets, MCP, SDKs, dashboards, Postman
 
-Status: In progress · Depends on: E10, H10 · Size: L
+Status: Done on branch · Depends on: E10, H10 · Size: L
 
 - [x] E14.1 `DataTypeService`, OpenAPI, and the two settings.
-- [ ] E14.2 Warden script context over HTTP.
+- [x] E14.2 Warden script context over HTTP.
 - [x] E14.3 SDKs (`sdk/csharp`, `sdk/js`, `sdk/python`): `eval`, `evalsha`, and `fcall` helpers that fall back from
       `NOSCRIPT`, plus updated errors, fixtures, and tests.
-- [ ] E14.4 Dashboards: `CommandConsole.jsx`, `QueryView.jsx`, `ApiExplorerView.jsx`, and snippets in `dashboard/` and
+- [x] E14.4 Dashboards: `CommandConsole.jsx`, `QueryView.jsx`, `ApiExplorerView.jsx`, and snippets in `dashboard/` and
       `dashboard/warden/`; a multi-line script editor; settings screens; a read-only list of libraries; all six
       languages.
 - [x] E14.5 Postman requests for scripts, and the description of "Not allowed (400 CommandNotAllowed)", which says
@@ -1399,11 +1404,20 @@ Log:
   - Request history keeps the SHA-1 and size of a script, never its source, keys, or arguments.
   - `GET /v1.0/admin/functions` lists the libraries. Through Warden it is for system administrators only.
   - The node refuses JSON properties given twice, also in another letter case.
-  - After the merge with E10 and E11: scripts, functions, transactions, settings, and every Warden suite: 334 passed, 3 failed, 16 skipped.
+  - After the merge with E10 and E11: scripts, functions, transactions, and settings (no Warden suites, see below): 334 passed, 3 failed, 16 skipped.
     Two failures were a count of settings in a test. The third, T-SCTX-09, got `BUSY` because its script ran for more than 5 s on a
     loaded machine; it has a shorter loop now. All three pass.
   - The agent's runs: server suites 301 passed, 0 failed, 9 skipped; SDKs for C#, JavaScript, and Python against both modes without a
     failure; dashboard 340 of 340. The translations have not been checked by native speakers.
+- 2026-12-16, E14.2 and E14.4 (Warden). Scripts run through Warden over REST and WebSockets, behind `scripting.enabled` and the node's
+  `AllowOnCommandInterface`. Warden sends the rules in `ScriptContext` and marks each script command with `PEPPERX.SCRIPTCONTEXT`, so a
+  node without the mechanism refuses it (checked with a node built from `eca26435`). Refused commands come back in a header or property
+  that Warden audits and removes. Rules from a client get 403. MCP stays refused: its results have no separate place for that report.
+  Warden data plane 104 of 104, node script and Warden settings suites 143 passed, 0 failed, 2 skipped, Warden dashboard 510 of 510.
+  Not checked: a tenant's view of the dashboard in a browser. This part has had no independent security review yet.
+  After the merge, every Warden suite: 317 of 320 passed. `WardenHost` expected the old schema version (test corrected). A shared-state case
+  failed under load and passed in 4 repeats. Open: "Pipelined GET and SET ... (W12.8)" in `WardenResp` fails each time (1.1 to 4.4 KB for
+  each `SET`, budget 1 KB). It passes on the code of 0.3.0, so something since then allocates more.
 
 ### E15. Documentation and rollout
 

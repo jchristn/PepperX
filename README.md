@@ -822,7 +822,7 @@ replies (they skip that half when Redis is not running). The console runner take
 `tests/` holds client interop scripts (redis-py, ioredis), a `redis-benchmark` wrapper, and a Newman
 runner for the Postman collections (node and Warden), each exiting non-zero on a mismatch. `Test.Performance` runs a
 workload gauntlet reporting throughput and latency percentiles, and `--mode warden` measures Warden's overhead
-([`bench/`](bench/)).
+([`bench/`](bench/)). `bench/scripts.sh` measures Lua scripts.
 
 ---
 

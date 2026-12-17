@@ -95,6 +95,11 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         public AuditService? Audit { get; set; } = null;
 
         /// <summary>
+        /// Scripts in command and transaction bodies, or null to deny them.
+        /// </summary>
+        public RestScripts? Scripts { get; set; } = null;
+
+        /// <summary>
         /// The allowed CORS origins (the management port's <c>Management.CorsOrigins</c>), read on every answer Warden
         /// builds itself and on every preflight. Defaults to any origin (<c>*</c>). Never null.
         /// </summary>
@@ -259,6 +264,18 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             string? principalId = auth.PrincipalType == PrincipalTypeEnum.Credential ? (auth.Credential?.Id ?? auth.PrincipalId) : (auth.User?.Id ?? auth.PrincipalId);
             if (String.IsNullOrEmpty(principalId)) return null;
             return await Authorization.Resolver.ResolveAsync(context.TenantId, auth.PrincipalType.Value, principalId, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A Warden error body, for a node's answer that is replaced.
+        /// </summary>
+        /// <param name="requestId">Request ID.</param>
+        /// <param name="code">Stable error code.</param>
+        /// <param name="message">Message.</param>
+        /// <returns>JSON. Never null.</returns>
+        public string ErrorJson(string requestId, string code, string message)
+        {
+            return _Serializer.SerializeJson(new ErrorResponse(code, message, requestId));
         }
 
         /// <summary>

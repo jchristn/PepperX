@@ -828,7 +828,7 @@
       "scripting": "Scripts"
     },
     "sectionHelp": {
-      "scripting": "Lua scripts and functions over RESP. While enabled is off, Warden denies every script command. Every field here applies live. 0 in maxConcurrentPerTenant or maxDurationMs means the node's own limit."
+      "scripting": "Lua scripts and functions over RESP, and scripts and function calls over REST and WebSockets, which also need the node's setting Resp.Scripting.AllowOnCommandInterface. MCP runs no scripts. While enabled is off, Warden denies every script command. Every field here applies live. 0 in maxConcurrentPerTenant or maxDurationMs means the node's own limit."
     },
     "notPersisted": "Applied to the running server, but the settings file could not be written; the change is lost on restart.",
     "s3": {
@@ -899,6 +899,9 @@
     "unavailableTitle": "Data plane not available",
     "unreachable": "Warden's REST data plane at {{url}} did not answer. Check the data plane URL on the login page, and that Warden reaches a PepperX node.",
     "failed": "Warden's REST data plane at {{url}} answered {{status}}: {{message}}"
+  },
+  "scripts": {
+    "notAllowed": "Warden or the node refused the script. Scripts need the Script permission, Warden's setting scripting.enabled, and the node's setting Resp.Scripting.AllowOnCommandInterface."
   },
   "setup": {
     "progress": "Setup progress",

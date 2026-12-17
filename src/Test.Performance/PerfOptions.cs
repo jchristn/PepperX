@@ -181,9 +181,84 @@ namespace Test.Performance
         /// <summary>In-process node analytics (M25-17): true for <c>--analytics on</c>, false for <c>off</c>, null to keep the settings default.</summary>
         public bool? Analytics { get; set; } = null;
 
+        /// <summary>
+        /// S3 base URL of the PepperX node, for workloads that need it. Default null.
+        /// </summary>
+        public string? S3 { get; set; } = null;
+
+        /// <summary>
+        /// Script benchmark: the group of arms, such as <c>memory-scripts</c>. The first word is the mode of the nodes.
+        /// </summary>
+        public string Group { get; set; } = "memory-scripts";
+
+        /// <summary>
+        /// Script benchmark: the launch that this harness run belongs to, from 1. It decides the order of the arms.
+        /// </summary>
+        public int Round { get; set; } = 1;
+
+        /// <summary>
+        /// Script report: the directory with the files of the rounds. Default null.
+        /// </summary>
+        public string? Input { get; set; } = null;
+
+        /// <summary>
+        /// Script report: where the Markdown summary goes. Default null.
+        /// </summary>
+        public string? Markdown { get; set; } = null;
+
+        /// <summary>
+        /// Script report: where the names of the workloads of <see cref="Group"/> go whose interval is wider than
+        /// <see cref="PrecisionPercent"/>. Default null.
+        /// </summary>
+        public string? Imprecise { get; set; } = null;
+
+        /// <summary>
+        /// Script report: half width of the 95% interval, in percent, below which a regression workload needs no more
+        /// rounds. Default 1, from 0.1 to 100.
+        /// </summary>
+        public double PrecisionPercent
+        {
+            get
+            {
+                return _PrecisionPercent;
+            }
+            set
+            {
+                _PrecisionPercent = Math.Clamp(value, 0.1, 100.0);
+            }
+        }
+
+        /// <summary>
+        /// PostgreSQL counting proxy: the server behind it, host:port. Default null.
+        /// </summary>
+        public string? Upstream { get; set; } = null;
+
+        /// <summary>
+        /// Round-trip measurement: the port of the counting proxy that answers with the counts, host:port. Default null.
+        /// </summary>
+        public string? Counter { get; set; } = null;
+
+        /// <summary>
+        /// Round-trip measurement: calls per operation. Default 500, from 1 to 1,000,000.
+        /// </summary>
+        public int Calls
+        {
+            get
+            {
+                return _Calls;
+            }
+            set
+            {
+                _Calls = Math.Clamp(value, 1, 1000000);
+            }
+        }
+
         #endregion
 
         #region Private-Members
+
+        private double _PrecisionPercent = 1.0;
+        private int _Calls = 500;
 
         private int _DurationSeconds = 30;
         private int _WarmupSeconds = 10;
@@ -226,6 +301,16 @@ namespace Test.Performance
                     case "--compare-redis": if (next != null) { options.CompareRedis = next; i++; } break;
                     case "--resp": if (next != null) { options.Resp = next; i++; } break;
                     case "--rest": if (next != null) { options.Rest = next.TrimEnd('/'); i++; } break;
+                    case "--s3": if (next != null) { options.S3 = next.TrimEnd('/'); i++; } break;
+                    case "--group": if (next != null) { options.Group = next.ToLowerInvariant(); i++; } break;
+                    case "--round": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rd)) { options.Round = Math.Max(1, rd); i++; } break;
+                    case "--input": if (next != null) { options.Input = next; i++; } break;
+                    case "--markdown": if (next != null) { options.Markdown = next; i++; } break;
+                    case "--imprecise": if (next != null) { options.Imprecise = next; i++; } break;
+                    case "--precision": if (next != null && Double.TryParse(next, NumberStyles.Float, CultureInfo.InvariantCulture, out double pr)) { options.PrecisionPercent = pr; i++; } break;
+                    case "--upstream": if (next != null) { options.Upstream = next; i++; } break;
+                    case "--counter": if (next != null) { options.Counter = next; i++; } break;
+                    case "--calls": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int ca)) { options.Calls = ca; i++; } break;
                     case "--target": if (next != null) { options.Target = next; i++; } break;
                     case "--duration": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int d)) { options.DurationSeconds = d; i++; } break;
                     case "--warmup": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int w)) { options.WarmupSeconds = w; i++; } break;

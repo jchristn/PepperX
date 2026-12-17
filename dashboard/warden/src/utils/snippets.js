@@ -1,6 +1,6 @@
 /**
- * Client snippets for the Clients view (M16-10): hashes, streams, transactions, and pub/sub over RESP in
- * redis-cli, Python, Node.js, and C#, plus the REST command and transaction endpoints with curl.
+ * Client snippets for the Clients view (M16-10): hashes, streams, transactions, pub/sub, and Lua scripts over RESP in
+ * redis-cli, Python, Node.js, and C#, plus the REST command and transaction endpoints and a script with curl.
  *
  * Pure so the exact text is testable; the view fills in the node's host, ports, and a container.
  */
@@ -9,7 +9,10 @@
 export const SNIPPET_LANGUAGES = ['redisCli', 'python', 'node', 'csharp', 'curl'];
 
 /** The topics each language covers, in order. */
-export const SNIPPET_TOPICS = ['hashes', 'streams', 'transactions', 'pubsub'];
+export const SNIPPET_TOPICS = ['hashes', 'streams', 'transactions', 'pubsub', 'scripts'];
+
+/** The topics of the curl tab. A script over REST needs `Resp.Scripting.AllowOnCommandInterface`. */
+export const CURL_TOPICS = ['command', 'transaction', 'script'];
 
 function shellQuote(text) {
   return `'${String(text).replace(/'/g, "'\\''")}'`;
@@ -18,7 +21,7 @@ function shellQuote(text) {
 /**
  * Build every snippet. `host` is the node's host name, `restUrl` the REST base URL the console is
  * connected to, `respPort` the RESP listener's port, and `container` the container the curl examples
- * address. Returns `{ [language]: { [topic]: text } }`; curl has `command` and `transaction` topics.
+ * address. Returns `{ [language]: { [topic]: text } }`; curl has the topics in `CURL_TOPICS`.
  */
 export function clientSnippets({ host = '127.0.0.1', restUrl = 'http://127.0.0.1:8000', respPort = 6379, container = 'demo' } = {}) {
   const redisUrl = `redis://${host}:${respPort}`;
@@ -41,6 +44,11 @@ export function clientSnippets({ host = '127.0.0.1', restUrl = 'http://127.0.0.1
       ].join('\n'),
       transactions: ['WATCH balance', 'MULTI', 'DECRBY balance 10', 'INCRBY spent 10', 'EXEC'].join('\n'),
       pubsub: ['# terminal 1', 'SUBSCRIBE news', '# terminal 2', 'PUBLISH news "hello"'].join('\n'),
+      scripts: [
+        `EVAL "return redis.call('INCRBY', KEYS[1], ARGV[1])" 1 visits 5`,
+        `SCRIPT LOAD "return redis.call('GET', KEYS[1])"`,
+        'EVALSHA <sha1> 1 visits',
+      ].join('\n'),
     },
     python: {
       hashes: [
@@ -70,6 +78,10 @@ export function clientSnippets({ host = '127.0.0.1', restUrl = 'http://127.0.0.1
         'r.publish("news", "hello")',
         'print(p.get_message(timeout=1.0))',
       ].join('\n'),
+      scripts: [
+        'add = r.register_script("return redis.call(\'INCRBY\', KEYS[1], ARGV[1])")',
+        'print(add(keys=["visits"], args=[5]))',
+      ].join('\n'),
     },
     node: {
       hashes: [
@@ -92,6 +104,13 @@ export function clientSnippets({ host = '127.0.0.1', restUrl = 'http://127.0.0.1
         "await subscriber.subscribe('news');",
         "subscriber.on('message', (channel, message) => console.log(channel, message));",
         "await redis.publish('news', 'hello');",
+      ].join('\n'),
+      scripts: [
+        "redis.defineCommand('add', {",
+        '  numberOfKeys: 1,',
+        '  lua: "return redis.call(\'INCRBY\', KEYS[1], ARGV[1])",',
+        '});',
+        "console.log(await redis.add('visits', 5));",
       ].join('\n'),
     },
     csharp: {
@@ -119,6 +138,11 @@ export function clientSnippets({ host = '127.0.0.1', restUrl = 'http://127.0.0.1
         'await subscriber.SubscribeAsync(RedisChannel.Literal("news"), (channel, message) => Console.WriteLine(message));',
         'await subscriber.PublishAsync(RedisChannel.Literal("news"), "hello");',
       ].join('\n'),
+      scripts: [
+        'RedisResult total = await db.ScriptEvaluateAsync(',
+        '    "return redis.call(\'INCRBY\', KEYS[1], ARGV[1])",',
+        '    new RedisKey[] { "visits" }, new RedisValue[] { 5 });',
+      ].join('\n'),
     },
     curl: {
       command: [
@@ -142,6 +166,12 @@ export function clientSnippets({ host = '127.0.0.1', restUrl = 'http://127.0.0.1
             ],
           }),
         )}`,
+      ].join('\n'),
+      script: [
+        '# Needs Resp.Scripting.AllowOnCommandInterface',
+        `curl -X POST ${shellQuote(`${base}/v1.0/containers/${encoded}/command`)} \\`,
+        "  -H 'Content-Type: application/json' \\",
+        `  -d ${shellQuote(JSON.stringify({ Command: 'EVAL', Arguments: ['return redis.call("INCRBY", KEYS[1], ARGV[1])', 1, 'visits', 5] }))}`,
       ].join('\n'),
     },
   };

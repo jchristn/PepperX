@@ -433,6 +433,7 @@ Lua scripts and functions (`EVAL`, `EVALSHA`, `FCALL`, and their `_RO` forms) ar
 `Resp.Scripting.AllowOnMcp` is `true`. It is `false` by default and separate from the setting for REST and WebSockets: with it
 on, an agent can write and run code against the stored data. Leave `key` out of a script call and put the script, the
 number of keys, the keys, and the other arguments in `arguments`. The rest is as [on REST](REST_API.md#lua-scripts).
+PepperX.Warden refuses scripts over MCP, whatever the node allows.
 
 ### Binary keys and the empty key
 

@@ -828,7 +828,7 @@
       "scripting": "Scripts"
     },
     "sectionHelp": {
-      "scripting": "Scripts Lua y funciones por RESP. Mientras enabled está desactivado, Warden deniega todos los comandos de scripts. Todos los campos se aplican al instante. 0 en maxConcurrentPerTenant o maxDurationMs significa el límite del nodo."
+      "scripting": "Scripts Lua y funciones por RESP, y scripts y llamadas a funciones por REST y WebSockets, que además necesitan el ajuste Resp.Scripting.AllowOnCommandInterface del nodo. MCP no ejecuta scripts. Mientras enabled está desactivado, Warden deniega todos los comandos de scripts. Todos los campos se aplican al instante. 0 en maxConcurrentPerTenant o maxDurationMs significa el límite del nodo."
     },
     "notPersisted": "Se aplicó al servidor en ejecución, pero no se pudo escribir el archivo de configuración; el cambio se pierde al reiniciar.",
     "s3": {
@@ -899,6 +899,9 @@
     "unavailableTitle": "Plano de datos no disponible",
     "unreachable": "El plano de datos REST de Warden en {{url}} no respondió. Comprueba la URL del plano de datos en la página de inicio de sesión y que Warden llegue a un nodo PepperX.",
     "failed": "El plano de datos REST de Warden en {{url}} respondió {{status}}: {{message}}"
+  },
+  "scripts": {
+    "notAllowed": "Warden o el nodo rechazó el script. Los scripts necesitan el permiso Script, el ajuste scripting.enabled de Warden y el ajuste Resp.Scripting.AllowOnCommandInterface del nodo."
   },
   "setup": {
     "progress": "Progreso de la configuración",

@@ -46,10 +46,24 @@ export const EXAMPLE_BODIES = {
   'POST /v1.0/backups/{id}/restore': { TargetContainer: null, ClearTarget: false },
 };
 
+/** A second starting body for the two routes that also run Lua scripts. */
+export const SCRIPT_BODIES = {
+  'POST /v1.0/containers/{container}/command': {
+    Command: 'EVAL',
+    Arguments: ["return redis.call('INCRBY', KEYS[1], ARGV[1])", 1, 'counter', 5],
+  },
+  'POST /v1.0/containers/{container}/transaction': {
+    Commands: [
+      { Key: 'counter', Command: 'SET', Arguments: [1] },
+      { Command: 'EVAL', Arguments: ["return redis.call('INCRBY', KEYS[1], ARGV[1])", 1, 'counter', 5] },
+    ],
+  },
+};
+
 /** The example body for an operation as editable JSON text, or an empty string. */
-export function exampleBody(operation) {
+export function exampleBody(operation, bodies = EXAMPLE_BODIES) {
   if (!operation) return '';
-  const example = EXAMPLE_BODIES[`${operation.method} ${operation.path}`];
+  const example = bodies[`${operation.method} ${operation.path}`];
   return example ? JSON.stringify(example, null, 2) : '';
 }
 
@@ -437,6 +451,16 @@ export default function ApiExplorerView() {
                   >
                     {t('common.prettyPrint')}
                   </button>
+                  {exampleBody(selected, SCRIPT_BODIES) ? (
+                    <>
+                      <button type="button" className="body-viewer-toggle" onClick={() => setBodyText(exampleBody(selected))}>
+                        {t('explorer.exampleCommand')}
+                      </button>
+                      <button type="button" className="body-viewer-toggle" onClick={() => setBodyText(exampleBody(selected, SCRIPT_BODIES))}>
+                        {t('explorer.exampleScript')}
+                      </button>
+                    </>
+                  ) : null}
                 </div>
                 <textarea
                   id="explorer-body"

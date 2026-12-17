@@ -49,6 +49,10 @@ namespace Test.Performance
             if (options.Mode == "objects") return await ObjectsAsync(options).ConfigureAwait(false);
             if (options.Mode == "warden") return await WardenBench.RunAsync(options, CancellationToken.None).ConfigureAwait(false);
             if (options.Mode == "s3") return await S3Bench.RunAsync(options, CancellationToken.None).ConfigureAwait(false);
+            if (options.Mode == "scripts") return await ScriptBench.RunAsync(options, CancellationToken.None).ConfigureAwait(false);
+            if (options.Mode == "scripts-roundtrips") return await ScriptRoundTripBench.RunAsync(options, CancellationToken.None).ConfigureAwait(false);
+            if (options.Mode == "scripts-report") return await ScriptReport.RunAsync(options, CancellationToken.None).ConfigureAwait(false);
+            if (options.Mode == "pg-proxy") return await PgProxy.RunAsync(options, CancellationToken.None).ConfigureAwait(false);
             if (options.SoakMinutes > 0)
             {
                 if (!args.Contains("--memory-limit-mb", StringComparer.OrdinalIgnoreCase)) options.MemoryLimitBytes = 512L * 1024 * 1024;
@@ -78,6 +82,7 @@ namespace Test.Performance
                         px.Host = host;
                         px.Port = port;
                         px.RestBaseUrl = options.Rest;
+                        px.S3BaseUrl = options.S3;
                     }
                     else
                     {
@@ -128,13 +133,14 @@ namespace Test.Performance
 
                 bool hasPepperX = targets.Any(t => t.IsPepperX);
                 bool hasRest = targets.Any(t => t.IsPepperX && t.RestBaseUrl != null);
+                bool hasS3 = hasRest && targets.Any(t => t.IsPepperX && t.S3BaseUrl != null);
                 HashSet<string> selected = new HashSet<string>(options.Workloads, StringComparer.OrdinalIgnoreCase);
                 List<Workload> workloads = new List<Workload>();
                 foreach (Workload w in WorkloadCatalog.All())
                 {
                     if (selected.Count > 0 && !selected.Contains(w.Name)) continue;
                     if (w.MemoryOnly && options.Mode == "durable") continue;
-                    if (!w.RedisComparable && (!hasPepperX || (w.UsesRest && !hasRest))) continue;
+                    if (!w.RedisComparable && (!hasPepperX || (w.UsesRest && !hasRest) || (w.UsesS3 && !hasS3))) continue;
                     workloads.Add(w);
                 }
 
@@ -241,9 +247,9 @@ namespace Test.Performance
         {
             Console.WriteLine("Test.Performance: PepperX performance harness (V020_PLAN.md M21)");
             Console.WriteLine();
-            Console.WriteLine("  --mode memory|durable|redis|objects|warden|s3  default memory (in-process node); durable uses PEPPERX_TEST_DB_*");
+            Console.WriteLine("  --mode memory|durable|redis|objects|warden|s3|scripts  default memory (in-process node); durable uses PEPPERX_TEST_DB_*");
             Console.WriteLine("  --compare-redis host:port             also run every RESP workload against this Redis and print ratios");
-            Console.WriteLine("  --resp host:port [--rest url]         an external PepperX node instead of an in-process one");
+            Console.WriteLine("  --resp host:port [--rest url] [--s3 url]   an external PepperX node instead of an in-process one");
             Console.WriteLine("  --workload a,b,c                      workloads to run (default: all that apply to the mode)");
             Console.WriteLine("  --connections N                       worker connections (default 50; incr-hot-key uses 200)");
             Console.WriteLine("  --warmup S --duration S               seconds (default 10 and 30, as Appendix B)");
@@ -263,6 +269,12 @@ namespace Test.Performance
             Console.WriteLine("  --mode s3 --arm spec [--arm spec ...] [--s3-large-mib N]   the S27 S3 benchmark: large GetObject throughput and server");
             Console.WriteLine("                                        memory, PutObject per checksum and with signed chunks, conditional writes, multipart;");
             Console.WriteLine("                                        spec is name=..;s3=url;key=..;secret=..;pid=label:pid,... (bench/s3.sh). Workloads: " + String.Join(", ", S3Bench.Workloads));
+            Console.WriteLine("  --mode scripts --group G --round N --arm spec [--arm spec ...]   one round of the E13 script benchmark: every workload on each");
+            Console.WriteLine("                                        arm, results in --results; spec is name=..;resp=host:port;rest=url;s3=url, and an arm");
+            Console.WriteLine("                                        named redis is the reference (bench/scripts.sh runs it). Flushes every arm.");
+            Console.WriteLine("  --mode pg-proxy --resp *:5432 --upstream host:port --counter *:5433   forward PostgreSQL connections and count their round trips");
+            Console.WriteLine("  --mode scripts-roundtrips --resp host:port --counter host:port [--calls N]   PostgreSQL round trips per script call");
+            Console.WriteLine("  --mode scripts-report --input dir [--results f.json] [--markdown f.md] [--group G --imprecise f.txt --precision P]");
             Console.WriteLine();
             Console.WriteLine("Workloads: " + String.Join(", ", WorkloadCatalog.All().Select(w => w.Name)));
         }
