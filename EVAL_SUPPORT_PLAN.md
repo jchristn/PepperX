@@ -1513,7 +1513,7 @@ Log:
     `MaxTotalMemoryBytes`, shared by all scripts of a `MULTI`. Replaced and deleted values are freed at once. 300 MiB written: peak heap
     338 to 59 MiB (300 keys, stopped) and 303 to 12 MiB (one key). By calculation, `FLUSHDB` in a Durable script stops above roughly 35,000
     keys. `VADD` in scripts no longer keeps a copy of the set per call. Open: large values built by plain `SETRANGE` in a `MULTI` have no
-    such limit. Independent review under way.
+    such limit. Independent review: no data loss, leak, or wrong reply; all five commits fit.
   - Open: `WARDEN.md`, the trial through Warden, its report in `user-testing/`, and the version in the README and Docker Hub pages.
 
 ## Rollout
