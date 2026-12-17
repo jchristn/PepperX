@@ -65,6 +65,7 @@ All types are internal.
 | `LuaMemoryPool`: scripts that run at once share one memory limit, and `LuaBudget` takes from it in steps and gives it back at the end | Limit for the whole node | No, local |
 | `LuaStateExtensions.ExecuteAsync` for a function with arguments on the stack | `FCALL` calls one function of a library | No, local |
 | `LuaBudget.CheckNow` and `HeldBytes`, `LuaMemoryPool.Add`; `LuaBudget.End` lifts the limits | The host checks the time around slow commands, counts replies, and cleans up after a stopped script | No, local |
+| `LuaBudget.Adopt` and `HandOver` | In Durable mode, what a script wrote stays reserved after it, until the transaction ends | No, local |
 | `NEWTABLE` carries the size of a constructor as a rounded number (`Instruction.EncodeSize`) | Sizes above 511 did not fit, so a long constructor copied its array for every 50 items, and `#` of a longer table with holes could differ from Lua 5.1 | Yes |
 | `LuaBudget` accepts `TimeSpan.MaxValue` as no time limit | The time limit can be turned off | No, local |
 | `LuaCanceledException` carries the source and line where the script was stopped, and the cost of a jump is charged before the jump | The message of a stopped script names the right line | No, local |

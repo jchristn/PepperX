@@ -31,6 +31,13 @@ namespace PepperX.Core.Scripting.Host
         /// <summary>Whether the script has a <c>#!lua</c> line, or is a function. Redis checks their flags once, before they start.</summary>
         internal bool HasShebang { get; }
 
+        /// <summary>
+        /// Whether the script can be refused because memory is over the limit. Redis refuses one with a <c>#!</c> line before it starts, whatever it
+        /// calls, and any other at its first command that adds data. False only when the source shows that there is none. The flags and a
+        /// read-only call also count, see <see cref="ScriptExecutionRequest.WaitsForMemory"/>.
+        /// </summary>
+        internal bool NeedsMemory { get; init; } = true;
+
         #endregion
 
         #region Constructors-and-Factories

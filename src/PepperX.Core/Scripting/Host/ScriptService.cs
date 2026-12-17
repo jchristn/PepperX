@@ -129,12 +129,12 @@ namespace PepperX.Core.Scripting.Host
             ArgumentNullException.ThrowIfNull(command);
             ScriptAccess access = context.Scripts ?? throw new CommandException("ERR scripts cannot run here");
             long created = Stopwatch.GetTimestamp();
-            if (command.Prepared != null) return await RunAsync(engine, context, command, command.Prepared, true, created, token).ConfigureAwait(false);
+            if (command.Prepared != null) return await RunAsync(engine, context, command, command.Prepared, null, created, token).ConfigureAwait(false);
             using (CancellationTokenSource waiting = CancellationTokenSource.CreateLinkedTokenSource(token, context.Closing))
             using (ScriptSlot slot = await EnterAsync(access, waiting.Token).ConfigureAwait(false))
             {
                 ScriptDefinition script = await ResolveAsync(access, command, null, waiting.Token).ConfigureAwait(false);
-                return await RunAsync(engine, context, command, script, false, created, token).ConfigureAwait(false);
+                return await RunAsync(engine, context, command, script, slot, created, token).ConfigureAwait(false);
             }
         }
 
@@ -487,8 +487,10 @@ namespace PepperX.Core.Scripting.Host
             return script;
         }
 
-        private async Task<CommandReply> RunAsync(IDataTypeEngine engine, DataTypeContext context, ScriptCommand command, ScriptDefinition script, bool inTransaction, long created, CancellationToken token)
+        private async Task<CommandReply> RunAsync(IDataTypeEngine engine, DataTypeContext context, ScriptCommand command, ScriptDefinition script, ScriptSlot? slot, long created, CancellationToken token)
         {
+            // A transaction has one for all its scripts.
+            bool inTransaction = slot == null;
             ScriptLimits limits = Limits(context.Scripts!);
             if (command.Batch != null)
             {
@@ -519,6 +521,7 @@ namespace PepperX.Core.Scripting.Host
                 Policy = context.Scripts!.Policy,
                 Control = control,
                 InTransaction = inTransaction,
+                Slot = slot,
                 Effects = command.Batch?.Run?.Effects,
                 IsShared = command.IsShared
             };
@@ -560,7 +563,7 @@ namespace PepperX.Core.Scripting.Host
                 if (command.Control != null) command.Batch!.Running = null;
                 else _Running.TryRemove(control, out bool _);
                 TimeSpan elapsed = Stopwatch.GetElapsedTime(created);
-                if (call.Effects != null) call.Effects.Add(() => ScriptTelemetry.RecordRun(outcome, elapsed, TimeSpan.Zero, result?.Commands ?? 0, 1));
+                if (call.Effects != null) call.Effects.AddRun(outcome, elapsed, result?.Commands ?? 0);
                 else ScriptTelemetry.RecordRun(outcome, elapsed, control.Waited, result?.Commands ?? 0, result?.Attempts ?? 1);
                 if (activity != null)
                 {

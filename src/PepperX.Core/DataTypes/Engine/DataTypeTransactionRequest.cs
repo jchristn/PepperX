@@ -1,6 +1,8 @@
 namespace PepperX.Core.DataTypes.Engine
 {
     using System.Collections.Generic;
+    using PepperX.Core.Memory;
+    using PepperX.Core.Scripting.Host;
 
     /// <summary>
     /// A transaction: commands to run atomically under every key's lock, after checking watched versions (D10;
@@ -19,6 +21,20 @@ namespace PepperX.Core.DataTypes.Engine
         /// Watched keys, or empty.
         /// </summary>
         public List<DataTypeWatch> Watches { get; set; } = new List<DataTypeWatch>();
+
+        #endregion
+
+        #region Internal-Members
+
+        /// <summary>
+        /// What the transaction has waited for memory so far, or null when it has not.
+        /// </summary>
+        internal MemoryRoomWait? Room { get; set; } = null;
+
+        /// <summary>
+        /// The caller's place among the scripts that run, given up while the transaction waits for memory, or null.
+        /// </summary>
+        internal ScriptSlot? Slot { get; set; } = null;
 
         #endregion
 

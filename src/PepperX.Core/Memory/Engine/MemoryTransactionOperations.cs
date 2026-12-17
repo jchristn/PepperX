@@ -80,16 +80,16 @@ namespace PepperX.Core.Memory.Engine
 
             MemoryGateAudit.Begin();
             bool everywhere = !_Core.InTransaction && ReachesOtherDatabases(request);
-            MemoryRoomWait? room = settles ? new MemoryRoomWait(_Core.Store.Evictor) : null;
+            MemoryRoomWait? room = settles && WaitsForMemory(request) ? request.Room ?? new MemoryRoomWait(_Core.Store.Evictor) : null;
             while (true)
             {
                 bool ran = everywhere
-                    ? await RunEverywhereAsync(request, result, room, token).ConfigureAwait(false)
-                    : await RunLockedAsync(request, result, keys, wide, touched, room, token).ConfigureAwait(false);
+                    ? await RunEverywhereAsync(request, result, settles, room, token).ConfigureAwait(false)
+                    : await RunLockedAsync(request, result, keys, wide, touched, settles, room, token).ConfigureAwait(false);
                 if (ran) return result;
 
                 // The keys to evict are in use. Nobody waits for this transaction meanwhile.
-                await room!.WaitAsync(token).ConfigureAwait(false);
+                await room!.WaitAsync(request.Slot, token).ConfigureAwait(false);
             }
         }
 
@@ -98,20 +98,20 @@ namespace PepperX.Core.Memory.Engine
         #region Private-Methods
 
         // These hold what the batch needs and run it. They return false, and have done nothing, when the caller has to wait for memory.
-        private async Task<bool> RunEverywhereAsync(DataTypeTransactionRequest request, DataTypeTransactionResult result, MemoryRoomWait? room, CancellationToken token)
+        private async Task<bool> RunEverywhereAsync(DataTypeTransactionRequest request, DataTypeTransactionResult result, bool settles, MemoryRoomWait? room, CancellationToken token)
         {
             // A script that may use any database needs every gate, and then no command needs a lock of its own.
             MemoryWriteScope everything = new MemoryWriteScope(Array.Empty<string>(), false, true);
             MemoryDataTypeEngine all = _Engine.CreateTransactionView(everything);
             using (MemoryAllContainersLock held = await MemoryAllContainersLock.AcquireAsync(_Core.Store, null, token).ConfigureAwait(false))
             {
-                if (!TrySettle(everything, room)) return false;
+                if (!TrySettle(everything, settles, room)) return false;
                 await RunAsync(all, request, result, token).ConfigureAwait(false);
                 return true;
             }
         }
 
-        private async Task<bool> RunLockedAsync(DataTypeTransactionRequest request, DataTypeTransactionResult result, List<DataTypeLockKey> keys, List<string> wide, List<string> touched, MemoryRoomWait? room, CancellationToken token)
+        private async Task<bool> RunLockedAsync(DataTypeTransactionRequest request, DataTypeTransactionResult result, List<DataTypeLockKey> keys, List<string> wide, List<string> touched, bool settles, MemoryRoomWait? room, CancellationToken token)
         {
             using (MemoryMultiLock held = await LockAsync(request, keys, wide, touched, token).ConfigureAwait(false))
             {
@@ -119,18 +119,19 @@ namespace PepperX.Core.Memory.Engine
                 MemoryWriteScope scope = new MemoryWriteScope(wide, false, false);
                 MemoryDataTypeEngine view = _Core.InTransaction ? _Engine : _Engine.CreateTransactionView(scope);
                 if (!_Core.InTransaction) MarkScripts(request);
-                if (!TrySettle(scope, room)) return false;
+                if (!TrySettle(scope, settles, room)) return false;
                 await RunAsync(view, request, result, token).ConfigureAwait(false);
                 return true;
             }
         }
 
-        private static bool TrySettle(MemoryWriteScope scope, MemoryRoomWait? room)
+        private bool TrySettle(MemoryWriteScope scope, bool settles, MemoryRoomWait? room)
         {
-            if (room == null) return true;
-            MemoryRoomEnum settled = room.TrySettle(scope);
-            scope.IsOverMemoryLimit = settled == MemoryRoomEnum.Full;
-            return settled != MemoryRoomEnum.Busy;
+            if (!settles) return true;
+            MemoryRoomEnum settled = room == null ? _Core.Store.Evictor.MakeRoom(scope) : room.TrySettle(scope);
+            if (settled == MemoryRoomEnum.Busy && room != null) return false;
+            scope.IsOverMemoryLimit = settled != MemoryRoomEnum.Available;
+            return true;
         }
 
         private async Task RunAsync(MemoryDataTypeEngine view, DataTypeTransactionRequest request, DataTypeTransactionResult result, CancellationToken token)
@@ -299,6 +300,16 @@ namespace PepperX.Core.Memory.Engine
             foreach (DataTypeTransactionEntry entry in request.Entries)
             {
                 if (entry.Command is ScriptCommand) return true;
+            }
+
+            return false;
+        }
+
+        private static bool WaitsForMemory(DataTypeTransactionRequest request)
+        {
+            foreach (DataTypeTransactionEntry entry in request.Entries)
+            {
+                if (entry.Command is ScriptCommand script && script.WaitsForMemory) return true;
             }
 
             return false;

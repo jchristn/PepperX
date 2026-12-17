@@ -95,6 +95,14 @@ namespace PepperX.Core.Scripting.Host
             return true;
         }
 
+        /// <summary>
+        /// The commit failed, and the transaction is undone. It can be killed again.
+        /// </summary>
+        internal void CommitFailed()
+        {
+            foreach (ScriptControl control in _Controls) control.CommitFailed();
+        }
+
         #endregion
     }
 }

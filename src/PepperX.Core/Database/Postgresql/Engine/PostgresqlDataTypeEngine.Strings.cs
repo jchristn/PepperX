@@ -189,6 +189,7 @@ namespace PepperX.Core.Database.Postgresql
                 Extent? e = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.String, token).ConfigureAwait(false);
                 byte[] current = e == null ? Array.Empty<byte>() : await s.ReadStringAsync(context.Container, e, token).ConfigureAwait(false);
                 if ((long)current.Length + request.Value.Length > MaxStringBytes) throw new CommandException(RedisErrors.StringTooLong);
+                s.RequireMemory((long)current.Length + request.Value.Length);
                 byte[] next = new byte[current.Length + request.Value.Length];
                 Buffer.BlockCopy(current, 0, next, 0, current.Length);
                 Buffer.BlockCopy(request.Value, 0, next, current.Length, request.Value.Length);
@@ -233,6 +234,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (request.Value.Length == 0) return new CountResult { Count = current.LongLength };
 
                 long length = Math.Max(current.LongLength, request.Offset + request.Value.Length);
+                s.RequireMemory(length);
                 byte[] next = new byte[length];
                 Buffer.BlockCopy(current, 0, next, 0, current.Length);
                 Buffer.BlockCopy(request.Value, 0, next, (int)request.Offset, request.Value.Length);

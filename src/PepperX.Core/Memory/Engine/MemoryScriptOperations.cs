@@ -59,7 +59,7 @@ namespace PepperX.Core.Memory.Engine
             _Core.EnsureContainer(context.Container);
 
             MemoryStore store = _Core.Store;
-            MemoryRoomWait room = new MemoryRoomWait(store.Evictor);
+            MemoryRoomWait? room = request.WaitsForMemory ? new MemoryRoomWait(store.Evictor) : null;
             try
             {
                 if (request.TouchesOnlyKeys && !request.ReachesOtherDatabases)
@@ -72,7 +72,7 @@ namespace PepperX.Core.Memory.Engine
                         {
                             MemoryWriteScope scope = new MemoryWriteScope(context.Container.Id, request.Keys);
                             session.IsOverMemoryLimit = store.Evictor.MakeRoom(scope) != MemoryRoomEnum.Available;
-                            if (!session.IsOverMemoryLimit || store.EvictionPolicy == EvictionPolicyEnum.NoEviction) return await RunSharedAsync(request, session, scope, token).ConfigureAwait(false);
+                            if (!session.IsOverMemoryLimit || !request.WaitsForMemory || store.EvictionPolicy == EvictionPolicyEnum.NoEviction) return await RunSharedAsync(request, session, scope, token).ConfigureAwait(false);
 
                             // Alone in the container it can evict any key there.
                             request.ExclusiveReason = "memory is full, and the keys to evict are in use";
@@ -96,7 +96,7 @@ namespace PepperX.Core.Memory.Engine
                     if (result != null) return result;
 
                     // The keys to evict are in use. Nobody waits for this script meanwhile.
-                    await room.WaitAsync(token).ConfigureAwait(false);
+                    await room!.WaitAsync(request.Slot, token).ConfigureAwait(false);
                 }
             }
             finally
@@ -152,7 +152,7 @@ namespace PepperX.Core.Memory.Engine
         #region Private-Methods
 
         // These hold what the script needs and run it. They return null when the caller has to wait for memory first.
-        private async Task<ScriptExecutionResult?> RunAloneAsync(DataTypeContext context, ScriptExecutionRequest request, MemoryScriptSession session, MemoryRoomWait room, CancellationToken token)
+        private async Task<ScriptExecutionResult?> RunAloneAsync(DataTypeContext context, ScriptExecutionRequest request, MemoryScriptSession session, MemoryRoomWait? room, CancellationToken token)
         {
             MemoryContainer container = await EnterAsync(context, session, token).ConfigureAwait(false);
             try
@@ -165,7 +165,7 @@ namespace PepperX.Core.Memory.Engine
             }
         }
 
-        private async Task<ScriptExecutionResult?> RunEverywhereAsync(ScriptExecutionRequest request, MemoryScriptSession session, MemoryRoomWait room, CancellationToken token)
+        private async Task<ScriptExecutionResult?> RunEverywhereAsync(ScriptExecutionRequest request, MemoryScriptSession session, MemoryRoomWait? room, CancellationToken token)
         {
             using (MemoryAllContainersLock held = await MemoryAllContainersLock.AcquireAsync(_Core.Store, session, token).ConfigureAwait(false))
             {
@@ -190,7 +190,7 @@ namespace PepperX.Core.Memory.Engine
             }
         }
 
-        private async Task<ScriptExecutionResult?> RunInContainersAsync(DataTypeContext context, ScriptExecutionRequest request, MemoryScriptSession session, MemoryRoomWait room, CancellationToken token)
+        private async Task<ScriptExecutionResult?> RunInContainersAsync(DataTypeContext context, ScriptExecutionRequest request, MemoryScriptSession session, MemoryRoomWait? room, CancellationToken token)
         {
             List<string> wanted = new List<string> { context.Container.Id };
             foreach (DataTypeContainer container in request.Containers!) wanted.Add(container.Id);
@@ -273,11 +273,11 @@ namespace PepperX.Core.Memory.Engine
 
         // Redis settles once, before a script starts, whether it may use more memory. The locks are held already, because a script that
         // waited behind others must see what those wrote.
-        private async Task<ScriptExecutionResult?> SettleAndRunAsync(ScriptExecutionRequest request, MemoryScriptSession session, MemoryWriteScope scope, MemoryRoomWait room, CancellationToken token)
+        private async Task<ScriptExecutionResult?> SettleAndRunAsync(ScriptExecutionRequest request, MemoryScriptSession session, MemoryWriteScope scope, MemoryRoomWait? room, CancellationToken token)
         {
-            MemoryRoomEnum settled = room.TrySettle(scope);
-            if (settled == MemoryRoomEnum.Busy) return null;
-            session.IsOverMemoryLimit = settled == MemoryRoomEnum.Full;
+            MemoryRoomEnum settled = room == null ? _Core.Store.Evictor.MakeRoom(scope) : room.TrySettle(scope);
+            if (settled == MemoryRoomEnum.Busy && room != null) return null;
+            session.IsOverMemoryLimit = settled != MemoryRoomEnum.Available;
             return await RunAsync(request, session, scope, token).ConfigureAwait(false);
         }
 

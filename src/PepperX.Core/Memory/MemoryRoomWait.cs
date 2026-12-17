@@ -4,6 +4,7 @@ namespace PepperX.Core.Memory
     using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Scripting.Host;
 
     /// <summary>
     /// One caller's attempts to get below the memory limit, as Redis does before it runs a command, a script, or <c>EXEC</c>. While
@@ -12,6 +13,13 @@ namespace PepperX.Core.Memory
     /// </summary>
     internal sealed class MemoryRoomWait
     {
+        #region Internal-Members
+
+        /// <summary>Whether all the time is used.</summary>
+        internal bool IsOver => _Waited >= _Evictor.MaxRoomWait;
+
+        #endregion
+
         #region Private-Members
 
         // What a wait counts at least, so that a caller whose locks take long to get does not go on for ever.
@@ -41,12 +49,23 @@ namespace PepperX.Core.Memory
         /// Evict down to the limit, without waiting.
         /// </summary>
         /// <param name="scope">What the caller holds, or null.</param>
-        /// <returns>The answer. <see cref="MemoryRoomEnum.Busy"/> asks for <see cref="WaitAsync"/> and another attempt; once the
+        /// <returns>The answer. <see cref="MemoryRoomEnum.Busy"/> asks for <see cref="WaitAsync(CancellationToken)"/> and another attempt; once the
         /// time is over it is <see cref="MemoryRoomEnum.Full"/> instead.</returns>
         internal MemoryRoomEnum TrySettle(MemoryWriteScope? scope)
         {
             MemoryRoomEnum room = _Evictor.MakeRoom(scope);
-            return room == MemoryRoomEnum.Busy && _Waited >= _Evictor.MaxRoomWait ? MemoryRoomEnum.Full : room;
+            return room == MemoryRoomEnum.Busy && IsOver ? MemoryRoomEnum.Full : room;
+        }
+
+        /// <summary>
+        /// Wait as <see cref="WaitAsync(CancellationToken)"/> does, without the caller's place among the scripts that run.
+        /// </summary>
+        /// <param name="slot">Place, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal Task WaitAsync(ScriptSlot? slot, CancellationToken token)
+        {
+            return slot == null ? WaitAsync(token) : slot.LeaveWhileAsync(() => WaitAsync(token), token);
         }
 
         /// <summary>

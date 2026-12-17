@@ -4,6 +4,7 @@ namespace PepperX.Core.Scripting.Host
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.Globalization;
+    using System.Linq;
     using System.Runtime.ExceptionServices;
     using System.Security.Cryptography;
     using System.Text;
@@ -110,9 +111,10 @@ namespace PepperX.Core.Scripting.Host
             try
             {
                 long start = Stopwatch.GetTimestamp();
-                CompiledScript code = _States.Compile(source.Slice(shebang?.Length ?? 0), _ChunkName, limits.MaxMemoryBytes, limits.MaxDuration, token, limits.Pool);
+                HashSet<string> commands = new HashSet<string>(StringComparer.Ordinal);
+                CompiledScript code = _States.Compile(source.Slice(shebang?.Length ?? 0), _ChunkName, limits.MaxMemoryBytes, limits.MaxDuration, token, limits.Pool, commands: commands);
                 ScriptTelemetry.RecordCompile(Stopwatch.GetElapsedTime(start));
-                return new ScriptDefinition(Sha(source), code, shebang);
+                return new ScriptDefinition(Sha(source), code, shebang) { NeedsMemory = shebang != null || code.ReachReason != null || commands.Any(NeedsMemory) };
             }
             catch (LuaCompileException e)
             {
@@ -250,6 +252,8 @@ namespace PepperX.Core.Scripting.Host
                 ReadsElements = request.Script.Code.ReadsElements,
                 Writes = request.Script.Code.Writes,
                 TextBytes = ScriptSharingLimits.TextBytes(request.Script.Code, request.Arguments),
+                NeedsMemory = request.Script.NeedsMemory,
+                Slot = request.Slot,
                 ReadOnly = request.ReadOnly || (request.Script.Flags & ScriptFlagsEnum.NoWrites) != 0,
                 IsFunction = request.Script.Library != null,
                 AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0
@@ -262,7 +266,11 @@ namespace PepperX.Core.Scripting.Host
                     if (request.Limits.MaxDuration != TimeSpan.MaxValue) whole.CancelAfter(request.Limits.MaxDuration);
                     request.Control?.Begin(() => _ = whole.CancelAsync());
                 };
-                if (request.Control != null) execution.Committing = request.Control.TryCommit;
+                if (request.Control != null)
+                {
+                    execution.Committing = request.Control.TryCommit;
+                    execution.CommitFailed = request.Control.CommitFailed;
+                }
             }
             try
             {
@@ -336,6 +344,7 @@ namespace PepperX.Core.Scripting.Host
                 using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(limit);
                 if (duration != TimeSpan.MaxValue) deadline.CancelAfter(duration);
                 state.Budget.Start(request.Limits.MaxMemoryBytes, duration, token, request.Limits.Pool);
+                session.Memory?.Enter(state.Budget, request.Limits);
                 if (session.CanRestart) state.Budget.Preempt(ScriptSharingLimits.MaxDuration);
                 request.Control?.Start(() =>
                 {
@@ -396,6 +405,7 @@ namespace PepperX.Core.Scripting.Host
             }
             finally
             {
+                session.Memory?.Leave();
                 // Cleaning up must not run into the limits of the run. A state that is not used again needs none.
                 state.Budget.End();
                 state.GlobalState.HostData = null;
@@ -415,6 +425,12 @@ namespace PepperX.Core.Scripting.Host
             List<DataTypeContainer> containers = new List<DataTypeContainer> { context.Container };
             containers.AddRange(await resolver.ListDatabasesAsync(token).ConfigureAwait(false));
             return containers;
+        }
+
+        private bool NeedsMemory(string command)
+        {
+            RespCommandSpec? spec = _Table.Find(command);
+            return spec != null && (spec.IsDenyOom || spec.Subcommands.Any(s => s.IsDenyOom));
         }
 
         private static void Forget(LuaState state)

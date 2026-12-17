@@ -431,6 +431,9 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         private void CacheAfterCommit(PostgresqlEngineSession s, Extent e, VectorSet set)
         {
+            // Each command in a transaction loads its own copy. A script could pile up any number of them, so the next read loads
+            // the graph instead.
+            if (s.RunsScript) return;
             s.AfterCommit(() =>
             {
                 if (set.Count > 0) VectorGraphs.Put(e.Id, e.Version, set);

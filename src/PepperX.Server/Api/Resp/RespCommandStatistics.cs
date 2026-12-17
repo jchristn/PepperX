@@ -4,6 +4,8 @@ namespace PepperX.Server.Api.Resp
     using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Threading;
+    using PepperX.Core.Resp;
+    using PepperX.Core.Scripting.Host;
 
     /// <summary>
     /// Node-wide RESP counters behind <c>INFO stats</c>, <c>INFO commandstats</c>, and <c>INFO errorstats</c>:
@@ -108,12 +110,23 @@ namespace PepperX.Server.Api.Resp
         /// <param name="message">Error text.</param>
         public void RecordError(string message)
         {
-            Interlocked.Increment(ref _ErrorReplies);
-            string prefix = RespErrorCode.Of(message);
-            // Calls at the same moment may go over the limit by a few.
-            if (!RespErrorCode.IsKnown(prefix) && !_Errors.ContainsKey(prefix) && _Errors.Count >= _MaxErrorCodes) prefix = RespErrorCode.Other;
-            ErrorCounter counter = _Errors.GetOrAdd(prefix, _ => new ErrorCounter());
-            Interlocked.Increment(ref counter.Count);
+            RecordErrors(RespErrorCode.Of(message), 1);
+        }
+
+        /// <summary>
+        /// Count commands that scripts have called, all at once.
+        /// </summary>
+        /// <param name="tally">The calls.</param>
+        public void Record(ScriptCommandTally tally)
+        {
+            ArgumentNullException.ThrowIfNull(tally);
+            Interlocked.Add(ref _CommandsProcessed, tally.Calls + tally.Rejected);
+            CommandCounter counter = _Commands.GetOrAdd(tally.Spec.Name, _ => new CommandCounter());
+            Interlocked.Add(ref counter.Calls, tally.Calls);
+            Interlocked.Add(ref counter.Microseconds, tally.Microseconds);
+            Interlocked.Add(ref counter.Rejected, tally.Rejected);
+            Interlocked.Add(ref counter.Failed, tally.Failed);
+            foreach (KeyValuePair<string, long> error in tally.Errors) RecordErrors(error.Key, error.Value);
         }
 
         /// <summary>
@@ -162,6 +175,19 @@ namespace PepperX.Server.Api.Resp
             Interlocked.Exchange(ref _ErrorReplies, 0);
             Interlocked.Exchange(ref _BytesIn, 0);
             Interlocked.Exchange(ref _BytesOut, 0);
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private void RecordErrors(string prefix, long count)
+        {
+            Interlocked.Add(ref _ErrorReplies, count);
+            // Calls at the same moment may go over the limit by a few.
+            if (!RespErrorCode.IsKnown(prefix) && !_Errors.ContainsKey(prefix) && _Errors.Count >= _MaxErrorCodes) prefix = RespErrorCode.Other;
+            ErrorCounter counter = _Errors.GetOrAdd(prefix, _ => new ErrorCounter());
+            Interlocked.Add(ref counter.Count, count);
         }
 
         #endregion

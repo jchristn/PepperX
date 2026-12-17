@@ -20,8 +20,10 @@ namespace PepperX.Core.Scripting.Host
         /// </summary>
         /// <param name="state">State whose budget pays for the work.</param>
         /// <param name="tokens">The script's tokens, see <see cref="Scan"/>.</param>
+        /// <param name="commands">Gets the name of every command that the script can call, in upper case. It is complete only when the script
+        /// cannot leave its database. Or null.</param>
         /// <returns>Why the script may leave its database, or null when it cannot.</returns>
-        internal static string? Analyze(LuaState state, List<Token> tokens)
+        internal static string? Analyze(LuaState state, List<Token> tokens, ICollection<string>? commands = null)
         {
             ArgumentNullException.ThrowIfNull(state);
             ArgumentNullException.ThrowIfNull(tokens);
@@ -55,7 +57,7 @@ namespace PepperX.Core.Scripting.Host
                     // pcall(redis.call, 'get', key)
                     if (i >= 2 && tokens[i - 1].T == '(' && tokens[i - 2].T == Scanner.TkName && tokens[i - 2].S == "pcall" && tokens[i + 3].T == ',')
                     {
-                        string? passed = CheckCommand(tokens, i + 4);
+                        string? passed = CheckCommand(tokens, i + 4, commands);
                         if (passed != null) return passed;
                         continue;
                     }
@@ -75,7 +77,7 @@ namespace PepperX.Core.Scripting.Host
 
                 if (arguments < tokens.Count && tokens[arguments].T == '(') arguments++;
                 else if (arguments >= tokens.Count || tokens[arguments].T != Scanner.TkString) return "it uses redis.call as a value";
-                string? reason = CheckCommand(tokens, arguments);
+                string? reason = CheckCommand(tokens, arguments, commands);
                 if (reason != null) return reason;
             }
             return null;
@@ -132,7 +134,7 @@ namespace PepperX.Core.Scripting.Host
                 && tokens[index + 2].T == Scanner.TkName && (tokens[index + 2].S == "call" || tokens[index + 2].S == "pcall");
         }
 
-        private static string? CheckCommand(List<Token> tokens, int index)
+        private static string? CheckCommand(List<Token> tokens, int index, ICollection<string>? commands)
         {
             const string computed = "it computes a command name at run time";
             if (index >= tokens.Count || tokens[index].T != Scanner.TkString) return computed;
@@ -141,6 +143,7 @@ namespace PepperX.Core.Scripting.Host
             // parentheses any token may follow, and none of them can change the name.
             bool parenthesized = index > 0 && (tokens[index - 1].T == '(' || tokens[index - 1].T == ',');
             if (parenthesized && (index + 1 >= tokens.Count || (tokens[index + 1].T != ',' && tokens[index + 1].T != ')'))) return computed;
+            commands?.Add(command);
 
             switch (command)
             {

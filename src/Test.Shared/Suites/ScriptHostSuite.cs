@@ -79,8 +79,42 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(Suite, "Buffers", "Stored values do not change through the strings of a script", BuffersAsync),
                 new TestCaseDescriptor(Suite, "Reach", "Scripts that can leave their database are found", ReachAsync),
                 new TestCaseDescriptor(Suite, "ReachCorpus", "At least four of five scripts of the client libraries are known to stay in their database", ReachCorpusAsync),
-                new TestCaseDescriptor(Suite, "Parallel", "Runs at the same time do not see each other", ParallelAsync)
+                new TestCaseDescriptor(Suite, "Parallel", "Runs at the same time do not see each other", ParallelAsync),
+                new TestCaseDescriptor(Suite, "Effects", "What waits for a script's end stays small for any number of calls, and counts every one", EffectsAsync)
             });
+        }
+
+        private static Task EffectsAsync(CancellationToken token)
+        {
+            TestScriptServer server = new TestScriptServer { SamplesKeys = true };
+            ScriptEffects effects = new ScriptEffects();
+            RespCommandSpec get = _Table.Find("get")!;
+            RespCommandSpec set = _Table.Find("set")!;
+            CommandReply failed = CommandReply.Error("WRONGTYPE " + new string('x', 1000));
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                effects.Clear();
+                Check.Equal(0L, effects.HeldBytes, "nothing held after Clear");
+                for (int i = 0; i < 100000; i++)
+                {
+                    byte[][] args = new byte[][] { Encoding.UTF8.GetBytes("get"), Encoding.UTF8.GetBytes("k" + i) };
+                    effects.AddCommand(server, i % 4 == 3 ? set : get, args, PepperX.Core.Enums.CommandSourceEnum.Resp, "c" + (i % 2), i % 5 == 0 ? null : TimeSpan.FromMicroseconds(2), i % 10 == 0 ? failed : CommandReply.Ok);
+                    effects.AddMessage(server, 3, "sha", "text");
+                }
+                Check.True(effects.HeldBytes > 0 && effects.HeldBytes < 256 * 1024, "held " + effects.HeldBytes);
+                Check.Equal(0, server.Tallies.Count + server.Messages.Count, "nothing shown yet");
+            }
+            effects.Show();
+            Check.Equal(0L, effects.HeldBytes, "nothing held after Show");
+            Check.Equal(3, server.Tallies.Count, "one for each command and container");
+            Check.Equal(80000L, server.Tallies.Sum(t => t.Calls), "calls");
+            Check.Equal(160000L, server.Tallies.Sum(t => t.Microseconds), "time");
+            Check.Equal(20000L, server.Tallies.Sum(t => t.Rejected), "refused");
+            Check.Equal(0L, server.Tallies.Sum(t => t.Failed), "every error here was a refusal");
+            Check.Equal(10000L, server.Tallies.Sum(t => t.Errors.GetValueOrDefault("WRONGTYPE")), "errors");
+            Check.Equal(ScriptEffects.MaxKeys, server.Tallies.Sum(t => t.Keys.Count), "keys");
+            Check.Equal(ScriptEffects.MaxMessages, server.Messages.Count, "messages");
+            return Task.CompletedTask;
         }
 
         private static async Task RedisAsync(CancellationToken token)
