@@ -167,6 +167,48 @@ await db.ExecuteAsync("PEPPERX.SELECT", "images");
 await db.StringSetAsync("thumb:1", "...");
 ```
 
+### Rules for the scripts of a connection (`PEPPERX.SCRIPTCONTEXT`)
+
+A proxy that authorizes commands, such as PepperX.Warden, sees `EVAL` but not the commands that the script calls. With
+`PEPPERX.SCRIPTCONTEXT <json>` it tells the node what the scripts and functions of a connection may do:
+
+```json
+{
+  "Scope": "tenant-1",
+  "ChannelPrefix": "tenant-1:",
+  "Containers": [
+    { "Name": "tenant-1-orders", "Database": 0, "Commands": 0 },
+    { "Name": "tenant-1-cache", "Database": 1, "Commands": 1 }
+  ],
+  "CommandSets": [["get", "set", "select", "object|encoding"], ["get", "select"]],
+  "AllowCrossDatabase": false,
+  "AllowLog": false,
+  "MaxDurationMs": 5000,
+  "MaxConcurrent": 4
+}
+```
+
+| Property | Meaning |
+| --- | --- |
+| `Scope` | Required. Scripts and function libraries with the same scope see each other, and no others. Empty for the node's own |
+| `Containers` | The only containers scripts may use. `Database` is the number that `SELECT` in a script uses; leave it out for a container without one. The connection's own container must be listed, or its scripts may run nothing |
+| `CommandSets` | Lists of command names as in `COMMAND LIST`. `Commands` in a container is a position in this list. Whatever is not listed is refused |
+| `AnyDatabase` | Instead of `Containers`: a position in `CommandSets` that applies to every database of the node |
+| `AllowCrossDatabase` | Allows `MOVE` and `COPY ... DB`. The command must also be allowed in the target |
+| `ChannelPrefix` | Put before the channel of `PUBLISH` and `SPUBLISH` in a script |
+| `AllowLog` | Lets `redis.log` write to the node's log |
+| `MaxDurationMs`, `MaxConcurrent` | Lower the node's limits for this scope. They cannot raise them. 0 means the node's limit |
+
+- It answers `OK`, runs at once inside `MULTI`, and replaces the context before it. `RESET` removes the context.
+- A document with an error or an unknown property is refused, and the context before it stays.
+- Commands sent outside scripts are not affected. The proxy has to authorize those itself.
+- Scripts do not create the containers that a context names. `SELECT` of one that does not exist is an error.
+- `FLUSHALL` in a script empties the containers that have a `Database`, and needs permission in each of them.
+
+`PEPPERX.SCRIPTDENIALS` returns the commands that were refused since the last call, as
+`[command, script SHA-1 or function name, count]`, at most 32 of them. A script can hide a refusal from its caller with
+`pcall`; it cannot hide it from this command. Both commands are refused inside scripts.
+
 Keys written over RESP carry no labels, tags, or metadata object until another protocol sets them,
 but they are listed in the dashboard and visible over REST and S3 with the same key.
 

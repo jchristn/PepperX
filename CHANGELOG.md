@@ -29,6 +29,8 @@ filled in as each item lands.
 - **Limits for scripts**, in `Resp.Scripting`: run time (30 s), memory for one script (64 MiB) and for the node (512 MiB),
   commands (100,000), source size, and how many run at once. `CONFIG` knows `busy-reply-threshold` and `lua-time-limit`.
   `Resp.Scripting.Enabled` false removes the commands.
+- **`PEPPERX.SCRIPTCONTEXT` and `PEPPERX.SCRIPTDENIALS`**, with which a proxy such as PepperX.Warden limits what the scripts of a
+  connection may do: containers, commands, channels, run time. See `docs/RESP_API.md`.
 - **Script figures**: the `pepperx.script.*` metrics, one `script.execute` span for each script, the script fields of `INFO`, and
   `groupBy=scriptCommand` in analytics. None of them holds script text, keys, or arguments.
 

@@ -97,6 +97,11 @@ namespace PepperX.Core.Scripting.Host
         /// </summary>
         internal LuaMemoryPool? Pool { get; set; } = null;
 
+        /// <summary>
+        /// Whether the script may write to the server's log. Default: true.
+        /// </summary>
+        internal bool AllowLog { get; set; } = true;
+
         #endregion
 
         #region Private-Members

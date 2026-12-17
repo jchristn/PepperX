@@ -105,6 +105,14 @@ namespace PepperX.Server.Api.Resp
         internal async Task<CommandReply> PublishFromScriptAsync(IReadOnlyList<byte[]> args, bool shard, IScriptSession session, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(session);
+            byte[]? prefix = session.Context.Scripts?.Context?.ChannelPrefix;
+            if (prefix != null && prefix.Length > 0)
+            {
+                byte[] channel = new byte[prefix.Length + args[1].Length];
+                prefix.CopyTo(channel, 0);
+                args[1].CopyTo(channel, prefix.Length);
+                args = new byte[][] { args[0], channel, args[2] };
+            }
             if (_Handler.Broker.MaxMessageBytes.HasValue && args[2].Length > _Handler.Broker.MaxMessageBytes.Value) return await PublishAsync(args, shard, token).ConfigureAwait(false);
             long receivers = _Handler.Broker.ReceiverCount(args[1], shard);
             await session.AfterCommitAsync(() => PublishAsync(args, shard, CancellationToken.None), token).ConfigureAwait(false);

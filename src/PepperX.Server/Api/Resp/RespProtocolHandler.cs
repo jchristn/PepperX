@@ -7,6 +7,7 @@ namespace PepperX.Server.Api.Resp
     using System.Diagnostics;
     using System.Globalization;
     using System.Net.Sockets;
+    using System.Security.Cryptography;
     using System.Text;
     using System.Threading;
     using System.Threading.Channels;
@@ -170,17 +171,19 @@ namespace PepperX.Server.Api.Resp
 
         private static readonly HashSet<string> _ImmediateInMulti = new HashSet<string>(StringComparer.Ordinal)
         {
-            "exec", "discard", "multi", "watch", "quit", "reset"
+            "exec", "discard", "multi", "watch", "quit", "reset", "pepperx.scriptcontext", "pepperx.scriptdenials"
         };
 
         private static readonly HashSet<string> _ScriptCommandNames = new HashSet<string>(StringComparer.Ordinal)
         {
-            "eval", "eval_ro", "evalsha", "evalsha_ro", "script", "fcall", "fcall_ro", "function"
+            "eval", "eval_ro", "evalsha", "evalsha_ro", "script", "fcall", "fcall_ro", "function", "pepperx.scriptcontext", "pepperx.scriptdenials"
         };
 
         private readonly ConcurrentDictionary<Guid, RespConnectionState> _States = new ConcurrentDictionary<Guid, RespConnectionState>();
         private readonly ConcurrentDictionary<Guid, RespCommandQueue> _Queues = new ConcurrentDictionary<Guid, RespCommandQueue>();
         private readonly ConcurrentDictionary<string, bool> _KnownContainers = new ConcurrentDictionary<string, bool>();
+        private readonly ConcurrentDictionary<string, ScriptContext> _ScriptContexts = new ConcurrentDictionary<string, ScriptContext>(StringComparer.Ordinal);
+        private const int _MaxScriptContexts = 1024;
         private long _NextClientId = 0;
 
         private RespListener? _Listener;
@@ -237,7 +240,7 @@ namespace PepperX.Server.Api.Resp
             if (db.Scripts != null) _ScriptCluster = new ScriptCluster(db.Events, db.Nodes, _NodeId, logging);
             int states = Math.Max(Environment.ProcessorCount, _RespSettings.Scripting.MaxConcurrent);
             ScriptHost host = new ScriptHost(_Table, new RespScriptServer(this, _Server, _PubSub, logging), RespInfoBuilder.RedisVersion, states);
-            _Scripts = new ScriptAccess(new ScriptService(host, _RespSettings.Scripting, db.Scripts, _ScriptCluster, db.Functions, storage), String.Empty, null);
+            _Scripts = new ScriptAccess(new ScriptService(host, _RespSettings.Scripting, db.Scripts, _ScriptCluster, db.Functions, storage));
             // A script keeps its thread while it computes. With this many more threads at once, scripts cannot hold up the
             // commands of other clients, and the operating system divides the processors between them.
             ThreadPool.GetMinThreads(out int workers, out int completions);
@@ -476,7 +479,7 @@ namespace PepperX.Server.Api.Resp
             context.NoTouch = state.NoTouch;
             context.ContainerResolver = _Resolver;
             context.SharesBuffers = true;
-            context.Scripts = _Scripts;
+            context.Scripts = state.ScriptAccess ?? _Scripts;
             return context;
         }
 
@@ -580,7 +583,7 @@ namespace PepperX.Server.Api.Resp
         internal ScriptAccess ScriptAccessFor(RespConnectionState state)
         {
             ArgumentNullException.ThrowIfNull(state);
-            return _Scripts ?? throw new InvalidOperationException("Scripts are off.");
+            return state.ScriptAccess ?? _Scripts ?? throw new InvalidOperationException("Scripts are off.");
         }
 
         /// <summary>
@@ -630,7 +633,7 @@ namespace PepperX.Server.Api.Resp
             context.NoTouch = state.NoTouch;
             context.ContainerResolver = _Resolver;
             context.SharesBuffers = true;
-            context.Scripts = _Scripts;
+            context.Scripts = state.ScriptAccess ?? _Scripts;
             return context;
         }
 
@@ -746,6 +749,13 @@ namespace PepperX.Server.Api.Resp
                     case "reset":
                         ResetConnection(state);
                         reply = await _Server.ExecuteAsync(target, args, state, token).ConfigureAwait(false);
+                        break;
+                    case "pepperx.scriptcontext":
+                        state.ScriptAccess = RestrictedAccess(args[1]);
+                        reply = CommandReply.Ok;
+                        break;
+                    case "pepperx.scriptdenials":
+                        reply = Denials(state);
                         break;
                     case "script":
                     case "script|load":
@@ -959,11 +969,39 @@ namespace PepperX.Server.Api.Resp
         {
             // Redis makes room before every command. The script itself cannot, because it holds its container.
             if (_Store != null) HasMemoryFor();
+            UseScriptDatabases(context);
             context.Closing = state.Closing.Token;
             context.ScriptReplies = state.ScriptReplies ??= new ScriptReplyMemory();
             // The connection's reader goes on, so that it notices when the client leaves.
             await Task.Yield();
             return await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
+        }
+
+        // Other commands of the connection keep the databases of the server.
+        private static void UseScriptDatabases(DataTypeContext context)
+        {
+            if (context.Scripts?.Resolver != null) context.ContainerResolver = context.Scripts.Resolver;
+        }
+
+        private ScriptAccess RestrictedAccess(byte[] json)
+        {
+            // Many connections of a tenant send the same context.
+            string hash = Convert.ToHexStringLower(SHA256.HashData(json));
+            if (!_ScriptContexts.TryGetValue(hash, out ScriptContext? context))
+            {
+                context = ScriptContext.Parse(json);
+                if (_ScriptContexts.Count >= _MaxScriptContexts) _ScriptContexts.Clear();
+                _ScriptContexts[hash] = context;
+            }
+            return new ScriptAccess(_Scripts!.Service, context, context.Databases == null ? null : new RespScriptContextResolver(this, context.Databases), new ScriptDenials());
+        }
+
+        private static CommandReply Denials(RespConnectionState state)
+        {
+            List<CommandReply> replies = new List<CommandReply>();
+            foreach (ScriptDenial denial in state.ScriptAccess?.Denials?.Take() ?? new List<ScriptDenial>())
+                replies.Add(CommandReply.Arr(CommandReply.Bulk(denial.Command), CommandReply.Bulk(denial.Script), CommandReply.Int(denial.Count)));
+            return CommandReply.Arr(replies);
         }
 
         private async Task<CommandReply> WatchAsync(IReadOnlyList<byte[]> args, RespConnectionState state, CancellationToken token)
@@ -1057,7 +1095,11 @@ namespace PepperX.Server.Api.Resp
                     DataTypeCommand command = Parse(spec, q);
                     DataTypeContext context = await ContextAsync(state, database, containerName, token).ConfigureAwait(false);
                     context.CanBlock = false;
-                    if (command is ScriptCommand) hasScripts = true;
+                    if (command is ScriptCommand)
+                    {
+                        hasScripts = true;
+                        UseScriptDatabases(context);
+                    }
                     slotEntry.Add(entries.Count);
                     slotReply.Add(null);
                     slotSpec.Add(spec);

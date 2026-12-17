@@ -3,6 +3,7 @@ namespace Test.Shared.Suites
     using System;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.Linq;
     using System.Net;
     using System.Net.Http;
     using System.Threading;
@@ -241,7 +242,7 @@ namespace Test.Shared.Suites
                     Check.True(info.Contains("+fast\r\n", StringComparison.Ordinal) && info.Contains("+loading\r\n", StringComparison.Ordinal) && info.Contains("+stale\r\n", StringComparison.Ordinal), "flags: " + info);
                     Check.True(info.Contains("+@connection\r\n", StringComparison.Ordinal) && info.Contains("+@fast\r\n", StringComparison.Ordinal), "ACL categories: " + info);
                     string list = await c.CommandAsync("COMMAND", "LIST", "FILTERBY", "PATTERN", "pepperx.*").ConfigureAwait(false);
-                    Check.Equal("*1\r\n$14\r\npepperx.select\r\n", list, "COMMAND LIST");
+                    Check.Equal("*3\r\n$21\r\npepperx.scriptcontext\r\n$21\r\npepperx.scriptdenials\r\n$14\r\npepperx.select\r\n", String.Concat("*3\r\n", String.Join(String.Empty, list.Substring(4).Split("\r\n").Chunk(2).Where(pair => pair.Length == 2).OrderBy(pair => pair[1], StringComparer.Ordinal).Select(pair => pair[0] + "\r\n" + pair[1] + "\r\n"))), "COMMAND LIST");
                     string acl = await c.CommandAsync("COMMAND", "LIST", "FILTERBY", "ACLCAT", "connection").ConfigureAwait(false);
                     Check.True(acl.Contains("$14\r\npepperx.select\r\n", StringComparison.Ordinal), "ACLCAT connection");
                     string docs = await c.CommandAsync("COMMAND", "DOCS", "pepperx.select").ConfigureAwait(false);

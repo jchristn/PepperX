@@ -64,7 +64,7 @@ namespace PepperX.Server.Api.Resp
 
             using (ScriptSlot slot = await service.EnterAsync(access, token).ConfigureAwait(false))
             {
-                ScriptLimits limits = service.Limits();
+                ScriptLimits limits = service.Limits(access);
                 switch (spec.Name)
                 {
                     case "function|stats":
@@ -75,7 +75,7 @@ namespace PepperX.Server.Api.Resp
                         return CommandReply.Bulk(FunctionPayload.Encode((await service.Functions.CurrentAsync(access.Scope, limits, token).ConfigureAwait(false)).Libraries.Values));
                     default:
                         FunctionCatalog current = await service.Functions.CurrentAsync(access.Scope, limits, token).ConfigureAwait(false);
-                        FunctionEdit edit = await EditAsync(service, spec.Name, args, current, token).ConfigureAwait(false);
+                        FunctionEdit edit = await EditAsync(access, spec.Name, args, current, token).ConfigureAwait(false);
                         await service.Functions.ChangeAsync(access.Scope, edit.Apply, limits, token).ConfigureAwait(false);
                         return edit.Reply;
                 }
@@ -96,9 +96,9 @@ namespace PepperX.Server.Api.Resp
         internal async Task PrepareAsync(ScriptAccess access, string? name, IReadOnlyList<byte[]> args, ScriptBatch batch, CancellationToken token)
         {
             if (name != "function|load" && name != "function|delete" && name != "function|flush" && name != "function|restore") return;
-            FunctionCatalog current = batch.Functions ?? await access.Service.Functions.CurrentAsync(access.Scope, access.Service.Limits(), token).ConfigureAwait(false);
+            FunctionCatalog current = batch.Functions ?? await access.Service.Functions.CurrentAsync(access.Scope, access.Service.Limits(access), token).ConfigureAwait(false);
             batch.Functions = current;
-            FunctionCatalog changed = (await EditAsync(access.Service, name, args, current, token).ConfigureAwait(false)).Apply(current);
+            FunctionCatalog changed = (await EditAsync(access, name, args, current, token).ConfigureAwait(false)).Apply(current);
             foreach (FunctionLibrary library in changed.Libraries.Values)
             {
                 if (current.Libraries.GetValueOrDefault(library.Name) != library) batch.Count(library.Code);
@@ -120,9 +120,10 @@ namespace PepperX.Server.Api.Resp
             return new CommandException("ERR unknown subcommand or wrong number of arguments for '" + subcommand + "'. Try FUNCTION HELP.");
         }
 
-        private static async Task<FunctionEdit> EditAsync(ScriptService service, string name, IReadOnlyList<byte[]> args, FunctionCatalog current, CancellationToken token)
+        private static async Task<FunctionEdit> EditAsync(ScriptAccess access, string name, IReadOnlyList<byte[]> args, FunctionCatalog current, CancellationToken token)
         {
-            ScriptLimits limits = service.Limits();
+            ScriptService service = access.Service;
+            ScriptLimits limits = service.Limits(access);
             switch (name)
             {
                 case "function|load":

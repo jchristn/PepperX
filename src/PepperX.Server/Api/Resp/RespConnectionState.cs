@@ -158,6 +158,11 @@ namespace PepperX.Server.Api.Resp
         internal ScriptReplyMemory? ScriptReplies { get; set; } = null;
 
         /// <summary>
+        /// What the connection's scripts may do (<c>PEPPERX.SCRIPTCONTEXT</c>), or null for no rules.
+        /// </summary>
+        internal ScriptAccess? ScriptAccess { get; set; } = null;
+
+        /// <summary>
         /// The listener's identifier for the connection.
         /// </summary>
         public Guid ClientGuid { get; set; } = Guid.Empty;
@@ -217,6 +222,7 @@ namespace PepperX.Server.Api.Resp
             NoTouch = false;
             ResolvedContainer = null;
             ResolvedForIndex = -1;
+            ScriptAccess = null;
         }
 
         #endregion
