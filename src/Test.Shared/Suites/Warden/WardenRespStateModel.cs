@@ -6,6 +6,8 @@ namespace Test.Shared.Suites.Warden
     using System.IO;
     using System.Text;
     using System.Threading.Tasks;
+    using PepperX.Core.Resp;
+    using PepperX.Warden.Server.DataPlane.Resp;
 
     /// <summary>
     /// One random sequence of commands that change, or try to change, the state of a tenant's RESP connection. After every
@@ -91,9 +93,17 @@ namespace Test.Shared.Suites.Warden
 
                     List<byte[][]> batch = new List<byte[][]>();
                     int count = _Random.Next(2) == 0 ? 1 : _Random.Next(2, 6);
-                    for (int i = 0; i < count; i++) batch.Add(Next());
+                    List<byte[]> frames = new List<byte[]>();
+                    for (int i = 0; i < count; i++)
+                    {
+                        byte[][] args = Next();
+                        byte[] frame = _Random.Next(3) == 0 ? Inline(ref args) : RespWire.Command(args);
+                        batch.Add(args);
+                        frames.Add(frame);
+                    }
+
                     _Log.Add(Describe(batch));
-                    foreach (byte[][] args in batch) await client.SendAsync(args).ConfigureAwait(false);
+                    foreach (byte[] frame in frames) await client.SendRawAsync(frame).ConfigureAwait(false);
                     foreach (byte[][] args in batch)
                     {
                         failure = await ReadAsync(client, args).ConfigureAwait(false);
@@ -174,6 +184,32 @@ namespace Test.Shared.Suites.Warden
                 if (rest.StartsWith("$7\r\nmessage\r\n", StringComparison.Ordinal) || rest.StartsWith("$8\r\npmessage\r\n", StringComparison.Ordinal) || rest.StartsWith("$8\r\nsmessage\r\n", StringComparison.Ordinal)) continue;
                 return frame;
             }
+        }
+
+        // The same command as an inline request, at times with bytes that the node's parser reads differently. Then the arguments
+        // become what Warden reads.
+        private byte[] Inline(ref byte[][] args)
+        {
+            StringBuilder line = new StringBuilder();
+            foreach (byte[] arg in args)
+            {
+                if (line.Length > 0) line.Append(Pick(" ", "  ", "\t", " ", " ", " \v ", "\f", "\0"));
+                bool plain = arg.Length > 0 && Array.TrueForAll(arg, b => Char.IsAsciiLetterOrDigit((char)b) || b == (byte)'.');
+                if (plain && _Random.Next(2) == 0)
+                {
+                    line.Append(Encoding.ASCII.GetString(arg));
+                    continue;
+                }
+
+                line.Append('"');
+                foreach (byte b in arg) line.Append("\\x").Append(b.ToString("x2", CultureInfo.InvariantCulture));
+                line.Append('"');
+            }
+
+            byte[] frame = Encoding.Latin1.GetBytes(line.Append(Pick("\r\n", "\n", " \r\n")).ToString());
+            if (RespRequestParser.TryParse(frame, out List<byte[]> read, out int consumed, out long _, out string? _) != RespParseStatusEnum.Complete || consumed != frame.Length || read.Count == 0) return RespWire.Command(args);
+            args = read.ToArray();
+            return frame;
         }
 
         private byte[][] Next()
