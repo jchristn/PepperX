@@ -553,7 +553,8 @@ running the script again is safe. Plain retries can deadlock again, so:
 - From the fourth attempt on, scripts also take one script lock shared by all databases and nodes, so they run one after another. A
   `MULTI` with scripts does the same. Only the 14th attempt can still lose a deadlock.
 - One deadline and one kill cover all attempts and all waits for locks. Statistics and `redis.log` show only the attempt that counts.
-- When attempts run out, reply `ERR the script could not run because of conflicting transactions; retry`.
+- Lost locks and other conflicts are counted separately: the fourth other conflict ends the script, and 14 runs are the limit for both
+  together. The reply is then `ERR the script could not run because of conflicting transactions; retry`.
 - Retries re-run the script from the start with a new clock and random seed. Tell script authors about this in the docs.
 
 **What isolation this gives.** Every key command locks its key before reading and holds the lock to commit, including
@@ -1498,13 +1499,21 @@ Log:
     succeeded against 8 to 45 before), but a script that gave way escaped its time limit and `SCRIPT KILL` while it waited for locks. Being
     fixed, with the stall of other commands while a script waits for memory. The slow `GET` beside `HSET` on an indexed hash (E11) was the
     garbage collector: each `HSET` indexed the whole hash again. The shared path stays off.
-  - Those findings fixed, 2026-12-17 (separate agent; independent review of the fixes under way): one deadline and kill over all
+  - Those findings fixed, 2026-12-17 (separate agent): one deadline and kill over all
     attempts (a 1,000 ms limit now ends the script at 1,006 to 1,016 ms); waits for memory happen outside the locks, 1 s at most
     (`GET`s in 2 s beside a long script: 194 before, about 50,000 after); serial attempts give way, 14 runs at most (two nodes, 48
     workers, keys in random order: 2, 10, 23 deadlocks before, 0, 1, 4 after, and no conflict errors); effects shown once; LFU reads
     counted once; the search index takes only what changed (512 `HSET` on a large hash: 30 s and 10.9 GB before, 55 ms and 8 MB after).
-    Known limits: a `SET` that starts just below the memory limit can still wait 50 ms under its key lock and then get `OOM` (read in
-    the code, not tested); a changed text field makes all text fields be read again; JSON documents are indexed whole.
+    Known limits: a `SET` that starts just below the memory limit can still wait 50 ms under its key lock and then get `OOM` (measured:
+    54 ms, and a `GET` of the same key waits 44 ms); a changed text field makes all text fields be read again; JSON documents are indexed whole.
+  - Review of those fixes, 2026-12-17: four findings, all fixed. Held-back statistics kept script arguments (300 `ECHO` of 1 MiB: 303 MiB
+    before, 6 after); scripts that add no data waited for memory (1,020 ms before, 10 after), and a `MULTI` waited once per command
+    (3,005 ms before, 1,003 after); a script could not be killed after a failed commit; lost locks used up the attempts for other conflicts.
+  - What a Durable script holds until the commit (string values, messages, events, rows of deleted keys) counts toward `MaxMemoryBytes` and
+    `MaxTotalMemoryBytes`, shared by all scripts of a `MULTI`. Replaced and deleted values are freed at once. 300 MiB written: peak heap
+    338 to 59 MiB (300 keys, stopped) and 303 to 12 MiB (one key). By calculation, `FLUSHDB` in a Durable script stops above roughly 35,000
+    keys. `VADD` in scripts no longer keeps a copy of the set per call. Open: large values built by plain `SETRANGE` in a `MULTI` have no
+    such limit. Independent review under way.
   - Open: `WARDEN.md`, the trial through Warden, its report in `user-testing/`, and the version in the README and Docker Hub pages.
 
 ## Rollout
