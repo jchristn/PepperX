@@ -721,7 +721,8 @@ namespace PepperX.Core.DataTypes.SortedSets
             if (!countGiven && request.Selection == SortedSetMoveSelectionEnum.Score) request.Count = Int64.MaxValue;
             DataTypeCommand command = new DataTypeCommand<SortedSetMoveRequest, SortedSetEntriesResult>(spec, request,
                 (e, c, r, t) => e.SortedSetMoveAsync(c, r, t), SortedSetReplies.Move);
-            if (blocking) command.BlockTimeoutSeconds = timeout;
+            // Nothing can move from a key to itself, so Redis does not wait for it.
+            if (blocking && request.Source != request.Destination) command.BlockTimeoutSeconds = timeout;
             return command;
         }
 

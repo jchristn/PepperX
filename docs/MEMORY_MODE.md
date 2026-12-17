@@ -699,8 +699,8 @@ What a Redis user is most likely to meet in Memory mode:
 - **Memory is accounted, not measured.** `used_memory` is the formula above, not allocator bytes, so
   the point at which eviction starts differs from Redis for the same data: PepperX holds more keys
   under the same limit. See [Compared with Redis's accounting](#compared-with-rediss-accounting).
-- **`HINCRBYFLOAT` and `INCRBYFLOAT`** use 64-bit doubles where Redis uses long double, so results
-  can differ in the last digits.
+- **`HINCRBYFLOAT` and `INCRBYFLOAT`** add in decimal where Redis uses long double, so only
+  results beyond about 7.9e28 can differ, in the last digits.
 - **`stream-node-max-entries`** and **`stream-node-max-bytes`** are read live, as in Redis, but
   changing either also re-lays existing streams for approximate trimming, `XINFO`, and `DUMP`, where
   Redis keeps the node boundaries it already has. `CONFIG SET stream-node-max-entries` accepts 0 to

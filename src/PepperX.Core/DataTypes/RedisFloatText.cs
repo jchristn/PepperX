@@ -1,4 +1,4 @@
-namespace PepperX.Core.Database.Postgresql
+namespace PepperX.Core.DataTypes
 {
     using System;
     using System.Globalization;
@@ -20,13 +20,14 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         /// <param name="currentText">Current stored text, or null for a missing key.</param>
         /// <param name="current">Current value as a double.</param>
+        /// <param name="deltaText">The increment as the client wrote it, or null. A double alone loses digits of long integers.</param>
         /// <param name="delta">Increment.</param>
         /// <returns>Text.</returns>
-        internal static byte[] Add(byte[]? currentText, double current, double delta)
+        internal static byte[] Add(byte[]? currentText, double current, byte[]? deltaText, double delta)
         {
             decimal a;
             decimal b;
-            if (ToDecimal(currentText, current, out a) && ToDecimal(null, delta, out b))
+            if (ToDecimal(currentText, current, out a) && ToDecimal(deltaText, delta, out b))
             {
                 try
                 {

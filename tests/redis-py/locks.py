@@ -64,17 +64,22 @@ def stolen_lock(r, other):
 def contention(r, other):
     key = prefix + "n"
     r.set(key, 0)
+    errors = []
 
     def work(c):
-        for _ in range(10):
-            with c.lock(prefix + "g", timeout=20, sleep=0.005):
-                c.set(key, int(c.get(key)) + 1)
+        try:
+            for _ in range(10):
+                with c.lock(prefix + "g", timeout=20, sleep=0.005):
+                    c.set(key, int(c.get(key)) + 1)
+        except Exception as e:  # a thread's own traceback would not fail the check
+            errors.append(e)
 
     threads = [threading.Thread(target=work, args=(c,)) for c in (r, other) * 4]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
+    assert not errors, errors
     assert r.get(key) == b"80", r.get(key)
 
 

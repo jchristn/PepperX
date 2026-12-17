@@ -571,8 +571,8 @@ front PepperX, leave it off.
   compare options (`IFEQ` and related). `DELEX` and `DIGEST` use the same XXH3 digest as Redis.
 - The `INCR` family is atomic in both modes, across all nodes in Durable mode. (Before 0.2.0 it was a
   compare-and-swap loop; `Resp.CasRetryCount` is no longer used.)
-- `INCRBYFLOAT` uses 64-bit doubles where Redis uses long double, so results can differ from Redis in
-  the last digits.
+- `INCRBYFLOAT` adds in decimal (28 digits, 17 of them after the point) where Redis uses long double, so `0.1` plus `0.2` is
+  `0.3` and 64-bit integers stay exact. Results beyond about 7.9e28 are added as 64-bit doubles and can differ in the last digits.
 - **Durable mode:** a string is an immutable extent file. Every change (`APPEND`, `SETRANGE`, `INCR`,
   `SETBIT`, and the rest) writes a new file of the whole value, so repeatedly appending to a large
   string costs the full length each time. Strings are cached per container; see
@@ -658,7 +658,7 @@ fields and set members with their own TTLs are removed the same way.
 Hash field expiry: `HEXPIRE`, `HPEXPIRE`, `HEXPIREAT`, `HPEXPIREAT`, `HTTL`, `HPTTL`, `HEXPIRETIME`,
 `HPEXPIRETIME`, `HPERSIST`
 
-- `HINCRBYFLOAT` uses 64-bit doubles, as `INCRBYFLOAT` does.
+- `HINCRBYFLOAT` adds as `INCRBYFLOAT` does.
 - When active expiry removes a hash's last field, PepperX publishes `hexpired` then `del`, as Redis
   does.
 - Lazily expired fields notify only what Redis 8.12.1 does. A command that names an expired field
@@ -1183,7 +1183,7 @@ Everything not listed here is intended to match Redis 8.12.1, and the parity sui
 
 Both modes:
 
-- `INCRBYFLOAT` and `HINCRBYFLOAT` use 64-bit doubles.
+- `INCRBYFLOAT` and `HINCRBYFLOAT` add in decimal, and as 64-bit doubles beyond about 7.9e28.
 - `WAIT`, `EVAL`, and the rest of [Not supported](#not-supported).
 - `FT.*` indexes are per container: they are created in database 0 and only visible from database 0.
   `FT.SUG*` is refused; see [`SEARCH.md`](SEARCH.md#differences-from-redis) for the rest.
