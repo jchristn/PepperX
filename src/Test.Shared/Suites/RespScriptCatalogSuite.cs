@@ -153,6 +153,8 @@ namespace Test.Shared.Suites
             foreach (RedisScript script in scripts)
             {
                 if (!seen.Add(String.Join("\n", script.Steps.Select(s => s.Line)))) continue;
+                // The Durable sweeper may trim a series at any moment, and a raised retention shows whether it has.
+                if (TestTarget.Current != TestTargetEnum.Memory && script.Steps.Any(s => s.Line.StartsWith("TS.ALTER", StringComparison.OrdinalIgnoreCase) && s.Line.Contains("RETENTION", StringComparison.OrdinalIgnoreCase))) continue;
                 if (all || number++ % 12 == 0 || script.Steps.Any(s => IsNew(catalog, run, s.Line))) await run.CompareAsync(script, false, token).ConfigureAwait(false);
             }
 

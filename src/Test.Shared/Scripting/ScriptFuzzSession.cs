@@ -116,11 +116,12 @@ namespace Test.Shared.Scripting
                         : Commands(LuaScriptGenerator.Prelude + source, new List<string> { _Prefix }, new string[] { _Label }, generator.Roll(100), out how);
                     _History.Add(how + (_Declared ? " " + String.Join(" ", declared.Keys) : String.Empty) + ":\n" + source);
                     if (_Declared && _Host.Compile(Encoding.Latin1.GetBytes(source), new ScriptLimits(), token).Code.ExclusiveReason == null) Shared++;
-                    string[] replies = await BothAsync(redis, pepperx, client => SendAsync(client, commands), token).ConfigureAwait(false);
+                    string actual = await SendAsync(pepperx, commands).ConfigureAwait(false);
                     Ran++;
+                    // Redis has no such limit: a value that doubles at every step takes all memory of its host.
+                    if (actual.Contains("bytes of memory. script:", StringComparison.Ordinal)) return null;
+                    string[] replies = new string[] { await SendAsync(redis, commands).ConfigureAwait(false), actual };
                     if (replies[0].Contains("\r\n-", StringComparison.Ordinal)) Errors++;
-                    // Redis has no such limit, and the keys may differ from here on.
-                    if (replies[1].Contains("bytes of memory. script:", StringComparison.Ordinal)) return null;
                     if (replies[0] != replies[1]) return Describe(i, "reply", replies[0], replies[1], 1);
                     if (i % _StateEvery != _StateEvery - 1) continue;
                     string[] states = await BothAsync(redis, pepperx, StateAsync, token).ConfigureAwait(false);
@@ -134,10 +135,17 @@ namespace Test.Shared.Scripting
             }
             finally
             {
-                foreach (RawResp client in new RawResp[] { redis, pepperx })
+                try
                 {
-                    await client.CommandAsync("FUNCTION", "DELETE", _Label).ConfigureAwait(false);
-                    await client.CommandAsync(new string[] { "DEL" }.Concat(_Keys).ToArray()).ConfigureAwait(false);
+                    foreach (RawResp client in new RawResp[] { redis, pepperx })
+                    {
+                        await client.CommandAsync("FUNCTION", "DELETE", _Label).ConfigureAwait(false);
+                        await client.CommandAsync(new string[] { "DEL" }.Concat(_Keys).ToArray()).ConfigureAwait(false);
+                    }
+                }
+                catch (System.IO.IOException)
+                {
+                    // The exception that ended the session says more.
                 }
             }
         }

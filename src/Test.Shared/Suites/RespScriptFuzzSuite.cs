@@ -24,6 +24,7 @@ namespace Test.Shared.Suites
         private const int FixedSeeds = 8;
         private const int SeedBase = 812100;
         private const int MaxDifferences = 25;
+        private const int _SeedsPerRound = 1000;
 
         // Scripts cut down from what random ones found.
         private static readonly string[] _Text = new string[]
@@ -214,6 +215,14 @@ namespace Test.Shared.Suites
             Check.True(differences.Count == 0, differences.Count + " scripts differ from Redis:" + Environment.NewLine + String.Join(Environment.NewLine, differences));
         }
 
+        // SCRIPT LOAD keeps its scripts for good, and a long run would fill Resp.Scripting.MaxCacheBytes and Redis's memory.
+        // So two long runs must not use one Redis at the same time.
+        private static async Task FlushAsync(string endpoint, CancellationToken token)
+        {
+            using RawResp client = await RawResp.ConnectAsync(endpoint, token).ConfigureAwait(false);
+            Check.Equal("+OK\r\n", await client.CommandAsync("SCRIPT", "FLUSH").ConfigureAwait(false), "SCRIPT FLUSH");
+        }
+
         private static async Task RunAsync(string endpoint, int seed, int seconds, int workers, CancellationToken token)
         {
             Stopwatch clock = Stopwatch.StartNew();
@@ -222,20 +231,28 @@ namespace Test.Shared.Suites
             long scripts = 0;
             long errors = 0;
             long shared = 0;
-            await Task.WhenAll(Enumerable.Range(0, workers).Select(_ => Task.Run(async () =>
+            do
             {
-                do
+                int last = next + _SeedsPerRound;
+                await Task.WhenAll(Enumerable.Range(0, workers).Select(_ => Task.Run(async () =>
                 {
-                    ScriptFuzzSession session = new ScriptFuzzSession(Interlocked.Increment(ref next), endpoint);
-                    string? difference = await session.RunAsync(token).ConfigureAwait(false);
-                    Interlocked.Add(ref scripts, session.Ran);
-                    Interlocked.Add(ref errors, session.Errors);
-                    Interlocked.Add(ref shared, session.Shared);
-                    if (difference == null) continue;
-                    lock (differences) differences.Add(difference);
-                }
-                while (clock.Elapsed < TimeSpan.FromSeconds(seconds) && differences.Count < MaxDifferences);
-            }, token))).ConfigureAwait(false);
+                    do
+                    {
+                        ScriptFuzzSession session = new ScriptFuzzSession(Interlocked.Increment(ref next), endpoint);
+                        string? difference = await session.RunAsync(token).ConfigureAwait(false);
+                        Interlocked.Add(ref scripts, session.Ran);
+                        Interlocked.Add(ref errors, session.Errors);
+                        Interlocked.Add(ref shared, session.Shared);
+                        if (difference == null) continue;
+                        lock (differences) differences.Add(difference);
+                    }
+                    while (clock.Elapsed < TimeSpan.FromSeconds(seconds) && differences.Count < MaxDifferences && Volatile.Read(ref next) < last);
+                }, token))).ConfigureAwait(false);
+                if (next < last) continue;
+                await FlushAsync(endpoint, token).ConfigureAwait(false);
+                await FlushAsync(RedisReference.Endpoint, token).ConfigureAwait(false);
+            }
+            while (clock.Elapsed < TimeSpan.FromSeconds(seconds) && differences.Count < MaxDifferences);
             if (seconds > 0) Console.WriteLine("Script fuzz: " + scripts + " scripts (" + errors + " with an error reply, " + shared + " on the shared path when it is on), seeds " + seed + " to " + next + ", " + differences.Count + " differences");
             Check.True(differences.Count == 0, differences.Count + " sessions differ from Redis:" + Environment.NewLine + String.Join(Environment.NewLine, differences));
             if (scripts > 1000) Check.True(shared * 8 > scripts, "only " + shared + " of " + scripts + " scripts can use the shared path");

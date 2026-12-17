@@ -99,3 +99,7 @@ FT.SUGGET {p}sug hel
 FT.SUGLEN {p}sug
 FT.SUGDEL {p}sug hello
 FT.DROPINDEX {p}i
+
+TS.ADD {p}ts 1 5
+TS.DECRBY {p}ts 2 TIMESTAMP 3
+TS.RANGE {p}ts - +
