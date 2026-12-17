@@ -21,6 +21,11 @@ namespace PepperX.Core.Memory
         internal bool Writer { get; }
 
         /// <summary>
+        /// Whether the caller gives up when a script has held the stripe for too long.
+        /// </summary>
+        internal bool LeavesWhenBusy { get; set; } = false;
+
+        /// <summary>
         /// Completed when the caller holds the lock; canceled when its token fired while it waited.
         /// </summary>
         internal TaskCompletionSource<bool> Source { get; }

@@ -72,13 +72,17 @@ namespace Test.Shared.Suites
                 "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
                 "local call = redis.call return call('set', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2])",
                 "local key, limit = KEYS[1], tonumber(ARGV[1]) local n = redis.call('incr', key) if n == 1 then redis.call('expire', key, limit) end return n",
-                "local a, b = unpack(KEYS) return redis.call('rename', a, b)",
+                "local a, b = unpack(KEYS) return redis.call('smove', a, b, 'x')",
                 "return redis.call('del', unpack(KEYS))",
                 "return redis.call('sadd', KEYS[1], unpack(ARGV))",
                 "return redis.call('mset', KEYS[1], ARGV[1], KEYS[2], ARGV[2])",
                 "for i, key in ipairs(KEYS) do redis.call('set', key, ARGV[i]) end",
                 "for _, value in ipairs(ARGV) do redis.call('rpush', KEYS[1], value) end",
-                "for i = 1, #ARGV, 2 do redis.call('hset', KEYS[1], ARGV[i], ARGV[i + 1]) end",
+                "for i = 1, #ARGV, 2 do redis.call('zadd', KEYS[1], ARGV[i], ARGV[i + 1]) end",
+                "for i, key in ipairs(KEYS) do if redis.call('get', key) == ARGV[1] then redis.pcall('del', key) end end",
+                "for i = 1, #KEYS do if redis.call('get', KEYS[i]) == ARGV[1] then return i end end",
+                "for i = 1, 64 do redis.call('incr', KEYS[1]) end",
+                "return {redis.call('smembers', KEYS[1]), redis.call('lpop', KEYS[2]), redis.call('hgetall', KEYS[1])}",
                 "for i = #KEYS, 1, -1 do redis.call('del', KEYS[i]) end",
                 "local t = {1, 2, x = KEYS[1], [ARGV[1]] = 2} t.y = {z = 1} t.y.z = 3 return cjson.encode(t)",
                 "local ok, e = pcall(redis.call, 'incr', KEYS[1]) return {ok, e}",
@@ -140,7 +144,29 @@ namespace Test.Shared.Suites
                 "return redis.call('mset', KEYS[1], 'v', 'x', 'v')",
                 "return redis.call('get', ...)",
                 "return redis.call('get', unpack(ARGV))",
-                "return redis.call('rename', KEYS[1], 'x')",
+                "return redis.call('rename', KEYS[1], KEYS[2])",
+                "return redis.call('renamenx', KEYS[1], KEYS[2])",
+                "return redis.call('restore', KEYS[1], 0, ARGV[1])",
+                "for i = 1, 65 do end",
+                "for i = -5, 2 do end",
+                "for i, key in ipairs(KEYS) do redis.call('smembers', key) end",
+                "for i = 1, 9 do redis.call('smembers', KEYS[1]) end",
+                "for i = 1, 9 do redis.call('get', KEYS[1]) end",
+                "for i = 1, #KEYS do i = 1 redis.call('get', KEYS[i]) end",
+                "for i, key in ipairs(KEYS) do local i = 1 redis.call('get', KEYS[i]) end",
+                "for i, key in ipairs(ARGV) do redis.call('get', KEYS[1]) end",
+                "for i, key in ipairs(KEYS) do redis.call('get', key, redis.call('zrange', KEYS[1], 0, -1)) end",
+                "for i = 1, #ARGV, 2 do redis.call('hset', KEYS[1], ARGV[i], ARGV[i + 1]) end",
+                "local s = 'x' for i = 1, 64 do s = s .. s end return #s",
+                "local s = 'x' for i = 1, 64 do s = s:upper() end return #s",
+                "for i = 1, 64 do redis.sha1hex(ARGV[1]) end",
+                "local f = redis.sha1hex for i = 1, 64 do f(ARGV[1]) end",
+                "for i = 1, 64 do pcall(cjson.decode, ARGV[1]) end",
+                "for i = 1, 9 do redis.call('publish', ARGV[1], 'x') end",
+                String.Concat(Enumerable.Repeat("redis.call('smembers', KEYS[1]) ", 9)),
+                String.Concat(Enumerable.Repeat("redis.call('incr', KEYS[1]) ", 513)),
+                String.Concat(Enumerable.Repeat("for i = 1, 2 do redis.call('incr', KEYS[1]) end ", 9)),
+                "local s = 'x' " + String.Concat(Enumerable.Repeat("s = s .. s ", 17)),
                 "return redis.call('keys', '*')",
                 "return redis.call('scan', 0)",
                 "return redis.call('dbsize')",
@@ -550,9 +576,10 @@ namespace Test.Shared.Suites
         {
             using (EngineHarness harness = new EngineHarness(MemoryTestHelper.NewStore(256L * 1024 * 1024, "noeviction")))
             {
-                ScriptHost host = NewHost(new TestScriptServer());
-                byte[][] arguments = Enumerable.Range(0, 60000).Select(i => Encoding.UTF8.GetBytes("a" + i)).ToArray();
-                ScriptDefinition reader = Compile(host, "for _, v in ipairs(ARGV) do redis.call('get', KEYS[1]) end return 'done'", true);
+                // A script that shares is short, so each command takes a moment here.
+                ScriptHost host = NewHost(new TestScriptServer { OnRecord = (spec, args) => Thread.Sleep(1) });
+                byte[][] arguments = Enumerable.Range(0, ScriptSharingLimits.MaxRounds).Select(i => Encoding.UTF8.GetBytes("a" + i)).ToArray();
+                ScriptDefinition reader = Compile(host, "for _, v in ipairs(ARGV) do redis.call('exists', KEYS[1]) end return 'done'", true);
                 ScriptDefinition writer = Compile(host, "for _, v in ipairs(ARGV) do redis.call('rpush', KEYS[1], v) end return 'done'", true);
                 ScriptLimits unlimited = new ScriptLimits { MaxDuration = TimeSpan.FromMinutes(2), MaxCommands = 1000000 };
 

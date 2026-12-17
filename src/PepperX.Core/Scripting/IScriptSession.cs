@@ -34,6 +34,12 @@ namespace PepperX.Core.Scripting
         bool HasWritten { get; }
 
         /// <summary>
+        /// Whether the server was out of memory, and could evict nothing, before the script started. Redis settles this once, so
+        /// it does not change while the script runs. Always false in Durable mode.
+        /// </summary>
+        bool IsOverMemoryLimit { get; }
+
+        /// <summary>
         /// The context the script's commands run in: the caller's, with the clock fixed, blocking off, and the database that the
         /// script has selected. The host may change its reply protocol between commands.
         /// </summary>

@@ -30,6 +30,16 @@ namespace PepperX.Core.Scripting
         /// </summary>
         internal string? ExclusiveReason { get; }
 
+        /// <summary>
+        /// Whether a script that may share its database uses commands or functions whose time grows with a value.
+        /// </summary>
+        internal bool ReadsWholeValues { get; init; } = false;
+
+        /// <summary>
+        /// Whether it has a loop over <c>ARGV</c>.
+        /// </summary>
+        internal bool LoopsOverArguments { get; init; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

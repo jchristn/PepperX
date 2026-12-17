@@ -90,6 +90,7 @@ namespace Test.Shared
                     MemoryContainerGateSuite.Build(),
                     MemoryScriptEngineSuite.Build(),
                     ScriptSharingSuite.Build(),
+                    ScriptSharedPathSuite.Build(),
                     TimeSeriesReferenceSuite.Build(),
                     TimeSeriesEngineSuite.Build(),
                     ContainerCacheSettingsValidationSuite.Build(),

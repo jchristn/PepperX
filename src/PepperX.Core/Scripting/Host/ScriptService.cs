@@ -153,7 +153,7 @@ namespace PepperX.Core.Scripting.Host
             ArgumentNullException.ThrowIfNull(command);
             ScriptDefinition script = await FindAsync(access, command, batch, token).ConfigureAwait(false);
             // Decided once: a transaction takes its locks by this before the script runs.
-            command.IsShared = _Settings.SharedPathEnabled && script.Code.ExclusiveReason == null;
+            command.ExclusiveReason = script.Code.ExclusiveReason ?? (_Settings.SharedPathEnabled ? ScriptSharingLimits.ExclusiveReason(script.Code, command.Script.Keys, command.Script.Arguments) : "Resp.Scripting.SharedPathEnabled is off");
             return script;
         }
 
@@ -506,8 +506,9 @@ namespace PepperX.Core.Scripting.Host
                     if (engine.Mode != ServerModeEnum.Durable)
                     {
                         // Why it held the whole database, so that its author can change that.
-                        activity.SetTag("pepperx.script.shared", command.IsShared);
-                        if (!command.IsShared) activity.SetTag("pepperx.script.exclusive_reason", script.Code.ExclusiveReason ?? "Resp.Scripting.SharedPathEnabled is off");
+                        string? reason = command.ExclusiveReason ?? call.ExclusiveReason;
+                        activity.SetTag("pepperx.script.shared", reason == null);
+                        if (reason != null) activity.SetTag("pepperx.script.exclusive_reason", reason);
                     }
                     activity.SetTag("pepperx.outcome", outcome);
                     activity.SetTag("pepperx.script.commands", result?.Commands ?? 0);

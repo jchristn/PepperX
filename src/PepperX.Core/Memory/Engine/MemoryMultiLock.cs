@@ -47,6 +47,8 @@ namespace PepperX.Core.Memory.Engine
         private int[] _Stripes;
         private bool _Shared = false;
         private bool _Released = false;
+        private MemoryScriptHold? _Hold = null;
+        private List<MemoryContainer>? _Rooms = null;
 
         #endregion
 
@@ -128,6 +130,18 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
+        /// Record a container whose <see cref="MemoryScriptRoom"/> was entered for a script.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="hold">The script's hold.</param>
+        internal void AddRoom(MemoryContainer container, MemoryScriptHold hold)
+        {
+            _Hold = hold;
+            _Rooms ??= new List<MemoryContainer>();
+            _Rooms.Add(container);
+        }
+
+        /// <summary>
         /// Whether a stripe is held by this lock.
         /// </summary>
         /// <param name="stripe">Stripe.</param>
@@ -144,10 +158,16 @@ namespace PepperX.Core.Memory.Engine
         {
             if (_Released || ReferenceEquals(this, _None)) return;
             _Released = true;
+            _Hold?.End();
             if (_Store != null && _Stripes.Length > 0)
             {
                 if (_Shared) _Store.Locks.ReleaseAllRead(_Stripes);
                 else _Store.Locks.ReleaseAll(_Stripes);
+            }
+
+            if (_Rooms != null)
+            {
+                foreach (MemoryContainer container in _Rooms) container.Gate.Room.ExitScript(_Hold!);
             }
 
             for (int i = _WriteGates.Count - 1; i >= 0; i--) _WriteGates[i].Gate.ExitWrite();

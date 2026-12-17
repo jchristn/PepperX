@@ -15,12 +15,6 @@ namespace PepperX.Core.Scripting.Host
     public interface IScriptServerCommands
     {
         /// <summary>
-        /// Whether memory is over the limit, so that commands that can use more memory are refused.
-        /// </summary>
-        /// <returns>True when over the limit.</returns>
-        bool IsOverMemoryLimit();
-
-        /// <summary>
         /// Run a command that the engine does not run. The host has already checked its arguments and permissions, and answers
         /// <c>PING</c>, <c>ECHO</c>, <c>TIME</c>, and <c>SELECT</c> itself.
         /// </summary>

@@ -5,14 +5,30 @@ namespace PepperX.Core.Scripting.Host
 
     /// <summary>
     /// The commands that a script on the shared path may call, and which of their arguments are keys. A command is here only
-    /// when it touches no other key, never the whole container, and does not take much longer than its data needs. A command
-    /// that is missing only makes the script run alone in its database.
+    /// when it touches no other key and never the whole container. A command that is missing only makes the script run alone in its
+    /// database. <c>RENAME</c>, <c>RENAMENX</c>, and <c>RESTORE</c> are missing because they also use the time series that
+    /// compaction rules link to their keys.
     /// </summary>
     internal static class ScriptKeyLayouts
     {
         #region Private-Members
 
         private static readonly Dictionary<string, ScriptKeyLayoutEnum> _Layouts = Create();
+
+        // Their time does not depend on what the key holds. Writes to hashes are not here, because a search index reads the whole
+        // hash again after each.
+        private static readonly HashSet<string> _Loop = Names(
+            "PING ECHO TIME EXISTS TOUCH DEL UNLINK SET SETNX SETEX PSETEX INCR INCRBY INCRBYFLOAT DECR DECRBY STRLEN TYPE"
+            + " EXPIRE PEXPIRE EXPIREAT PEXPIREAT TTL PTTL EXPIRETIME PEXPIRETIME PERSIST"
+            + " HLEN HEXISTS LLEN LPUSH RPUSH LPUSHX RPUSHX SCARD SISMEMBER SADD SREM ZCARD ZSCORE ZADD ZREM ZINCRBY XLEN");
+
+        private static readonly HashSet<string> _Small = Names(
+            "PUBLISH HSET HSETNX HMSET HDEL HINCRBY HINCRBYFLOAT HEXPIRE HPEXPIRE HEXPIREAT HPEXPIREAT HTTL HPTTL HEXPIRETIME HPEXPIRETIME"
+            + " HPERSIST HSTRLEN SMISMEMBER ZMSCORE ZRANK ZREVRANK PFADD GEOADD GEOPOS GEODIST GEOHASH XACK XDEL MSET MSETNX");
+
+        private static readonly HashSet<string> _Single = Names("GET GETSET GETDEL GETEX HGET HMGET HGETDEL HGETEX LMOVE RPOPLPUSH SMOVE");
+
+        private static readonly HashSet<string> _Pops = Names("LPOP RPOP SPOP ZPOPMIN ZPOPMAX SRANDMEMBER HRANDFIELD ZRANDMEMBER");
 
         #endregion
 
@@ -60,9 +76,29 @@ namespace PepperX.Core.Scripting.Host
             }
         }
 
+        /// <summary>
+        /// How the time of a command depends on what its keys hold.
+        /// </summary>
+        /// <param name="name">Upper-case name.</param>
+        /// <param name="arguments">Arguments after the name.</param>
+        /// <returns>The class.</returns>
+        internal static ScriptCommandCostEnum Cost(string name, int arguments)
+        {
+            if (_Loop.Contains(name)) return ScriptCommandCostEnum.Constant;
+            if (_Small.Contains(name)) return ScriptCommandCostEnum.Small;
+            // Without a count they give one member.
+            if (_Single.Contains(name) || (arguments == 1 && _Pops.Contains(name))) return ScriptCommandCostEnum.Element;
+            return ScriptCommandCostEnum.Value;
+        }
+
         #endregion
 
         #region Private-Methods
+
+        private static HashSet<string> Names(string names)
+        {
+            return new HashSet<string>(names.Split(' '), StringComparer.Ordinal);
+        }
 
         private static Dictionary<string, ScriptKeyLayoutEnum> Create()
         {
@@ -70,7 +106,7 @@ namespace PepperX.Core.Scripting.Host
             Add(layouts, ScriptKeyLayoutEnum.None, "PING ECHO TIME PUBLISH");
             Add(layouts, ScriptKeyLayoutEnum.First,
                 "GET SET SETNX SETEX PSETEX GETSET GETDEL GETEX APPEND STRLEN INCR INCRBY INCRBYFLOAT DECR DECRBY GETRANGE SETRANGE SUBSTR"
-                + " EXPIRE PEXPIRE EXPIREAT PEXPIREAT TTL PTTL EXPIRETIME PEXPIRETIME PERSIST TYPE DUMP RESTORE"
+                + " EXPIRE PEXPIRE EXPIREAT PEXPIREAT TTL PTTL EXPIRETIME PEXPIRETIME PERSIST TYPE DUMP"
                 + " SETBIT GETBIT BITCOUNT BITPOS BITFIELD BITFIELD_RO PFADD"
                 + " HGET HSET HSETNX HMGET HMSET HGETALL HKEYS HVALS HLEN HEXISTS HDEL HINCRBY HINCRBYFLOAT HSTRLEN HRANDFIELD HSCAN"
                 + " HEXPIRE HPEXPIRE HEXPIREAT HPEXPIREAT HTTL HPTTL HEXPIRETIME HPEXPIRETIME HPERSIST HGETDEL HGETEX HSETEX"
@@ -80,7 +116,7 @@ namespace PepperX.Core.Scripting.Host
                 + " ZRANGEBYLEX ZREVRANGEBYLEX ZREMRANGEBYSCORE ZREMRANGEBYRANK ZREMRANGEBYLEX ZPOPMIN ZPOPMAX ZRANDMEMBER ZSCAN"
                 + " GEOADD GEOPOS GEODIST GEOHASH GEOSEARCH"
                 + " XADD XLEN XRANGE XREVRANGE XDEL XTRIM XACK XPENDING XCLAIM XAUTOCLAIM");
-            Add(layouts, ScriptKeyLayoutEnum.FirstTwo, "RENAME RENAMENX LMOVE RPOPLPUSH SMOVE ZRANGESTORE GEOSEARCHSTORE");
+            Add(layouts, ScriptKeyLayoutEnum.FirstTwo, "LMOVE RPOPLPUSH SMOVE ZRANGESTORE GEOSEARCHSTORE");
             Add(layouts, ScriptKeyLayoutEnum.All, "DEL UNLINK EXISTS TOUCH MGET SINTER SUNION SDIFF SINTERSTORE SUNIONSTORE SDIFFSTORE PFCOUNT PFMERGE");
             Add(layouts, ScriptKeyLayoutEnum.EverySecond, "MSET MSETNX");
             return layouts;

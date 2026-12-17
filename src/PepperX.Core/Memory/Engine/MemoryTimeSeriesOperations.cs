@@ -144,7 +144,7 @@ namespace PepperX.Core.Memory.Engine
         /// source key and rule destinations, to a fixed point). The links are read before locking without the
         /// lock and checked again under it; a change in between retries, and after a few retries the container
         /// gate's write side is taken instead. Inside a transaction (which holds its locks already) nothing is
-        /// taken.
+        /// taken, but a script that holds only its declared keys must have declared the linked ones too.
         /// </summary>
         /// <param name="core">Engine core.</param>
         /// <param name="container">Container.</param>
@@ -155,7 +155,18 @@ namespace PepperX.Core.Memory.Engine
         {
             if (core == null) throw new ArgumentNullException(nameof(core));
             if (container == null) throw new ArgumentNullException(nameof(container));
-            if (core.InTransaction) return MemoryMultiLock.None;
+            if (core.InTransaction)
+            {
+                if (core.Scope != null && core.Scope.IsShared)
+                {
+                    List<string> linked = new List<string>(keys);
+                    foreach (string key in keys) core.RequireInScope(container.Id, key);
+                    Expand(container, linked, true, core);
+                    foreach (string key in linked) core.RequireInScope(container.Id, key);
+                }
+
+                return MemoryMultiLock.None;
+            }
 
             List<string> want = new List<string>(keys);
             Expand(container, want, false, core);
@@ -364,7 +375,7 @@ namespace PepperX.Core.Memory.Engine
         /// follows links to a fixed point, reads entries without lazy expiry, and tolerates a concurrent change;
         /// locked, it reads only the keys already held, through the store's lookup.
         /// </summary>
-        private static void Expand(MemoryContainer container, List<string> keys, bool locked, MemoryEngineCore core)
+        internal static void Expand(MemoryContainer container, List<string> keys, bool locked, MemoryEngineCore core)
         {
             // Locked, only the keys whose stripes are held are read (one level); the caller retries with the result.
             int limit = locked ? keys.Count : Int32.MaxValue;

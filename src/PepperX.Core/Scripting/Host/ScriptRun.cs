@@ -178,7 +178,7 @@ namespace PepperX.Core.Scripting.Host
             bool writes = spec.IsWrite || _Replicated.Contains(spec.Name);
             if (writes && _ReadOnly) return CommandReply.Error("ERR Write commands are not allowed from read-only scripts.");
             // After its first write a script may finish, so that it does not stop halfway.
-            if (spec.IsDenyOom && !Wrote && !_AllowOom && Server.IsOverMemoryLimit()) return CommandReply.Error(RedisErrors.OutOfMemory);
+            if (spec.IsDenyOom && !Wrote && !_AllowOom && _Session.IsOverMemoryLimit) return CommandReply.Error(RedisErrors.OutOfMemory);
             if (writes)
             {
                 if (_Request.Control != null && !_Request.Control.TryWrite()) Stop(ScriptOutcomeEnum.Killed);

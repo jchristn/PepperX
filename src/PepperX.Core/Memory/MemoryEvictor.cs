@@ -224,6 +224,21 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Settle whether the store is out of memory before a script or a transaction with scripts starts, as Redis does: make
+        /// room, and say whether that was impossible. What the script finds later, and what others add meanwhile, does not change
+        /// the answer. While there is something left to evict, the answer is no.
+        /// </summary>
+        /// <returns>True when commands that need memory have to be refused.</returns>
+        internal bool SettleMemory()
+        {
+            if (_Store.Accountant.UsedBytes <= _Store.MaxMemoryBytes) return false;
+            EvictionPolicyEnum policy = _Store.EvictionPolicy;
+            if (policy == EvictionPolicyEnum.NoEviction) return true;
+            EvictToLimit();
+            return _Store.Accountant.UsedBytes > _Store.MaxMemoryBytes && CandidateSet(policy).Count == 0;
+        }
+
+        /// <summary>
         /// Start background eviction toward the limit unless one is running. Retries while busy stripes hold
         /// back the last victims, then stops.
         /// </summary>

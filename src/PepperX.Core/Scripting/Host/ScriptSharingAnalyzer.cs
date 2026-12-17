@@ -26,7 +26,6 @@ namespace PepperX.Core.Scripting.Host
         private const int _MaxTokens = 32768;
         private const int _MaxDepth = 64;
         private const int _MaxLocals = 100;
-        private const double _MaxLoop = 10000;
 
         private static readonly HashSet<string> _Functions = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -40,6 +39,13 @@ namespace PepperX.Core.Scripting.Host
             "redis.error_reply", "redis.status_reply", "redis.sha1hex", "redis.log", "redis.setresp", "redis.replicate_commands",
             "redis.LOG_DEBUG", "redis.LOG_VERBOSE", "redis.LOG_NOTICE", "redis.LOG_WARNING", "redis.REDIS_VERSION", "redis.REDIS_VERSION_NUM"
         };
+        // Their time does not grow with the length of a text. Only these may be in a loop.
+        private static readonly HashSet<string> _SmallFunctions = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "tonumber", "tostring", "type", "select", "next", "error", "assert", "unpack", "string.len", "table.insert", "table.remove", "table.getn",
+            "cjson.null", "os.clock", "redis.error_reply", "redis.status_reply", "redis.setresp", "redis.replicate_commands",
+            "redis.LOG_DEBUG", "redis.LOG_VERBOSE", "redis.LOG_NOTICE", "redis.LOG_WARNING", "redis.REDIS_VERSION", "redis.REDIS_VERSION_NUM"
+        };
         private static readonly HashSet<string> _Tables = new HashSet<string>(StringComparer.Ordinal) { "string", "table", "math", "cjson", "cmsgpack", "struct", "os", "bit", "redis" };
         private static readonly HashSet<string> _Methods = new HashSet<string>(StringComparer.Ordinal) { "sub", "len", "lower", "upper", "byte", "reverse", "format" };
 
@@ -49,6 +55,15 @@ namespace PepperX.Core.Scripting.Host
         private int _Index = 0;
         private int _Depth = 0;
         private bool _InLoop = false;
+        private bool _InProtectedCall = false;
+        private ScriptLocal? _LoopIndex = null;
+        private ScriptLocal? _LoopKey = null;
+        private int _Calls = 0;
+        private int _LargeCalls = 0;
+        private int _LargeFunctions = 0;
+        private bool _ReadsElements = false;
+        private bool _ReadsValues = false;
+        private bool _LoopsOverArguments = false;
         private string? _Reason = null;
 
         #endregion
@@ -71,15 +86,20 @@ namespace PepperX.Core.Scripting.Host
         /// <param name="state">State whose budget pays for the work.</param>
         /// <param name="tokens">The script's tokens, without its <c>#!</c> line.</param>
         /// <returns>Why the script has to run alone in its database, or null when its keys are enough.</returns>
-        internal static string? Analyze(LuaState state, List<Token> tokens)
+        internal static ScriptSharing Analyze(LuaState state, List<Token> tokens)
         {
             ArgumentNullException.ThrowIfNull(state);
             ArgumentNullException.ThrowIfNull(tokens);
-            if (tokens.Count > _MaxTokens) return "it is too long to analyze";
+            if (tokens.Count > _MaxTokens) return new ScriptSharing { ExclusiveReason = "it is too long to analyze" };
             ScriptSharingAnalyzer analyzer = new ScriptSharingAnalyzer(state, tokens);
             analyzer.Block();
             if (analyzer._Reason == null && analyzer._Index < tokens.Count) analyzer.Fail("it has code that the analysis does not know");
-            return analyzer._Reason;
+            return new ScriptSharing
+            {
+                ExclusiveReason = analyzer._Reason,
+                ReadsWholeValues = analyzer._ReadsValues || (analyzer._ReadsElements && analyzer._LargeFunctions > 0),
+                LoopsOverArguments = analyzer._LoopsOverArguments
+            };
         }
 
         #endregion
@@ -279,6 +299,7 @@ namespace PepperX.Core.Scripting.Host
                 Expect(Scanner.TkIn);
                 if ((!IsGlobal(0, "ipairs") && !IsGlobal(0, "pairs")) || Peek(1) != '(' || !IsArguments(2) || Peek(3) != ')') Fail("it has a loop over something other than KEYS or ARGV");
                 if (Text(2) == "KEYS") element = ScriptValueEnum.Key;
+                else _LoopsOverArguments = true;
                 Advance(4);
             }
 
@@ -286,8 +307,12 @@ namespace PepperX.Core.Scripting.Host
             int locals = _Locals.Count;
             for (int i = 0; i < names.Count; i++) Declare(names[i], i == 1 ? element : ScriptValueEnum.Value);
             _InLoop = true;
+            _LoopIndex = names.Count > 0 && _Reason == null ? _Locals[locals] : null;
+            _LoopKey = element == ScriptValueEnum.Key && names.Count > 1 && _Reason == null ? _Locals[locals + 1] : null;
             Block();
             _InLoop = false;
+            _LoopIndex = null;
+            _LoopKey = null;
             _Locals.RemoveRange(locals, _Locals.Count - locals);
             Expect(Scanner.TkEnd);
         }
@@ -297,10 +322,11 @@ namespace PepperX.Core.Scripting.Host
         {
             if (Peek() == '#' && IsArguments(1))
             {
+                if (Text(1) == "ARGV") _LoopsOverArguments = true;
                 Advance(2);
                 return;
             }
-            LoopNumber();
+            if (Peek() == '-' || LoopNumber() < 1) Fail("it has a loop whose length is not known");
         }
 
         private void LoopStep()
@@ -311,9 +337,14 @@ namespace PepperX.Core.Scripting.Host
         private double LoopNumber()
         {
             Accept('-');
-            if (Peek() != Scanner.TkNumber || !(_Tokens[_Index].N <= _MaxLoop))
+            if (Peek() != Scanner.TkNumber)
             {
                 Fail("it has a loop whose length is not known");
+                return 0;
+            }
+            if (!(_Tokens[_Index].N <= ScriptSharingLimits.MaxRounds))
+            {
+                Fail("it has a loop of more than " + ScriptSharingLimits.MaxRounds + " rounds");
                 return 0;
             }
             double number = _Tokens[_Index].N;
@@ -342,6 +373,7 @@ namespace PepperX.Core.Scripting.Host
             {
                 ScriptLocal? local = Local(Text());
                 if (local == null) Fail("it sets a global variable");
+                else if (ReferenceEquals(local, _LoopIndex)) Fail("it changes the variable of a loop");
                 else if (local.Kind != ScriptValueEnum.Value) Fail("it changes the local variable " + Shown(local.Name) + ", which holds a key or a function");
                 Advance();
                 return false;
@@ -373,6 +405,7 @@ namespace PepperX.Core.Scripting.Host
             while (IsBinary(Peek()))
             {
                 if (kind == ScriptValueEnum.Call) break;
+                if (Peek() == Scanner.TkConcat) LargeFunction();
                 Advance();
                 if (UnaryAndOperand() == ScriptValueEnum.Call) Fail("it uses redis.call as a value");
                 kind = ScriptValueEnum.Value;
@@ -524,6 +557,13 @@ namespace PepperX.Core.Scripting.Host
             }
             if (!_Functions.Contains(name)) Fail("it uses " + Shown(name));
             Advance();
+            if (!_SmallFunctions.Contains(name) && !name.StartsWith("math.", StringComparison.Ordinal) && !name.StartsWith("bit.", StringComparison.Ordinal))
+            {
+                // A name for it would hide how often it is called.
+                int next = Peek();
+                if (!_InProtectedCall && next != '(' && next != '{' && next != Scanner.TkString) Fail("it uses " + Shown(name) + " as a value");
+                LargeFunction();
+            }
             return ScriptValueEnum.Function;
         }
 
@@ -570,6 +610,7 @@ namespace PepperX.Core.Scripting.Host
                     Advance();
                     if (!_Methods.Contains(Text())) Fail("it calls the method " + Shown(Text()));
                     Expect(Scanner.TkName);
+                    LargeFunction();
                     Arguments(Peek());
                     kind = ScriptValueEnum.Many;
                     call = true;
@@ -629,7 +670,9 @@ namespace PepperX.Core.Scripting.Host
                 Fail(other);
                 return ScriptValueEnum.Many;
             }
+            _InProtectedCall = true;
             ScriptValueEnum kind = Name(out bool call);
+            _InProtectedCall = false;
             if (call || (kind != ScriptValueEnum.Call && kind != ScriptValueEnum.Function)) Fail(other);
             if (kind == ScriptValueEnum.Call)
             {
@@ -658,10 +701,12 @@ namespace PepperX.Core.Scripting.Host
                 return;
             }
             Advance();
-            if (!parenthesized) return;
-            if (Accept(','))
+            bool ownKey = parenthesized && Peek() == ',' && IsLoopKey(1);
+            int arguments = 0;
+            if (parenthesized && Accept(','))
             {
                 List<ScriptValueEnum> kinds = Expressions();
+                arguments = kinds.Count > 0 && (kinds[kinds.Count - 1] == ScriptValueEnum.Keys || kinds[kinds.Count - 1] == ScriptValueEnum.Many) ? Int32.MaxValue : kinds.Count;
                 for (int i = 0; i < kinds.Count; i++)
                 {
                     ScriptValueEnum kind = kinds[i];
@@ -669,7 +714,40 @@ namespace PepperX.Core.Scripting.Host
                     if (kind == ScriptValueEnum.Many ? ScriptKeyLayouts.HasKeyFrom(layout, i + 1) : ScriptKeyLayouts.IsKey(layout, i + 1)) Fail("it calls " + name + " with a key that is not an element of KEYS");
                 }
             }
-            Expect(')');
+            if (parenthesized) Expect(')');
+            Count(name, arguments, ownKey);
+        }
+
+        // The key of this round of a loop over KEYS, as the first argument: then each key is used once, as MGET does.
+        private bool IsLoopKey(int offset)
+        {
+            int length = 1;
+            if (Peek(offset) != Scanner.TkName) return false;
+            if (_LoopKey == null || !ReferenceEquals(Local(Text(offset)), _LoopKey))
+            {
+                if (_LoopIndex == null || !IsGlobal(offset, "KEYS") || Peek(offset + 1) != '[' || Peek(offset + 2) != Scanner.TkName || Peek(offset + 3) != ']') return false;
+                if (!ReferenceEquals(Local(Text(offset + 2)), _LoopIndex)) return false;
+                length = 4;
+            }
+            return Peek(offset + length) == ',' || Peek(offset + length) == ')';
+        }
+
+        private void Count(string name, int arguments, bool ownKey)
+        {
+            _Calls += _InLoop ? ScriptSharingLimits.MaxRounds : 1;
+            if (_Calls > ScriptSharingLimits.MaxCalls) Fail("it may call more than " + ScriptSharingLimits.MaxCalls + " commands");
+            ScriptCommandCostEnum cost = ScriptKeyLayouts.Cost(name, arguments);
+            if (_InLoop && cost != ScriptCommandCostEnum.Constant && !(ownKey && name == "GET")) Fail("it calls " + name + " in a loop");
+            if (cost != ScriptCommandCostEnum.Element && cost != ScriptCommandCostEnum.Value) return;
+            _ReadsElements = true;
+            if (cost == ScriptCommandCostEnum.Value) _ReadsValues = true;
+            if (++_LargeCalls > ScriptSharingLimits.MaxLargeCalls) Fail("it has more than " + ScriptSharingLimits.MaxLargeCalls + " commands whose time grows with a value");
+        }
+
+        private void LargeFunction()
+        {
+            if (_InLoop) Fail("it works on texts in a loop");
+            if (++_LargeFunctions > ScriptSharingLimits.MaxLargeFunctions) Fail("it has more than " + ScriptSharingLimits.MaxLargeFunctions + " calls whose time grows with a text");
         }
 
         #endregion

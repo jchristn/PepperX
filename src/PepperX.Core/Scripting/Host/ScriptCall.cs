@@ -46,6 +46,11 @@ namespace PepperX.Core.Scripting.Host
         /// </summary>
         internal bool IsShared { get; set; } = true;
 
+        /// <summary>
+        /// After the script ran: why it ran alone although <see cref="IsShared"/> is set, or null.
+        /// </summary>
+        internal string? ExclusiveReason { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories
