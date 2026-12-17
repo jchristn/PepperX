@@ -668,7 +668,7 @@ namespace PepperX.Core.Services
                     if (_Cluster.DeleteCoordinationMode == DeleteCoordinationModeEnum.Local)
                     {
                         string lockKey = containerId + "\n" + key;
-                        _LocalLocks.EnterRead(lockKey);
+                        await _LocalLocks.EnterReadAsync(lockKey, token).ConfigureAwait(false);
                         try
                         {
                             Extent? extent = await _Db.Extents.ReadVersionAsync(containerId, key, versionId, token).ConfigureAwait(false);
@@ -759,7 +759,7 @@ namespace PepperX.Core.Services
         private async Task<ObjectReadHandle?> ReadLocalAsync(string containerId, string key, long? offset, long? count, CancellationToken token)
         {
             string lockKey = containerId + "\n" + key;
-            _LocalLocks.EnterRead(lockKey);
+            await _LocalLocks.EnterReadAsync(lockKey, token).ConfigureAwait(false);
 
             try
             {

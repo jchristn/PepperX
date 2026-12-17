@@ -4,6 +4,30 @@ All notable changes to PepperX are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - Unreleased
+
+Security and stability fixes for 0.3.0. Everyone who runs PepperX.Warden should upgrade it. No settings or schema change.
+
+### Security
+
+- **PepperX.Warden, RESP: a tenant could make Warden authorize commands against one container while the node ran them in another**,
+  including the node's own database 0, which tenants could then share. Warden now changes its view of a connection (container, `MULTI`,
+  subscriptions, RESP version) only after the node's answer, closes the connection when an answer leaves the state in doubt, and never
+  leaves a tenant's connection on a database of the node. 0.3.0 is affected.
+- **PepperX.Warden: a caller could run a command that Warden had not authorized**, with a REST `/command` or `/transaction` body that has
+  two property names that differ only in case. Warden now refuses such JSON on REST, WebSocket, and MCP. Names inside user data (tags,
+  user metadata, object bodies, structured values) may still differ in case only. 0.3.0 is affected.
+- **PepperX.Warden: the MCP event stream (`GET /events`)** could be attached to the session of another principal whose session ID was
+  known. Warden forwards only the session that it has checked.
+- **PepperX.Warden: WebSocket messages that Warden cannot read**, sent by a system administrator without a tenant, are refused. They used
+  to be forwarded. MCP messages with a repeated property get `-32600`; before, they gave an internal error or closed the connection.
+
+### Fixed
+
+- **A node could stop answering when one object was read and overwritten many times at once**, over REST, S3, WebSocket, or MCP. The
+  clean-up after each overwrite blocked a thread until the reads in progress ended, and those reads needed a thread to end. Memory mode
+  is affected, and Durable mode with `Cluster.DeleteCoordinationMode` `Local`; earlier releases have the fault too.
+
 ## [0.3.0] - 2026-12-13
 
 PepperX 0.3.0 adds three things. **Object versioning** keeps the earlier versions of a container's objects: an

@@ -81,6 +81,7 @@ namespace Test.Shared
                     MemoryExpirySuite.Build(),
                     MemorySharedReadSuite.Build(),
                     MemoryHotKeyWriteSuite.Build(),
+                    LocalLockSuite.Build(),
                     TimeSeriesReferenceSuite.Build(),
                     TimeSeriesEngineSuite.Build(),
                     ContainerCacheSettingsValidationSuite.Build(),
