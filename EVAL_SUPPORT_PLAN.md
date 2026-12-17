@@ -1518,9 +1518,14 @@ Log:
     (3,005 ms before, 1,003 after); a script could not be killed after a failed commit; lost locks used up the attempts for other conflicts.
   - What a Durable script holds until the commit (string values, messages, events, rows of deleted keys) counts toward `MaxMemoryBytes` and
     `MaxTotalMemoryBytes`, shared by all scripts of a `MULTI`. Replaced and deleted values are freed at once. 300 MiB written: peak heap
-    338 to 59 MiB (300 keys, stopped) and 303 to 12 MiB (one key). By calculation, `FLUSHDB` in a Durable script stops above roughly 35,000
-    keys. `VADD` in scripts no longer keeps a copy of the set per call. Open: large values built by plain `SETRANGE` in a `MULTI` have no
-    such limit. Independent review: no data loss, leak, or wrong reply; all five commits fit.
+    338 to 59 MiB (300 keys, stopped) and 303 to 12 MiB (one key).
+    `VADD` in scripts no longer keeps a copy of the set per call. Independent review: no data loss, leak, or wrong reply.
+  - 2026-12-17: `FLUSHDB` of 1,000,000 keys replies after about 16 s in a script and in `MULTI`; files are removed in the background.
+    Places and memory are free at the commit. Waiting for a place has one limit in all. Transactions keep less in memory (300 `VADD` in a
+    `MULTI`: 47 s before, 1.6 s after). Independent review: 54 rounds of `kill -9` on two nodes and 300 random rounds against Redis without
+    a lost write, a returning key, or an orphan; two faults and five smaller ones found, six fixed (T-SRAC-18 to 21, T-BKP-11B).
+    Open: a rebuild from files alone can revive flushed keys whose files are not yet removed (documented); versioned containers flush key
+    by key; a string restored from a backup shares a marked file, so a rebuild from files might miss it (read in the code, to be tested).
   - Open: `WARDEN.md`, the trial through Warden, its report in `user-testing/`, and the version in the README and Docker Hub pages.
 
 ## Rollout
