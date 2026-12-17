@@ -22,6 +22,17 @@ namespace PepperX.Core.Services
     /// </summary>
     public sealed class ContainerService
     {
+        #region Public-Members
+
+        /// <summary>
+        /// Raised on this node when a container name or a RESP database index may stand for another container than before: a
+        /// container was deleted, or an index was assigned or cleared. The argument is the identifier of the deleted container,
+        /// or null when any container may be concerned. Runs on the caller's thread, so handlers must not block or throw.
+        /// </summary>
+        public event Action<string?>? MappingChanged;
+
+        #endregion
+
         #region Private-Members
 
         private readonly IMetadataDatabaseDriver _Db;
@@ -274,6 +285,7 @@ namespace PepperX.Core.Services
 
                 Container? updated = await _Db.Containers.UpdateRespDatabaseIndexAsync(container.Id, respDatabaseIndex, token).ConfigureAwait(false);
                 if (updated == null) throw new ContainerNotFoundException(name);
+                MappingChanged?.Invoke(null);
 
                 await _Storage.WriteContainerManifestAsync(ToManifest(updated), token).ConfigureAwait(false);
                 return ContainerResponse.FromModel(updated);
@@ -589,7 +601,15 @@ namespace PepperX.Core.Services
                     }
                 }
 
-                await _Db.Containers.DeleteAsync(container.Id, token).ConfigureAwait(false);
+                try
+                {
+                    await _Db.Containers.DeleteAsync(container.Id, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    // Also after a failure: the row may be gone although the answer was lost.
+                    MappingChanged?.Invoke(container.Id);
+                }
 
                 if (_Db.Backups == null)
                 {

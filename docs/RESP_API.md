@@ -116,6 +116,22 @@ The index is unique across containers: claiming an index another container holds
 `409 Conflict`, and a negative index with `400`. It must be below `Resp.DatabaseCount` to be
 selectable. See [`REST_API.md`](REST_API.md#put-v10containerscontainerresp-index) for the endpoint.
 
+### When a container is deleted
+
+A connection stays usable when its container is deleted, through any protocol and on any node. Its next
+command looks the index or the name up again and runs in the container found, or created, under it.
+
+- On the node that ran the delete this holds as soon as the delete has answered. The other nodes hear of it
+  by a PostgreSQL notification, normally within milliseconds. Until then a read on such a node can still
+  answer from the deleted container (no key), a write finds the new container by itself, and a script or a
+  transaction can fail once with `was not found`. A node that lost its notification connection looks every
+  container up again at least every 2 seconds until it is connected again; it notices a connection that went
+  silent within about a minute.
+- `EXEC` replies with a null array when the container of a watched key was deleted after `WATCH`.
+- A blocked command goes on waiting, with its timeout and its place in the order, for the same keys of the
+  new container. It does not create the container.
+- Giving a database index to another container, or clearing it, moves open connections in the same way.
+
 ### Selecting a container by name (`PEPPERX.SELECT`)
 
 A client that can send its own commands can skip database indexes and select a container by name:

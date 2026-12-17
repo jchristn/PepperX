@@ -124,6 +124,17 @@ namespace PepperX.Server.Api.Resp
         /// </summary>
         public string? ResolvedForName { get; set; } = null;
 
+        /// <summary>
+        /// The handler's container generation when <see cref="ResolvedContainer"/> was resolved. A container deleted since, on
+        /// any node, changes the generation and forces re-resolution.
+        /// </summary>
+        internal long ResolvedGeneration { get; set; } = 0;
+
+        /// <summary>
+        /// The handler's container generation at the first <c>WATCH</c> of the transaction.
+        /// </summary>
+        internal long WatchGeneration { get; set; } = 0;
+
         /// <summary>Protocol error text of the malformed request that ends this connection, set by the listener.</summary>
         public string? ProtocolError { get; set; } = null;
 

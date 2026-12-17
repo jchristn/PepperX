@@ -25,6 +25,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         #region Private-Members
 
+        private static readonly TimeSpan _IdleCheck = TimeSpan.FromSeconds(15);
+        private const int _IdleCheckTimeoutSeconds = 10;
+
         private readonly NpgsqlDataSource _DataSource;
 
         #endregion
@@ -87,7 +90,15 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 {
                     while (!token.IsCancellationRequested)
                     {
-                        await connection.WaitAsync(token).ConfigureAwait(false);
+                        if (await connection.WaitAsync(_IdleCheck, token).ConfigureAwait(false)) continue;
+
+                        // Nothing came for a while. A connection that a firewall or a lost server dropped without a word
+                        // looks the same, so ask: the caller reconnects when this fails.
+                        await using (NpgsqlCommand check = new NpgsqlCommand("SELECT 1;", connection))
+                        {
+                            check.CommandTimeout = _IdleCheckTimeoutSeconds;
+                            await check.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                        }
                     }
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)

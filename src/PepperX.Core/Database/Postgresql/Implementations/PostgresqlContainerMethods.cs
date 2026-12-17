@@ -13,6 +13,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
+    using PepperX.Core.Services;
 
     /// <summary>
     /// PostgreSQL implementation of container data access.
@@ -105,6 +106,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
             }
 
+            if (container.RespDatabaseIndex.HasValue) await NotifyIndexChangedAsync(token).ConfigureAwait(false);
             return container;
         }
 
@@ -273,6 +275,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 if (affected == 0) return null;
             }
 
+            await NotifyIndexChangedAsync(token).ConfigureAwait(false);
             return await ReadByIdAsync(id, token).ConfigureAwait(false);
         }
 
@@ -394,11 +397,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
 
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("DELETE FROM containers WHERE id = @id;"))
+            // One statement, so that every node hears of the delete when, and only when, it commits.
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "WITH deleted AS (DELETE FROM containers WHERE id = @id RETURNING id) SELECT id, pg_notify(@channel, E'\\n' || id)::text FROM deleted;"))
             {
                 cmd.Parameters.AddWithValue("id", id);
-                int affected = await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-                return affected > 0;
+                cmd.Parameters.AddWithValue("channel", BlockingRegistry.DefaultWakeupChannel);
+                return await cmd.ExecuteScalarAsync(token).ConfigureAwait(false) != null;
             }
         }
 
@@ -447,6 +452,15 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         #endregion
 
         #region Private-Methods
+
+        private async Task NotifyIndexChangedAsync(CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pg_notify(@channel, E'\\n*');"))
+            {
+                cmd.Parameters.AddWithValue("channel", BlockingRegistry.DefaultWakeupChannel);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
 
         private async Task<Container?> ReadOneAsync(string sql, string value, CancellationToken token)
         {
