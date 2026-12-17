@@ -51,6 +51,11 @@ namespace PepperX.Core.Scripting.Host
         /// </summary>
         internal string? ExclusiveReason { get; set; } = null;
 
+        /// <summary>
+        /// Collects what others see of the script besides its writes, or null when that is shown at once. The caller shows it.
+        /// </summary>
+        internal ScriptEffects? Effects { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

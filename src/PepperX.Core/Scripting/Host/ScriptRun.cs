@@ -197,12 +197,19 @@ namespace PepperX.Core.Scripting.Host
         private void Record(RespCommandSpec spec, IReadOnlyList<byte[]> args, string containerId, TimeSpan? elapsed, CommandReply reply)
         {
             CommandSourceEnum source = _Session.Context.Source;
+            if (_Request.Effects != null)
+            {
+                // It may wait long, and needs no more than this.
+                if (args.Count > 2) args = new byte[][] { args[0], args[1] };
+                if (!reply.IsError) reply = CommandReply.Nil;
+            }
             Show(() => Server.Record(spec, args, source, containerId, elapsed, reply));
         }
 
         private void Show(Action action)
         {
             if (_Deferred != null && !_IsSettled) _Deferred.Add(action);
+            else if (_Request.Effects != null) _Request.Effects.Add(action);
             else action();
         }
 

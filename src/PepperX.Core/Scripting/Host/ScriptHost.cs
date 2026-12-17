@@ -212,6 +212,12 @@ namespace PepperX.Core.Scripting.Host
             ScriptResult? result = null;
             int attempts = 0;
             bool durable = engine.Mode == ServerModeEnum.Durable;
+            ScriptEffects? effects = null;
+            if (durable && request.Effects == null)
+            {
+                effects = new ScriptEffects();
+                request.Effects = effects;
+            }
 
             // One time limit for all attempts, and for what they wait for. The engine undoes the script when it passes.
             using CancellationTokenSource whole = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -220,6 +226,7 @@ namespace PepperX.Core.Scripting.Host
             {
                 result = null;
                 attempts++;
+                effects?.Clear();
                 TimeSpan left = request.Limits.MaxDuration;
                 if (began != 0 && left != TimeSpan.MaxValue)
                 {
@@ -275,6 +282,11 @@ namespace PepperX.Core.Scripting.Host
             {
                 // Before the source that a kill cancels is gone.
                 if (!request.InTransaction) request.Control?.End();
+                if (effects != null)
+                {
+                    request.Effects = null;
+                    effects.Show();
+                }
             }
             request.ExclusiveReason = execution.ExclusiveReason;
             return result!;

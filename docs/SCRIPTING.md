@@ -173,7 +173,8 @@ Replies are the same in both modes. What happens around a script differs:
 | Cost of one `redis.call` | About that of a command in memory | At least one round trip to PostgreSQL |
 
 Durable mode runs a script again from the start when it conflicts with another one. Only the last run counts, and nothing of
-the others is visible, but `TIME` and `math.random` give new values in each run.
+the others is visible, but `TIME` and `math.random` give new values in each run. Messages of `redis.log` and the counts in
+`INFO commandstats` therefore appear when the script has ended, not while it runs.
 
 If one key is changed all the time, for example one counter for all users, Durable mode changes it one script after
 another, each with its own commit. Spread such keys, or use Memory mode.

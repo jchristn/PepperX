@@ -34,6 +34,9 @@ namespace PepperX.Core.Scripting.Host
             }
         }
 
+        /// <summary>What others see of the last attempt's scripts.</summary>
+        internal ScriptEffects Effects { get; } = new ScriptEffects();
+
         #endregion
 
         #region Private-Members

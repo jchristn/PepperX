@@ -189,6 +189,7 @@ namespace PepperX.Core.Scripting.Host
             {
                 foreach (ScriptControl control in controls) _Running.TryRemove(control, out bool _);
                 if (batch != null) batch.Run = null;
+                run.Effects.Show();
             }
         }
 
@@ -518,6 +519,7 @@ namespace PepperX.Core.Scripting.Host
                 Policy = context.Scripts!.Policy,
                 Control = control,
                 InTransaction = inTransaction,
+                Effects = command.Batch?.Run?.Effects,
                 IsShared = command.IsShared
             };
             using Activity? activity = PepperXTelemetry.StartActivity(ScriptTelemetry.SpanName);
@@ -558,7 +560,8 @@ namespace PepperX.Core.Scripting.Host
                 if (command.Control != null) command.Batch!.Running = null;
                 else _Running.TryRemove(control, out bool _);
                 TimeSpan elapsed = Stopwatch.GetElapsedTime(created);
-                ScriptTelemetry.RecordRun(outcome, elapsed, command.Control != null ? TimeSpan.Zero : control.Waited, result?.Commands ?? 0, result?.Attempts ?? 1);
+                if (call.Effects != null) call.Effects.Add(() => ScriptTelemetry.RecordRun(outcome, elapsed, TimeSpan.Zero, result?.Commands ?? 0, 1));
+                else ScriptTelemetry.RecordRun(outcome, elapsed, control.Waited, result?.Commands ?? 0, result?.Attempts ?? 1);
                 if (activity != null)
                 {
                     activity.SetTag("pepperx.script.sha", script.Sha);

@@ -161,7 +161,11 @@ namespace PepperX.Core.Database.Postgresql
                 if (entry.Command is ScriptCommand) scripts ??= entry.Context.Scripts?.Service;
             }
             if (scripts == null) return RunTransactionAttemptsAsync(context, ordered, false, false, session => RunEntriesAsync(session, request, token, token), null, token, token);
-            return scripts.RunBatchAsync(request, run => RunTransactionAttemptsAsync(context, ordered, false, true, session => RunEntriesAsync(session, request, run.Caller, run.Token), run.TryCommit, run.WaitToken, run.Token), token);
+            return scripts.RunBatchAsync(request, run => RunTransactionAttemptsAsync(context, ordered, false, true, session =>
+            {
+                run.Effects.Clear();
+                return RunEntriesAsync(session, request, run.Caller, run.Token);
+            }, run.TryCommit, run.WaitToken, run.Token), token);
         }
 
         /// <summary>
