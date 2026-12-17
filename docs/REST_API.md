@@ -1865,7 +1865,7 @@ database location, node identity, mode, request-history retention, and the 0.2.0
     "MaxCacheBytes": 67108864,
     "AllowOnCommandInterface": false,
     "AllowOnMcp": false,
-    "SharedPathEnabled": true,
+    "SharedPathEnabled": false,
     "FunctionDirectory": ""
   },
   "S3": {

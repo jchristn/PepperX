@@ -699,7 +699,7 @@
       "Enabled": "Desactivado elimina EVAL, FCALL, SCRIPT y FUNCTION de este nodo.",
       "AllowOnCommandInterface": "También permite ejecutar scripts desde este panel.",
       "AllowOnMcp": "Un agente de IA podría escribir y ejecutar código sobre los datos almacenados.",
-      "SharedPathEnabled": "Modo Memory: los scripts que solo usan sus claves declaradas no se esperan entre sí.",
+      "SharedPathEnabled": "Modo Memory: los scripts que solo usan sus claves declaradas no se esperan entre sí. Desactivado de forma predeterminada.",
       "MaxDurationMs": "Un script que dure más se detiene. 0 significa sin límite.",
       "BusyReplyThresholdMs": "En modo Memory, los demás clientes reciben BUSY si un script dura más que esto. 0 significa nunca.",
       "MaxConcurrent": "0 significa el número de procesadores.",

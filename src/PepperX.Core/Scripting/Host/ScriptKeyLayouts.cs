@@ -2,12 +2,14 @@ namespace PepperX.Core.Scripting.Host
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.DataTypes.Parsing;
 
     /// <summary>
     /// The commands that a script on the shared path may call, and which of their arguments are keys. A command is here only
     /// when it touches no other key and never the whole container. A command that is missing only makes the script run alone in its
     /// database. <c>RENAME</c>, <c>RENAMENX</c>, and <c>RESTORE</c> are missing because they also use the time series that
-    /// compaction rules link to their keys.
+    /// compaction rules link to their keys, and <c>SETRANGE</c>, <c>SETBIT</c>, and <c>BITFIELD</c> because they can make a value
+    /// that is far larger than their arguments.
     /// </summary>
     internal static class ScriptKeyLayouts
     {
@@ -40,6 +42,17 @@ namespace PepperX.Core.Scripting.Host
         #endregion
 
         #region Internal-Methods
+
+        /// <summary>
+        /// Whether a command counts as a write in a script.
+        /// </summary>
+        /// <param name="name">Upper-case name.</param>
+        /// <returns>True for a write, and for a command that is not known as a read.</returns>
+        internal static bool IsWrite(string name)
+        {
+            if (name == "PING" || name == "ECHO" || name == "TIME") return false;
+            return name == "PFCOUNT" || !DataTypeCommandParser.TryGetSpec(name, out DataTypeCommandSpec? spec) || spec!.IsWrite;
+        }
 
         /// <summary>
         /// Whether an argument is a key.
@@ -105,9 +118,9 @@ namespace PepperX.Core.Scripting.Host
             Dictionary<string, ScriptKeyLayoutEnum> layouts = new Dictionary<string, ScriptKeyLayoutEnum>(StringComparer.Ordinal);
             Add(layouts, ScriptKeyLayoutEnum.None, "PING ECHO TIME PUBLISH");
             Add(layouts, ScriptKeyLayoutEnum.First,
-                "GET SET SETNX SETEX PSETEX GETSET GETDEL GETEX APPEND STRLEN INCR INCRBY INCRBYFLOAT DECR DECRBY GETRANGE SETRANGE SUBSTR"
+                "GET SET SETNX SETEX PSETEX GETSET GETDEL GETEX APPEND STRLEN INCR INCRBY INCRBYFLOAT DECR DECRBY GETRANGE SUBSTR"
                 + " EXPIRE PEXPIRE EXPIREAT PEXPIREAT TTL PTTL EXPIRETIME PEXPIRETIME PERSIST TYPE DUMP"
-                + " SETBIT GETBIT BITCOUNT BITPOS BITFIELD BITFIELD_RO PFADD"
+                + " GETBIT BITCOUNT BITPOS BITFIELD_RO PFADD"
                 + " HGET HSET HSETNX HMGET HMSET HGETALL HKEYS HVALS HLEN HEXISTS HDEL HINCRBY HINCRBYFLOAT HSTRLEN HRANDFIELD HSCAN"
                 + " HEXPIRE HPEXPIRE HEXPIREAT HPEXPIREAT HTTL HPTTL HEXPIRETIME HPEXPIRETIME HPERSIST HGETDEL HGETEX HSETEX"
                 + " LPUSH RPUSH LPUSHX RPUSHX LPOP RPOP LLEN LRANGE LINDEX LSET LREM LTRIM LINSERT LPOS"

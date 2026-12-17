@@ -40,6 +40,15 @@ namespace PepperX.Core.Scripting
         /// </summary>
         internal bool LoopsOverArguments { get; init; } = false;
 
+        /// <summary>Whether it reads single elements of hashes, lists, and sets, or texts.</summary>
+        internal bool ReadsElements { get; init; } = false;
+
+        /// <summary>How many writes it can make at most.</summary>
+        internal int Writes { get; init; } = 0;
+
+        /// <summary>Whether it builds texts or tables that can be longer than what it reads.</summary>
+        internal bool BuildsTexts { get; init; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

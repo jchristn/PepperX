@@ -360,7 +360,7 @@ namespace PepperX.Core.Memory.Engine
             Task wait;
             try
             {
-                wait = Store.Locks.WaitUnlessBusyAsync(stripe, false, token);
+                wait = Store.Locks.WaitUnlessBusyAsync(stripe, false, container.Id, token);
             }
             catch (Exception)
             {
@@ -437,7 +437,7 @@ namespace PepperX.Core.Memory.Engine
             Task wait;
             try
             {
-                wait = Store.Locks.WaitUnlessBusyAsync(stripe, true, token);
+                wait = Store.Locks.WaitUnlessBusyAsync(stripe, true, container.Id, token);
             }
             catch (Exception)
             {
@@ -565,7 +565,7 @@ namespace PepperX.Core.Memory.Engine
         internal async Task<MemoryKeyLock> LockKeyInGateAsync(MemoryContainer container, string key, CancellationToken token)
         {
             int stripe = Store.Locks.GetStripe(container.Id, key);
-            await Store.Locks.WaitUnlessBusyAsync(stripe, false, token).ConfigureAwait(false);
+            await Store.Locks.WaitUnlessBusyAsync(stripe, false, container.Id, token).ConfigureAwait(false);
             return new MemoryKeyLock(container, Store, stripe, false);
         }
 
@@ -951,7 +951,8 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="entry">Entry, or null for a miss.</param>
         internal void Accessed(DataTypeContext context, MemoryEntry? entry)
         {
-            Store.Statistics.RecordLookup(entry != null);
+            if (Scope != null && Scope.DefersLookups) Scope.AddLookup(entry != null);
+            else Store.Statistics.RecordLookup(entry != null);
             if (entry != null && !context.NoTouch) Store.TouchEntry(entry);
         }
 
@@ -1452,7 +1453,7 @@ namespace PepperX.Core.Memory.Engine
             int[] stripes = Store.Locks.GetOrderedStripes(container.Id, keys);
             try
             {
-                await Store.Locks.WaitAllUnlessBusyAsync(stripes, true, token).ConfigureAwait(false);
+                await Store.Locks.WaitAllUnlessBusyAsync(stripes, true, container.Id, token).ConfigureAwait(false);
                 bool exclusive = false;
                 for (int i = 0; i < keys.Count && !exclusive; i++) exclusive = NeedsExclusive(container, keys[i]);
                 if (!exclusive)
@@ -1462,7 +1463,7 @@ namespace PepperX.Core.Memory.Engine
                 }
 
                 Store.Locks.ReleaseAllRead(stripes);
-                await Store.Locks.WaitAllUnlessBusyAsync(stripes, false, token).ConfigureAwait(false);
+                await Store.Locks.WaitAllUnlessBusyAsync(stripes, false, container.Id, token).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -1482,7 +1483,7 @@ namespace PepperX.Core.Memory.Engine
             held.AddReadGate(container);
             try
             {
-                await Store.Locks.WaitAllUnlessBusyAsync(stripes, false, token).ConfigureAwait(false);
+                await Store.Locks.WaitAllUnlessBusyAsync(stripes, false, container.Id, token).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -1551,11 +1552,11 @@ namespace PepperX.Core.Memory.Engine
                 // After every gate and before any stripe
                 for (int i = 0; rooms != null && i < rooms.Count; i++)
                 {
-                    await rooms[i].Gate.Room.EnterScriptAsync(hold!, token).ConfigureAwait(false);
+                    if (!await rooms[i].Gate.Room.EnterScriptAsync(hold!, Store.BusyReplyThreshold, token).ConfigureAwait(false)) throw new ScriptBusyException(rooms[i].Gate.RunningScript?.IsFunction ?? false);
                     held.AddRoom(rooms[i], hold!);
                 }
 
-                await Store.Locks.WaitAllUnlessBusyAsync(stripes, false, token).ConfigureAwait(false);
+                await Store.Locks.WaitAllUnlessBusyAsync(stripes, false, containerIds.Count == 1 ? containerIds[0] : null, token).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -1564,7 +1565,7 @@ namespace PepperX.Core.Memory.Engine
             }
 
             held.SetStripes(stripes);
-            if (rooms != null) hold!.Begin(Store.Locks, stripes, Store.BusyReplyThreshold);
+            if (rooms != null) hold!.Begin(Store.Locks, stripes, Store.BusyReplyThreshold, rooms.ConvertAll(r => r.Id));
             return held;
         }
 
@@ -1589,7 +1590,7 @@ namespace PepperX.Core.Memory.Engine
             int stripe = Store.Locks.GetStripe(container.Id, key);
             try
             {
-                await Store.Locks.WaitUnlessBusyAsync(stripe, false, token).ConfigureAwait(false);
+                await Store.Locks.WaitUnlessBusyAsync(stripe, false, container.Id, token).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -1612,7 +1613,7 @@ namespace PepperX.Core.Memory.Engine
             int stripe = Store.Locks.GetStripe(container.Id, key);
             try
             {
-                await Store.Locks.WaitUnlessBusyAsync(stripe, true, token).ConfigureAwait(false);
+                await Store.Locks.WaitUnlessBusyAsync(stripe, true, container.Id, token).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -1648,7 +1649,7 @@ namespace PepperX.Core.Memory.Engine
             // the command's lookups see whatever is there now.
             try
             {
-                await Store.Locks.WaitUnlessBusyAsync(stripe, false, token).ConfigureAwait(false);
+                await Store.Locks.WaitUnlessBusyAsync(stripe, false, container.Id, token).ConfigureAwait(false);
             }
             catch (Exception)
             {

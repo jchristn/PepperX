@@ -15,8 +15,9 @@ namespace PepperX.Core.Scripting.Host
     /// </para>
     /// <para>
     /// The locks of keys are shared by all databases, so a script that runs long must not hold them. The grammar has no
-    /// functions, no <c>while</c> or <c>repeat</c>, no loop in a loop, and no pattern matching. The run time is then in
-    /// proportion to the size of the script and its arguments, as for a transaction of the same commands.
+    /// functions, no <c>while</c> or <c>repeat</c>, no loop in a loop, and no pattern matching. It counts the operations, and those
+    /// whose time grows with a text, such as a comparison. Before its first write a script can also be stopped and run again.
+    /// After it that is not possible, so from there on the count has to be enough, and texts are no longer built.
     /// </para>
     /// </summary>
     internal sealed class ScriptSharingAnalyzer
@@ -42,9 +43,19 @@ namespace PepperX.Core.Scripting.Host
         // Their time does not grow with the length of a text. Only these may be in a loop.
         private static readonly HashSet<string> _SmallFunctions = new HashSet<string>(StringComparer.Ordinal)
         {
-            "tonumber", "tostring", "type", "select", "next", "error", "assert", "unpack", "string.len", "table.insert", "table.remove", "table.getn",
+            "tonumber", "tostring", "type", "select", "next", "error", "assert", "string.len", "table.insert", "table.remove", "table.getn",
             "cjson.null", "os.clock", "redis.error_reply", "redis.status_reply", "redis.setresp", "redis.replicate_commands",
             "redis.LOG_DEBUG", "redis.LOG_VERBOSE", "redis.LOG_NOTICE", "redis.LOG_WARNING", "redis.REDIS_VERSION", "redis.REDIS_VERSION_NUM"
+        };
+        // They neither convert their arguments to numbers nor copy them.
+        private static readonly HashSet<string> _FreeFunctions = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "tostring", "type", "select", "next", "error", "assert", "string.len", "table.insert", "table.remove", "table.getn", "os.clock", "redis.setresp", "redis.replicate_commands"
+        };
+        // Their result can be much longer than any text that the script has.
+        private static readonly HashSet<string> _Builders = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "table.concat", "string.format", "format", "cjson.encode", "cjson.decode", "cmsgpack.pack", "cmsgpack.unpack", "struct.pack", "struct.unpack"
         };
         private static readonly HashSet<string> _Tables = new HashSet<string>(StringComparer.Ordinal) { "string", "table", "math", "cjson", "cmsgpack", "struct", "os", "bit", "redis" };
         private static readonly HashSet<string> _Methods = new HashSet<string>(StringComparer.Ordinal) { "sub", "len", "lower", "upper", "byte", "reverse", "format" };
@@ -64,14 +75,23 @@ namespace PepperX.Core.Scripting.Host
         private bool _ReadsElements = false;
         private bool _ReadsValues = false;
         private bool _LoopsOverArguments = false;
+        private readonly HashSet<int> _Texts;
+        private int _Declarations = 0;
+        private int _Operations = 0;
+        private int _TextWork = 0;
+        private int _LateFunctions = 0;
+        private int _Writes = 0;
+        private bool _BuildsTexts = false;
+        private string? _Function = null;
         private string? _Reason = null;
 
         #endregion
 
         #region Constructors-and-Factories
 
-        private ScriptSharingAnalyzer(LuaState state, List<Token> tokens)
+        private ScriptSharingAnalyzer(LuaState state, List<Token> tokens, HashSet<int> texts)
         {
+            _Texts = texts;
             _State = state;
             _Tokens = tokens;
         }
@@ -91,14 +111,24 @@ namespace PepperX.Core.Scripting.Host
             ArgumentNullException.ThrowIfNull(state);
             ArgumentNullException.ThrowIfNull(tokens);
             if (tokens.Count > _MaxTokens) return new ScriptSharing { ExclusiveReason = "it is too long to analyze" };
-            ScriptSharingAnalyzer analyzer = new ScriptSharingAnalyzer(state, tokens);
+            ScriptSharingAnalyzer analyzer = new ScriptSharingAnalyzer(state, tokens, new HashSet<int>());
             analyzer.Block();
+            // A variable that looked like a number also gets a text somewhere, so look again with that known.
+            for (int known = 0; analyzer._Reason == null && analyzer._Texts.Count > known;)
+            {
+                known = analyzer._Texts.Count;
+                analyzer = new ScriptSharingAnalyzer(state, tokens, analyzer._Texts);
+                analyzer.Block();
+            }
             if (analyzer._Reason == null && analyzer._Index < tokens.Count) analyzer.Fail("it has code that the analysis does not know");
             return new ScriptSharing
             {
                 ExclusiveReason = analyzer._Reason,
                 ReadsWholeValues = analyzer._ReadsValues || (analyzer._ReadsElements && analyzer._LargeFunctions > 0),
-                LoopsOverArguments = analyzer._LoopsOverArguments
+                LoopsOverArguments = analyzer._LoopsOverArguments,
+                ReadsElements = analyzer._ReadsElements,
+                Writes = analyzer._Writes,
+                BuildsTexts = analyzer._BuildsTexts
             };
         }
 
@@ -134,6 +164,8 @@ namespace PepperX.Core.Scripting.Host
         {
             _State.Budget.Spend(1);
             _Index += count;
+            _Operations += _InLoop ? count * ScriptSharingLimits.MaxRounds : count;
+            if (_Operations > ScriptSharingLimits.MaxOperations) Fail("it has too many operations");
         }
 
         private bool Accept(int type)
@@ -161,7 +193,9 @@ namespace PepperX.Core.Scripting.Host
         private void Declare(string name, ScriptValueEnum kind)
         {
             if (_Locals.Count >= _MaxLocals) Fail("it has too many local variables to analyze");
-            _Locals.Add(new ScriptLocal(name, kind));
+            int declaration = _Declarations++;
+            if (kind == ScriptValueEnum.Literal || (kind == ScriptValueEnum.NoText && _Texts.Contains(declaration))) kind = ScriptValueEnum.Value;
+            _Locals.Add(new ScriptLocal(name, kind, declaration));
         }
 
         private bool IsGlobal(int offset, string name)
@@ -305,7 +339,7 @@ namespace PepperX.Core.Scripting.Host
 
             Expect(Scanner.TkDo);
             int locals = _Locals.Count;
-            for (int i = 0; i < names.Count; i++) Declare(names[i], i == 1 ? element : ScriptValueEnum.Value);
+            for (int i = 0; i < names.Count; i++) Declare(names[i], i == 1 ? element : i == 0 ? ScriptValueEnum.NoText : ScriptValueEnum.Value);
             _InLoop = true;
             _LoopIndex = names.Count > 0 && _Reason == null ? _Locals[locals] : null;
             _LoopKey = element == ScriptValueEnum.Key && names.Count > 1 && _Reason == null ? _Locals[locals + 1] : null;
@@ -354,19 +388,24 @@ namespace PepperX.Core.Scripting.Host
 
         private void CallOrAssignment()
         {
-            bool call = Target();
+            List<ScriptLocal?> targets = new List<ScriptLocal?>();
+            bool call = Target(targets);
             if (Peek() != '=' && Peek() != ',')
             {
                 if (!call) Fail("it has code that the analysis does not know");
                 return;
             }
-            while (Accept(',')) Target();
+            while (Accept(',')) Target(targets);
             Expect('=');
-            Expressions();
+            List<ScriptValueEnum> values = Expressions();
+            for (int i = 0; i < targets.Count; i++)
+            {
+                if (targets[i] != null && targets[i]!.Kind == ScriptValueEnum.NoText && (i >= values.Count || values[i] != ScriptValueEnum.NoText)) _Texts.Add(targets[i]!.Declaration);
+            }
         }
 
         // A call, or a variable or field that can be assigned. Returns whether it is a call.
-        private bool Target()
+        private bool Target(List<ScriptLocal?> targets)
         {
             if (IsArguments(0)) Fail("it changes " + Text());
             if (Peek() == Scanner.TkName && (Peek(1) == '=' || Peek(1) == ','))
@@ -374,10 +413,12 @@ namespace PepperX.Core.Scripting.Host
                 ScriptLocal? local = Local(Text());
                 if (local == null) Fail("it sets a global variable");
                 else if (ReferenceEquals(local, _LoopIndex)) Fail("it changes the variable of a loop");
-                else if (local.Kind != ScriptValueEnum.Value) Fail("it changes the local variable " + Shown(local.Name) + ", which holds a key or a function");
+                else if (local.Kind != ScriptValueEnum.Value && local.Kind != ScriptValueEnum.NoText) Fail("it changes the local variable " + Shown(local.Name) + ", which holds a key or a function");
+                targets.Add(local);
                 Advance();
                 return false;
             }
+            targets.Add(null);
             Operand(out bool call);
             return call;
         }
@@ -397,22 +438,67 @@ namespace PepperX.Core.Scripting.Host
             return kind == ScriptValueEnum.Keys ? ScriptValueEnum.Key : kind == ScriptValueEnum.Many ? ScriptValueEnum.Value : kind;
         }
 
-        // Order of evaluation does not matter: the result of any operator is a new value.
+        // Order of evaluation does not matter: an operator costs at most what its neighbors on both sides say, and the result is a
+        // new value.
         private ScriptValueEnum Expression(bool functions = false)
         {
             if (++_Depth > _MaxDepth) Fail("it is nested too deep to analyze");
-            ScriptValueEnum kind = UnaryAndOperand();
+            ScriptValueEnum left = UnaryAndOperand();
+            ScriptValueEnum kind = left;
+            bool operators = false;
+            bool joins = false;
+            bool used = false;
+            bool text = false;
+            int literals = 0;
             while (IsBinary(Peek()))
             {
-                if (kind == ScriptValueEnum.Call) break;
-                if (Peek() == Scanner.TkConcat) LargeFunction();
+                if (left == ScriptValueEnum.Call) break;
+                int type = Peek();
                 Advance();
-                if (UnaryAndOperand() == ScriptValueEnum.Call) Fail("it uses redis.call as a value");
-                kind = ScriptValueEnum.Value;
+                ScriptValueEnum right = UnaryAndOperand();
+                if (right == ScriptValueEnum.Call) Fail("it uses redis.call as a value");
+                bool consumes = type != Scanner.TkAnd && type != Scanner.TkOr;
+                if (type == Scanner.TkConcat)
+                {
+                    LargeFunction("..");
+                    joins = true;
+                }
+                else if (IsArithmetic(type))
+                {
+                    if (!IsNoText(left)) TextWork(ScriptSharingLimits.ConversionWork);
+                    if (!IsNoText(right)) TextWork(ScriptSharingLimits.ConversionWork);
+                }
+                else if (consumes && !IsNoText(left) && !IsNoText(right))
+                {
+                    // Against a text in the source, the time is limited by that text, unless the neighbor is only part of a longer one.
+                    if (left == ScriptValueEnum.Literal || right == ScriptValueEnum.Literal) literals++;
+                    else TextWork(ScriptSharingLimits.ComparisonWork);
+                }
+                // What only "and" and "or" touch can be the result.
+                if (!used && !consumes && !IsNoText(left)) text = true;
+                used = consumes;
+                left = right;
+                operators = true;
+            }
+            if (operators)
+            {
+                if (!used && !IsNoText(left)) text = true;
+                if (joins) TextWork(literals * ScriptSharingLimits.ComparisonWork);
+                kind = text || joins ? ScriptValueEnum.Value : ScriptValueEnum.NoText;
             }
             if (kind == ScriptValueEnum.Call && (!functions || IsBinary(Peek()))) Fail("it uses redis.call as a value");
             _Depth--;
             return kind;
+        }
+
+        private static bool IsNoText(ScriptValueEnum kind)
+        {
+            return kind == ScriptValueEnum.NoText || kind == ScriptValueEnum.Function;
+        }
+
+        private static bool IsArithmetic(int type)
+        {
+            return type == '+' || type == '-' || type == '*' || type == '/' || type == '%' || type == '^';
         }
 
         private static bool IsBinary(int type)
@@ -443,20 +529,23 @@ namespace PepperX.Core.Scripting.Host
         private ScriptValueEnum UnaryAndOperand()
         {
             bool unary = false;
+            bool negative = false;
             while (Peek() == Scanner.TkNot || Peek() == '-' || Peek() == '#')
             {
                 unary = true;
+                negative = negative || Peek() == '-';
                 // The length of KEYS, and not of one of its elements
                 if (Peek() == '#' && IsArguments(1) && Peek(2) != '[')
                 {
                     Advance(2);
-                    return ScriptValueEnum.Value;
+                    return ScriptValueEnum.NoText;
                 }
                 Advance();
             }
             ScriptValueEnum kind = Operand(out bool _);
             if (unary && kind == ScriptValueEnum.Call) Fail("it uses redis.call as a value");
-            return unary ? ScriptValueEnum.Value : kind;
+            if (negative && !IsNoText(kind)) TextWork(ScriptSharingLimits.ConversionWork);
+            return unary ? ScriptValueEnum.NoText : kind;
         }
 
         private ScriptValueEnum Operand(out bool call)
@@ -468,15 +557,17 @@ namespace PepperX.Core.Scripting.Host
                 case Scanner.TkTrue:
                 case Scanner.TkFalse:
                 case Scanner.TkNumber:
+                    Advance();
+                    return ScriptValueEnum.NoText;
                 case Scanner.TkString:
                     Advance();
-                    return ScriptValueEnum.Value;
+                    return ScriptValueEnum.Literal;
                 case Scanner.TkDots:
                     Advance();
                     return ScriptValueEnum.Many;
                 case '{':
                     Table();
-                    return ScriptValueEnum.Value;
+                    return ScriptValueEnum.NoText;
                 case Scanner.TkFunction:
                     Fail("it defines a function");
                     return ScriptValueEnum.Value;
@@ -503,6 +594,7 @@ namespace PepperX.Core.Scripting.Host
             call = false;
             string name = Text();
             ScriptLocal? local = Local(name);
+            _Function = null;
             if (local != null)
             {
                 Advance();
@@ -517,8 +609,7 @@ namespace PepperX.Core.Scripting.Host
                     return ScriptValueEnum.Value;
                 }
                 Advance(2);
-                Expression();
-                Expect(']');
+                Index();
                 return name == "KEYS" ? ScriptValueEnum.Key : ScriptValueEnum.Value;
             }
 
@@ -533,6 +624,8 @@ namespace PepperX.Core.Scripting.Host
             {
                 ScriptValueEnum kind = Text(2) == "KEYS" ? ScriptValueEnum.Keys : ScriptValueEnum.Many;
                 Advance(3);
+                if (kind == ScriptValueEnum.Keys) TextWork(ScriptSharingLimits.UnpackWork);
+                else LargeFunction("unpack");
                 if (Accept(',')) Expressions();
                 Expect(')');
                 call = true;
@@ -562,8 +655,9 @@ namespace PepperX.Core.Scripting.Host
                 // A name for it would hide how often it is called.
                 int next = Peek();
                 if (!_InProtectedCall && next != '(' && next != '{' && next != Scanner.TkString) Fail("it uses " + Shown(name) + " as a value");
-                LargeFunction();
+                LargeFunction(name);
             }
+            _Function = name;
             return ScriptValueEnum.Function;
         }
 
@@ -586,8 +680,10 @@ namespace PepperX.Core.Scripting.Host
                 else if (arguments)
                 {
                     if (kind != ScriptValueEnum.Function) Fail("it calls a function that it computes at run time");
-                    Arguments(type);
-                    kind = ScriptValueEnum.Many;
+                    string? name = _Function;
+                    List<ScriptValueEnum> values = Arguments(type);
+                    Convert(name, values);
+                    kind = Result(name);
                     call = true;
                 }
                 else if (type == '.')
@@ -600,17 +696,17 @@ namespace PepperX.Core.Scripting.Host
                 else if (type == '[')
                 {
                     Advance();
-                    Expression();
-                    Expect(']');
+                    Index();
                     kind = ScriptValueEnum.Value;
                     call = false;
                 }
                 else if (type == ':')
                 {
                     Advance();
-                    if (!_Methods.Contains(Text())) Fail("it calls the method " + Shown(Text()));
+                    string method = Text();
+                    if (!_Methods.Contains(method)) Fail("it calls the method " + Shown(method));
                     Expect(Scanner.TkName);
-                    LargeFunction();
+                    LargeFunction(method);
                     Arguments(Peek());
                     kind = ScriptValueEnum.Many;
                     call = true;
@@ -622,22 +718,49 @@ namespace PepperX.Core.Scripting.Host
             }
         }
 
-        private void Arguments(int type)
+        private List<ScriptValueEnum> Arguments(int type)
         {
             if (type == Scanner.TkString)
             {
                 Advance();
-                return;
+                return new List<ScriptValueEnum> { ScriptValueEnum.Literal };
             }
             if (type == '{')
             {
                 Table();
-                return;
+                return new List<ScriptValueEnum> { ScriptValueEnum.NoText };
             }
+            List<ScriptValueEnum> kinds = new List<ScriptValueEnum>();
             Expect('(');
-            if (Accept(')')) return;
-            Expressions();
+            if (Accept(')')) return kinds;
+            kinds = Expressions();
             Expect(')');
+            return kinds;
+        }
+
+        // A function that is known only by the name of a variable may be one that converts.
+        private void Convert(string? name, List<ScriptValueEnum> values)
+        {
+            if (name != null && _FreeFunctions.Contains(name)) return;
+            foreach (ScriptValueEnum value in values)
+            {
+                if (!IsNoText(value) && value != ScriptValueEnum.Literal) TextWork(ScriptSharingLimits.ConversionWork);
+            }
+        }
+
+        // math.modf gives two values.
+        private static ScriptValueEnum Result(string? name)
+        {
+            bool number = name != null && name != "math.modf" && (name == "tonumber" || name == "type" || name == "string.len" || name == "table.getn" || name.StartsWith("math.", StringComparison.Ordinal) || name.StartsWith("bit.", StringComparison.Ordinal));
+            return number ? ScriptValueEnum.NoText : ScriptValueEnum.Many;
+        }
+
+        // The rest of an index, whose "[" has been read. To find a text in a table takes time in proportion to it.
+        private void Index()
+        {
+            ScriptValueEnum kind = Expression();
+            if (!IsNoText(kind) && kind != ScriptValueEnum.Literal) TextWork(ScriptSharingLimits.ComparisonWork);
+            Expect(']');
         }
 
         private void Table()
@@ -651,8 +774,7 @@ namespace PepperX.Core.Scripting.Host
                 }
                 else if (Accept('['))
                 {
-                    Expression();
-                    Expect(']');
+                    Index();
                     Expect('=');
                 }
                 Expression();
@@ -681,7 +803,8 @@ namespace PepperX.Core.Scripting.Host
             }
             else
             {
-                if (Accept(',')) Expressions();
+                string? name = _Function;
+                if (Accept(',')) Convert(name, Expressions());
                 Expect(')');
             }
             return ScriptValueEnum.Many;
@@ -710,6 +833,7 @@ namespace PepperX.Core.Scripting.Host
                 for (int i = 0; i < kinds.Count; i++)
                 {
                     ScriptValueEnum kind = kinds[i];
+                    if (!IsNoText(kind) && kind != ScriptValueEnum.Literal) TextWork(ScriptSharingLimits.ComparisonWork);
                     if (kind == ScriptValueEnum.Key || kind == ScriptValueEnum.Keys) continue;
                     if (kind == ScriptValueEnum.Many ? ScriptKeyLayouts.HasKeyFrom(layout, i + 1) : ScriptKeyLayouts.IsKey(layout, i + 1)) Fail("it calls " + name + " with a key that is not an element of KEYS");
                 }
@@ -738,16 +862,25 @@ namespace PepperX.Core.Scripting.Host
             if (_Calls > ScriptSharingLimits.MaxCalls) Fail("it may call more than " + ScriptSharingLimits.MaxCalls + " commands");
             ScriptCommandCostEnum cost = ScriptKeyLayouts.Cost(name, arguments);
             if (_InLoop && cost != ScriptCommandCostEnum.Constant && !(ownKey && name == "GET")) Fail("it calls " + name + " in a loop");
+            if (ScriptKeyLayouts.IsWrite(name)) _Writes += _InLoop ? ScriptSharingLimits.MaxRounds : 1;
             if (cost != ScriptCommandCostEnum.Element && cost != ScriptCommandCostEnum.Value) return;
             _ReadsElements = true;
             if (cost == ScriptCommandCostEnum.Value) _ReadsValues = true;
             if (++_LargeCalls > ScriptSharingLimits.MaxLargeCalls) Fail("it has more than " + ScriptSharingLimits.MaxLargeCalls + " commands whose time grows with a value");
         }
 
-        private void LargeFunction()
+        private void LargeFunction(string name)
         {
             if (_InLoop) Fail("it works on texts in a loop");
             if (++_LargeFunctions > ScriptSharingLimits.MaxLargeFunctions) Fail("it has more than " + ScriptSharingLimits.MaxLargeFunctions + " calls whose time grows with a text");
+            if (_Writes > 0 && (_Builders.Contains(name) || ++_LateFunctions > ScriptSharingLimits.MaxLateFunctions)) Fail("it works on texts after a write");
+            if (name != "unpack") _BuildsTexts = true;
+        }
+
+        private void TextWork(int work)
+        {
+            _TextWork += _InLoop ? work * ScriptSharingLimits.MaxRounds : work;
+            if (_TextWork > ScriptSharingLimits.MaxTextWork) Fail("it compares, converts, or passes on too many texts");
         }
 
         #endregion

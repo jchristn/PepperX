@@ -229,6 +229,9 @@ namespace PepperX.Core.Scripting.Host
                 Containers = reaches ? await ContainersAsync(request.Context, token).ConfigureAwait(false) : null,
                 TouchesOnlyKeys = request.IsShared && ScriptSharingLimits.ExclusiveReason(request.Script.Code, request.Keys, request.Arguments) == null,
                 ReadsWholeValues = request.Script.Code.ReadsWholeValues,
+                ReadsElements = request.Script.Code.ReadsElements,
+                Writes = request.Script.Code.Writes,
+                TextBytes = ScriptSharingLimits.TextBytes(request.Script.Code, request.Arguments),
                 ReadOnly = request.ReadOnly || (request.Script.Flags & ScriptFlagsEnum.NoWrites) != 0,
                 IsFunction = request.Script.Library != null,
                 AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0
@@ -270,6 +273,7 @@ namespace PepperX.Core.Scripting.Host
             bool isBuiltIn = false;
             ScriptRun run = new ScriptRun(request, session, _Table, _Server, state.Budget);
             bool reusable = false;
+            bool restarts = false;
             state.GlobalState.HostData = run;
             try
             {
@@ -277,6 +281,7 @@ namespace PepperX.Core.Scripting.Host
                 using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 if (request.Limits.MaxDuration != TimeSpan.MaxValue) deadline.CancelAfter(request.Limits.MaxDuration);
                 state.Budget.Start(request.Limits.MaxMemoryBytes, request.Limits.MaxDuration, token, request.Limits.Pool);
+                if (session.CanRestart) state.Budget.Preempt(ScriptSharingLimits.MaxDuration);
                 request.Control?.Start(() =>
                 {
                     state.Budget.RequestAbort();
@@ -306,23 +311,28 @@ namespace PepperX.Core.Scripting.Host
                     request.Control?.End();
                     // Whoever killed it has been told so.
                     if (request.Control != null && request.Control.IsKilled) throw new OperationCanceledException();
+                    run.Settle();
                     return new ScriptResult(reply, ScriptOutcomeEnum.Completed, run.Commands, run.Wrote) { ReplyBytes = state.Budget.HeldBytes - held };
                 }
                 catch (LuaRuntimeException e)
                 {
                     string message = await DescribeAsync(state, e, deadline.Token).ConfigureAwait(false);
                     reusable = true;
+                    run.Settle();
                     CommandReply error = Error(isBuiltIn ? message : message + Suffix(script, e.OriginSource, e.OriginLine));
                     return new ScriptResult(error, ScriptOutcomeEnum.Error, run.Commands, run.Wrote) { ReplyBytes = error.Bytes!.Length };
                 }
                 finally
                 {
                     // Before the state serves another script.
-                    request.Control?.End();
+                    restarts = run.Failure == null && !token.IsCancellationRequested && state.Budget.Reason == LuaAbortReason.Preempted && (request.Control == null || request.Control.Restart());
+                    if (!restarts) request.Control?.End();
                 }
             }
             catch (OperationCanceledException e)
             {
+                if (restarts) throw new ScriptRestartException();
+                run.Settle();
                 if (run.Failure != null) ExceptionDispatchInfo.Throw(run.Failure);
                 token.ThrowIfCancellationRequested();
                 LuaCanceledException? stopped = e as LuaCanceledException;

@@ -49,7 +49,7 @@ namespace PepperX.Sdk.Models
         public bool AllowOnMcp { get; set; } = false;
 
         /// <summary>Whether scripts that use only their declared keys run side by side in Memory mode.</summary>
-        public bool SharedPathEnabled { get; set; } = true;
+        public bool SharedPathEnabled { get; set; } = false;
 
         /// <summary>Directory of function libraries a Memory-mode node loads at start; empty for none. Read-only here: it is set in the
         /// settings file or the environment.</summary>

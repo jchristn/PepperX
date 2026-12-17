@@ -44,9 +44,15 @@ namespace PepperX.Core.Memory
         internal DateTime? FrozenUtc { get; set; } = null;
 
         /// <summary>
-        /// Whether the store was out of memory before the transaction started; its scripts go by that.
+        /// Whether the store was out of memory when the transaction got its locks; its scripts go by that. Set before its first
+        /// command.
         /// </summary>
-        internal bool IsOverMemoryLimit { get; init; } = false;
+        internal bool IsOverMemoryLimit { get; set; } = false;
+
+        /// <summary>
+        /// Whether lookups are counted only at the end, because the script may have to run again.
+        /// </summary>
+        internal bool DefersLookups { get; set; } = false;
 
         /// <summary>
         /// How reservations are admitted.
@@ -71,6 +77,8 @@ namespace PepperX.Core.Memory
         private readonly string? _SharedContainerId = null;
         private readonly HashSet<string>? _Keys = null;
         private volatile bool _Overcommit = false;
+        private long _Hits = 0;
+        private long _Misses = 0;
 
         #endregion
 
@@ -108,6 +116,26 @@ namespace PepperX.Core.Memory
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// Remember a lookup for <see cref="RecordLookups"/>.
+        /// </summary>
+        /// <param name="hit">Whether the key exists.</param>
+        internal void AddLookup(bool hit)
+        {
+            if (hit) _Hits++;
+            else _Misses++;
+        }
+
+        /// <summary>
+        /// Count the lookups of a script that has ended.
+        /// </summary>
+        /// <param name="statistics">Statistics.</param>
+        internal void RecordLookups(MemoryStatistics statistics)
+        {
+            for (; _Hits > 0; _Hits--) statistics.RecordLookup(true);
+            for (; _Misses > 0; _Misses--) statistics.RecordLookup(false);
+        }
 
         /// <summary>
         /// Whether a container's gate is held on the write side.

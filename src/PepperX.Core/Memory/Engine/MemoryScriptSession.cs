@@ -30,6 +30,9 @@ namespace PepperX.Core.Memory.Engine
         /// <inheritdoc />
         public bool IsOverMemoryLimit { get; internal set; } = false;
 
+        /// <inheritdoc />
+        public bool CanRestart { get; internal set; } = false;
+
         /// <summary>
         /// Whether the script is a function of a library.
         /// </summary>

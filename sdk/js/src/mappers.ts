@@ -632,7 +632,7 @@ export function toServerSettings(d: Record<string, any>): ServerSettings {
       maxCacheBytes: l.MaxCacheBytes ?? 0,
       allowOnCommandInterface: l.AllowOnCommandInterface ?? false,
       allowOnMcp: l.AllowOnMcp ?? false,
-      sharedPathEnabled: l.SharedPathEnabled ?? true,
+      sharedPathEnabled: l.SharedPathEnabled ?? false,
       functionDirectory: l.FunctionDirectory ?? '',
     },
     analytics: toAnalyticsSettings(d.Analytics),

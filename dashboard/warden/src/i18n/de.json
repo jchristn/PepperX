@@ -699,7 +699,7 @@
       "Enabled": "Aus entfernt EVAL, FCALL, SCRIPT und FUNCTION von diesem Knoten.",
       "AllowOnCommandInterface": "Damit kann auch dieses Dashboard Skripte ausführen.",
       "AllowOnMcp": "Ein KI-Agent könnte dann Code schreiben und auf den gespeicherten Daten ausführen.",
-      "SharedPathEnabled": "Memory-Modus: Skripte, die nur ihre deklarierten Schlüssel nutzen, warten nicht aufeinander.",
+      "SharedPathEnabled": "Memory-Modus: Skripte, die nur ihre deklarierten Schlüssel nutzen, warten nicht aufeinander. Standardmäßig aus.",
       "MaxDurationMs": "Ein Skript, das länger läuft, wird beendet. 0 bedeutet keine Grenze.",
       "BusyReplyThresholdMs": "Im Memory-Modus erhalten andere Clients BUSY, wenn ein Skript länger läuft. 0 bedeutet nie.",
       "MaxConcurrent": "0 bedeutet die Anzahl der Prozessoren.",

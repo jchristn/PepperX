@@ -40,6 +40,12 @@ namespace PepperX.Core.Scripting
         bool IsOverMemoryLimit { get; }
 
         /// <summary>
+        /// Whether the engine runs the script again, alone in its container, when it takes too long before its first write. What the
+        /// script does until then must not be visible to others, such as messages in the log.
+        /// </summary>
+        bool CanRestart { get; }
+
+        /// <summary>
         /// The context the script's commands run in: the caller's, with the clock fixed, blocking off, and the database that the
         /// script has selected. The host may change its reply protocol between commands.
         /// </summary>

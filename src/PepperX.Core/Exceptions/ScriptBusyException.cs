@@ -18,6 +18,15 @@ namespace PepperX.Core.Exceptions
         {
         }
 
+        /// <summary>
+        /// Instantiate with the text for a script that runs where the caller is, or for one in another database.
+        /// </summary>
+        /// <param name="isFunction">Whether a function of a library holds the lock.</param>
+        /// <param name="isElsewhere">Whether it runs in another database than the caller's.</param>
+        internal ScriptBusyException(bool isFunction, bool isElsewhere) : base(isElsewhere ? RedisErrors.ScriptBusyElsewhere : isFunction ? RedisErrors.FunctionBusy : RedisErrors.ScriptBusy)
+        {
+        }
+
         #endregion
     }
 }

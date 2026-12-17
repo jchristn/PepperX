@@ -132,6 +132,21 @@ namespace PepperX.Core.Scripting.Host
         }
 
         /// <summary>
+        /// The script was stopped before its first write, and is to wait and run again. Until it starts, it is as if it never had.
+        /// </summary>
+        /// <returns>False when it was killed or its caller has left, so it has ended.</returns>
+        internal bool Restart()
+        {
+            lock (_Sync)
+            {
+                _Stop = null;
+                if (_Killed) return false;
+                _Started = 0;
+                return true;
+            }
+        }
+
+        /// <summary>
         /// The script is about to write. After this answers true, a script whose writes cannot be undone cannot be killed.
         /// </summary>
         /// <returns>False when the script was killed first, so it must not write.</returns>

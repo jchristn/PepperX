@@ -42,9 +42,9 @@ filled in as each item lands.
   `Resp.Scripting.Enabled` false removes the commands.
 - **`PEPPERX.SCRIPTCONTEXT` and `PEPPERX.SCRIPTDENIALS`**, with which a proxy such as PepperX.Warden limits what the scripts of a
   connection may do: containers, commands, channels, run time. See `docs/RESP_API.md`.
-- **Scripts that use only their declared keys run side by side** in Memory mode. PepperX decides from the source whether a script can touch
-  anything but `KEYS`, and whether it is small; the lock scripts of redis-py and node-redlock qualify. Other scripts hold their container.
-  `Resp.Scripting.SharedPathEnabled` false turns this off. See `docs/RESP_API.md`.
+- **Scripts that use only their declared keys can run beside other commands** in Memory mode. This is off by default:
+  `Resp.Scripting.SharedPathEnabled` turns it on. PepperX decides from the source whether a script is small and can touch nothing but
+  `KEYS`; the lock scripts of redis-py and node-redlock qualify. Other scripts hold their container. See `docs/RESP_API.md`.
 - **Lua scripts and functions through PepperX.Warden**, over RESP and off by default (`scripting.enabled`). A script may run the commands
   that its caller may send directly, except the `PUBSUB` subcommands and `INFO`. Each tenant has its own scripts and libraries, which go
   when the tenant is deleted or nuked. New: the resource type `Script`, the audit event `ScriptManaged`, and the audit field `details`.

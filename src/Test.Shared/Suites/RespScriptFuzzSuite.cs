@@ -171,9 +171,9 @@ namespace Test.Shared.Suites
             }
             cases.Add(Case("T-SFZ-10", "Random scripts from a new seed; LUA_FUZZ_SECONDS makes the run longer", (endpoint, ct) =>
                 RunAsync(endpoint, Number("LUA_FUZZ_SEED", Random.Shared.Next(1000000000)), Number("LUA_FUZZ_SECONDS", 5), Number("LUA_FUZZ_WORKERS", 1), ct)));
-            cases.Add(new TestCaseDescriptor(Suite, "T-SFZ-11", "T-SFZ-11: Random scripts from a new seed with Resp.Scripting.SharedPathEnabled off", async ct =>
+            cases.Add(new TestCaseDescriptor(Suite, "T-SFZ-11", "T-SFZ-11: Random scripts from a new seed with Resp.Scripting.SharedPathEnabled on", async ct =>
             {
-                await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, settings => settings.Resp.Scripting.SharedPathEnabled = false, ct).ConfigureAwait(false);
+                await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, settings => settings.Resp.Scripting.SharedPathEnabled = true, ct).ConfigureAwait(false);
                 await RunAsync("127.0.0.1:" + server.RespPort.ToString(CultureInfo.InvariantCulture), Number("LUA_FUZZ_SEED", Random.Shared.Next(1000000000)), Number("LUA_FUZZ_SECONDS", 5), Number("LUA_FUZZ_WORKERS", 1), ct).ConfigureAwait(false);
             }, skipReason: SkipReason()));
             cases.Add(Case("T-SFZ-21", "The text of err and ok ends at a NUL, and an error's last line ends are dropped", (endpoint, ct) => CompareAsync(endpoint, _Text, ct)));

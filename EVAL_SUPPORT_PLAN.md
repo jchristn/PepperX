@@ -839,7 +839,7 @@ New class `ScriptingSettings` at `Resp.Scripting`, with validation, clamping, an
 | `MaxConcurrent` | 0, meaning processor count | |
 | `MaxCommandsPerScript`, `MaxScriptBytes`, `MaxReplyDepth` | 100,000, 1 MiB, 128 | |
 | `MaxCachedScripts` | 500 | Per scope |
-| `SharedPathEnabled` | `true` after E11 | Off switch for the E11 analysis |
+| `SharedPathEnabled` | `false` | Switch for the shared path of E11, off until a clean independent review |
 | `FunctionDirectory` | empty | Memory mode only (H11) |
 | `AllowOnCommandInterface`, `AllowOnMcp` | `false`, `false` | E14 |
 
@@ -1360,6 +1360,14 @@ Log:
     false `OOM` 17,138 and 0 of 32,000. T-SHARE-12 to 20.
   - 252 of the 655 collected scripts share (280 before). The lock scripts of redis-py and node-redlock still do.
   - Not tested: half-finished reads over S3, WebSockets, and MCP (the same store code), and throughput, which needs a quiet machine.
+- 2026-12-16, second review. Isolation held, also over S3, WebSockets, and read leases. Not fit to be on by default: small Lua work or
+  writes to an indexed hash could hold a lock for 30 s, and the memory check had become stale, also for scripts that run alone.
+  - Scripts and `EXEC` now settle memory after they hold their locks. Queued scripts peak at 101% of the limit with `noeviction` and 105%
+    with `allkeys-lru` (Redis 8.12.1: 102.5% and 105.8%).
+  - **`Resp.Scripting.SharedPathEnabled` is off by default** until a clean independent review and a benchmark.
+  - The analysis bounds operations and work on text. A shared script that passes 5 ms or 1 MiB before its first write runs again alone,
+    without visible effects. Containers with a search index have lower limits. Longest hold seen: 53 ms. 215 of 655 collected scripts share.
+  - Open: `GET` in another database took up to 278 ms beside 512 `HSET` on an indexed 900 KB hash, which run alone; cause unknown.
 
 ### E12. Differential, client, and fuzz tests
 

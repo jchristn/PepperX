@@ -67,9 +67,11 @@ namespace PepperX.Core.Memory
         /// Enter as a script.
         /// </summary>
         /// <param name="hold">The script.</param>
+        /// <param name="busyAfter">Give up once a script in the room has run this long; zero waits as long as it takes.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>Task.</returns>
-        internal Task EnterScriptAsync(MemoryScriptHold hold, CancellationToken token)
+        /// <returns>False when a script has run too long. It can stand in the way, because a reader of the whole container that
+        /// waits for it goes first.</returns>
+        internal Task<bool> EnterScriptAsync(MemoryScriptHold hold, TimeSpan busyAfter, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(hold);
             lock (_Sync)
@@ -77,11 +79,11 @@ namespace PepperX.Core.Memory
                 if (_Readers == 0 && _WaitingReaders.Count == 0)
                 {
                     _Scripts.Add(hold);
-                    return Task.CompletedTask;
+                    return Task.FromResult(true);
                 }
             }
 
-            return WaitAsync(hold, token);
+            return WaitUnlessBusyAsync(hold, busyAfter, token);
         }
 
         /// <summary>
@@ -115,7 +117,7 @@ namespace PepperX.Core.Memory
                 }
             }
 
-            return WaitUnlessBusyAsync(busyAfter, token);
+            return WaitUnlessBusyAsync(null, busyAfter, token);
         }
 
         /// <summary>
@@ -151,11 +153,11 @@ namespace PepperX.Core.Memory
             }
         }
 
-        private async Task<bool> WaitUnlessBusyAsync(TimeSpan busyAfter, CancellationToken token)
+        private async Task<bool> WaitUnlessBusyAsync(MemoryScriptHold? hold, TimeSpan busyAfter, CancellationToken token)
         {
             using (CancellationTokenSource leave = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
-                Task wait = WaitAsync(null, leave.Token);
+                Task wait = WaitAsync(hold, leave.Token);
                 while (busyAfter > TimeSpan.Zero)
                 {
                     TimeSpan left = busyAfter - (OldestScript?.Elapsed ?? TimeSpan.Zero);
