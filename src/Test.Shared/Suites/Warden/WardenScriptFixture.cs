@@ -136,6 +136,19 @@ namespace Test.Shared.Suites.Warden
         }
 
         /// <summary>
+        /// Give a user one more built-in role.
+        /// </summary>
+        /// <param name="user">User.</param>
+        /// <param name="role">Role name.</param>
+        /// <param name="containerId">Container.</param>
+        /// <returns>The assignment.</returns>
+        public Task<UserRoleAssignment> AssignAsync(User user, string role, string containerId)
+        {
+            UserRoleAssignment assignment = new UserRoleAssignment { UserId = user.Id, RoleName = role, ResourceScope = ResourceScopeEnum.Resource, ResourceId = containerId };
+            return Harness.Assignments.AssignAsync(user.TenantId, assignment);
+        }
+
+        /// <summary>
         /// Let Warden see identity changes made through the services.
         /// </summary>
         /// <param name="tenantId">Tenant.</param>

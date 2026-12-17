@@ -52,6 +52,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private const int _Patterns = 1;
         private const int _Shards = 2;
         private const int _DenialsWaitMs = 2000;
+        private const string _NotConfirmed = "the node did not confirm the rules for commands inside scripts";
 
         private static readonly byte[] _Ok = Encoding.ASCII.GetBytes("+OK\r\n");
         private static readonly byte[] _Pong = Encoding.ASCII.GetBytes("+PONG\r\n");
@@ -80,6 +81,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private readonly RespOutputBuffer _BackendOut = new RespOutputBuffer();
         private readonly HashSet<OperationScope> _Permits = new HashSet<OperationScope>(ReferenceEqualityComparer.Instance);
         private readonly HashSet<string>[] _Projected = new HashSet<string>[] { new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal) };
+        private readonly Dictionary<OperationScope, byte[]> _QueuedScripts = new Dictionary<OperationScope, byte[]>(ReferenceEqualityComparer.Instance);
         private readonly List<RespScriptRecord> _QueuedRecords = new List<RespScriptRecord>();
         private readonly DateTime _ConnectedUtc = DateTime.UtcNow;
 
@@ -272,7 +274,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                     filled -= offset;
                 }
 
-                AppendDenials(false);
+                AppendDenials();
                 await FlushBackendAsync(token).ConfigureAwait(false);
                 if (!keep)
                 {
@@ -357,7 +359,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             if (RespAscii.Is(name, "auth")) return await AuthCommandAsync(args, token).ConfigureAwait(false);
             if (RespAscii.Is(name, "hello")) return await HelloAsync(args, token).ConfigureAwait(false);
             if (RespAscii.Is(name, "multi")) return await MultiAsync(raw, token).ConfigureAwait(false);
-            if (RespAscii.Is(name, "exec")) return Exec(raw);
+            if (RespAscii.Is(name, "exec")) return await ExecAsync(raw, token).ConfigureAwait(false);
             if (RespAscii.Is(name, "discard"))
             {
                 _InMulti = false;
@@ -597,7 +599,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             }
 
             // Refusals inside scripts sent so far belong to the principal that sent them.
-            AppendDenials(false);
+            AppendDenials();
             _Context = context;
             _AuthRequest = request;
             _IsSystemAdmin = context.IsAdmin;
@@ -687,7 +689,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
         private async Task ResetAsync(CancellationToken token)
         {
-            AppendDenials(true);
+            AppendDenials();
             await FlushBackendAsync(token).ConfigureAwait(false);
             await WaitIdleAsync(token).ConfigureAwait(false);
             await DetachBackendAsync().ConfigureAwait(false);
@@ -745,7 +747,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             EnqueueLocal(RespWire.Error(message));
         }
 
-        private void DenyLocal(OperationScope scope, byte[] name, string reason, string? message)
+        private void AuditDenial(OperationScope scope, byte[] name, string reason)
         {
             RequestContext context = CheckContext(name);
             context.RequestType = scope.RequestType;
@@ -755,6 +757,11 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             context.Authorization.Result = AuthorizationResultEnum.DeniedImplicit;
             AuditService? audit = _Owner.Audit;
             if (audit != null) _ = Task.Run(() => audit.RecordDenialAsync(context, reason, 403));
+        }
+
+        private void DenyLocal(OperationScope scope, byte[] name, string reason, string? message)
+        {
+            AuditDenial(scope, name, reason);
             _Denied = true;
             if (_InMulti) _MultiDirty = true;
             WardenTelemetry.RecordRequest(ProtocolEnum.Resp, RequestOutcomeEnum.Denied);
@@ -917,7 +924,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             return true;
         }
 
-        private bool Exec(ReadOnlyMemory<byte> raw)
+        private async ValueTask<bool> ExecAsync(ReadOnlyMemory<byte> raw, CancellationToken token)
         {
             if (!_InMulti)
             {
@@ -925,6 +932,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 return true;
             }
 
+            if (!_MultiDirty && _QueuedScripts.Count > 0 && !await ConfirmQueuedScriptsAsync(token).ConfigureAwait(false)) _MultiDirty = true;
             _InMulti = false;
             if (_MultiDirty)
             {
@@ -937,7 +945,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             }
 
             Forward(raw, RespReplyActionEnum.Relay, 1);
-            if (_DenialsAfterExec != null) _DenialsDue = _DenialsAfterExec;
+            if (_DenialsAfterExec != null && _ConfirmedPolicy != null && _ConfirmedPolicy.Refuses) _DenialsDue = _DenialsAfterExec;
             foreach (RespScriptRecord record in _QueuedRecords) AuditManaged(record, record.Description + " (in MULTI; the outcome is in the reply to EXEC)", null);
             ForgetQueuedScripts();
             return true;
@@ -1004,10 +1012,11 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             RespScriptPolicy? policy = await ConfirmPolicyAsync(settings, token).ConfigureAwait(false);
             if (policy == null)
             {
-                DenyLocal(scope, name, "the node did not confirm the rules for commands inside scripts", "NOPERM scripts are not available: Warden could not give the node this connection's permissions");
+                DenyLocal(scope, name, _NotConfirmed, "NOPERM scripts are not available: Warden could not give the node this connection's permissions");
                 return true;
             }
 
+            if (_InMulti) _QueuedScripts[scope] = name;
             string? description = runs ? null : RespScriptRecord.Describe(args);
             if (description != null)
             {
@@ -1025,14 +1034,35 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             }
 
             Forward(raw, RespReplyActionEnum.Relay, 1);
-            if (runs && policy.Refuses)
-            {
-                RespScriptRecord record = new RespScriptRecord(ScriptContext(scope, name), null, null);
-                if (_InMulti) _DenialsAfterExec = record;
-                else _DenialsDue = record;
-            }
+            if (runs && _InMulti) _DenialsAfterExec = new RespScriptRecord(ScriptContext(scope, name), null, null);
+            else if (runs && policy.Refuses) _DenialsDue = new RespScriptRecord(ScriptContext(scope, name), null, null);
 
             return true;
+        }
+
+        private async Task<bool> ConfirmQueuedScriptsAsync(CancellationToken token)
+        {
+            // The node applies the rules it has when EXEC arrives, so they must be the ones in force now, not those in force
+            // when the script was queued.
+            ScriptingSettings settings = _Owner.Options.Scripting();
+            foreach (KeyValuePair<OperationScope, byte[]> entry in _QueuedScripts)
+            {
+                byte[] name = entry.Value;
+                bool runs = !RespAscii.Is(name, "script") && !RespAscii.Is(name, "function");
+                bool permitted = settings.Enabled
+                    && await AuthorizeAsync(entry.Key, null, name, true, token).ConfigureAwait(false)
+                    && (!runs || await AuthorizeAsync(OperationScopeMap.ScriptContainer, _Prefix != null ? _Target?.ResourceId : null, name, true, token).ConfigureAwait(false));
+                if (permitted) continue;
+                _Denied = true;
+                WardenTelemetry.RecordRequest(ProtocolEnum.Resp, RequestOutcomeEnum.Denied);
+                return false;
+            }
+
+            if (await ConfirmPolicyAsync(settings, token).ConfigureAwait(false) != null) return true;
+            foreach (KeyValuePair<OperationScope, byte[]> entry in _QueuedScripts) AuditDenial(entry.Key, entry.Value, _NotConfirmed);
+            _Denied = true;
+            WardenTelemetry.RecordRequest(ProtocolEnum.Resp, RequestOutcomeEnum.Denied);
+            return false;
         }
 
         private async Task<RespScriptPolicy?> ConfirmPolicyAsync(ScriptingSettings settings, CancellationToken token)
@@ -1063,7 +1093,9 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             }
 
             // Until the node answers, it may have the old rules or none, so nothing else may be forwarded.
+            // A new context also drops the refusals the node has not reported yet, so ask for them first.
             _ConfirmedPolicy = null;
+            AppendDenials();
             TaskCompletionSource<bool> waiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (_Lock)
             {
@@ -1097,11 +1129,11 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             }
         }
 
-        private void AppendDenials(bool insideMulti)
+        private void AppendDenials()
         {
-            // One question after the scripts of a batch covers them all. Scripts queued in MULTI run at EXEC.
+            // One question after the scripts of a batch covers them all. The node answers it at once inside MULTI.
             RespScriptRecord? record = _DenialsDue;
-            if (record == null || _Origin == null || (_InMulti && !insideMulti)) return;
+            if (record == null || _Origin == null) return;
             _DenialsDue = null;
             EnqueueScript(RespReplyActionEnum.ScriptDenials, record);
             _BackendOut.Append("*1\r\n$21\r\nPEPPERX.SCRIPTDENIALS\r\n"u8);
@@ -1110,6 +1142,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private void ForgetQueuedScripts()
         {
             _DenialsAfterExec = null;
+            _QueuedScripts.Clear();
             _QueuedRecords.Clear();
         }
 
@@ -1124,7 +1157,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                     bool open = _Origin != null && _Closing != null && !_Closing.IsCancellationRequested;
                     if (open && last != null)
                     {
-                        AppendDenials(true);
+                        AppendDenials();
                         await FlushBackendAsync(limit.Token).ConfigureAwait(false);
                         last = null;
                     }
