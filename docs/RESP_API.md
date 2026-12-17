@@ -403,8 +403,8 @@ read or write keys, and the next `MULTI`, do not wait for their answers. Any oth
 command. At most 8 scripts of a connection are on their way to the node at once, outside `MULTI`; the next one is checked when
 one of them has answered, so that a pipeline of scripts stops soon after a permission is revoked. At `EXEC`, Warden checks
 every queued command again; if one is no longer permitted, nothing runs and the answer is `-EXECABORT`.
-If a node's answer leaves the state in doubt, Warden closes the connection. While no container is selected, the node connection is on a name that no container has, never
-on a database of the node itself, and commands that need a container answer `-NOPERM no container is selected ...`.
+If a node's answer leaves the state in doubt, Warden closes the connection. While no container is selected, the node
+connection is on a name that no container has, never on a database of the node itself, and commands that need a container answer `-NOPERM no container is selected ...`.
 
 ### Permissions
 
