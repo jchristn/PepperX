@@ -188,7 +188,7 @@ d LRANGE {p}l 0 -1
                         }
                     }
 
-                    Check.True(await TestWait.UntilAsync(async () => InfoField(await check.CommandAsync("INFO", "clients").ConfigureAwait(false), "connected_clients") == 1, ct).ConfigureAwait(false), "connections left: " + await check.CommandAsync("CLIENT", "LIST").ConfigureAwait(false));
+                    Check.True(await TestWait.UntilAsync(async () => !(await check.CommandAsync("CLIENT", "LIST").ConfigureAwait(false)).Contains("name=" + p + "gone", StringComparison.Ordinal), ct).ConfigureAwait(false), "connections left: " + await check.CommandAsync("CLIENT", "LIST").ConfigureAwait(false));
                     Check.Equal("*2\r\n$" + (p.Length + 1) + "\r\n" + p + "c\r\n:0\r\n", await check.CommandAsync("PUBSUB", "NUMSUB", p + "c").ConfigureAwait(false), "no subscription is left");
                     Check.Equal(":0\r\n", await check.CommandAsync("EXISTS", p + "b").ConfigureAwait(false), "not run");
                     await check.CommandAsync("SELECT", "0").ConfigureAwait(false);

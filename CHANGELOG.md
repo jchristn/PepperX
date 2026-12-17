@@ -154,7 +154,7 @@ The 0.3.0 images were first published on 2026-12-11 and republished on 2026-12-1
 migration 9; the version number did not change. The fixes of 2026-12-16 (S3Server 8.6.0, `S3.BehindWarden`, headers in
 presigned URLs, and the others that come with them) are part of 0.3.0 too, and the images were republished with them on
 that date. A second publication later the same day brought the durability work (schema migration 10) and the fix for
-Durable nodes that crashed under their first load (under Fixed). The images were published again on 2026-12-17 with security fixes for
+Durable nodes that crashed under their first load (under Fixed). The images were published again on 2026-12-17, twice, with security fixes for
 PepperX.Warden (first entries under Security) and a fix for nodes that could stop answering; they need no settings or schema change.
 Everyone who runs Warden should pull them. If you run earlier images, pull again and read the upgrade notes. The
 release is alpha.
