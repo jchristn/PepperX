@@ -86,8 +86,7 @@ namespace Test.Shared.Suites.Warden
                         {
                             List<Task> loops = new List<Task>();
 
-                            // The embedded proxy answers 429 itself when more than 30 requests to a node are under way.
-                            for (int i = 0; now > 0 && i < 24; i++)
+                            for (int i = 0; now > 0 && i < 32; i++)
                             {
                                 loops.Add(Task.Run(async () =>
                                 {
