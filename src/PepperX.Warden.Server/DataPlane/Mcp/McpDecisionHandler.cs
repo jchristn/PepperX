@@ -257,7 +257,15 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                 return Forward(state, context, GatewayResponseModeEnum.HeadersOnly);
             }
 
-            if (stream) return await StreamAsync(state, context, token).ConfigureAwait(false);
+            if (stream)
+            {
+                // The node also reads a session ID from the query, and matches its name more loosely than Warden (it
+                // ignores control and zero-width characters), so it is sent only the session checked above.
+                GatewayDecision opened = await StreamAsync(state, context, token).ConfigureAwait(false);
+                if (opened.Kind == GatewayDecisionKindEnum.Continue) opened.RewriteQuery = String.IsNullOrEmpty(session) ? String.Empty : "session=" + Uri.EscapeDataString(session);
+                return opened;
+            }
+
             return await PostAsync(gateway, state, context, token).ConfigureAwait(false);
         }
 
@@ -302,6 +310,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
 
             WardenTelemetry.RecordStage(ProtocolEnum.McpHttp, RequestStageEnum.Classify, classify.Elapsed.TotalSeconds);
             if (envelope.ParseError) return Reply(state, context, 400, McpJsonRpc.Error(null, McpErrorCodes.ParseError, "Parse error: the body is not JSON."), null);
+            if (envelope.Repeated != null) return Reply(state, context, 400, McpJsonRpc.Error(envelope.RepeatedId, McpErrorCodes.InvalidRequest, "Invalid request: " + StrictJson.RepeatedMessage(envelope.Repeated)), null);
             if (envelope.Messages.Count == 0) return Reply(state, context, 400, McpJsonRpc.Error(null, McpErrorCodes.InvalidRequest, "Invalid request: the batch is empty."), null);
             state.IsBatch = envelope.IsBatch;
 

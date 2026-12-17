@@ -26,6 +26,18 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         public bool ParseError { get; private set; } = false;
 
         /// <summary>
+        /// The property that repeats another one ignoring case, so the node could read the body differently, or null.
+        /// When set there are no messages and the whole body is refused as an invalid request.
+        /// </summary>
+        public string? Repeated { get; private set; } = null;
+
+        /// <summary>
+        /// With <see cref="Repeated"/> set on a single message, its ID when the message gives exactly one, so the client
+        /// can match the refusal; otherwise null.
+        /// </summary>
+        public JsonNode? RepeatedId { get; private set; } = null;
+
+        /// <summary>
         /// Parse a body.
         /// </summary>
         /// <param name="body">Body bytes.</param>
@@ -33,14 +45,12 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         public static McpEnvelope Parse(ReadOnlyMemory<byte> body)
         {
             McpEnvelope envelope = new McpEnvelope();
-            JsonNode? root;
-            try
+            string? repeated;
+            JsonNode? root = StrictJson.Parse(body.Span, out repeated);
+            if (repeated != null)
             {
-                root = body.Length == 0 ? null : JsonNode.Parse(body.Span);
-            }
-            catch (JsonException)
-            {
-                envelope.ParseError = true;
+                envelope.Repeated = repeated;
+                envelope.RepeatedId = OnlyId(StrictJson.ParseElement(body.Span));
                 return envelope;
             }
 
@@ -60,6 +70,31 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             envelope.IsBatch = true;
             foreach (JsonNode? element in batch) envelope.Messages.Add(McpMessage.From(element));
             return envelope;
+        }
+
+        private static JsonNode? OnlyId(JsonElement? root)
+        {
+            if (root == null || root.Value.ValueKind != JsonValueKind.Object) return null;
+            JsonElement? id = null;
+            foreach (JsonProperty property in root.Value.EnumerateObject())
+            {
+                string name;
+                try
+                {
+                    name = property.Name;
+                }
+                catch (InvalidOperationException)
+                {
+                    return null;
+                }
+
+                if (!String.Equals(name, "id", StringComparison.OrdinalIgnoreCase)) continue;
+                if (id != null) return null;
+                id = property.Value;
+            }
+
+            if (id == null || (id.Value.ValueKind != JsonValueKind.String && id.Value.ValueKind != JsonValueKind.Number)) return null;
+            return StrictJson.IsUnambiguous(id.Value, false, out _) ? StrictJson.ToNode(id.Value) : null;
         }
     }
 }
