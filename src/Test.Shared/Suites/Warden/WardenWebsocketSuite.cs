@@ -76,8 +76,11 @@ namespace Test.Shared.Suites.Warden
             request = Read("{\"RequestId\":\"r3\",\"Container\":\"a\"}", out problem);
             Check.NotNull(problem, "Operation is required");
             Check.Equal("r3", request.ClientRequestId, "the request ID survives a refusal");
-            Read("{\"RequestId\":\"r4\",\"Operation\":\"ObjectRead\",\"Container\":\"a\",\"CONTAINER\":\"b\"}", out problem);
-            Check.NotNull(problem, "two spellings of one field are refused");
+            string twice = "{\"RequestId\":\"r4\",\"Operation\":\"ObjectRead\",\"Container\":\"a\",\"CONTAINER\":\"b\"}";
+            Check.True(WebsocketEnvelope.ParseObject(Encoding.UTF8.GetBytes(twice)) == null, "two spellings of one field do not parse");
+            Check.Equal("r4", WebsocketEnvelope.LooseRequestId(Encoding.UTF8.GetBytes(twice)), "and the refusal carries the request ID");
+            WebsocketEnvelope.ReadRequest((JsonObject)JsonNode.Parse(twice)!, out problem);
+            Check.NotNull(problem, "two spellings of one field are refused by the reader too");
             Read("{\"RequestId\":5,\"Operation\":\"Health\"}", out problem);
             Check.NotNull(problem, "a numeric request ID is refused");
             Read("{\"RequestId\":\"r6\",\"Operation\":\"ObjectRead\",\"Container\":[\"a\"]}", out problem);
