@@ -7,6 +7,7 @@ namespace Test.Shared.Suites
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Settings;
     using Test.Shared.Scripting;
     using Touchstone.Core;
@@ -39,6 +40,11 @@ namespace Test.Shared.Suites
                 Case("T-SCLU-02", "FUNCTION LOAD REPLACE, DELETE, and FLUSH are seen by the next call on the other node", false, (cluster, deaf, a, b, ct) => FunctionsAsync(a, b)),
                 Case("T-SCLU-03", "SCRIPT KILL and FUNCTION KILL reach the other node", false, KillAsync),
                 Case("T-SCLU-04", "A kill reaches a node whose heartbeat is configured to be slow", false, SlowHeartbeatAsync),
+                Waiting("T-SCLU-05", "A script that waits for locks in any attempt ends at its time limit and by a kill, and leaves nothing behind", "EVAL"),
+                Waiting("T-SCLU-06", "The same for a function", "FCALL"),
+                Waiting("T-SCLU-07", "The same for scripts in MULTI", "MULTI"),
+                Waiting("T-SCLU-08", "The same for functions in MULTI", "MULTI FCALL"),
+                Case("T-SCLU-09", "A kill that answers OK undoes the script, whenever it comes, and any other answer leaves it alone", false, KillAtAnyTimeAsync),
                 Case("T-SCLU-11", "Notifications blocked: load, run by SHA, and flush of a script the other node has not used", true, (cluster, deaf, a, b, ct) => ScriptsAsync(a, b, false)),
                 Case("T-SCLU-12", "Notifications blocked: FUNCTION LOAD REPLACE, DELETE, and FLUSH are seen by the next call on the other node", true, (cluster, deaf, a, b, ct) => FunctionsAsync(a, b)),
                 Case("T-SCLU-13", "Notifications blocked: a kill answers soon, and works on the node itself", true, BlockedKillAsync)
@@ -171,6 +177,135 @@ namespace Test.Shared.Suites
             await StartFunctionAsync(b, token).ConfigureAwait(false);
             Check.Equal("+OK\r\n", await own.CommandAsync("FUNCTION", "KILL").ConfigureAwait(false), "FUNCTION KILL on the node itself");
             Check.True((await b.ReadAsync().ConfigureAwait(false)).StartsWith("-ERR Script killed by user", StringComparison.Ordinal), "stopped");
+        }
+
+        private static async Task KillAtAnyTimeAsync(TwoNodeCluster cluster, DeafDatabaseProxy proxy, RespPushClient a, RespPushClient b, CancellationToken token)
+        {
+            using RespPushClient own = await RespPushClient.ConnectAsync(cluster.RespPortA, token).ConfigureAwait(false);
+            cluster.SettingsA.Resp.Scripting.BusyReplyThresholdMs = 1;
+            Random random = new Random(5);
+            int killed = 0;
+            int finished = 0;
+            long value = 0;
+            for (int i = 0; i < 300; i++)
+            {
+                if (i % 2 == 0)
+                {
+                    await a.SendAsync("EVAL", "for i = 1, 5 do redis.call('incr', KEYS[1]) end return redis.call('get', KEYS[1])", "1", "n").ConfigureAwait(false);
+                }
+                else
+                {
+                    await a.CommandAsync("MULTI").ConfigureAwait(false);
+                    await a.CommandAsync("INCRBY", "n", "4").ConfigureAwait(false);
+                    await a.CommandAsync("EVAL", "return redis.call('incr', KEYS[1])", "1", "n").ConfigureAwait(false);
+                    await a.SendAsync("EXEC").ConfigureAwait(false);
+                }
+                Stopwatch clock = Stopwatch.StartNew();
+                double at = random.NextDouble() * 12;
+                while (clock.Elapsed.TotalMilliseconds < at) Thread.SpinWait(50);
+                string answer = await (i % 5 == 0 ? b : own).CommandAsync("SCRIPT", "KILL").ConfigureAwait(false);
+                string reply = await a.ReadAsync().WaitAsync(TimeSpan.FromSeconds(10), token).ConfigureAwait(false);
+                if (answer == "+OK\r\n")
+                {
+                    killed++;
+                    Check.True(reply.Contains("Script killed by user", StringComparison.Ordinal), "round " + i + ", killed, but the reply is " + reply);
+                }
+                else
+                {
+                    finished++;
+                    value += 5;
+                    Check.False(reply.StartsWith('-'), "round " + i + ", the kill answered " + answer + ", but the reply is " + reply);
+                }
+                Check.Equal(value == 0 ? "$-1\r\n" : RespText(value), await own.CommandAsync("GET", "n").ConfigureAwait(false), "round " + i + ", after " + answer);
+            }
+            Check.True(killed > 10 && finished > 10, "killed " + killed + ", finished " + finished);
+        }
+
+        private static string RespText(long value)
+        {
+            string text = value.ToString(CultureInfo.InvariantCulture);
+            return "$" + text.Length.ToString(CultureInfo.InvariantCulture) + "\r\n" + text + "\r\n";
+        }
+
+        private static TestCaseDescriptor Waiting(string id, string name, string how)
+        {
+            return new TestCaseDescriptor(Suite, id, id + ": " + name, async ct =>
+            {
+                await using TwoNodeCluster cluster = await TwoNodeCluster.StartAsync(settings =>
+                {
+                    settings.Resp.Scripting.MaxDurationMs = 1500;
+                    settings.Resp.Scripting.BusyReplyThresholdMs = 200;
+                    // A script that kept its slot would stop every other one.
+                    settings.Resp.Scripting.MaxConcurrent = 1;
+                }, ct).ConfigureAwait(false);
+                using RespPushClient a = await RespPushClient.ConnectAsync(cluster.RespPortA, ct).ConfigureAwait(false);
+                using RespPushClient other = await RespPushClient.ConnectAsync(cluster.RespPortA, ct).ConfigureAwait(false);
+                using RespPushClient b = await RespPushClient.ConnectAsync(cluster.RespPortB, ct).ConfigureAwait(false);
+                foreach (string key in new string[] { "x", "y", "m" }) await a.CommandAsync("SET", key, "0").ConfigureAwait(false);
+                const string code = "redis.call('incr', ARGV[1]) redis.call('incr', ARGV[2]) return 1";
+                await a.CommandAsync("FUNCTION", "LOAD", "#!lua name=l\nredis.register_function('f', function(KEYS, ARGV) " + code + " end)").ConfigureAwait(false);
+                string container = Convert.ToString(await ScalarAsync(cluster, "SELECT container_id FROM extents WHERE state = 'Active' LIMIT 1", ct).ConfigureAwait(false))!;
+                bool ordered = KeyLockOrder.LockId(container, "x") < KeyLockOrder.LockId(container, "y");
+                string low = ordered ? "x" : "y";
+                string high = ordered ? "y" : "x";
+                string kill = how.EndsWith("FCALL", StringComparison.Ordinal) ? "FUNCTION" : "SCRIPT";
+
+                await using NpgsqlConnection holder = new NpgsqlConnection(TestEnvironment.SettingsFor(cluster.DatabaseName).BuildConnectionString());
+                await holder.OpenAsync(ct).ConfigureAwait(false);
+                await using (NpgsqlCommand hold = new NpgsqlCommand("SELECT pg_advisory_lock(" + KeyLockOrder.LockId(container, low).ToString(CultureInfo.InvariantCulture) + ")", holder)) await hold.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+
+                // A declared key is waited for before the first attempt; the other one is found by the first and waited for by the second.
+                foreach (string declared in new string[] { "", low })
+                foreach (RespPushClient? killer in new RespPushClient?[] { null, other, b })
+                {
+                    string what = how + ", declared '" + declared + "', " + (killer == null ? "time limit" : killer == b ? "killed from the other node" : "killed") + ": ";
+                    List<string> call = new List<string> { how.EndsWith("FCALL", StringComparison.Ordinal) ? "FCALL" : "EVAL", how.EndsWith("FCALL", StringComparison.Ordinal) ? "f" : code };
+                    if (declared.Length == 0) call.Add("0");
+                    else call.AddRange(new string[] { "1", declared });
+                    call.AddRange(new string[] { high, low });
+                    Stopwatch clock = Stopwatch.StartNew();
+                    if (how.StartsWith("MULTI", StringComparison.Ordinal))
+                    {
+                        await a.CommandAsync("MULTI").ConfigureAwait(false);
+                        await a.CommandAsync("INCR", "m").ConfigureAwait(false);
+                        await a.CommandAsync(call.ToArray()).ConfigureAwait(false);
+                        clock.Restart();
+                        await a.SendAsync("EXEC").ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await a.SendAsync(call.ToArray()).ConfigureAwait(false);
+                    }
+
+                    if (killer != null)
+                    {
+                        await Task.Delay(600, ct).ConfigureAwait(false);
+                        Check.True((await killer.CommandAsync(kill == "SCRIPT" ? "FUNCTION" : "SCRIPT", "KILL").ConfigureAwait(false)).StartsWith("-NOTBUSY", StringComparison.Ordinal), what + "the other kind of kill");
+                        Check.Equal("+OK\r\n", await killer.CommandAsync(kill, "KILL").ConfigureAwait(false), what + "reply to the kill");
+                    }
+                    string reply = await a.ReadAsync().WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+                    TimeSpan took = clock.Elapsed;
+                    string expected = (how.StartsWith("MULTI", StringComparison.Ordinal) ? "-EXECABORT Transaction discarded because of: " : "-ERR ") + (killer == null ? "Script stopped: it ran longer than 1500 ms." : "Script killed by user with SCRIPT KILL...");
+                    Check.True(reply.StartsWith(expected, StringComparison.Ordinal), what + "reply " + reply);
+                    Check.True(took < TimeSpan.FromMilliseconds(killer == null ? 2500 : 1400) && (killer != null || took > TimeSpan.FromMilliseconds(1400)), what + "it ended after " + took.TotalMilliseconds + " ms");
+
+                    Check.Equal(0L, await ScalarAsync(cluster, "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity p ON p.pid = l.pid WHERE p.datname = current_database() AND l.locktype = 'advisory' AND l.objsubid = 1 AND l.pid <> " + holder.ProcessID + " AND (NOT l.granted OR ((l.classid::bigint << 32) | l.objid::bigint) IN (" + KeyLockOrder.LockId(container, low) + "," + KeyLockOrder.LockId(container, high) + "))", ct).ConfigureAwait(false), what + "locks left");
+                    clock.Restart();
+                    Check.Equal(":7\r\n", await other.CommandAsync("EVAL", "return 7", "0").ConfigureAwait(false), what + "the only slot is free");
+                    Check.True(clock.Elapsed < TimeSpan.FromMilliseconds(700), what + "the slot came back after " + clock.Elapsed.TotalMilliseconds + " ms");
+                    Check.Equal("$1\r\n0\r\n", await other.CommandAsync("GET", high).ConfigureAwait(false), what + "its write");
+                    Check.Equal("$1\r\n0\r\n", await other.CommandAsync("GET", "m").ConfigureAwait(false), what + "the write of the transaction");
+                    Check.True((await other.CommandAsync(kill, "KILL").ConfigureAwait(false)).StartsWith("-NOTBUSY", StringComparison.Ordinal), what + "nothing left to kill");
+                }
+            }, skipReason: PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable");
+        }
+
+        private static async Task<object?> ScalarAsync(TwoNodeCluster cluster, string sql, CancellationToken token)
+        {
+            await using NpgsqlConnection connection = new NpgsqlConnection(TestEnvironment.SettingsFor(cluster.DatabaseName).BuildConnectionString());
+            await connection.OpenAsync(token).ConfigureAwait(false);
+            await using NpgsqlCommand command = new NpgsqlCommand(sql, connection);
+            return await command.ExecuteScalarAsync(token).ConfigureAwait(false);
         }
 
         private static async Task StartScriptAsync(RespPushClient client, CancellationToken token)

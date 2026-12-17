@@ -1,0 +1,69 @@
+namespace PepperX.Core.Memory
+{
+    using System;
+    using System.Diagnostics;
+    using System.Threading;
+    using System.Threading.Tasks;
+
+    /// <summary>
+    /// One caller's attempts to get below the memory limit, as Redis does before it runs a command, a script, or <c>EXEC</c>. While
+    /// the keys to evict are in use the caller has to release its locks and wait, so that nobody waits for it meanwhile. All waits
+    /// together are bounded by <see cref="MemoryEvictor.MaxRoomWait"/>. Not thread-safe.
+    /// </summary>
+    internal sealed class MemoryRoomWait
+    {
+        #region Private-Members
+
+        // What a wait counts at least, so that a caller whose locks take long to get does not go on for ever.
+        private static readonly TimeSpan _Least = TimeSpan.FromMilliseconds(5);
+
+        private readonly MemoryEvictor _Evictor;
+        private TimeSpan _Waited = TimeSpan.Zero;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="evictor">Evictor.</param>
+        internal MemoryRoomWait(MemoryEvictor evictor)
+        {
+            _Evictor = evictor ?? throw new ArgumentNullException(nameof(evictor));
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// Evict down to the limit, without waiting.
+        /// </summary>
+        /// <param name="scope">What the caller holds, or null.</param>
+        /// <returns>The answer. <see cref="MemoryRoomEnum.Busy"/> asks for <see cref="WaitAsync"/> and another attempt; once the
+        /// time is over it is <see cref="MemoryRoomEnum.Full"/> instead.</returns>
+        internal MemoryRoomEnum TrySettle(MemoryWriteScope? scope)
+        {
+            MemoryRoomEnum room = _Evictor.MakeRoom(scope);
+            return room == MemoryRoomEnum.Busy && _Waited >= _Evictor.MaxRoomWait ? MemoryRoomEnum.Full : room;
+        }
+
+        /// <summary>
+        /// Wait until there is room, or until the time is over. The caller must hold no lock.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task WaitAsync(CancellationToken token)
+        {
+            TimeSpan left = _Evictor.MaxRoomWait - _Waited;
+            if (left <= TimeSpan.Zero) return;
+            long start = Stopwatch.GetTimestamp();
+            await _Evictor.WaitForRoomAsync(left, token).ConfigureAwait(false);
+            TimeSpan took = Stopwatch.GetElapsedTime(start);
+            _Waited += took > _Least ? took : _Least;
+        }
+
+        #endregion
+    }
+}

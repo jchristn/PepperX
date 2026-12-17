@@ -33,7 +33,8 @@ namespace Test.Shared.Suites
             { "T-SRAC-02", "Durable only (two nodes)" },
             { "T-SRAC-04", "Durable only (two nodes)" },
             { "T-SRAC-05", "Durable only (commit)" },
-            { "T-SRAC-06", "Durable only (commit)" }
+            { "T-SRAC-06", "Durable only (commit)" },
+            { "T-SRAC-08", "Durable only (commit)" }
         };
 
         #endregion
@@ -73,7 +74,8 @@ namespace Test.Shared.Suites
                 Case("T-SRAC-04", "A node killed during a script commits nothing and releases its locks", KilledNodeAsync),
                 Case("T-SRAC-05", "A commit that fails leaves no value, event, message, waiter, or file", FailedCommitAsync),
                 Case("T-SRAC-06", "A commit that loses a race once runs the script again once, and its effects appear once", RetriedCommitAsync),
-                Case("T-SRAC-07", "A value that INCR and MULTI change in place: GET's body has its own ETag, and If-Match loses no update", InPlaceAsync)
+                Case("T-SRAC-07", "A value that INCR and MULTI change in place: GET's body has its own ETag, and If-Match loses no update", InPlaceAsync),
+                Case("T-SRAC-08", "Only the last run of a script that runs again appears in commandstats, errorstats, and the log, also in MULTI", OneRunVisibleAsync)
             });
         }
 
@@ -509,6 +511,62 @@ namespace Test.Shared.Suites
             Check.Equal(":0\r\n", await client.CommandAsync("LLEN", "queue").ConfigureAwait(false), "one element was pushed, and the waiting client has it");
             // One new string, and the counter's file in place of the old one at the most.
             Check.True(Files(root).Split('\n').Length <= before + 3, "files under the storage root: " + before + " before, " + Files(root));
+        }
+
+        private static async Task OneRunVisibleAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            await OkAsync(client, "SET", "text", "x").ConfigureAwait(false);
+            foreach (int failures in new int[] { 1, 3, 4, 14 })
+            foreach (bool multi in new bool[] { false, true })
+            {
+                string mark = "run-" + failures + "-" + multi;
+                string script = "redis.log(redis.LOG_WARNING, '" + mark + "') redis.call('incr', 'n') redis.pcall('lpush', 'text', 'x') return 'ok'";
+                await OkAsync(client, "CONFIG", "RESETSTAT").ConfigureAwait(false);
+                int failed = 0;
+                server.Server.DurableEngine!.BeforeCommitHook = (_, _) =>
+                {
+                    if (Interlocked.Increment(ref failed) <= failures) throw new PostgresException("injected", "ERROR", "ERROR", "40P01");
+                    return Task.CompletedTask;
+                };
+                string reply;
+                if (multi)
+                {
+                    await client.CommandAsync("MULTI").ConfigureAwait(false);
+                    await client.CommandAsync("EVAL", script, "0").ConfigureAwait(false);
+                    reply = await client.CommandAsync("EXEC").ConfigureAwait(false);
+                }
+                else
+                {
+                    reply = await client.CommandAsync("EVAL", script, "0").ConfigureAwait(false);
+                }
+                server.Server.DurableEngine!.BeforeCommitHook = null;
+                // The fourteenth failure is that of the last attempt.
+                Check.Equal(failures == 14, !reply.Contains("ok", StringComparison.Ordinal), mark + ", reply " + reply);
+                string commands = await client.CommandAsync("INFO", "commandstats").ConfigureAwait(false);
+                Check.True(commands.Contains("cmdstat_incr:calls=1,", StringComparison.Ordinal), mark + ", INCR once: " + commands);
+                Check.True(commands.Contains("cmdstat_lpush:calls=1,", StringComparison.Ordinal), mark + ", LPUSH once: " + commands);
+                string errors = await client.CommandAsync("INFO", "errorstats").ConfigureAwait(false);
+                Check.True(errors.Contains("errorstat_WRONGTYPE:count=1\r", StringComparison.Ordinal), mark + ", one error: " + errors);
+
+                int lines = 0;
+                for (int i = 0; i < 100 && lines == 0; i++)
+                {
+                    await Task.Delay(20, token).ConfigureAwait(false);
+                    lines = await LinesAsync(server.LogPath, mark, token).ConfigureAwait(false);
+                }
+                await Task.Delay(100, token).ConfigureAwait(false);
+                Check.Equal(1, await LinesAsync(server.LogPath, mark, token).ConfigureAwait(false), mark + ", lines in the log");
+            }
+        }
+
+        private static async Task<int> LinesAsync(string path, string text, CancellationToken token)
+        {
+            if (!File.Exists(path)) return 0;
+            using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using StreamReader reader = new StreamReader(stream);
+            return (await reader.ReadToEndAsync(token).ConfigureAwait(false)).Split('\n').Count(line => line.Contains(text, StringComparison.Ordinal));
         }
 
         // A counter, a string that is a file, a list that somebody waits for, and a message.

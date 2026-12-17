@@ -110,13 +110,30 @@ namespace PepperX.Core.DataTypes.Search.Index
         /// token's position with its weight (as RediSearch's forward index does), or null when the index has no
         /// synonyms.
         /// </summary>
-        public Func<string, IReadOnlyList<string>?>? Synonyms { get; set; } = null;
+        public Func<string, IReadOnlyList<string>?>? Synonyms
+        {
+            get
+            {
+                return _Synonyms;
+            }
+            set
+            {
+                _Synonyms = value;
+                _SynonymsVersion++;
+            }
+        }
 
         /// <summary>
         /// Whether a hybrid query's prefilter is tested per document inside the vector scan (PF8, default true).
         /// Off, the prefilter is evaluated in full first, as before; tests compare the two.
         /// </summary>
         internal bool ProbeVectorFilters { get; set; } = true;
+
+        /// <summary>
+        /// Whether re-indexing a document keeps what was read from values that did not change (default true). Off, every value
+        /// is read again; tests compare the two.
+        /// </summary>
+        internal bool ReusesUnchanged { get; set; } = true;
 
         #endregion
 
@@ -125,6 +142,11 @@ namespace PepperX.Core.DataTypes.Search.Index
         private int _MinTermPrefix = 2;
         private int _MaxPrefixExpansions = 200;
         private int _MultiTextOffsetDelta = 100;
+        private Func<string, IReadOnlyList<string>?>? _Synonyms = null;
+        private int _SynonymsVersion = 0;
+
+        // The id given last. While its document is in the index no other is behind it.
+        private long _LastDocId = 0;
         private readonly SortedDictionary<long, SearchDocumentEntry> _Docs = new SortedDictionary<long, SearchDocumentEntry>();
 
         // The same documents by id, for point lookups: _Docs keeps id order for scans, but a lookup in it walks a
@@ -206,24 +228,32 @@ namespace PepperX.Core.DataTypes.Search.Index
         public long Upsert(ISearchDocument document, out string? error)
         {
             if (document == null) throw new ArgumentNullException(nameof(document));
-            Remove(document.Key);
+            SearchDocumentEntry? old = null;
+            long oldId;
+            if (_KeyToId.TryGetValue(document.Key, out oldId) && ReusesUnchanged) old = _DocsById[oldId];
             SearchDocumentEntry entry = new SearchDocumentEntry();
             _BuildTerms.Clear();
-            if (!Build(document, entry, out error))
+            bool sameText;
+            if (!Build(document, entry, old, out sameText, out error))
             {
                 _BuildTerms.Clear();
+                Remove(document.Key);
                 return 0;
             }
             MaxDocId++;
+            if (sameText && old != null) return Replace(old, oldId, entry);
+            Remove(document.Key);
             long id = MaxDocId;
+            _LastDocId = id;
             entry.Metadata.DocId = id;
+            entry.SynonymsVersion = _SynonymsVersion;
             string[] termKeys = new string[_BuildTerms.Count];
             SearchTermPosting[] termPostings = new SearchTermPosting[_BuildTerms.Count];
             int termIndex = 0;
             foreach (KeyValuePair<string, SearchTermPosting> kv in _BuildTerms)
             {
                 kv.Value.DocId = id;
-                kv.Value.Document = entry.Metadata;
+                kv.Value.Document = entry;
                 kv.Value.TrimOffsets();
                 SearchPostingList? postings;
                 if (!_Terms.TryGetValue(kv.Key, out postings))
@@ -240,46 +270,12 @@ namespace PepperX.Core.DataTypes.Search.Index
             }
             _BuildTerms.Clear();
             entry.SetTerms(termKeys, termPostings);
-            foreach (KeyValuePair<int, object> slot in entry.Slots())
-            {
-                string[]? tags = TagsOf(entry, slot.Key);
-                if (tags == null) continue;
-                SortedDictionary<string, SortedSet<long>>? values;
-                if (!_TagIndex.TryGetValue(slot.Key, out values))
-                {
-                    values = new SortedDictionary<string, SortedSet<long>>(StringComparer.Ordinal);
-                    _TagIndex[slot.Key] = values;
-                }
-                foreach (string tag in tags)
-                {
-                    SortedSet<long>? ids;
-                    if (!values.TryGetValue(tag, out ids))
-                    {
-                        ids = new SortedSet<long>();
-                        values[tag] = ids;
-                    }
-                    ids.Add(id);
-                    InvalidateTagIds(ids);
-                }
-            }
-            foreach (KeyValuePair<int, object> slot in entry.Slots())
-            {
-                double[]? nums = NumericsOf(entry, slot.Key);
-                if (nums == null) continue;
-                SortedSet<KeyValuePair<double, long>>? numbers;
-                if (!_NumericIndex.TryGetValue(slot.Key, out numbers))
-                {
-                    numbers = new SortedSet<KeyValuePair<double, long>>(_NumericOrder);
-                    _NumericIndex[slot.Key] = numbers;
-                }
-                foreach (double d in nums) if (!Double.IsNaN(d)) numbers.Add(new KeyValuePair<double, long>(d, id));
-                InvalidateNumeric(slot.Key);
-                if (IndexedValueCount(nums) > 1) _NumericMultiValued[slot.Key] = _NumericMultiValued.GetValueOrDefault(slot.Key) + 1;
-            }
+            AddValues(entry, id);
             _Docs[id] = entry;
             _DocsById[id] = entry;
             _KeyToId[document.Key] = id;
             TotalDocLength += entry.Metadata.DocLength;
+            entry.TermBytes = EstimateTermBytes(entry);
             entry.Bytes = EstimateBytes(entry);
             EstimatedBytes += entry.Bytes;
             RecordCount += entry.TermCount;
@@ -307,37 +303,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                     _TermList.Remove(term);
                 }
             }
-            foreach (KeyValuePair<int, object> slot in entry.Slots())
-            {
-                string[]? tags = TagsOf(entry, slot.Key);
-                if (tags == null) continue;
-                SortedDictionary<string, SortedSet<long>> values = _TagIndex[slot.Key];
-                foreach (string tag in tags)
-                {
-                    SortedSet<long>? ids;
-                    if (values.TryGetValue(tag, out ids))
-                    {
-                        ids.Remove(id);
-                        InvalidateTagIds(ids);
-                        if (ids.Count == 0) values.Remove(tag);
-                    }
-                }
-            }
-            foreach (KeyValuePair<int, object> slot in entry.Slots())
-            {
-                double[]? nums = NumericsOf(entry, slot.Key);
-                if (nums == null) continue;
-                SortedSet<KeyValuePair<double, long>>? numbers;
-                if (!_NumericIndex.TryGetValue(slot.Key, out numbers)) continue;
-                foreach (double d in nums) numbers.Remove(new KeyValuePair<double, long>(d, id));
-                InvalidateNumeric(slot.Key);
-                if (IndexedValueCount(nums) > 1)
-                {
-                    int multi = _NumericMultiValued.GetValueOrDefault(slot.Key) - 1;
-                    if (multi > 0) _NumericMultiValued[slot.Key] = multi;
-                    else _NumericMultiValued.Remove(slot.Key);
-                }
-            }
+            RemoveValues(entry, id);
             TotalDocLength -= entry.Metadata.DocLength;
             EstimatedBytes -= entry.Bytes;
             RecordCount -= entry.TermCount;
@@ -509,11 +475,149 @@ namespace PepperX.Core.DataTypes.Search.Index
 
         #region Private-Methods-Indexing
 
+        // Re-index a document whose text is the same: its terms stay. It gets behind all others, as every re-indexed document
+        // does. If it is there already it keeps its id, and then its postings need no change at all.
+        private long Replace(SearchDocumentEntry old, long oldId, SearchDocumentEntry entry)
+        {
+            long id = oldId == _LastDocId ? oldId : MaxDocId;
+            RemoveValues(old, oldId);
+            TotalDocLength += entry.Metadata.DocLength - old.Metadata.DocLength;
+            entry.Metadata.DocId = id;
+            old.TakeValues(entry);
+            if (id != oldId)
+            {
+                _LastDocId = id;
+                for (int i = 0; i < old.TermCount; i++)
+                {
+                    SearchPostingList postings = _Terms[old.TermKeys[i]];
+                    postings.Remove(oldId);
+                    old.TermPostings[i].DocId = id;
+                    postings.Append(old.TermPostings[i]);
+                }
+                _Docs.Remove(oldId);
+                _DocsById.Remove(oldId);
+                _Docs[id] = old;
+                _DocsById[id] = old;
+                _KeyToId[old.Metadata.Key] = id;
+            }
+            AddValues(old, id);
+            long bytes = EstimateBytes(old);
+            EstimatedBytes += bytes - old.Bytes;
+            old.Bytes = bytes;
+            return id;
+        }
+
+        private void AddValues(SearchDocumentEntry entry, long id)
+        {
+            foreach (KeyValuePair<int, object> slot in entry.Slots())
+            {
+                string[]? tags = TagsOf(entry, slot.Key);
+                if (tags == null) continue;
+                SortedDictionary<string, SortedSet<long>>? values;
+                if (!_TagIndex.TryGetValue(slot.Key, out values))
+                {
+                    values = new SortedDictionary<string, SortedSet<long>>(StringComparer.Ordinal);
+                    _TagIndex[slot.Key] = values;
+                }
+                foreach (string tag in tags)
+                {
+                    SortedSet<long>? ids;
+                    if (!values.TryGetValue(tag, out ids))
+                    {
+                        ids = new SortedSet<long>();
+                        values[tag] = ids;
+                    }
+                    ids.Add(id);
+                    InvalidateTagIds(ids);
+                }
+            }
+            foreach (KeyValuePair<int, object> slot in entry.Slots())
+            {
+                double[]? nums = NumericsOf(entry, slot.Key);
+                if (nums == null) continue;
+                SortedSet<KeyValuePair<double, long>>? numbers;
+                if (!_NumericIndex.TryGetValue(slot.Key, out numbers))
+                {
+                    numbers = new SortedSet<KeyValuePair<double, long>>(_NumericOrder);
+                    _NumericIndex[slot.Key] = numbers;
+                }
+                foreach (double d in nums) if (!Double.IsNaN(d)) numbers.Add(new KeyValuePair<double, long>(d, id));
+                InvalidateNumeric(slot.Key);
+                if (IndexedValueCount(nums) > 1) _NumericMultiValued[slot.Key] = _NumericMultiValued.GetValueOrDefault(slot.Key) + 1;
+            }
+        }
+
+        private void RemoveValues(SearchDocumentEntry entry, long id)
+        {
+            foreach (KeyValuePair<int, object> slot in entry.Slots())
+            {
+                string[]? tags = TagsOf(entry, slot.Key);
+                if (tags == null) continue;
+                SortedDictionary<string, SortedSet<long>> values = _TagIndex[slot.Key];
+                foreach (string tag in tags)
+                {
+                    SortedSet<long>? ids;
+                    if (values.TryGetValue(tag, out ids))
+                    {
+                        ids.Remove(id);
+                        InvalidateTagIds(ids);
+                        if (ids.Count == 0) values.Remove(tag);
+                    }
+                }
+            }
+            foreach (KeyValuePair<int, object> slot in entry.Slots())
+            {
+                double[]? nums = NumericsOf(entry, slot.Key);
+                if (nums == null) continue;
+                SortedSet<KeyValuePair<double, long>>? numbers;
+                if (!_NumericIndex.TryGetValue(slot.Key, out numbers)) continue;
+                foreach (double d in nums) numbers.Remove(new KeyValuePair<double, long>(d, id));
+                InvalidateNumeric(slot.Key);
+                if (IndexedValueCount(nums) > 1)
+                {
+                    int multi = _NumericMultiValued.GetValueOrDefault(slot.Key) - 1;
+                    if (multi > 0) _NumericMultiValued[slot.Key] = multi;
+                    else _NumericMultiValued.Remove(slot.Key);
+                }
+            }
+        }
+
+        // Whether a field has the value it had when the document was indexed last. Only for hash fields, which are bytes.
+        private static bool IsSame(SearchDocumentEntry? old, int index, bool present, IReadOnlyList<SearchFieldValue> vals)
+        {
+            if (old == null) return false;
+            byte[]? before = old.Metadata.FieldBytes(index);
+            if (!present) return !old.Metadata.HasValues(index);
+            byte[]? now = vals.Count == 1 && vals[0].IsFromBytes ? vals[0].Bytes : null;
+            return before != null && now != null && (ReferenceEquals(before, now) || before.AsSpan().SequenceEqual(now));
+        }
+
+        // Whether the terms of a document can stay: they come from the text fields, all of them together, because their positions
+        // run on from one field to the next.
+        private bool HasSameText(ISearchDocument doc, SearchDocumentMetadata md, SearchDocumentEntry? old)
+        {
+            if (old == null || old.SynonymsVersion != _SynonymsVersion || old.Metadata.Language != md.Language) return false;
+            foreach (SearchFieldDefinition f in Definition.Fields)
+            {
+                if (f.NoIndex || (f.Type & SearchFieldTypeEnum.Text) == 0) continue;
+                IReadOnlyList<SearchFieldValue> vals;
+                bool present = doc.TryGetValues(f.Path, out vals);
+                if (!IsSame(old, f.Index, present, vals)) return false;
+            }
+            return true;
+        }
+
+        private static long EstimateTermBytes(SearchDocumentEntry entry)
+        {
+            long bytes = 0;
+            for (int i = 0; i < entry.TermCount; i++) bytes += 40 + 2L * entry.TermKeys[i].Length + 4L * entry.TermPostings[i].Offsets.Length;
+            return bytes;
+        }
+
         private long EstimateBytes(SearchDocumentEntry entry)
         {
             // The figure FT.INFO reports and maxmemory charges: a model of the data, unchanged by the compact layout.
-            long bytes = 48 + 2L * entry.Metadata.Key.Length;
-            for (int i = 0; i < entry.TermCount; i++) bytes += 40 + 2L * entry.TermKeys[i].Length + 4L * entry.TermPostings[i].Offsets.Length;
+            long bytes = 48 + 2L * entry.Metadata.Key.Length + entry.TermBytes;
             foreach (KeyValuePair<int, object> slot in entry.Slots())
             {
                 double[]? nums = NumericsOf(entry, slot.Key);
@@ -590,9 +694,10 @@ namespace PepperX.Core.DataTypes.Search.Index
             if (!Definition.NoOffsets) p.AddOffset(position);
         }
 
-        private bool Build(ISearchDocument doc, SearchDocumentEntry entry, out string? error)
+        private bool Build(ISearchDocument doc, SearchDocumentEntry entry, SearchDocumentEntry? old, out bool sameText, out string? error)
         {
             error = null;
+            sameText = false;
             SearchDocumentMetadata md = entry.Metadata;
             md.Key = doc.Key;
             if (RetainSources) md.Source = doc;
@@ -629,6 +734,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             Tokenizer tokenizer = new Tokenizer();
             tokenizer.Language = md.Language;
             tokenizer.StopWords = StopWords.For(Definition.StopWords);
+            sameText = HasSameText(doc, md, old);
             int docLen = 0;
             int fieldCount = Definition.Fields.Count;
             foreach (SearchFieldDefinition f in Definition.Fields)
@@ -640,7 +746,13 @@ namespace PepperX.Core.DataTypes.Search.Index
                 }
                 md.SetValues(f.Index, fieldCount, vals);
                 if (f.NoIndex) continue;
-                if ((f.Type & SearchFieldTypeEnum.Text) != 0)
+                if ((f.Type & SearchFieldTypeEnum.Text) == 0 && IsSame(old, f.Index, true, vals))
+                {
+                    object? read = old!.Slot(f.Index);
+                    if (read != null) entry.SetSlot(f.Index, fieldCount, read);
+                    continue;
+                }
+                if ((f.Type & SearchFieldTypeEnum.Text) != 0 && !sameText)
                 {
                     List<string> texts = new List<string>();
                     foreach (SearchFieldValue v in vals) if (v.Text != null) texts.Add(v.Text);
@@ -755,6 +867,12 @@ namespace PepperX.Core.DataTypes.Search.Index
                         entry.SetSlot(f.Index, fieldCount, comps.ToArray());
                     }
                 }
+            }
+            if (sameText)
+            {
+                md.DocLength = old!.Metadata.DocLength;
+                md.MaxTermFrequency = old.Metadata.MaxTermFrequency;
+                return true;
             }
             md.DocLength = docLen;
             int maxFreq = 0;
@@ -936,7 +1054,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                 if (p == null || (p.FieldMask & mask) == UInt128.Zero) continue;
                 total++;
                 if (top == 0) continue;
-                SearchDocumentMetadata md = p.Document ?? _DocsById[p.DocId].Metadata;
+                SearchDocumentMetadata md = (p.Document ?? _DocsById[p.DocId]).Metadata;
                 scratch.DocId = p.DocId;
                 scratch.Frequency = p.Frequency;
                 scratch.FieldMask = p.FieldMask;
@@ -972,7 +1090,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             {
                 SearchTermPosting? p = slot.Posting;
                 if (p == null || (p.FieldMask & mask) == UInt128.Zero) continue;
-                SearchDocumentMetadata md = p.Document ?? _DocsById[p.DocId].Metadata;
+                SearchDocumentMetadata md = (p.Document ?? _DocsById[p.DocId]).Metadata;
                 scratch.DocId = p.DocId;
                 scratch.Frequency = p.Frequency;
                 scratch.FieldMask = p.FieldMask;

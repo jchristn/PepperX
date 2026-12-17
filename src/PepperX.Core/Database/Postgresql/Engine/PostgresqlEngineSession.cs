@@ -74,7 +74,9 @@ namespace PepperX.Core.Database.Postgresql
 
         /// <summary>
         /// True when the session gives way to others, because it can run again: it waits only briefly for a lock that comes
-        /// before one it holds. Every deadlock has such a wait in it, and PostgreSQL would need a second to find it.
+        /// before one it holds. Every deadlock has such a wait in it, and PostgreSQL would need a second to find it. Commands and
+        /// <c>MULTI</c> take their locks in order, so it is enough when all scripts give way. A wait in order has no limit: it is an
+        /// ordinary queue.
         /// </summary>
         internal bool GivesWay { get; set; } = false;
 

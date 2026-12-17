@@ -79,6 +79,7 @@ namespace PepperX.Core.Memory
         private volatile bool _Overcommit = false;
         private long _Hits = 0;
         private long _Misses = 0;
+        private Dictionary<MemoryEntry, uint>? _Frequencies = null;
 
         #endregion
 
@@ -116,6 +117,27 @@ namespace PepperX.Core.Memory
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// Remember how often an entry was used before this run reads it for the first time.
+        /// </summary>
+        /// <param name="entry">Entry.</param>
+        internal void KeepFrequency(MemoryEntry entry)
+        {
+            _Frequencies ??= new Dictionary<MemoryEntry, uint>(ReferenceEqualityComparer.Instance);
+            _Frequencies.TryAdd(entry, entry.LfuState);
+        }
+
+        /// <summary>
+        /// Take back the accesses of a run that does not count. Those of others in the meantime are lost with them, which a counter
+        /// that only estimates can bear.
+        /// </summary>
+        internal void RestoreFrequencies()
+        {
+            if (_Frequencies == null) return;
+            foreach (KeyValuePair<MemoryEntry, uint> kept in _Frequencies) kept.Key.SetLfuState(kept.Value);
+            _Frequencies = null;
+        }
 
         /// <summary>
         /// Remember a lookup for <see cref="RecordLookups"/>.

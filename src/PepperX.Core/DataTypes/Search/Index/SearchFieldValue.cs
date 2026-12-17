@@ -16,7 +16,14 @@ namespace PepperX.Core.DataTypes.Search.Index
         /// <summary>
         /// The value as text (UTF-8 decoded for hash bytes; the JSON scalar's text otherwise). Null for JSON null.
         /// </summary>
-        public string? Text { get; }
+        public string? Text
+        {
+            get
+            {
+                if (_Text == null && Bytes != null) _Text = Encoding.UTF8.GetString(Bytes);
+                return _Text;
+            }
+        }
 
         /// <summary>
         /// The raw bytes (hash fields; used for vector blobs), or null.
@@ -31,7 +38,7 @@ namespace PepperX.Core.DataTypes.Search.Index
         /// <summary>
         /// Whether this is a JSON null.
         /// </summary>
-        public bool IsNull => Text == null && Bytes == null && !Number.HasValue;
+        public bool IsNull => Bytes == null && Text == null && !Number.HasValue;
 
         /// <summary>
         /// Whether this is a hash field's bytes (<see cref="FromBytes"/>), whose <see cref="Text"/> is their UTF-8
@@ -41,11 +48,18 @@ namespace PepperX.Core.DataTypes.Search.Index
 
         #endregion
 
+        #region Private-Members
+
+        // Decoded when it is first read: an index that finds a value unchanged never reads it.
+        private string? _Text;
+
+        #endregion
+
         #region Constructors-and-Factories
 
         private SearchFieldValue(string? text, byte[]? bytes, double? number)
         {
-            Text = text;
+            _Text = text;
             Bytes = bytes;
             Number = number;
         }
@@ -58,7 +72,7 @@ namespace PepperX.Core.DataTypes.Search.Index
         public static SearchFieldValue FromBytes(byte[] bytes)
         {
             if (bytes == null) throw new ArgumentNullException(nameof(bytes));
-            return new SearchFieldValue(Encoding.UTF8.GetString(bytes), bytes, null);
+            return new SearchFieldValue(null, bytes, null);
         }
 
         /// <summary>

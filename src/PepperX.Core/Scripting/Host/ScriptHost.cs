@@ -211,11 +211,29 @@ namespace PepperX.Core.Scripting.Host
             bool reaches = request.Script.Code.ReachReason != null;
             ScriptResult? result = null;
             int attempts = 0;
-            ScriptExecutionRequest execution = new ScriptExecutionRequest(async (session, bodyToken) =>
+            bool durable = engine.Mode == ServerModeEnum.Durable;
+            ScriptEffects? effects = null;
+            if (durable && request.Effects == null)
+            {
+                effects = new ScriptEffects();
+                request.Effects = effects;
+            }
+
+            // One time limit for all attempts, and for what they wait for. The engine undoes the script when it passes.
+            using CancellationTokenSource whole = CancellationTokenSource.CreateLinkedTokenSource(token);
+            long began = 0;
+            ScriptExecutionRequest execution = new ScriptExecutionRequest(async (session, _) =>
             {
                 result = null;
                 attempts++;
-                ScriptResult run = await RunAsync(request, session, bodyToken).ConfigureAwait(false);
+                effects?.Clear();
+                TimeSpan left = request.Limits.MaxDuration;
+                if (began != 0 && left != TimeSpan.MaxValue)
+                {
+                    left -= Stopwatch.GetElapsedTime(began);
+                    if (left < TimeSpan.FromMilliseconds(1)) left = TimeSpan.FromMilliseconds(1);
+                }
+                ScriptResult run = await RunLimitedAsync(request, session, left, whole.Token, token).ConfigureAwait(false);
                 run.Attempts = attempts;
                 result = run;
                 // A script that raised an error keeps what it wrote. One that was stopped is undone where the engine can do that.
@@ -236,14 +254,39 @@ namespace PepperX.Core.Scripting.Host
                 IsFunction = request.Script.Library != null,
                 AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0
             };
+            if (durable && !request.InTransaction)
+            {
+                execution.Starting = () =>
+                {
+                    began = Stopwatch.GetTimestamp();
+                    if (request.Limits.MaxDuration != TimeSpan.MaxValue) whole.CancelAfter(request.Limits.MaxDuration);
+                    request.Control?.Begin(() => _ = whole.CancelAsync());
+                };
+                if (request.Control != null) execution.Committing = request.Control.TryCommit;
+            }
             try
             {
-                await engine.ScriptExecuteAsync(request.Context, execution, token).ConfigureAwait(false);
+                await engine.ScriptExecuteAsync(request.Context, execution, whole.Token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException e) when (result != null && !token.IsCancellationRequested)
+            catch (OperationCanceledException e) when ((result != null || whole.IsCancellationRequested) && !token.IsCancellationRequested)
             {
-                if (request.InTransaction && engine.Mode == ServerModeEnum.Durable) throw new ScriptLimitException(result, e);
-                // Stopped at a limit: the result says which.
+                // Stopped at a limit: the result says which, unless the script's code did not run at that moment.
+                if (result == null || result.Outcome == ScriptOutcomeEnum.Completed || result.Outcome == ScriptOutcomeEnum.Error)
+                {
+                    ScriptOutcomeEnum outcome = request.Control != null && request.Control.IsKilled ? ScriptOutcomeEnum.Killed : ScriptOutcomeEnum.TimeLimit;
+                    result = new ScriptResult(Error(StopMessage(outcome, request.Limits) + Suffix(request.Script, null, -1)), outcome, result?.Commands ?? 0, result?.Wrote ?? false) { Attempts = Math.Max(1, attempts) };
+                }
+                if (request.InTransaction && durable) throw new ScriptLimitException(result, e);
+            }
+            finally
+            {
+                // Before the source that a kill cancels is gone.
+                if (!request.InTransaction) request.Control?.End();
+                if (effects != null)
+                {
+                    request.Effects = null;
+                    effects.Show();
+                }
             }
             request.ExclusiveReason = execution.ExclusiveReason;
             return result!;
@@ -256,7 +299,19 @@ namespace PepperX.Core.Scripting.Host
         /// <param name="session">Session.</param>
         /// <param name="token">Cancellation token. It stops the script, and the caller then gets an <see cref="OperationCanceledException"/>.</param>
         /// <returns>Reply and outcome. Errors of the script are replies, not exceptions.</returns>
-        internal async Task<ScriptResult> RunAsync(ScriptCall request, IScriptSession session, CancellationToken token = default)
+        internal Task<ScriptResult> RunAsync(ScriptCall request, IScriptSession session, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            return RunLimitedAsync(request, session, request.Limits.MaxDuration, token, token);
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        // The limit token stops a command that waits, when the script was killed or its time is over. The caller's token also ends the
+        // call without a result.
+        private async Task<ScriptResult> RunLimitedAsync(ScriptCall request, IScriptSession session, TimeSpan duration, CancellationToken limit, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(request);
             token.ThrowIfCancellationRequested();
@@ -278,9 +333,9 @@ namespace PepperX.Core.Scripting.Host
             try
             {
                 // The budget stops Lua code. This stops a command that waits, such as one on a database lock.
-                using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-                if (request.Limits.MaxDuration != TimeSpan.MaxValue) deadline.CancelAfter(request.Limits.MaxDuration);
-                state.Budget.Start(request.Limits.MaxMemoryBytes, request.Limits.MaxDuration, token, request.Limits.Pool);
+                using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(limit);
+                if (duration != TimeSpan.MaxValue) deadline.CancelAfter(duration);
+                state.Budget.Start(request.Limits.MaxMemoryBytes, duration, token, request.Limits.Pool);
                 if (session.CanRestart) state.Budget.Preempt(ScriptSharingLimits.MaxDuration);
                 request.Control?.Start(() =>
                 {
@@ -308,7 +363,7 @@ namespace PepperX.Core.Scripting.Host
                     long held = state.Budget.HeldBytes;
                     CommandReply reply = ScriptReplies.ToReply(values.Length == 0 ? LuaValue.Nil : values[0], run.Resp3, request.Limits.MaxReplyDepth, state.Budget);
                     reusable = true;
-                    request.Control?.End();
+                    request.Control?.EndRun();
                     // Whoever killed it has been told so.
                     if (request.Control != null && request.Control.IsKilled) throw new OperationCanceledException();
                     run.Settle();
@@ -326,7 +381,7 @@ namespace PepperX.Core.Scripting.Host
                 {
                     // Before the state serves another script.
                     restarts = run.Failure == null && !token.IsCancellationRequested && state.Budget.Reason == LuaAbortReason.Preempted && (request.Control == null || request.Control.Restart());
-                    if (!restarts) request.Control?.End();
+                    if (!restarts) request.Control?.EndRun();
                 }
             }
             catch (OperationCanceledException e)
@@ -351,10 +406,6 @@ namespace PepperX.Core.Scripting.Host
                 }
             }
         }
-
-        #endregion
-
-        #region Private-Methods
 
         // A proxy such as PepperX.Warden lists the databases of a tenant. Then a script blocks those and no others.
         private static async Task<IReadOnlyList<DataTypeContainer>?> ContainersAsync(DataTypeContext context, CancellationToken token)

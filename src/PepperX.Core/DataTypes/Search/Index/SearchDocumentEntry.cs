@@ -22,7 +22,7 @@ namespace PepperX.Core.DataTypes.Search.Index
         /// </summary>
         internal static readonly object MissingMarker = new object();
 
-        internal SearchDocumentMetadata Metadata { get; } = new SearchDocumentMetadata();
+        internal SearchDocumentMetadata Metadata { get; private set; } = new SearchDocumentMetadata();
 
         /// <summary>
         /// The document's text terms, sorted by ordinal comparison; <see cref="TermPostings"/> holds each one's
@@ -41,6 +41,16 @@ namespace PepperX.Core.DataTypes.Search.Index
         internal int TermCount => TermKeys.Length;
 
         internal long Bytes { get; set; } = 0;
+
+        /// <summary>
+        /// The part of <see cref="Bytes"/> that the text terms account for.
+        /// </summary>
+        internal long TermBytes { get; set; } = 0;
+
+        /// <summary>
+        /// The state of the index's synonyms when the text terms were read (<see cref="MemorySearchIndex.Synonyms"/>).
+        /// </summary>
+        internal int SynonymsVersion { get; set; } = 0;
 
         #endregion
 
@@ -78,6 +88,16 @@ namespace PepperX.Core.DataTypes.Search.Index
             int i = TermKeys.Length == 0 ? -1 : Array.BinarySearch(TermKeys, term, StringComparer.Ordinal);
             posting = i >= 0 ? TermPostings[i] : null;
             return i >= 0;
+        }
+
+        /// <summary>
+        /// Take everything but the text terms from another reading of the same document.
+        /// </summary>
+        /// <param name="other">The new reading, which is not used any more.</param>
+        internal void TakeValues(SearchDocumentEntry other)
+        {
+            Metadata = other.Metadata;
+            _Slots = other._Slots;
         }
 
         /// <summary>

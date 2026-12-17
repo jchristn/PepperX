@@ -5,6 +5,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
     using System.Threading;
     using PepperX.Core.DataTypes.Search.Aggregate;
     using PepperX.Core.DataTypes.Search.Index;
+    using PepperX.Core.Memory;
     using PepperX.Core.Telemetry;
 
     /// <summary>
@@ -96,6 +97,23 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// <summary>Bytes this index has charged against Memory mode's limit.</summary>
         internal long ChargedBytes { get; set; } = 0;
 
+        /// <summary>
+        /// Whether every write reads the whole hash again, and all of its values (default false). Tests compare such an index with
+        /// one that keeps what did not change.
+        /// </summary>
+        internal bool ReadsEverything
+        {
+            get
+            {
+                return _ReadsEverything;
+            }
+            set
+            {
+                _ReadsEverything = value;
+                Write(index => index.ReusesUnchanged = !value);
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -104,6 +122,8 @@ namespace PepperX.Core.DataTypes.Search.Engine
         private MemorySearchIndex _Index;
         private ApplyExpression? _Filter = null;
         private bool _FilterParsed = false;
+        private SearchHashFields? _HashFields = null;
+        private bool _ReadsEverything = false;
         private int _Indexing = 0;
         private long _ScanTotal = 0;
         private long _ScanDone = 0;
@@ -202,6 +222,23 @@ namespace PepperX.Core.DataTypes.Search.Engine
             }
             _FilterParsed = true;
             return _Filter;
+        }
+
+        /// <summary>
+        /// The hash fields that the index reads, its <c>FILTER</c> included, or null when it has to see all fields.
+        /// </summary>
+        /// <returns>Field names, or null.</returns>
+        internal List<ByteKey>? HashFields()
+        {
+            if (_ReadsEverything) return null;
+            SearchIndexDefinition definition = Definition;
+            SearchHashFields? known = _HashFields;
+            if (known == null || !ReferenceEquals(known.Definition, definition))
+            {
+                known = new SearchHashFields(definition, Filter());
+                _HashFields = known;
+            }
+            return known.Names;
         }
 
         /// <summary>
@@ -397,6 +434,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
         {
             MemorySearchIndex index = new MemorySearchIndex(definition);
             index.RetainSources = false;
+            index.ReusesUnchanged = !_ReadsEverything;
             index.MinTermPrefix = SearchConfiguration.MinPrefix;
             index.MaxPrefixExpansions = SearchConfiguration.MaxExpansions;
             index.MultiTextOffsetDelta = SearchConfiguration.MultiTextSlop;
