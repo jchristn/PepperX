@@ -1441,8 +1441,8 @@ Log:
   Warden data plane 104 of 104, node script and Warden settings suites 143 passed, 0 failed, 2 skipped, Warden dashboard 510 of 510.
   Not checked: a tenant's view of the dashboard in a browser. This part has had no independent security review yet.
   After the merge, every Warden suite: 317 of 320 passed. `WardenHost` expected the old schema version (test corrected). A shared-state case
-  failed under load and passed in 4 repeats. Open: "Pipelined GET and SET ... (W12.8)" in `WardenResp` fails each time (1.1 to 4.4 KB for
-  each `SET`, budget 1 KB). It passes on the code of 0.3.0, so something since then allocates more.
+  failed under load and passed in 4 repeats. "Pipelined GET and SET ... (W12.8)" in `WardenResp` failed because the failed
+  `WardenHost` case left its server running in the same process; Warden itself adds about 690 bytes for each `SET`, as in 0.3.0.
 
 ### E15. Documentation and rollout
 
