@@ -774,7 +774,7 @@
       "Enabled": "Off removes EVAL, FCALL, SCRIPT, and FUNCTION from this node.",
       "AllowOnCommandInterface": "Also lets this dashboard run scripts.",
       "AllowOnMcp": "An AI agent could then write and run code against stored data.",
-      "SharedPathEnabled": "Memory mode: scripts that use only their declared keys do not wait for each other.",
+      "SharedPathEnabled": "Memory mode: scripts that use only their declared keys do not wait for each other. Off by default.",
       "MaxDurationMs": "A script that runs longer is stopped. 0 means no limit.",
       "BusyReplyThresholdMs": "In Memory mode, other clients get BUSY while a script runs longer than this. 0 means never.",
       "MaxConcurrent": "0 means the number of processors.",

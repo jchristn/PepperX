@@ -562,7 +562,11 @@ namespace Test.Shared.Suites
 
         private static Task<RestTestServer> StartAsync(CancellationToken token, Action<PepperXSettings>? configure = null)
         {
-            return RestTestServer.StartAsync(TestTargetEnum.Memory, false, true, false, false, configure, token);
+            return RestTestServer.StartAsync(TestTargetEnum.Memory, false, true, false, false, settings =>
+            {
+                settings.Resp.Scripting.SharedPathEnabled = true;
+                configure?.Invoke(settings);
+            }, token);
         }
 
         private static Task<RespPushClient> ConnectAsync(RestTestServer server, CancellationToken token)

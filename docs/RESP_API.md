@@ -1010,7 +1010,7 @@ A script is atomic. Nothing on any protocol sees or changes what it uses until i
 
 | | Memory mode | Durable mode |
 |---|---|---|
-| While a script runs | Its whole container waits, or only the keys in `KEYS` for [scripts that use no others](#scripts-that-use-only-their-declared-keys). Other containers go on, unless the script can reach other databases (`SELECT`, `MOVE`, `COPY ... DB`, `FLUSHALL`): then all of them wait. | Only the keys that it has used wait, for reads as well as writes. |
+| While a script runs | Its whole container waits. With `SharedPathEnabled`, only the keys in `KEYS` wait for [scripts that use no others](#scripts-that-use-only-their-declared-keys). Other containers go on, unless the script can reach other databases (`SELECT`, `MOVE`, `COPY ... DB`, `FLUSHALL`): then all of them wait. | Only the keys that it has used wait, for reads as well as writes. |
 | A command that waits too long | `BUSY`, after `busy-reply-threshold` (5 seconds) | It waits. The script's time limit ends the wait. |
 | A script that raises an error | Keeps what it wrote, as in Redis | Same |
 | A script that is stopped (limit, kill) | Keeps what it wrote | Everything is undone. Inside `MULTI`, so is the whole transaction, and `EXEC` answers `EXECABORT`. |
@@ -1032,8 +1032,10 @@ Things to know when you write scripts:
 
 ### Scripts that use only their declared keys
 
-In Memory mode a script normally holds its whole container, because it could touch any key. PepperX reads each script when it compiles
-it. If the source shows that the script touches only the keys in `KEYS` and is short, other commands and scripts on other keys run
+This is off by default. Set `Resp.Scripting.SharedPathEnabled` to `true` to turn it on; that works while the node runs.
+
+In Memory mode a script holds its whole container, because it could touch any key. With this setting PepperX reads each script when it
+compiles it. If the source shows that the script touches only the keys in `KEYS` and is short, other commands and scripts on other keys run
 at the same time. It is still atomic for its own keys. The lock scripts of redis-py and node-redlock are such scripts.
 
 A script qualifies when all of this holds:
@@ -1066,9 +1068,7 @@ the container statistics.
 Any other script runs alone in its container, as before, and so does every function of a library. The results are the same. In a
 trace, the span `script.execute` has `pepperx.script.shared`, and `pepperx.script.exclusive_reason` when that is false.
 
-In Durable mode there is no difference: scripts lock their keys one by one.
-
-`Resp.Scripting.SharedPathEnabled` set to `false` makes every script run alone in its container.
+In Durable mode the setting changes nothing: scripts lock their keys one by one.
 
 ### Functions
 
@@ -1110,7 +1110,7 @@ The limits are in `Resp.Scripting`:
 | `MaxReplyDepth` | 128 | Nesting of the reply |
 | `MaxCachedScripts` | 500 | Scripts kept from `EVAL`. The oldest go first; those from `SCRIPT LOAD` stay until `SCRIPT FLUSH` |
 | `MaxCacheBytes` | 64 MiB | Memory of all kept scripts, and separately of all function libraries, compiled. In PostgreSQL it limits the size of the sources, with 512 bytes more for each script |
-| `SharedPathEnabled` | `true` | Memory mode: whether [scripts that use only their declared keys](#scripts-that-use-only-their-declared-keys) run beside other commands |
+| `SharedPathEnabled` | `false` | Memory mode: whether [scripts that use only their declared keys](#scripts-that-use-only-their-declared-keys) run beside other commands |
 | `FunctionDirectory` | empty | Memory mode: directory with function libraries to load at the start |
 
 Other limits have no setting:

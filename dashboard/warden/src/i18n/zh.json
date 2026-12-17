@@ -699,7 +699,7 @@
       "Enabled": "关闭后，此节点不再提供 EVAL、FCALL、SCRIPT 和 FUNCTION。",
       "AllowOnCommandInterface": "也允许此控制台运行脚本。",
       "AllowOnMcp": "AI 代理将可以编写代码并对存储的数据运行。",
-      "SharedPathEnabled": "Memory 模式：只使用已声明键的脚本不会互相等待。",
+      "SharedPathEnabled": "Memory 模式：只使用已声明键的脚本不会互相等待。默认关闭。",
       "MaxDurationMs": "运行时间更长的脚本会被停止。0 表示不限制。",
       "BusyReplyThresholdMs": "在 Memory 模式下，脚本运行超过此时间时，其他客户端会收到 BUSY。0 表示从不。",
       "MaxConcurrent": "0 表示处理器数量。",

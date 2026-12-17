@@ -87,7 +87,7 @@ Environment overrides: `PEPPERX_EXPIRY_SWEEPER_ENABLED`, `PEPPERX_EXPIRY_SWEEP_I
     "FunctionDirectory": "",
     "AllowOnCommandInterface": false,
     "AllowOnMcp": false,
-    "SharedPathEnabled": true
+    "SharedPathEnabled": false
   }
 }
 ```

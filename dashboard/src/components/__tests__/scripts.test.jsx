@@ -32,7 +32,7 @@ const scripting = (changes = {}) => ({
   MaxCacheBytes: 67108864,
   AllowOnCommandInterface: true,
   AllowOnMcp: false,
-  SharedPathEnabled: true,
+  SharedPathEnabled: false,
   FunctionDirectory: '',
   ...changes,
 });

@@ -1277,7 +1277,7 @@ class ScriptingSettings:
     max_cache_bytes: int = 0
     allow_on_command_interface: bool = False
     allow_on_mcp: bool = False
-    shared_path_enabled: bool = True
+    shared_path_enabled: bool = False
     function_directory: str = ""
 
     @staticmethod
@@ -1297,7 +1297,7 @@ class ScriptingSettings:
             max_cache_bytes=data.get("MaxCacheBytes", 0),
             allow_on_command_interface=data.get("AllowOnCommandInterface", False),
             allow_on_mcp=data.get("AllowOnMcp", False),
-            shared_path_enabled=data.get("SharedPathEnabled", True),
+            shared_path_enabled=data.get("SharedPathEnabled", False),
             function_directory=data.get("FunctionDirectory") or "",
         )
 

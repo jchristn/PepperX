@@ -699,7 +699,7 @@
       "Enabled": "オフにすると、このノードから EVAL、FCALL、SCRIPT、FUNCTION がなくなります。",
       "AllowOnCommandInterface": "このダッシュボードからもスクリプトを実行できるようになります。",
       "AllowOnMcp": "AI エージェントがコードを書き、保存データに対して実行できるようになります。",
-      "SharedPathEnabled": "Memory モード: 宣言したキーだけを使うスクリプトは互いを待ちません。",
+      "SharedPathEnabled": "Memory モード: 宣言したキーだけを使うスクリプトは互いを待ちません。既定ではオフです。",
       "MaxDurationMs": "これより長いスクリプトは停止します。0 は無制限です。",
       "BusyReplyThresholdMs": "Memory モードでは、スクリプトがこれより長く実行されている間、他のクライアントに BUSY を返します。0 は返しません。",
       "MaxConcurrent": "0 はプロセッサー数です。",

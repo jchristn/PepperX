@@ -240,7 +240,7 @@ Memory mode only.
 
 | Group | Arms | Answers |
 |---|---|---|
-| `memory-scripts` | `shared`, `exclusive` (`Resp.Scripting.SharedPathEnabled` `false`), `redis` | Scripts against Redis on both paths; `EVAL` and `FCALL` against `EVALSHA`; what other clients notice |
+| `memory-scripts` | `shared`, `exclusive` (`Resp.Scripting.SharedPathEnabled` `true` and `false`; `false` is the default), `redis` | Scripts against Redis on both paths; `EVAL` and `FCALL` against `EVALSHA`; what other clients notice |
 | `durable-scripts` | `after` on PostgreSQL 17 | A script of N commands against `MULTI`; `EVAL` and `FCALL` against `EVALSHA`; what other clients notice |
 | `durable-roundtrips` | `after`, with a counting proxy before PostgreSQL | Round trips and statements per call, and whether `EVALSHA` looks anything up |
 | `memory-regression`, `durable-regression` | `before`, `before-again` (the same image), `after` (scripting on, never used), `after-off` (`Resp.Scripting.Enabled` `false`) | The 2% target for ordinary commands |
