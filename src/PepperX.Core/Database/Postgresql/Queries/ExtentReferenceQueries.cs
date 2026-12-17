@@ -112,6 +112,8 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <summary>
         /// Rows of a container that wait to be destroyed, in the order of an index, from a position on. The column list is prepended by
         /// the caller. Parameters <c>@cid</c>, <c>@key</c>, <c>@id</c>, <c>@leased</c> (false leaves out what is being read), <c>@limit</c>.
+        /// Run it after <see cref="EngineQueries.InKeyOrder"/>: right after a large flush the statistics know of no deleted rows, and
+        /// PostgreSQL would read and sort all of them for every page.
         /// </summary>
         internal const string TombstonesWhere =
             " FROM extents e WHERE container_id = @cid AND state = 'Deleting' AND (object_key, id) > (@key, @id) " +
