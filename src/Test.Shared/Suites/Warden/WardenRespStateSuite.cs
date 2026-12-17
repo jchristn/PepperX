@@ -40,6 +40,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenRespState", "Doubt", "An unexpected answer of the node closes the connection and forwards nothing more", _ => DoubtAsync()),
                     new TestCaseDescriptor("WardenRespState", "Ahead", "Behind an unanswered MULTI, EXEC, or DISCARD only ordinary commands go to the node", _ => AheadAsync()),
                     new TestCaseDescriptor("WardenRespState", "Waiting", "Input sent while a SELECT waits behind a blocking command is kept, and a client that leaves is noticed", _ => WaitingAsync()),
+                    new TestCaseDescriptor("WardenRespState", "Drain", "A drain answers every command that was read before it closes the connection", _ => DrainAsync()),
                     new TestCaseDescriptor("WardenRespState", "InlineForms", "Inline commands reach the node as Warden read them", _ => InlineFormsAsync()),
                     new TestCaseDescriptor("WardenRespState", "SameReading", "Whatever form a request has, the node reads the command that Warden authorized", _ => SameReadingAsync()),
                     new TestCaseDescriptor("WardenRespState", "Model", "Random command sequences: Warden's view is the node's state after every step", _ => ModelAsync())
@@ -458,6 +459,51 @@ namespace Test.Shared.Suites.Warden
 
                     Check.False(open, "the node connection of a client that left is closed");
                 }
+            }
+        }
+
+        private static async Task DrainAsync()
+        {
+            WardenRespFixture f = await WardenRespFixture.StartAsync().ConfigureAwait(false);
+            bool stopped = false;
+            try
+            {
+                Tenant tenant = await f.TenantAsync("StateDrain").ConfigureAwait(false);
+                string token = await EditorAsync(f, tenant, "drain@example.com").ConfigureAwait(false);
+                List<RespPushClient> clients = new List<RespPushClient>();
+                try
+                {
+                    for (int i = 0; i < 10; i++)
+                    {
+                        RespPushClient c = await f.AuthenticatedAsync(token).ConfigureAwait(false);
+                        clients.Add(c);
+                        string batch = "BLPOP none 2\r\nMULTI\r\nSET a b\r\nEXEC\r\nECHO x\r\nSET a c\r\nMULTI\r\nSET a d\r\nEXEC\r\nECHO y\r\n";
+                        await c.SendRawAsync(Encoding.ASCII.GetBytes(batch)).ConfigureAwait(false);
+                    }
+
+                    await Task.Delay(300).ConfigureAwait(false);
+                    stopped = true;
+                    Task stop = Task.Run(async () => await f.DisposeAsync().ConfigureAwait(false));
+                    foreach (RespPushClient c in clients)
+                    {
+                        foreach (string expected in new string[] { "*-1\r\n", _Ok, "+QUEUED\r\n", "*1\r\n+OK\r\n", "$1\r\nx\r\n", _Ok, _Ok, "+QUEUED\r\n", "*1\r\n+OK\r\n", "$1\r\ny\r\n" })
+                        {
+                            Check.Equal(expected, await c.ReadAsync(TimeSpan.FromSeconds(8), CancellationToken.None).ConfigureAwait(false), "answered during the drain");
+                        }
+
+                        Check.Equal(RespPushClient.Closed, await c.ReadAsync(TimeSpan.FromSeconds(8), CancellationToken.None).ConfigureAwait(false), "then closed");
+                    }
+
+                    await stop.ConfigureAwait(false);
+                }
+                finally
+                {
+                    foreach (RespPushClient c in clients) c.Dispose();
+                }
+            }
+            finally
+            {
+                if (!stopped) await f.DisposeAsync().ConfigureAwait(false);
             }
         }
 

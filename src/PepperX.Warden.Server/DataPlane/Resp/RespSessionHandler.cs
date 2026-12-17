@@ -109,7 +109,9 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private Task? _BackendTask = null;
         private TaskCompletionSource? _IdleWaiter = null;
         private TaskCompletionSource<string>? _StateWaiter = null;
-        private volatile bool _StatePending = false;
+
+        // Commands that were read are not all forwarded or answered yet, so a drain must not end the connection.
+        private volatile bool _Handling = false;
         private TaskCompletionSource<string>? _SettledWaiter = null;
         private int _Unconfirmed = 0;
         private TaskCompletionSource<string>? _ScriptWaiter = null;
@@ -279,6 +281,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 needed = 0;
                 int offset = 0;
                 bool keep = true;
+                _Handling = true;
                 while (offset < filled)
                 {
                     List<byte[]> args;
@@ -323,6 +326,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 }
 
                 await FlushClientAsync(token).ConfigureAwait(false);
+                _Handling = false;
                 CheckDrain();
             }
         }
@@ -336,7 +340,6 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             bool keep = _Context == null
                 ? await UnauthenticatedAsync(args, token).ConfigureAwait(false)
                 : await AuthenticatedAsync(args, raw, token).ConfigureAwait(false);
-            _StatePending = false;
             _History.CountCommand(_Denied);
             await WaitForAuditAsync(_Context, token).ConfigureAwait(false);
             return keep;
@@ -2142,7 +2145,6 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             TaskCompletionSource<string> waiter = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (_Lock)
             {
-                _StatePending = true;
                 _StateWaiter = waiter;
                 _Replies.Enqueue(new RespPendingReply { Action = action, Remaining = remaining, Protocol = protocol });
             }
@@ -2336,7 +2338,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             bool idle;
             lock (_Lock)
             {
-                idle = _Replies.Count == 0 && !_InMulti && !_StatePending && _Subscriptions.Total == 0;
+                idle = _Replies.Count == 0 && !_InMulti && !_Handling && _Subscriptions.Total == 0;
             }
 
             if (idle) Cancel();
