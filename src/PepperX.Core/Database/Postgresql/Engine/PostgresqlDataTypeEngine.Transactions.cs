@@ -241,7 +241,8 @@ namespace PepperX.Core.Database.Postgresql
             {
                 PostgresqlEngineSession? done = null;
                 TransactionOutcome<T>? outcome = null;
-                await using (NpgsqlConnection connection = await Pg.DataSource.OpenConnectionAsync(waitToken).ConfigureAwait(false))
+                NpgsqlConnection connection = await Pg.DataSource.OpenConnectionAsync(waitToken).ConfigureAwait(false);
+                await using (new PostgresqlConnectionScope(connection, LogDebug).ConfigureAwait(false))
                 {
                     NpgsqlTransaction tx = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, waitToken).ConfigureAwait(false);
                     PostgresqlEngineSession session = new PostgresqlEngineSession(this, connection, tx, true)
@@ -273,7 +274,6 @@ namespace PepperX.Core.Database.Postgresql
                         if (committing != null && !committing()) throw new OperationCanceledException("The script was killed before its commit.");
                         await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         committed = true;
-                        await tx.DisposeAsync().ConfigureAwait(false);
                         done = session;
                     }
                     catch (Exception ex) when (!committed && attempt < (hasScripts ? ScriptLockRetries() : RetriesAfter(locked)) && IsTransient(ex) && (!hasScripts || IsLockConflict(ex) || others < _ConflictRetries))

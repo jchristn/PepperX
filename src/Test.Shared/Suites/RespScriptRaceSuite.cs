@@ -2,6 +2,7 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.Data;
     using System.Diagnostics;
     using System.Globalization;
     using System.IO;
@@ -37,7 +38,8 @@ namespace Test.Shared.Suites
             { "T-SRAC-08", "Durable only (commit)" },
             { "T-SRAC-10", "Durable only (commit)" },
             { "T-SRAC-11", "Durable only (commit)" },
-            { "T-SRAC-12", "Durable only (commit)" }
+            { "T-SRAC-12", "Durable only (commit)" },
+            { "T-SRAC-13", "Durable only (commit)" }
         };
 
         #endregion
@@ -82,7 +84,8 @@ namespace Test.Shared.Suites
                 Case("T-SRAC-09", "What waits for the end of a script keeps none of its large arguments, also in MULTI", HeldBackAsync),
                 Case("T-SRAC-10", "The values that a script writes count for its memory until the commit, also in MULTI", WrittenHeapAsync),
                 Case("T-SRAC-11", "Only what a transaction still needs counts: not a value that was replaced, deleted, moved, or undone", WrittenLiveAsync),
-                Case("T-SRAC-12", "The memory of all scripts is free again after a commit, an undo, a conflict, a kill, and a lost client", WrittenReturnedAsync)
+                Case("T-SRAC-12", "The memory of all scripts is free again after a commit, an undo, a conflict, a kill, and a lost client", WrittenReturnedAsync),
+                Case("T-SRAC-13", "A connection that fails to close after a commit costs neither the reply, nor the events, nor memory", CloseFailureAsync)
             });
         }
 
@@ -780,6 +783,48 @@ namespace Test.Shared.Suites
                 Check.Equal(0L, left, mark + ": bytes still reserved");
                 await OkAsync(client, "FLUSHDB").ConfigureAwait(false);
             }
+        }
+
+        private static async Task CloseFailureAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            using RespPushClient listener = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            await OkAsync(client, "CONFIG", "SET", "notify-keyspace-events", "EA").ConfigureAwait(false);
+            await OkAsync(listener, "PSUBSCRIBE", "__keyevent*").ConfigureAwait(false);
+            server.Server.DurableEngine!.BeforeCommitHook = (connection, _) =>
+            {
+                connection.StateChange += (_, change) =>
+                {
+                    if (change.CurrentState == ConnectionState.Closed) throw new IOException("injected");
+                };
+                return Task.CompletedTask;
+            };
+            Check.Equal("$2\r\nok\r\n", await client.CommandAsync("EVAL", "redis.call('set', 'a', string.rep('x', 1048576)) return 'ok'", "0").ConfigureAwait(false), "a script");
+            await OkAsync(client, "MULTI").ConfigureAwait(false);
+            await OkAsync(client, "EVAL", "return redis.call('set', 'b', string.rep('x', 1048576))", "0").ConfigureAwait(false);
+            Check.Equal("*1\r\n+OK\r\n", await client.CommandAsync("EXEC").ConfigureAwait(false), "MULTI");
+            Check.Equal("+OK\r\n", await client.CommandAsync("SET", "c", "x").ConfigureAwait(false), "a plain command");
+            // Several at once on one key share a transaction.
+            List<Task<string>> counts = new List<Task<string>>();
+            List<RespPushClient> clients = new List<RespPushClient>();
+            for (int i = 0; i < 20; i++) clients.Add(await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false));
+            for (int round = 0; round < 5; round++)
+            {
+                foreach (RespPushClient each in clients) counts.Add(each.CommandAsync("INCR", "n"));
+                await Task.WhenAll(counts).ConfigureAwait(false);
+            }
+            foreach (RespPushClient each in clients) each.Dispose();
+            server.Server.DurableEngine!.BeforeCommitHook = null;
+            Check.Equal("$3\r\n100\r\n", await client.CommandAsync("GET", "n").ConfigureAwait(false), "each INCR counts once");
+            foreach (string key in new string[] { "a", "b", "c" })
+            {
+                string message;
+                do message = await listener.ReadAsync(TimeSpan.FromSeconds(10), token).ConfigureAwait(false);
+                while (!message.Contains(":set\r\n", StringComparison.Ordinal));
+                Check.True(message.EndsWith("\r\n" + key + "\r\n", StringComparison.Ordinal), key + ", event " + message);
+            }
+            Check.Equal(0L, await ReservedAsync(client).ConfigureAwait(false), "bytes still reserved");
         }
 
         private static async Task<long> ReservedAsync(RespPushClient client)
