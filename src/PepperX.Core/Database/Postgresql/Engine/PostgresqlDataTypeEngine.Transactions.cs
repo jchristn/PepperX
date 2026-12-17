@@ -219,12 +219,14 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     NpgsqlTransaction tx = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, token).ConfigureAwait(false);
                     PostgresqlEngineSession session = new PostgresqlEngineSession(this, connection, tx, true) { Attempt = attempt };
+                    bool locked = false;
                     bool committed = false;
                     try
                     {
                         if (hasScripts) await session.LimitLocksAsync(_ScriptLocks, token).ConfigureAwait(false);
                         if (script && attempt == _ConflictRetries) await session.LockScriptsAsync(token).ConfigureAwait(false);
                         await session.LockAsync(KeyLockOrder.Order(known), context.NowUtc, token).ConfigureAwait(false);
+                        locked = true;
                         outcome = await body(session).ConfigureAwait(false);
                         if (!outcome.Commit)
                         {
@@ -242,7 +244,7 @@ namespace PepperX.Core.Database.Postgresql
                         await tx.DisposeAsync().ConfigureAwait(false);
                         done = session;
                     }
-                    catch (Exception ex) when (!committed && attempt < _ConflictRetries && IsTransient(ex))
+                    catch (Exception ex) when (!committed && attempt < RetriesAfter(locked || hasScripts) && IsTransient(ex))
                     {
                         known.UnionWith(session.RequestedLocks);
                         await RollbackAsync(tx, session).ConfigureAwait(false);
@@ -268,7 +270,7 @@ namespace PepperX.Core.Database.Postgresql
                     await done.AfterCommitAsync().ConfigureAwait(false);
                     return outcome.Value;
                 }
-                await Task.Delay(5 * (attempt + 1), token).ConfigureAwait(false);
+                await Task.Delay(5 * Math.Min(attempt + 1, 10), token).ConfigureAwait(false);
             }
         }
 

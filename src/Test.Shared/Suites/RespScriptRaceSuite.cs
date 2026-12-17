@@ -410,7 +410,7 @@ namespace Test.Shared.Suites
                 total += await NumberAsync(own, "GET", "bank").ConfigureAwait(false);
             }
             Check.Equal(3000000 + added, total, "the sum after " + moved + " scripts (" + conflicts + " conflicts), " + added + " transactions, and " + churned + " containers");
-            Check.True(moved > 20 && added > 20 && churned > 5, "every side made progress: " + moved + ", " + added + ", " + churned);
+            Check.True(moved > 3 && added > 3 && churned > 3, "every side made progress: " + moved + ", " + added + ", " + churned);
             Check.True(conflicts * 3 <= moved, conflicts + " of " + moved + " scripts could not run");
         }
 

@@ -265,8 +265,8 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// How often to try again. PostgreSQL ends a deadlock by cancelling any transaction that waits near it, also one that only
-        /// waits for its first locks and holds none. Such a transaction has done nothing and cannot cause the next deadlock.
+        /// How often to try again. PostgreSQL ends a deadlock by cancelling any transaction that waits near it, also one that still
+        /// waits for its first locks, which are taken in one order. Such a transaction has done nothing yet.
         /// </summary>
         /// <param name="locked">Whether the attempt had its first locks.</param>
         /// <returns>Retries.</returns>
