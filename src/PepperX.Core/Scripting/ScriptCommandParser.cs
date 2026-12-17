@@ -23,7 +23,9 @@ namespace PepperX.Core.Scripting
             new DataTypeCommandSpec("EVAL", -3, DataTypeFamilyEnum.Script, DataTypeCommandFlagsEnum.MovableKeys, (args, spec) => Parse(args, spec, false, false)),
             new DataTypeCommandSpec("EVAL_RO", -3, DataTypeFamilyEnum.Script, DataTypeCommandFlagsEnum.MovableKeys, (args, spec) => Parse(args, spec, false, true)),
             new DataTypeCommandSpec("EVALSHA", -3, DataTypeFamilyEnum.Script, DataTypeCommandFlagsEnum.MovableKeys, (args, spec) => Parse(args, spec, true, false)),
-            new DataTypeCommandSpec("EVALSHA_RO", -3, DataTypeFamilyEnum.Script, DataTypeCommandFlagsEnum.MovableKeys, (args, spec) => Parse(args, spec, true, true))
+            new DataTypeCommandSpec("EVALSHA_RO", -3, DataTypeFamilyEnum.Script, DataTypeCommandFlagsEnum.MovableKeys, (args, spec) => Parse(args, spec, true, true)),
+            new DataTypeCommandSpec("FCALL", -3, DataTypeFamilyEnum.Script, DataTypeCommandFlagsEnum.MovableKeys, (args, spec) => ParseFunction(args, spec, false)),
+            new DataTypeCommandSpec("FCALL_RO", -3, DataTypeFamilyEnum.Script, DataTypeCommandFlagsEnum.MovableKeys, (args, spec) => ParseFunction(args, spec, true))
         };
 
         #endregion
@@ -32,7 +34,29 @@ namespace PepperX.Core.Scripting
 
         private static DataTypeCommand Parse(CommandArguments args, DataTypeCommandSpec spec, bool isSha, bool isReadOnly)
         {
-            long count = args.Long(2);
+            return Build(args, spec, isSha, isReadOnly, args.Long(2));
+        }
+
+        private static DataTypeCommand ParseFunction(CommandArguments args, DataTypeCommandSpec spec, bool isReadOnly)
+        {
+            CommandException error;
+            try
+            {
+                ScriptCommand command = Build(args, spec, false, isReadOnly, args.Long(2));
+                command.IsFunction = true;
+                return command;
+            }
+            catch (CommandException e)
+            {
+                error = e.Message == RedisErrors.NotInteger ? new CommandException("ERR Bad number of keys provided") : e;
+            }
+            byte[][] words = new byte[args.Count][];
+            for (int i = 0; i < words.Length; i++) words[i] = args.Take(i);
+            return new ScriptCommand(spec, new ScriptCommandRequest(words[1], Array.Empty<byte[]>(), Array.Empty<byte[]>()), words, false, isReadOnly) { IsFunction = true, ArgumentError = error };
+        }
+
+        private static ScriptCommand Build(CommandArguments args, DataTypeCommandSpec spec, bool isSha, bool isReadOnly, long count)
+        {
             if (count > args.Count - 3) throw new CommandException("ERR Number of keys can't be greater than number of args");
             if (count < 0) throw new CommandException("ERR Number of keys can't be negative");
 

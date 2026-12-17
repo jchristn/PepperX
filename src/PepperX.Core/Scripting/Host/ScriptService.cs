@@ -13,6 +13,7 @@ namespace PepperX.Core.Scripting.Host
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Scripting.Cache;
+    using PepperX.Core.Scripting.Functions;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
 
@@ -28,6 +29,9 @@ namespace PepperX.Core.Scripting.Host
 
         /// <summary>Compiled scripts.</summary>
         internal ScriptCache Cache { get; }
+
+        /// <summary>Function libraries.</summary>
+        internal FunctionService Functions { get; }
 
         /// <summary>Running and waiting scripts.</summary>
         internal ScriptAdmission Admission { get; }
@@ -71,13 +75,15 @@ namespace PepperX.Core.Scripting.Host
         /// <param name="settings">Settings. Changes apply to the next script.</param>
         /// <param name="store">Scripts of all nodes, or null when this process has the only copy.</param>
         /// <param name="cluster">The other nodes, or null when there are none. This object does not dispose it.</param>
-        internal ScriptService(ScriptHost host, ScriptingSettings settings, IScriptMethods? store, ScriptCluster? cluster)
+        /// <param name="functions">Function libraries of all nodes, or null when this process has the only copy.</param>
+        internal ScriptService(ScriptHost host, ScriptingSettings settings, IScriptMethods? store, ScriptCluster? cluster, IFunctionMethods? functions = null)
         {
             _Host = host ?? throw new ArgumentNullException(nameof(host));
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Store = store;
             _Cluster = cluster;
             Cache = new ScriptCache(store == null);
+            Functions = new FunctionService(host, settings, functions);
             Admission = new ScriptAdmission(Concurrency(settings), settings.MaxTotalMemoryBytes);
             if (_Cluster != null)
             {
@@ -143,6 +149,15 @@ namespace PepperX.Core.Scripting.Host
             ArgumentNullException.ThrowIfNull(access);
             ArgumentNullException.ThrowIfNull(command);
             byte[] text = command.Script.Script;
+            if (command.IsFunction)
+            {
+                FunctionCatalog catalog = batch?.Functions ?? await Functions.CurrentAsync(access.Scope, Limits(), token).ConfigureAwait(false);
+                if (batch != null) batch.Functions = catalog;
+                ScriptDefinition? function = catalog.Find(Encoding.Latin1.GetString(text));
+                if (function == null) throw new CommandException(FunctionService.NotFound);
+                if (command.ArgumentError != null) throw command.ArgumentError;
+                return function;
+            }
             if (!command.IsSha)
             {
                 ScriptDefinition evaluated = await StoreAsync(access.Scope, text, false, token).ConfigureAwait(false);
@@ -289,6 +304,40 @@ namespace PepperX.Core.Scripting.Host
             return result;
         }
 
+        /// <summary>
+        /// The function of a scope that has run longest on this node, for <c>FUNCTION STATS</c>.
+        /// </summary>
+        /// <param name="scope">Script scope.</param>
+        /// <returns>The function, or null when none runs.</returns>
+        internal ScriptControl? RunningFunction(string scope)
+        {
+            ArgumentNullException.ThrowIfNull(scope);
+            ScriptControl? longest = null;
+            foreach (KeyValuePair<ScriptControl, bool> entry in _Running)
+            {
+                ScriptControl one = entry.Key;
+                if (one.FunctionName == null || one.Waited == null || !String.Equals(one.Scope, scope, StringComparison.Ordinal)) continue;
+                if (longest == null || one.Elapsed > longest.Elapsed) longest = one;
+            }
+            return longest;
+        }
+
+        /// <summary>
+        /// The limits of one script, from the settings.
+        /// </summary>
+        /// <returns>Limits.</returns>
+        internal ScriptLimits Limits()
+        {
+            return new ScriptLimits
+            {
+                MaxDuration = _Settings.MaxDurationMs == 0 ? TimeSpan.MaxValue : TimeSpan.FromMilliseconds(_Settings.MaxDurationMs),
+                MaxMemoryBytes = _Settings.MaxMemoryBytes,
+                MaxCommands = _Settings.MaxCommandsPerScript,
+                MaxReplyDepth = _Settings.MaxReplyDepth,
+                Pool = Admission.Memory
+            };
+        }
+
         #endregion
 
         #region Private-Methods
@@ -314,18 +363,6 @@ namespace PepperX.Core.Scripting.Host
             return Encoding.ASCII.GetString(text).ToLowerInvariant();
         }
 
-        private ScriptLimits Limits()
-        {
-            return new ScriptLimits
-            {
-                MaxDuration = _Settings.MaxDurationMs == 0 ? TimeSpan.MaxValue : TimeSpan.FromMilliseconds(_Settings.MaxDurationMs),
-                MaxMemoryBytes = _Settings.MaxMemoryBytes,
-                MaxCommands = _Settings.MaxCommandsPerScript,
-                MaxReplyDepth = _Settings.MaxReplyDepth,
-                Pool = Admission.Memory
-            };
-        }
-
         private async Task<ScriptDefinition> StoreAsync(string scope, byte[] source, bool loaded, CancellationToken token)
         {
             string sha = ScriptHost.Sha(source);
@@ -346,7 +383,7 @@ namespace PepperX.Core.Scripting.Host
 
         private async Task<CommandReply> RunAsync(IDataTypeEngine engine, DataTypeContext context, ScriptCommand command, ScriptDefinition script, bool inTransaction, long created, CancellationToken token)
         {
-            ScriptControl control = new ScriptControl(context.Scripts!.Scope, context.Container.Id, null, command.Command, engine.Mode == ServerModeEnum.Durable, created)
+            ScriptControl control = new ScriptControl(context.Scripts!.Scope, context.Container.Id, script.Function?.Name, command.Command, engine.Mode == ServerModeEnum.Durable, created)
             {
                 ReachesOtherDatabases = script.Code.ReachReason != null
             };
@@ -391,6 +428,7 @@ namespace PepperX.Core.Scripting.Host
                 if (activity != null)
                 {
                     activity.SetTag("pepperx.script.sha", script.Sha);
+                    if (script.Function != null) activity.SetTag("pepperx.script.function", script.Function.Name);
                     activity.SetTag("pepperx.outcome", outcome);
                     activity.SetTag("pepperx.script.commands", result?.Commands ?? 0);
                     activity.SetTag("pepperx.script.attempts", result?.Attempts ?? 1);

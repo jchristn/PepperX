@@ -114,6 +114,9 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc />
         IScriptMethods? IMetadataDatabaseDriver.Scripts => _Scripts;
 
+        /// <inheritdoc />
+        IFunctionMethods? IMetadataDatabaseDriver.Functions => _Functions;
+
         /// <summary>
         /// Backups and extent references (D37).
         /// </summary>
@@ -140,6 +143,7 @@ namespace PepperX.Core.Database.Postgresql
         private IMultipartMethods? _MultipartUploads;
         private IEventMethods? _Events;
         private IScriptMethods? _Scripts;
+        private IFunctionMethods? _Functions;
         private PostgresqlStructuredValueMethods? _Structured;
         private PostgresqlBackupMethods? _Backups;
         private bool _Disposed;
@@ -190,6 +194,7 @@ namespace PepperX.Core.Database.Postgresql
             _MultipartUploads = new PostgresqlMultipartMethods(_DataSource);
             _Events = new PostgresqlEventMethods(_DataSource);
             _Scripts = new PostgresqlScriptMethods(_DataSource);
+            _Functions = new PostgresqlFunctionMethods(_DataSource);
             _Structured = new PostgresqlStructuredValueMethods(_DataSource, Hashes, Lists, Sets, SortedSets, Streams);
             _Backups = new PostgresqlBackupMethods(_DataSource, _Structured);
 

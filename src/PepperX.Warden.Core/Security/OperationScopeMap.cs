@@ -62,7 +62,8 @@ namespace PepperX.Warden.Core.Security
         /// </summary>
         public static IReadOnlySet<string> DeniedRespCommands { get; } = new HashSet<string>(StringComparer.Ordinal)
         {
-            "eval", "eval_ro", "evalsha", "evalsha_ro", "script|load", "script|exists", "script|flush", "script|kill", "script|debug"
+            "eval", "eval_ro", "evalsha", "evalsha_ro", "script|load", "script|exists", "script|flush", "script|kill", "script|debug",
+            "fcall", "fcall_ro", "function|load", "function|delete", "function|list", "function|stats", "function|kill", "function|flush", "function|dump", "function|restore"
         };
 
         /// <summary>

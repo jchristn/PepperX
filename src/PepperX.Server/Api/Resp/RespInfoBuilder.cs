@@ -14,6 +14,7 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.Enums;
     using PepperX.Core.Helpers;
     using PepperX.Core.Memory;
+    using PepperX.Core.Scripting.Functions;
     using PepperX.Core.Scripting.Host;
 
     /// <summary>
@@ -265,12 +266,13 @@ namespace PepperX.Server.Api.Resp
             Line(sb, "used_memory_lua_human", Human(vm));
             Line(sb, "used_memory_scripts_eval", cached.ToString(CultureInfo.InvariantCulture));
             Line(sb, "number_of_cached_scripts", (scripts != null ? scripts.Cache.Count : 0).ToString(CultureInfo.InvariantCulture));
-            Line(sb, "number_of_functions", "0");
-            Line(sb, "number_of_libraries", "0");
+            FunctionCatalog functions = scripts != null ? scripts.Functions.Cached(String.Empty) : FunctionCatalog.Empty;
+            Line(sb, "number_of_functions", functions.FunctionCount.ToString(CultureInfo.InvariantCulture));
+            Line(sb, "number_of_libraries", functions.Libraries.Count.ToString(CultureInfo.InvariantCulture));
             Line(sb, "used_memory_vm_functions", "0");
             Line(sb, "used_memory_vm_total", vm.ToString(CultureInfo.InvariantCulture));
             Line(sb, "used_memory_vm_total_human", Human(vm));
-            Line(sb, "used_memory_functions", "0");
+            Line(sb, "used_memory_functions", functions.Bytes.ToString(CultureInfo.InvariantCulture));
             Line(sb, "used_memory_scripts", cached.ToString(CultureInfo.InvariantCulture));
             Line(sb, "used_memory_scripts_human", Human(cached));
             Line(sb, "maxmemory", max.ToString(CultureInfo.InvariantCulture));

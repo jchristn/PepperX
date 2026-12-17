@@ -12,6 +12,19 @@ namespace PepperX.Core.Scripting
     /// </summary>
     internal static class ScriptSandbox
     {
+        #region Internal-Members
+
+        /// <summary>Key of the globals for a library that loads, in the state's registry. The host puts them there.</summary>
+        internal const string LoadEnvironmentKey = "pepperx.load";
+
+        /// <summary>Key of the <c>redis</c> table for scripts, in the state's registry.</summary>
+        internal const string ScriptRedisKey = "pepperx.redis.script";
+
+        /// <summary>Key of the <c>redis</c> table for functions, in the state's registry. It has fewer members.</summary>
+        internal const string FunctionRedisKey = "pepperx.redis.function";
+
+        #endregion
+
         #region Internal-Methods
 
         /// <summary>
@@ -23,13 +36,20 @@ namespace PepperX.Core.Scripting
         {
             ArgumentNullException.ThrowIfNull(state);
 
-            LuaTable globals = state.Environment;
             LuaTable metatable = new LuaTable();
             metatable[Metamethods.Index] = new LuaFunction("__index", MissingGlobalAsync);
-            globals.Metatable = metatable;
+            state.Environment.Metatable = metatable;
 
             Stack<LuaTable> pending = new Stack<LuaTable>();
-            pending.Push(globals);
+            pending.Push(state.Environment);
+            if (state.Registry[FunctionRedisKey].TryRead(out LuaTable functions)) pending.Push(functions);
+            if (state.Registry[LoadEnvironmentKey].TryRead(out LuaTable loading))
+            {
+                // While a library loads, unknown members of redis are errors too.
+                loading.Metatable = metatable;
+                if (loading["redis"].TryRead(out LuaTable redis)) redis.Metatable = metatable;
+                pending.Push(loading);
+            }
             if (state.GlobalState.TryGetMetatable(new LuaValue(""), out LuaTable? strings) && strings != null) pending.Push(strings);
 
             while (pending.Count > 0)
@@ -63,10 +83,15 @@ namespace PepperX.Core.Scripting
         /// Remove <c>KEYS</c> and <c>ARGV</c>, as for a function, which has neither.
         /// </summary>
         /// <param name="state">Sealed Lua state.</param>
-        internal static void ClearArguments(LuaState state)
+        /// <param name="redisKey">Registry key of the <c>redis</c> table to use from now on, or null to keep the present one.</param>
+        internal static void ClearArguments(LuaState state, string? redisKey = null)
         {
             ArgumentNullException.ThrowIfNull(state);
             SetArguments(state, LuaValue.Nil, LuaValue.Nil);
+            if (redisKey == null) return;
+            state.Environment.Unfreeze();
+            state.Environment["redis"] = state.Registry[redisKey];
+            state.Environment.Freeze();
         }
 
         #endregion

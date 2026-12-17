@@ -960,6 +960,18 @@ Things to know when you write scripts:
 - `SCRIPT DEBUG YES` and `SYNC` are refused. There is no debugger.
 - Upgrade every node before applications start to use scripts. Older nodes do not know the commands.
 
+### Functions
+
+`FUNCTION LOAD|DELETE|LIST|STATS|DUMP|RESTORE|FLUSH|KILL|HELP`, `FCALL`, and `FCALL_RO` work as in Redis 8.12. `FUNCTION DUMP` writes
+Redis's format, so libraries move between Redis and PepperX in both directions. In Durable mode a library is in PostgreSQL and
+every node uses it as soon as `FUNCTION LOAD` has answered. In Memory mode it is gone after a restart.
+
+**One difference from Redis:** the local variables of a library do not keep their values between calls. Each call starts with the
+values that the library had when it was loaded. In Redis a counter in such a variable goes on until the server restarts. Keep such
+values in keys.
+
+`FUNCTION STATS` shows a function that runs on this node. `FUNCTION KILL` reaches every node, like `SCRIPT KILL`.
+
 The limits are in `Resp.Scripting`:
 
 | Setting | Default | Meaning |
@@ -974,7 +986,7 @@ The limits are in `Resp.Scripting`:
 | `MaxScriptBytes` | 1 MiB | Size of the source |
 | `MaxReplyDepth` | 128 | Nesting of the reply |
 | `MaxCachedScripts` | 500 | Scripts kept from `EVAL`. The oldest go first; those from `SCRIPT LOAD` stay until `SCRIPT FLUSH` |
-| `MaxCacheBytes` | 64 MiB | Source size of all kept scripts |
+| `MaxCacheBytes` | 64 MiB | Source size of all kept scripts, and of all function libraries |
 
 The environment variables `PEPPERX_RESP_SCRIPTING_ENABLED`, `_MAX_DURATION_MS`, `_BUSY_REPLY_THRESHOLD_MS`, `_MAX_CONCURRENT`,
 `_MAX_MEMORY_BYTES`, `_MAX_TOTAL_MEMORY_BYTES`, and `_MAX_COMMANDS` (all with the prefix `PEPPERX_RESP_SCRIPTING`) set the ones
@@ -987,7 +999,6 @@ that operators change most.
 These reply exactly as Redis does to an unknown command, `ERR unknown command '<cmd>', with args
 beginning with: ...`:
 
-- **Functions:** `FUNCTION`, `FCALL`, `FCALL_RO`. Use [scripts](#lua-scripts).
 - **Replication and durability waits:** `WAIT`, `WAITAOF`, `REPLICAOF`, `SLAVEOF`, `FAILOVER`.
   They do not apply to PepperX's design. Durable nodes share one storage layer instead of copying
   data to replicas, and a write is durable when its reply is sent, so there is nothing to wait for

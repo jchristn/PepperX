@@ -93,7 +93,12 @@ namespace PepperX.Server.Api.Resp
             return CommandReply.Arr(replies);
         }
 
-        private static CommandReply KillReply(ScriptKillResultEnum result)
+        /// <summary>
+        /// The reply to <c>SCRIPT KILL</c> and <c>FUNCTION KILL</c>.
+        /// </summary>
+        /// <param name="result">What happened.</param>
+        /// <returns>Reply.</returns>
+        internal static CommandReply KillReply(ScriptKillResultEnum result)
         {
             switch (result)
             {

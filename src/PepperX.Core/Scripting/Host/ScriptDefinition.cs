@@ -1,6 +1,7 @@
 namespace PepperX.Core.Scripting.Host
 {
     using System;
+    using PepperX.Core.Scripting.Functions;
 
     /// <summary>
     /// A script that is ready to run. Immutable, so any number of runs can share it.
@@ -9,8 +10,17 @@ namespace PepperX.Core.Scripting.Host
     {
         #region Internal-Members
 
-        /// <summary>SHA-1 of the source, in lowercase hexadecimal.</summary>
+        /// <summary>SHA-1 of the source, in lowercase hexadecimal. For a function, of its library.</summary>
         internal string Sha { get; }
+
+        /// <summary>Name in messages and the log: the SHA-1 of a script, or the name of a function.</summary>
+        internal string Label { get; }
+
+        /// <summary>Library that has to run first to get the function, or null for a script.</summary>
+        internal FunctionLibrary? Library { get; } = null;
+
+        /// <summary>The function, or null for a script.</summary>
+        internal FunctionDefinition? Function { get; } = null;
 
         /// <summary>The compiled code.</summary>
         internal CompiledScript Code { get; }
@@ -18,7 +28,7 @@ namespace PepperX.Core.Scripting.Host
         /// <summary>Flags from the first line.</summary>
         internal ScriptFlagsEnum Flags { get; }
 
-        /// <summary>Whether the script has a <c>#!lua</c> line. Redis checks such a script once, before it starts.</summary>
+        /// <summary>Whether the script has a <c>#!lua</c> line, or is a function. Redis checks their flags once, before they start.</summary>
         internal bool HasShebang { get; }
 
         #endregion
@@ -36,9 +46,28 @@ namespace PepperX.Core.Scripting.Host
             ArgumentException.ThrowIfNullOrEmpty(sha);
             ArgumentNullException.ThrowIfNull(code);
             Sha = sha;
+            Label = sha;
             Code = code;
             Flags = shebang?.Flags ?? ScriptFlagsEnum.None;
             HasShebang = shebang != null;
+        }
+
+        /// <summary>
+        /// Instantiate for a function.
+        /// </summary>
+        /// <param name="library">Its library.</param>
+        /// <param name="function">Function.</param>
+        /// <param name="sha">SHA-1 of the library's source.</param>
+        internal ScriptDefinition(FunctionLibrary library, FunctionDefinition function, string sha)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(sha);
+            Library = library ?? throw new ArgumentNullException(nameof(library));
+            Function = function ?? throw new ArgumentNullException(nameof(function));
+            Sha = sha;
+            Label = function.Name;
+            Code = library.Code;
+            Flags = function.Flags;
+            HasShebang = true;
         }
 
         #endregion

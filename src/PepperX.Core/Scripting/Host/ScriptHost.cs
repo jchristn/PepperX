@@ -14,6 +14,7 @@ namespace PepperX.Core.Scripting.Host
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Resp;
+    using PepperX.Core.Scripting.Functions;
     using PepperX.Core.Scripting.Libraries;
     using PepperX.Core.Scripting.Lua;
     using PepperX.Core.Scripting.Lua.Runtime;
@@ -28,6 +29,8 @@ namespace PepperX.Core.Scripting.Host
         #region Private-Members
 
         private const string _ChunkName = "user_script";
+        private const string _LibraryChunkName = "user_function";
+        private static readonly TimeSpan _LoadDuration = TimeSpan.FromMilliseconds(500);
 
         private readonly RespCommandTable _Table;
         private readonly IScriptServerCommands _Server;
@@ -99,6 +102,68 @@ namespace PepperX.Core.Scripting.Host
         }
 
         /// <summary>
+        /// Compile a library and run it once, to learn its functions.
+        /// </summary>
+        /// <param name="source">Source.</param>
+        /// <param name="header">Its first line.</param>
+        /// <param name="limits">Limits. The time limit is 500 ms at most, as in Redis.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The library.</returns>
+        /// <exception cref="CommandException">The library is not valid, with Redis's text.</exception>
+        internal async Task<FunctionLibrary> CompileLibraryAsync(byte[] source, FunctionLibraryHeader header, ScriptLimits limits, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(header);
+            ArgumentNullException.ThrowIfNull(limits);
+            TimeSpan duration = limits.MaxDuration < _LoadDuration ? limits.MaxDuration : _LoadDuration;
+            CompiledScript code;
+            try
+            {
+                long start = Stopwatch.GetTimestamp();
+                code = _States.Compile(source.AsSpan(header.Length), _LibraryChunkName, limits.MaxMemoryBytes, limits.MaxDuration, token, limits.Pool);
+                ScriptTelemetry.RecordCompile(Stopwatch.GetElapsedTime(start));
+            }
+            catch (LuaCompileException e)
+            {
+                throw new CommandException("ERR Error compiling function: " + e.Message);
+            }
+            catch (LuaAbortException e) when (e.Reason != LuaAbortReason.Requested)
+            {
+                throw new CommandException("ERR Error compiling function: the library is too large to compile");
+            }
+
+            const string failed = "ERR Error registering functions: ";
+            LuaState state = _States.Rent();
+            bool reusable = false;
+            try
+            {
+                state.Budget.Start(limits.MaxMemoryBytes, duration, token, limits.Pool);
+                FunctionLoader loader = await LoadAsync(state, header.Name, code, token).ConfigureAwait(false);
+                reusable = true;
+                if (loader.Functions.Count == 0) throw new CommandException("ERR No functions registered");
+                return new FunctionLibrary(header.Name, source, code, loader.Functions.Values);
+            }
+            catch (LuaRuntimeException e)
+            {
+                string message = await DescribeAsync(state, e, token).ConfigureAwait(false);
+                reusable = true;
+                throw new CommandException(failed + message);
+            }
+            catch (OperationCanceledException)
+            {
+                token.ThrowIfCancellationRequested();
+                if (state.Budget.Reason == LuaAbortReason.Memory) throw new CommandException(failed + "ERR the library uses more than " + limits.MaxMemoryBytes.ToString(CultureInfo.InvariantCulture) + " bytes of memory");
+                throw new CommandException(failed + "ERR FUNCTION LOAD timeout");
+            }
+            finally
+            {
+                Forget(state);
+                state.Budget.End();
+                if (reusable) _States.Return(state);
+            }
+        }
+
+        /// <summary>
         /// Run a script, isolated by an engine from every other operation.
         /// </summary>
         /// <param name="engine">Engine.</param>
@@ -128,7 +193,7 @@ namespace PepperX.Core.Scripting.Host
             })
             {
                 Keys = keys,
-                ScriptId = request.Script.Sha,
+                ScriptId = request.Script.Library == null ? request.Script.Sha : request.Script.Sha + ":" + request.Script.Label,
                 ReachesOtherDatabases = request.Script.Code.ReachReason != null,
                 ReadOnly = request.ReadOnly || (request.Script.Flags & ScriptFlagsEnum.NoWrites) != 0,
                 AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0
@@ -166,6 +231,7 @@ namespace PepperX.Core.Scripting.Host
             }
 
             LuaState state = _States.Rent();
+            bool isBuiltIn = false;
             ScriptRun run = new ScriptRun(request, session, _Table, _Server, state.Budget);
             bool reusable = false;
             state.GlobalState.HostData = run;
@@ -182,8 +248,22 @@ namespace PepperX.Core.Scripting.Host
                 });
                 try
                 {
-                    ScriptSandbox.SetArguments(state, ToTable(request.Keys, state.Budget), ToTable(request.Arguments, state.Budget));
-                    LuaValue[] values = await state.ExecuteAsync(new LuaClosure(state, script.Code.Prototype), deadline.Token).ConfigureAwait(false);
+                    LuaValue[] values;
+                    if (script.Library == null)
+                    {
+                        ScriptSandbox.SetArguments(state, ToTable(request.Keys, state.Budget), ToTable(request.Arguments, state.Budget));
+                        values = await state.ExecuteAsync(new LuaClosure(state, script.Code.Prototype), deadline.Token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        FunctionLoader loader = await LoadAsync(state, script.Library.Name, script.Code, deadline.Token).ConfigureAwait(false);
+                        LuaFunction function = loader.Find(script.Label).Read<LuaFunction>();
+                        isBuiltIn = !(function is LuaClosure);
+                        state.GlobalState.HostData = run;
+                        state.Push(ToTable(request.Keys, state.Budget));
+                        state.Push(ToTable(request.Arguments, state.Budget));
+                        values = await state.ExecuteAsync(function, 2, deadline.Token).ConfigureAwait(false);
+                    }
                     CommandReply reply = ScriptReplies.ToReply(values.Length == 0 ? LuaValue.Nil : values[0], run.Resp3, request.Limits.MaxReplyDepth, state.Budget);
                     reusable = true;
                     return new ScriptResult(reply, ScriptOutcomeEnum.Completed, run.Commands, run.Wrote);
@@ -192,7 +272,7 @@ namespace PepperX.Core.Scripting.Host
                 {
                     string message = await DescribeAsync(state, e, deadline.Token).ConfigureAwait(false);
                     reusable = true;
-                    return new ScriptResult(Error(message + Suffix(script, e.OriginSource, e.OriginLine)), ScriptOutcomeEnum.Error, run.Commands, run.Wrote);
+                    return new ScriptResult(Error(isBuiltIn ? message : message + Suffix(script, e.OriginSource, e.OriginLine)), ScriptOutcomeEnum.Error, run.Commands, run.Wrote);
                 }
                 finally
                 {
@@ -210,7 +290,7 @@ namespace PepperX.Core.Scripting.Host
             }
             finally
             {
-                state.GlobalState.HostData = null;
+                Forget(state);
                 state.Budget.End();
                 if (reusable) _States.Return(state);
             }
@@ -219,6 +299,26 @@ namespace PepperX.Core.Scripting.Host
         #endregion
 
         #region Private-Methods
+
+        private static void Forget(LuaState state)
+        {
+            state.GlobalState.HostData = null;
+            state.Registry[FunctionLoader.CallbacksKey] = LuaValue.Nil;
+            ScriptSandbox.ClearArguments(state, ScriptSandbox.ScriptRedisKey);
+        }
+
+        // The functions share the variable that holds the globals with the code around them. So they see the full set of globals
+        // once it changes, and the code at the top of the library never does.
+        private async Task<FunctionLoader> LoadAsync(LuaState state, string library, CompiledScript code, CancellationToken token)
+        {
+            FunctionLoader loader = new FunctionLoader(state, library, _Server);
+            state.GlobalState.HostData = loader;
+            LuaClosure chunk = new LuaClosure(state, code.Prototype, state.Registry[ScriptSandbox.LoadEnvironmentKey].Read<LuaTable>());
+            await state.ExecuteAsync(chunk, token).ConfigureAwait(false);
+            ScriptSandbox.ClearArguments(state, ScriptSandbox.FunctionRedisKey);
+            chunk.SetEnvironment(state.Environment);
+            return loader;
+        }
 
         private static ScriptResult Refuse(string message)
         {
@@ -270,7 +370,7 @@ namespace PepperX.Core.Scripting.Host
 
         private static string Suffix(ScriptDefinition script, string? source, int line)
         {
-            string suffix = " script: " + script.Sha;
+            string suffix = " script: " + script.Label;
             if (source == null) return suffix;
             return suffix + ", on " + source + ":" + line.ToString(CultureInfo.InvariantCulture) + ".";
         }

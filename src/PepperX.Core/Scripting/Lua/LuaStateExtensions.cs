@@ -77,16 +77,24 @@ internal static class LuaStateExtensions
         return results.Count;
     }
 
+    public static ValueTask<LuaValue[]> ExecuteAsync(
+        this LuaState state,
+        LuaClosure closure,
+        CancellationToken cancellationToken = default
+    ) => ExecuteAsync(state, closure, 0, cancellationToken);
+
+    /// <summary>Calls a function with the arguments on top of the stack.</summary>
     [AsyncMethodBuilder(typeof(LightAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<LuaValue[]> ExecuteAsync(
         this LuaState state,
-        LuaClosure closure,
+        LuaFunction function,
+        int argumentCount,
         CancellationToken cancellationToken = default
     )
     {
         try
         {
-            var count = await state.RunAsync(closure, 0, cancellationToken);
+            var count = await state.RunAsync(function, argumentCount, cancellationToken);
             using var results = state.ReadStack(count);
             return results.AsSpan().ToArray();
         }

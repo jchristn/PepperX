@@ -2,6 +2,7 @@ namespace PepperX.Core.Scripting.Host
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.Scripting.Functions;
 
     /// <summary>
     /// The scripts that the commands of one transaction load. The transaction runs its scripts before <c>SCRIPT LOAD</c> stores
@@ -13,6 +14,9 @@ namespace PepperX.Core.Scripting.Host
 
         /// <summary>Whether an earlier command flushes the scripts, so only those of this batch exist.</summary>
         internal bool IsFlushed { get; private set; } = false;
+
+        /// <summary>Function libraries with the changes of earlier commands, or null before the first use.</summary>
+        internal FunctionCatalog? Functions { get; set; } = null;
 
         #endregion
 

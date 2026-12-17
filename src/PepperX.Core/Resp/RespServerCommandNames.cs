@@ -76,6 +76,7 @@ namespace PepperX.Core.Resp
             { "publish", Array.Empty<string>() },
             { "spublish", Array.Empty<string>() },
             { "pubsub", new string[] { "channels", "numsub", "numpat", "shardchannels", "shardnumsub", "help" } },
+            { "function", new string[] { "load", "delete", "list", "stats", "kill", "flush", "dump", "restore", "help" } },
             { "script", new string[] { "load", "exists", "flush", "kill", "debug", "help" } },
             { "pepperx.select", Array.Empty<string>() }
         };

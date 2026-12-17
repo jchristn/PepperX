@@ -163,6 +163,7 @@ namespace PepperX.Server.Api.Resp
         private readonly TransactionCoordinator _Transactions;
         private readonly RespPubSubCommands _PubSub;
         private readonly RespScriptCommands _ScriptCommands;
+        private readonly RespFunctionCommands _FunctionCommands;
         private readonly ScriptAccess? _Scripts = null;
         private readonly ScriptCluster? _ScriptCluster = null;
 
@@ -173,7 +174,7 @@ namespace PepperX.Server.Api.Resp
 
         private static readonly HashSet<string> _ScriptCommandNames = new HashSet<string>(StringComparer.Ordinal)
         {
-            "eval", "eval_ro", "evalsha", "evalsha_ro", "script"
+            "eval", "eval_ro", "evalsha", "evalsha_ro", "script", "fcall", "fcall_ro", "function"
         };
 
         private readonly ConcurrentDictionary<Guid, RespConnectionState> _States = new ConcurrentDictionary<Guid, RespConnectionState>();
@@ -228,12 +229,13 @@ namespace PepperX.Server.Api.Resp
             _Transactions = new TransactionCoordinator(engine, settings.Resp);
             _PubSub = new RespPubSubCommands(this);
             _ScriptCommands = new RespScriptCommands(this);
+            _FunctionCommands = new RespFunctionCommands(this);
             if (!_RespSettings.Scripting.Enabled) return;
 
             if (db.Scripts != null) _ScriptCluster = new ScriptCluster(db.Events, db.Nodes, _NodeId, logging);
             int states = Math.Max(Environment.ProcessorCount, _RespSettings.Scripting.MaxConcurrent);
             ScriptHost host = new ScriptHost(_Table, new RespScriptServer(this, _Server, _PubSub, logging), RespInfoBuilder.RedisVersion, states);
-            _Scripts = new ScriptAccess(new ScriptService(host, _RespSettings.Scripting, db.Scripts, _ScriptCluster), String.Empty, null);
+            _Scripts = new ScriptAccess(new ScriptService(host, _RespSettings.Scripting, db.Scripts, _ScriptCluster, db.Functions), String.Empty, null);
             // A script keeps its thread while it computes. With this many more threads at once, scripts cannot hold up the
             // commands of other clients, and the operating system divides the processors between them.
             ThreadPool.GetMinThreads(out int workers, out int completions);
@@ -733,6 +735,18 @@ namespace PepperX.Server.Api.Resp
                     case "script|help":
                         reply = await _ScriptCommands.ExecuteAsync(target, args, state, token).ConfigureAwait(false);
                         break;
+                    case "function":
+                    case "function|load":
+                    case "function|delete":
+                    case "function|list":
+                    case "function|stats":
+                    case "function|kill":
+                    case "function|flush":
+                    case "function|dump":
+                    case "function|restore":
+                    case "function|help":
+                        reply = await _FunctionCommands.ExecuteAsync(target, args, state, token).ConfigureAwait(false);
+                        break;
                     default:
                         if (target.IsServerCommand)
                         {
@@ -1142,6 +1156,7 @@ namespace PepperX.Server.Api.Resp
                             if (script != null) script.Prepared = await access.Service.ResolveAsync(access, script, batch, linked.Token).ConfigureAwait(false);
                             else if (specs[i]?.Name == "script|load") batch.Add(access.Service.Compile(queued[i][2], linked.Token));
                             else if (specs[i]?.Name == "script|flush") batch.Flush();
+                            else await _FunctionCommands.PrepareAsync(access, specs[i]?.Name, queued[i], batch, linked.Token).ConfigureAwait(false);
                         }
                         catch (CommandException e)
                         {

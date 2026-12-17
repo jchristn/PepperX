@@ -246,6 +246,8 @@ namespace Test.Shared
                     TestTarget.Retarget(RespTransactionSuite.Build(), TestTargetEnum.Memory, RespTransactionSuite.MemorySkips),
                     RespScriptSuite.Build(),
                     TestTarget.Retarget(RespScriptSuite.Build(), TestTargetEnum.Memory, RespScriptSuite.MemorySkips),
+                    RespFunctionSuite.Build(),
+                    TestTarget.Retarget(RespFunctionSuite.Build(), TestTargetEnum.Memory, RespFunctionSuite.MemorySkips),
                     RespBlockingSuite.Build(),
                     TestTarget.Retarget(RespBlockingSuite.Build(), TestTargetEnum.Memory, RespBlockingSuite.MemorySkips),
                     ProtocolParitySuite.Build(),

@@ -9,6 +9,7 @@ namespace PepperX.Core.Scripting.Host
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes;
     using PepperX.Core.Resp;
+    using PepperX.Core.Scripting.Functions;
     using PepperX.Core.Scripting.Lua;
     using PepperX.Core.Scripting.Lua.Internal;
     using PepperX.Core.Scripting.Lua.Runtime;
@@ -55,7 +56,34 @@ namespace PepperX.Core.Scripting.Host
         internal void Open(LuaState state)
         {
             ArgumentNullException.ThrowIfNull(state);
+            LuaTable functions = new LuaTable();
+            AddMembers(functions);
+            state.Registry[ScriptSandbox.FunctionRedisKey] = functions;
+
             LuaTable table = new LuaTable();
+            AddMembers(table);
+            Add(table, "replicate_commands", (LuaFunctionExecutionContext context, CancellationToken token) => new ValueTask<int>(context.Return(true)));
+            Add(table, "breakpoint", (LuaFunctionExecutionContext context, CancellationToken token) => new ValueTask<int>(context.Return(false)));
+            Add(table, "debug", (LuaFunctionExecutionContext context, CancellationToken token) => new ValueTask<int>(context.Return()));
+            state.Environment["redis"] = table;
+            state.Registry[ScriptSandbox.ScriptRedisKey] = table;
+
+            // All that a library has while it loads. A reference to this table that it keeps never gets the other members.
+            LuaTable loading = new LuaTable();
+            Add(loading, "register_function", Register);
+            Add(loading, "log", Log);
+            AddConstants(loading);
+            LuaTable globals = new LuaTable();
+            globals["redis"] = loading;
+            state.Registry[ScriptSandbox.LoadEnvironmentKey] = globals;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private void AddMembers(LuaTable table)
+        {
             Add(table, "call", (LuaFunctionExecutionContext context, CancellationToken token) => CallAsync(context, true, token));
             Add(table, "pcall", (LuaFunctionExecutionContext context, CancellationToken token) => CallAsync(context, false, token));
             Add(table, "error_reply", (LuaFunctionExecutionContext context, CancellationToken token) => ReplyTable(context, "err"));
@@ -64,27 +92,24 @@ namespace PepperX.Core.Scripting.Host
             Add(table, "log", Log);
             Add(table, "setresp", SetResp);
             Add(table, "set_repl", SetReplication);
-            Add(table, "replicate_commands", (LuaFunctionExecutionContext context, CancellationToken token) => new ValueTask<int>(context.Return(true)));
-            Add(table, "breakpoint", (LuaFunctionExecutionContext context, CancellationToken token) => new ValueTask<int>(context.Return(false)));
-            Add(table, "debug", (LuaFunctionExecutionContext context, CancellationToken token) => new ValueTask<int>(context.Return()));
             Add(table, "acl_check_cmd", CheckCommand);
-            table["LOG_DEBUG"] = 0;
-            table["LOG_VERBOSE"] = 1;
-            table["LOG_NOTICE"] = 2;
-            table["LOG_WARNING"] = 3;
+            AddConstants(table);
             table["REPL_NONE"] = 0;
             table["REPL_AOF"] = 1;
             table["REPL_SLAVE"] = 2;
             table["REPL_REPLICA"] = 2;
             table["REPL_ALL"] = _ReplicationFlags;
-            table["REDIS_VERSION"] = _Version;
-            table["REDIS_VERSION_NUM"] = _VersionNumber;
-            state.Environment["redis"] = table;
         }
 
-        #endregion
-
-        #region Private-Methods
+        private void AddConstants(LuaTable table)
+        {
+            table["LOG_DEBUG"] = 0;
+            table["LOG_VERBOSE"] = 1;
+            table["LOG_NOTICE"] = 2;
+            table["LOG_WARNING"] = 3;
+            table["REDIS_VERSION"] = _Version;
+            table["REDIS_VERSION_NUM"] = _VersionNumber;
+        }
 
         private static void Add(LuaTable table, string name, Func<LuaFunctionExecutionContext, CancellationToken, ValueTask<int>> function)
         {
@@ -190,8 +215,13 @@ namespace PepperX.Core.Scripting.Host
                 AppendEscaped(message, value.ToLuaString(context.State.Platform.NumberFormat));
             }
             context.State.Budget.Spend(_MaxLogLength);
+            if (context.State.GlobalState.HostData is FunctionLoader loader)
+            {
+                loader.Server.Log(number, loader.Library, message.ToString());
+                return new ValueTask<int>(context.Return());
+            }
             ScriptRun run = Run(context);
-            run.Server.Log(number, run.Script.Sha, message.ToString());
+            run.Server.Log(number, run.Script.Label, message.ToString());
             return new ValueTask<int>(context.Return());
         }
 
@@ -237,6 +267,77 @@ namespace PepperX.Core.Scripting.Host
             if (spec == null) throw Raise(context, "ERR Invalid command passed to redis.acl_check_cmd()");
             if (!spec.AcceptsArgumentCount(args.Count)) throw Raise(context, "ERR Wrong number of args for redis.acl_check_cmd()");
             return new ValueTask<int>(context.Return(run.IsAllowed(spec)));
+        }
+
+        private static ValueTask<int> Register(LuaFunctionExecutionContext context, CancellationToken token)
+        {
+            FunctionLoader? loader = context.State.GlobalState.HostData as FunctionLoader;
+            if (loader == null) throw Raise(context, "ERR redis.register_function can only be called on FUNCTION LOAD command");
+            if (context.ArgumentCount < 1 || context.ArgumentCount > 2) throw Raise(context, "ERR wrong number of arguments to redis.register_function");
+
+            string? name = null;
+            string? description = null;
+            LuaValue callback = LuaValue.Nil;
+            ScriptFlagsEnum flags = ScriptFlagsEnum.None;
+            if (context.ArgumentCount == 2)
+            {
+                name = Text(context, context.Arguments[0]) ?? throw Raise(context, "ERR first argument to redis.register_function must be a string");
+                callback = context.Arguments[1];
+                if (callback.Type != LuaValueType.Function) throw Raise(context, "ERR second argument to redis.register_function must be a function");
+            }
+            else
+            {
+                if (!context.Arguments[0].TryRead(out LuaTable named))
+                    throw Raise(context, "ERR calling redis.register_function with a single argument is only applicable to Lua table (representing named arguments).");
+                foreach (KeyValuePair<LuaValue, LuaValue> pair in named)
+                {
+                    context.State.Budget.Spend(1);
+                    switch (pair.Key.TryReadString(out string key) ? key.ToLowerInvariant() : null)
+                    {
+                        case "function_name":
+                            name = Text(context, pair.Value) ?? throw Raise(context, "ERR function_name argument given to redis.register_function must be a string");
+                            break;
+                        case "description":
+                            description = Text(context, pair.Value) ?? throw Raise(context, "ERR description argument given to redis.register_function must be a string");
+                            break;
+                        case "callback":
+                            callback = pair.Value;
+                            if (callback.Type != LuaValueType.Function) throw Raise(context, "ERR callback argument given to redis.register_function must be a function");
+                            break;
+                        case "flags":
+                            if (!pair.Value.TryRead(out LuaTable list)) throw Raise(context, "ERR flags argument to redis.register_function must be a table representing function flags");
+                            flags = Flags(context, list);
+                            break;
+                        default:
+                            throw Raise(context, "ERR unknown argument given to redis.register_function");
+                    }
+                }
+                if (name == null) throw Raise(context, "ERR redis.register_function must get a function name argument");
+                if (callback.Type == LuaValueType.Nil) throw Raise(context, "ERR redis.register_function must get a callback argument");
+            }
+
+            context.State.Budget.Spend(name.Length);
+            if (!FunctionLibraryHeader.IsValidName(name)) throw Raise(context, FunctionLibraryHeader.InvalidName);
+            loader.Add(new FunctionDefinition(name, description, flags), callback);
+            return new ValueTask<int>(context.Return());
+        }
+
+        private static string? Text(LuaFunctionExecutionContext context, LuaValue value)
+        {
+            return value.Type == LuaValueType.String || value.Type == LuaValueType.Number ? value.ToLuaString(context.State.Platform.NumberFormat) : null;
+        }
+
+        private static ScriptFlagsEnum Flags(LuaFunctionExecutionContext context, LuaTable list)
+        {
+            ScriptFlagsEnum flags = ScriptFlagsEnum.None;
+            for (int i = 1; ; i++)
+            {
+                context.State.Budget.Spend(1);
+                LuaValue value = list[i];
+                if (value.Type == LuaValueType.Nil) return flags;
+                if (!value.TryReadString(out string text) || !ScriptShebang.TryParseFlag(text.ToLowerInvariant(), out ScriptFlagsEnum flag)) throw Raise(context, "ERR unknown flag given");
+                flags |= flag;
+            }
         }
 
         private static bool TryNumber(LuaValue value, out double number)

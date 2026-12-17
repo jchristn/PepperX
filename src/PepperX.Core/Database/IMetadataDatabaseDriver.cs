@@ -65,6 +65,11 @@ namespace PepperX.Core.Database
         IScriptMethods? Scripts => null;
 
         /// <summary>
+        /// Function libraries shared by all nodes, or null in Memory mode, where each process keeps its own.
+        /// </summary>
+        IFunctionMethods? Functions => null;
+
+        /// <summary>
         /// Backups and extent references (D37), or null when the driver keeps no extent files (Memory mode, where
         /// backups are refused). Added in v0.2.0 with a default implementation so existing drivers keep their shape.
         /// </summary>

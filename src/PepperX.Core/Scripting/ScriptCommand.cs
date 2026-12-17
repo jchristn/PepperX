@@ -58,6 +58,12 @@ namespace PepperX.Core.Scripting
         /// <summary>Why a command in a transaction has no script to run, or null. Running the command throws it.</summary>
         internal CommandException? PreparationError { get; set; } = null;
 
+        /// <summary>Whether the command calls a function (<c>FCALL</c>) and not a script.</summary>
+        internal bool IsFunction { get; set; } = false;
+
+        /// <summary>What is wrong with the arguments, or null. Redis looks for the function first.</summary>
+        internal CommandException? ArgumentError { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

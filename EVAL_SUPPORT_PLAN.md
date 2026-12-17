@@ -61,7 +61,7 @@ relative (S, M, L, XL) and are not time estimates.
 | E5 | Durable mode isolation | E0 | L | Done on branch |
 | E6 | `EVAL` family and the script cache | E3, E4, E5 | L | In review: security review by someone else is running |
 | E7 | Limits, `SCRIPT KILL`, and busy replies | E6 | M | In review: security review by someone else is running |
-| E8 | Functions: libraries, persistence, backup | E6, E7 | L | Not started |
+| E8 | Functions: libraries, persistence, backup | E6, E7 | L | In progress |
 | E9 | Transactions, events, analytics, telemetry | E6 | M | In review: security review by someone else is running |
 | E10 | Warden | E7, E8, E9 | XL | Not started |
 | E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | Not started |
@@ -1191,11 +1191,11 @@ Log:
 
 ### E8. Functions
 
-Status: Not started · Depends on: E6, E7 · Size: L
+Status: In progress · Depends on: E6, E7 · Size: L
 
-- [ ] E8.1 Load environment, `register_function` in both forms, name and flag checks.
-- [ ] E8.2 Tables, epoch check, and reload.
-- [ ] E8.3 `FCALL`, `FCALL_RO`, and all `FUNCTION` subcommands.
+- [x] E8.1 Load environment, `register_function` in both forms, name and flag checks.
+- [x] E8.2 Tables, epoch check, and reload.
+- [x] E8.3 `FCALL`, `FCALL_RO`, and all `FUNCTION` subcommands.
 - [ ] E8.4 `DUMP` and `RESTORE`, tested in both directions with the pinned Redis.
 - [ ] E8.5 Manifest on the extent volume, rebuild, and backup and restore.
 - [ ] E8.6 `FunctionDirectory` for Memory mode.
@@ -1204,6 +1204,18 @@ Acceptance: a library loaded on one node runs on another at once, and survives r
 `rehydrate --mode Rebuild`.
 
 Log:
+
+- 2026-12-16 (Claude): `RespFunctionSuite` compares the first line, `register_function`, the load environment, `FCALL`, every `FUNCTION`
+  subcommand, and functions in `MULTI` with Redis 8.12.1, in both modes. On two nodes, each of 25 `LOAD REPLACE` was used by the next
+  `FCALL` on the other node. Eight clients loading at once lose no library.
+- Every `FCALL` runs the library's code again in a clean state (accepted difference 6).
+- The epoch is read with a statement of its own before each `FCALL`, not together with the first lock. That is one more round trip in
+  Durable mode; E13 measures it.
+- Names of functions are not stored. A change is based on an epoch and fails if that has moved, so one check in the code covers
+  duplicates on all nodes. No notification is needed.
+- The `redis` table of a library that loads has only `register_function`, `log`, and constants, and a copy that the library keeps stays
+  so. Functions have no `breakpoint`, `debug`, or `replicate_commands`. Both are as in Redis.
+- `MaxCacheBytes` also limits the source of all libraries in a scope.
 
 ### E9. Transactions, events, analytics, telemetry
 

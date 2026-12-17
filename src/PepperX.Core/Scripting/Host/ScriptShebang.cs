@@ -46,31 +46,43 @@ namespace PepperX.Core.Scripting.Host
                 if (!option.StartsWith("flags=", StringComparison.Ordinal)) throw new CommandException("ERR Unknown lua shebang option: " + option);
                 string flags = option.Substring("flags=".Length);
                 if (flags.Length == 0) continue;
-                foreach (string flag in flags.Split(',')) shebang.Flags |= ParseFlag(flag);
+                foreach (string name in flags.Split(','))
+                {
+                    if (!TryParseFlag(name, out ScriptFlagsEnum flag)) throw new CommandException("ERR Unexpected flag in script shebang: " + name);
+                    shebang.Flags |= flag;
+                }
             }
             return shebang;
         }
 
-        #endregion
-
-        #region Private-Methods
-
-        private static ScriptFlagsEnum ParseFlag(string flag)
+        /// <summary>
+        /// Read the name of a flag.
+        /// </summary>
+        /// <param name="name">Name.</param>
+        /// <param name="flag">The flag.</param>
+        /// <returns>False when there is no such flag.</returns>
+        internal static bool TryParseFlag(string name, out ScriptFlagsEnum flag)
         {
-            switch (flag)
+            switch (name)
             {
                 case "no-writes":
-                    return ScriptFlagsEnum.NoWrites;
+                    flag = ScriptFlagsEnum.NoWrites;
+                    return true;
                 case "allow-oom":
-                    return ScriptFlagsEnum.AllowOom;
+                    flag = ScriptFlagsEnum.AllowOom;
+                    return true;
                 case "allow-stale":
-                    return ScriptFlagsEnum.AllowStale;
+                    flag = ScriptFlagsEnum.AllowStale;
+                    return true;
                 case "no-cluster":
-                    return ScriptFlagsEnum.NoCluster;
+                    flag = ScriptFlagsEnum.NoCluster;
+                    return true;
                 case "allow-cross-slot-keys":
-                    return ScriptFlagsEnum.AllowCrossSlotKeys;
+                    flag = ScriptFlagsEnum.AllowCrossSlotKeys;
+                    return true;
                 default:
-                    throw new CommandException("ERR Unexpected flag in script shebang: " + flag);
+                    flag = ScriptFlagsEnum.None;
+                    return false;
             }
         }
 

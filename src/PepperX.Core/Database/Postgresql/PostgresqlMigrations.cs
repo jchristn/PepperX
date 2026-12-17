@@ -195,7 +195,8 @@ namespace PepperX.Core.Database.Postgresql
 
                 new SchemaMigration(10, "Container counter slots", ContainerCounterSlots()),
 
-                new SchemaMigration(11, "Lua scripts", Scripts())
+                new SchemaMigration(11, "Lua scripts", Scripts()),
+                new SchemaMigration(12, "Function libraries", Functions())
             };
         }
 
@@ -839,6 +840,28 @@ namespace PepperX.Core.Database.Postgresql
                     PRIMARY KEY (scope, sha)
                 );",
                 @"CREATE INDEX IF NOT EXISTS ix_scripts_last_used ON scripts (scope, last_used_utc) WHERE NOT loaded;"
+            };
+        }
+
+        // The epoch grows with each change of a scope's libraries. Its row stays when the last library goes, so that a node
+        // never takes an old copy for the current one.
+        private static List<string> Functions()
+        {
+            return new List<string>
+            {
+                @"CREATE TABLE IF NOT EXISTS function_epochs (
+                    scope varchar(128) PRIMARY KEY,
+                    epoch bigint NOT NULL
+                );",
+                @"CREATE TABLE IF NOT EXISTS function_libraries (
+                    scope varchar(128) NOT NULL,
+                    name text NOT NULL,
+                    engine varchar(32) NOT NULL,
+                    code bytea NOT NULL,
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    updated_utc timestamptz NOT NULL DEFAULT now(),
+                    PRIMARY KEY (scope, name)
+                );"
             };
         }
 

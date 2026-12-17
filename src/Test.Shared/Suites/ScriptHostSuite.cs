@@ -44,7 +44,6 @@ namespace Test.Shared.Suites
             { "redis.call('eval_ro'", _Missing },
             { "redis.call('fcall'", _Missing },
             { "redis.call('fcall_ro'", _Missing },
-            { "redis.call('function'", _Missing },
             { "redis.call('latency'", _Missing },
             { "redis.call('acl'", _Missing },
             { "redis.call('client', 'kill'", _Missing },
