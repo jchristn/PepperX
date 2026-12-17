@@ -162,6 +162,11 @@ namespace Test.Shared.Suites.Warden
                 string name = spec.Name;
                 int bar = name.IndexOf('|');
                 OperationScope scope = bar < 0 ? OperationScopeMap.ClassifyResp(name, null) : OperationScopeMap.ClassifyResp(name.Substring(0, bar), name.Substring(bar + 1));
+                if (OperationScopeMap.DeniedRespCommands.Contains(name))
+                {
+                    Check.False(scope.IsMapped, name + " is refused to every caller");
+                    continue;
+                }
                 if (!scope.IsMapped && (bar >= 0 || spec.Subcommands.Count == 0)) unmapped.Add(name);
             }
 

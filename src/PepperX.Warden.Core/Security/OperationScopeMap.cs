@@ -56,6 +56,16 @@ namespace PepperX.Warden.Core.Security
         public static IReadOnlyList<RouteTemplate> RestRoutes => _Rest.Value;
 
         /// <summary>
+        /// RESP commands that Warden refuses to every caller, whatever its permissions, because it cannot yet pass a tenant's
+        /// rules to the node for the commands inside a Lua script (E10 in <c>EVAL_SUPPORT_PLAN.md</c>). They classify as
+        /// <see cref="Unmapped"/>. Never null.
+        /// </summary>
+        public static IReadOnlySet<string> DeniedRespCommands { get; } = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "eval", "eval_ro", "evalsha", "evalsha_ro", "script|load", "script|exists", "script|flush", "script|kill", "script|debug"
+        };
+
+        /// <summary>
         /// S3 operations by name (<c>GetObject</c>, <c>ListObjectsV2</c>). Never null.
         /// </summary>
         public static IReadOnlyDictionary<string, OperationScope> S3Operations => _S3.Value;
@@ -197,6 +207,7 @@ namespace PepperX.Warden.Core.Security
             if (String.IsNullOrWhiteSpace(command)) return Unmapped;
             string name = command.Trim().ToLowerInvariant();
             string? sub = String.IsNullOrEmpty(subcommand) ? null : subcommand.ToLowerInvariant();
+            if (DeniedRespCommands.Contains(name) || (sub != null && DeniedRespCommands.Contains(name + "|" + sub))) return Unmapped;
             Dictionary<string, OperationScope> server = _RespServer.Value;
             OperationScope? explicitScope;
             if (sub != null && server.TryGetValue(name + "|" + sub, out explicitScope)) return explicitScope;

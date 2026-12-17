@@ -365,10 +365,15 @@ namespace Test.Shared.Suites.Warden
                 }
 
                 OperationScope scope = bar < 0 ? OperationScopeMap.ClassifyResp(name, null) : OperationScopeMap.ClassifyResp(name.Substring(0, bar), name.Substring(bar + 1));
-                if (!scope.IsMapped)
+                if (!scope.IsMapped && !OperationScopeMap.DeniedRespCommands.Contains(name))
                 {
                     gaps.Add(new CoverageGap("RESP", name, "its catalog flags are neither ReadOnly nor Write and it has no row in OperationScopeMap.BuildRespServer; the command is denied (D6)"));
                 }
+            }
+
+            foreach (string name in OperationScopeMap.DeniedRespCommands)
+            {
+                if (!exposed.Contains(name)) gaps.Add(new CoverageGap("RESP", name, "OperationScopeMap.DeniedRespCommands names a command PepperX does not accept (stale or misspelled)"));
             }
 
             foreach (string key in OperationScopeMap.RespServerCommands.Keys)
