@@ -55,6 +55,8 @@ filled in as each item lands.
 - The Warden dashboard has the script editor, the scripting settings of the node, the library list, and script snippets.
 - Scripting settings in the settings API, the environment (`PEPPERX_RESP_SCRIPTING_*`), and the dashboard, which also has a script
   editor and a list of the function libraries (`GET /v1.0/admin/functions`).
+- **Benchmarks for Lua scripts.** `bench/scripts.sh` compares scripts with Redis 8.12.1 in Memory mode, measures what scripting costs
+  ordinary commands and other clients, and counts round trips to PostgreSQL in Durable mode. See `bench/README.md`.
 - SDK helpers: `EvalAsync`, `EvalShaAsync`, `FCallAsync` (C#); `eval`, `evalSha`, `fcall` (JavaScript); `eval`, `evalsha`, `fcall` (Python).
 - **Script figures**: the `pepperx.script.*` metrics, one `script.execute` span for each script, the script fields of `INFO`, and
   `groupBy=scriptCommand` in analytics. None of them holds script text, keys, or arguments.

@@ -57,13 +57,13 @@ namespace Test.Performance
                 Mode = target.Mode,
                 Run = run,
                 Connections = connections,
-                OfferedRate = workload.EndToEnd ? 0 : _Options.Rate
+                OfferedRate = workload.EndToEnd ? 0 : workload.Rate?.Invoke(target) ?? _Options.Rate
             };
             // Open loop: each worker's share of the offered rate, as a fixed interval between scheduled sends.
             long intervalTicks = result.OfferedRate > 0 ? (long)(Stopwatch.Frequency * connections / result.OfferedRate) : 0;
 
             HttpClient? http = null;
-            if (workload.UsesRest && target.RestBaseUrl != null)
+            if ((workload.UsesRest || workload.UsesS3) && target.RestBaseUrl != null)
             {
                 SocketsHttpHandler handler = new SocketsHttpHandler { MaxConnectionsPerServer = connections + 4, PooledConnectionLifetime = TimeSpan.FromMinutes(30) };
                 http = new HttpClient(handler) { BaseAddress = new Uri(target.RestBaseUrl), Timeout = TimeSpan.FromMinutes(2) };

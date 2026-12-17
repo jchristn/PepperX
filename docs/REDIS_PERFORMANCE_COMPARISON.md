@@ -226,6 +226,8 @@ numbers as what other hardware will do.
 | `vsim-knn` | U10 | 100k x 384-dimension vectors, Q8, VSIM COUNT 10 | Recall@10 vs exact search, reported for both |
 | `geo-search` | U11 | 100k points, GEOSEARCH 5 km COUNT 10 | Result sets equal Redis's |
 | `rest-command`, `rest-envelope-read`, `mixed-protocol` | U13 | REST and mixed-protocol access | Errors = 0 |
+| `rest-put-1k`, `s3-put-1k` | U13 | 1 KiB object writes over REST and S3 (S3 needs `--s3`) | Errors = 0 |
+| `script-*`, `multi-cmds-*` | U3, U4 | Lua scripts: locks, token bucket, a BullMQ-like queue, computing, and the latency of other clients meanwhile. See [`bench/README.md`](../bench/README.md#scripts-e13) | Every reply; every job added is finished |
 
 ### 6.2 New workloads to add
 
@@ -356,6 +358,9 @@ bench/memtier.sh
 # Tear down
 bench/run.sh down
 ```
+
+Lua scripts have their own pass, `bench/scripts.sh`, with more launches and paired comparisons. Its method is in
+[`bench/README.md`](../bench/README.md#scripts-e13).
 
 Run one bench script at a time: each starts from a fresh stack. Arguments after `--` go to the harness; in
 zsh, write them out rather than through an unquoted variable, which zsh does not split. Experiment knobs

@@ -66,7 +66,7 @@ relative (S, M, L, XL) and are not time estimates.
 | E10 | Warden | E7, E8, E9 | XL | In progress |
 | E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | In progress (review findings) |
 | E12 | Differential, client, and fuzz tests | E6 to E11 | L | In progress |
-| E13 | Benchmarks | E11 | M | Not started |
+| E13 | Benchmarks | E11 | M | In progress |
 | E14 | REST, WebSockets, MCP, SDKs, dashboards, Postman | E10 | L | Done on branch |
 | E15 | Documentation and rollout | all others | M | Not started |
 
@@ -1366,15 +1366,20 @@ Log:
 
 ### E13. Benchmarks
 
-Status: Not started · Depends on: E11 · Size: M
+Status: In progress · Depends on: E11 · Size: M
 
-- [ ] E13.1 Script workloads in `bench/` and `WorkloadCatalog`: compare-and-delete, token bucket, a BullMQ-like mix, and
+- [x] E13.1 Script workloads in `bench/` and `WorkloadCatalog`: compare-and-delete, token bucket, a BullMQ-like mix, and
       a compute-heavy script.
 - [ ] E13.2 Run them, profile misses, and publish the results with the method.
 
 Acceptance: every target is met, or the maintainer accepts the miss and the docs state the number.
 
 Log:
+- 2026-12-16 (E13.1). `bench/scripts.sh` runs the whole pass: it builds the images, compares in paired rounds of fresh launches, judges each
+  target by its 95% interval, and removes what it made. Method: `bench/README.md`. Only smoke runs so far, on a busy machine, so no speed
+  is known. Counted: `FCALL` costs one round trip more than `EVALSHA` (4 against 3 for a compare-and-delete that does not match);
+  `EVALSHA` looks up no script; 5 `INCR` cost about 62 round trips as a script and as `MULTI`. E13.2 needs a quiet machine for about 4.5
+  hours, at most 9.
 
 ### E14. REST, WebSockets, MCP, SDKs, dashboards, Postman
 

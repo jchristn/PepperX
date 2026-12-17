@@ -21,6 +21,12 @@ namespace Test.Performance
         /// <summary>Worker connections; zero uses the harness default.</summary>
         public int Connections { get; set; } = 0;
 
+        /// <summary>
+        /// Calls per second across all workers for a target (open loop, latency from the scheduled send); null uses the
+        /// harness option <c>--rate</c>, whose default of zero is a closed loop.
+        /// </summary>
+        public Func<BenchTarget, double>? Rate { get; set; } = null;
+
         /// <summary>True when the workload also runs against the reference Redis.</summary>
         public bool RedisComparable { get; set; } = true;
 
@@ -35,6 +41,9 @@ namespace Test.Performance
 
         /// <summary>True when the workload needs the PepperX REST API.</summary>
         public bool UsesRest { get; set; } = false;
+
+        /// <summary>True when the workload needs the PepperX S3 endpoint with anonymous access.</summary>
+        public bool UsesS3 { get; set; } = false;
 
         /// <summary>True when workers make no RESP connection of their own.</summary>
         public bool RestOnly { get; set; } = false;
