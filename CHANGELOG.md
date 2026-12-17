@@ -1097,6 +1097,8 @@ These changed during development, before any release; they matter to anyone who 
 - **A node could stop answering when one object was read and overwritten many times at once**, over REST, S3, WebSocket, or MCP. The
   clean-up after each overwrite blocked a thread until the reads in progress ended, and those reads needed a thread to end. Memory mode
   is affected, and Durable mode with `Cluster.DeleteCoordinationMode` `Local`; earlier releases have the fault too.
+- **PepperX.Warden refused requests with `429` when more than 30 were under way to one node**, whoever sent them. Requests beyond
+  `MaxParallelRequests` now wait, and only beyond four times that number (at least 1,024) are they refused.
 - **A Durable node could crash as traffic arrived.** The PostgreSQL driver tried Kerberos (GSS) encryption on every new
   connection, and on the Alpine images the Kerberos library ended the process (`SIGSEGV`, exit code 139, nothing in the
   log) when several connections opened at once, most often in the first burst of requests after a start. GSS encryption
@@ -1351,7 +1353,7 @@ These changed during development, before any release; they matter to anyone who 
 
 ### Security
 
-The first four entries came with the images of 2026-12-17; earlier 0.3.0 images are affected.
+The first five entries came with the images of 2026-12-17; earlier 0.3.0 images are affected.
 
 - **PepperX.Warden, RESP: a tenant could make Warden authorize commands against one container while the node ran them in another**,
   including the node's own database 0, which tenants could then share. Warden now changes its view of a connection (container, `MULTI`,
@@ -1365,6 +1367,9 @@ The first four entries came with the images of 2026-12-17; earlier 0.3.0 images 
   known. Warden forwards only the session that it has checked.
 - **PepperX.Warden: WebSocket messages that Warden cannot read**, sent by a system administrator without a tenant, are refused. They used
   to be forwarded. MCP messages with a repeated property get `-32600`; before, they gave an internal error or closed the connection.
+- **RESP: commands that a client sent behind a blocking command could run in database 0 when the client hung up.** Through PepperX.Warden, a
+  tenant could write and delete in the node's own database 0 this way. Such commands no longer run, as in Redis, and the connection no
+  longer stays in `CLIENT LIST`.
 - **Warden:** `Microsoft.Bcl.Cryptography` is pinned to 10.0.16, which clears the advisory NuGet reported (`NU1903`) for
   the version another package brought in.
 - **PepperX remains unauthenticated by design.** A bare node, or the stacks in `compose.yaml` and
