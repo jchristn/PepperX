@@ -42,10 +42,51 @@ namespace Test.Shared.Suites.Warden
                 cases: new List<TestCaseDescriptor>
                 {
                     new TestCaseDescriptor(_SuiteId, "Rest", "REST through Warden to PepperX: tenants, roles, rewrites, limits, streaming", ct => RestAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "ManyRequests", "More than 30 requests at once to one node are served, not refused with 429", ct => ManyRequestsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "UnknownRoute", "A method and path PepperX does not serve answers 404 NotFound, audited and never forwarded; a PepperX route Warden refuses stays 403 (UT-13)", ct => UnknownRouteAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "EmptyTenantAnalytics", "A tenant with no containers reads empty analytics (200) on every per-container view and grouping, never another tenant's; without Analytics:Read it gets 403", ct => EmptyTenantAnalyticsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "RateLimited", "Failed sign-ins past the limit answer 429 TooManyRequests with Retry-After, even with the right secret", ct => RateLimitedAsync(ct))
                 });
+        }
+
+        private static async Task ManyRequestsAsync(CancellationToken ct)
+        {
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.S3 = false;
+            options.Websockets = false;
+            options.McpHttp = false;
+            options.McpTcp = false;
+            options.Resp = false;
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                Tenant a = await h.TenantAsync("tenant-a", ct).ConfigureAwait(false);
+                Dictionary<string, string> adminA = await CredentialAsync(h, a.Id, "admin@a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                WardenRestReply reply = await SendAsync(h.Http, HttpMethod.Put, h.RestUrl + "/v1.0/containers", adminA, Json("{\"Name\":\"images\"}"), ct).ConfigureAwait(false);
+                Check.Equal(201, reply.Status, "create images: " + reply);
+                string value = new string('v', 256 * 1024);
+                reply = await SendAsync(h.Http, HttpMethod.Post, h.RestUrl + "/v1.0/containers/images/command", adminA, Json("{\"Command\":\"SET\",\"Arguments\":[\"big\",\"" + value + "\"]}"), ct).ConfigureAwait(false);
+                Check.Equal(200, reply.Status, "write: " + reply);
+                int refused = 0;
+                int other = 0;
+                List<Task> callers = new List<Task>();
+                for (int i = 0; i < 100; i++)
+                {
+                    callers.Add(Task.Run(async () =>
+                    {
+                        for (int n = 0; n < 5; n++)
+                        {
+                            WardenRestReply got = await SendAsync(h.Http, HttpMethod.Post, h.RestUrl + "/v1.0/containers/images/command", adminA, Json("{\"Command\":\"GET\",\"Arguments\":[\"big\"]}"), ct).ConfigureAwait(false);
+                            if (got.Status == 429) Interlocked.Increment(ref refused);
+                            else if (got.Status != 200) Interlocked.Increment(ref other);
+                        }
+                    }, ct));
+                }
+
+                await Task.WhenAll(callers).ConfigureAwait(false);
+                Check.Equal(0, refused, "requests refused with 429, of 500");
+                Check.Equal(0, other, "requests that failed otherwise");
+            }
         }
 
         private static async Task UnknownRouteAsync(CancellationToken ct)

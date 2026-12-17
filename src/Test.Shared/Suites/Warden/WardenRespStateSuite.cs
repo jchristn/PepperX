@@ -39,10 +39,38 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenRespState", "SubscriptionLimit", "Names refused over the node's limit keep the replies in step", _ => SubscriptionLimitAsync()),
                     new TestCaseDescriptor("WardenRespState", "Doubt", "An unexpected answer of the node closes the connection and forwards nothing more", _ => DoubtAsync()),
                     new TestCaseDescriptor("WardenRespState", "Waiting", "Input sent while a SELECT waits behind a blocking command is kept, and a client that leaves is noticed", _ => WaitingAsync()),
+                    new TestCaseDescriptor("WardenRespState", "LeftWaiting", "Commands behind the wait of a client that left never run in a database of the node", _ => LeftWaitingAsync()),
                     new TestCaseDescriptor("WardenRespState", "InlineForms", "Inline commands reach the node as Warden read them", _ => InlineFormsAsync()),
                     new TestCaseDescriptor("WardenRespState", "SameReading", "Whatever form a request has, the node reads the command that Warden authorized", _ => SameReadingAsync()),
                     new TestCaseDescriptor("WardenRespState", "Model", "Random command sequences: Warden's view is the node's state after every step", _ => ModelAsync())
                 });
+        }
+
+        private static async Task LeftWaitingAsync()
+        {
+            await using (WardenRespFixture f = await WardenRespFixture.StartAsync().ConfigureAwait(false))
+            {
+                Tenant tenant = await f.TenantAsync("StateLeft").ConfigureAwait(false);
+                string token = await EditorAsync(f, tenant, "left@example.com").ConfigureAwait(false);
+                using (RespPushClient node = await f.NodeAsync().ConfigureAwait(false))
+                {
+                    Check.Equal(_Ok, await node.CommandAsync("SET", "canary", "node").ConfigureAwait(false), "a key in database 0 of the node");
+                    for (int i = 0; i < 20; i++)
+                    {
+                        using (RespPushClient c = await f.AuthenticatedAsync(token).ConfigureAwait(false))
+                        {
+                            await c.SendAsync("BLPOP", "list", "0").ConfigureAwait(false);
+                            await c.SendAsync("SET", "left", "x").ConfigureAwait(false);
+                            await c.SendAsync("DEL", "canary").ConfigureAwait(false);
+                            await Task.Delay(100).ConfigureAwait(false);
+                        }
+                    }
+
+                    await Task.Delay(1000).ConfigureAwait(false);
+                    Check.Equal("$-1\r\n", await node.CommandAsync("GET", "left").ConfigureAwait(false), "nothing was written to database 0 of the node");
+                    Check.Equal("$4\r\nnode\r\n", await node.CommandAsync("GET", "canary").ConfigureAwait(false), "nothing was deleted in database 0 of the node");
+                }
+            }
         }
 
         private static async Task InlineFormsAsync()
