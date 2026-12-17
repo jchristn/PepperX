@@ -181,7 +181,8 @@ In Durable mode a script that writes more than about 50 MiB of strings stops wit
 and each deletion also takes about 500 to 3,000 bytes until the commit. Values that it replaces or deletes again do not count.
 Split such work over several scripts, or raise `MaxMemoryBytes` (and `MaxTotalMemoryBytes` with it). All scripts of one `MULTI`
 share the limit, so splitting helps only over several transactions. `FLUSHDB` needs no memory for each key, but time: about 10 to
-20 seconds for a million keys, which count toward `MaxDurationMs`.
+20 seconds for a million keys, and up to twice that on a busy machine. That counts toward `MaxDurationMs`. In a container that keeps versions it needs both, and manages
+only about 700 to 1,000 keys a second: with more than about 20,000 keys, send it outside of a script.
 
 If one key is changed all the time, for example one counter for all users, Durable mode changes it one script after
 another, each with its own commit. Spread such keys, or use Memory mode.

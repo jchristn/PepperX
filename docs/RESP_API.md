@@ -563,9 +563,14 @@ front PepperX, leave it off.
 - **`FLUSHDB [ASYNC|SYNC]`** deletes every key in the current container. `FLUSHALL [ASYNC|SYNC]`
   deletes every key in every container that maps to a RESP database. Both drop the container's search
   indexes too, as Redis does. In Durable mode it takes time proportional to the number of keys, about 10 to 20
-  seconds for a million. When the reply comes, all keys are gone and their events are sent. Their files and rows
+  seconds for a million, and up to twice that on a busy machine. When the reply comes, all keys are gone and their events are sent. Their files and rows
   are then removed in the background, about 4,000 a second, so disk space becomes free a little later. That holds with
   `ASYNC`, with `SYNC`, in scripts, and in `MULTI`. In a script the flush counts toward `MaxDurationMs`.
+  A [versioned container](VERSIONING.md) is much slower, because each key gets a delete marker: about 700 to 1,000 keys a
+  second. With the default `MaxDurationMs` of 30 seconds, a script can flush about 20,000 such keys; with more it is stopped and
+  nothing is deleted. Send `FLUSHDB` outside of a script then.
+  If PostgreSQL ends the connection while the events are sent, the node reads the rest again for up to 30 seconds. Events are lost
+  if PostgreSQL stays away longer, if the node stops, or for keys whose rows another node has removed by then.
 - **`LASTSAVE`** returns the node's start time. There is no `SAVE` or `BGSAVE`.
 
 ### Strings
@@ -1041,7 +1046,7 @@ Things to know when you write scripts:
 - `PUBLISH` in a script sends the message when the script's writes are final. In Durable mode a stopped script sends nothing.
 - In Durable mode, what a script writes stays in memory until the commit, so it counts toward `MaxMemoryBytes` and
   `MaxTotalMemoryBytes` until then: string values, published messages, and about 500 to 3,000 bytes for each write or
-  deletion. `FLUSHDB` and `FLUSHALL` need no memory for the keys that they delete. Elements of hashes, lists, and the other structured types go to PostgreSQL at once and do not count. Only
+  deletion. `FLUSHDB` and `FLUSHALL` need no memory for the keys that they delete, except in containers that keep versions. Elements of hashes, lists, and the other structured types go to PostgreSQL at once and do not count. Only
   what is still needed counts: a string that the script replaces or deletes again is freed, unless the container keeps versions. In
   `MULTI`, all scripts share one `MaxMemoryBytes` for this. Plain commands in the `MULTI` do not count. Over the limit, the script is
   stopped, `pcall` cannot catch that, and everything is undone. With the default of 64 MiB, a script can write about 50 MiB of strings.
