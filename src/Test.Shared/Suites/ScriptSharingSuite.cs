@@ -94,6 +94,10 @@ namespace Test.Shared.Suites
                 "redis.call('publish', ARGV[1], 'x') return redis.status_reply('OK')",
                 "local s = ARGV[1] return s:sub(1, 2):upper() .. #s .. (#KEYS)",
                 "return {redis.call'ping', redis.call('exists', KEYS[1], KEYS[2])}",
+                "local n = 0 for i, key in ipairs(KEYS) do if redis.call('get', key) == ARGV[1] then redis.call('set', key, ARGV[1], 'PX', ARGV[2]) n = n + 1 end end return n",
+                "local n = 0 if ARGV[1] then n = ARGV[1] end return n + 1",
+                "local a = ARGV[1] " + String.Concat(Enumerable.Repeat("a = a .. a ", 16)) + "return redis.call('set', KEYS[1], #a)",
+                "redis.call('hset', KEYS[1], unpack(ARGV)) return redis.call('expire', KEYS[1], 60)",
                 "local key = KEYS[1] if ARGV[1] then local key = 'x' local n = #key end return redis.call('get', key)"
             };
             string[] alone = new string[]
@@ -167,6 +171,26 @@ namespace Test.Shared.Suites
                 String.Concat(Enumerable.Repeat("redis.call('incr', KEYS[1]) ", 513)),
                 String.Concat(Enumerable.Repeat("for i = 1, 2 do redis.call('incr', KEYS[1]) end ", 9)),
                 "local s = 'x' " + String.Concat(Enumerable.Repeat("s = s .. s ", 17)),
+                "local x for i = 1, 64 do " + String.Concat(Enumerable.Repeat("x = tonumber(ARGV[1]) ", 2)) + "end",
+                "local x for i = 1, 64 do x = math.max(ARGV[1], ARGV[2]) end",
+                "local f, x = tonumber for i = 1, 64 do x = f(ARGV[1]) x = f(ARGV[1]) end",
+                "local x for i = 1, 64 do pcall(tonumber, ARGV[1]) pcall(tonumber, ARGV[1]) end",
+                "local a, x = ARGV[1] for i = 1, 64 do x = a + 0 x = -a end",
+                "local a, x = 1 a = ARGV[1] for i = 1, 64 do x = a + 0 x = a + 0 end",
+                "local a, b = 1, ARGV[1] for i = 1, 64 do local x = a + 0 x = a + 0 a = b end",
+                "local a, x = ARGV[1] for i = 1, 64 do x = (a or 1) + 0 x = (1 and a) * 2 end",
+                "local a, b, x = ARGV[1], ARGV[2] for i = 1, 64 do " + String.Concat(Enumerable.Repeat("x = a == b ", 9)) + "end",
+                "local a, b, x = ARGV[1], ARGV[2] for i = 1, 64 do " + String.Concat(Enumerable.Repeat("x = a < b ", 9)) + "end",
+                "local t, x = {} for i = 1, 64 do " + String.Concat(Enumerable.Repeat("x = t[ARGV[1]] ", 9)) + "end",
+                "local x for i = 1, 64 do x = {unpack(ARGV)} end",
+                "for i = 1, 64 do redis.call('rpush', KEYS[1], unpack(ARGV)) end",
+                "for i = 1, 64 do redis.call('del', unpack(KEYS)) end",
+                "local x for i = 1, 64 do " + String.Concat(Enumerable.Repeat("x = 1 ", 200)) + "end",
+                "for i = 1, 64 do " + String.Concat(Enumerable.Repeat("redis.call('set', KEYS[1], ARGV[1]) ", 5)) + "end",
+                String.Concat(Enumerable.Repeat("local x = tonumber(ARGV[1]) ", 65)),
+                "local a = redis.call('incr', KEYS[1]) return cjson.encode({ARGV[1], ARGV[1]})",
+                "local a = ARGV[1] redis.call('incr', KEYS[1]) " + String.Concat(Enumerable.Repeat("a = a .. a ", 5)),
+                "return redis.call('setrange', KEYS[1], 60000000, 'x')",
                 "return redis.call('keys', '*')",
                 "return redis.call('scan', 0)",
                 "return redis.call('dbsize')",
@@ -576,14 +600,16 @@ namespace Test.Shared.Suites
         {
             using (EngineHarness harness = new EngineHarness(MemoryTestHelper.NewStore(256L * 1024 * 1024, "noeviction")))
             {
-                // A script that shares is short, so each command takes a moment here.
-                ScriptHost host = NewHost(new TestScriptServer { OnRecord = (spec, args) => Thread.Sleep(1) });
+                // A script that shares is short, so each command takes a moment here: after the first write in the server, and
+                // before it, where a script has only a few milliseconds, in the rules.
+                ScriptHost host = NewHost(new TestScriptServer { OnRecord = (spec, args) => { if (spec.IsWrite) Thread.Sleep(1); } });
+                TestScriptPolicy slow = new TestScriptPolicy(harness.ContainerId, "exists") { Delay = TimeSpan.FromMicroseconds(50) };
                 byte[][] arguments = Enumerable.Range(0, ScriptSharingLimits.MaxRounds).Select(i => Encoding.UTF8.GetBytes("a" + i)).ToArray();
                 ScriptDefinition reader = Compile(host, "for _, v in ipairs(ARGV) do redis.call('exists', KEYS[1]) end return 'done'", true);
                 ScriptDefinition writer = Compile(host, "for _, v in ipairs(ARGV) do redis.call('rpush', KEYS[1], v) end return 'done'", true);
                 ScriptLimits unlimited = new ScriptLimits { MaxDuration = TimeSpan.FromMinutes(2), MaxCommands = 1000000 };
 
-                ScriptResult late = await host.ExecuteAsync(harness.Engine, Call(reader, harness, arguments, new ScriptLimits { MaxDuration = TimeSpan.FromMilliseconds(5) }, null, "s"), token).ConfigureAwait(false);
+                ScriptResult late = await host.ExecuteAsync(harness.Engine, Call(writer, harness, arguments, new ScriptLimits { MaxDuration = TimeSpan.FromMilliseconds(5) }, null, "s"), token).ConfigureAwait(false);
                 Check.Equal(ScriptOutcomeEnum.TimeLimit, late.Outcome, "time limit");
                 CheckFree(harness.Store);
                 ScriptResult many = await host.ExecuteAsync(harness.Engine, Call(writer, harness, arguments, new ScriptLimits { MaxCommands = 10 }, null, "ten"), token).ConfigureAwait(false);
@@ -597,8 +623,10 @@ namespace Test.Shared.Suites
                     bool writes = i % 2 == 1;
                     string key = "k" + i;
                     ScriptControl control = new ScriptControl(String.Empty, harness.ContainerId, null, Array.Empty<byte[]>(), false, Stopwatch.GetTimestamp());
-                    Task<ScriptResult> running = Task.Run(() => host.ExecuteAsync(harness.Engine, Call(writes ? writer : reader, harness, arguments, unlimited, control, key), token), token);
-                    while (!running.IsCompleted && (writes ? harness.Entry(key) == null : control.Elapsed < TimeSpan.FromMilliseconds(2))) await Task.Yield();
+                    ScriptCall call = Call(writes ? writer : reader, harness, arguments, unlimited, control, key);
+                    if (!writes) call.Policy = slow;
+                    Task<ScriptResult> running = Task.Run(() => host.ExecuteAsync(harness.Engine, call, token), token);
+                    while (!running.IsCompleted && (writes ? harness.Entry(key) == null : control.Elapsed < TimeSpan.FromMilliseconds(1))) await Task.Yield();
                     ScriptKillResultEnum answer = control.Kill();
                     ScriptResult result = await running.WaitAsync(_Wait, token).ConfigureAwait(false);
                     if (answer == ScriptKillResultEnum.Killed)

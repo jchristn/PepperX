@@ -644,7 +644,7 @@ namespace PepperX.Core.Memory.Engine
                     int[] stripes = _Core.Store.Locks.GetOrderedStripes(container.Id, keys);
                     try
                     {
-                        await _Core.Store.Locks.WaitAllUnlessBusyAsync(stripes, false, token).ConfigureAwait(false);
+                        await _Core.Store.Locks.WaitAllUnlessBusyAsync(stripes, false, container.Id, token).ConfigureAwait(false);
                     }
                     catch (Exception)
                     {

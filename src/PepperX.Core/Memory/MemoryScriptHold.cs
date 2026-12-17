@@ -1,8 +1,10 @@
 namespace PepperX.Core.Memory
 {
     using System;
+    using System.Collections.Generic;
     using System.Diagnostics;
     using System.Threading;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Memory.Engine;
     using PepperX.Core.Scripting;
 
@@ -61,6 +63,7 @@ namespace PepperX.Core.Memory
         private MemoryLockTable? _Locks = null;
         private int[] _Stripes = Array.Empty<int>();
         private TimeSpan _BusyAfter = TimeSpan.Zero;
+        private IReadOnlyList<string> _ContainerIds = Array.Empty<string>();
         private Timer? _Timer = null;
 
         #endregion
@@ -95,13 +98,28 @@ namespace PepperX.Core.Memory
         /// <param name="locks">Lock table.</param>
         /// <param name="stripes">Stripes.</param>
         /// <param name="busyAfter">How long others wait for them, or zero for as long as it takes.</param>
-        internal void Begin(MemoryLockTable locks, int[] stripes, TimeSpan busyAfter)
+        /// <param name="containerIds">Containers that the script uses.</param>
+        internal void Begin(MemoryLockTable locks, int[] stripes, TimeSpan busyAfter, IReadOnlyList<string> containerIds)
         {
+            _ContainerIds = containerIds ?? throw new ArgumentNullException(nameof(containerIds));
             _Locks = locks ?? throw new ArgumentNullException(nameof(locks));
             _Stripes = stripes ?? throw new ArgumentNullException(nameof(stripes));
             _BusyAfter = busyAfter;
             Interlocked.Exchange(ref _Started, Stopwatch.GetTimestamp());
             foreach (int stripe in stripes) locks.SetHold(stripe, this);
+        }
+
+        /// <summary>
+        /// The answer for a caller that does not wait longer for a stripe. Containers share the stripes, so the caller may be in
+        /// another container than the script.
+        /// </summary>
+        /// <param name="containerId">The caller's container, or null when it uses several.</param>
+        /// <returns>The exception.</returns>
+        internal ScriptBusyException Busy(string? containerId)
+        {
+            bool elsewhere = containerId != null;
+            foreach (string id in _ContainerIds) elsewhere = elsewhere && !String.Equals(id, containerId, StringComparison.Ordinal);
+            return new ScriptBusyException(IsFunction, elsewhere);
         }
 
         /// <summary>

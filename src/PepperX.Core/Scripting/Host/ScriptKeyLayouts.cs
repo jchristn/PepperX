@@ -2,6 +2,7 @@ namespace PepperX.Core.Scripting.Host
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.DataTypes.Parsing;
 
     /// <summary>
     /// The commands that a script on the shared path may call, and which of their arguments are keys. A command is here only
@@ -41,6 +42,17 @@ namespace PepperX.Core.Scripting.Host
         #endregion
 
         #region Internal-Methods
+
+        /// <summary>
+        /// Whether a command counts as a write in a script.
+        /// </summary>
+        /// <param name="name">Upper-case name.</param>
+        /// <returns>True for a write, and for a command that is not known as a read.</returns>
+        internal static bool IsWrite(string name)
+        {
+            if (name == "PING" || name == "ECHO" || name == "TIME") return false;
+            return name == "PFCOUNT" || !DataTypeCommandParser.TryGetSpec(name, out DataTypeCommandSpec? spec) || spec!.IsWrite;
+        }
 
         /// <summary>
         /// Whether an argument is a key.

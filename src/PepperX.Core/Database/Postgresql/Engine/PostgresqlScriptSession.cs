@@ -21,6 +21,9 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc />
         public bool IsOverMemoryLimit => false;
 
+        /// <inheritdoc />
+        public bool CanRestart => false;
+
         /// <inheritdoc/>
         public DataTypeContext Context { get; private set; }
 

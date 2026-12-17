@@ -101,6 +101,10 @@ namespace PepperX.Core.DataTypes.Engine
         /// <summary>The same for a container that a function holds.</summary>
         public static string FunctionBusy => "BUSY Redis is busy running a script. You can only call FUNCTION KILL or SHUTDOWN NOSAVE.";
 
+        /// <summary>A command that waited too long for a lock that a script in another database holds. <c>SCRIPT KILL</c> would not
+        /// reach that script from here.</summary>
+        public static string ScriptBusyElsewhere => "BUSY Redis is busy running a script in another database. Try again later.";
+
         /// <summary>A write command in a read-only script.</summary>
         public static string WriteInReadOnlyScript => "ERR Write commands are not allowed from read-only scripts.";
 

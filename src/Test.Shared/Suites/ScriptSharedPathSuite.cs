@@ -16,7 +16,9 @@ namespace Test.Shared.Suites
     using PepperX.Core.Exceptions;
     using PepperX.Core.Memory;
     using PepperX.Core.Memory.Engine;
+    using PepperX.Core.Resp;
     using PepperX.Core.Scripting;
+    using PepperX.Core.Scripting.Host;
     using PepperX.Core.Settings;
     using Test.Shared.Scripting;
     using Touchstone.Core;
@@ -49,7 +51,11 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(Suite, "T-SHARE-18", "T-SHARE-18: Shared scripts and readers of the whole container take turns", RoomAsync),
                 new TestCaseDescriptor(Suite, "T-SHARE-19", "T-SHARE-19: With eviction, scripts of many clients get no false OOM", EvictionAsync),
                 new TestCaseDescriptor(Suite, "T-SHARE-20", "T-SHARE-20: Memory is settled once before a script, a function, or EXEC, as Redis 8.12.1 does", SettledAsync),
-                new TestCaseDescriptor(Suite, "T-SHARE-21", "T-SHARE-21: Scripts that wait for their turn do not pile up memory above the limit", QueuedMemoryAsync)
+                new TestCaseDescriptor(Suite, "T-SHARE-21", "T-SHARE-21: Scripts that wait for their turn do not pile up memory above the limit", QueuedMemoryAsync),
+                new TestCaseDescriptor(Suite, "T-SHARE-22", "T-SHARE-22: A shared script that takes long before its first write runs again alone, and nobody sees the first run", RestartAsync),
+                new TestCaseDescriptor(Suite, "T-SHARE-23", "T-SHARE-23: Many writes to an indexed hash, large single elements, and long pending lists do not share", IndexedAsync),
+                new TestCaseDescriptor(Suite, "T-SHARE-24", "T-SHARE-24: A script behind a listing that waits for a slow script gets BUSY", BehindListingAsync),
+                new TestCaseDescriptor(Suite, "T-SHARE-25", "T-SHARE-25: Work on long texts does not hold the locks that databases share", LongTextsAsync)
             });
         }
 
@@ -271,6 +277,137 @@ namespace Test.Shared.Suites
             }
         }
 
+        private static async Task RestartAsync(CancellationToken token)
+        {
+            // A text of 8 MB: more than a script may have built when it writes, and more than a few milliseconds of work.
+            string build = "redis.log(redis.LOG_WARNING, 'once') local seen = redis.call('get', KEYS[1]) local none = redis.call('get', KEYS[2]) local r = math.random(1000000000) local a = ARGV[1] "
+                + String.Concat(Enumerable.Repeat("a = a .. a ", 8)) + "redis.sha1hex(a) redis.sha1hex(a) redis.sha1hex(a) local t = redis.call('time') ";
+            TestScriptServer scripts = new TestScriptServer();
+            List<string> recorded = new List<string>();
+            scripts.OnRecord = (spec, args) => recorded.Add(spec.Name);
+            using (EngineHarness harness = new EngineHarness(MemoryTestHelper.NewStore(_SixteenMiB, "noeviction")))
+            {
+                await harness.OkAsync("SET", "k", "v").ConfigureAwait(false);
+                ScriptHost host = new ScriptHost(new RespCommandTable(RespServerCommandNames.All, DataTypeCommandParser.Specs, null, RespServerCommandNames.Extensions), scripts, "8.12.1", 2);
+                foreach (string end in new string[] { "redis.call('set', KEYS[1], #a) return {seen, #a}", "return {seen, #a}", "return redis.call('incr', KEYS[1])" })
+                {
+                    await harness.OkAsync("SET", "k", "v").ConfigureAwait(false);
+                    recorded.Clear();
+                    scripts.Messages.Clear();
+                    long hits = harness.Store.Statistics.KeyspaceHits;
+                    long misses = harness.Store.Statistics.KeyspaceMisses;
+                    ScriptDefinition code = host.Compile(Encoding.UTF8.GetBytes(build + end), new ScriptLimits());
+                    Check.True(code.Code.ExclusiveReason == null, "it may share: " + code.Code.ExclusiveReason);
+                    ScriptCall call = new ScriptCall(code, harness.Context)
+                    {
+                        Keys = new byte[][] { Encoding.UTF8.GetBytes("k"), Encoding.UTF8.GetBytes("none") },
+                        Arguments = new byte[][] { Encoding.UTF8.GetBytes(new string('x', 32768)) },
+                        Limits = new ScriptLimits { MaxCommands = 4 }
+                    };
+                    ScriptResult result = await host.ExecuteAsync(harness.Engine, call, token).ConfigureAwait(false);
+                    Check.Equal("it ran too long, or used too much memory, before its first write", call.ExclusiveReason, end);
+                    Check.Equal(2, result.Attempts, "it ran twice");
+                    Check.Equal(1, scripts.Messages.Count, "one message in the log");
+                    Check.True(result.Commands <= 4 && result.Commands == recorded.Count, "each command is counted once: " + String.Join(",", recorded));
+                    Check.Equal(misses + 1, harness.Store.Statistics.KeyspaceMisses, "one miss");
+                    Check.True(harness.Store.Statistics.KeyspaceHits - hits <= 2, "hits are counted once");
+                    Check.Equal(end.Contains("incr", StringComparison.Ordinal) ? ScriptOutcomeEnum.Error : ScriptOutcomeEnum.Completed, result.Outcome, end);
+                    if (end.Contains("'set'", StringComparison.Ordinal)) Check.Equal("8388608", EngineHarness.Text(await harness.RunAsync("GET", "k").ConfigureAwait(false)), "the write");
+                    CheckFree(harness.Store);
+                }
+
+                // Between the two runs a kill finds nothing, and a client that leaves ends the wait. One that came before it counts.
+                foreach (bool before in new bool[] { true, false })
+                {
+                    int abandoned = 0;
+                    int stopped = 0;
+                    ScriptControl control = new ScriptControl(String.Empty, harness.ContainerId, null, Array.Empty<byte[]>(), false, 1) { Abandon = () => abandoned++ };
+                    control.Start(() => stopped++);
+                    if (before) control.Disconnect();
+                    Check.Equal(!before, control.Restart(), "it runs again");
+                    if (!before) Check.Equal(ScriptKillResultEnum.None, control.Kill(), "nothing runs");
+                    if (!before) control.Disconnect();
+                    Check.Equal(before ? "0 1" : "1 0", abandoned + " " + stopped, "the client left, before the restart: " + before);
+                }
+
+                // Fast scripts run once, and what they did is shown also when they write nothing or fail.
+                foreach (string source in new string[] { "redis.log(redis.LOG_WARNING, 'x') return redis.call('get', KEYS[1])", "redis.log(redis.LOG_WARNING, 'x') redis.call('get', KEYS[1]) error('e')" })
+                {
+                    recorded.Clear();
+                    scripts.Messages.Clear();
+                    ScriptCall call = new ScriptCall(host.Compile(Encoding.UTF8.GetBytes(source), new ScriptLimits()), harness.Context) { Keys = new byte[][] { Encoding.UTF8.GetBytes("k") } };
+                    ScriptResult result = await host.ExecuteAsync(harness.Engine, call, token).ConfigureAwait(false);
+                    Check.True(result.Attempts == 2 || call.ExclusiveReason == null, "it ran once");
+                    Check.Equal("1 1", scripts.Messages.Count + " " + recorded.Count, source);
+                }
+            }
+        }
+
+        private static async Task IndexedAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await StartAsync(token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server, token).ConfigureAwait(false);
+            string Writes(int count)
+            {
+                return String.Concat(Enumerable.Repeat("redis.call('hset', KEYS[1], 'n', 1) ", count)) + "return 1";
+            }
+
+            await client.CommandAsync("HSET", "h", "t", "small").ConfigureAwait(false);
+            await client.CommandAsync("HSET", "h2", "t", new string('x', 40000)).ConfigureAwait(false);
+            await client.CommandAsync("HSET", "h3", "t", new string('x', 9000000)).ConfigureAwait(false);
+            MemoryContainer container = ContainerOf(server.Server.MemoryStore!, "h");
+            await client.CommandAsync("XADD", "s", "1-1", "a", "b").ConfigureAwait(false);
+            await client.CommandAsync("XGROUP", "CREATE", "s", "g", "0").ConfigureAwait(false);
+            await client.CommandAsync("EVAL", "for i = 2, 2101 do redis.call('xadd', KEYS[1], i .. '-1', 'a', 'b') end redis.call('xreadgroup', 'group', 'g', 'c', 'streams', KEYS[1], '>') return redis.call('xtrim', KEYS[1], 'maxlen', 1)", "1", "s").ConfigureAwait(false);
+            foreach (bool indexed in new bool[] { false, true })
+            {
+                if (indexed) Check.Equal("+OK\r\n", await client.CommandAsync("FT.CREATE", "idx", "ON", "HASH", "PREFIX", "1", "h", "SCHEMA", "t", "TEXT", "n", "NUMERIC").ConfigureAwait(false), "index");
+                foreach (bool multi in new bool[] { false, true })
+                {
+                    string name = ", indexed: " + indexed + ", MULTI: " + multi;
+                    Check.True(await RunsBesideAsync(server, container, multi, token, "EVAL", Writes(8), "1", "h").ConfigureAwait(false), "8 writes" + name);
+                    Check.Equal(!indexed, await RunsBesideAsync(server, container, multi, token, "EVAL", Writes(9), "1", "h").ConfigureAwait(false), "9 writes" + name);
+                    Check.Equal(!indexed, await RunsBesideAsync(server, container, multi, token, "EVAL", Writes(1), "1", "h2").ConfigureAwait(false), "a write to a long hash" + name);
+                    Check.Equal(!indexed, await RunsBesideAsync(server, container, multi, token, "EVAL", "return redis.call('hset', KEYS[1], 'u', ARGV[1])", "1", "h", new string('y', 5000)).ConfigureAwait(false), "a write of a long text" + name);
+                    await client.CommandAsync("HDEL", "h", "u").ConfigureAwait(false);
+                    Check.True(await RunsBesideAsync(server, container, multi, token, "EVAL", "return redis.call('hget', KEYS[1], 'n')", "1", "h2").ConfigureAwait(false), "a read of a long hash" + name);
+                    Check.False(await RunsBesideAsync(server, container, multi, token, "EVAL", "return redis.call('hget', KEYS[1], 'n')", "1", "h3").ConfigureAwait(false), "a hash whose elements can be very long" + name);
+                    Check.False(await RunsBesideAsync(server, container, multi, token, "EVAL", "return redis.call('xpending', KEYS[1], 'g')", "1", "s").ConfigureAwait(false), "a long pending list" + name);
+                }
+            }
+        }
+
+        private static async Task LongTextsAsync(CancellationToken token)
+        {
+            string digits = new string('1', 60000);
+            string[] many = Enumerable.Range(0, 1000).Select(i => "m" + i).ToArray();
+            string Repeat(string text, int count)
+            {
+                return String.Concat(Enumerable.Repeat(text, count));
+            }
+
+            (string Script, string[] Arguments)[] cases = new (string Script, string[] Arguments)[]
+            {
+                ("local a = ARGV[1] local x for i = 1, 64 do " + Repeat("x = tonumber(a) ", 100) + "end return 1", new string[] { digits }),
+                ("local a = ARGV[1] local x for i = 1, 64 do " + Repeat("x = a + 0 ", 100) + "end return 1", new string[] { digits }),
+                ("local a, b, x = ARGV[1], ARGV[2], 0 for i = 1, 64 do " + Repeat("x = a == b ", 4000) + "end return 1", new string[] { new string('x', 30000), new string('x', 30000) }),
+                ("local x for i = 1, 64 do " + Repeat("x = {unpack(ARGV)} ", 1000) + "end return 1", many)
+            };
+            await using RestTestServer server = await StartAsync(token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server, token).ConfigureAwait(false);
+            client.ReplyTimeout = _Wait;
+            await client.CommandAsync("SET", "seed", "1").ConfigureAwait(false);
+            MemoryContainer container = ContainerOf(server.Server.MemoryStore!, "seed");
+            foreach ((string Script, string[] Arguments) one in cases)
+            foreach (bool multi in new bool[] { false, true })
+                Check.False(await RunsBesideAsync(server, container, multi, token, new string[] { "EVAL", one.Script, "1", "k" }.Concat(one.Arguments).ToArray()).ConfigureAwait(false), "MULTI: " + multi + ", " + one.Script.Substring(0, 70));
+
+            // What it builds can be long, so in MULTI, where it cannot run again, it is alone from the start.
+            string[] builds = new string[] { "EVAL", "local a = ARGV[1] .. 'x' return redis.call('set', KEYS[1], a)", "1", "k", "v" };
+            Check.True(await RunsBesideAsync(server, container, false, token, builds).ConfigureAwait(false), "a script that joins two texts");
+            Check.False(await RunsBesideAsync(server, container, true, token, builds).ConfigureAwait(false), "the same in MULTI");
+        }
+
         private static async Task BusyAsync(CancellationToken token)
         {
             await using RestTestServer server = await StartAsync(token).ConfigureAwait(false);
@@ -307,7 +444,8 @@ namespace Test.Shared.Suites
                 foreach (KeyValuePair<string, Task<string>> one in waiting)
                 {
                     string reply = await one.Value.WaitAsync(TimeSpan.FromSeconds(20), token).ConfigureAwait(false);
-                    string expected = one.Key == "EXEC" ? "-EXECABORT Transaction discarded because of: " + busy.Substring(1) : busy;
+                    // SCRIPT KILL would find nothing from another database.
+                    string expected = one.Key.Contains("another database", StringComparison.Ordinal) ? "-BUSY Redis is busy running a script in another database. Try again later.\r\n" : one.Key == "EXEC" ? "-EXECABORT Transaction discarded because of: " + busy.Substring(1) : busy;
                     Check.True(reply.StartsWith(expected, StringComparison.Ordinal), one.Key + " gets BUSY, not " + reply);
                 }
                 string after = await queued.WaitAsync(TimeSpan.FromSeconds(20), token).ConfigureAwait(false);
@@ -327,18 +465,44 @@ namespace Test.Shared.Suites
             }
         }
 
+        private static async Task BehindListingAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await StartAsync(token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server, token).ConfigureAwait(false);
+            await client.CommandAsync("CONFIG", "SET", "busy-reply-threshold", "300").ConfigureAwait(false);
+            await client.CommandAsync("MSET", "k", "1", "free", "1").ConfigureAwait(false);
+            MemoryStore store = server.Server.MemoryStore!;
+            MemoryContainer container = ContainerOf(store, "k");
+            ParkedScript script = new ParkedScript(store, container, true, new string[][] { new string[] { "SET", "k", "2" } }, Array.Empty<string[]>(), "k");
+            await script.StartAsync(token).ConfigureAwait(false);
+            Task<string> listing = HttpAsync(server, "/v1.0/containers/" + Uri.EscapeDataString(container.GetName()) + "/objects", token);
+            await Task.Delay(200, token).ConfigureAwait(false);
+            foreach (bool multi in new bool[] { false, true })
+            {
+                string[] command = new string[] { "EVAL", "return redis.call('get', KEYS[1])", "1", "free" };
+                string reply = await (multi ? InMultiAsync(server, token, command) : AskAsync(server, 0, token, command)).WaitAsync(TimeSpan.FromSeconds(20), token).ConfigureAwait(false);
+                Check.True(reply.Contains("BUSY Redis is busy running a script. You can only call SCRIPT KILL", StringComparison.Ordinal), "a script on a free key, MULTI: " + multi + ": " + reply);
+            }
+            Check.False(listing.IsCompleted, "the listing still waits");
+            script.Finish();
+            await script.Running!.WaitAsync(_Wait, token).ConfigureAwait(false);
+            await listing.WaitAsync(_Wait, token).ConfigureAwait(false);
+            Check.Equal("$1\r\n1\r\n", await client.CommandAsync("EVAL", "return redis.call('get', KEYS[1])", "1", "free").ConfigureAwait(false), "afterwards");
+            CheckFree(store);
+        }
+
         private static async Task RoomAsync(CancellationToken token)
         {
             MemoryScriptRoom room = new MemoryScriptRoom();
             MemoryScriptHold one = new MemoryScriptHold(null);
             MemoryScriptHold two = new MemoryScriptHold(null);
             MemoryScriptHold three = new MemoryScriptHold(null);
-            await room.EnterScriptAsync(one, token).ConfigureAwait(false);
-            Check.True(room.EnterScriptAsync(two, token).IsCompletedSuccessfully, "scripts share");
+            await room.EnterScriptAsync(one, TimeSpan.Zero, token).ConfigureAwait(false);
+            Check.True(room.EnterScriptAsync(two, TimeSpan.Zero, token).IsCompletedSuccessfully, "scripts share");
             using (CancellationTokenSource left = new CancellationTokenSource())
             {
                 Task<bool> gone = room.EnterReaderAsync(TimeSpan.Zero, left.Token);
-                Task late = room.EnterScriptAsync(three, token);
+                Task late = room.EnterScriptAsync(three, TimeSpan.Zero, token);
                 Check.False(gone.IsCompleted || late.IsCompleted, "a reader waits, and a script behind it");
                 left.Cancel();
                 await Check.ThrowsAsync<OperationCanceledException>(() => gone, "left").ConfigureAwait(false);
@@ -352,7 +516,7 @@ namespace Test.Shared.Suites
             Check.False(first.IsCompleted || second.IsCompleted, "one script is left");
             room.ExitScript(three);
             Check.True(await first.WaitAsync(_Wait, token).ConfigureAwait(false) && await second.WaitAsync(_Wait, token).ConfigureAwait(false), "both readers");
-            Task script = room.EnterScriptAsync(one, token);
+            Task script = room.EnterScriptAsync(one, TimeSpan.Zero, token);
             Task<bool> third = room.EnterReaderAsync(TimeSpan.Zero, token);
             room.ExitReader();
             Check.False(script.IsCompleted || third.IsCompleted, "the script waits, and a reader behind it");
@@ -374,7 +538,7 @@ namespace Test.Shared.Suites
                     if (id % 2 == 0)
                     {
                         MemoryScriptHold hold = new MemoryScriptHold(null);
-                        await room.EnterScriptAsync(hold, token).ConfigureAwait(false);
+                        await room.EnterScriptAsync(hold, TimeSpan.Zero, token).ConfigureAwait(false);
                         Interlocked.Increment(ref scripts);
                         if (Volatile.Read(ref readers) != 0) Interlocked.Increment(ref wrong);
                         Interlocked.Decrement(ref scripts);

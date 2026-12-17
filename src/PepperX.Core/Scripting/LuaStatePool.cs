@@ -84,7 +84,10 @@ namespace PepperX.Core.Scripting
                 CompiledScript script = new CompiledScript(name, prototype, ScriptReachAnalyzer.Analyze(state, tokens), sharing.ExclusiveReason)
                 {
                     ReadsWholeValues = sharing.ReadsWholeValues,
-                    LoopsOverArguments = sharing.LoopsOverArguments
+                    LoopsOverArguments = sharing.LoopsOverArguments,
+                    ReadsElements = sharing.ReadsElements,
+                    Writes = sharing.Writes,
+                    BuildsTexts = sharing.BuildsTexts
                 };
                 reusable = true;
                 return script;

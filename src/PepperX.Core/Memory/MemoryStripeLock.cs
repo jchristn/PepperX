@@ -97,11 +97,12 @@ namespace PepperX.Core.Memory
         /// <param name="token">Cancellation token; a caller canceled while waiting never holds the lock.</param>
         /// <param name="leavesWhenBusy">Whether a script that holds the lock too long ends the wait with a
         /// <see cref="ScriptBusyException"/>.</param>
+        /// <param name="containerId">The caller's container, or null.</param>
         /// <returns>A task that completes when the caller holds the lock (already completed when it was free).</returns>
-        internal Task WaitAsync(CancellationToken token, bool leavesWhenBusy = false)
+        internal Task WaitAsync(CancellationToken token, bool leavesWhenBusy = false, string? containerId = null)
         {
             if (Interlocked.CompareExchange(ref _State, _WriterHeld, 0) == 0) return Task.CompletedTask;
-            return Enqueue(true, null, leavesWhenBusy, token);
+            return Enqueue(true, null, leavesWhenBusy, token, containerId);
         }
 
         /// <summary>
@@ -125,12 +126,13 @@ namespace PepperX.Core.Memory
         /// <param name="token">Cancellation token; a caller canceled while waiting never holds the lock.</param>
         /// <param name="leavesWhenBusy">Whether a script that holds the lock too long ends the wait with a
         /// <see cref="ScriptBusyException"/>.</param>
+        /// <param name="containerId">The caller's container, or null.</param>
         /// <returns>A task that completes when the caller holds the lock (already completed when no writer holds or
         /// waits for it).</returns>
-        internal Task WaitReadAsync(CancellationToken token, bool leavesWhenBusy = false)
+        internal Task WaitReadAsync(CancellationToken token, bool leavesWhenBusy = false, string? containerId = null)
         {
             if (TryEnterReadFast()) return Task.CompletedTask;
-            return Enqueue(false, null, leavesWhenBusy, token);
+            return Enqueue(false, null, leavesWhenBusy, token, containerId);
         }
 
         /// <summary>
@@ -295,7 +297,7 @@ namespace PepperX.Core.Memory
             foreach (MemoryStripeWaiter waiter in refused)
             {
                 waiter.Registration.Unregister();
-                waiter.Source.TrySetException(new ScriptBusyException(hold.IsFunction));
+                waiter.Source.TrySetException(hold.Busy(waiter.ContainerId));
             }
         }
 
@@ -333,16 +335,16 @@ namespace PepperX.Core.Memory
             }
         }
 
-        private Task<bool> Enqueue(bool writer, MemoryStripeWork? work, bool leavesWhenBusy, CancellationToken token)
+        private Task<bool> Enqueue(bool writer, MemoryStripeWork? work, bool leavesWhenBusy, CancellationToken token, string? containerId = null)
         {
             if (token.IsCancellationRequested) return Task.FromCanceled<bool>(token);
 
-            MemoryStripeWaiter waiter = new MemoryStripeWaiter(this, writer, work) { LeavesWhenBusy = leavesWhenBusy };
+            MemoryStripeWaiter waiter = new MemoryStripeWaiter(this, writer, work) { LeavesWhenBusy = leavesWhenBusy, ContainerId = containerId };
             lock (_Sync)
             {
                 if (leavesWhenBusy && _Hold != null)
                 {
-                    if (_Hold.IsBusy) return Task.FromException<bool>(new ScriptBusyException(_Hold.IsFunction));
+                    if (_Hold.IsBusy) return Task.FromException<bool>(_Hold.Busy(containerId));
                     _Hold.Arm();
                 }
 

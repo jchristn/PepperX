@@ -154,6 +154,8 @@ namespace PepperX.Core.Scripting.Host
             ScriptDefinition script = await FindAsync(access, command, batch, token).ConfigureAwait(false);
             // Decided once: a transaction takes its locks by this before the script runs.
             command.ExclusiveReason = script.Code.ExclusiveReason ?? (_Settings.SharedPathEnabled ? ScriptSharingLimits.ExclusiveReason(script.Code, command.Script.Keys, command.Script.Arguments) : "Resp.Scripting.SharedPathEnabled is off");
+            // In a transaction it cannot be stopped and run again, so only what the analysis bounds may share there.
+            if (batch != null && command.ExclusiveReason == null && script.Code.BuildsTexts) command.ExclusiveReason = "it works on texts in a transaction";
             return script;
         }
 

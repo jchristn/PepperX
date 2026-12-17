@@ -9,6 +9,7 @@ namespace PepperX.Core.Memory.Engine
     using PepperX.Core.DataTypes.KeySpace;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Scripting;
+    using PepperX.Core.Scripting.Host;
 
     /// <summary>
     /// Memory-mode transactions (<see cref="IDataTypeTransactionEngine"/>, D10): the batch takes the gates of every
@@ -260,7 +261,7 @@ namespace PepperX.Core.Memory.Engine
                 ScriptCommand? script = entry.Command as ScriptCommand;
                 if (script == null || !script.IsShared || script.Prepared == null) continue;
                 string id = entry.Context.Container.Id;
-                string? reason = wide.Contains(id) ? null : MemoryScriptOperations.TooLarge(_Core.FindContainer(entry.Context.Container), script.Keys, script.Prepared.Code.ReadsWholeValues);
+                string? reason = wide.Contains(id) ? null : MemoryScriptOperations.TooLarge(_Core.FindContainer(entry.Context.Container), script.Keys, script.Prepared.Code.ReadsWholeValues, script.Prepared.Code.ReadsElements, script.Prepared.Code.Writes, ScriptSharingLimits.TextBytes(script.Prepared.Code, script.Script.Arguments));
                 if (reason == null) continue;
                 script.ExclusiveReason = reason;
                 wide.Add(id);
