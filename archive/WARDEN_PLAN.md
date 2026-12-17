@@ -1808,6 +1808,7 @@ documented in `docs/`.
 Log:
 
 - 2026-12-16 (PF15.1): the maintainer asked for a plan, `EVAL_SUPPORT_PLAN.md`. Nothing is built.
+- 2026-12-16 (PF15.1): closed. Scripts and functions are built for 0.4.0 in both modes and through Warden; see `docs/SCRIPTING.md`.
 
 ### PF17. Upstream RESP improvements to RedisRespServer
 

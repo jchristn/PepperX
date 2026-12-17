@@ -68,7 +68,7 @@ relative (S, M, L, XL) and are not time estimates.
 | E12 | Differential, client, and fuzz tests | E6 to E11 | L | In progress |
 | E13 | Benchmarks | E11 | M | In progress |
 | E14 | REST, WebSockets, MCP, SDKs, dashboards, Postman | E10 | L | Done on branch |
-| E15 | Documentation and rollout | all others | M | Not started |
+| E15 | Documentation and rollout | all others | M | In progress |
 
 E1, E4, and E5 are independent after E0. E4 and E5 need no interpreter: their tests drive the isolation layer from C#.
 
@@ -547,8 +547,10 @@ running the script again is safe. Plain retries can deadlock again, so:
 
 - Each attempt records every lock ID it took. The next attempt takes that whole set first, in ascending order. Two
   scripts that use the same keys then queue instead of deadlocking.
+- Every attempt but the last waits at most 50 ms for a lock that comes before one it holds, and then counts as a conflict. Any
+  deadlock contains such a wait, so scripts do not have to wait a second until PostgreSQL finds it (E15).
 - The final attempt also takes one script lock shared by all databases and nodes, so it cannot deadlock with another script on its final
-  attempt. It can still lose to a `MULTI`.
+  attempt. A `MULTI` with scripts does the same. It can still lose to a plain `MULTI`.
 - When attempts run out, reply `ERR the script could not run because of conflicting transactions; retry`.
 - Retries re-run the script from the start with a new clock and random seed. Tell script authors about this in the docs.
 
@@ -630,7 +632,8 @@ every script of the caller's scope that runs in, or holds, the caller's selected
 **Busy replies.** In Memory mode, a command that has waited on a container's gate longer than `BusyReplyThresholdMs`
 (5,000) because of a script answers Redis's `BUSY Redis is busy running a script. ...` text; under `MULTI`, `EXEC` answers
 `EXECABORT`. Other containers are unaffected unless the script is multi-database. A command that times out on the gate must leave the wait queue cleanly. In
-Durable mode there is no `BUSY`: a command that needs a locked key waits, for at most the script's time limit.
+Durable mode ~~there is no `BUSY`~~ a command that needs a locked key waits, for at most the script's time limit. In both modes a
+script that finds no free slot within the same time answers `BUSY`.
 
 `CONFIG GET` and `SET` support `busy-reply-threshold` and its alias `lua-time-limit` (`RespConfigCommands`).
 
@@ -833,17 +836,19 @@ New class `ScriptingSettings` at `Resp.Scripting`, with validation, clamping, an
 | Setting | Default | Notes |
 |---|---|---|
 | `Enabled` | `true` (H9) | Off: script commands answer `unknown command`, exactly as today, and are absent from `COMMAND` |
-| `BusyReplyThresholdMs` | 5,000 | Live through `CONFIG SET` |
+| `BusyReplyThresholdMs` | 5,000 | Live through `CONFIG SET`. Also how long a script waits for a free slot, in both modes |
 | `MaxDurationMs` | 30,000 | 0 means no limit |
 | `MaxMemoryBytes`, `MaxTotalMemoryBytes` | 64 MiB, 512 MiB | |
-| `MaxConcurrent` | 0, meaning processor count | |
+| `MaxConcurrent` | 0, meaning processor count | In Durable mode at most a quarter of `Database.MaxPoolSize` |
 | `MaxCommandsPerScript`, `MaxScriptBytes`, `MaxReplyDepth` | 100,000, 1 MiB, 128 | |
-| `MaxCachedScripts` | 500 | Per scope |
+| `MaxCachedScripts` | 500 | Per scope; scripts from `SCRIPT LOAD` do not count |
+| `MaxCacheBytes` | 64 MiB | Per scope, for scripts and again for function libraries |
 | `SharedPathEnabled` | `false` | Switch for the shared path of E11, off until a clean independent review |
 | `FunctionDirectory` | empty | Memory mode only (H11) |
 | `AllowOnCommandInterface`, `AllowOnMcp` | `false`, `false` | E14 |
 
-Warden: `Scripting.Enabled` (default `false`), `MaxConcurrentPerTenant`, `MaxDurationMs`, and `AuditFunctionSource`.
+Warden: `Scripting.Enabled` (default `false`), `MaxConcurrentPerTenant` (4), `MaxDurationMs` (5,000),
+`AuditFunctionSource` (`false`), and `AllowLog` (`false`).
 
 Every node of a cluster must use the same settings. The node logs its scripting settings at start.
 
@@ -1468,13 +1473,13 @@ Log:
 
 ### E15. Documentation and rollout
 
-Status: Not started · Depends on: all others · Size: M
+Status: In progress · Depends on: all others · Size: M
 
-- [ ] E15.1 `docs/SCRIPTING.md`: what works, differences, isolation by mode, limits, retries, security, and advice on
+- [x] E15.1 `docs/SCRIPTING.md`: what works, differences, isolation by mode, limits, retries, security, and advice on
       writing scripts that use declared keys.
 - [ ] E15.2 Update every document in [Current state](#current-state), plus `OPERATIONS.md`, `HIGH_AVAILABILITY.md`,
       `BACKUPS.md`, `TELEMETRY.md`, `ANALYTICS.md`, `WARDEN.md`, both `DOCKERHUB_README.md` files, and the CHANGELOG.
-- [ ] E15.3 Close G-C1 and PF15.1.
+- [x] E15.3 Close G-C1 and PF15.1.
 - [ ] E15.4 Simulated user test in `user-testing/`: move a BullMQ application from Redis to PepperX using only the docs.
 
 Acceptance: a search for "scripting is not supported" and "no Lua" finds nothing stale, and the user test passes.
