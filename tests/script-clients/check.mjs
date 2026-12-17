@@ -1,10 +1,13 @@
 #!/usr/bin/env node
-// BullMQ and node-redlock against PepperX. Both are built on Lua scripts (EVALSHA with an EVAL fallback).
+// ioredis defineCommand, BullMQ, and node-redlock against PepperX. All are built on Lua scripts (EVALSHA with an EVAL fallback).
 //
 // Run it against a real Redis first to confirm the expectations, then against PepperX. Exits 0 when every check passes.
 //
 //   cd tests/script-clients && npm ci
 //   node check.mjs --port 6379 --db 12
+//
+// With --peer host:port, the second half of every check (workers, events, the other owner of a lock) connects there: the
+// other node of a Durable cluster. tests/script-matrix runs it that way. Without it, everything uses one address.
 //
 // Through PepperX.Warden, set PEPPERX_RESP_USER and PEPPERX_RESP_PASSWORD in the environment.
 //
@@ -29,6 +32,12 @@ const connection = {
   password: process.env.PEPPERX_RESP_PASSWORD || undefined,
   maxRetriesPerRequest: null,
 };
+const peerAddress = option("peer", connection.host + ":" + connection.port);
+const peer = {
+  ...connection,
+  host: peerAddress.slice(0, peerAddress.lastIndexOf(":")),
+  port: Number(peerAddress.slice(peerAddress.lastIndexOf(":") + 1)),
+};
 const prefix = "sc" + randomBytes(4).toString("hex");
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -43,8 +52,8 @@ async function until(what, condition, ms = 20000) {
 
 async function withQueue(name, handler, options, body) {
   const queue = new Queue(name, { connection, prefix });
-  const worker = new Worker(name, handler, { connection, prefix, ...options });
-  const events = new QueueEvents(name, { connection, prefix });
+  const worker = new Worker(name, handler, { connection: peer, prefix, ...options });
+  const events = new QueueEvents(name, { connection: peer, prefix });
   worker.on("error", (e) => { throw e; });
   await Promise.all([queue.waitUntilReady(), worker.waitUntilReady(), events.waitUntilReady()]);
   try {
@@ -58,36 +67,66 @@ async function withQueue(name, handler, options, body) {
 }
 
 const checks = {
+  "ioredis: defineCommand, on both connections and in a transaction": async () => {
+    const clients = [new Redis({ ...connection, keyPrefix: prefix + ":" }), new Redis({ ...peer, keyPrefix: prefix + ":" })];
+    try {
+      for (const client of clients) {
+        client.defineCommand("addUpTo", { numberOfKeys: 1, lua: "local n = redis.call('incrby', KEYS[1], ARGV[1]) if n > tonumber(ARGV[2]) then redis.call('decrby', KEYS[1], ARGV[1]) return {err = 'LIMIT over ' .. ARGV[2]} end return n" });
+        client.defineCommand("echoAll", { lua: "return {KEYS[1], ARGV[1], #KEYS, #ARGV, false, 3.9}" });
+        client.defineCommand("readOnly", { numberOfKeys: 1, readOnly: true, lua: "return redis.call('get', KEYS[1])" });
+      }
+      const [first, second] = clients;
+      deepStrictEqual(await first.addUpTo("n", 5, 20), 5);
+      deepStrictEqual(await second.addUpTo("n", 5, 20), 10);
+      await rejects(second.addUpTo("n", 50, 20), /LIMIT over 20/);
+      deepStrictEqual(await first.readOnly("n"), "10", "the refused call changed nothing");
+      deepStrictEqual(await second.echoAll(1, "k", "v"), [prefix + ":k", "v", 1, 1, null, 3]);
+      deepStrictEqual((await first.echoAllBuffer(1, "k", Buffer.from([0, 255])))[1], Buffer.from([0, 255]), "binary arguments");
+      deepStrictEqual(await second.multi().addUpTo("n", 1, 20).addUpTo("n", 1, 20).exec(), [[null, 11], [null, 12]], "in MULTI");
+      await first.script("FLUSH");
+      deepStrictEqual(await second.pipeline().addUpTo("n", 1, 20).addUpTo("n", 1, 20).exec(), [[null, 13], [null, 14]], "in a pipeline after SCRIPT FLUSH on the other connection");
+      deepStrictEqual((await Promise.all(Array.from({ length: 200 }, (_, i) => clients[i % 2].addUpTo("many", 1, 1000)))).sort((a, b) => a - b), Array.from({ length: 200 }, (_, i) => i + 1), "200 concurrent calls");
+    } finally {
+      await Promise.all(clients.map((client) => client.quit()));
+    }
+  },
   "redlock: acquire, refuse, extend, release": async () => {
     const client = new Redis(connection);
+    const other = new Redis(peer);
     const locks = new Redlock([client], { retryCount: 0 });
+    const others = new Redlock([other], { retryCount: 0 });
     locks.on("error", () => {});
+    others.on("error", () => {});
     try {
       const keys = [prefix + ":lock1", prefix + ":lock2"];
       let lock = await locks.acquire(keys, 5000);
-      await rejects(locks.acquire([keys[1]], 5000), "a held lock is refused");
+      await rejects(others.acquire([keys[1]], 5000), "a held lock is refused");
       lock = await lock.extend(10000);
-      ok((await client.pttl(keys[0])) > 5000, "extended");
+      ok((await other.pttl(keys[0])) > 5000, "extended");
       await lock.release();
-      deepStrictEqual(await client.exists(...keys), 0, "released");
+      deepStrictEqual(await other.exists(...keys), 0, "released");
+      await (await others.acquire(keys, 5000)).release();
     } finally {
+      await other.quit();
       await client.quit();
     }
   },
   "redlock: a counter under contention": async () => {
     const client = new Redis(connection);
-    const locks = new Redlock([client], { retryCount: -1, retryDelay: 10, retryJitter: 10 });
-    locks.on("error", () => {});
+    const other = new Redis(peer);
+    const owners = [client, other].map((c) => new Redlock([c], { retryCount: -1, retryDelay: 10, retryJitter: 10 }));
+    owners.forEach((locks) => locks.on("error", () => {}));
     const key = prefix + ":counter";
     try {
-      await Promise.all(Array.from({ length: 20 }, async () => {
-        const lock = await locks.acquire([prefix + ":guard"], 10000);
-        await client.set(key, Number((await client.get(key)) ?? 0) + 1);
+      await Promise.all(Array.from({ length: 20 }, async (_, i) => {
+        const lock = await owners[i % 2].acquire([prefix + ":guard"], 10000);
+        await [client, other][i % 2].set(key, Number((await [client, other][i % 2].get(key)) ?? 0) + 1);
         await lock.release();
       }));
       deepStrictEqual(await client.get(key), "20");
     } finally {
       await client.del(key);
+      await other.quit();
       await client.quit();
     }
   },
@@ -142,6 +181,37 @@ const checks = {
       await queue.addBulk(Array.from({ length: 15 }, () => ({ name: "r", data: {} })));
       await until("15 jobs", async () => done === 15);
       ok(Date.now() - start >= 800, "limited: " + (Date.now() - start) + " ms");
+    });
+  },
+  "bullmq: repeated jobs": async () => {
+    const seen = [];
+    await withQueue("repeat", async (job) => { seen.push(job.name + job.data.n); }, {}, async (queue) => {
+      await queue.upsertJobScheduler("limited", { every: 200, limit: 3 }, { name: "limited", data: { n: 1 } });
+      await until("3 runs", async () => seen.filter((s) => s === "limited1").length === 3);
+      await queue.upsertJobScheduler("steady", { every: 200 }, { name: "steady", data: { n: 1 } });
+      await until("2 runs", async () => seen.filter((s) => s === "steady1").length >= 2);
+      await queue.upsertJobScheduler("steady", { every: 100 }, { name: "steady", data: { n: 2 } });
+      await until("2 runs after the update", async () => seen.filter((s) => s === "steady2").length >= 2);
+      deepStrictEqual(await queue.getJobSchedulersCount() >= 1, true, "listed");
+      deepStrictEqual(await queue.removeJobScheduler("steady"), true, "removed");
+      await pause(300);
+      const count = seen.length;
+      await pause(700);
+      deepStrictEqual(seen.length, count, "no run after the removal");
+      deepStrictEqual(seen.filter((s) => s === "limited1").length, 3, "the limit holds");
+    });
+  },
+  "bullmq: a failed child": async () => {
+    await withQueue("flowfail", async (job) => {
+      if (job.name === "bad") throw new Error("child failed");
+      return job.name;
+    }, { concurrency: 4 }, async (queue, worker, events) => {
+      const flows = new FlowProducer({ connection, prefix });
+      const failing = await flows.add({ name: "parent", queueName: "flowfail", children: [{ name: "bad", data: {}, queueName: "flowfail", opts: { failParentOnFailure: true } }] });
+      await rejects(failing.job.waitUntilFinished(events, 10000), /child .* failed/);
+      const ignoring = await flows.add({ name: "parent", queueName: "flowfail", children: [{ name: "bad", data: {}, queueName: "flowfail", opts: { ignoreDependencyOnFailure: true } }, { name: "good", data: {}, queueName: "flowfail" }] });
+      deepStrictEqual(await ignoring.job.waitUntilFinished(events, 10000), "parent");
+      await flows.close();
     });
   },
   "bullmq: parent and children": async () => {

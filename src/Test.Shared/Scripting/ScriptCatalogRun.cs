@@ -105,6 +105,7 @@ namespace Test.Shared.Scripting
         private static async Task<RawResp> OpenAsync(string endpoint, RedisScript script, int protocol, CancellationToken token)
         {
             RawResp client = await RawResp.ConnectAsync(endpoint, token).ConfigureAwait(false);
+            client.ResetOnClose();
             if (protocol == 3) await client.CommandAsync("HELLO", "3").ConfigureAwait(false);
             await client.CommandAsync("SELECT", (script.Database ?? RedisParityRunner.Database).ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
             return client;

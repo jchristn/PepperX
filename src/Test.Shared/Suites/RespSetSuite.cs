@@ -534,6 +534,13 @@ SDIFFCARD 2 {p}a {p}b
 SUNIONCARD 2 {p}a {p}missing
 SDIFFCARD 2 {p}missing {p}a
 SUNIONCARD 2 {p}a {p}b LIMIT 2
+SUNIONCARD 2 {p}a {p}b APPROX
+SUNIONCARD 2 {p}a {p}b approx LIMIT 2
+SUNIONCARD 2 {p}a {p}b LIMIT 2 APPROX APPROX
+SUNIONCARD 2 {p}a {p}missing APPROX
+SUNIONCARD 2 {p}a {p}b APPROX FOO
+SDIFFCARD 2 {p}a {p}b APPROX
+SINTERCARD 2 {p}a {p}b APPROX
 SDIFFCARD 2 {p}a {p}b LIMIT 1
 SUNIONCARD 0 {p}a
 "));

@@ -117,6 +117,14 @@ namespace Test.Shared
             return Task.FromResult(sb.ToString());
         }
 
+        /// <summary>
+        /// Make <see cref="Dispose"/> reset the connection, so that its local port is free at once. For tests that open thousands.
+        /// </summary>
+        public void ResetOnClose()
+        {
+            _Client.LingerState = new LingerOption(true, 0);
+        }
+
         /// <inheritdoc/>
         public void Dispose()
         {

@@ -5,32 +5,15 @@ namespace PepperX.Core.Memory.Engine
 
     /// <summary>
     /// Cursor paging for <c>SCAN</c>, <c>HSCAN</c>, <c>SSCAN</c>, and <c>ZSCAN</c> in Memory mode. Items are visited
-    /// in the order of a stable 64-bit hash, and the cursor is the hash of the next item to return, so an item
+    /// in the order of a stable 32-bit hash, and the cursor is the hash of the next item to return, so an item
     /// present for the whole iteration is returned at least once and an item never moves behind the cursor, which is
-    /// Redis's guarantee. A cursor of 0 starts and ends an iteration. Collections at or under
-    /// <see cref="SinglePageLimit"/> items come back in one page whatever the <c>COUNT</c>, as Redis does for its
-    /// compact encodings.
+    /// Redis's guarantee. A cursor of 0 starts and ends an iteration. Values in a compact encoding come back whole,
+    /// as in Redis; the caller checks that and does not page them.
     /// </summary>
     internal static class MemoryScanCursor
     {
-        #region Public-Members
-
-        /// <summary>
-        /// Collections with at most this many items are returned in one page (Redis's listpack thresholds).
-        /// </summary>
-        internal static int SinglePageLimit
-        {
-            get
-            {
-                return _SinglePageLimit;
-            }
-        }
-
-        #endregion
-
         #region Private-Members
 
-        private static readonly int _SinglePageLimit = 128;
         private static readonly ulong _Offset = 14695981039346656037UL;
         private static readonly ulong _Prime = 1099511628211UL;
 
@@ -85,8 +68,6 @@ namespace PepperX.Core.Memory.Engine
         internal static List<T> Page<T>(List<T> items, Func<T, ulong> hash, ulong cursor, long count, out ulong next)
         {
             next = 0;
-            if (items.Count <= _SinglePageLimit && cursor == 0) return new List<T>(items);
-
             List<KeyValuePair<ulong, T>> ordered = new List<KeyValuePair<ulong, T>>(items.Count);
             foreach (T item in items)
             {
@@ -126,6 +107,9 @@ namespace PepperX.Core.Memory.Engine
             h ^= h >> 33;
             h *= 0xff51afd7ed558ccdUL;
             h ^= h >> 33;
+
+            // 32 bits, as in Durable mode: clients and scripts keep cursors in doubles, and Lua prints 14 digits of a number.
+            h >>= 32;
             return h == 0 ? 1 : h;
         }
 

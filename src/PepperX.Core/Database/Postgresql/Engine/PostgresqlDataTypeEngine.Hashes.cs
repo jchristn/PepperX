@@ -209,8 +209,9 @@ namespace PepperX.Core.Database.Postgresql
                 double current = 0;
                 if (live && !RedisDouble.TryParseStrict(row!.Value, out current)) throw new CommandException(RedisErrors.HashValueNotFloat);
 
-                string formatted = HashFormatFloatSum(live ? row!.Value : null, current, request.Delta, out double next);
-                byte[] text = Encoding.ASCII.GetBytes(formatted);
+                double next = current + request.Delta;
+                if (Double.IsNaN(next) || Double.IsInfinity(next)) throw new CommandException(RedisErrors.IncrementNanOrInfinity);
+                byte[] text = RedisFloatText.Add(live ? row!.Value : null, current, request.DeltaText, request.Delta);
                 await HashStoreIncrementAsync(s, context, request.Key, extent, row, live, request.Field, text, "hincrbyfloat", token).ConfigureAwait(false);
                 return new HashIncrementFloatResult { Value = next, Text = text };
             }, token);
@@ -537,36 +538,6 @@ namespace PepperX.Core.Database.Postgresql
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
             extent.EncodingHint = ValueEncodingHints.Hashtable;
-        }
-
-        /// <summary>
-        /// The sum of an <c>HINCRBYFLOAT</c>, formatted as Redis's long-double <c>%.17Lf</c> with trailing zeros
-        /// trimmed. Decimal arithmetic over the stored text stands in for the long double when both operands fit,
-        /// so <c>0.1 + 0.2</c> gives <c>0.3</c> as in Redis; otherwise the double sum is formatted.
-        /// </summary>
-        private static string HashFormatFloatSum(byte[]? stored, double current, double delta, out double next)
-        {
-            next = current + delta;
-            if (Double.IsNaN(next) || Double.IsInfinity(next)) throw new CommandException(RedisErrors.IncrementNanOrInfinity);
-
-            decimal a = 0;
-            bool exact = stored == null || Decimal.TryParse(Encoding.ASCII.GetString(stored), NumberStyles.Float, CultureInfo.InvariantCulture, out a);
-            if (exact && Math.Abs(delta) < 1e27 && Math.Abs(current) < 1e27 && (delta == 0 || Math.Abs(delta) >= 1e-17))
-            {
-                try
-                {
-                    decimal sum = Math.Round(a + (decimal)delta, 17, MidpointRounding.ToEven);
-                    if (sum == 0) return "0";
-                    string text = sum.ToString("0.#################", CultureInfo.InvariantCulture);
-                    next = (double)sum;
-                    return text;
-                }
-                catch (OverflowException)
-                {
-                    // Fall through to the double sum.
-                }
-            }
-            return RedisDouble.Format(next);
         }
 
         #endregion

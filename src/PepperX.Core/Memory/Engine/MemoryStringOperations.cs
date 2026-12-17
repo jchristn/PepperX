@@ -411,13 +411,14 @@ namespace PepperX.Core.Memory.Engine
                 MemoryEntry? existing;
                 MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(container, request.Key, out existing);
                 double current = 0;
-                if (value != null && !MemoryStringHelpers.TryParseFloat(MemoryEngineCore.StringBytes(value), out current))
+                byte[]? currentText = value != null ? MemoryEngineCore.StringBytes(value) : null;
+                if (currentText != null && !MemoryStringHelpers.TryParseFloat(currentText, out current))
                     throw new CommandException(RedisErrors.NotFloat);
 
                 double next = current + request.Delta;
                 if (Double.IsNaN(next) || Double.IsInfinity(next)) throw new CommandException(RedisErrors.IncrementNanOrInfinity);
 
-                byte[] text = MemoryStringHelpers.FormatHuman(next);
+                byte[] text = RedisFloatText.Add(currentText, current, request.DeltaText, request.Delta);
                 DateTime? expires = existing != null ? existing.ExpiresUtc : _Core.DefaultExpiry(container);
                 MemoryEntry entry = MemoryStringHelpers.Store(_Core, container, existing, request.Key, text, expires);
                 _Core.PublishWritten(container, entry, "incrbyfloat");

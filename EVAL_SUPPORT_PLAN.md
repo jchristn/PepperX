@@ -1373,9 +1373,9 @@ Log:
 
 Status: In progress · Depends on: E6 to E11 · Size: L
 
-- [ ] E12.1 Finish the suites in [Tests](#tests) that no earlier item delivered.
+- [x] E12.1 Finish the suites in [Tests](#tests) that no earlier item delivered.
 - [ ] E12.2 Client matrix on three targets.
-- [ ] E12.3 An extended fuzz run with every mismatch fixed or documented.
+- [x] E12.3 An extended fuzz run with every mismatch fixed or documented.
 
 Acceptance: the parity and client runs pass, and every known difference is in the documented list.
 
@@ -1396,6 +1396,18 @@ Log:
   - Open: one early mismatch that was not reproduced (seed 5853546); a kill for another node answers `NOTBUSY` after 1 s when
     PostgreSQL notifications are blocked; opposite key orders in Durable mode give about 5 scripts/s because PostgreSQL finds a deadlock
     after 1 s.
+- 2026-12-16 (E12.2, all but the Warden target). `tests/ScriptClientMatrix.sh` runs redis-py, ioredis, BullMQ, node-redlock,
+  StackExchange.Redis, DistributedLock, asynq, Sidekiq, and Redisson in containers (versions in `tests/clients.env`). All checks pass on
+  Redis 8.12.1, Memory mode, and two Durable nodes, with producers and consumers on different nodes.
+  - Six faults fixed: `COUNT` and the size of cursors in the `SCAN` family (Memory), exact sums of `INCRBYFLOAT` and `HINCRBYFLOAT`,
+    `SUNIONCARD` with `APPROX`, and `BZMOVE` onto the same key.
+  - The projects' own suites also ran. Causes of the differences that remain: commands PepperX does not have (`MONITOR`, `CLIENT KILL`,
+    `CLIENT PAUSE`, `CLIENT TRACKING`), hash field notifications, documented limits, and, in Durable mode, tests with tight time limits.
+    The 56 failures of BullMQ's suite in Durable mode (2 on Redis, of 1,136) were not all traced one by one.
+  - Seen once each under heavy load: a lock check of redis-py counted 73 of 80, and a BullMQ script hit 30 s. The old check ignored a
+    worker that stopped with an error; one that stopped after 3 of 10 rounds gives 73. A separate stress test made 10,996 lock rounds,
+    6,743 of them across two nodes, with no lost count and never two owners.
+  - Durable mode changes one contended key about 30 to 120 times per second, with scripts as with plain `INCR`.
 
 ### E13. Benchmarks
 

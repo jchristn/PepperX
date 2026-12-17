@@ -55,6 +55,7 @@ filled in as each item lands.
 - The Warden dashboard has the script editor, the scripting settings of the node, the library list, and script snippets.
 - Scripting settings in the settings API, the environment (`PEPPERX_RESP_SCRIPTING_*`), and the dashboard, which also has a script
   editor and a list of the function libraries (`GET /v1.0/admin/functions`).
+- A compatibility matrix for client libraries that use Lua scripts: `tests/ScriptClientMatrix.sh`. `SUNIONCARD` accepts `APPROX`.
 - **Benchmarks for Lua scripts.** `bench/scripts.sh` compares scripts with Redis 8.12.1 in Memory mode, measures what scripting costs
   ordinary commands and other clients, and counts round trips to PostgreSQL in Durable mode. See `bench/README.md`.
 - SDK helpers: `EvalAsync`, `EvalShaAsync`, `FCallAsync` (C#); `eval`, `evalSha`, `fcall` (JavaScript); `eval`, `evalsha`, `fcall` (Python).
@@ -81,6 +82,9 @@ filled in as each item lands.
   or clearing a container's RESP database index moves open connections too.
 - **Memory mode: a `PUT` with `If-Match` beside `INCR` or `MULTI` could overwrite a newer value**, and a `GET` could return a new body with the
   old ETag and size.
+- `INCRBYFLOAT` and `HINCRBYFLOAT` add in decimal, keep 64-bit integers exact, and never store an exponent.
+- Memory mode: `SCAN`, `HSCAN`, `SSCAN`, and `ZSCAN` honor `COUNT` for small collections, and their cursors fit in 32 bits. `BZMOVE` from a key
+  to itself returns at once.
 - **Durable mode: a command or `MULTI` that was only waiting for its locks could fail with `ERR 40P01: deadlock detected`.** It is tried again.
 - `LSET` and `LINDEX` look at the key before the index, and score bounds and `SORT ... ALPHA` without `STORE` end at a NUL, as in Redis.
 - **Memory mode: `MULTI` with `RENAME` or time series writes could lose the compaction rules** of linked series when it raced with changes to

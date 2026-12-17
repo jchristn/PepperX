@@ -573,8 +573,8 @@ front PepperX, leave it off.
   compare options (`IFEQ` and related). `DELEX` and `DIGEST` use the same XXH3 digest as Redis.
 - The `INCR` family is atomic in both modes, across all nodes in Durable mode. (Before 0.2.0 it was a
   compare-and-swap loop; `Resp.CasRetryCount` is no longer used.)
-- `INCRBYFLOAT` uses 64-bit doubles where Redis uses long double, so results can differ from Redis in
-  the last digits.
+- `INCRBYFLOAT` adds in decimal (28 digits, 17 of them after the point) where Redis uses long double, so `0.1` plus `0.2` is
+  `0.3` and 64-bit integers stay exact. Results beyond about 7.9e28 are added as 64-bit doubles and can differ in the last digits.
 - **Durable mode:** a string is an immutable extent file. Every change (`APPEND`, `SETRANGE`, `INCR`,
   `SETBIT`, and the rest) writes a new file of the whole value, so repeatedly appending to a large
   string costs the full length each time. Strings are cached per container; see
@@ -631,6 +631,8 @@ Expiry follows Redis's rules for every type:
   as an infinite TTL. The invalid combinations fail with Redis's messages.
 - A time at or before now expires the key at once and returns `1`. `SET ... EXAT` with a past time
   replies `OK` and the key is gone.
+- The latest expiry is the end of the year 9999. A later one is accepted and stored as that moment, so `PTTL` shows a smaller
+  number than the one given; Redis stores it as given.
 - `SET` without `KEEPTTL`, `GETSET`, and `MSET` clear the TTL; `SET ... KEEPTTL` and the `INCR`
   family keep it.
 - An expired key is gone at once for every command and every protocol, before it is physically
@@ -658,7 +660,7 @@ fields and set members with their own TTLs are removed the same way.
 Hash field expiry: `HEXPIRE`, `HPEXPIRE`, `HEXPIREAT`, `HPEXPIREAT`, `HTTL`, `HPTTL`, `HEXPIRETIME`,
 `HPEXPIRETIME`, `HPERSIST`
 
-- `HINCRBYFLOAT` uses 64-bit doubles, as `INCRBYFLOAT` does.
+- `HINCRBYFLOAT` adds as `INCRBYFLOAT` does.
 - When active expiry removes a hash's last field, PepperX publishes `hexpired` then `del`, as Redis
   does.
 - Lazily expired fields notify only what Redis 8.12.1 does. A command that names an expired field
@@ -1214,16 +1216,18 @@ Everything not listed here is intended to match Redis 8.12.1, and the parity sui
 
 Both modes:
 
-- `INCRBYFLOAT` and `HINCRBYFLOAT` use 64-bit doubles.
+- `INCRBYFLOAT` and `HINCRBYFLOAT` add in decimal, and as 64-bit doubles beyond about 7.9e28.
 - `WAIT`, `EVAL`, and the rest of [Not supported](#not-supported).
 - `FT.*` indexes are per container: they are created in database 0 and only visible from database 0.
   `FT.SUG*` is refused; see [`SEARCH.md`](SEARCH.md#differences-from-redis) for the rest.
-- Keyspace notification flags `o`, `c`, and `m` produce no events.
+- Keyspace notification flags `o`, `c`, and `m` produce no events, and neither do the flags for hash fields (`S`, `T`, `I`, and
+  `V`, the `__subkey...` channels). `CONFIG SET` accepts them.
 - `CONFIG SET` is not saved and, in Durable mode, applies to one node. `stream-node-max-entries`
   accepts 0 to 1,000,000, and changing it or `stream-node-max-bytes` re-lays existing streams.
 - `SADD` and `ZADD` do not use the argument count as an encoding size hint; lists are modelled as one
   quicklist node. Both only affect `OBJECT ENCODING`.
 - `SPOP` and `SRANDMEMBER` with a count are O(set size).
+- `SUNIONCARD ... APPROX` counts exactly; Redis estimates.
 - Geo results can differ in the last digit off Linux; equal-distance ties may reorder under `COUNT`.
 - `VSIM` ties may reorder; `NOQUANT` scores may differ by one unit in the last place.
 - `CF.COMPACT` is saved and versioned although Redis flags it read-only.
@@ -1272,6 +1276,13 @@ the differences above. It is checked four ways:
   Redis and compares every reply (`PEPPERX_FUZZ_COMMANDS`, `PEPPERX_FUZZ_SEED`).
 - **Client interop.** StackExchange.Redis drives the test suites; `tests/redis-py/interop.py` and
   `tests/ioredis/interop.mjs` exercise `redis-py` and `ioredis`.
+- **Libraries that use Lua scripts.** `tests/ScriptClientMatrix.sh` (`.bat`) runs redis-py, ioredis, BullMQ, node-redlock,
+  StackExchange.Redis, DistributedLock.Redis, asynq, Sidekiq, and Redisson in containers against the addresses you give it. A target with two addresses
+  is two Durable nodes, with producers on one and consumers on the other. The versions are in `tests/clients.env`.
+
+  ```
+  tests/ScriptClientMatrix.sh --target memory=127.0.0.1:6381 --target durable=127.0.0.1:6379,127.0.0.1:6380
+  ```
 - **Payload fixtures.** `DUMP` payloads for every type are compared byte for byte with Redis's.
 
 Without the reference Redis, the differential cases are skipped rather than failed.
