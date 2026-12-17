@@ -181,6 +181,10 @@ namespace PepperX.Core.DataTypes.Sets
                     i++;
                     request.Limit = args.LongInRange(i, 0, Int64.MaxValue, LimitNegative);
                 }
+                else if (request.Operation == SetOperationEnum.Union && args.Is(i, "APPROX"))
+                {
+                    // Redis estimates the count then. PepperX accepts the option and counts exactly.
+                }
                 else
                 {
                     throw new CommandException(RedisErrors.Syntax);

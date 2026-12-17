@@ -1132,6 +1132,7 @@ Both modes:
 - `SADD` and `ZADD` do not use the argument count as an encoding size hint; lists are modelled as one
   quicklist node. Both only affect `OBJECT ENCODING`.
 - `SPOP` and `SRANDMEMBER` with a count are O(set size).
+- `SUNIONCARD ... APPROX` counts exactly; Redis estimates.
 - Geo results can differ in the last digit off Linux; equal-distance ties may reorder under `COUNT`.
 - `VSIM` ties may reorder; `NOQUANT` scores may differ by one unit in the last place.
 - `CF.COMPACT` is saved and versioned although Redis flags it read-only.
