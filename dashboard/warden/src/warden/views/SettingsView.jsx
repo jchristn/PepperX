@@ -22,6 +22,9 @@ import { S3_DOC_ANCHORS, isValidDomain, normalizeDomain } from '../s3.js';
 
 const SKIP = new Set(['overriddenFields']);
 
+/** Sections with an explanation above their fields. */
+const SECTION_HELP = new Set(['scripting']);
+
 /** The S3 data plane settings (S21.4, S22.2) get their own card; the generic sections leave them out. */
 export const S3_PREFIX = 'dataPlane.s3Protocol.';
 
@@ -346,6 +349,7 @@ export default function SettingsView() {
       {settings
         ? sections.map(([section, paths]) => (
             <Card key={section} title={t(`warden.settings.sections.${section}`, { defaultValue: section })}>
+              {SECTION_HELP.has(section) ? <p className="field-hint">{t(`warden.settings.sectionHelp.${section}`)}</p> : null}
               <div className="form-grid">
                 {paths.map((path) => (
                   <SettingInput

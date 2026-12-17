@@ -22,7 +22,7 @@ import { PROTOCOLS } from '../RequestHistoryView.jsx';
 
 export const RESOURCE_TYPES = [
   'All', 'Account', 'Tenant', 'Admin', 'User', 'Credential', 'Session', 'Role', 'Permission', 'Assignment', 'Audit',
-  'Container', 'Object', 'ObjectVersion', 'SearchIndex', 'Channel', 'Backup', 'Analytics', 'RequestHistory', 'Node', 'Proxy', 'Settings',
+  'Container', 'Object', 'ObjectVersion', 'SearchIndex', 'Channel', 'Script', 'Backup', 'Analytics', 'RequestHistory', 'Node', 'Proxy', 'Settings',
 ];
 export const OPERATION_TYPES = ['All', 'Create', 'Read', 'Write', 'Update', 'Delete', 'Execute', 'Admin'];
 export const AUTH_MODES = ['DirectHeader', 'SignedRequest', 'SessionExchange', 'Hybrid'];
@@ -41,7 +41,7 @@ export const AUDIT_EVENTS = [
   'roleAssigned', 'roleUnassigned', 'credentialScopeGranted', 'credentialScopeRevoked', 'authorizationDenied', 'authorizationBypass',
   'settingsChanged', 'configurationWarning', 'restartRequested', 'containerProvisioned', 'containerProvisionFailed', 'containerDeleted',
   'containerAdopted', 'containerReleased', 'reconcileFinding', 'auditPurged', 'accountCreated', 'accountUpdated', 'accountDeleted',
-  'tenantNuked', 'tenantNukeIncomplete', 'userNuked', 'objectVersionDeleted',
+  'tenantNuked', 'tenantNukeIncomplete', 'userNuked', 'objectVersionDeleted', 'scriptManaged',
 ];
 
 /**
@@ -837,6 +837,7 @@ export function auditConfig(allTenants) {
       { name: 'urlPath', labelKey: 'warden.fields.path', type: 'text', mono: true },
       { name: 'statusCode', labelKey: 'warden.fields.statusCode', type: 'text' },
       { name: 'statusDescription', labelKey: 'warden.fields.statusDescription', type: 'text' },
+      { name: 'details', labelKey: 'warden.fields.details', type: 'text', mono: true },
       { name: 'protocol', labelKey: 'warden.fields.protocol', type: 'text', enumFamily: 'protocol' },
       { name: 'authenticationResult', labelKey: 'warden.fields.authenticationResult', type: 'text', enumFamily: 'authenticationResult' },
       { name: 'authorizationResult', labelKey: 'warden.fields.authorizationResult', type: 'text', enumFamily: 'authorizationResult' },

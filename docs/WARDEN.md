@@ -397,6 +397,7 @@ Warden uses the identity resource types from `AUTHENTICATION.md` (`Account`, `Te
 | `ObjectVersion` | Permanent deletion of an object version or delete marker in a versioned container (`Delete`) | Yes |
 | `SearchIndex` | `FT.*` index definitions and the index routes | Yes |
 | `Channel` | Pub/sub publish and subscribe, WebSocket subscriptions | No, tenant-wide |
+| `Script` | Lua scripts and functions over RESP, when scripting is enabled ([Scripts and functions](#scripts-and-functions)) | No, tenant-wide |
 | `Backup` | Container backups and restores | Yes |
 | `Analytics` | Per-container analytics and top keys | Yes |
 | `RequestHistory` | Warden's request history | No |
@@ -418,8 +419,8 @@ plus the lowercase name, such as `rol_builtin_editor`), so every tenant can assi
 | `SecurityAdmin` | Tenant scope | `Admin` on users, credentials, sessions, roles, permissions, assignments, audit, and the tenant; `Read` on those plus request history |
 | `Auditor` | Tenant scope | `Read` on users, credentials, sessions, roles, permissions, assignments, audit, the tenant, and request history |
 | `ContainerAdmin` | One container | Every operation on the container, its objects and object versions, search indexes, backups, and analytics |
-| `Editor` | One container | `Read`, `Write`, and `Delete` on objects, search indexes, and channels; `Read` on the container |
-| `Viewer` | One container | `Read` on the container, its objects, search indexes, and channels |
+| `Editor` | One container | `Read`, `Write`, and `Delete` on objects, search indexes, channels, and scripts; `Read` on the container |
+| `Viewer` | One container | `Read` on the container, its objects, search indexes, channels, and scripts |
 | `TenantMember` | Tenant scope | `Read` on the tenant record |
 | `Custom` | Template | None |
 
@@ -465,7 +466,51 @@ the node accepts is audited as `ObjectVersionDeleted` with the same detail (on M
 The "meant for" column is advice, not a rule: any assignment carries its own scope. One consequence of `Channel`
 not being scopable is easy to miss. An `Editor` assigned to one container gets no channel access, because a channel
 grant only counts at tenant scope. Assign `Editor` at tenant scope, or add a tenant-scoped channel permission, if
-that user needs pub/sub.
+that user needs pub/sub. The same is true of `Script`: an `Editor` or `Viewer` of one container cannot run scripts
+until it also has `Script:Read` at tenant scope.
+
+### Scripts and functions
+
+Scripts and functions work through Warden's RESP port when `scripting.enabled` is true. It is false by default, and
+Warden then denies every `EVAL`, `EVALSHA`, `SCRIPT`, `FCALL`, and `FUNCTION` command for every caller, system
+administrators included. The REST, WebSocket, and MCP ports always deny them.
+
+| Commands | Needs |
+|---|---|
+| `EVAL`, `EVAL_RO`, `EVALSHA`, `EVALSHA_RO`, `FCALL`, `FCALL_RO` | `Script:Read`, and `Container:Read` on the selected container |
+| `SCRIPT EXISTS`, `FUNCTION LIST`, `FUNCTION STATS`, `FUNCTION DUMP` | `Script:Read` |
+| `SCRIPT LOAD`, `FUNCTION LOAD` | `Script:Create` |
+| `SCRIPT FLUSH`, `FUNCTION DELETE`, `FUNCTION FLUSH` | `Script:Delete` |
+| `SCRIPT KILL`, `FUNCTION KILL`, `FUNCTION RESTORE` | `Script:Admin` |
+| `SCRIPT HELP`, `FUNCTION HELP` | A signed-in caller |
+| `SCRIPT DEBUG` | Always denied |
+
+`Script:Read` lets a caller run a script; it does not add any right to the commands in it. Before the first script of
+a connection, Warden sends the node a list of the commands the caller may run in each of its containers
+([`PEPPERX.SCRIPTCONTEXT`](RESP_API.md#rules-for-the-scripts-of-a-connection-pepperxscriptcontext)), worked out by the
+same evaluator that decides direct commands. Warden sends a new list when the caller's permissions change, and checks
+again before `EXEC` for scripts queued in `MULTI`. If the node does not accept the list, Warden denies the script.
+
+A command is allowed inside a script exactly when the caller may send it directly, with these exceptions for tenant
+callers:
+
+- `PUBSUB` subcommands and `INFO` are refused in scripts. Warden rewrites or writes those replies itself, and it cannot
+  do that inside a script.
+- A container created after the list was sent can be used by number from a script within 10 seconds, or as soon as the
+  connection selects it.
+
+Each tenant has its own cached scripts and function libraries, and cannot see, run, flush, or kill another tenant's. A
+script's `PUBLISH` reaches only the tenant's own channels, and `SELECT` in a script uses the tenant's database numbers.
+`maxConcurrentPerTenant` and `maxDurationMs` can lower the node's limits but not raise them. System administrators
+without a tenant use the node's own databases, scripts, and limits.
+
+A script can hide a refused command from its caller with `pcall`, but not from the audit: Warden asks the node after the
+script and records each refused command as `AuthorizationDenied` with the script's SHA-1 or the function's name, and how
+often it was refused. Keys and arguments are not recorded. The node reports at most 32 different refusals at a time.
+Loading, removing, restoring, and killing is recorded as `ScriptManaged`.
+
+Nuking or deleting a tenant also removes its scripts and libraries from every node, if the RESP port is enabled. While
+scripting is enabled, a node that cannot be reached leaves the tenant in place (`503`), so that you can run it again.
 
 ### How a request is decided
 
@@ -697,7 +742,7 @@ creation and rotation, settings changes, restarts, audit purges, container provi
 release, reconciliation findings, and tenant and user nukes. On the data plane, only denials and refusals
 (`AuthorizationDenied`), container lifecycle (`ContainerProvisioned` and `ContainerDeleted`, whether by a REST or MCP
 container create or delete or an S3 `CreateBucket` or `DeleteBucket`), and permanent version deletes
-(`ObjectVersionDeleted`) are audited. Successful object reads and writes are not audited on any protocol, by design,
+(`ObjectVersionDeleted`) are audited, and so are changes to scripts and function libraries (`ScriptManaged`). Successful object reads and writes are not audited on any protocol, by design,
 so audit volume does not grow with traffic: a REST, WebSocket, RESP, or MCP object write, and an S3 `PutObject`,
 `CopyObject`, `DeleteObject` or `DeleteObjects` that leaves a delete marker, `CompleteMultipartUpload`, or POST
 upload, each writes no audit record when it succeeds. Each such HTTP request is in request history (with its
@@ -1055,6 +1100,9 @@ JSON property names are camelCase. A file generated by this version (keys shorte
     "enabled": true, "captureDataPlaneBodies": false, "maxBodyBytes": 65536, "retentionDays": 30,
     "dataPlaneSampleRate": 1, "queueCapacity": 10000, "pruneIntervalMinutes": 60, "captureHealthChecks": false
   },
+  "scripting": {
+    "enabled": false, "maxConcurrentPerTenant": 4, "maxDurationMs": 5000, "auditFunctionSource": false, "allowLog": false
+  },
   "audit": { "retentionDays": 365, "credentialUsedIntervalSeconds": 300 },
   "logging": {
     "consoleLogging": true, "fileLogging": true, "logDirectory": "logs", "logFilename": "warden.log",
@@ -1095,6 +1143,7 @@ variables.
 | `namespace` | Backend name prefix, RESP indexes per tenant, reserved frontend names, how long a replica caches a resolved name (`cacheSeconds` with the shared channel, `fallbackCacheMs` without), the reconciler interval, and how long an in-flight create or delete is left alone before the reconciler acts (`pendingGraceSeconds`) | |
 | `sharedState` | Whether the `wx-system-state` container is used, its name, the authorization channel, and the container-name invalidation channel. It also holds learned MCP session routes (`MCP-Session-Id` to node), so every replica sends a session to the node that issued it | When `enabled` is false, each replica keeps its rate limits and MCP session routes in memory |
 | `requestHistory` | Recording, body capture and size cap, retention (`retentionDays`, default 30, from 1 to 3650), sampling of data-plane requests, queue size, prune interval, and `captureHealthChecks` (default false: health and readiness probes on the management port and the REST data port are not recorded) | The Docker stack keeps 60 days. `retentionDays` applies live through `PUT /v1.0/settings` |
+| `scripting` | [Scripts and functions](#scripts-and-functions) on the RESP port: `enabled` (default false); `maxConcurrentPerTenant` (default 4, 0 to 1024) and `maxDurationMs` (default 5000, 0 to 600000), where 0 means the node's limit; `auditFunctionSource` (default false) keeps the source of each loaded library, up to 64 KiB, in the audit record's `details`; `allowLog` (default false) lets `redis.log` write to the node's log | Applies live |
 | `audit` | Retention in days, and `credentialUsedIntervalSeconds`, the shortest gap between two `CredentialUsed` records for one credential (0 turns them off) | |
 | `logging` | Console and file logging, minimum severity, syslog servers as `host:port` | A syslog server that does not resolve at start is skipped with a warning |
 | `telemetry` | OTLP export of metrics (`enableMetrics`), traces (`enableTracing`), and log lines (`enableLogs`) to `otlpEndpoint` | Nothing is exported until `otlpEndpoint` is set |
@@ -1127,6 +1176,11 @@ Each variable overrides one field, and Warden logs which fields came from the en
 | `PEPPERX_WARDEN_S3_BASE_DOMAINS` | `dataPlane.s3Protocol.baseDomains` (comma-separated) |
 | `PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED` | `dataPlane.s3Protocol.postObjectEnabled` (`true` or `false`) |
 | `PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES` | `dataPlane.s3Protocol.verifyChunkSignatures` (`true` or `false`) |
+| `PEPPERX_WARDEN_SCRIPTING_ENABLED` | `scripting.enabled` (`true` or `false`) |
+| `PEPPERX_WARDEN_SCRIPTING_MAX_CONCURRENT_PER_TENANT` | `scripting.maxConcurrentPerTenant` |
+| `PEPPERX_WARDEN_SCRIPTING_MAX_DURATION_MS` | `scripting.maxDurationMs` |
+| `PEPPERX_WARDEN_SCRIPTING_AUDIT_FUNCTION_SOURCE` | `scripting.auditFunctionSource` (`true` or `false`) |
+| `PEPPERX_WARDEN_SCRIPTING_ALLOW_LOG` | `scripting.allowLog` (`true` or `false`) |
 | `PEPPERX_WARDEN_OTLP_ENDPOINT` | `telemetry.otlpEndpoint` |
 | `PEPPERX_WARDEN_BOOTSTRAP_EMAIL` | `bootstrap.administratorEmail` |
 | `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` | `bootstrap.administratorPassword` (set but empty: generate a random password) |

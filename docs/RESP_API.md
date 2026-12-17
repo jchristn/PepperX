@@ -384,6 +384,11 @@ commands (`FLUSHALL`, `CONFIG SET`, `CONFIG RESETSTAT`, `CLIENT UNBLOCK`, `FT.CO
 are reserved to system administrators; `INFO`, `CONFIG GET`, and `CLIENT LIST` are too, but Warden answers them
 itself for tenants ([below](#node-wide-commands-answered-by-warden)).
 
+Scripts and functions are refused until an administrator sets `scripting.enabled` on Warden. After that, a script may
+run exactly the commands that its caller may send directly, with a few exceptions, and each tenant has its own scripts
+and libraries. See [`WARDEN.md`](WARDEN.md#scripts-and-functions). `PEPPERX.SCRIPTCONTEXT` and `PEPPERX.SCRIPTDENIALS`
+are always refused through Warden, because Warden uses them itself.
+
 When a principal's session or credential stops being valid (deleted, deactivated, or revoked), Warden writes
 `-ERR Warden closed the connection: its session or credential is no longer valid` and closes the connection.
 Role changes apply to the next command.
