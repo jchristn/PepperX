@@ -55,6 +55,10 @@ filled in as each item lands.
 
 ### Fixed
 
+- **A node could stop answering when one object was read and overwritten many times at once**, over REST, S3, WebSocket, or MCP. The
+  clean-up after each overwrite blocked a thread until the reads in progress ended, and those reads needed a thread to end. Memory mode
+  is affected, and Durable mode with `Cluster.DeleteCoordinationMode` `Local`; earlier releases have the fault too. Waiting no longer
+  blocks threads.
 - **Memory mode: REST and S3 writes ignored the lock that a container-wide operation holds**, so an update could be lost. They
   now respect it. Two faults of that lock are fixed as well: a canceled writer could let two holders in at once, and steady
   writers could keep readers waiting.
