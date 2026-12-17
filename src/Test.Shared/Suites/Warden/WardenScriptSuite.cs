@@ -40,6 +40,9 @@ namespace Test.Shared.Suites.Warden
             { "pubsub|help", "goes with the other PUBSUB subcommands" }
         };
 
+        // More of them over REST and WebSockets, where a script stays in the container of its request.
+        private static readonly HashSet<string> _HttpExceptions = new HashSet<string>(StringComparer.Ordinal) { "select", "flushall" };
+
         /// <summary>
         /// Build the suite.
         /// </summary>
@@ -61,7 +64,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "Revoked", "A revoked permission applies to the next script and to a script queued before EXEC", ct => RevokedAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "PrivateCommands", "PEPPERX.SCRIPTCONTEXT and PEPPERX.SCRIPTDENIALS are denied to every caller", ct => PrivateCommandsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "ManagementAudited", "Loading and removing scripts and libraries is audited; source only with the setting", ct => ManagementAuditedAsync(ct)),
-                    new TestCaseDescriptor(_SuiteId, "PayloadSurfaces", "REST, WebSocket, and MCP keep denying script commands", ct => PayloadSurfacesAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "PayloadSurfaces", "REST, WebSocket, and MCP deny script commands when the node does not allow them there", ct => PayloadSurfacesAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "SharedContainer", "Two database numbers that select one container do not break scripts", ct => SharedContainerAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "TenantRemoved", "Nuking a tenant removes its scripts and libraries from the node and no others", ct => TenantRemovedAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "BullMq", "BullMQ and node-redlock through Warden, and BullMQ for two tenants with one queue name", ct => BullMqAsync(ct), skipReason: ExternalToolResolver.SkipReason(ExternalToolEnum.Node, ExternalToolEnum.Npm))
@@ -70,7 +73,7 @@ namespace Test.Shared.Suites.Warden
 
         private static async Task InsideEqualsDirectAsync(CancellationToken ct)
         {
-            await using (WardenScriptFixture f = await WardenScriptFixture.StartAsync(false).ConfigureAwait(false))
+            await using (WardenScriptFixture f = await WardenScriptFixture.StartAsync(false, null, true, s => s.Resp.Scripting.AllowOnCommandInterface = true).ConfigureAwait(false))
             {
                 User admin = await f.TenantAsync("parity").ConfigureAwait(false);
                 string tenant = admin.TenantId;
@@ -88,22 +91,33 @@ namespace Test.Shared.Suites.Warden
                 List<string> problems = new List<string>();
                 foreach (User user in new User[] { viewer, editor, split, limited, admin })
                 {
+                    Dictionary<string, string> headers = WardenHarness.Bearer(await f.Harness.UserTokenAsync(tenant, user.Email, ct).ConfigureAwait(false), tenant);
                     using (RespPushClient client = await f.ConnectAsync(user).ConfigureAwait(false))
+                    await using (WardenWsClient ws = await f.Harness.WebsocketAsync(headers, ct).ConfigureAwait(false))
                     {
-                        for (int database = 0; database < 2; database++) await CompareAsync(client, user.Email, database, true, problems).ConfigureAwait(false);
+                        for (int database = 0; database < 2; database++)
+                        {
+                            string name = databases[database].Name;
+                            await CompareAsync(client, user.Email, database, true, problems, async body =>
+                            {
+                                WardenRestReply rest = await f.Harness.RestAsync(HttpMethod.Post, "/v1.0/containers/" + name + "/command", headers, body, ct).ConfigureAwait(false);
+                                string frame = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"Command\",\"Container\":\"" + name + "\",\"Body\":" + body + "}", ct).ConfigureAwait(false);
+                                return new string[] { rest.Status + " " + rest.Body, frame };
+                            }).ConfigureAwait(false);
+                        }
                     }
                 }
 
                 using (RespPushClient system = await f.ConnectAsync(await f.Harness.AdminTokenAsync(ct).ConfigureAwait(false)).ConfigureAwait(false))
                 {
-                    await CompareAsync(system, "system administrator", 0, false, problems).ConfigureAwait(false);
+                    await CompareAsync(system, "system administrator", 0, false, problems, null).ConfigureAwait(false);
                 }
 
                 Check.Equal(0, problems.Count, "inside equals direct:\n" + String.Join('\n', problems));
             }
         }
 
-        private static async Task CompareAsync(RespPushClient client, string who, int database, bool tenant, List<string> problems)
+        private static async Task CompareAsync(RespPushClient client, string who, int database, bool tenant, List<string> problems, Func<string, Task<string[]>>? http)
         {
             int allowed = 0;
             int denied = 0;
@@ -137,6 +151,17 @@ namespace Test.Shared.Suites.Warden
 
                 bool directly = !direct.StartsWith("-NOPERM", StringComparison.Ordinal);
                 bool within = !inside.Contains(_Refused, StringComparison.Ordinal);
+                if (http != null)
+                {
+                    // The same script over REST and then over a WebSocket.
+                    foreach (string answer in await http("{\"Command\":\"EVAL\",\"Arguments\":" + JsonSerializer.Serialize(eval.GetRange(1, eval.Count - 1)) + "}").ConfigureAwait(false))
+                    {
+                        bool there = !answer.Contains(_Refused, StringComparison.Ordinal);
+                        bool expected = within && !_HttpExceptions.Contains(spec.Name);
+                        if (there != expected || answer.Contains("not permitted", StringComparison.Ordinal) || answer.Contains("not available", StringComparison.Ordinal)) problems.Add(who + " db" + number + " " + spec.Name + " over HTTP: RESP " + inside.Trim() + ", there " + answer);
+                    }
+                }
+
                 if (tenant && _Exceptions.ContainsKey(spec.Name))
                 {
                     if (within) problems.Add(who + " db" + number + " " + spec.Name + ": a documented exception is allowed inside");

@@ -50,7 +50,9 @@ filled in as each item lands.
   when the tenant is deleted or nuked. New: the resource type `Script`, the audit event `ScriptManaged`, and the audit field `details`.
   The built-in roles `Editor` and `Viewer` include `Script`.
 - **Lua scripts and functions over REST, WebSockets, and MCP**, off by default: `Resp.Scripting.AllowOnCommandInterface` and
-  `Resp.Scripting.AllowOnMcp`. Such a script reaches only the container of its request. PepperX.Warden refuses them on these protocols.
+  `Resp.Scripting.AllowOnMcp`. Such a script reaches only the container of its request. Through PepperX.Warden they run over REST and
+  WebSockets when Warden's `scripting.enabled` is on too, with the caller's permissions inside the script; over MCP Warden refuses them.
+- The Warden dashboard has the script editor, the scripting settings of the node, the library list, and script snippets.
 - Scripting settings in the settings API, the environment (`PEPPERX_RESP_SCRIPTING_*`), and the dashboard, which also has a script
   editor and a list of the function libraries (`GET /v1.0/admin/functions`).
 - SDK helpers: `EvalAsync`, `EvalShaAsync`, `FCallAsync` (C#); `eval`, `evalSha`, `fcall` (JavaScript); `eval`, `evalsha`, `fcall` (Python).

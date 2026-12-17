@@ -397,7 +397,7 @@ Warden uses the identity resource types from `AUTHENTICATION.md` (`Account`, `Te
 | `ObjectVersion` | Permanent deletion of an object version or delete marker in a versioned container (`Delete`) | Yes |
 | `SearchIndex` | `FT.*` index definitions and the index routes | Yes |
 | `Channel` | Pub/sub publish and subscribe, WebSocket subscriptions | No, tenant-wide |
-| `Script` | Lua scripts and functions over RESP, when scripting is enabled ([Scripts and functions](#scripts-and-functions)) | No, tenant-wide |
+| `Script` | Lua scripts and functions over RESP, REST, and WebSockets, when scripting is enabled ([Scripts and functions](#scripts-and-functions)) | No, tenant-wide |
 | `Backup` | Container backups and restores | Yes |
 | `Analytics` | Per-container analytics and top keys | Yes |
 | `RequestHistory` | Warden's request history | No |
@@ -471,9 +471,17 @@ until it also has `Script:Read` at tenant scope.
 
 ### Scripts and functions
 
-Scripts and functions work through Warden's RESP port when `scripting.enabled` is true. It is false by default, and
-Warden then denies every `EVAL`, `EVALSHA`, `SCRIPT`, `FCALL`, and `FUNCTION` command for every caller, system
-administrators included. The REST, WebSocket, and MCP ports always deny them.
+Scripts and functions work through Warden when `scripting.enabled` is true. It is false by default, and Warden then
+denies every `EVAL`, `EVALSHA`, `SCRIPT`, `FCALL`, and `FUNCTION` command for every caller, system administrators
+included. What runs depends on the port:
+
+| Port | With `scripting.enabled` |
+|---|---|
+| RESP | All of these commands |
+| REST and WebSockets | `EVAL`, `EVALSHA`, `FCALL`, and their `_RO` forms in `/command` and `/transaction`, if the node's `Resp.Scripting.AllowOnCommandInterface` is also true. `SCRIPT` and `FUNCTION` are denied |
+| MCP | Nothing |
+
+The permissions are the same on every port:
 
 | Commands | Needs |
 |---|---|
@@ -488,8 +496,9 @@ administrators included. The REST, WebSocket, and MCP ports always deny them.
 `Script:Read` lets a caller run a script; it does not add any right to the commands in it. Before the first script of
 a connection, Warden sends the node a list of the commands the caller may run in each of its containers
 ([`PEPPERX.SCRIPTCONTEXT`](RESP_API.md#rules-for-the-scripts-of-a-connection-pepperxscriptcontext)), worked out by the
-same evaluator that decides direct commands. Warden sends a new list when the caller's permissions change, and checks
+same evaluator that decides direct commands. Over RESP, Warden sends a new list when the caller's permissions change, and checks
 again before `EXEC` for scripts queued in `MULTI`. If the node does not accept the list, Warden denies the script.
+[REST and WebSockets](#scripts-over-rest-and-websockets) send it with each request.
 
 A command is allowed inside a script exactly when the caller may send it directly, with these exceptions for tenant
 callers:
@@ -508,6 +517,28 @@ A script can hide a refused command from its caller with `pcall`, but not from t
 script and records each refused command as `AuthorizationDenied` with the script's SHA-1 or the function's name, and how
 often it was refused. Keys and arguments are not recorded. The node reports at most 32 different refusals at a time.
 Loading, removing, restoring, and killing is recorded as `ScriptManaged`.
+
+#### Scripts over REST and WebSockets
+
+Each request carries its own list, which names only the container of the request
+([how the node reads it](REST_API.md#rules-from-a-proxy-scriptcontext)). Compared with RESP:
+
+- `SELECT`, `MOVE`, `FLUSHALL`, and `COPY` to another database are refused in the script.
+- A `/command` script in a container that does not exist is `404`. A transaction creates the container, as any other
+  transaction that writes does, and needs `Object:Update` on it.
+- A caller that sends a `ScriptContext` property or a `PEPPERX.*` command gets `403`, and the attempt is audited.
+- A node that is too old to know these rules, or that does not allow scripts on REST, does not run the script. The
+  caller gets `403` with `Scripts are not available: Warden could not give the node the caller's permissions.`
+- The node reports the commands it refused with its response. Warden audits them and removes the report. If the
+  connection ends before the report arrives, Warden records that instead.
+
+Scripts need a tenant here, because the rules belong to one. With `security.requireTenantHeaderForAdmins` false, a
+system administrator can send commands without a tenant, but a script then gets `403`. Warden therefore reads the
+`/command` and `/transaction` bodies of these administrators too, and the limits for inspected bodies
+(`dataPlane.restProtocol.decisionBodyLimitBytes`, and `411` without a `Content-Length`) apply to them.
+
+Warden refuses scripts over MCP, whatever the node allows, because a tool result has no separate place for the node's report
+of refused commands.
 
 Nuking or deleting a tenant also removes its scripts and libraries from every node, if the RESP port is enabled. While
 scripting is enabled, a node that cannot be reached leaves the tenant in place (`503`), so that you can run it again.
@@ -1143,7 +1174,7 @@ variables.
 | `namespace` | Backend name prefix, RESP indexes per tenant, reserved frontend names, how long a replica caches a resolved name (`cacheSeconds` with the shared channel, `fallbackCacheMs` without), the reconciler interval, and how long an in-flight create or delete is left alone before the reconciler acts (`pendingGraceSeconds`) | |
 | `sharedState` | Whether the `wx-system-state` container is used, its name, the authorization channel, and the container-name invalidation channel. It also holds learned MCP session routes (`MCP-Session-Id` to node), so every replica sends a session to the node that issued it | When `enabled` is false, each replica keeps its rate limits and MCP session routes in memory |
 | `requestHistory` | Recording, body capture and size cap, retention (`retentionDays`, default 30, from 1 to 3650), sampling of data-plane requests, queue size, prune interval, and `captureHealthChecks` (default false: health and readiness probes on the management port and the REST data port are not recorded) | The Docker stack keeps 60 days. `retentionDays` applies live through `PUT /v1.0/settings` |
-| `scripting` | [Scripts and functions](#scripts-and-functions) on the RESP port: `enabled` (default false); `maxConcurrentPerTenant` (default 4, 0 to 1024) and `maxDurationMs` (default 5000, 0 to 600000), where 0 means the node's limit; `auditFunctionSource` (default false) keeps the source of each loaded library, up to 64 KiB, in the audit record's `details`; `allowLog` (default false) lets `redis.log` write to the node's log | Applies live |
+| `scripting` | [Scripts and functions](#scripts-and-functions) over RESP, REST, and WebSockets: `enabled` (default false); `maxConcurrentPerTenant` (default 4, 0 to 1024) and `maxDurationMs` (default 5000, 0 to 600000), where 0 means the node's limit; `auditFunctionSource` (default false) keeps the source of each loaded library, up to 64 KiB, in the audit record's `details`; `allowLog` (default false) lets `redis.log` write to the node's log | Applies live |
 | `audit` | Retention in days, and `credentialUsedIntervalSeconds`, the shortest gap between two `CredentialUsed` records for one credential (0 turns them off) | |
 | `logging` | Console and file logging, minimum severity, syslog servers as `host:port` | A syslog server that does not resolve at start is skipped with a warning |
 | `telemetry` | OTLP export of metrics (`enableMetrics`), traces (`enableTracing`), and log lines (`enableLogs`) to `otlpEndpoint` | Nothing is exported until `otlpEndpoint` is set |

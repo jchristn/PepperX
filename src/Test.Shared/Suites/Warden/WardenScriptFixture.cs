@@ -4,6 +4,7 @@ namespace Test.Shared.Suites.Warden
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Settings;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Requests;
@@ -54,8 +55,9 @@ namespace Test.Shared.Suites.Warden
         /// <param name="fake">Whether RESP goes to a <see cref="FakeScriptNode"/>.</param>
         /// <param name="configure">Changes the settings, after scripting was enabled. May be null.</param>
         /// <param name="surfaces">Whether the REST, WebSocket, and MCP data planes listen too.</param>
+        /// <param name="configureNode">Changes the node's settings. May be null.</param>
         /// <returns>The fixture.</returns>
-        public static async Task<WardenScriptFixture> StartAsync(bool fake, Action<WardenSettings>? configure = null, bool surfaces = false)
+        public static async Task<WardenScriptFixture> StartAsync(bool fake, Action<WardenSettings>? configure = null, bool surfaces = false, Action<PepperXSettings>? configureNode = null)
         {
             FakeScriptNode? node = fake ? new FakeScriptNode() : null;
             WardenHarnessOptions options = new WardenHarnessOptions();
@@ -65,6 +67,7 @@ namespace Test.Shared.Suites.Warden
             options.McpHttp = surfaces;
             options.McpTcp = surfaces;
             options.S3 = false;
+            options.ConfigureNode = configureNode;
             options.Configure = s =>
             {
                 s.Scripting.Enabled = true;

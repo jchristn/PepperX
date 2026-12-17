@@ -2,6 +2,7 @@ namespace PepperX.Server.Api.Websockets
 {
     using System;
     using System.Text.Json.Serialization;
+    using PepperX.Core.Scripting.Host;
     using PepperX.Core.Serialization;
 
     /// <summary>
@@ -53,6 +54,15 @@ namespace PepperX.Server.Api.Websockets
         /// Operation-specific request body (bound to the operation's request type).
         /// </summary>
         public object? Body { get; set; } = null;
+
+        #endregion
+
+        #region Internal-Members
+
+        /// <summary>
+        /// What the rules in <see cref="Body"/> refused to scripts, or null without rules.
+        /// </summary>
+        internal ScriptDenials? ScriptDenials { get; set; } = null;
 
         #endregion
 

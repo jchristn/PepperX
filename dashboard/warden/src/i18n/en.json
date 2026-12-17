@@ -541,7 +541,9 @@
       "keyValue": "Key",
       "active": "Attached",
       "stored": "Kept in this browser tab only, and cleared when it closes."
-    }
+    },
+    "exampleCommand": "Command",
+    "exampleScript": "Lua script"
   },
   "settings": {
     "title": "Settings",
@@ -671,6 +673,43 @@
       "max": "Must be at most {{max}}.",
       "policy": "Choose an eviction policy from the list.",
       "flags": "Use only the listed flag characters."
+    },
+    "scriptingSection": "Lua scripts",
+    "scriptingSectionHint": "Whether scripts and functions run, on which protocols, and their limits.",
+    "scriptingSaved": "Scripting settings saved",
+    "scriptingDirectory": "Library directory",
+    "scriptingAllowWarning": "Everyone who can reach these ports can then run code on this node, within the limits below.",
+    "scriptingField": {
+      "Enabled": "Run scripts",
+      "AllowOnCommandInterface": "Allow on REST and WebSockets",
+      "AllowOnMcp": "Allow on MCP",
+      "SharedPathEnabled": "Run side by side",
+      "MaxDurationMs": "Longest run (ms)",
+      "BusyReplyThresholdMs": "Busy reply after (ms)",
+      "MaxConcurrent": "Scripts at once",
+      "MaxCommandsPerScript": "Commands per script",
+      "MaxMemoryBytes": "Memory per script (bytes)",
+      "MaxTotalMemoryBytes": "Memory for all scripts (bytes)",
+      "MaxScriptBytes": "Script size limit (bytes)",
+      "MaxReplyDepth": "Reply depth limit",
+      "MaxCachedScripts": "Cached scripts",
+      "MaxCacheBytes": "Cache memory (bytes)"
+    },
+    "scriptingHint": {
+      "Enabled": "Off removes EVAL, FCALL, SCRIPT, and FUNCTION from this node.",
+      "AllowOnCommandInterface": "Also lets this dashboard run scripts.",
+      "AllowOnMcp": "An AI agent could then write and run code against stored data.",
+      "SharedPathEnabled": "Memory mode: scripts that use only their declared keys do not wait for each other.",
+      "MaxDurationMs": "A script that runs longer is stopped. 0 means no limit.",
+      "BusyReplyThresholdMs": "In Memory mode, other clients get BUSY while a script runs longer than this. 0 means never.",
+      "MaxConcurrent": "0 means the number of processors.",
+      "MaxCommandsPerScript": "A script that calls more commands is stopped.",
+      "MaxMemoryBytes": "A script that needs more is stopped.",
+      "MaxTotalMemoryBytes": "Scripts wait or fail when they need more together.",
+      "MaxScriptBytes": "The largest source a client may send.",
+      "MaxReplyDepth": "How deep the arrays of a reply may be nested.",
+      "MaxCachedScripts": "Scripts kept for EVALSHA. The oldest go first.",
+      "MaxCacheBytes": "Compiled scripts, and separately function libraries."
     }
   },
   "setup": {
@@ -769,6 +808,30 @@
     "false": "(false)",
     "emptyArray": "(empty array)",
     "emptyMap": "(empty map)"
+  },
+  "scripts": {
+    "title": "Lua scripts",
+    "help": "Run a script or a function against container {{container}}. It can reach only this container.",
+    "kind": "Run",
+    "kindScript": "A script",
+    "kindFunction": "A function of a library",
+    "readOnly": "Read-only (refuses writes)",
+    "source": "Script",
+    "sourceHint": "Ctrl+Enter or Cmd+Enter runs the script.",
+    "functionName": "Function",
+    "functionHint": "Libraries are loaded over RESP with FUNCTION LOAD.",
+    "keys": "Keys",
+    "arguments": "Arguments",
+    "linesHint": "One per line.",
+    "run": "Run script",
+    "notAllowed": "This node does not run scripts from the dashboard or REST. Allow it in the Lua scripts section:",
+    "allowLink": "Allow scripts in Settings",
+    "libraries": "Function libraries",
+    "librariesHint": "Loaded over RESP with FUNCTION LOAD, and listed here read-only.",
+    "functions": "Functions",
+    "viewSource": "View source",
+    "noLibraries": "No libraries are loaded.",
+    "off": "This node runs no scripts."
   },
   "editor": {
     "newValue": "New value",
@@ -1068,7 +1131,9 @@
       "transactions": "Transactions",
       "pubsub": "Pub/Sub",
       "command": "Command",
-      "transaction": "Transaction"
+      "transaction": "Transaction",
+      "scripts": "Lua scripts",
+      "script": "Lua script"
     }
   },
   "restart": {

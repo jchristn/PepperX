@@ -3073,3 +3073,31 @@ mark {
   display: flex;
   flex-direction: column;
 }
+
+/* Lua scripts */
+
+.script-editor .script-source {
+  overflow-x: auto;
+  white-space: pre;
+  tab-size: 2;
+}
+
+.script-editor .inline-filters {
+  padding: 0;
+}
+
+.script-inputs > .form-field {
+  margin: 0;
+}
+
+.script-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--spacing-md);
+}
+
+.function-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

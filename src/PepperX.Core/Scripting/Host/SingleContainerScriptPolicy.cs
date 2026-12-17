@@ -13,6 +13,7 @@ namespace PepperX.Core.Scripting.Host
     {
         #region Private-Members
 
+        private readonly IScriptCommandPolicy? _Rules;
         private static readonly HashSet<string> _ReachesOtherContainers = new HashSet<string>(StringComparer.Ordinal) { "select", "move", "flushall" };
 
         #endregion
@@ -22,8 +23,10 @@ namespace PepperX.Core.Scripting.Host
         /// <summary>
         /// Instantiate.
         /// </summary>
-        internal SingleContainerScriptPolicy()
+        /// <param name="rules">Rules that also apply, or null for none.</param>
+        internal SingleContainerScriptPolicy(IScriptCommandPolicy? rules = null)
         {
+            _Rules = rules;
         }
 
         #endregion
@@ -34,7 +37,7 @@ namespace PepperX.Core.Scripting.Host
         public bool Allows(RespCommandSpec spec, IReadOnlyList<byte[]> args, DataTypeContainer container)
         {
             ArgumentNullException.ThrowIfNull(spec);
-            return !_ReachesOtherContainers.Contains(spec.Name);
+            return !_ReachesOtherContainers.Contains(spec.Name) && (_Rules == null || _Rules.Allows(spec, args, container));
         }
 
         #endregion
