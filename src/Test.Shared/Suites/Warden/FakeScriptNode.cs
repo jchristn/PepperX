@@ -155,6 +155,10 @@ namespace Test.Shared.Suites.Warden
                                     reply = "*" + queued.ToString(CultureInfo.InvariantCulture) + "\r\n";
                                     for (int i = 0; i < queued; i++) reply += "+OK\r\n";
                                 }
+                                else if (multi)
+                                {
+                                    reply = "+OK\r\n";
+                                }
 
                                 multi = false;
                                 queued = 0;
