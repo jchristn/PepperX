@@ -457,6 +457,8 @@ Document these in `docs/RESP_API.md`; add to the list only with the maintainer's
 3. PepperX limits a script's memory, instructions between checks, and total time.
 4. Isolation is per container, not per server; see the next section.
 5. `SCRIPT DEBUG` is refused.
+6. Local variables of a function library do not keep their values between calls. Each `FCALL` starts with the values that the
+   library had when it was loaded. Redis keeps them in the process until a restart. (Accepted by the maintainer, 2026-12-16.)
 
 ## Atomicity and isolation
 
@@ -1049,6 +1051,8 @@ Log:
 - *For the maintainer to accept or refuse:* the length of a table with holes can differ after it has grown, because it
   depends on the size of Redis's hash part. Constructors, `unpack`, and tables that only lose elements agree. Lua calls every
   such length valid. No script in the corpus relies on it. Also `__mode` (weak tables) is accepted and ignored.
+- 2026-12-16 (Claude): a 30-minute fuzz run on the Release build at `dc16b756` ran 33,531,534 changed scripts (seed 1091622047)
+  without an internal error.
 
 ### E2. Runtime libraries
 
