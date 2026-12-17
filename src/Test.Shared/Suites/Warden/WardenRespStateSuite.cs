@@ -6,8 +6,10 @@ namespace Test.Shared.Suites.Warden
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Resp;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Server.DataPlane.Resp;
     using Touchstone.Core;
 
     /// <summary>
@@ -37,8 +39,77 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenRespState", "SubscriptionLimit", "Names refused over the node's limit keep the replies in step", _ => SubscriptionLimitAsync()),
                     new TestCaseDescriptor("WardenRespState", "Doubt", "An unexpected answer of the node closes the connection and forwards nothing more", _ => DoubtAsync()),
                     new TestCaseDescriptor("WardenRespState", "Waiting", "Input sent while a SELECT waits behind a blocking command is kept, and a client that leaves is noticed", _ => WaitingAsync()),
+                    new TestCaseDescriptor("WardenRespState", "InlineForms", "Inline commands reach the node as Warden read them", _ => InlineFormsAsync()),
+                    new TestCaseDescriptor("WardenRespState", "SameReading", "Whatever form a request has, the node reads the command that Warden authorized", _ => SameReadingAsync()),
                     new TestCaseDescriptor("WardenRespState", "Model", "Random command sequences: Warden's view is the node's state after every step", _ => ModelAsync())
                 });
+        }
+
+        private static async Task InlineFormsAsync()
+        {
+            await using (WardenRespFixture f = await WardenRespFixture.StartAsync().ConfigureAwait(false))
+            {
+                Tenant tenant = await f.TenantAsync("StateInline").ConfigureAwait(false);
+                string token = await EditorAsync(f, tenant, "inline@example.com").ConfigureAwait(false);
+                await SeedAsync(f, FakeRespContainerResolver.Backend(tenant.Id, "resp0"), "who", "zero").ConfigureAwait(false);
+                using (RespPushClient c = await f.AuthenticatedAsync(token).ConfigureAwait(false))
+                {
+                    foreach (string line in new string[] { "GET who\r\n", "  get\t\"who\"  \r\n", "'GET' \"\\x77ho\"\n", "*2\r\n$03\r\nGET\r\n$3\r\nwho\r\n" })
+                    {
+                        await c.SendRawAsync(Encoding.ASCII.GetBytes(line)).ConfigureAwait(false);
+                        Check.Equal("$4\r\nzero\r\n", await c.ReadAsync().ConfigureAwait(false), line);
+                    }
+
+                    await c.SendRawAsync(Encoding.ASCII.GetBytes("MULTI\r\nGET who\r\nEXEC\r\n")).ConfigureAwait(false);
+                    Check.Equal(_Ok, await c.ReadAsync().ConfigureAwait(false), "inline MULTI");
+                    Check.Equal(_Queued, await c.ReadAsync().ConfigureAwait(false), "inline GET in MULTI");
+                    Check.Equal("*1\r\n$4\r\nzero\r\n", await c.ReadAsync().ConfigureAwait(false), "inline EXEC");
+                }
+            }
+        }
+
+        // The node reads requests with another parser than Warden does.
+        private static Task SameReadingAsync()
+        {
+            int seed = Environment.TickCount;
+            Random random = new Random(seed);
+            string[] pieces = new string[]
+            {
+                "GET", "SET", "who", "\"", "'", "\\", "\\x", "\\x41", "\\\"", "\\'", "\\n", " ", "  ", "\t", "\v", "\f", "\0", "\r", "\r\n", "\n", "\u00ff", "\u00a0", "\u0085", "$", "$3", "*", "*2",
+                "*1\r\n$4\r\nPING\r\n", "*2\r\n$03\r\nGET\r\n$3\r\nwho\r\n", "*02\r\n$3\r\nGET\r\n$3\r\nwho\r\n", "\r\n$-1\r\n", "-0", "+2"
+            };
+            int requests = 0;
+            int different = 0;
+            for (int n = 0; n < 200000; n++)
+            {
+                StringBuilder text = new StringBuilder();
+                int count = random.Next(1, 12);
+                for (int i = 0; i < count; i++) text.Append(pieces[random.Next(pieces.Length)]);
+                text.Append("\r\n");
+                byte[] bytes = Encoding.Latin1.GetBytes(text.ToString());
+                if (RespRequestParser.TryParse(bytes, out List<byte[]> args, out int consumed, out long _, out string? _) != PepperX.Core.Resp.RespParseStatusEnum.Complete || args.Count == 0) continue;
+
+                requests++;
+                ReadOnlySpan<byte> raw = new ReadOnlySpan<byte>(bytes, 0, consumed);
+                if (!Same(args, raw)) different++;
+                byte[] sent = RespWire.IsPlainCommand(raw, args) ? raw.ToArray() : RespWire.Command(args);
+                Check.True(Same(args, sent), "the node reads what Warden read (seed " + seed + "): " + Convert.ToHexString(raw));
+            }
+            Check.True(requests > 10000, "enough requests: " + requests);
+            Console.WriteLine("  SameReading: " + requests + " requests; the node would read " + different + " of them differently in their original form");
+            return Task.CompletedTask;
+        }
+
+        private static bool Same(List<byte[]> expected, ReadOnlySpan<byte> bytes)
+        {
+            RedisResp.RespRequestReader node = new RedisResp.RespRequestReader(new RedisResp.RespListenerSettings());
+            if (node.TryRead(bytes, out List<byte[]> read, out int consumed, out RedisResp.RespProtocolErrorEnum _) != RedisResp.RespParseStatusEnum.Complete) return false;
+            if (consumed != bytes.Length || read.Count != expected.Count) return false;
+            for (int i = 0; i < read.Count; i++)
+            {
+                if (!read[i].AsSpan().SequenceEqual(expected[i])) return false;
+            }
+            return true;
         }
 
         private static async Task TransactionsAsync()
