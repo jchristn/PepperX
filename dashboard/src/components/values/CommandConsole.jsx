@@ -14,10 +14,13 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
 import { utf8OrNull } from '@utils/valueTypes.js';
+import { tabPath } from '@utils/navigation.js';
+import { isScriptRefused } from '@utils/scripts.js';
 import { encodeArguments, formatKeyRef, tokenizeCommandBytes } from '@utils/keys.js';
 import ReplyView from './ReplyView.jsx';
 import { PlayIcon, TrashIcon } from '../Icons.jsx';
@@ -25,8 +28,10 @@ import { PlayIcon, TrashIcon } from '../Icons.jsx';
 const HISTORY_KEY = 'pepperx.console.history';
 const HISTORY_LIMIT = 20;
 
-/** Commands that take no key, so an unbound console sends all of their words as arguments. */
-const KEYLESS = /^(FT\.|TS\.MGET$|TS\.MRANGE$|TS\.MREVRANGE$|TS\.QUERYINDEX$|KEYS$|SCAN$|DBSIZE$|RANDOMKEY$|FLUSHDB$)/i;
+/**
+ * Commands that take no key, so an unbound console sends all of their words as arguments. A script takes its keys after their number.
+ */
+const KEYLESS = /^(FT\.|TS\.MGET$|TS\.MRANGE$|TS\.MREVRANGE$|TS\.QUERYINDEX$|KEYS$|SCAN$|DBSIZE$|RANDOMKEY$|FLUSHDB$|EVAL(SHA)?(_RO)?$|FCALL(_RO)?$|SCRIPT$|FUNCTION$)/i;
 
 /** A request with its arguments in wire form; `argumentEncoding` appears only when it is base64. */
 function withArguments(command, key, byteArgs) {
@@ -116,7 +121,7 @@ export default function CommandConsole({ container, objectKey = null, onExecuted
       onExecuted?.(request);
     } catch (caught) {
       setResults((previous) =>
-        [{ id, line, error: caught.message, errorType: caught.errorType, ms: performance.now() - started }, ...previous].slice(0, HISTORY_LIMIT),
+        [{ id, line, error: caught.message, errorType: caught.errorType, refused: isScriptRefused(caught, request.command), ms: performance.now() - started }, ...previous].slice(0, HISTORY_LIMIT),
       );
     } finally {
       setBusy(false);
@@ -198,6 +203,12 @@ export default function CommandConsole({ container, objectKey = null, onExecuted
                 <div className="reply-error" role="alert">
                   {entry.errorType && entry.errorType !== 'CommandError' ? `${entry.errorType}: ` : ''}
                   {entry.error}
+                  {entry.refused ? (
+                    <>
+                      {' '}
+                      <Link to={tabPath('node', 'settings')}>{t('scripts.allowLink')}</Link>
+                    </>
+                  ) : null}
                 </div>
               ) : (
                 <>

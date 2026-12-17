@@ -117,6 +117,11 @@ namespace PepperX.Server.Api.Resp
         internal ScriptService? Scripts => _Scripts?.Service;
 
         /// <summary>
+        /// The scripts and functions that RESP clients use, for the other protocols. Null when <c>Resp.Scripting.Enabled</c> is false.
+        /// </summary>
+        internal ScriptAccess? SharedScripts => _Scripts;
+
+        /// <summary>
         /// The marker a command returns when it wrote its own frames (subscribe and unsubscribe) or a raw reply.
         /// </summary>
         internal static readonly CommandReply NoReply = CommandReply.Simple("PEPPERX-NO-REPLY");
@@ -546,13 +551,22 @@ namespace PepperX.Server.Api.Resp
         /// </summary>
         /// <param name="spec">Command.</param>
         /// <param name="args">Arguments, index 0 being the command name.</param>
+        /// <param name="source">Protocol of the script's caller.</param>
         /// <param name="containerId">Container.</param>
-        internal void RecordScriptCommand(RespCommandSpec spec, IReadOnlyList<byte[]> args, string containerId)
+        internal void RecordScriptCommand(RespCommandSpec spec, IReadOnlyList<byte[]> args, CommandSourceEnum source, string containerId)
         {
             AnalyticsRecorder? recorder = _Analytics?.Recorder;
             if (recorder == null || !recorder.Enabled) return;
-            recorder.RecordDimension(AnalyticsDimensionKindEnum.ScriptCommand, AnalyticsProtocolEnum.Resp, spec.Name);
+            recorder.RecordDimension(AnalyticsDimensionKindEnum.ScriptCommand, ProtocolOf(source), spec.Name);
             if (spec.KeySpecs.Count > 0 && args.Count > 1 && recorder.CaptureKeys && recorder.ShouldSampleKey()) recorder.RecordKey(containerId, args[1]);
+        }
+
+        /// <summary>
+        /// Make room for a script. Redis evicts before every command; a script cannot, because it holds its container.
+        /// </summary>
+        internal void MakeRoomForScript()
+        {
+            if (_Store != null) HasMemoryFor();
         }
 
         /// <summary>
@@ -967,8 +981,7 @@ namespace PepperX.Server.Api.Resp
 
         private async Task<CommandReply> RunScriptAsync(DataTypeCommand command, DataTypeContext context, RespConnectionState state, CancellationToken token)
         {
-            // Redis makes room before every command. The script itself cannot, because it holds its container.
-            if (_Store != null) HasMemoryFor();
+            MakeRoomForScript();
             UseScriptDatabases(context);
             context.Closing = state.Closing.Token;
             context.ScriptReplies = state.ScriptReplies ??= new ScriptReplyMemory();
@@ -1207,7 +1220,7 @@ namespace PepperX.Server.Api.Resp
         private async Task<DataTypeTransactionResult> ExecScriptsAsync(RespConnectionState state, DataTypeContext own, List<IReadOnlyList<byte[]>> queued, List<RespCommandSpec?> specs, List<int> slotEntry, List<DataTypeTransactionEntry> entries, CancellationToken token)
         {
             ScriptAccess access = ScriptAccessFor(state);
-            if (_Store != null) HasMemoryFor();
+            MakeRoomForScript();
             using (CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, state.Closing.Token))
             {
                 // The connection's reader goes on, so that it notices when the client leaves.
@@ -1308,6 +1321,18 @@ namespace PepperX.Server.Api.Resp
             if (name != null) _Statistics.RecordRejected(name);
             _Statistics.RecordError(message);
             return CommandReply.Error(message);
+        }
+
+        private static AnalyticsProtocolEnum ProtocolOf(CommandSourceEnum source)
+        {
+            switch (source)
+            {
+                case CommandSourceEnum.Rest: return AnalyticsProtocolEnum.Rest;
+                case CommandSourceEnum.WebSocket: return AnalyticsProtocolEnum.Websocket;
+                // MCP's command source does not say which of its two listeners the request came to.
+                case CommandSourceEnum.Mcp: return AnalyticsProtocolEnum.McpHttp;
+                default: return AnalyticsProtocolEnum.Resp;
+            }
         }
 
         private bool HasMemoryFor()

@@ -250,6 +250,8 @@ namespace Test.Shared
                     TestTarget.Retarget(RespScriptSuite.Build(), TestTargetEnum.Memory, RespScriptSuite.MemorySkips),
                     RespScriptContextSuite.Build(),
                     TestTarget.Retarget(RespScriptContextSuite.Build(), TestTargetEnum.Memory, RespScriptContextSuite.MemorySkips),
+                    ScriptInterfaceSuite.Build(),
+                    TestTarget.Retarget(ScriptInterfaceSuite.Build(), TestTargetEnum.Memory, ScriptInterfaceSuite.MemorySkips),
                     RespFunctionSuite.Build(),
                     TestTarget.Retarget(RespFunctionSuite.Build(), TestTargetEnum.Memory, RespFunctionSuite.MemorySkips),
                     RespBlockingSuite.Build(),

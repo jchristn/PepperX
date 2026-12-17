@@ -47,7 +47,7 @@ import {
   highlightParts,
   indexSummary,
 } from '../../utils/search.js';
-import { SNIPPET_LANGUAGES, SNIPPET_TOPICS, clientSnippets } from '../../utils/snippets.js';
+import { CURL_TOPICS, SNIPPET_LANGUAGES, SNIPPET_TOPICS, clientSnippets } from '../../utils/snippets.js';
 import {
   appliesLive,
   modeConfirmWord,
@@ -390,7 +390,7 @@ describe('client snippets', () => {
   it('covers every language and topic with the node address filled in', () => {
     const snippets = clientSnippets({ host: 'db.local', restUrl: 'http://db.local:8000', respPort: 6390, container: 'shop' });
     for (const language of SNIPPET_LANGUAGES) {
-      for (const topic of language === 'curl' ? ['command', 'transaction'] : SNIPPET_TOPICS) {
+      for (const topic of language === 'curl' ? CURL_TOPICS : SNIPPET_TOPICS) {
         expect(snippets[language][topic], `${language} ${topic}`).toBeTruthy();
       }
     }

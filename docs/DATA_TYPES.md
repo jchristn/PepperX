@@ -598,7 +598,8 @@ are refused with `400 CommandNotAllowed` and a reason:
 | `CONFIG`, `INFO`, `TIME`, `LASTSAVE`, `FLUSHALL`, `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `SHUTDOWN`, `DEBUG`, `MONITOR`, `SWAPDB`, `REPLICAOF`, `SLAVEOF`, `CLUSTER`, `FAILOVER`, `WAIT`, `WAITAOF`, `ACL`, `MODULE`, `SLOWLOG`, `LATENCY`, `LOLWUT`, `ROLE`, `SYNC`, `PSYNC`, `MIGRATE` | Server commands run only over RESP or the admin API. |
 | `MULTI`, `EXEC`, `DISCARD`, `WATCH`, `UNWATCH` | Use the transaction endpoint. |
 | `SUBSCRIBE`, `UNSUBSCRIBE`, `PSUBSCRIBE`, `PUNSUBSCRIBE`, `SSUBSCRIBE`, `SUNSUBSCRIBE`, `PUBLISH`, `SPUBLISH`, `PUBSUB` | Pub/sub runs only over RESP. |
-| `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `SCRIPT`, `FUNCTION`, `FCALL`, `FCALL_RO` | Scripts and functions run only over RESP. |
+| `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `FCALL`, `FCALL_RO` | Scripts run only over RESP, unless the node allows them here ([Lua scripts](REST_API.md#lua-scripts)). |
+| `SCRIPT`, `FUNCTION` | `SCRIPT` and `FUNCTION` run only over RESP. |
 | `BLPOP`, `BRPOP`, `BLMOVE`, `BRPOPLPUSH`, `BLMPOP`, `BZPOPMIN`, `BZPOPMAX`, `BZMPOP`, and `XREAD`/`XREADGROUP` with `BLOCK` | Blocking commands run only over RESP. |
 
 `XREAD` and `XREADGROUP` without `BLOCK` are allowed. An unknown command is a `400 CommandError` with

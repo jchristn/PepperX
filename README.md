@@ -313,10 +313,9 @@ access control and business logic. PepperX.Warden is that layer, built in this r
   its own access control: your application, or [PepperX.Warden](#pepperxwarden). See [Security](#security).
 - **Not all of Redis.** Durable mode pays a PostgreSQL transaction per command, so it is slower than
   Redis and is chosen for persistence and multiple nodes, not latency. Memory mode is the low-latency
-  mode, but it is one node with no persistence. Neither mode supports Lua scripting or functions
-  (`EVAL`, `FUNCTION`), ACLs, loading third-party modules (`MODULE LOAD`), the Redis Cluster protocol,
-  replication, sharded pub/sub, `MONITOR`, or `WAIT`. Memory-mode persistence is not available in
-  0.3.0. [RESP_API.md](docs/RESP_API.md) lists every command and every known difference.
+  mode, but it is one node with no persistence. Both run Lua scripts
+  and functions (`EVAL`, `FUNCTION`). Neither supports ACLs, loading third-party modules (`MODULE LOAD`), the Redis Cluster protocol,
+  replication, sharded pub/sub, `MONITOR`, or `WAIT`. Memory-mode persistence is not available. [RESP_API.md](docs/RESP_API.md) lists every command and every known difference.
 - **Not a full S3.** PepperX implements the parts of S3 that object clients use every day, and refuses the rest
   rather than pretend. There are no bucket policies, no real ACLs (every bucket reports Object Ownership
   `BucketOwnerEnforced`, and an ACL other than the owner's full control is `400 AccessControlListNotSupported`),

@@ -983,8 +983,10 @@ dashboard. See [`VERSIONING.md`](VERSIONING.md).
 
 `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, and `SCRIPT LOAD|EXISTS|FLUSH|KILL|HELP` work as in Redis 8.12, with the same
 Lua 5.1 dialect, `redis.*` functions, libraries (`cjson`, `cmsgpack`, `struct`, `bit`), replies, and error texts. `redis.call`
-runs every command that PepperX has, except those that Redis also refuses in scripts. Scripts run only over RESP. PepperX.Warden
-refuses them for now.
+runs every command that PepperX has, except those that Redis also refuses in scripts. Two settings, both off by
+default, let them run over other protocols too: `AllowOnCommandInterface` for [REST](REST_API.md#lua-scripts) and WebSockets, and
+`AllowOnMcp` for MCP. PepperX.Warden runs scripts over RESP only, and only when its own setting allows them
+(see [WARDEN.md](WARDEN.md)).
 
 A script is atomic. Nothing on any protocol sees or changes what it uses until it ends. How that works depends on the mode:
 
@@ -1085,9 +1087,11 @@ Other limits have no setting:
 - `INFO errorstats` counts the error codes that scripts make up, such as `MYERR`, up to 128 different codes. Other codes, and first
   words that are no code (32 characters at most: capital letters, digits, and `_`), are counted as `OTHER`.
 
-The environment variables `PEPPERX_RESP_SCRIPTING_ENABLED`, `_SHARED_PATH_ENABLED`, `_MAX_DURATION_MS`, `_BUSY_REPLY_THRESHOLD_MS`, `_MAX_CONCURRENT`,
-`_MAX_MEMORY_BYTES`, `_MAX_TOTAL_MEMORY_BYTES`, and `_MAX_COMMANDS` (all with the prefix `PEPPERX_RESP_SCRIPTING`) set the ones
-that operators change most.
+Each has an environment variable with the prefix `PEPPERX_RESP_SCRIPTING`: `_ENABLED`, `_SHARED_PATH_ENABLED`, `_MAX_DURATION_MS`,
+`_BUSY_REPLY_THRESHOLD_MS`, `_MAX_CONCURRENT`, `_MAX_MEMORY_BYTES`, `_MAX_TOTAL_MEMORY_BYTES`, `_MAX_COMMANDS` (for
+`MaxCommandsPerScript`), `_MAX_SCRIPT_BYTES`, `_MAX_REPLY_DEPTH`, `_MAX_CACHED_SCRIPTS`, `_MAX_CACHE_BYTES`, `_FUNCTION_DIRECTORY`,
+`_ALLOW_ON_COMMAND_INTERFACE`, and `_ALLOW_ON_MCP`. The [settings API](REST_API.md#put-v10adminsettings) and the dashboard change all
+but `FunctionDirectory`.
 
 ---
 

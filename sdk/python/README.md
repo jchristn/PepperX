@@ -384,6 +384,19 @@ client.execute_command("app", "session:42", "HEXPIRE", 600, "FIELDS", 1, "cart")
 client.execute_command("app", "blob", "SET", "/w==", argument_encoding="Base64")   # binary arguments
 ```
 
+Lua scripts:
+
+```python
+reply = client.eval("app", "return redis.call('incrby', KEYS[1], ARGV[1])", keys=["visits"], arguments=[5])
+print(reply.as_integer())
+```
+
+`eval` sends the SHA-1 of the script and, when the node does not know it, the source. `evalsha` sends only the SHA-1 (from
+`script_sha1`); an unknown script raises a `CommandError` whose `is_no_script` is true. `fcall` calls a function of a library
+loaded over RESP. All three take `read_only=True` for the `_RO` commands. The node refuses scripts with
+`CommandNotAllowedError` unless its setting `Resp.Scripting.AllowOnCommandInterface` is on. See
+[REST_API.md](../../docs/REST_API.md#lua-scripts).
+
 For the common operations of each type there is a thin wrapper that returns a typed result:
 
 | Type | Wrappers |
@@ -665,7 +678,7 @@ classifications raise a subclass, so you can catch exactly what you handle:
 | `MethodNotAllowedError` | `METHOD_NOT_ALLOWED` | 405 | Reading or restoring a delete marker's version ID |
 | `PreconditionFailedError` | `PRECONDITION_FAILED` | 412 | A conditional write or read whose condition did not hold |
 | `ConditionalWriteConflictError` | `CONFLICT` | 409 | A conditional write lost a race to another write; read again and retry |
-| `CommandNotAllowedError` | `COMMAND_NOT_ALLOWED` | 400 | Blocking, pub/sub, connection, server, scripting, or transaction-control commands; scripting is not supported, and the rest run only over RESP |
+| `CommandNotAllowedError` | `COMMAND_NOT_ALLOWED` | 400 | Blocking, pub/sub, connection, server, or transaction-control commands, which run only over RESP, or a script on a node that does not allow scripts here |
 
 ```python
 from pepperx import CommandError, InvalidValueEnvelopeError

@@ -1,7 +1,7 @@
 /**
  * Query Engine view (M16-05A): the search indexes of a container with their FT.INFO details and
  * indexing progress, a query box with dialect and options, results with scores and highlighting, and
- * an aggregate builder.
+ * an aggregate builder. Below them is the editor for Lua scripts, which works on any container.
  *
  * Indexes are listed through `GET /containers/{c}/indexes` (FT._LIST through the command endpoint on a
  * node without that route); queries run as FT.SEARCH and FT.AGGREGATE through `/command`. A node that
@@ -22,6 +22,7 @@ import Modal from '@components/Modal.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import { Field } from '@components/FilterBar.jsx';
 import { Badge } from '@components/Badges.jsx';
+import ScriptEditor from '@components/values/ScriptEditor.jsx';
 import { ContainerIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon } from '@components/Icons.jsx';
 import { isIndexDbZeroError, isUnknownCommandError } from '@utils/api.js';
 import { parseAggregateReply, parseSearchReply } from '@utils/valueTypes.js';
@@ -284,6 +285,12 @@ export default function QueryView() {
           ) : null}
         </>
       )}
+
+      {container ? (
+        <Card title={t('scripts.title')} help={t('scripts.help', { container })}>
+          <ScriptEditor container={container} />
+        </Card>
+      ) : null}
     </div>
   );
 }

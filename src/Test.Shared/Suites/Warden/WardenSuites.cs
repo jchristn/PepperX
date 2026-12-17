@@ -54,6 +54,7 @@ namespace Test.Shared.Suites.Warden
                     WardenBalanceSuite.Build(),
                     WardenBreachSuite.Build(),
                     WardenJsonAmbiguitySuite.Build(),
+                    WardenScriptDenialSuite.Build(),
                     WardenVersioningSuite.Build()
                 };
             }

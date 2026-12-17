@@ -3,8 +3,9 @@ namespace PepperX.Sdk
     using PepperX.Sdk.Models;
 
     /// <summary>
-    /// Thrown when a command is not allowed on the command interface: blocking, pub/sub, connection, server,
-    /// scripting, and transaction-control commands run only over RESP (400).
+    /// Thrown when a command is not allowed on the command interface: blocking, pub/sub, connection, server, and
+    /// transaction-control commands run only over RESP, as do <c>SCRIPT</c> and <c>FUNCTION</c>. Scripts and functions are refused
+    /// unless the node's setting <c>Resp.Scripting.AllowOnCommandInterface</c> is on (400).
     /// </summary>
     public class CommandNotAllowedException : PepperXException
     {

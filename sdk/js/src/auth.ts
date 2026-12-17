@@ -204,7 +204,7 @@ export function canonicalForUrl(
 
 let subtlePromise: Promise<SubtleCrypto> | null = null;
 
-async function subtle(): Promise<SubtleCrypto> {
+export async function subtle(): Promise<SubtleCrypto> {
   const global = (globalThis as any).crypto;
   if (global?.subtle) return global.subtle as SubtleCrypto;
   if (!subtlePromise) {

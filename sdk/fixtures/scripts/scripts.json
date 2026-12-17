@@ -1,0 +1,235 @@
+{
+  "Cases": [
+    {
+      "Name": "a cached script runs by its SHA-1",
+      "Helper": "Eval",
+      "Script": "return {KEYS[1], ARGV[1]}",
+      "Keys": [
+        "k"
+      ],
+      "Arguments": [
+        "v",
+        7
+      ],
+      "ReadOnly": false,
+      "Exchanges": [
+        {
+          "Request": {
+            "Command": "EVALSHA",
+            "Arguments": [
+              "d006f1a90249474274c76f5be725b8f5804a346b",
+              1,
+              "k",
+              "v",
+              7
+            ]
+          },
+          "StatusCode": 200,
+          "Body": {
+            "Reply": [
+              "k",
+              "v"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "Name": "NOSCRIPT sends the source",
+      "Helper": "Eval",
+      "Script": "return {KEYS[1], ARGV[1]}",
+      "Keys": [
+        "k"
+      ],
+      "Arguments": [
+        "v"
+      ],
+      "ReadOnly": false,
+      "Exchanges": [
+        {
+          "Request": {
+            "Command": "EVALSHA",
+            "Arguments": [
+              "d006f1a90249474274c76f5be725b8f5804a346b",
+              1,
+              "k",
+              "v"
+            ]
+          },
+          "StatusCode": 400,
+          "Body": {
+            "Error": "CommandError",
+            "Message": "NOSCRIPT No matching script. Please use EVAL.",
+            "StatusCode": 400
+          }
+        },
+        {
+          "Request": {
+            "Command": "EVAL",
+            "Arguments": [
+              "return {KEYS[1], ARGV[1]}",
+              1,
+              "k",
+              "v"
+            ]
+          },
+          "StatusCode": 200,
+          "Body": {
+            "Reply": [
+              "k",
+              "v"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "Name": "the read-only form",
+      "Helper": "Eval",
+      "Script": "return 'héllo'",
+      "Keys": [],
+      "Arguments": [],
+      "ReadOnly": true,
+      "Exchanges": [
+        {
+          "Request": {
+            "Command": "EVALSHA_RO",
+            "Arguments": [
+              "832b3063e2f1be56f918769149401013e3a0749e",
+              0
+            ]
+          },
+          "StatusCode": 400,
+          "Body": {
+            "Error": "CommandError",
+            "Message": "NOSCRIPT No matching script. Please use EVAL.",
+            "StatusCode": 400
+          }
+        },
+        {
+          "Request": {
+            "Command": "EVAL_RO",
+            "Arguments": [
+              "return 'héllo'",
+              0
+            ]
+          },
+          "StatusCode": 200,
+          "Body": {
+            "Reply": "héllo"
+          }
+        }
+      ]
+    },
+    {
+      "Name": "another error is not retried",
+      "Helper": "Eval",
+      "Script": "return {KEYS[1], ARGV[1]}",
+      "Keys": [
+        "k"
+      ],
+      "Arguments": [],
+      "ReadOnly": false,
+      "Error": "WRONGTYPE",
+      "Exchanges": [
+        {
+          "Request": {
+            "Command": "EVALSHA",
+            "Arguments": [
+              "d006f1a90249474274c76f5be725b8f5804a346b",
+              1,
+              "k"
+            ]
+          },
+          "StatusCode": 400,
+          "Body": {
+            "Error": "CommandError",
+            "Message": "WRONGTYPE Operation against a key holding the wrong kind of value script: d006f1a90249474274c76f5be725b8f5804a346b, on @user_script:1.",
+            "StatusCode": 400
+          }
+        }
+      ]
+    },
+    {
+      "Name": "by SHA-1 only, an unknown script fails",
+      "Helper": "EvalSha",
+      "Sha1": "ffffffffffffffffffffffffffffffffffffffff",
+      "Keys": [],
+      "Arguments": [],
+      "ReadOnly": false,
+      "Error": "NOSCRIPT",
+      "Exchanges": [
+        {
+          "Request": {
+            "Command": "EVALSHA",
+            "Arguments": [
+              "ffffffffffffffffffffffffffffffffffffffff",
+              0
+            ]
+          },
+          "StatusCode": 400,
+          "Body": {
+            "Error": "CommandError",
+            "Message": "NOSCRIPT No matching script. Please use EVAL.",
+            "StatusCode": 400
+          }
+        }
+      ]
+    },
+    {
+      "Name": "a function",
+      "Helper": "FCall",
+      "Function": "bump",
+      "Keys": [
+        "n"
+      ],
+      "Arguments": [
+        5
+      ],
+      "ReadOnly": false,
+      "Exchanges": [
+        {
+          "Request": {
+            "Command": "FCALL",
+            "Arguments": [
+              "bump",
+              1,
+              "n",
+              5
+            ]
+          },
+          "StatusCode": 200,
+          "Body": {
+            "Reply": 5
+          }
+        }
+      ]
+    },
+    {
+      "Name": "a read-only function",
+      "Helper": "FCall",
+      "Function": "peek",
+      "Keys": [
+        "n"
+      ],
+      "Arguments": [],
+      "ReadOnly": true,
+      "Exchanges": [
+        {
+          "Request": {
+            "Command": "FCALL_RO",
+            "Arguments": [
+              "peek",
+              1,
+              "n"
+            ]
+          },
+          "StatusCode": 200,
+          "Body": {
+            "Reply": "5"
+          }
+        }
+      ]
+    }
+  ]
+}

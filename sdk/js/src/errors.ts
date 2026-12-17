@@ -182,9 +182,23 @@ export class CommandError extends PepperXError {
     this.name = 'CommandError';
     this.redisMessage = message;
   }
+
+  /** The Redis error code: the first word of the message, for example `WRONGTYPE` or `ERR`. */
+  get errorCode(): string {
+    return this.message.split(' ', 1)[0];
+  }
+
+  /** Whether the node does not know the script of an `EVALSHA`, so nothing ran and the source must be sent. */
+  get isNoScript(): boolean {
+    return this.message.startsWith('NOSCRIPT No matching script');
+  }
 }
 
-/** The command is not allowed on the command interface (blocking, pub/sub, connection, and so on). */
+/**
+ * The command is not allowed on the command interface: blocking, pub/sub, connection, server, and transaction-control
+ * commands, `SCRIPT`, and `FUNCTION` run only over RESP. Scripts and functions are refused unless the node's setting
+ * `Resp.Scripting.AllowOnCommandInterface` is on.
+ */
 export class CommandNotAllowedError extends PepperXError {
   constructor(statusCode: number, message: string, body: string | null = null) {
     super('CommandNotAllowed', statusCode, message, body);

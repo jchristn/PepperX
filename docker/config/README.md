@@ -72,6 +72,34 @@ Two sections added in 0.1.3, both safe to leave at their defaults:
 Environment overrides: `PEPPERX_EXPIRY_SWEEPER_ENABLED`, `PEPPERX_EXPIRY_SWEEP_INTERVAL_SECONDS`,
 `PEPPERX_EXPIRY_SWEEP_BATCH_SIZE`, and `PEPPERX_NOTIFICATIONS_ENABLED`.
 
+## Lua scripts
+
+`Resp.Scripting` turns Lua scripts off or limits them. A node uses the defaults when the block is absent, as it is in both files:
+
+```json
+"Resp": {
+  "Scripting": {
+    "Enabled": true,
+    "MaxDurationMs": 30000,
+    "MaxMemoryBytes": 67108864,
+    "MaxTotalMemoryBytes": 536870912,
+    "MaxCacheBytes": 67108864,
+    "FunctionDirectory": "",
+    "AllowOnCommandInterface": false,
+    "AllowOnMcp": false,
+    "SharedPathEnabled": true
+  }
+}
+```
+
+Merge it into the `Resp` block of the file. `MaxTotalMemoryBytes` and `MaxCacheBytes` (which applies twice, to scripts and to
+function libraries) come on top of the node's other memory, so leave room for them in the container's memory limit.
+`FunctionDirectory` is for Memory mode: mount a directory of `.lua` files and give its path inside the container. Every node of a
+cluster must have the same values.
+
+[docs/RESP_API.md](../../docs/RESP_API.md#lua-scripts) explains every setting and lists the environment variables
+(`PEPPERX_RESP_SCRIPTING_*`), which override the file.
+
 ## What not to put here
 
 These files are checked into the repository, so the credentials in them are public knowledge. For a real

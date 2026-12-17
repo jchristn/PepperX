@@ -1,6 +1,6 @@
 # Postman collection
 
-427 requests covering the PepperX REST API (285, in the **REST** folder) and its S3 surface (142, in
+441 requests covering the PepperX REST API (299, in the **REST** folder) and its S3 surface (142, in
 **S3**), grouped by concern.
 Every request has `pm.test` assertions, so the whole collection runs clean in
 [Newman](https://github.com/postmanlabs/newman), and every request carries a description of the
@@ -54,7 +54,9 @@ later folders depend on.
   type, the empty-envelope delete, malformed envelopes (`400 InvalidValueEnvelope`), `/command` for
   every family (strings, bits, HyperLogLog, keys, hashes with field expiry, lists, sets, sorted sets,
   geo, streams with consumer groups), command errors (`CommandError`, `CommandNotAllowed`), and
-  `/transaction` committing, aborted by a watched version, and discarded with `EXECABORT`.
+  `/transaction` committing, aborted by a watched version, and discarded with `EXECABORT`. Its folder **Lua scripts** shows that
+  `EVAL` is refused by default, turns `Resp.Scripting.AllowOnCommandInterface` on, runs `EVAL`, `EVALSHA`, and a script in a
+  transaction, lists the function libraries, and puts the setting back. If you stop it halfway, set that setting yourself.
 - **Redis 8 types and search**: JSON, Bloom, Cuckoo, Count-min, Top-K, t-digest, time series, and
   vector sets, each written and read as an envelope (the opaque sketches are created with commands,
   read, and written back to a copy that must answer the same way); keyless commands (`JSON.MGET`,
@@ -97,7 +99,7 @@ later folders depend on.
   only with `allowRestart`) with `confirmDataLoss`. It runs against `memoryBaseUrl`; it changes that
   node's settings file.
 - **Admin**: statistics with `KeysByType`, `Snapshots`, and `Backups`; settings with the `Memory`,
-  `StructuredValues`, and `RespDataTypes` blocks; a partial update that writes back the values it
+  `StructuredValues`, `RespDataTypes`, and `Scripting` blocks; a partial update that writes back the values it
   read and reports `AppliedLive` and `RestartRequired`; an out-of-range update refused with `400`.
 
 - **Analytics**: the built-in analytics routes under `/v1.0/admin/analytics` (see
