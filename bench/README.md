@@ -8,6 +8,7 @@ Benchmark scripts. Results, with the commit, images, and host they ran on, go to
 | `memtier.sh` | The same comparison with `memtier_benchmark` as an independent client |
 | `warden.sh` | `archive/WARDEN_PLAN.md` W19: what Warden costs, on the running Warden stack (`docker/compose.warden.yaml`) |
 | `s3.sh` | `S3_IMPROVEMENTS_PLAN.md` S27: the S3 endpoint before and after the S3 plan, direct to a node and through Warden |
+| `scripts.sh` | `EVAL_SUPPORT_PLAN.md` E13: Lua scripts against Redis, and what scripting costs everybody else. One command for the whole pass |
 
 ## Warden (W19)
 
@@ -205,3 +206,91 @@ The D6 default (`Crc64Nvme`) and `S3.VerifyChunkSignatures` `true` are confirmed
 `s3.sh` itself changed in round 2: on macOS it now works in the physical path of its `mktemp -d` directory. From the
 `/var` link to `/private/var`, the `before` build's restore dropped its project reference to PepperX.Core, and that
 build failed. It did not in round 1, and the cause was not traced further.
+
+## Scripts (E13)
+
+`scripts.sh` measures every performance target of `EVAL_SUPPORT_PLAN.md` in one unattended pass and writes
+`results/scripts-<commit>-<stamp>.json` (every measurement, every comparison, the targets, the machine, the commits, and the
+image digests) and a Markdown summary beside it.
+
+```bash
+bench/scripts.sh --plan       # what it would do, and how long that takes
+bench/scripts.sh              # the full pass: about 4.5 hours on a quiet machine, up to 9 on a noisy one
+bench/scripts.sh --smoke      # 10 to 20 minutes: proves that everything works; its numbers are void
+bench/scripts.sh --groups durable-roundtrips
+```
+
+It always builds its images first: the node from a baseline commit (`before`, default `6725076a`, the last commit of `main`
+without scripting), the node from `HEAD` (`after`; `--candidate worktree` takes uncommitted changes), and the load generator. It
+starts only containers, volumes, and a network named `ppx-e13-<run>-*`, with published ports on free ports of `127.0.0.1`, and removes
+them and its images at the end, also after an error or Ctrl-C. After a failure it writes what it has as
+`scripts-<commit>-partial-<stamp>`. `kill -9` leaves the containers behind; their label is `pepperx.bench.run=<run>`. The base images and
+Docker's build cache stay.
+
+It does not start while the machine is busy: a load average above 0.25 per CPU, other containers above half a CPU, other programs above
+two CPUs (macOS only), or another benchmark. Before each round it checks again, waits up to 5 minutes for quiet, and otherwise counts the
+round as disturbed. With `--allow-busy`, with disturbed rounds, or with failed measurements, the report says at its top that its numbers are
+not valid.
+
+### Groups and arms
+
+All nodes have the same cores and the same memory, and one is measured at a time. The load generator has cores of its own and
+reaches every server over the same Docker network. Redis is 8.12.1, native to the host, without persistence, and is compared in
+Memory mode only.
+
+| Group | Arms | Answers |
+|---|---|---|
+| `memory-scripts` | `shared`, `exclusive` (`Resp.Scripting.SharedPathEnabled` `false`), `redis` | Scripts against Redis on both paths; `EVAL` and `FCALL` against `EVALSHA`; what other clients notice |
+| `durable-scripts` | `after` on PostgreSQL 17 | A script of N commands against `MULTI`; `EVAL` and `FCALL` against `EVALSHA`; what other clients notice |
+| `durable-roundtrips` | `after`, with a counting proxy before PostgreSQL | Round trips and statements per call, and whether `EVALSHA` looks anything up |
+| `memory-regression`, `durable-regression` | `before`, `before-again` (the same image), `after` (scripting on, never used), `after-off` (`Resp.Scripting.Enabled` `false`) | The 2% target for ordinary commands |
+
+### Workloads
+
+They are in `ScriptWorkloadCatalog`, part of `WorkloadCatalog`, so `bench/run.sh s1 -- --workload script-bullmq` runs them too. The
+scripts are written for this benchmark (`BenchScripts`). Every reply is checked, and a measurement with an error or a failed check is left
+out and listed.
+
+| Workload | What it does | Path in Memory mode |
+|---|---|---|
+| `script-cad-evalsha`, `script-cad-eval`, `script-cad-fcall` | One lock cycle: `SET PX` and the compare-and-delete that releases it, in one write, on keys of the worker | Shared; `FCALL` always exclusive |
+| `script-cad-mismatch` | Compare-and-delete with another holder's token: the script call alone | Shared |
+| `script-token-bucket` | `HMGET`, arithmetic, `HSET`, `PEXPIRE` for one of 100,000 clients, some hot | Shared |
+| `script-bullmq` | Add, take, and finish a job with three scripts over lists, hashes, streams, a sorted set, and a lock, 8 queues. At the end every job added must be finished | Exclusive (it builds keys, as BullMQ does) |
+| `script-compute` | 20,000 iterations of arithmetic and table writes, no commands | Exclusive |
+| `script-cmds-5`, `-20` and `multi-cmds-5`, `-20` | `INCR` on N keys of the worker, as one script and as one `MULTI` | Shared |
+| `script-neighbor-idle`, `-shared`, `-exclusive`, `-other-db` | Latency of `SET` and `GET` at a fixed rate (1,000 calls/s, in Durable mode 200) while no script runs, while short scripts run on other keys, while long scripts run in the same database, and while they run in another one | |
+
+`rest-put-1k` and `s3-put-1k` are new too, because writes over REST and S3 gained a gate entry in Memory mode.
+
+### How the numbers are made
+
+- **A round is one launch.** Servers start anew for each round, every workload runs on every arm, and the sample size is the number of
+  rounds, not of requests: the E4 measurements varied by 20% between launches of the same build, which no length of one run shows.
+- **Arms alternate.** Within a round the arms of one workload run directly after each other. Their order, and that of the
+  workloads, changes with the round.
+- **Comparisons are paired.** The ratio is taken within each round. The report gives the geometric mean of these ratios and its 95% interval
+  (Student's t on the logarithms).
+- **A target is met or missed only when the whole interval is on one side of the limit.** Otherwise, and with fewer
+  than 5 rounds, the report says `not decided`.
+- **The 2% target.** `after` is compared with the mean of `before` and `before-again`. After 12 rounds, a workload whose interval is still wider
+  than +-1% gets more rounds, up to 30. Only the width decides that, never the ratio, so the rule does not favor a result. The column
+  "Rounds for 1%" says how many rounds the scatter seen would need. `before-again` against `before` must be 100% within its interval;
+  if it is not, do not trust the others. With 14 workloads judged at 95%, one false miss or so in 20 passes is normal for each pair, so
+  repeat a single narrow miss before you act on it.
+- **CPU per operation** is compared as well. It scatters less than throughput.
+- **"No measurable change" for neighbors** is defined as an interval that ends below 105% of the latency without scripts, for p50 and p99.
+- **Round trips** are counted by `Test.Performance --mode pg-proxy`, which forwards the PostgreSQL protocol and counts each time the node
+  sends something after PostgreSQL has answered. The calls run one after the other, and the traffic of the idle node is subtracted, so the
+  counts hold on a busy machine too. The latencies there include the proxy.
+
+### Limits
+
+- The long neighbor scripts also use a core. `-other-db` against `-idle` shows that and any waiting together.
+- The default ordinary workloads are nine in Memory and five in Durable mode, not all of the catalog. `--regression-workloads` takes others.
+- The target for scripts through Warden is a count of replies. Warden's test suites check it, not this benchmark.
+- One machine runs the servers and the load generator (see section 4.3 of `docs/REDIS_PERFORMANCE_COMPARISON.md`). The ratios are for that setup.
+
+### Results
+
+None yet. The pass needs a quiet machine.

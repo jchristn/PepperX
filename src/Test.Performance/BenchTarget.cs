@@ -21,6 +21,9 @@ namespace Test.Performance
         /// <summary>REST base URL, or null when the target has no REST API.</summary>
         public string? RestBaseUrl { get; set; } = null;
 
+        /// <summary>S3 base URL, or null when the target has no S3 endpoint that the harness may use.</summary>
+        public string? S3BaseUrl { get; set; } = null;
+
         /// <summary>True for a PepperX node.</summary>
         public bool IsPepperX { get; set; } = true;
 
