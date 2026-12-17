@@ -779,7 +779,7 @@ Add one node command, `PEPPERX.SCRIPTCONTEXT <json>`, in the style of `PEPPERX.S
 
 Audit each management command, and each denied script. A script can hide a denial with `pcall`, so Warden cannot rely on
 the reply. The node counts denials on the connection. After a script run with a context that excludes any command, Warden
-sends a pipelined `PEPPERX.SCRIPTDENIALS` and reads up to 32 distinct command names since the last call. Warden audits
+sends a pipelined `PEPPERX.SCRIPTDENIALS` and reads up to 32 distinct command names since the last call, and the number of other refusals as `*`. Warden audits
 them with the script's SHA. It skips this call for principals allowed every command, which is the common case.
 
 Record the SHA and size of scripts, never `ARGV` values. Store the source of `FUNCTION LOAD` only if a Warden setting asks
@@ -1296,7 +1296,7 @@ Status: In progress · Depends on: E7, E8, E9 · Size: XL
 - [x] E10.4 `RespSessionHandler`: lazy context, swallowed replies, refresh, and fail closed.
 - [x] E10.5 Channel prefix, scopes, error text, audit, settings, and per-tenant limits.
 - [x] E10.6 Tenant deletion removes the tenant's scripts and libraries.
-- [ ] E10.7 A review by someone who did not write it.
+- [x] E10.7 A review by someone who did not write it.
 
 Acceptance: the generated "inside equals direct" test passes for every command and role; the breach suite finds no
 cross-tenant access; BullMQ runs for two tenants at once with the same queue name.
@@ -1327,6 +1327,24 @@ Log:
   - Not tested: clean-up of a deleted tenant on several nodes, the 503 answers when that clean-up fails, the cost in speed.
   - Older than this work: a tenant without a database 0 must send `SELECT` before its first command. ioredis and BullMQ do not.
 - With scripts off by default, the affected suites gave 367 passed, 0 failed, 9 skipped (at `35e0665d`; the default was changed back).
+- 2026-12-16 and 17, three independent reviews (E10.7). Every finding is fixed, each with a test that failed before. The fixes of the third
+  round have not been reviewed again.
+  - Older than scripting, and published in 0.3.0: Warden's view of a connection follows the node's answers; JSON and inline commands that
+    the node could read differently; commands behind the wait of a client that left ran in database 0 of the node; `429` from 30 requests on.
+  - First review (`bc8ff405`, `5a3a0f27`): audit events in batches; script changes in a `MULTI` are recorded whatever becomes of it;
+    `PEPPERX.SCRIPTDENIALS` ends with `*`; one scope leaves a slot for others; a deleted tenant is disabled first, and its scripts go last.
+  - Speed (`b6b49c26`): commands behind `MULTI`, `EXEC`, and `DISCARD` do not wait. 20 transactions per write: 9,575 per second before,
+    173,410 after; 181,715 before the state fix.
+  - Second review (`80acea19`): audit limits are charged to the caller, never to a tenant that was only named; `EXEC` checks queued commands
+    again; at most 8 scripts run ahead of a permission change; WebSocket replies with keys that differ in case; a failed delete does not
+    enable a tenant again.
+  - Third review (`233d9ce9`, `9d9e8f88`, `031887d1`): the audit queue is divided by tenant and then by caller (60 of 60 denials keep their
+    details in another tenant's flood, 24 before), with a model test (2,000 random runs); failures name the key or user; records wait
+    while the database takes no writes (0 of 5 kept before, 5 after); `401` for expired and revoked tokens; a drain answers what was read.
+  - Open: an attempt over the rate limit on a key without a recent failure has no tenant in its record; a flood on one key can merge the
+    attempts of another address on it; callers of a tenant with 20 or more script changes waiting wait when their tenant's share is full;
+    the bound of the queue grows by 100 units for each tenant that floods at once; `EnableAsync` of a tenant is not atomic; one early
+    hang of `WardenRespState` is unexplained.
 
 ### E11. Shared path
 

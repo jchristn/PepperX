@@ -30,14 +30,16 @@ filled in as each item lands.
   commands (100,000), source size, and how many run at once. `CONFIG` knows `busy-reply-threshold` and `lua-time-limit`.
   `Resp.Scripting.Enabled` false removes the commands.
 - **`PEPPERX.SCRIPTCONTEXT` and `PEPPERX.SCRIPTDENIALS`**, with which a proxy such as PepperX.Warden limits what the scripts of a
-  connection may do: containers, commands, channels, run time. See `docs/RESP_API.md`.
+  connection may do: containers, commands, channels, run time. The list of refusals ends with an entry `*` that counts those beyond
+  32 different ones. See `docs/RESP_API.md`.
 - **Scripts that use only their declared keys can run beside other commands** in Memory mode. This is off by default:
   `Resp.Scripting.SharedPathEnabled` turns it on. PepperX decides from the source whether a script is small and can touch nothing but
   `KEYS`; the lock scripts of redis-py and node-redlock qualify. Other scripts hold their container. See `docs/RESP_API.md`.
 - **Lua scripts and functions through PepperX.Warden**, over RESP and off by default (`scripting.enabled`). A script may run the commands
   that its caller may send directly, except the `PUBSUB` subcommands and `INFO`. Each tenant has its own scripts and libraries, which go
   when the tenant is deleted or nuked. New: the resource type `Script`, the audit event `ScriptManaged`, and the audit field `details`.
-  The built-in roles `Editor` and `Viewer` include `Script`.
+  The built-in roles `Editor` and `Viewer` include `Script`. At most 8 scripts of a connection are at the node at once, so few still run
+  after a permission is revoked.
 - **Lua scripts and functions over REST, WebSockets, and MCP**, off by default: `Resp.Scripting.AllowOnCommandInterface` and
   `Resp.Scripting.AllowOnMcp`. Such a script reaches only the container of its request. Through PepperX.Warden they run over REST and
   WebSockets when Warden's `scripting.enabled` is on too, with the caller's permissions inside the script; over MCP Warden refuses them.
@@ -54,6 +56,17 @@ filled in as each item lands.
 
 ### Changed
 
+- **Warden stores data-plane audit events in the background, in batches.** Equal events become one record with their number, and very many
+  different ones are merged. The room is divided between tenants, refused attempts on their keys and users, administrators, and requests
+  without a valid credential, and then between callers, so a flood cannot hide the records of another tenant or make it wait. Records wait
+  in memory while the database does not take them.
+- Warden: a failed sign-in is recorded with the existing key, user, or administrator that was tried, in its tenant. A tenant that a
+  request only names is recorded as `claimed tenant` in `details`.
+- Warden: tokens that are not Warden's are limited per address and then get `429`. An expired or revoked token always gets `401`. The
+  sign-in limits count an IPv6 address with its /64 network.
+- Warden, RESP: commands that read or write keys no longer wait for the answer to the `MULTI`, `EXEC`, or `DISCARD` before them, so a
+  pipeline of transactions does not cost a round trip for each.
+- Warden, RESP: `EXEC` checks every queued command again. If one is no longer permitted, nothing runs and the answer is `-EXECABORT`.
 - Fewer round trips to PostgreSQL inside `MULTI`/`EXEC` in Durable mode.
 - A write to a large hash with a search index indexes only what changed, in both modes.
 - Memory mode: when all keys that could be evicted are in use, commands and scripts that add data wait for up to a second, without
@@ -77,6 +90,9 @@ filled in as each item lands.
   old ETag and size.
 - **Warden: when several connections selected a new database at the same moment, some got `NOPERM`** and stayed in the old one. They now wait
   until it is created.
+- **Warden: a drain closed RESP connections while commands that it had read were unanswered.** It answers them first.
+- Warden: a WebSocket reply whose data has keys that differ in letter case only is delivered. 0.3.0 refuses it.
+- Warden: a tenant delete that fails no longer enables a tenant that someone else disabled meanwhile.
 - `INCRBYFLOAT` and `HINCRBYFLOAT` add in decimal, keep 64-bit integers exact, and never store an exponent.
 - Memory mode: `SCAN`, `HSCAN`, `SSCAN`, and `ZSCAN` honor `COUNT` for small collections, and their cursors fit in 32 bits. `BZMOVE` from a key
   to itself returns at once.
