@@ -73,8 +73,11 @@ filled in as each item lands.
   holding locks, before they answer `OOM`. A transaction waits for up to a second in all. Scripts that only read or delete do not wait.
 - Durable mode: what a script writes counts toward `Resp.Scripting.MaxMemoryBytes` and `MaxTotalMemoryBytes` until the commit: string
   values, published messages, and about 500 to 3,000 bytes per write or deletion. Scripts in one `MULTI` share the limit. A script that
-  writes more than about 50 MiB of strings, or flushes a large database, stops with the memory error and is undone. Use several
-  scripts, or raise `MaxMemoryBytes`.
+  writes more than about 50 MiB of strings stops with the memory error and is undone. Use several scripts, or raise `MaxMemoryBytes`.
+- Durable mode: `FLUSHDB` and `FLUSHALL` need no memory per key. They reply once the keys are deleted, and files are removed in the
+  background: 10 to 20 seconds per million keys, up to twice that on a busy machine. Containers with versions manage 700 to 1,000 keys a
+  second.
+- Durable mode: deleting a value over RESP no longer waits for its readers, and large transactions and vector sets use less memory.
 - Durable nodes check idle PostgreSQL notification connections every 15 seconds, so one that was dropped silently is replaced within about
   a minute.
 - Request history stores the SHA-1 and the size of a script instead of its source, keys, and arguments.
@@ -82,6 +85,8 @@ filled in as each item lands.
 
 ### Fixed
 
+- Durable mode: a connection to PostgreSQL that failed to close after a commit cost the reply, and could run a command such as `INCR` twice.
+- A rebuild from files no longer restores deleted hashes, lists, and other structured values that only a backup keeps.
 - **RESP connections that were open when their container was deleted kept using the deleted container**, through whichever protocol and on
   whichever node it was deleted: every write failed, and reads returned nil. They now use the new container, also in `MULTI` and scripts.
   Blocked commands go on waiting in the new container, and `EXEC` returns nil when the container of a watched key was deleted. Assigning

@@ -12,6 +12,9 @@ namespace PepperX.Core.Scripting.Host
         /// <summary>Memory to reserve, in bytes.</summary>
         internal long Bytes { get; }
 
+        /// <summary>When the caller came first. One that gave up its place for a moment keeps its turn.</summary>
+        internal long Order { get; }
+
         /// <summary>Most scripts that the caller's scope may run at once, or 0 for no limit.</summary>
         internal int ScopeLimit { get; }
 
@@ -27,9 +30,11 @@ namespace PepperX.Core.Scripting.Host
         /// </summary>
         /// <param name="bytes">Memory to reserve, in bytes.</param>
         /// <param name="scopeLimit">Most scripts of the scope, or 0.</param>
-        internal ScriptAdmissionWaiter(long bytes, int scopeLimit)
+        /// <param name="order">When it came first.</param>
+        internal ScriptAdmissionWaiter(long bytes, int scopeLimit, long order)
         {
             Bytes = bytes;
+            Order = order;
             ScopeLimit = scopeLimit;
         }
 

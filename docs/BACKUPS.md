@@ -322,6 +322,8 @@ The response is the restore result above instead of a rehydration report.
 
 `rehydrate --mode Rebuild` (rebuilding the database from extent files alone) restores live objects
 only. It does not bring back objects whose extents are `Retained`; use `--from-backup` for those.
+Keys deleted shortly before the database was lost can come back, because their files may still have been there. After a large
+`FLUSHDB` that can be all of its keys: see [Persistence and recovery](OPERATIONS.md#persistence-and-recovery).
 In a versioned container it also rebuilds noncurrent versions (see
 [Versioned containers](#versioned-containers)).
 

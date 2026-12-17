@@ -11,7 +11,7 @@ namespace PepperX.Core.Scripting.Host
     {
         #region Private-Members
 
-        private readonly Func<CancellationToken, Task<ScriptSlot>>? _Enter;
+        private Func<CancellationToken, Task<ScriptSlot>>? _Enter;
         private Action? _Release;
 
         #endregion
@@ -45,7 +45,8 @@ namespace PepperX.Core.Scripting.Host
 
         /// <summary>
         /// Give up the place while the caller waits for something else, and queue for one again. The caller must hold no lock, because
-        /// scripts that have a place can wait for it.
+        /// scripts that have a place can wait for it. It comes before callers that arrived after it, and all its time in the queue counts
+        /// toward one limit.
         /// </summary>
         /// <param name="wait">What to wait for.</param>
         /// <param name="token">Cancellation token.</param>
@@ -58,6 +59,7 @@ namespace PepperX.Core.Scripting.Host
             await wait().ConfigureAwait(false);
             if (_Enter == null) return;
             ScriptSlot place = await _Enter(token).ConfigureAwait(false);
+            _Enter = place._Enter;
             _Release = Interlocked.Exchange(ref place._Release, null);
         }
 

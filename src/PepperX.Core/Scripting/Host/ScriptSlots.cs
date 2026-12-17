@@ -76,16 +76,27 @@ namespace PepperX.Core.Scripting.Host
         public async Task<T> RunAsync<T>(Func<Task<T>> work, CancellationToken token = default)
         {
             if (work == null) throw new ArgumentNullException(nameof(work));
+            return await RunAsync(_ => work(), token).ConfigureAwait(false);
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// Run something in a slot that it may give back before it ends.
+        /// </summary>
+        /// <typeparam name="T">Result type.</typeparam>
+        /// <param name="work">Work. It gets an action that gives the slot back.</param>
+        /// <param name="token">Cancellation token for the wait.</param>
+        /// <returns>Result.</returns>
+        internal async Task<T> RunAsync<T>(Func<Action, Task<T>> work, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(work);
             SemaphoreSlim slots = _Semaphore;
             await slots.WaitAsync(token).ConfigureAwait(false);
-            try
-            {
-                return await work().ConfigureAwait(false);
-            }
-            finally
-            {
-                slots.Release();
-            }
+            using ScriptSlot slot = new ScriptSlot(() => slots.Release());
+            return await work(slot.Dispose).ConfigureAwait(false);
         }
 
         #endregion

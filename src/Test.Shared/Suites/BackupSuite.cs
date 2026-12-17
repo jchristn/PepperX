@@ -229,6 +229,69 @@ namespace Test.Shared.Suites
                 Check.False(await rig.Stack.Storage.ExistsAsync(snapshot.StorageLocation, ct), "snapshot file removed");
             });
 
+            yield return Fresh("T-BKP-11B", "A rebuild from files brings back no deleted value that only a backup keeps, also after several snapshots, and all that live", async (rig, ct) =>
+            {
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                Dictionary<string, ValueEnvelope> values = new Dictionary<string, ValueEnvelope>(StringComparer.Ordinal)
+                {
+                    { "hash", DurableTestHelper.Hash("a", "1") },
+                    { "list", DurableTestHelper.List("a", "b") },
+                    { "set", DurableTestHelper.Set("a", "b") },
+                    { "twice", DurableTestHelper.Hash("a", "1") },
+                    { "live", DurableTestHelper.Hash("a", "1") }
+                };
+                foreach (KeyValuePair<string, ValueEnvelope> pair in values) await DurableTestHelper.SeedAsync(rig.Stack.Db, c.Id, pair.Key, pair.Value, ct);
+                for (int i = 0; i < 20; i++) await DurableTestHelper.SeedAsync(rig.Stack.Db, c.Id, "many" + i, DurableTestHelper.Hash("a", "1"), ct);
+                await WriteAsync(rig, c.Name, "text", "x", ct);
+                Backup backup = await rig.Backups.CreateAsync(new BackupCreateRequest { Container = c.Name }, ct);
+
+                // A newer snapshot than the one the backup keeps.
+                Extent twice = (await rig.Stack.Db.Extents.ReadActiveAsync(c.Id, "twice", ct))!;
+                await DurableTestHelper.ExecAsync(rig.Stack.Db, "UPDATE extents SET version = version + 1, last_update_utc = now() + interval '1 second' WHERE id = @p0;", ct, twice.Id);
+                Check.True(await rig.Snapshots.WriteSnapshotAsync(twice.Id, ct), "second snapshot");
+
+                foreach (string key in new string[] { "hash", "list", "set", "twice", "text" }) Check.True(await rig.Stack.Deletes.DeleteAsync(c.Name, key, ct), key + " deleted");
+                // Reclaimed together.
+                await DurableTestHelper.ExecAsync(rig.Stack.Db, "UPDATE extents SET state = 'Deleting' WHERE state = 'Active' AND convert_from(object_key, 'UTF8') LIKE 'many%';", ct);
+                await rig.Stack.Janitor.RunOnceAsync(ct);
+                Check.Equal(0L, await CountAsync(rig, "SELECT count(*) FROM extents WHERE state = 'Deleting';"), "all reclaimed");
+                Check.Equal(25L, await CountAsync(rig, "SELECT count(*) FROM extents WHERE state = 'Retained';"), "retained");
+
+                string database = await PostgresTestFixture.CreateDatabaseAsync(ct);
+                try
+                {
+                    await using IMetadataDatabaseDriver fresh = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(database), null, ct);
+                    RehydrationReport report = await new RehydrationService(fresh, rig.Stack.Storage).RehydrateAsync(RehydrationModeEnum.Rebuild, ct);
+                    Check.True(report.Success, "rebuilt");
+                    Check.True(await fresh.Extents.ReadActiveAsync(c.Id, "live", ct) != null, "the value that was not deleted");
+                    List<string> back = new List<string>(values.Keys);
+                    for (int i = 0; i < 20; i++) back.Add("many" + i);
+                    back.Add("text");
+                    back.Remove("live");
+                    foreach (string key in back) Check.True(await fresh.Extents.ReadActiveAsync(c.Id, key, ct) == null, key + " stays deleted");
+                }
+                finally
+                {
+                    await PostgresTestFixture.DropDatabaseAsync(database, ct);
+                }
+
+                // The marks do not hinder a restore, and what it restores comes back from its own files.
+                await rig.Backups.RestoreAsync(backup.Id, new BackupRestoreRequest { ClearTarget = true }, ct);
+                Extent restored = (await rig.Stack.Db.Extents.ReadActiveAsync(c.Id, "hash", ct))!;
+                Check.True(await rig.Snapshots.WriteSnapshotAsync(restored.Id, ct), "snapshot of a restored value");
+                database = await PostgresTestFixture.CreateDatabaseAsync(ct);
+                try
+                {
+                    await using IMetadataDatabaseDriver fresh = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(database), null, ct);
+                    await new RehydrationService(fresh, rig.Stack.Storage).RehydrateAsync(RehydrationModeEnum.Rebuild, ct);
+                    Check.True(await fresh.Extents.ReadActiveAsync(c.Id, "hash", ct) != null, "a restored value is rebuilt");
+                }
+                finally
+                {
+                    await PostgresTestFixture.DropDatabaseAsync(database, ct);
+                }
+            });
+
             yield return Shared("T-BKP-12", "Container delete keeps covered extents Retained, their files present, and the directory", async (rig, ct) =>
             {
                 ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);

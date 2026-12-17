@@ -193,7 +193,8 @@ destroys a version silently:
 
 `FLUSHDB` and `FLUSHALL` on a versioned container therefore add one marker per key and free no space:
 the container reads as empty, and every value it held is still recoverable. They run in batches, so
-flushing a large versioned container takes time proportional to its key count. In Durable mode the
+flushing a large versioned container takes time proportional to its key count: in Durable mode about
+700 to 1,000 keys a second, far slower than an unversioned one. In Durable mode the
 batches run inside the command's one transaction, so a versioned `FLUSHDB` is atomic, as in Redis: it
 either marks every key or changes nothing. To actually free the space, delete versions by ID, let
 retention remove them, or delete the container.

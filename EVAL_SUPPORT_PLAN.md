@@ -459,6 +459,13 @@ Document these in `docs/RESP_API.md`; add to the list only with the maintainer's
 5. `SCRIPT DEBUG` is refused.
 6. Local variables of a function library do not keep their values between calls. Each `FCALL` starts with the values that the
    library had when it was loaded. Redis keeps them in the process until a restart. (Accepted by the maintainer, 2026-12-16.)
+7. The last digit of `^` can differ (about 0.2% of random powers in the Alpine image), because the C libraries round differently.
+8. `#` of a table with holes can differ after the table has grown. Lua leaves the value open.
+9. In Durable mode, what a script writes counts toward its memory limit until the commit: about 50 MiB of strings at the default 64 MiB.
+10. What one command returns to a script counts toward the same limit: about 225,000 items of 100 bytes at the default.
+11. Extreme requests are refused: more than 67,108,864 empty time-series rows per series, and random-member counts below -1,073,741,823.
+
+Numbers 7 to 11 were accepted by the maintainer on 2026-12-17.
 
 ## Atomicity and isolation
 
@@ -1416,7 +1423,7 @@ Log:
   - Afterwards: a constructor sizes its array as Lua 5.1 does (300,000 items: 0.25 s, about 12 s before), and `SORT ... ALPHA` compares up
     to a NUL as Redis does (T-SFZ-27 and 28). 411 of 411 cases in the affected suites pass against Redis on amd64.
   - The references are from amd64. Against an arm64 Redis, the NaN, `ldexp`, and geo cases fail because Redis itself answers differently.
-  - **For the maintainer to decide** (new accepted differences): the last digit of `^` (75 of 40,000 random powers in the Alpine image,
+  - **Accepted by the maintainer, 2026-12-17**: the last digit of `^` (75 of 40,000 random powers in the Alpine image,
     0.2%; the C libraries round ties differently), and `#` of a table with holes after it has grown (223 of 3,000 random cases made
     to provoke it; Lua leaves the value open).
   - Open: one early mismatch that was not reproduced (seed 5853546); a kill for another node answers `NOTBUSY` after 1 s when
@@ -1529,9 +1536,14 @@ Log:
     (3,005 ms before, 1,003 after); a script could not be killed after a failed commit; lost locks used up the attempts for other conflicts.
   - What a Durable script holds until the commit (string values, messages, events, rows of deleted keys) counts toward `MaxMemoryBytes` and
     `MaxTotalMemoryBytes`, shared by all scripts of a `MULTI`. Replaced and deleted values are freed at once. 300 MiB written: peak heap
-    338 to 59 MiB (300 keys, stopped) and 303 to 12 MiB (one key). By calculation, `FLUSHDB` in a Durable script stops above roughly 35,000
-    keys. `VADD` in scripts no longer keeps a copy of the set per call. Open: large values built by plain `SETRANGE` in a `MULTI` have no
-    such limit. Independent review: no data loss, leak, or wrong reply; all five commits fit.
+    338 to 59 MiB (300 keys, stopped) and 303 to 12 MiB (one key).
+    `VADD` in scripts no longer keeps a copy of the set per call. Independent review: no data loss, leak, or wrong reply.
+  - 2026-12-17: `FLUSHDB` of 1,000,000 keys replies after about 16 s in a script and in `MULTI`; files are removed in the background.
+    Places and memory are free at the commit. Waiting for a place has one limit in all. Transactions keep less in memory (300 `VADD` in a
+    `MULTI`: 47 s before, 1.6 s after). Independent review: 54 rounds of `kill -9` on two nodes and 300 random rounds against Redis without
+    a lost write, a returning key, or an orphan; two faults and five smaller ones found, six fixed (T-SRAC-18 to 21, T-BKP-11B).
+    Open: a rebuild from files alone can revive flushed keys whose files are not yet removed (documented); versioned containers flush key
+    by key; a string restored from a backup shares a marked file, so a rebuild from files might miss it (read in the code, to be tested).
   - Open: `WARDEN.md`, the trial through Warden, its report in `user-testing/`, and the version in the README and Docker Hub pages.
 
 ## Rollout

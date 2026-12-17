@@ -98,12 +98,24 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string LockForReclaimWhere = " FROM extents WHERE id = @id FOR UPDATE;";
 
         /// <summary>
-        /// Lock several dead string rows for reclaiming together, leaving out those another session holds, those a backup or
-        /// a restored row references, and those that share another extent's file: each of these is reclaimed on its own. The
-        /// column list is prepended by the caller. Parameter <c>@ids</c>.
+        /// Lock several dead rows for reclaiming together, leaving out those another session holds. The column list is prepended by
+        /// the caller. Parameter <c>@ids</c>.
         /// </summary>
         internal static readonly string LockManyForReclaimWhere =
-            " FROM extents WHERE id = ANY(@ids) AND state IN ('Deleting', 'Pending') AND value_type = 0 AND file_extent_id IS NULL ORDER BY id FOR UPDATE SKIP LOCKED;";
+            " FROM extents WHERE id = ANY(@ids) AND state IN ('Deleting', 'Pending') ORDER BY id FOR UPDATE SKIP LOCKED;";
+
+        /// <summary>
+        /// Containers with rows that wait to be destroyed.
+        /// </summary>
+        internal const string TombstoneContainers = "SELECT DISTINCT container_id FROM extents WHERE state = 'Deleting';";
+
+        /// <summary>
+        /// Rows of a container that wait to be destroyed, in the order of an index, from a position on. The column list is prepended by
+        /// the caller. Parameters <c>@cid</c>, <c>@key</c>, <c>@id</c>, <c>@leased</c> (false leaves out what is being read), <c>@limit</c>.
+        /// </summary>
+        internal const string TombstonesWhere =
+            " FROM extents e WHERE container_id = @cid AND state = 'Deleting' AND (object_key, id) > (@key, @id) " +
+            "AND (@leased OR NOT EXISTS (SELECT 1 FROM extent_read_leases l WHERE l.extent_id = e.id AND l.expires_utc > now())) ORDER BY object_key, id LIMIT @limit;";
 
         /// <summary>
         /// The referenced ones among locked rows. Parameter <c>@ids</c>.
@@ -143,6 +155,20 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// </summary>
         internal const string ReleaseSnapshotsReturning =
             "UPDATE extents SET state = 'Deleting', last_update_utc = now() WHERE source_extent_id = @id AND state = 'Snapshot' RETURNING ";
+
+        /// <summary>
+        /// Release the current snapshots of several values that are going away; the column list is appended by the caller. Parameter
+        /// <c>@ids</c>.
+        /// </summary>
+        internal const string ReleaseSnapshotsOfManyReturning =
+            "UPDATE extents SET state = 'Deleting', last_update_utc = now() WHERE source_extent_id = ANY(@ids) AND state = 'Snapshot' RETURNING ";
+
+        /// <summary>
+        /// The end of a query for retained snapshots that only backups need: no row shares their files, so no version of a value is in
+        /// them. A condition on <c>e</c> follows.
+        /// </summary>
+        internal const string ForBackupsOnlyWhere =
+            " FROM extents e WHERE e.state = 'Retained' AND e.source_extent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM extents fr WHERE fr.file_extent_id = e.id) AND ";
 
         /// <summary>
         /// Release a retained extent whose last reference went away; the column list is appended by the caller.

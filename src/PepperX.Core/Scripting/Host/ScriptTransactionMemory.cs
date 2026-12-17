@@ -17,6 +17,9 @@ namespace PepperX.Core.Scripting.Host
         /// </summary>
         internal long HeldBytes { get; private set; } = 0;
 
+        /// <summary>Releases what the transaction can do without. Called before a script is stopped for want of memory. Or null.</summary>
+        internal Action? Spare { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -44,6 +47,7 @@ namespace PepperX.Core.Scripting.Host
             _Pool = limits.Pool;
             _Covered = LuaBudget.FirstReservation(limits.MaxMemoryBytes);
             _Budget.Adopt(_Reserved);
+            _Budget.Spare = () => Spare?.Invoke();
             _Reserved = 0;
             if (HeldBytes > 0) _Budget.Hold(HeldBytes);
         }
@@ -54,6 +58,7 @@ namespace PepperX.Core.Scripting.Host
         internal void Leave()
         {
             if (_Budget == null) return;
+            _Budget.Spare = null;
             _Reserved = _Budget.HandOver(HeldBytes - _Covered);
             _Budget = null;
         }
@@ -66,6 +71,18 @@ namespace PepperX.Core.Scripting.Host
         {
             HeldBytes += bytes;
             _Budget?.Hold(bytes);
+        }
+
+        /// <summary>
+        /// Count memory that the transaction can do without, if there is plenty left.
+        /// </summary>
+        /// <param name="bytes">Bytes.</param>
+        /// <returns>False when nothing was counted.</returns>
+        internal bool TryAdd(long bytes)
+        {
+            if (_Budget == null || !_Budget.TryHold(bytes)) return false;
+            HeldBytes += bytes;
+            return true;
         }
 
         /// <summary>

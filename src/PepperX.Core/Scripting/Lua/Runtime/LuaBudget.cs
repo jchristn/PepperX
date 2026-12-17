@@ -283,8 +283,14 @@ internal sealed class LuaBudget
         {
             if (pending < limit)
                 Measure(pending);
-            // Keep a margin of a tenth: near the limit each measurement then pays for itself.
-            if (pending >= limit || used > limit - (limit / 10) || (pool != null && !Reserve()))
+            var over = IsOver(pending);
+            if (over && Spare != null && pending < limit)
+            {
+                Spare();
+                Measure(pending);
+                over = IsOver(pending);
+            }
+            if (over)
                 Reason = LuaAbortReason.Memory;
         }
         if (Reason != LuaAbortReason.None)
@@ -294,6 +300,36 @@ internal sealed class LuaBudget
         }
         if (ticks < 0)
             CheckLimits();
+    }
+
+    // Keep a margin of a tenth: near the limit each measurement then pays for itself.
+    bool IsOver(long pending) => pending >= limit || used > limit - (limit / 10) || (pool != null && !Reserve());
+
+    /// <summary>Releases held memory that the host can do without. Called before the script is stopped for want of memory.</summary>
+    internal Action? Spare { get; set; }
+
+    /// <summary>
+    /// Count memory as <see cref="Hold"/> does, for something that is not needed, unless that would take the script over half of its
+    /// limit or the pool has no room. Never stops the script.
+    /// </summary>
+    internal bool TryHold(long bytes)
+    {
+        if (Reason != LuaAbortReason.None || bytes > limit / 2)
+            return false;
+        if (used > (limit / 2) - bytes)
+            Measure(0);
+        if (used > (limit / 2) - bytes)
+            return false;
+        held += bytes;
+        used += bytes;
+        if (used <= threshold)
+            return true;
+        threshold = Math.Min(limit, Math.Max(used * 2, limit / 4));
+        if (pool == null || Reserve())
+            return true;
+        held -= bytes;
+        used -= bytes;
+        return false;
     }
 
     /// <summary>

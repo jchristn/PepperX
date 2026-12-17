@@ -2,6 +2,7 @@ namespace PepperX.Core.Scripting.Host
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Exceptions;
@@ -51,6 +52,7 @@ namespace PepperX.Core.Scripting.Host
         private readonly LinkedList<string> _Turns = new LinkedList<string>();
         private volatile int _MaxConcurrent;
         private int _Running = 0;
+        private long _Arrivals = 0;
 
         #endregion
 
@@ -77,15 +79,40 @@ namespace PepperX.Core.Scripting.Host
         /// <param name="scope">Script scope.</param>
         /// <param name="scopeLimit">Most scripts that the scope may run at once, or 0 for no limit.</param>
         /// <param name="bytes">Memory to reserve until the slot is disposed, in bytes.</param>
-        /// <param name="patience">Longest wait, or zero to wait without end.</param>
+        /// <param name="patience">Longest wait, or zero to wait without end. It includes waiting again after <see cref="ScriptSlot.LeaveWhileAsync"/>.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The slot.</returns>
         /// <exception cref="ScriptBusyException">No slot became free in time.</exception>
-        internal async Task<ScriptSlot> EnterAsync(string scope, int scopeLimit, long bytes, TimeSpan patience, CancellationToken token)
+        internal Task<ScriptSlot> EnterAsync(string scope, int scopeLimit, long bytes, TimeSpan patience, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(scope);
+            return QueueAsync(scope, scopeLimit, bytes, patience, Interlocked.Increment(ref _Arrivals), TimeSpan.Zero, token);
+        }
+
+        /// <summary>
+        /// Give back memory that was counted outside of a slot, and let waiting callers in.
+        /// </summary>
+        /// <param name="bytes">Size.</param>
+        internal void Release(long bytes)
+        {
+            lock (_Sync)
+            {
+                Memory.Release(bytes);
+                Admit();
+            }
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        // A caller that gives up its place and comes back has the order and the waiting time of before.
+        private async Task<ScriptSlot> QueueAsync(string scope, int scopeLimit, long bytes, TimeSpan patience, long order, TimeSpan queued, CancellationToken token)
+        {
             token.ThrowIfCancellationRequested();
-            ScriptAdmissionWaiter waiter = new ScriptAdmissionWaiter(bytes, scopeLimit);
+            long start = Stopwatch.GetTimestamp();
+            TimeSpan left = patience == TimeSpan.Zero ? Timeout.InfiniteTimeSpan : patience > queued ? patience - queued : TimeSpan.Zero;
+            ScriptAdmissionWaiter waiter = new ScriptAdmissionWaiter(bytes, scopeLimit, order);
             LinkedListNode<ScriptAdmissionWaiter> node;
             lock (_Sync)
             {
@@ -95,7 +122,9 @@ namespace PepperX.Core.Scripting.Host
                     _Scopes[scope] = owner;
                 }
                 if (owner.Waiting.Count == 0) _Turns.AddLast(scope);
-                node = owner.Waiting.AddLast(waiter);
+                LinkedListNode<ScriptAdmissionWaiter>? before = owner.Waiting.Last;
+                while (before != null && before.Value.Order > order) before = before.Previous;
+                node = before == null ? owner.Waiting.AddFirst(waiter) : owner.Waiting.AddAfter(before, waiter);
                 Admit();
             }
 
@@ -103,7 +132,7 @@ namespace PepperX.Core.Scripting.Host
             {
                 try
                 {
-                    await waiter.Admitted.Task.WaitAsync(patience == TimeSpan.Zero ? Timeout.InfiniteTimeSpan : patience, token).ConfigureAwait(false);
+                    await waiter.Admitted.Task.WaitAsync(left, token).ConfigureAwait(false);
                 }
                 catch (Exception e) when (e is TimeoutException || e is OperationCanceledException)
                 {
@@ -131,25 +160,9 @@ namespace PepperX.Core.Scripting.Host
                 }
             }
 
-            return new ScriptSlot(() => Leave(scope, bytes), again => EnterAsync(scope, scopeLimit, bytes, patience, again));
+            queued += Stopwatch.GetElapsedTime(start);
+            return new ScriptSlot(() => Leave(scope, bytes), again => QueueAsync(scope, scopeLimit, bytes, patience, order, queued, again));
         }
-
-        /// <summary>
-        /// Give back memory that was counted outside of a slot, and let waiting callers in.
-        /// </summary>
-        /// <param name="bytes">Size.</param>
-        internal void Release(long bytes)
-        {
-            lock (_Sync)
-            {
-                Memory.Release(bytes);
-                Admit();
-            }
-        }
-
-        #endregion
-
-        #region Private-Methods
 
         private void Leave(string scope, long bytes)
         {

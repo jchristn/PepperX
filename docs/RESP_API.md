@@ -574,9 +574,15 @@ front PepperX, leave it off.
   key; in Durable mode it is an estimate.
 - **`FLUSHDB [ASYNC|SYNC]`** deletes every key in the current container. `FLUSHALL [ASYNC|SYNC]`
   deletes every key in every container that maps to a RESP database. Both drop the container's search
-  indexes too, as Redis does. In Durable mode this is a real delete through the usual delete path, so
-  it takes time proportional to the number of keys; `ASYNC` is accepted and the flush still finishes
-  before the reply.
+  indexes too, as Redis does. In Durable mode it takes time proportional to the number of keys, about 10 to 20
+  seconds for a million, and up to twice that on a busy machine. When the reply comes, all keys are gone and their events are sent. Their files and rows
+  are then removed in the background, about 4,000 a second, so disk space becomes free a little later. That holds with
+  `ASYNC`, with `SYNC`, in scripts, and in `MULTI`. In a script the flush counts toward `MaxDurationMs`.
+  A [versioned container](VERSIONING.md) is much slower, because each key gets a delete marker: about 700 to 1,000 keys a
+  second. With the default `MaxDurationMs` of 30 seconds, a script can flush about 20,000 such keys; with more it is stopped and
+  nothing is deleted. Send `FLUSHDB` outside of a script then.
+  If PostgreSQL ends the connection while the events are sent, the node reads the rest again for up to 30 seconds. Events are lost
+  if PostgreSQL stays away longer, if the node stops, or for keys whose rows another node has removed by then.
 - **`LASTSAVE`** returns the node's start time. There is no `SAVE` or `BGSAVE`.
 
 ### Strings
@@ -919,7 +925,9 @@ data between Redis and PepperX; see [`MEMORY_MODE.md`](MEMORY_MODE.md#moving-a-w
   one PostgreSQL transaction holding every key's advisory lock, so it is atomic and isolated across
   nodes. The string files the queue writes are flushed to disk together, in parallel, just before the
   transaction commits (as are those of a multi-key command such as `MSET`); a 1,000-`SET` `EXEC` takes
-  about 3 to 4.5 s on a laptop, most of it one PostgreSQL round trip after another.
+  about 3 to 4.5 s on a laptop, most of it one PostgreSQL round trip after another. When the queue's
+  strings exceed 64 MiB in memory, the oldest go to their files at once, and their files are removed
+  again if the transaction fails.
 - A command that fails to queue (unknown command, wrong arity) aborts the transaction with
   `EXECABORT`; a runtime error is returned in its slot and the other commands still run, as in Redis.
   `EXEC` with the wrong arity also aborts.
@@ -1049,12 +1057,12 @@ Things to know when you write scripts:
   kind of conflict, such as a changed key, for the fourth time; lost locks do not count for that.
 - `PUBLISH` in a script sends the message when the script's writes are final. In Durable mode a stopped script sends nothing.
 - In Durable mode, what a script writes stays in memory until the commit, so it counts toward `MaxMemoryBytes` and
-  `MaxTotalMemoryBytes` until then: string values, published messages, and about 500 to 3,000 bytes for each write, deletion, or
-  flushed key. Elements of hashes, lists, and the other structured types go to PostgreSQL at once and do not count. Only
+  `MaxTotalMemoryBytes` until then: string values, published messages, and about 500 to 3,000 bytes for each write or
+  deletion. `FLUSHDB` and `FLUSHALL` need no memory for the keys that they delete, except in containers that keep versions. Elements of hashes, lists, and the other structured types go to PostgreSQL at once and do not count. Only
   what is still needed counts: a string that the script replaces or deletes again is freed, unless the container keeps versions. In
   `MULTI`, all scripts share one `MaxMemoryBytes` for this. Plain commands in the `MULTI` do not count. Over the limit, the script is
   stopped, `pcall` cannot catch that, and everything is undone. With the default of 64 MiB, a script can write about 50 MiB of strings.
-  To write more, use several scripts or raise `MaxMemoryBytes`. To empty a large database, send `FLUSHDB` outside of scripts. In
+  To write more, use several scripts or raise `MaxMemoryBytes`. In
   Memory mode the values are data of the database at once and count toward `maxmemory` instead.
 - `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every node. In Durable
   mode it works until the commit, also while a script waits for keys or is about to run again. The same holds for `FUNCTION KILL`, and
@@ -1066,7 +1074,8 @@ Things to know when you write scripts:
   `OOM` at its first write, unless it has the flag `allow-oom`. With an eviction policy that finds keys to evict it does not get `OOM`.
   When all keys that could be evicted are in use, for example by a long script in another database, commands and scripts that add data wait
   for up to a second, without holding locks, and only then get `OOM`. A transaction waits for up to a second in all, from its first command
-  to the end of `EXEC`. A script waits before it starts, and other scripts run meanwhile. These scripts do not wait: `EVAL_RO`, `EVALSHA_RO`, and `FCALL_RO`, the flags
+  to the end of `EXEC`. A script waits before it starts, and other scripts run meanwhile. After the wait it needs a free place again, ahead
+  of scripts that came later. All its waits for a place together last `BusyReplyThresholdMs` at most. These scripts do not wait for memory: `EVAL_RO`, `EVALSHA_RO`, and `FCALL_RO`, the flags
   `no-writes` and `allow-oom`, and scripts without a `#!` line whose source names every command as a string and no command that adds
   data. Such scripts may read and delete.
 - `SCRIPT DEBUG YES` and `SYNC` are refused. There is no debugger.
@@ -1265,6 +1274,7 @@ Both modes:
 - Scripts: a script blocks its container or its keys instead of the server, and has limits for time, memory, and commands
   ([Lua scripts](#lua-scripts)). Local variables of a function library start again with each call. `pairs` and `cjson.encode` go
   through a table in the order in which its keys were added. There is no script debugger, and bytecode (`string.dump`) is refused.
+  `^` can differ in the last digit, and `#` of a table with holes can give another of the lengths that Lua allows.
 - `FT.*` indexes are per container: they are created in database 0 and only visible from database 0.
   `FT.SUG*` is refused; see [`SEARCH.md`](SEARCH.md#differences-from-redis) for the rest.
 - Keyspace notification flags `o`, `c`, and `m` produce no events, and neither do the flags for hash fields (`S`, `T`, `I`, and

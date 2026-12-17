@@ -192,7 +192,9 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc/>
         public void Dispose()
         {
-            // The engine owns no connections between calls; the drivers and services belong to the server.
+            // The engine owns no connections between calls; the drivers and services belong to the server. Only what it left to be
+            // destroyed is still at work.
+            Deletes.Sweeper.Dispose();
         }
 
         #endregion
@@ -283,7 +285,8 @@ namespace PepperX.Core.Database.Postgresql
             {
                 PostgresqlEngineSession? done = null;
                 T result = default!;
-                await using (NpgsqlConnection connection = await Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+                NpgsqlConnection connection = await Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false);
+                await using (new PostgresqlConnectionScope(connection, LogDebug).ConfigureAwait(false))
                 {
                     NpgsqlTransaction tx = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, token).ConfigureAwait(false);
                     PostgresqlEngineSession session = new PostgresqlEngineSession(this, connection, tx, false);
@@ -301,8 +304,9 @@ namespace PepperX.Core.Database.Postgresql
                         // Not cancellable: a caller that gives up during COMMIT would leave its outcome unknown.
                         await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         committed = true;
-                        await tx.DisposeAsync().ConfigureAwait(false);
                         done = session;
+                        session.ReleaseValues();
+                        await session.ReadBackAfterCommitAsync().ConfigureAwait(false);
                     }
                     catch (Exception ex) when (!committed && attempt < RetriesAfter(locked) && IsTransient(ex))
                     {
@@ -339,14 +343,31 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Destroy a tombstoned extent (file, read-lease drain, row purge with member rows by cascade).
+        /// Destroy a tombstoned extent in the background, once nobody reads it any more.
         /// </summary>
         /// <param name="tomb">Tombstoned row.</param>
-        /// <returns>Task.</returns>
-        internal Task DestroyAsync(Extent tomb)
+        internal void DestroyLater(Extent tomb)
         {
-            return Deletes.FinishTombstonedAsync(tomb, CancellationToken.None);
+            using (ExecutionContext.SuppressFlow())
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Deletes.FinishTombstonedAsync(tomb, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        LogDebug("destroying extent " + tomb.Id + " is left to the janitor: " + ex.Message);
+                    }
+                });
+            }
         }
+
+        /// <summary>
+        /// Whether anybody gets events.
+        /// </summary>
+        internal bool PublishesEvents => _Events != null && _Events.Active;
 
         /// <summary>
         /// Publish an event.
