@@ -1034,7 +1034,7 @@ Things to know when you write scripts:
   but `TIME` and `math.random` give other values each time. Declaring every key in `KEYS` avoids most conflicts. From the
   fourth run on, such scripts run one after another. A script that still gets no lock after 14 runs answers
   `ERR the script could not run because of conflicting transactions; retry`, and nothing was written. So does one that meets another
-  kind of conflict, such as a changed key, four times.
+  kind of conflict, such as a changed key, for the fourth time; lost locks do not count for that.
 - `PUBLISH` in a script sends the message when the script's writes are final. In Durable mode a stopped script sends nothing.
   There the messages count toward `MaxMemoryBytes` until the commit, together with those of earlier scripts in the same `MULTI`.
 - `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every node. In Durable

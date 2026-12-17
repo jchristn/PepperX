@@ -214,8 +214,9 @@ namespace PepperX.Core.Database.Postgresql
         /// one before it asked for up front, in ascending order, so locks found out of order once are not a second time.
         /// Scripts give way to others (<see cref="PostgresqlEngineSession.GivesWay"/>). After <see cref="ConflictRetries"/> they run one
         /// after another under a lock that they share, so they no longer get in each other's way, and each attempt knows more of the
-        /// locks before it starts. Losing a lock then does not end them, up to a limit that only its last attempt reaches. That one
-        /// waits without giving way.
+        /// locks before it starts. Losing a lock then does not end them, up to a limit for all attempts together. Other conflicts are
+        /// counted on their own and have the same limit as without scripts. The last attempt that the limit allows waits without
+        /// giving way.
         /// </summary>
         /// <param name="context">Context (its clock, when set, is used for every attempt).</param>
         /// <param name="declared">Lock ids known before the start, ascending.</param>
@@ -229,6 +230,8 @@ namespace PepperX.Core.Database.Postgresql
         private async Task<T> RunTransactionAttemptsAsync<T>(DataTypeContext context, long[] declared, bool script, bool hasScripts, Func<PostgresqlEngineSession, Task<TransactionOutcome<T>>> body, Func<bool>? committing, Action? commitFailed, CancellationToken waitToken, CancellationToken token)
         {
             HashSet<long> known = new HashSet<long>(declared);
+            // Conflicts other than a lost lock. The script lock does not prevent those.
+            int others = 0;
             for (int attempt = 0; ; attempt++)
             {
                 PostgresqlEngineSession? done = null;
@@ -267,8 +270,9 @@ namespace PepperX.Core.Database.Postgresql
                         await tx.DisposeAsync().ConfigureAwait(false);
                         done = session;
                     }
-                    catch (Exception ex) when (!committed && attempt < (!hasScripts ? RetriesAfter(locked) : IsLockConflict(ex) ? ScriptLockRetries() : _ConflictRetries) && IsTransient(ex))
+                    catch (Exception ex) when (!committed && attempt < (hasScripts ? ScriptLockRetries() : RetriesAfter(locked)) && IsTransient(ex) && (!hasScripts || IsLockConflict(ex) || others < _ConflictRetries))
                     {
+                        if (!IsLockConflict(ex)) others++;
                         known.UnionWith(session.RequestedLocks);
                         await RollbackAsync(tx, session).ConfigureAwait(false);
                         // Once it is undone, because a kill is answered from here on.

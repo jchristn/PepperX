@@ -9,6 +9,7 @@ namespace Test.Shared.Suites
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using Npgsql;
     using PepperX.Core.Database.Postgresql;
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
@@ -206,6 +207,33 @@ namespace Test.Shared.Suites
                 Check.Equal(Conflict, thrown?.Message ?? "(nothing)", "reply");
                 Check.Equal("0,0,0,1", String.Join(",", scriptLocks), "who held the script lock");
                 Check.Equal(null, await n.GetAsync(1, 0, "k", ct), "nothing was written");
+            }));
+
+            cases.Add(DurableNodePair.Case(SuiteId, "E5.3-MixedConflicts", "Lost locks do not use up a script's attempts after other conflicts, and all attempts together are limited", async (n, ct) =>
+            {
+                // L is a lost lock, C another conflict. Each stands for one attempt that fails.
+                foreach (string plan in new string[] { "LLLC", "LLLCCC", "CCCL", "CLCLCLLLLLLLL", "LLLCCCC", "CCCC", "LLLLLLLLLLLCCC" })
+                {
+                    int runs = 0;
+                    bool succeeds = plan.Count(c => c == 'C') < 4 && plan.Length < 14;
+                    string outcome = "ok";
+                    try
+                    {
+                        await RunAsync(n, 0, ct, async (s, t) =>
+                        {
+                            runs++;
+                            await s.ExecuteAsync(Parse("SET", "k", plan), t);
+                            if (s.Attempt >= plan.Length) return CommandReply.Ok;
+                            throw s.Abort(plan[s.Attempt] == 'L' ? new PostgresException("injected", "ERROR", "ERROR", "40P01") : new ConcurrentModificationException("injected"));
+                        });
+                    }
+                    catch (CommandException ex)
+                    {
+                        outcome = ex.Message;
+                    }
+                    Check.Equal(succeeds ? "ok" : Conflict, outcome, plan + " after " + runs + " runs");
+                    Check.Equal(plan.Length + (succeeds ? 1 : 0), runs, plan + ", runs");
+                }
             }));
 
             cases.Add(DurableNodePair.Case(SuiteId, "E5.3-LastAttempt", "A script under the script lock does not lose to a script, MSET, or MULTI that holds what it wants and waits for what it has", async (n, ct) =>
