@@ -1,0 +1,263 @@
+namespace Test.Shared.Suites.Warden
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Globalization;
+    using System.IO;
+    using System.Text;
+    using System.Threading.Tasks;
+
+    /// <summary>
+    /// One random sequence of commands that change, or try to change, the state of a tenant's RESP connection. After every
+    /// step it compares Warden's view with the node's real state, and checks that no reply shows the canary that only other
+    /// containers have.
+    /// </summary>
+    public sealed class WardenRespStateModel
+    {
+        /// <summary>
+        /// The canary's value in the node's database 0 and in the other tenant's containers.
+        /// </summary>
+        public const string Secret = "canary-of-someone-else";
+
+        /// <summary>
+        /// Containers that the sequences select. Each has the key <c>marker</c> with its own name.
+        /// </summary>
+        public static IReadOnlyList<string> Containers { get; } = new string[] { "resp0", "resp1", "files" };
+
+        private const string _NotInMulti = "-ERR Command not allowed inside a transaction";
+
+        private readonly WardenRespFixture _Fixture;
+        private readonly string _TenantId;
+        private readonly string[] _Tokens;
+        private readonly Random _Random;
+        private readonly HashSet<string>[] _Names = new HashSet<string>[] { new HashSet<string>(), new HashSet<string>(), new HashSet<string>() };
+        private readonly List<string> _Log = new List<string>();
+        private readonly int _Seed;
+        private int _Nonce = 0;
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="fixture">Warden and node.</param>
+        /// <param name="tenantId">Tenant.</param>
+        /// <param name="editor">Token of a user who may write.</param>
+        /// <param name="viewer">Token of a user who may only read.</param>
+        /// <param name="seed">Seed. The same seed gives the same sequence.</param>
+        public WardenRespStateModel(WardenRespFixture fixture, string tenantId, string editor, string viewer, int seed)
+        {
+            _Fixture = fixture ?? throw new ArgumentNullException(nameof(fixture));
+            _TenantId = tenantId;
+            _Tokens = new string[] { editor, viewer };
+            _Seed = seed;
+            _Random = new Random(seed);
+        }
+
+        /// <summary>
+        /// Run.
+        /// </summary>
+        /// <param name="steps">Steps. A step is one command or one pipeline.</param>
+        /// <returns>What went wrong, with the commands before it, or null.</returns>
+        public async Task<string?> RunAsync(int steps)
+        {
+            try
+            {
+                return await StepsAsync(steps).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is InvalidOperationException || e is IOException || e is TimeoutException)
+            {
+                return Fail(e.Message);
+            }
+        }
+
+        private async Task<string?> StepsAsync(int steps)
+        {
+            using (RespPushClient node = await _Fixture.NodeAsync().ConfigureAwait(false))
+            using (RespPushClient client = await _Fixture.AuthenticatedAsync(_Tokens[_Seed % 4 == 3 ? 1 : 0]).ConfigureAwait(false))
+            {
+                client.ReplyTimeout = TimeSpan.FromSeconds(10);
+                string id = RespClientFields.Parse(await client.CommandAsync("CLIENT", "INFO").ConfigureAwait(false))["id"];
+                for (int step = 0; step < steps; step++)
+                {
+                    string? failure;
+                    if (_Random.Next(40) == 0)
+                    {
+                        _Log.Add("RESET");
+                        if (await client.CommandAsync("RESET").ConfigureAwait(false) != "+RESET\r\n") return Fail("RESET failed");
+                        foreach (HashSet<string> set in _Names) set.Clear();
+                        if (await client.CommandAsync("AUTH", _Tokens[0]).ConfigureAwait(false) != "+OK\r\n") return Fail("AUTH after RESET failed");
+                        id = RespClientFields.Parse(await client.CommandAsync("CLIENT", "INFO").ConfigureAwait(false))["id"];
+                        continue;
+                    }
+
+                    List<byte[][]> batch = new List<byte[][]>();
+                    int count = _Random.Next(2) == 0 ? 1 : _Random.Next(2, 6);
+                    for (int i = 0; i < count; i++) batch.Add(Next());
+                    _Log.Add(Describe(batch));
+                    foreach (byte[][] args in batch) await client.SendAsync(args).ConfigureAwait(false);
+                    foreach (byte[][] args in batch)
+                    {
+                        failure = await ReadAsync(client, args).ConfigureAwait(false);
+                        if (failure != null) return Fail(failure);
+                    }
+
+                    failure = await CompareAsync(client, node, id).ConfigureAwait(false);
+                    if (failure != null) return Fail(failure);
+                }
+            }
+
+            return null;
+        }
+
+        private async Task<string?> CompareAsync(RespPushClient client, RespPushClient node, string id)
+        {
+            Dictionary<string, string> real = RespClientFields.Find(await node.CommandAsync("CLIENT", "LIST").ConfigureAwait(false), id);
+            bool multi = real["multi"] != "-1";
+
+            // Asking inside a transaction makes Warden abort it, so most transactions are left alone.
+            if (multi && _Random.Next(4) != 0) return null;
+            await client.SendAsync("CLIENT", "INFO").ConfigureAwait(false);
+            string info = await FrameAsync(client).ConfigureAwait(false);
+            if (info.StartsWith(_NotInMulti, StringComparison.Ordinal)) return multi ? null : "Warden is in MULTI, the node is not";
+            if (!info.Contains("id=", StringComparison.Ordinal)) return "CLIENT INFO answered " + info;
+            Dictionary<string, string> own = RespClientFields.Parse(info);
+            string? difference = RespClientFields.Difference(own, real, _TenantId);
+            if (difference != null) return difference;
+            if (real["resp"] == "2" && real["sub"] + real["psub"] + real["ssub"] != "000") return null;
+
+            string container;
+            string view = own.TryGetValue("container", out container!) ? container : "resp" + own["db"];
+            await client.SendAsync("GET", "marker").ConfigureAwait(false);
+            string marker = await FrameAsync(client).ConfigureAwait(false);
+            if (real["container"].StartsWith("wdn-none-", StringComparison.Ordinal)) return marker.StartsWith("-NOPERM", StringComparison.Ordinal) ? null : "a read without a container answered " + marker;
+            return marker.EndsWith("\r\n" + view + "\r\n", StringComparison.Ordinal) ? null : "the marker in " + view + " is " + marker;
+        }
+
+        private async Task<string?> ReadAsync(RespPushClient client, byte[][] args)
+        {
+            string name = Encoding.Latin1.GetString(args[0]).ToLowerInvariant();
+            string frame = await FrameAsync(client).ConfigureAwait(false);
+            if (frame == RespPushClient.Closed || frame == RespPushClient.Nothing) return "no reply to " + name + ": " + frame;
+            if (frame.Contains(Secret, StringComparison.Ordinal)) return name + " read another container";
+            if (name == "echo" && frame[0] != '-' && frame != "+QUEUED\r\n" && !frame.EndsWith("\r\n" + Encoding.Latin1.GetString(args[1]) + "\r\n", StringComparison.Ordinal)) return "ECHO got the reply of another command: " + frame;
+            int kind = name.EndsWith("ssubscribe", StringComparison.Ordinal) || name == "sunsubscribe" ? 2 : name.StartsWith('p') ? 1 : 0;
+            if (!name.EndsWith("subscribe", StringComparison.Ordinal) || frame[0] == '-') return null;
+
+            bool leave = name.EndsWith("unsubscribe", StringComparison.Ordinal);
+            HashSet<string> set = _Names[kind];
+            int expected = args.Length > 1 ? args.Length - 1 : Math.Max(1, set.Count);
+            for (int i = 1; i <= expected; i++)
+            {
+                if (!frame.Contains("\r\n" + name + "\r\n", StringComparison.Ordinal)) return name + " got the reply of another command: " + frame;
+                if (args.Length > 1)
+                {
+                    string channel = Encoding.Latin1.GetString(args[i]);
+                    if (!frame.Contains("\r\n$" + channel.Length + "\r\n" + channel + "\r\n:", StringComparison.Ordinal)) return name + " confirmed another name: " + frame;
+                    if (leave) set.Remove(channel);
+                    else set.Add(channel);
+                }
+
+                if (i < expected) frame = await FrameAsync(client).ConfigureAwait(false);
+            }
+
+            if (args.Length == 1) set.Clear();
+            return null;
+        }
+
+        private static async Task<string> FrameAsync(RespPushClient client)
+        {
+            while (true)
+            {
+                string frame = await client.ReadAsync(client.ReplyTimeout, default).ConfigureAwait(false);
+                int second = frame.IndexOf("\r\n", StringComparison.Ordinal) + 2;
+                if (second < 2 || (frame[0] != '*' && frame[0] != '>')) return frame;
+                string rest = frame.Substring(second);
+                if (rest.StartsWith("$7\r\nmessage\r\n", StringComparison.Ordinal) || rest.StartsWith("$8\r\npmessage\r\n", StringComparison.Ordinal) || rest.StartsWith("$8\r\nsmessage\r\n", StringComparison.Ordinal)) continue;
+                return frame;
+            }
+        }
+
+        private byte[][] Next()
+        {
+            switch (_Random.Next(22))
+            {
+                case 0:
+                case 1:
+                    return Command(Pick("MULTI", "MULTI", "multi", "MULTI x"));
+                case 2:
+                case 3:
+                    return Command(Pick("DISCARD", "DISCARD x", "Discard", "DISCARD x y"));
+                case 4:
+                case 5:
+                    return Command(Pick("EXEC", "EXEC", "exec", "EXEC x"));
+                case 6:
+                case 7:
+                    return Command(Pick("SELECT 0", "SELECT 1", "SELECT", "SELECT 1 0", "SELECT 99", "SELECT -1", "SELECT x", "SELECT 5", "SELECT 01"));
+                case 8:
+                case 9:
+                    return Command(Pick("PEPPERX.SELECT files", "pepperx.select resp1", "PEPPERX.SELECT", "PEPPERX.SELECT files x", "PEPPERX.SELECT NOT_VALID", "PEPPERX.SELECT resp0"));
+                case 10:
+                case 11:
+                    return Channels(Pick("SUBSCRIBE", "PSUBSCRIBE", "SSUBSCRIBE", "SUBSCRIBE"), _Random.Next(4));
+                case 12:
+                case 13:
+                    return Channels(Pick("UNSUBSCRIBE", "PUNSUBSCRIBE", "SUNSUBSCRIBE", "UNSUBSCRIBE"), _Random.Next(3));
+                case 14:
+                    return Command(Pick("HELLO 2", "HELLO 3", "HELLO", "HELLO 9", "HELLO x", "HELLO 3 SETNAME", "HELLO 3 SETNAME a\nb", "HELLO 2 SETNAME n"));
+                case 15:
+                    return Command(Pick("WATCH canary", "WATCH", "UNWATCH", "UNWATCH x", "WATCH marker k"));
+                case 16:
+                    return Command(Pick("RESET x", "AUTH", "AUTH wrong", "AUTH " + _Tokens[0], "AUTH default " + _Tokens[0]));
+                case 17:
+                    return Command(Pick("GET canary", "KEYS *", "SCAN 0", "DUMP canary"));
+                case 18:
+                    return Command(Pick("SET canary stolen", "DEL canary", "SET k v EX", "INCR canary", "APPEND canary x"));
+                case 19:
+                    return Command(Pick("PUBLISH x m", "PING", "INFO", "CONFIG GET databases", "NOSUCHCOMMAND", "BLPOP nolist 0.01", "FLUSHALL", "COPY canary c2 DB 1"));
+                default:
+                    _Nonce++;
+                    return Command("ECHO n" + _Nonce.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        private byte[][] Channels(string verb, int count)
+        {
+            byte[][] pool = new byte[][] { new byte[] { (byte)'x' }, new byte[] { (byte)'y' }, new byte[] { 0xFF }, new byte[] { 0xFE }, new byte[] { 0xC3, 0x28 }, Array.Empty<byte>(), new byte[] { (byte)'a', 13, 10, (byte)'b' } };
+            byte[][] args = new byte[count + 1][];
+            args[0] = Encoding.ASCII.GetBytes(verb);
+            for (int i = 1; i <= count; i++) args[i] = pool[_Random.Next(pool.Length)];
+            return args;
+        }
+
+        private string Pick(params string[] choices)
+        {
+            return choices[_Random.Next(choices.Length)];
+        }
+
+        private static byte[][] Command(string line)
+        {
+            string[] words = line.Split(' ');
+            byte[][] args = new byte[words.Length][];
+            for (int i = 0; i < words.Length; i++) args[i] = Encoding.UTF8.GetBytes(words[i]);
+            return args;
+        }
+
+        private static string Describe(List<byte[][]> batch)
+        {
+            List<string> commands = new List<string>();
+            foreach (byte[][] args in batch)
+            {
+                List<string> words = new List<string>();
+                foreach (byte[] arg in args) words.Add(arg.Length > 40 ? "<token>" : Uri.EscapeDataString(Encoding.Latin1.GetString(arg)));
+                commands.Add(String.Join(' ', words));
+            }
+
+            return String.Join(" | ", commands);
+        }
+
+        private string Fail(string what)
+        {
+            int from = Math.Max(0, _Log.Count - 6);
+            return what.Replace("\r\n", " ", StringComparison.Ordinal) + "  after: " + String.Join("; ", _Log.GetRange(from, _Log.Count - from));
+        }
+    }
+}
