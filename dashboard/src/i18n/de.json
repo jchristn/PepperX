@@ -578,7 +578,9 @@
       "keyValue": "Schlüssel",
       "active": "Angehängt",
       "stored": "Nur in diesem Browser-Tab gespeichert und beim Schließen gelöscht."
-    }
+    },
+    "exampleCommand": "Befehl",
+    "exampleScript": "Lua-Skript"
   },
   "settings": {
     "title": "Einstellungen",
@@ -746,6 +748,41 @@
     "s3Errors": {
       "domain": "„{{domain}}“ ist kein Domainname (zum Beispiel s3.example.com, ohne Schema, Port oder Pfad).",
       "checksum": "CRC64NVME oder Keine wählen."
+    },
+    "scriptingSection": "Lua-Skripte",
+    "scriptingSectionHint": "Ob Skripte und Funktionen laufen, über welche Protokolle und mit welchen Grenzen.",
+    "scriptingSaved": "Skripteinstellungen gespeichert",
+    "scriptingDirectory": "Bibliotheksverzeichnis",
+    "scriptingAllowWarning": "Alle, die diese Ports erreichen, können dann innerhalb der folgenden Grenzen Code auf diesem Knoten ausführen.",
+    "scriptingField": {
+      "Enabled": "Skripte ausführen",
+      "AllowOnCommandInterface": "Über REST und WebSockets erlauben",
+      "AllowOnMcp": "Über MCP erlauben",
+      "MaxDurationMs": "Längste Laufzeit (ms)",
+      "BusyReplyThresholdMs": "BUSY-Antwort nach (ms)",
+      "MaxConcurrent": "Gleichzeitige Skripte",
+      "MaxCommandsPerScript": "Befehle pro Skript",
+      "MaxMemoryBytes": "Speicher pro Skript (Byte)",
+      "MaxTotalMemoryBytes": "Speicher für alle Skripte (Byte)",
+      "MaxScriptBytes": "Maximale Skriptgröße (Byte)",
+      "MaxReplyDepth": "Maximale Antworttiefe",
+      "MaxCachedScripts": "Skripte im Cache",
+      "MaxCacheBytes": "Cache-Speicher (Byte)"
+    },
+    "scriptingHint": {
+      "Enabled": "Aus entfernt EVAL, FCALL, SCRIPT und FUNCTION von diesem Knoten.",
+      "AllowOnCommandInterface": "Damit kann auch dieses Dashboard Skripte ausführen.",
+      "AllowOnMcp": "Ein KI-Agent könnte dann Code schreiben und auf den gespeicherten Daten ausführen.",
+      "MaxDurationMs": "Ein Skript, das länger läuft, wird beendet. 0 bedeutet keine Grenze.",
+      "BusyReplyThresholdMs": "Im Memory-Modus erhalten andere Clients BUSY, wenn ein Skript länger läuft. 0 bedeutet nie.",
+      "MaxConcurrent": "0 bedeutet die Anzahl der Prozessoren.",
+      "MaxCommandsPerScript": "Ein Skript, das mehr Befehle aufruft, wird beendet.",
+      "MaxMemoryBytes": "Ein Skript, das mehr braucht, wird beendet.",
+      "MaxTotalMemoryBytes": "Skripte warten oder schlagen fehl, wenn sie zusammen mehr brauchen.",
+      "MaxScriptBytes": "Der größte Quelltext, den ein Client senden darf.",
+      "MaxReplyDepth": "Wie tief die Arrays einer Antwort verschachtelt sein dürfen.",
+      "MaxCachedScripts": "Skripte, die für EVALSHA behalten werden. Die ältesten werden zuerst entfernt.",
+      "MaxCacheBytes": "Kompilierte Skripte und getrennt davon Funktionsbibliotheken."
     }
   },
   "setup": {
@@ -849,6 +886,30 @@
     "false": "(falsch)",
     "emptyArray": "(leeres Array)",
     "emptyMap": "(leere Map)"
+  },
+  "scripts": {
+    "title": "Lua-Skripte",
+    "help": "Ein Skript oder eine Funktion auf Container {{container}} ausführen. Es erreicht nur diesen Container.",
+    "kind": "Ausführen",
+    "kindScript": "Ein Skript",
+    "kindFunction": "Eine Funktion einer Bibliothek",
+    "readOnly": "Nur lesen (Schreiben wird abgelehnt)",
+    "source": "Skript",
+    "sourceHint": "Strg+Eingabe oder Cmd+Eingabe führt das Skript aus.",
+    "functionName": "Funktion",
+    "functionHint": "Bibliotheken werden über RESP mit FUNCTION LOAD geladen.",
+    "keys": "Schlüssel",
+    "arguments": "Argumente",
+    "linesHint": "Eines pro Zeile.",
+    "run": "Skript ausführen",
+    "notAllowed": "Dieser Knoten führt keine Skripte aus dem Dashboard oder über REST aus. Erlauben Sie es im Abschnitt Lua-Skripte:",
+    "allowLink": "Skripte in den Einstellungen erlauben",
+    "libraries": "Funktionsbibliotheken",
+    "librariesHint": "Über RESP mit FUNCTION LOAD geladen und hier nur zum Lesen aufgeführt.",
+    "functions": "Funktionen",
+    "viewSource": "Quelltext anzeigen",
+    "noLibraries": "Es sind keine Bibliotheken geladen.",
+    "off": "Dieser Knoten führt keine Skripte aus."
   },
   "editor": {
     "newValue": "Neuer Wert",
@@ -1148,7 +1209,9 @@
       "transactions": "Transaktionen",
       "pubsub": "Pub/Sub",
       "command": "Befehl",
-      "transaction": "Transaktion"
+      "transaction": "Transaktion",
+      "scripts": "Lua-Skripte",
+      "script": "Lua-Skript"
     },
     "s3Snippets": "S3-Client-Beispiele",
     "s3Endpoint": "Endpunkt",

@@ -578,7 +578,9 @@
       "keyValue": "Clave",
       "active": "Adjunta",
       "stored": "Se guarda solo en esta pestaña del navegador y se borra al cerrarla."
-    }
+    },
+    "exampleCommand": "Comando",
+    "exampleScript": "Script de Lua"
   },
   "settings": {
     "title": "Configuración",
@@ -746,6 +748,41 @@
     "s3Errors": {
       "domain": "\"{{domain}}\" no es un nombre de dominio (por ejemplo s3.example.com, sin esquema, puerto ni ruta).",
       "checksum": "Elija CRC64NVME o Ninguna."
+    },
+    "scriptingSection": "Scripts de Lua",
+    "scriptingSectionHint": "Si se ejecutan scripts y funciones, en qué protocolos y con qué límites.",
+    "scriptingSaved": "Configuración de scripts guardada",
+    "scriptingDirectory": "Directorio de bibliotecas",
+    "scriptingAllowWarning": "Cualquiera que pueda acceder a estos puertos podrá ejecutar código en este nodo, dentro de los límites siguientes.",
+    "scriptingField": {
+      "Enabled": "Ejecutar scripts",
+      "AllowOnCommandInterface": "Permitir en REST y WebSockets",
+      "AllowOnMcp": "Permitir en MCP",
+      "MaxDurationMs": "Duración máxima (ms)",
+      "BusyReplyThresholdMs": "Responder BUSY tras (ms)",
+      "MaxConcurrent": "Scripts simultáneos",
+      "MaxCommandsPerScript": "Comandos por script",
+      "MaxMemoryBytes": "Memoria por script (bytes)",
+      "MaxTotalMemoryBytes": "Memoria de todos los scripts (bytes)",
+      "MaxScriptBytes": "Tamaño máximo del script (bytes)",
+      "MaxReplyDepth": "Profundidad máxima de la respuesta",
+      "MaxCachedScripts": "Scripts en caché",
+      "MaxCacheBytes": "Memoria de la caché (bytes)"
+    },
+    "scriptingHint": {
+      "Enabled": "Desactivado elimina EVAL, FCALL, SCRIPT y FUNCTION de este nodo.",
+      "AllowOnCommandInterface": "También permite ejecutar scripts desde este panel.",
+      "AllowOnMcp": "Un agente de IA podría escribir y ejecutar código sobre los datos almacenados.",
+      "MaxDurationMs": "Un script que dure más se detiene. 0 significa sin límite.",
+      "BusyReplyThresholdMs": "En modo Memory, los demás clientes reciben BUSY si un script dura más que esto. 0 significa nunca.",
+      "MaxConcurrent": "0 significa el número de procesadores.",
+      "MaxCommandsPerScript": "Un script que llame a más comandos se detiene.",
+      "MaxMemoryBytes": "Un script que necesite más se detiene.",
+      "MaxTotalMemoryBytes": "Los scripts esperan o fallan si entre todos necesitan más.",
+      "MaxScriptBytes": "El código más grande que puede enviar un cliente.",
+      "MaxReplyDepth": "Hasta qué nivel pueden anidarse las matrices de una respuesta.",
+      "MaxCachedScripts": "Scripts que se conservan para EVALSHA. Los más antiguos se eliminan primero.",
+      "MaxCacheBytes": "Scripts compilados y, por separado, bibliotecas de funciones."
     }
   },
   "setup": {
@@ -849,6 +886,30 @@
     "false": "(falso)",
     "emptyArray": "(matriz vacía)",
     "emptyMap": "(mapa vacío)"
+  },
+  "scripts": {
+    "title": "Scripts de Lua",
+    "help": "Ejecuta un script o una función en el contenedor {{container}}. Solo puede acceder a este contenedor.",
+    "kind": "Ejecutar",
+    "kindScript": "Un script",
+    "kindFunction": "Una función de una biblioteca",
+    "readOnly": "Solo lectura (rechaza escrituras)",
+    "source": "Script",
+    "sourceHint": "Ctrl+Intro o Cmd+Intro ejecuta el script.",
+    "functionName": "Función",
+    "functionHint": "Las bibliotecas se cargan por RESP con FUNCTION LOAD.",
+    "keys": "Claves",
+    "arguments": "Argumentos",
+    "linesHint": "Uno por línea.",
+    "run": "Ejecutar script",
+    "notAllowed": "Este nodo no ejecuta scripts desde el panel ni por REST. Permítelo en la sección Scripts de Lua:",
+    "allowLink": "Permitir scripts en Configuración",
+    "libraries": "Bibliotecas de funciones",
+    "librariesHint": "Se cargan por RESP con FUNCTION LOAD y aquí solo se pueden consultar.",
+    "functions": "Funciones",
+    "viewSource": "Ver código",
+    "noLibraries": "No hay bibliotecas cargadas.",
+    "off": "Este nodo no ejecuta scripts."
   },
   "editor": {
     "newValue": "Nuevo valor",
@@ -1148,7 +1209,9 @@
       "transactions": "Transacciones",
       "pubsub": "Pub/Sub",
       "command": "Comando",
-      "transaction": "Transacción"
+      "transaction": "Transacción",
+      "scripts": "Scripts de Lua",
+      "script": "Script de Lua"
     },
     "s3Snippets": "Fragmentos de cliente S3",
     "s3Endpoint": "Endpoint",

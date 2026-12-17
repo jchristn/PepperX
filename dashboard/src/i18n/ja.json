@@ -578,7 +578,9 @@
       "keyValue": "キー",
       "active": "付加中",
       "stored": "このブラウザータブにのみ保持され、タブを閉じると消去されます。"
-    }
+    },
+    "exampleCommand": "コマンド",
+    "exampleScript": "Lua スクリプト"
   },
   "settings": {
     "title": "設定",
@@ -746,6 +748,41 @@
     "s3Errors": {
       "domain": "「{{domain}}」はドメイン名ではありません（例: s3.example.com。スキーム、ポート、パスは不要です）。",
       "checksum": "CRC64NVME または なし を選択してください。"
+    },
+    "scriptingSection": "Lua スクリプト",
+    "scriptingSectionHint": "スクリプトと関数を実行するかどうか、使えるプロトコル、および制限。",
+    "scriptingSaved": "スクリプト設定を保存しました",
+    "scriptingDirectory": "ライブラリのディレクトリ",
+    "scriptingAllowWarning": "これらのポートに接続できる人は誰でも、以下の制限内でこのノード上でコードを実行できるようになります。",
+    "scriptingField": {
+      "Enabled": "スクリプトを実行する",
+      "AllowOnCommandInterface": "REST と WebSockets で許可",
+      "AllowOnMcp": "MCP で許可",
+      "MaxDurationMs": "最長実行時間 (ms)",
+      "BusyReplyThresholdMs": "BUSY を返すまでの時間 (ms)",
+      "MaxConcurrent": "同時実行数",
+      "MaxCommandsPerScript": "スクリプトあたりのコマンド数",
+      "MaxMemoryBytes": "スクリプトあたりのメモリ (バイト)",
+      "MaxTotalMemoryBytes": "全スクリプトのメモリ (バイト)",
+      "MaxScriptBytes": "スクリプトの最大サイズ (バイト)",
+      "MaxReplyDepth": "応答の最大の深さ",
+      "MaxCachedScripts": "キャッシュするスクリプト数",
+      "MaxCacheBytes": "キャッシュのメモリ (バイト)"
+    },
+    "scriptingHint": {
+      "Enabled": "オフにすると、このノードから EVAL、FCALL、SCRIPT、FUNCTION がなくなります。",
+      "AllowOnCommandInterface": "このダッシュボードからもスクリプトを実行できるようになります。",
+      "AllowOnMcp": "AI エージェントがコードを書き、保存データに対して実行できるようになります。",
+      "MaxDurationMs": "これより長いスクリプトは停止します。0 は無制限です。",
+      "BusyReplyThresholdMs": "Memory モードでは、スクリプトがこれより長く実行されている間、他のクライアントに BUSY を返します。0 は返しません。",
+      "MaxConcurrent": "0 はプロセッサー数です。",
+      "MaxCommandsPerScript": "これより多くのコマンドを呼び出すスクリプトは停止します。",
+      "MaxMemoryBytes": "これより多く必要なスクリプトは停止します。",
+      "MaxTotalMemoryBytes": "合計でこれより多く必要な場合、スクリプトは待機するか失敗します。",
+      "MaxScriptBytes": "クライアントが送信できるソースの最大サイズ。",
+      "MaxReplyDepth": "応答の配列を入れ子にできる深さ。",
+      "MaxCachedScripts": "EVALSHA 用に保持するスクリプト。古いものから削除されます。",
+      "MaxCacheBytes": "コンパイル済みスクリプト。関数ライブラリにも別に同じ量を使います。"
     }
   },
   "setup": {
@@ -849,6 +886,30 @@
     "false": "(偽)",
     "emptyArray": "(空の配列)",
     "emptyMap": "(空のマップ)"
+  },
+  "scripts": {
+    "title": "Lua スクリプト",
+    "help": "コンテナー {{container}} に対してスクリプトまたは関数を実行します。アクセスできるのはこのコンテナーだけです。",
+    "kind": "実行対象",
+    "kindScript": "スクリプト",
+    "kindFunction": "ライブラリの関数",
+    "readOnly": "読み取り専用（書き込みを拒否）",
+    "source": "スクリプト",
+    "sourceHint": "Ctrl+Enter または Cmd+Enter で実行します。",
+    "functionName": "関数",
+    "functionHint": "ライブラリは RESP の FUNCTION LOAD で読み込みます。",
+    "keys": "キー",
+    "arguments": "引数",
+    "linesHint": "1 行に 1 つ。",
+    "run": "スクリプトを実行",
+    "notAllowed": "このノードはダッシュボードや REST からのスクリプトを実行しません。「Lua スクリプト」セクションで許可してください:",
+    "allowLink": "設定でスクリプトを許可",
+    "libraries": "関数ライブラリ",
+    "librariesHint": "RESP の FUNCTION LOAD で読み込まれたものです。ここでは表示のみできます。",
+    "functions": "関数",
+    "viewSource": "ソースを表示",
+    "noLibraries": "読み込まれたライブラリはありません。",
+    "off": "このノードはスクリプトを実行しません。"
   },
   "editor": {
     "newValue": "新しい値",
@@ -1148,7 +1209,9 @@
       "transactions": "トランザクション",
       "pubsub": "Pub/Sub",
       "command": "コマンド",
-      "transaction": "トランザクション"
+      "transaction": "トランザクション",
+      "scripts": "Lua スクリプト",
+      "script": "Lua スクリプト"
     },
     "s3Snippets": "S3 クライアントのスニペット",
     "s3Endpoint": "エンドポイント",

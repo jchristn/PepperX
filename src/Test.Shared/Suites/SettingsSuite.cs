@@ -80,6 +80,59 @@ namespace Test.Shared.Suites
                         return Task.CompletedTask;
                     }),
 
+                    new TestCaseDescriptor("Settings", "ScriptingEnvironment", "Every PEPPERX_RESP_SCRIPTING_ variable overrides its Resp.Scripting setting, and scripts are off on the command interface and MCP by default", _ =>
+                    {
+                        Dictionary<string, string> values = new Dictionary<string, string>
+                        {
+                            { "ENABLED", "false" },
+                            { "BUSY_REPLY_THRESHOLD_MS", "1001" },
+                            { "MAX_DURATION_MS", "1002" },
+                            { "MAX_CONCURRENT", "3" },
+                            { "MAX_COMMANDS", "1004" },
+                            { "MAX_MEMORY_BYTES", "2000005" },
+                            { "MAX_TOTAL_MEMORY_BYTES", "3000006" },
+                            { "MAX_SCRIPT_BYTES", "2007" },
+                            { "MAX_REPLY_DEPTH", "8" },
+                            { "MAX_CACHED_SCRIPTS", "9" },
+                            { "MAX_CACHE_BYTES", "2000010" },
+                            { "FUNCTION_DIRECTORY", "/functions" },
+                            { "ALLOW_ON_COMMAND_INTERFACE", "true" },
+                            { "ALLOW_ON_MCP", "true" }
+                        };
+                        Dictionary<string, string?> prior = new Dictionary<string, string?>();
+                        foreach (string name in values.Keys) prior[name] = Environment.GetEnvironmentVariable("PEPPERX_RESP_SCRIPTING_" + name);
+                        try
+                        {
+                            ScriptingSettings defaults = new PepperXSettings().Resp.Scripting;
+                            Check.False(defaults.AllowOnCommandInterface, "off on the command interface by default");
+                            Check.False(defaults.AllowOnMcp, "off on MCP by default");
+
+                            foreach (KeyValuePair<string, string> value in values) Environment.SetEnvironmentVariable("PEPPERX_RESP_SCRIPTING_" + value.Key, value.Value);
+                            PepperXSettings settings = new PepperXSettings();
+                            SettingsManager.ApplyEnvironmentOverrides(settings);
+                            ScriptingSettings scripting = settings.Resp.Scripting;
+                            Check.False(scripting.Enabled, "Enabled");
+                            Check.Equal(1001, scripting.BusyReplyThresholdMs, "BusyReplyThresholdMs");
+                            Check.Equal(1002, scripting.MaxDurationMs, "MaxDurationMs");
+                            Check.Equal(3, scripting.MaxConcurrent, "MaxConcurrent");
+                            Check.Equal(1004, scripting.MaxCommandsPerScript, "MaxCommandsPerScript");
+                            Check.Equal(2000005L, scripting.MaxMemoryBytes, "MaxMemoryBytes");
+                            Check.Equal(3000006L, scripting.MaxTotalMemoryBytes, "MaxTotalMemoryBytes");
+                            Check.Equal(2007, scripting.MaxScriptBytes, "MaxScriptBytes");
+                            Check.Equal(8, scripting.MaxReplyDepth, "MaxReplyDepth");
+                            Check.Equal(9, scripting.MaxCachedScripts, "MaxCachedScripts");
+                            Check.Equal(2000010L, scripting.MaxCacheBytes, "MaxCacheBytes");
+                            Check.Equal("/functions", scripting.FunctionDirectory, "FunctionDirectory");
+                            Check.True(scripting.AllowOnCommandInterface, "AllowOnCommandInterface");
+                            Check.True(scripting.AllowOnMcp, "AllowOnMcp");
+                        }
+                        finally
+                        {
+                            foreach (KeyValuePair<string, string?> value in prior) Environment.SetEnvironmentVariable("PEPPERX_RESP_SCRIPTING_" + value.Key, value.Value);
+                        }
+                        return Task.CompletedTask;
+                    }),
+
                     new TestCaseDescriptor("Settings", "S3CorsOrigins", "S20.3: S3.CorsOrigins defaults to empty, survives save and load, is overridden by PEPPERX_S3_CORS_ORIGINS (comma-separated), and an entry that is not an origin fails startup validation naming the field", _ =>
                     {
                         Check.Equal(0, new PepperXSettings().S3.CorsOrigins.Count, "default empty: no CORS");

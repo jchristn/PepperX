@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { useApp } from '@context/AppContext.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import CopyButton from '@components/CopyButton.jsx';
-import { SNIPPET_LANGUAGES, SNIPPET_TOPICS, clientSnippets } from '@utils/snippets.js';
+import { CURL_TOPICS, SNIPPET_LANGUAGES, SNIPPET_TOPICS, clientSnippets } from '@utils/snippets.js';
 import { S3_SNIPPET_LANGUAGES, S3_SNIPPET_TOPICS, s3Endpoint, s3Snippets } from '@utils/s3Snippets.js';
 
 function hostOf(endpoint) {
@@ -71,7 +71,7 @@ export default function ClientsView() {
     respPort: resp?.Port ?? 6379,
     container: container || 'demo',
   });
-  const topics = language === 'curl' ? ['command', 'transaction'] : SNIPPET_TOPICS;
+  const topics = language === 'curl' ? CURL_TOPICS : SNIPPET_TOPICS;
 
   // S23.5: S3 snippets for this node's S3 listener and settings (virtual-hosted when it has base domains).
   const s3Protocol = settings?.Protocols?.find((protocol) => protocol.Name === 'S3');
