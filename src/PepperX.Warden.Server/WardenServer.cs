@@ -274,6 +274,7 @@ namespace PepperX.Warden.Server
         private static readonly TimeSpan _RateCheckReuse = TimeSpan.FromSeconds(1);
         private SharedStoreAuthzChannel? _AuthzChannel = null;
         private RestNodeClient? _RestNode = null;
+        private RestScripts? _RestScripts = null;
         private SharedStoreContainerChannel? _ContainerChannel = null;
         private EffectivePermissionResolver? _Resolver = null;
         private HealthRoutes _HealthRoutes = null!;
@@ -374,7 +375,7 @@ namespace PepperX.Warden.Server
                 if (SharedStore != null) host.AffinityStore = new SwitchboardStateStore(SharedStore);
                 host.Certificates = _Certificates;
                 host.ConfigurationWarning = OnDataPlaneWarning;
-                host.RequestCompleted = summary => RequestHistory?.RecordRequestCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
+                host.RequestCompleted = OnRequestCompleted;
                 host.TcpSessionCompleted = summary => RequestHistory?.RecordTcpSessionCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
                 if (S3Containers != null && Authorization != null && _Settings.DataPlane.S3.Enabled)
                 {
@@ -394,6 +395,9 @@ namespace PepperX.Warden.Server
                     surface = new RestSurface(Authentication, Authorization, Namespace, Provisioning, RespIndexes, _RestNode, _Settings.DataPlane.RestProtocol, _Settings.Security.RequireTenantHeaderForAdmins, _Logging);
                     surface.CorsOrigins = () => _Settings.Management.CorsOrigins;
                     surface.Audit = Audit;
+                    surface.Scripts = new RestScripts(Authorization, () => _Settings.Scripting, _Logging);
+                    surface.Scripts.Audit = Audit;
+                    _RestScripts = surface.Scripts;
                 }
 
                 if (_Settings.DataPlane.Rest.Enabled && surface != null)
@@ -1036,6 +1040,15 @@ namespace PepperX.Warden.Server
             }
 
             return warnings;
+        }
+
+        private void OnRequestCompleted(Switchboard.Core.GatewayRequestSummary summary)
+        {
+            RequestHistory?.RecordRequestCompleted(summary, DataPlaneIds.ProtocolOf(summary.ListenerId));
+
+            // Still here when the node's answer never arrived, for example because the client left.
+            RestScriptCall? script = (summary.State as RestRequestState)?.TakeScript();
+            if (script != null) _RestScripts?.Missed(script);
         }
 
         private void OnDataPlaneWarning(string warning)

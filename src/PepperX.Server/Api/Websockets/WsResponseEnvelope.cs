@@ -1,5 +1,7 @@
 namespace PepperX.Server.Api.Websockets
 {
+    using System.Collections.Generic;
+    using System.Text.Json.Serialization;
     using PepperX.Core.Responses;
 
     /// <summary>
@@ -44,6 +46,12 @@ namespace PepperX.Server.Api.Websockets
         /// Base64-encoded payload, for object reads and writes.
         /// </summary>
         public string? DataBase64 { get; set; } = null;
+
+        /// <summary>
+        /// What the rules of the request refused to its scripts. Null, and absent, for a request without rules.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<ScriptDenialEntry>? ScriptDenials { get; set; } = null;
 
         /// <summary>
         /// Operation of the request, for analytics; never serialized.

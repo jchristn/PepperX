@@ -15,6 +15,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
     /// </summary>
     public static class RestPayload
     {
+        private static readonly HashSet<string> _ScriptCommands = new HashSet<string>(StringComparer.Ordinal) { "EVAL", "EVAL_RO", "EVALSHA", "EVALSHA_RO", "FCALL", "FCALL_RO", "SCRIPT", "FUNCTION" };
         private static readonly JsonSerializerOptions _Write = new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
         /// <summary>
@@ -184,14 +185,16 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// subcommand) and the first of its <c>Arguments</c>, decoded when <c>ArgumentEncoding</c> is <c>Base64</c>.
         /// </summary>
         /// <param name="command">The payload.</param>
-        /// <returns>The scope; <see cref="OperationScopeMap.Unmapped"/> when the payload cannot be classified. Never
-        /// null.</returns>
-        public static OperationScope ClassifyCommand(JsonObject command)
+        /// <param name="scripts">Whether the surface accepts script and function calls.</param>
+        /// <returns>The scope; <see cref="OperationScopeMap.Unmapped"/> when the payload cannot be classified, or has
+        /// rules for scripts, which only Warden may send. Never null.</returns>
+        public static OperationScope ClassifyCommand(JsonObject command, bool scripts = false)
         {
             ArgumentNullException.ThrowIfNull(command);
+            if (Key(command, RestScripts.RulesProperty) != null) return OperationScopeMap.Unmapped;
             List<string>? args = CommandArguments(command);
             if (args == null) return OperationScopeMap.Unmapped;
-            return OperationScopeMap.ClassifyCommand(args);
+            return OperationScopeMap.ClassifyCommand(args, scripts);
         }
 
         /// <summary>
@@ -199,23 +202,25 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// plus <c>Object:Read</c> when it watches keys.
         /// </summary>
         /// <param name="body">The payload.</param>
-        /// <returns>The scopes; a single <see cref="OperationScopeMap.Unmapped"/> when the payload cannot be classified.
-        /// Never null or empty.</returns>
-        public static List<OperationScope> ClassifyTransaction(JsonObject body)
+        /// <param name="scripts">Whether the surface accepts script and function calls.</param>
+        /// <returns>The scopes; a single <see cref="OperationScopeMap.Unmapped"/> when the payload cannot be classified, or
+        /// has rules for scripts, which only Warden may send. Never null or empty.</returns>
+        public static List<OperationScope> ClassifyTransaction(JsonObject body, bool scripts = false)
         {
             ArgumentNullException.ThrowIfNull(body);
+            if (Key(body, RestScripts.RulesProperty) != null) return new List<OperationScope> { OperationScopeMap.Unmapped };
             JsonArray? commands = Get(body, "Commands") as JsonArray;
             if (commands == null || commands.Count == 0) return new List<OperationScope> { OperationScopeMap.Unmapped };
             List<IReadOnlyList<string>?> parsed = new List<IReadOnlyList<string>?>();
             foreach (JsonNode? item in commands)
             {
                 JsonObject? command = item as JsonObject;
-                List<string>? args = command == null ? null : CommandArguments(command);
+                List<string>? args = command == null || Key(command, RestScripts.RulesProperty) != null ? null : CommandArguments(command);
                 if (args == null) return new List<OperationScope> { OperationScopeMap.Unmapped };
                 parsed.Add(args);
             }
 
-            List<OperationScope> scopes = OperationScopeMap.ClassifyTransaction(parsed);
+            List<OperationScope> scopes = OperationScopeMap.ClassifyTransaction(parsed, scripts);
             foreach (OperationScope scope in scopes)
             {
                 if (!scope.IsMapped) return new List<OperationScope> { OperationScopeMap.Unmapped };
@@ -224,6 +229,34 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             JsonArray? watch = Get(body, "Watch") as JsonArray;
             if (watch != null && watch.Count > 0) scopes.Add(OperationScopeMap.ClassifyResp("watch", null));
             return scopes;
+        }
+
+        /// <summary>
+        /// Whether a <c>/command</c> or <c>/transaction</c> payload has anything to do with scripts: a script or function
+        /// command, a private <c>PEPPERX.*</c> command, or rules for scripts. Names are compared as the node does it.
+        /// </summary>
+        /// <param name="body">The payload.</param>
+        /// <returns>True when it does.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="body"/> is null.</exception>
+        public static bool ConcernsScripts(JsonObject body)
+        {
+            ArgumentNullException.ThrowIfNull(body);
+            if (Key(body, RestScripts.RulesProperty) != null) return true;
+            string[] words = (GetString(body, "Command") ?? String.Empty).Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length > 0)
+            {
+                string name = words[0].ToUpperInvariant();
+                if (name.StartsWith("PEPPERX.", StringComparison.Ordinal) || _ScriptCommands.Contains(name)) return true;
+            }
+
+            JsonArray? commands = Get(body, "Commands") as JsonArray;
+            if (commands == null) return false;
+            foreach (JsonNode? item in commands)
+            {
+                if (item is JsonObject command && ConcernsScripts(command)) return true;
+            }
+
+            return false;
         }
 
         private static List<string>? CommandArguments(JsonObject command)
