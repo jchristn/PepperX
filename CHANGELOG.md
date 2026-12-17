@@ -66,6 +66,9 @@ filled in as each item lands.
 ### Changed
 
 - Fewer round trips to PostgreSQL inside `MULTI`/`EXEC` in Durable mode.
+- A write to a large hash with a search index indexes only what changed, in both modes.
+- Memory mode: when all keys that could be evicted are in use, `EXEC` and commands that add data wait for up to a second, without
+  holding locks, before they answer `OOM`.
 - Durable nodes check idle PostgreSQL notification connections every 15 seconds, so one that was dropped silently is replaced within about
   a minute.
 - Request history stores the SHA-1 and the size of a script instead of its source, keys, and arguments.

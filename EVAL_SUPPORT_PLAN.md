@@ -547,10 +547,12 @@ running the script again is safe. Plain retries can deadlock again, so:
 
 - Each attempt records every lock ID it took. The next attempt takes that whole set first, in ascending order. Two
   scripts that use the same keys then queue instead of deadlocking.
-- Every attempt but the last waits at most 50 ms for a lock that comes before one it holds, and then counts as a conflict. Any
-  deadlock contains such a wait, so scripts do not have to wait a second until PostgreSQL finds it (E15).
-- The final attempt also takes one script lock shared by all databases and nodes, so it cannot deadlock with another script on its final
-  attempt. A `MULTI` with scripts does the same. It can still lose to a plain `MULTI`.
+- Every attempt but the 14th waits at most 50 ms for a lock that comes before one it holds, and then counts as a conflict. Any
+  deadlock contains such a wait, so scripts do not have to wait a second until PostgreSQL finds it (E15). Waits in order have no limit
+  of their own: limits of 300 and 500 ms made most scripts on a slow hot key run twice and prevented nothing more.
+- From the fourth attempt on, scripts also take one script lock shared by all databases and nodes, so they run one after another. A
+  `MULTI` with scripts does the same. Only the 14th attempt can still lose a deadlock.
+- One deadline and one kill cover all attempts and all waits for locks. Statistics and `redis.log` show only the attempt that counts.
 - When attempts run out, reply `ERR the script could not run because of conflicting transactions; retry`.
 - Retries re-run the script from the start with a new clock and random seed. Tell script authors about this in the docs.
 
@@ -1496,6 +1498,13 @@ Log:
     succeeded against 8 to 45 before), but a script that gave way escaped its time limit and `SCRIPT KILL` while it waited for locks. Being
     fixed, with the stall of other commands while a script waits for memory. The slow `GET` beside `HSET` on an indexed hash (E11) was the
     garbage collector: each `HSET` indexed the whole hash again. The shared path stays off.
+  - Those findings fixed, 2026-12-17 (separate agent; independent review of the fixes under way): one deadline and kill over all
+    attempts (a 1,000 ms limit now ends the script at 1,006 to 1,016 ms); waits for memory happen outside the locks, 1 s at most
+    (`GET`s in 2 s beside a long script: 194 before, about 50,000 after); serial attempts give way, 14 runs at most (two nodes, 48
+    workers, keys in random order: 2, 10, 23 deadlocks before, 0, 1, 4 after, and no conflict errors); effects shown once; LFU reads
+    counted once; the search index takes only what changed (512 `HSET` on a large hash: 30 s and 10.9 GB before, 55 ms and 8 MB after).
+    Known limits: a `SET` that starts just below the memory limit can still wait 50 ms under its key lock and then get `OOM` (read in
+    the code, not tested); a changed text field makes all text fields be read again; JSON documents are indexed whole.
   - Open: `WARDEN.md`, the trial through Warden, its report in `user-testing/`, and the version in the README and Docker Hub pages.
 
 ## Rollout
