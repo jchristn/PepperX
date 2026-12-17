@@ -17,32 +17,20 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
     public static class WebsocketEnvelope
     {
         /// <summary>
-        /// Parse a message as a JSON object, reading every value so a duplicate property name anywhere is refused here
-        /// rather than resolved differently by the node.
+        /// Parse a message as a JSON object, refusing one the node could read differently (<see cref="StrictJson"/>).
+        /// The body of <c>ContainerUpdateTags</c> is the tags themselves, so it is user data: its keys may differ in
+        /// case only.
         /// </summary>
         /// <param name="payload">Message bytes (UTF-8).</param>
-        /// <returns>The object, or null when the message is not exactly one well-formed JSON object.</returns>
+        /// <returns>The object, or null when the message is not exactly one well-formed JSON object with no repeated
+        /// property.</returns>
         public static JsonObject? ParseObject(ReadOnlySpan<byte> payload)
         {
-            try
-            {
-                JsonObject? obj = JsonNode.Parse(payload) as JsonObject;
-                if (obj == null) return null;
-                Visit(obj);
-                return obj;
-            }
-            catch (JsonException)
-            {
-                return null;
-            }
-            catch (ArgumentException)
-            {
-                return null;
-            }
-            catch (InvalidOperationException)
-            {
-                return null;
-            }
+            JsonElement? root = StrictJson.ParseElement(payload);
+            if (root == null || root.Value.ValueKind != JsonValueKind.Object) return null;
+            bool strict = StrictJson.IsUnambiguous(root.Value, false, out _);
+            if (!strict && !IsTagsUpdate(root.Value)) return null;
+            return JsonObject.Create(root.Value);
         }
 
         /// <summary>
@@ -66,6 +54,10 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             }
             catch (JsonException)
             {
+            }
+            catch (InvalidOperationException)
+            {
+                // A name or the ID has an unpaired surrogate.
             }
 
             return null;
@@ -356,18 +348,31 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             return node.DeepClone();
         }
 
-        private static void Visit(JsonNode? node)
+        // A ContainerUpdateTags message whose envelope is unambiguous and whose Body repeats no name exactly.
+        private static bool IsTagsUpdate(JsonElement root)
         {
-            JsonObject? obj = node as JsonObject;
-            if (obj != null)
+            HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool update = false;
+            try
             {
-                foreach (KeyValuePair<string, JsonNode?> property in obj) Visit(property.Value);
-                return;
+                foreach (JsonProperty property in root.EnumerateObject())
+                {
+                    if (!names.Add(property.Name)) return false;
+                    if (String.Equals(property.Name, "Operation", StringComparison.OrdinalIgnoreCase))
+                    {
+                        update = property.Value.ValueKind == JsonValueKind.String && String.Equals(property.Value.GetString()!.Trim(), "ContainerUpdateTags", StringComparison.OrdinalIgnoreCase);
+                    }
+
+                    bool body = String.Equals(property.Name, "Body", StringComparison.OrdinalIgnoreCase);
+                    if (!StrictJson.IsUnambiguous(property.Value, body, out _)) return false;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
             }
 
-            JsonArray? array = node as JsonArray;
-            if (array == null) return;
-            foreach (JsonNode? item in array) Visit(item);
+            return update;
         }
     }
 }

@@ -16,6 +16,12 @@ namespace PepperX.Core.Scripting.Functions
         /// <summary>Text for a name that is not valid. Redis uses it for functions too.</summary>
         internal const string InvalidName = "ERR Library names can only contain letters, numbers, or underscores(_) and must be at least one character long";
 
+        /// <summary>Longest name of a library or a function. Redis has no limit; PostgreSQL has one for what it indexes.</summary>
+        internal const int MaxNameLength = 1024;
+
+        /// <summary>Error for a longer name.</summary>
+        internal const string NameTooLong = "ERR the name of a library or function may have at most 1024 characters";
+
         /// <summary>Library name. Letter case matters.</summary>
         internal string Name { get; }
 
@@ -58,6 +64,7 @@ namespace PepperX.Core.Scripting.Functions
             }
             if (name == null) throw new CommandException("ERR Library name was not given");
             if (!IsValidName(name)) throw new CommandException(InvalidName);
+            if (name.Length > MaxNameLength) throw new CommandException(NameTooLong);
 
             string engine = Encoding.UTF8.GetString(parts[0]).Substring(2);
             if (!String.Equals(engine, "lua", StringComparison.OrdinalIgnoreCase)) throw new CommandException("ERR Engine '" + engine + "' not found");

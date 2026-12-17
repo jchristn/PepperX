@@ -21,18 +21,24 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// Parse a body as a JSON object. An empty body is an empty object.
         /// </summary>
         /// <param name="body">Body bytes.</param>
-        /// <returns>The object, or null when the body is not a JSON object.</returns>
+        /// <returns>The object, or null when the body is not a JSON object, or is one the node could read differently
+        /// (<see cref="StrictJson"/>).</returns>
         public static JsonObject? ParseObject(ReadOnlyMemory<byte> body)
         {
+            return ParseObject(body, out _);
+        }
+
+        /// <summary>
+        /// Parse a body as a JSON object, naming a repeated property. An empty body is an empty object.
+        /// </summary>
+        /// <param name="body">Body bytes.</param>
+        /// <param name="repeated">The property that repeats another one ignoring case, or null.</param>
+        /// <returns>The object, or null when the body is refused.</returns>
+        public static JsonObject? ParseObject(ReadOnlyMemory<byte> body, out string? repeated)
+        {
+            repeated = null;
             if (body.Length == 0) return new JsonObject();
-            try
-            {
-                return JsonNode.Parse(body.Span) as JsonObject;
-            }
-            catch (JsonException)
-            {
-                return null;
-            }
+            return StrictJson.Parse(body.Span, out repeated) as JsonObject;
         }
 
         /// <summary>
@@ -224,7 +230,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         {
             string? name = GetString(command, "Command");
             if (String.IsNullOrWhiteSpace(name)) return null;
-            List<string> args = new List<string>(name.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            // Split exactly as the node does (DataTypeService.Prepare): whitespace around the whole text, then spaces only.
+            List<string> args = new List<string>(name.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries));
             if (args.Count == 0) return null;
             if (args.Count == 1)
             {

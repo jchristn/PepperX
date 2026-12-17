@@ -154,9 +154,9 @@ namespace PepperX.Core.Scripting.Host
             byte[] text = command.Script.Script;
             if (command.IsFunction)
             {
-                FunctionCatalog catalog = batch?.Functions ?? await Functions.CurrentAsync(access.Scope, Limits(access), token).ConfigureAwait(false);
+                FunctionCatalog catalog = batch?.Functions ?? await Functions.CurrentAsync(access.Scope, token).ConfigureAwait(false);
                 if (batch != null) batch.Functions = catalog;
-                ScriptDefinition? function = catalog.Find(Encoding.Latin1.GetString(text));
+                ScriptDefinition? function = await Functions.FindAsync(access.Scope, catalog, Encoding.Latin1.GetString(text), Limits(access), token).ConfigureAwait(false);
                 if (function == null) throw new CommandException(FunctionService.NotFound);
                 if (command.ArgumentError != null) throw command.ArgumentError;
                 return function;
@@ -348,7 +348,7 @@ namespace PepperX.Core.Scripting.Host
                     try
                     {
                         List<FunctionLibrary> library = new List<FunctionLibrary> { await Functions.CompileAsync(await File.ReadAllBytesAsync(file, token).ConfigureAwait(false), Limits(access), token).ConfigureAwait(false) };
-                        await Functions.ChangeAsync(access.Scope, catalog => catalog.With(library, false), Limits(access), token).ConfigureAwait(false);
+                        await Functions.ChangeAsync(access.Scope, catalog => catalog.With(library, false), token).ConfigureAwait(false);
                     }
                     catch (Exception e) when (e is CommandException || e is IOException || e is UnauthorizedAccessException)
                     {

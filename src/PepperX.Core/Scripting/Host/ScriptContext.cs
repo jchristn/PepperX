@@ -44,7 +44,7 @@ namespace PepperX.Core.Scripting.Host
 
         #region Private-Members
 
-        private const int _MaxScopeLength = 256;
+        private const int _MaxScopeLength = 128;
 
         private static readonly JsonSerializerOptions _Options = new JsonSerializerOptions { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, MaxDepth = 8 };
 

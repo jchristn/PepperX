@@ -372,7 +372,7 @@ namespace PepperX.Core.Services
                 }
 
                 // Before the objects, so that a conflict leaves everything as it was.
-                if (_Functions != null && export.Functions.Count > 0 && String.IsNullOrEmpty(request.SourceContainer) && String.IsNullOrEmpty(request.TargetContainer))
+                if (_Functions != null && String.IsNullOrEmpty(export.Backup.ContainerId) && String.IsNullOrEmpty(request.SourceContainer) && String.IsNullOrEmpty(request.TargetContainer))
                     result.FunctionLibrariesRestored = await _Functions.RestoreAsync(export.Functions, request.Functions, token).ConfigureAwait(false);
 
                 HashSet<string> distinctTargets = new HashSet<string>(StringComparer.Ordinal);

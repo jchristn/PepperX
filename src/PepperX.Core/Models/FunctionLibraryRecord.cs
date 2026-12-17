@@ -55,6 +55,22 @@ namespace PepperX.Core.Models
             }
         }
 
+        /// <summary>
+        /// Bytes that the library uses in memory, estimated. 0 when unknown. Default: 0. Minimum: 0.
+        /// </summary>
+        public long Size
+        {
+            get
+            {
+                return _Size;
+            }
+            set
+            {
+                ArgumentOutOfRangeException.ThrowIfNegative(value, nameof(Size));
+                _Size = value;
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -62,6 +78,7 @@ namespace PepperX.Core.Models
         private string _Name = String.Empty;
         private List<string> _Functions = new List<string>();
         private byte[] _Code = Array.Empty<byte>();
+        private long _Size = 0;
 
         #endregion
 

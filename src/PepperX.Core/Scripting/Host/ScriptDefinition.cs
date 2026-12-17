@@ -65,7 +65,7 @@ namespace PepperX.Core.Scripting.Host
             Function = function ?? throw new ArgumentNullException(nameof(function));
             Sha = sha;
             Label = function.Name;
-            Code = library.Code;
+            Code = library.Code ?? throw new ArgumentException("The library is not compiled.", nameof(library));
             Flags = function.Flags;
             HasShebang = true;
         }

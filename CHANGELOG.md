@@ -10,6 +10,17 @@ PepperX 0.4.0 adds **Lua scripting and functions** (`EVAL`, `EVALSHA`, `SCRIPT`,
 Memory and Durable mode. The design, the progress, and the evidence are in `EVAL_SUPPORT_PLAN.md`. This section is
 filled in as each item lands.
 
+### Security
+
+- **PepperX.Warden: a caller could run a command that Warden had not authorized.** A REST `/command` or `/transaction` body with two
+  property names that differ only in case, such as `"Command":"GET","command":"SET"`, was authorized as one command and run by the
+  node as the other. A Viewer could write, and an Editor could empty a container. Warden now refuses such JSON on REST, WebSocket, and
+  MCP. Names inside user data (tags, user metadata, object bodies, structured values) may still differ in case only. 0.3.0 is affected.
+- **PepperX.Warden: the MCP event stream (`GET /events`)** could be attached to the session of another principal whose session ID was
+  known, with a disguised name of the query parameter. Warden forwards only the session that it has checked.
+- **PepperX.Warden: WebSocket messages that Warden cannot read**, sent by a system administrator without a tenant, are refused. They used
+  to be forwarded. MCP messages with a repeated property get `-32600`; before, they gave an internal error or closed the connection.
+
 ### Added
 
 - **A Lua 5.1 interpreter** in `src/PepperX.Core/Scripting/Lua/`, vendored from
@@ -49,6 +60,9 @@ filled in as each item lands.
 - **Durable mode: a transaction published the events of string writes after all its other events.** Notifications now follow the
   order of the commands.
 - A transaction that was undone no longer leaves the expiry file of its `EXPIRE` behind.
+- `RESTORE` refuses a compressed value whose stated length is impossible before it reserves memory for it.
+- An unexpected error of a command that `EXEC` runs after the transaction, such as `CONFIG`, is answered in its place. It used to replace
+  the replies of the whole `EXEC`, although the other commands had been applied.
 - **Warden dashboard, Govern > Access > Users**: the note that points a system administrator to System > Administrators, added
   in 0.3.0, never appeared.
 

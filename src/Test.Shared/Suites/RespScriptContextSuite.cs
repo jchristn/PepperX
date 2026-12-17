@@ -238,7 +238,7 @@ namespace Test.Shared.Suites
                 Json("t:1", "[]", String.Empty, Entry(p + "a", 0, 0), Entry(p + "a", null, 0)),
                 Json("t:1", "[]", String.Empty, Entry("Not Valid", 0, 0)),
                 Json("t:1", "[]", ",\"MaxDurationMs\":-1", Entry(p + "a", 0, 0)),
-                Json(new string('s', 257), "[]", String.Empty, Entry(p + "a", 0, 0))
+                Json(new string('s', 129), "[]", String.Empty, Entry(p + "a", 0, 0))
             };
             foreach (string json in bad)
             {

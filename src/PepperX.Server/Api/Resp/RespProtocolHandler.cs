@@ -1168,6 +1168,11 @@ namespace PepperX.Server.Api.Resp
                 {
                     reply = await RunAsync(slotSpec[i]!, queued[i], state, true, token).ConfigureAwait(false);
                 }
+                catch (Exception e) when (!(e is OperationCanceledException))
+                {
+                    // The other commands have run already, so the error belongs to this one only.
+                    reply = CommandReply.Error("ERR " + PepperX.Core.Helpers.ClientErrorText.Of(e));
+                }
                 finally
                 {
                     List<CommandReply> emitted = state.ExecFrames;
@@ -1230,7 +1235,7 @@ namespace PepperX.Server.Api.Resp
                                 batch.Add(loaded);
                             }
                             else if (specs[i]?.Name == "script|flush") batch.Flush();
-                            else await _FunctionCommands.PrepareAsync(access, specs[i]?.Name, queued[i], batch, linked.Token).ConfigureAwait(false);
+                            else await _FunctionCommands.PrepareAsync(access, specs[i]?.Name, queued[i], batch, state.ScriptReplies ??= new ScriptReplyMemory(), linked.Token).ConfigureAwait(false);
                         }
                         catch (CommandException e) when (!(e is ScriptBusyException))
                         {
