@@ -473,29 +473,6 @@ namespace PepperX.Core.DataTypes.Search.Index
 
         #endregion
 
-        #region Internal-Methods
-
-        /// <summary>
-        /// The indexed keys.
-        /// </summary>
-        /// <returns>Keys.</returns>
-        internal List<string> Keys()
-        {
-            return new List<string>(_KeyToId.Keys);
-        }
-
-        /// <summary>
-        /// Whether a key is indexed.
-        /// </summary>
-        /// <param name="key">Key.</param>
-        /// <returns>True when it is.</returns>
-        internal bool Contains(string key)
-        {
-            return _KeyToId.ContainsKey(key);
-        }
-
-        #endregion
-
         #region Private-Methods-Indexing
 
         // Re-index a document whose text is the same: its terms stay. It gets behind all others, as every re-indexed document

@@ -24,14 +24,14 @@ namespace PepperX.Core.Database.Postgresql
     /// The Durable engine's Query Engine host (M11E, D32). Definitions, aliases, synonyms, and dictionaries are rows
     /// (<see cref="SearchQueries"/>); every catalog change bumps the container's <c>search_catalog</c> version, which
     /// each command compares to reload a changed catalog. Each node keeps one in-memory index per definition and
-    /// brings it up to date before every read from <c>search_changes</c>, which triggers on <c>extents</c> fill in
-    /// the writing transaction (every protocol and path: hash and JSON writes, field and key expiry, rename, delete,
+    /// brings it up to date before every read from <c>search_changes</c>, which triggers on <c>extents</c> fill as
+    /// the writing transaction commits (every protocol and path: hash and JSON writes, field and key expiry, rename, delete,
     /// type change, envelopes), so a search on any node sees every committed write. The first use of an index on a
     /// node (and a node idle longer than <see cref="ChangeRetentionSeconds"/>) loads it whole.
-    /// <para>The triggers write nothing as long as a container has no index. So a transaction that wrote a key before
-    /// <c>FT.CREATE</c> and is still open leaves no trace in the change log. <c>FT.CREATE</c> waits for these, up to
-    /// <see cref="CreateSettleMs"/>, and stores who they are. A node that loads the index while one is still open reads the keys
-    /// once more when it has ended.</para>
+    /// <para>The triggers fire when the writing transaction commits, and log nothing while a container has no index. A writer that
+    /// sees none takes a lock that <c>FT.CREATE</c> holds until it commits, and looks again. So a transaction that began before the
+    /// index existed and commits after it logs its writes as any other, and <c>FT.CREATE</c> waits only for writers of its own
+    /// container that are committing at that moment.</para>
     /// </summary>
     internal sealed class PostgresqlSearchOperations : SearchEngineBase
     {
@@ -45,12 +45,6 @@ namespace PepperX.Core.Database.Postgresql
             get => _ChangeRetentionSeconds;
             set => _ChangeRetentionSeconds = Math.Max(60, value);
         }
-
-        /// <summary>
-        /// The longest <c>FT.CREATE</c> waits for writes already running when the index was created to finish. Those that take longer
-        /// are indexed when they have ended.
-        /// </summary>
-        internal int CreateSettleMs { get; set; } = 5000;
 
         #endregion
 
@@ -235,20 +229,37 @@ namespace PepperX.Core.Database.Postgresql
         {
             handle.StorageId = Guid.NewGuid().ToString("N");
             handle.Version = 1;
-            handle.EarlyWriters = null;
+            handle.ReportsFailingNow = true;
+            SearchIndexDefinition def = handle.Definition;
+            ValueTypeEnum type = def.Target == SearchIndexTargetEnum.Json ? ValueTypeEnum.Json : ValueTypeEnum.Hash;
+            byte[][] prefixes = new byte[def.Prefixes.Count][];
+            for (int i = 0; i < prefixes.Length; i++) prefixes[i] = PostgresqlKeys.PrefixLow(def.Prefixes[i]);
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
                 await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(token).ConfigureAwait(false))
                 {
                     try
                     {
+                        await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.LockCreation, conn, tx))
+                        {
+                            cmd.Parameters.AddWithValue("c", state.ContainerId);
+                            await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                        }
                         await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.InsertIndex, conn, tx))
                         {
                             cmd.Parameters.AddWithValue("id", handle.StorageId);
                             cmd.Parameters.AddWithValue("c", state.ContainerId);
                             cmd.Parameters.AddWithValue("name", handle.Name);
                             cmd.Parameters.AddWithValue("def", DefinitionJson(handle));
-                            await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                            cmd.Parameters.AddWithValue("t", (short)type);
+                            cmd.Parameters.Add(new NpgsqlParameter("p", NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = prefixes });
+                            cmd.Parameters.AddWithValue("skip", def.SkipInitialScan);
+                            await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                            {
+                                await r.ReadAsync(token).ConfigureAwait(false);
+                                handle.CreatedSnapshot = r.GetString(0);
+                                handle.CreatedUtc = r.GetDateTime(1);
+                            }
                         }
                         await BumpAsync(conn, tx, state.ContainerId, token).ConfigureAwait(false);
                         await tx.CommitAsync(token).ConfigureAwait(false);
@@ -262,24 +273,6 @@ namespace PepperX.Core.Database.Postgresql
                         throw new ContainerNotFoundException(context.Container.Name);
                     }
                 }
-                handle.EarlyWriters = await OpenWritersAsync(conn, token).ConfigureAwait(false);
-                await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.NoteWriters, conn))
-                {
-                    cmd.Parameters.AddWithValue("id", handle.StorageId);
-                    cmd.Parameters.AddWithValue("writers", handle.EarlyWriters.ToArray());
-                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-                }
-                await SettleAsync(conn, handle.EarlyWriters, token).ConfigureAwait(false);
-            }
-            if (handle.Definition.SkipInitialScan)
-            {
-                await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
-                {
-                    handle.SyncedSnapshot = await SnapshotAsync(conn, null, token).ConfigureAwait(false);
-                }
-                handle.Loaded = true;
-                handle.LastSyncUtc = DateTime.UtcNow;
-                return;
             }
             await handle.SyncGate.WaitAsync(token).ConfigureAwait(false);
             try
@@ -422,6 +415,20 @@ namespace PepperX.Core.Database.Postgresql
             }
         }
 
+        /// <inheritdoc/>
+        protected override async Task CountersAsync(SearchContainerState state, SearchIndexHandle handle, CancellationToken token)
+        {
+            await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            {
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.DocumentIds, conn))
+                {
+                    cmd.Parameters.AddWithValue("id", handle.StorageId);
+                    object? ids = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                    handle.SharedMaxDocId = ids == null || ids is DBNull ? -1 : Convert.ToInt64(ids, CultureInfo.InvariantCulture);
+                }
+            }
+        }
+
         #endregion
 
         #region Private-Methods-Catalog
@@ -550,12 +557,7 @@ namespace PepperX.Core.Database.Postgresql
                 handle.StorageId = id;
                 JsonElement version;
                 handle.Version = root.TryGetProperty("version", out version) ? version.GetInt64() : 1;
-                JsonElement writers;
-                if (root.TryGetProperty("writers", out writers))
-                {
-                    if (writers.ValueKind == JsonValueKind.Null) handle.EarlyWriters = null;
-                    else foreach (JsonElement e in writers.EnumerateArray()) handle.EarlyWriters!.Add(e.GetString() ?? String.Empty);
-                }
+                handle.ReportsFailingNow = true;
                 return handle;
             }
         }
@@ -564,6 +566,8 @@ namespace PepperX.Core.Database.Postgresql
         {
             List<string[]> rows = new List<string[]>();
             Dictionary<string, string[]> aliasesById = new Dictionary<string, string[]>(StringComparer.Ordinal);
+            Dictionary<string, string> createdSnapshots = new Dictionary<string, string>(StringComparer.Ordinal);
+            Dictionary<string, DateTime> createdTimes = new Dictionary<string, DateTime>(StringComparer.Ordinal);
             await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.ListIndexes, conn))
             {
                 cmd.Parameters.AddWithValue("c", state.ContainerId);
@@ -574,6 +578,8 @@ namespace PepperX.Core.Database.Postgresql
                         string id = r.GetString(0);
                         rows.Add(new string[] { id, r.GetString(1), r.GetString(2) });
                         aliasesById[id] = r.IsDBNull(3) ? Array.Empty<string>() : r.GetFieldValue<string[]>(3);
+                        createdSnapshots[id] = r.IsDBNull(4) ? String.Empty : r.GetString(4);
+                        createdTimes[id] = r.GetDateTime(5);
                     }
                 }
             }
@@ -623,6 +629,8 @@ namespace PepperX.Core.Database.Postgresql
             {
                 SearchIndexHandle? parsed = ParseHandle(row[0], row[1], row[2]);
                 if (parsed == null) continue;
+                parsed.CreatedSnapshot = createdSnapshots[row[0]];
+                parsed.CreatedUtc = createdTimes[row[0]];
                 SearchIndexHandle? keep;
                 if (existing.TryGetValue(row[0], out keep) && keep.Version == parsed.Version)
                 {
@@ -661,79 +669,36 @@ namespace PepperX.Core.Database.Postgresql
 
         #region Private-Methods-Sync
 
-        private static async Task<string> SnapshotAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, CancellationToken token)
-        {
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.Snapshot, conn, tx))
-            {
-                await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                {
-                    await r.ReadAsync(token).ConfigureAwait(false);
-                    return r.GetString(0);
-                }
-            }
-        }
-
-        private static async Task<List<string>> OpenWritersAsync(NpgsqlConnection conn, CancellationToken token)
-        {
-            List<string> writers = new List<string>();
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.OpenWriters, conn))
-            await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-            {
-                while (await r.ReadAsync(token).ConfigureAwait(false)) writers.Add(r.GetString(0));
-            }
-            return writers;
-        }
-
-        // Those of the early writers that are open now. While the creating node has not told who they are, it can be anyone.
-        private static async Task<List<string>> StillOpenAsync(NpgsqlConnection conn, List<string>? early, CancellationToken token)
-        {
-            if (early != null && early.Count == 0) return early;
-            List<string> open = await OpenWritersAsync(conn, token).ConfigureAwait(false);
-            if (early != null) open.RemoveAll(writer => !early.Contains(writer));
-            return open;
-        }
-
-        private async Task SettleAsync(NpgsqlConnection conn, List<string> early, CancellationToken token)
-        {
-            DateTime deadline = DateTime.UtcNow.AddMilliseconds(CreateSettleMs);
-            int delay = 2;
-            while (DateTime.UtcNow < deadline)
-            {
-                List<string> open = await StillOpenAsync(conn, early, token).ConfigureAwait(false);
-                if (open.Count == 0) return;
-                await Task.Delay(delay, token).ConfigureAwait(false);
-                delay = Math.Min(50, delay * 2);
-            }
-        }
-
-        // Reads every key. What the index has already stays until it is read again, so that searches meanwhile find it.
+        // Reads every key the index covers (with SKIPINITIALSCAN: those written since it was created). The snapshot of the read is
+        // where synchronization goes on from, so each change after it is applied once.
         private async Task FullLoadAsync(string cid, SearchIndexHandle handle, CancellationToken token)
         {
             ValueTypeEnum type = handle.Definition.Target == SearchIndexTargetEnum.Json ? ValueTypeEnum.Json : ValueTypeEnum.Hash;
+            bool since = handle.Definition.SkipInitialScan && handle.CreatedSnapshot.Length > 0;
             List<string> keys = new List<string>();
             string snapshot;
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
-                // Before the snapshot: who is not open any more by then has its writes in the snapshot.
-                handle.Awaited = await StillOpenAsync(conn, handle.EarlyWriters, token).ConfigureAwait(false);
-
-                // Who was not open now cannot have written before the index existed. So these are all, if no one has said who.
-                if (handle.EarlyWriters == null) handle.EarlyWriters = new List<string>(handle.Awaited);
                 await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(IsolationLevel.RepeatableRead, token).ConfigureAwait(false))
                 {
-                    snapshot = await SnapshotAsync(conn, tx, token).ConfigureAwait(false);
+                    snapshot = (await SnapshotAsync(conn, tx, token).ConfigureAwait(false)).Key;
                     List<string> prefixes = new List<string>(handle.Definition.Prefixes);
                     if (prefixes.Count == 0) prefixes.Add(String.Empty);
                     HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
                     foreach (string prefix in prefixes)
                     {
-                        await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.ScanKeys, conn, tx))
+                        await using (NpgsqlCommand cmd = new NpgsqlCommand(since ? SearchQueries.ScanKeysSince : SearchQueries.ScanKeys, conn, tx))
                         {
                             cmd.Parameters.AddWithValue("c", cid);
                             cmd.Parameters.AddWithValue("t", (short)type);
                             byte[] low = PostgresqlKeys.PrefixLow(prefix);
                             cmd.Parameters.Add(PostgresqlKeys.Bytes("lo", low));
                             cmd.Parameters.Add(PostgresqlKeys.Bytes("hi", PostgresqlKeys.PrefixHigh(low)));
+                            if (since)
+                            {
+                                cmd.Parameters.AddWithValue("since", handle.CreatedUtc);
+                                cmd.Parameters.AddWithValue("x", handle.CreatedSnapshot);
+                            }
                             await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                             {
                                 while (await r.ReadAsync(token).ConfigureAwait(false))
@@ -744,7 +709,6 @@ namespace PepperX.Core.Database.Postgresql
                             }
                         }
                     }
-                    foreach (string key in handle.IndexedKeys()) if (!seen.Contains(key)) ApplyDocument(handle, key, null);
                     if (keys.Count <= SynchronousBuildThreshold)
                     {
                         long generation = handle.BeginBuild(keys.Count);
@@ -785,6 +749,19 @@ namespace PepperX.Core.Database.Postgresql
             });
         }
 
+        // The snapshot of the transaction (text) and its time in Unix milliseconds, which its reads filter expired keys and fields with.
+        private static async Task<KeyValuePair<string, long>> SnapshotAsync(NpgsqlConnection conn, NpgsqlTransaction tx, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.Snapshot, conn, tx))
+            {
+                await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    await r.ReadAsync(token).ConfigureAwait(false);
+                    return new KeyValuePair<string, long>(r.GetString(0), r.GetInt64(1));
+                }
+            }
+        }
+
         private async Task IndexKeysAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, string cid, SearchIndexHandle handle, List<string> keys, long generation, CancellationToken token)
         {
             for (int i = 0; i < keys.Count; i += LoadBatchSize)
@@ -815,26 +792,16 @@ namespace PepperX.Core.Database.Postgresql
             }
         }
 
+        // Applies the keys whose change was not visible in the last snapshot, and those whose expiry is due, as of a new snapshot.
         private async Task SyncAsync(string cid, SearchIndexHandle handle, CancellationToken token)
         {
-            bool reload = false;
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
-                if (handle.Awaited.Count > 0 && !handle.Indexing) reload = (await StillOpenAsync(conn, handle.Awaited, token).ConfigureAwait(false)).Count == 0;
-                if (!reload) await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(IsolationLevel.RepeatableRead, token).ConfigureAwait(false))
+                await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(IsolationLevel.RepeatableRead, token).ConfigureAwait(false))
                 {
-                    long nowMs;
-                    string snapshot;
-                    await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.Snapshot, conn, tx))
-                    {
-                        await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                        {
-                            await r.ReadAsync(token).ConfigureAwait(false);
-                            snapshot = r.GetString(0);
-                            nowMs = r.GetInt64(1);
-                        }
-                    }
+                    KeyValuePair<string, long> now = await SnapshotAsync(conn, tx, token).ConfigureAwait(false);
                     List<string> changed = new List<string>();
+                    HashSet<string> listed = new HashSet<string>(StringComparer.Ordinal);
                     await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.ChangesSince, conn, tx))
                     {
                         cmd.Parameters.AddWithValue("c", cid);
@@ -844,15 +811,11 @@ namespace PepperX.Core.Database.Postgresql
                             while (await r.ReadAsync(token).ConfigureAwait(false))
                             {
                                 string key = PostgresqlKeys.Read(r, 0);
-                                if (!handle.CoversKey(key)) continue;
-
-                                // Known already: it only moves behind a late one. If the index does not have it there is nothing to move.
-                                if (r.GetBoolean(1) && !handle.HasKey(key)) continue;
-                                changed.Add(key);
+                                if (handle.CoversKey(key) && listed.Add(key)) changed.Add(key);
                             }
                         }
                     }
-                    foreach (string key in handle.DueKeys(nowMs)) if (!changed.Contains(key)) changed.Add(key);
+                    foreach (string key in handle.DueKeys(now.Value)) if (listed.Add(key)) changed.Add(key);
                     if (changed.Count > 0)
                     {
                         HashSet<string>? touched;
@@ -873,19 +836,15 @@ namespace PepperX.Core.Database.Postgresql
                             {
                                 SearchLoadedDocument? doc;
                                 docs.TryGetValue(key, out doc);
-                                if (doc != null && doc.DueMs > 0 && doc.DueMs <= nowMs) doc = null;
                                 ApplyDocument(handle, key, doc);
                             }
                         }
                     }
                     await tx.CommitAsync(token).ConfigureAwait(false);
-                    handle.SyncedSnapshot = snapshot;
+                    handle.SyncedSnapshot = now.Key;
                     handle.LastSyncUtc = DateTime.UtcNow;
                 }
             }
-
-            // Someone who wrote before the index was created has ended, and the change log does not say what it wrote.
-            if (reload) await FullLoadAsync(cid, handle, token).ConfigureAwait(false);
         }
 
         private async Task PruneAsync(CancellationToken token)

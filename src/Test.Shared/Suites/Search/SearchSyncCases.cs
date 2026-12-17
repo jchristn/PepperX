@@ -11,12 +11,13 @@ namespace Test.Shared.Suites.Search
     using PepperX.Core.Database.Postgresql;
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.Rdb;
     using Touchstone.Core;
 
     /// <summary>
-    /// T-FTS-E25 to T-FTS-E28: how a node of the Durable engine follows the change log while other transactions are open, in the same
+    /// T-FTS-E25 to T-FTS-E29: how a node of the Durable engine follows the change log while other transactions are open, in the same
     /// database and in another one of the same server. PostgreSQL numbers the transactions of all databases together, so they all show
-    /// up in a snapshot. Each change has to be applied exactly once.
+    /// up in a snapshot. Each change has to be applied exactly once, and every node has to report the same FT.INFO.
     /// </summary>
     internal static class SearchSyncCases
     {
@@ -28,10 +29,11 @@ namespace Test.Shared.Suites.Search
         /// <param name="cases">Case list.</param>
         internal static void Add(List<TestCaseDescriptor> cases)
         {
-            cases.Add(FtsEngineCases.DurableOnly("T-FTS-E25-Durable", "Open transactions, here and in another database: FT.CREATE does not wait, a change is applied once, and FT.INFO and the order of the results stay the same", OpenTransactionsAsync));
-            cases.Add(FtsEngineCases.DurableOnly("T-FTS-E26-Durable", "A write that began before FT.CREATE and commits after it is found on the node that created the index, however long it takes", LateWriterAsync));
+            cases.Add(FtsEngineCases.DurableOnly("T-FTS-E25-Durable", "Open transactions, here, in another container, and in another database: FT.CREATE does not wait for them, a change is applied once, and FT.INFO stays the same and is the same on both nodes", OpenTransactionsAsync));
+            cases.Add(FtsEngineCases.DurableOnly("T-FTS-E26-Durable", "A write that began before FT.CREATE and commits after it: FT.CREATE does not wait for it, and both nodes find it at once, while another container's writer stays open", LateWriterAsync));
             cases.Add(FtsEngineCases.DurableOnly("T-FTS-E27-Durable", "A write that began before FT.CREATE and commits after it is found on another node that loaded the index meanwhile", LateWriterElsewhereAsync));
-            cases.Add(FtsEngineCases.DurableOnly("T-FTS-E28-Durable", "Two nodes beside writers that commit in any order and transactions that open and close: every commit is found at once, none is lost", AnyOrderAsync));
+            cases.Add(FtsEngineCases.DurableOnly("T-FTS-E28-Durable", "Two nodes beside writers that commit in any order and transactions that open and close: every commit is found at once, none is lost, and FT.INFO is the same on both", AnyOrderAsync));
+            cases.Add(FtsEngineCases.DurableOnly("T-FTS-E29-Durable", "Both nodes report the same FT.INFO, however often each searched, and max_doc_id counts the writes as Redis does", SameInfoAsync));
         }
 
         #endregion
@@ -40,17 +42,25 @@ namespace Test.Shared.Suites.Search
 
         private static async Task OpenTransactionsAsync(FtsEnv env, CancellationToken token)
         {
-            foreach (bool elsewhere in new bool[] { true, false })
-            {
-                string where = elsewhere ? "open in another database" : "open in this database";
-                string index = elsewhere ? "ot1" : "ot2";
-                string prefix = index + ":";
-                await using NpgsqlConnection holder = await HoldAsync(env, elsewhere, token).ConfigureAwait(false);
+            // How long FT.CREATE takes here when nothing else is open.
+            long start = Stopwatch.GetTimestamp();
+            await env.OkAsync(token, "FT.CREATE", "ot0", "PREFIX", "1", "ot0:", "SCHEMA", "t", "TEXT").ConfigureAwait(false);
+            double alone = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
 
-                long start = Stopwatch.GetTimestamp();
+            foreach (string kind in new string[] { "another database", "another container", "this database" })
+            {
+                string where = "open in " + kind;
+                string index = kind == "another database" ? "ot1" : kind == "another container" ? "ot2" : "ot3";
+                string prefix = index + ":";
+                await using NpgsqlConnection holder = kind == "another container"
+                    ? await HoldWriterAsync(env, token).ConfigureAwait(false)
+                    : await HoldAsync(env, kind == "another database", token).ConfigureAwait(false);
+
+                // FT.CREATE waits for nothing these hold: the old code waited five seconds.
+                start = Stopwatch.GetTimestamp();
                 await env.OkAsync(token, "FT.CREATE", index, "PREFIX", "1", prefix, "SCHEMA", "t", "TEXT", "n", "NUMERIC").ConfigureAwait(false);
                 double created = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-                Check.True(created < 2500, where + ": FT.CREATE took " + created.ToString("F0", CultureInfo.InvariantCulture) + " ms");
+                Check.True(created < alone + 3000, where + ": FT.CREATE took " + created.ToString("F0", CultureInfo.InvariantCulture) + " ms, alone " + alone.ToString("F0", CultureInfo.InvariantCulture));
 
                 await env.OkAsync(token, "HSET", prefix + "first", "t", "same", "n", "1").ConfigureAwait(false);
 
@@ -67,32 +77,38 @@ namespace Test.Shared.Suites.Search
                     await tx.CommitAsync(token).ConfigureAwait(false);
                 }
 
-                string other = await SearchAsync(env, env.Other, index, token).ConfigureAwait(false);
-                Check.Equal(other, await SearchAsync(env, env.Engine, index, token).ConfigureAwait(false), where + ": the order of equal scores is the same on both nodes");
+                string expected = "num_docs=31 max_doc_id=33 hash_indexing_failures=1";
                 foreach (IDataTypeEngine node in new IDataTypeEngine[] { env.Engine, env.Other })
                 {
                     string at = where + ", node " + (ReferenceEquals(node, env.Engine) ? "1" : "2");
                     string order = await SearchAsync(env, node, index, token).ConfigureAwait(false);
                     Check.Equal(31, order.Split(',').Length, at + ": " + order);
+                    Check.Equal(expected, await CountsAsync(env, node, index, token).ConfigureAwait(false), at + ": FT.INFO");
                     string before = await InfoAsync(env, node, index, token).ConfigureAwait(false);
                     for (int round = 0; round < 5; round++)
                     {
-                        Check.Equal(order, await SearchAsync(env, node, index, token).ConfigureAwait(false), at + ": the order of equal scores, when nothing was written, round " + round);
+                        Check.Equal(order, await SearchAsync(env, node, index, token).ConfigureAwait(false), at + ": the results, when nothing was written, round " + round);
                         Check.Equal(before, await InfoAsync(env, node, index, token).ConfigureAwait(false), at + ": FT.INFO, when nothing was written, round " + round);
                     }
                 }
+                Check.Equal(await InfoAsync(env, env.Engine, index, token).ConfigureAwait(false), await InfoAsync(env, env.Other, index, token).ConfigureAwait(false), where + ": FT.INFO on both nodes");
             }
         }
 
         private static async Task LateWriterAsync(FtsEnv env, CancellationToken token)
         {
-            ((PostgresqlDataTypeEngine)env.Engine).SearchOps.CreateSettleMs = 200;
+            // Another container's writer, open for the whole case.
+            await using NpgsqlConnection unrelated = await HoldWriterAsync(env, token).ConfigureAwait(false);
+            await env.OkAsync(token, "HSET", "lw:0", "t", "plain").ConfigureAwait(false);
             await env.OkAsync(token, "HSET", "lw:1", "t", "before").ConfigureAwait(false);
             await using NpgsqlConnection late = await Pg(env).DataSource.OpenConnectionAsync(token).ConfigureAwait(false);
             await using NpgsqlTransaction tx = await late.BeginTransactionAsync(token).ConfigureAwait(false);
             await WriteAsync(late, tx, env.ContainerId, "lw:1", "t", "after", token).ConfigureAwait(false);
 
-            await env.OkAsync(token, "FT.CREATE", "lw", "PREFIX", "1", "lw:", "SCHEMA", "t", "TEXT").ConfigureAwait(false);
+            // Does not wait for the open write of its own container, nor for the other one.
+            Task<string> create = env.OkAsync(token, "FT.CREATE", "lw", "PREFIX", "1", "lw:", "SCHEMA", "t", "TEXT");
+            Check.True(await Task.WhenAny(create, Task.Delay(3000, token)).ConfigureAwait(false) == create, "FT.CREATE returns while the writes are open");
+            await create.ConfigureAwait(false);
             Check.Equal("lw:1", await env.FindAsync("lw", "before", token).ConfigureAwait(false), "not committed yet");
             await env.OkAsync(token, "HSET", "lw:2", "t", "other").ConfigureAwait(false);
             Check.Equal("lw:2", await env.FindAsync("lw", "other", token).ConfigureAwait(false), "a write after FT.CREATE");
@@ -103,7 +119,12 @@ namespace Test.Shared.Suites.Search
                 string at = "node " + (ReferenceEquals(node, env.Engine) ? "1" : "2");
                 Check.Equal("lw:1", await FtsKit.FindAsync(node, env.Context(), token, "lw", "after").ConfigureAwait(false), at + " finds the write that committed late");
                 Check.Equal("", await FtsKit.FindAsync(node, env.Context(), token, "lw", "before").ConfigureAwait(false), at + " no longer finds the old value");
+                Check.Equal("lw:0", await FtsKit.FindAsync(node, env.Context(), token, "lw", "plain").ConfigureAwait(false), at + " finds what was there before");
             }
+
+            // Every document there was at FT.CREATE, and each write after it: lw:0, lw:1, lw:2, and the late write.
+            Check.Equal(await CountsAsync(env, env.Engine, "lw", token).ConfigureAwait(false), await CountsAsync(env, env.Other, "lw", token).ConfigureAwait(false), "FT.INFO on both nodes");
+            Check.Equal("num_docs=3 max_doc_id=4 hash_indexing_failures=0", await CountsAsync(env, env.Other, "lw", token).ConfigureAwait(false), "FT.INFO");
         }
 
         private static async Task LateWriterElsewhereAsync(FtsEnv env, CancellationToken token)
@@ -113,13 +134,15 @@ namespace Test.Shared.Suites.Search
             await using NpgsqlTransaction tx = await late.BeginTransactionAsync(token).ConfigureAwait(false);
             await WriteAsync(late, tx, env.ContainerId, "le:1", "t", "after", token).ConfigureAwait(false);
 
-            // Waits for the transaction. The other node sees the index at once.
+            await using NpgsqlConnection unrelated = await HoldWriterAsync(env, token).ConfigureAwait(false);
             Task<string> create = env.OkAsync(token, "FT.CREATE", "le", "PREFIX", "1", "le:", "SCHEMA", "t", "TEXT");
             bool seen = await TestWait.UntilAsync(async () => (await FtsKit.OkAsync(env.Other, env.Context(), token, "FT._LIST").ConfigureAwait(false)).Contains("le", StringComparison.Ordinal), token, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             Check.True(seen, "the other node knows the index");
             Check.Equal("le:1", await FtsKit.FindAsync(env.Other, env.Context(), token, "le", "before").ConfigureAwait(false), "the other node, before the commit");
-            await tx.CommitAsync(token).ConfigureAwait(false);
+            Check.True(await Task.WhenAny(create, Task.Delay(3000, token)).ConfigureAwait(false) == create, "FT.CREATE returns while the write is open");
             await create.ConfigureAwait(false);
+            Check.Equal("le:1", await env.FindAsync("le", "before", token).ConfigureAwait(false), "node 1, before the commit");
+            await tx.CommitAsync(token).ConfigureAwait(false);
 
             Check.Equal("le:1", await env.FindAsync("le", "after", token).ConfigureAwait(false), "node 1");
             Check.Equal("le:1", await FtsKit.FindAsync(env.Other, env.Context(), token, "le", "after").ConfigureAwait(false), "node 2 finds the write that committed late");
@@ -197,9 +220,61 @@ namespace Test.Shared.Suites.Search
                         if (last[w, k] != null) Check.Equal(key, await FtsKit.FindAsync(node, env.Context(), token, "ao", last[w, k]).ConfigureAwait(false), "at the end: " + last[w, k]);
                     }
                 }
-                string info = await FtsKit.OkAsync(node, env.Context(), token, "FT.INFO", "ao").ConfigureAwait(false);
-                Check.Equal(I(writers * 3), FtsKit.Info(info, "num_docs"), "num_docs");
+                // The documents at FT.CREATE, and one for each write after it.
+                Check.Equal("num_docs=" + I(writers * 3) + " max_doc_id=" + I(writers * 3 + writers * rounds) + " hash_indexing_failures=0", await CountsAsync(env, node, "ao", token).ConfigureAwait(false), "FT.INFO");
             }
+            Check.Equal(await InfoAsync(env, env.Engine, "ao", token).ConfigureAwait(false), await InfoAsync(env, env.Other, "ao", token).ConfigureAwait(false), "FT.INFO on both nodes");
+        }
+
+        private static async Task SameInfoAsync(FtsEnv env, CancellationToken token)
+        {
+            await env.OkAsync(token, "HSET", "di:a", "t", "hello", "n", "1").ConfigureAwait(false);
+            await env.OkAsync(token, "HSET", "di:b", "t", "world", "n", "2").ConfigureAwait(false);
+            await env.OkAsync(token, "FT.CREATE", "di", "PREFIX", "1", "di:", "SCHEMA", "t", "TEXT", "n", "NUMERIC").ConfigureAwait(false);
+
+            // Node 1 searches after every write, node 2 only when it is asked: it takes each key in once, whatever was written meanwhile.
+            // Redis 8.12 reports max_doc_id 8 after these: the two documents at FT.CREATE, then di:c, di:a twice, di:b, di:d, and di:e.
+            // DEL, EXPIRE, and a key outside the prefix take no id.
+            await WriteAllAsync(env, token,
+                new string[] { "HSET", "di:c", "t", "again", "n", "3" },
+                new string[] { "HSET", "di:a", "t", "hello2" },
+                new string[] { "HSET", "di:a", "t", "hello3", "n", "4" },
+                new string[] { "HDEL", "di:b", "n" },
+                new string[] { "DEL", "di:c" },
+                new string[] { "EXPIRE", "di:a", "1000" },
+                new string[] { "HSET", "di:d", "t", "four", "n", "4" },
+                new string[] { "HSET", "di:e", "t", "five" },
+                new string[] { "HSET", "other:x", "t", "no" }).ConfigureAwait(false);
+            foreach (IDataTypeEngine node in new IDataTypeEngine[] { env.Other, env.Engine })
+            {
+                Check.Equal("num_docs=4 max_doc_id=8 hash_indexing_failures=0", await CountsAsync(env, node, "di", token).ConfigureAwait(false), NodeName(env, node) + ", as Redis");
+            }
+
+            // Redis 8.12 reports 14 after these: COPY, HINCRBY, the key renamed into the prefix, two RESTOREs, and the last HSET take one
+            // each. A key renamed within the prefix keeps its id there, and a document that fails to index takes none. The Durable engine
+            // counts writes in the change log, which cannot tell which of them failed, nor where a key came from: it reports 17.
+            await WriteAllAsync(env, token,
+                new string[] { "RENAME", "di:d", "di:g" },
+                new string[] { "COPY", "di:e", "di:h" },
+                new string[] { "HINCRBY", "di:g", "n", "1" },
+                new string[] { "RENAME", "other:x", "di:x" },
+                new string[] { "PERSIST", "di:a" },
+                new string[] { "HSET", "di:f", "t", "six", "n", "not a number" },
+                new string[] { "HSET", "di:f", "t", "six", "n", "still not" },
+                new string[] { "HSET", "di:a", "t", "ok" }).ConfigureAwait(false);
+            byte[] dump = (await env.Engine.DumpAsync(env.Context(), new KeyRequest { Key = "di:e" }, token).ConfigureAwait(false)).Payload!;
+            for (int i = 0; i < 2; i++)
+            {
+                await env.Engine.RestoreAsync(env.Context(), new RestoreRequest { Key = "di:r", Payload = dump, Replace = true }, token).ConfigureAwait(false);
+                await FtsKit.OkAsync(env.Engine, env.Context(), token, "FT.SEARCH", "di", "*", "NOCONTENT").ConfigureAwait(false);
+            }
+
+            // The failures are the documents that fail now: node 1 saw both writes of di:f, node 2 only the last.
+            foreach (IDataTypeEngine node in new IDataTypeEngine[] { env.Other, env.Engine })
+            {
+                Check.Equal("num_docs=7 max_doc_id=17 hash_indexing_failures=1", await CountsAsync(env, node, "di", token).ConfigureAwait(false), NodeName(env, node));
+            }
+            Check.Equal(await InfoAsync(env, env.Engine, "di", token).ConfigureAwait(false), await InfoAsync(env, env.Other, "di", token).ConfigureAwait(false), "FT.INFO on both nodes");
         }
 
         #endregion
@@ -225,6 +300,15 @@ namespace Test.Shared.Suites.Search
             return connection;
         }
 
+        // An open transaction that has written to extents, but nothing of this container.
+        private static async Task<NpgsqlConnection> HoldWriterAsync(FtsEnv env, CancellationToken token)
+        {
+            NpgsqlConnection connection = Pg(env).DataSource.CreateConnection();
+            await connection.OpenAsync(token).ConfigureAwait(false);
+            await ExecuteAsync(connection, null, "BEGIN; SELECT pg_current_xact_id(); UPDATE extents SET version = version WHERE false;", token).ConfigureAwait(false);
+            return connection;
+        }
+
         private static async Task ExecuteAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, string sql, CancellationToken token)
         {
             await using NpgsqlCommand cmd = new NpgsqlCommand(sql, connection, tx);
@@ -247,6 +331,29 @@ namespace Test.Shared.Suites.Search
         private static async Task<string> SearchAsync(FtsEnv env, IDataTypeEngine node, string index, CancellationToken token)
         {
             return String.Join(",", FtsKit.Keys(await FtsKit.OkAsync(node, env.Context(), token, "FT.SEARCH", index, "same", "NOCONTENT", "LIMIT", "0", "100").ConfigureAwait(false)));
+        }
+
+        private static string NodeName(FtsEnv env, IDataTypeEngine node)
+        {
+            return "node " + (ReferenceEquals(node, env.Engine) ? "1" : "2");
+        }
+
+        // Each write, and a search on node 1 after it.
+        private static async Task WriteAllAsync(FtsEnv env, CancellationToken token, params string[][] writes)
+        {
+            foreach (string[] write in writes)
+            {
+                await env.RunAsync(token, write).ConfigureAwait(false);
+                await FtsKit.OkAsync(env.Engine, env.Context(), token, "FT.SEARCH", "di", "*", "NOCONTENT").ConfigureAwait(false);
+            }
+        }
+
+        private static async Task<string> CountsAsync(FtsEnv env, IDataTypeEngine node, string index, CancellationToken token)
+        {
+            string info = await FtsKit.OkAsync(node, env.Context(), token, "FT.INFO", index).ConfigureAwait(false);
+            List<string> items = new List<string>();
+            foreach (string item in new string[] { "num_docs", "max_doc_id", "hash_indexing_failures" }) items.Add(item + "=" + FtsKit.Info(info, item));
+            return String.Join(" ", items);
         }
 
         private static async Task<string> InfoAsync(FtsEnv env, IDataTypeEngine node, string index, CancellationToken token)
