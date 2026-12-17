@@ -37,32 +37,34 @@ namespace PepperX.Core.Scripting.Functions
         }
 
         /// <summary>
-        /// Read the sources of libraries.
+        /// Read the sources of libraries, one at a time, so that a small payload cannot grow to any size at once.
         /// </summary>
         /// <param name="payload">Payload.</param>
+        /// <param name="maxLength">Most bytes of one source.</param>
         /// <returns>Sources.</returns>
         /// <exception cref="CommandException">The payload is not valid, with Redis's text.</exception>
-        internal static List<byte[]> Decode(byte[] payload)
+        internal static IEnumerable<byte[]> Decode(byte[] payload, int maxLength)
         {
             ArgumentNullException.ThrowIfNull(payload);
             if (!new RdbValueCodec().VerifyPayload(payload, out int _)) throw new CommandException(RdbValueCodec.VersionOrChecksumError);
-            List<byte[]> sources = new List<byte[]>();
             RdbReader reader = new RdbReader(payload.AsSpan(0, payload.Length - 10).ToArray());
-            try
+            while (reader.Remaining > 0)
             {
-                while (reader.Remaining > 0)
+                byte[]? source;
+                long length;
+                try
                 {
                     byte type = reader.ReadByte();
                     if (type == _OldFunctionOpcode) throw new CommandException("ERR Pre-GA function format not supported");
                     if (type != _FunctionOpcode) throw new CommandException("ERR given type is not a function");
-                    sources.Add(reader.ReadString());
+                    source = reader.ReadString(maxLength, out length);
                 }
+                catch (RdbFormatException)
+                {
+                    throw new CommandException("ERR Failed loading library data");
+                }
+                yield return source ?? throw FunctionService.TooLong(length, maxLength);
             }
-            catch (RdbFormatException)
-            {
-                throw new CommandException("ERR Failed loading library data");
-            }
-            return sources;
         }
 
         #endregion

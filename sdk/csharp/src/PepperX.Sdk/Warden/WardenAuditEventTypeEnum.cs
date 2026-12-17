@@ -294,6 +294,11 @@ namespace PepperX.Sdk.Warden
         /// A permanent delete of object versions or delete markers (<c>ObjectVersion:Delete</c>) succeeded on the data
         /// plane. The record's status description names the version IDs.
         /// </summary>
-        ObjectVersionDeleted
+        ObjectVersionDeleted,
+
+        /// <summary>
+        /// A script or function library was loaded, removed, restored, or killed. The record's status description names it.
+        /// </summary>
+        ScriptManaged
     }
 }

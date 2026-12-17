@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Server.DataPlane.Resp
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Enums;
@@ -85,6 +86,21 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             }
 
             return null;
+        }
+
+        /// <inheritdoc />
+        public async Task<SortedDictionary<int, RespContainerTarget>> ListIndexesAsync(RequestContext context, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            SortedDictionary<int, RespContainerTarget> targets = new SortedDictionary<int, RespContainerTarget>();
+            if (String.IsNullOrEmpty(context.TenantId)) return targets;
+            foreach (KeyValuePair<int, FrontendContainer> entry in await _Indexes.ListResolvedAsync(context.TenantId, token).ConfigureAwait(false))
+            {
+                RespContainerTarget? target = ToTarget(entry.Value);
+                if (target != null) targets[entry.Key] = target;
+            }
+
+            return targets;
         }
 
         private async Task<bool> MayCreateAsync(RequestContext context, CancellationToken token)

@@ -106,10 +106,9 @@ namespace PepperX.Core.Services
         public ServerSettingsResponse Apply(UpdateSettingsRequest update)
         {
             if (update == null) update = new UpdateSettingsRequest();
-            Validate(update);
-
             lock (_Sync)
             {
+                Validate(update);
                 ServerModeEnum before = _Settings.GetMode();
                 string beforePolicy = _Settings.Storage.Memory.EvictionPolicy;
                 long beforeLimit = _MemoryStore != null ? _MemoryStore.MaxMemoryBytes : _Settings.Storage.Memory.MaxMemoryBytes;
@@ -168,7 +167,7 @@ namespace PepperX.Core.Services
 
         #region Private-Methods
 
-        private static void Validate(UpdateSettingsRequest u)
+        private void Validate(UpdateSettingsRequest u)
         {
             EvictionPolicyEnum policy;
             if (u.MemoryEvictionPolicy != null && !EvictionPolicyNames.TryParse(u.MemoryEvictionPolicy, out policy))
@@ -191,6 +190,22 @@ namespace PepperX.Core.Services
             if (u.RespPubSubOutputBufferBytes.HasValue) Range("RespPubSubOutputBufferBytes", u.RespPubSubOutputBufferBytes.Value, _MiB, _GiB);
             if (u.RespStreamNodeMaxEntries.HasValue) Range("RespStreamNodeMaxEntries", u.RespStreamNodeMaxEntries.Value, 0, 1000000);
             if (u.RespStreamNodeMaxBytes.HasValue) Range("RespStreamNodeMaxBytes", u.RespStreamNodeMaxBytes.Value, 0, Int64.MaxValue);
+            if (u.ScriptingBusyReplyThresholdMs.HasValue) Range("ScriptingBusyReplyThresholdMs", u.ScriptingBusyReplyThresholdMs.Value, 0, 2147483647);
+            if (u.ScriptingMaxDurationMs.HasValue) Range("ScriptingMaxDurationMs", u.ScriptingMaxDurationMs.Value, 0, 86400000);
+            if (u.ScriptingMaxMemoryBytes.HasValue) Range("ScriptingMaxMemoryBytes", u.ScriptingMaxMemoryBytes.Value, _MiB, 16 * _GiB);
+            if (u.ScriptingMaxTotalMemoryBytes.HasValue) Range("ScriptingMaxTotalMemoryBytes", u.ScriptingMaxTotalMemoryBytes.Value, _MiB, _TiB);
+            if (u.ScriptingMaxConcurrent.HasValue) Range("ScriptingMaxConcurrent", u.ScriptingMaxConcurrent.Value, 0, 4096);
+            if (u.ScriptingMaxCommandsPerScript.HasValue) Range("ScriptingMaxCommandsPerScript", u.ScriptingMaxCommandsPerScript.Value, 1, 2147483647);
+            if (u.ScriptingMaxScriptBytes.HasValue) Range("ScriptingMaxScriptBytes", u.ScriptingMaxScriptBytes.Value, _KiB, 64 * _MiB);
+            if (u.ScriptingMaxReplyDepth.HasValue) Range("ScriptingMaxReplyDepth", u.ScriptingMaxReplyDepth.Value, 1, 512);
+            if (u.ScriptingMaxCachedScripts.HasValue) Range("ScriptingMaxCachedScripts", u.ScriptingMaxCachedScripts.Value, 1, 100000);
+            if (u.ScriptingMaxCacheBytes.HasValue) Range("ScriptingMaxCacheBytes", u.ScriptingMaxCacheBytes.Value, _MiB, 16 * _GiB);
+            long scriptMemory = u.ScriptingMaxMemoryBytes ?? _Settings.Resp.Scripting.MaxMemoryBytes;
+            long allMemory = u.ScriptingMaxTotalMemoryBytes ?? _Settings.Resp.Scripting.MaxTotalMemoryBytes;
+            if (allMemory < scriptMemory) Fail(u.ScriptingMaxTotalMemoryBytes.HasValue ? "ScriptingMaxTotalMemoryBytes" : "ScriptingMaxMemoryBytes", "all scripts together (" + allMemory + " bytes) must get at least as much memory as one script (" + scriptMemory + " bytes)");
+            long scriptBytes = u.ScriptingMaxScriptBytes ?? _Settings.Resp.Scripting.MaxScriptBytes;
+            long cacheBytes = u.ScriptingMaxCacheBytes ?? _Settings.Resp.Scripting.MaxCacheBytes;
+            if (cacheBytes < scriptBytes) Fail(u.ScriptingMaxCacheBytes.HasValue ? "ScriptingMaxCacheBytes" : "ScriptingMaxScriptBytes", "the script cache (" + cacheBytes + " bytes) must hold at least one script of the largest size (" + scriptBytes + " bytes)");
             if (u.RequestHistoryMemoryMaxEntries.HasValue) Range("RequestHistoryMemoryMaxEntries", u.RequestHistoryMemoryMaxEntries.Value, 0, 1000000);
             if (u.AnalyticsFlushIntervalSeconds.HasValue) Range("AnalyticsFlushIntervalSeconds", u.AnalyticsFlushIntervalSeconds.Value, 5, 60);
             if (u.AnalyticsSampleIntervalSeconds.HasValue) Range("AnalyticsSampleIntervalSeconds", u.AnalyticsSampleIntervalSeconds.Value, 10, 3600);
@@ -275,6 +290,21 @@ namespace PepperX.Core.Services
             Add(u.RespStreamNodeMaxEntries.HasValue, "Resp.StreamNodeMaxEntries", true, live, restart);
             Add(u.RespStreamNodeMaxBytes.HasValue, "Resp.StreamNodeMaxBytes", true, live, restart);
 
+            Add(u.ScriptingEnabled.HasValue, "Resp.Scripting.Enabled", false, live, restart);
+            Add(u.ScriptingBusyReplyThresholdMs.HasValue, "Resp.Scripting.BusyReplyThresholdMs", true, live, restart);
+            Add(u.ScriptingMaxDurationMs.HasValue, "Resp.Scripting.MaxDurationMs", true, live, restart);
+            Add(u.ScriptingMaxMemoryBytes.HasValue, "Resp.Scripting.MaxMemoryBytes", true, live, restart);
+            Add(u.ScriptingMaxTotalMemoryBytes.HasValue, "Resp.Scripting.MaxTotalMemoryBytes", false, live, restart);
+            Add(u.ScriptingMaxConcurrent.HasValue, "Resp.Scripting.MaxConcurrent", true, live, restart);
+            Add(u.ScriptingMaxCommandsPerScript.HasValue, "Resp.Scripting.MaxCommandsPerScript", true, live, restart);
+            Add(u.ScriptingMaxScriptBytes.HasValue, "Resp.Scripting.MaxScriptBytes", true, live, restart);
+            Add(u.ScriptingMaxReplyDepth.HasValue, "Resp.Scripting.MaxReplyDepth", true, live, restart);
+            Add(u.ScriptingMaxCachedScripts.HasValue, "Resp.Scripting.MaxCachedScripts", true, live, restart);
+            Add(u.ScriptingMaxCacheBytes.HasValue, "Resp.Scripting.MaxCacheBytes", true, live, restart);
+            Add(u.ScriptingAllowOnCommandInterface.HasValue, "Resp.Scripting.AllowOnCommandInterface", true, live, restart);
+            Add(u.ScriptingAllowOnMcp.HasValue, "Resp.Scripting.AllowOnMcp", true, live, restart);
+            Add(u.ScriptingSharedPathEnabled.HasValue, "Resp.Scripting.SharedPathEnabled", true, live, restart);
+
             Add(u.AnalyticsEnabled.HasValue, "Analytics.Enabled", true, live, restart);
             Add(u.AnalyticsFlushIntervalSeconds.HasValue, "Analytics.FlushIntervalSeconds", true, live, restart);
             Add(u.AnalyticsSampleIntervalSeconds.HasValue, "Analytics.SampleIntervalSeconds", true, live, restart);
@@ -319,6 +349,7 @@ namespace PepperX.Core.Services
                 // limit evicts in the background or, under noeviction, refuses growth.
                 if (u.TouchesMemorySettings()) _MemoryStore.ApplySettings(_Settings.Storage.Memory);
                 if (u.RequestHistoryMemoryMaxEntries.HasValue) _MemoryStore.RequestHistoryCapacity = _Settings.RequestHistory.MemoryMaxEntries;
+                if (u.ScriptingBusyReplyThresholdMs.HasValue) _MemoryStore.BusyReplyThresholdMs = _Settings.Resp.Scripting.BusyReplyThresholdMs;
             }
 
             if (u.StructuredSnapshotDelaySeconds.HasValue && Snapshots != null) Snapshots.SetDelay(_Settings.Storage.StructuredSnapshotDelaySeconds);

@@ -117,11 +117,11 @@ namespace Test.Shared.Suites.Warden
                     list.Add(Make(new ResourceTypeEnum[] { ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.ObjectVersion, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Backup, ResourceTypeEnum.Analytics }, new OperationTypeEnum[] { OperationTypeEnum.All }));
                     break;
                 case "Editor":
-                    list.Add(Make(new ResourceTypeEnum[] { ResourceTypeEnum.Object, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Channel }, new OperationTypeEnum[] { OperationTypeEnum.Read, OperationTypeEnum.Create, OperationTypeEnum.Update, OperationTypeEnum.Delete }));
+                    list.Add(Make(new ResourceTypeEnum[] { ResourceTypeEnum.Object, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Channel, ResourceTypeEnum.Script }, new OperationTypeEnum[] { OperationTypeEnum.Read, OperationTypeEnum.Create, OperationTypeEnum.Update, OperationTypeEnum.Delete }));
                     list.Add(Make(new ResourceTypeEnum[] { ResourceTypeEnum.Container }, new OperationTypeEnum[] { OperationTypeEnum.Read }));
                     break;
                 case "Viewer":
-                    list.Add(Make(new ResourceTypeEnum[] { ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Channel }, new OperationTypeEnum[] { OperationTypeEnum.Read }));
+                    list.Add(Make(new ResourceTypeEnum[] { ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Channel, ResourceTypeEnum.Script }, new OperationTypeEnum[] { OperationTypeEnum.Read }));
                     break;
                 case "TenantMember":
                     list.Add(Make(new ResourceTypeEnum[] { ResourceTypeEnum.Tenant }, new OperationTypeEnum[] { OperationTypeEnum.Read }));

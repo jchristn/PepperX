@@ -47,6 +47,7 @@ namespace PepperX.Warden.Core.Database.Converters
             obj.ResourceType = RowReader.GetString(row, "resourcetype");
             obj.StatusCode = row["statuscode"] == DBNull.Value ? null : RowReader.GetInt32(row, "statuscode");
             obj.StatusDescription = RowReader.GetString(row, "statusdescription");
+            obj.Details = RowReader.GetString(row, "details");
             obj.Active = RowReader.GetBoolean(row, "active");
             obj.CreatedUtc = RowReader.GetDateTime(row, "createdutc");
             obj.LastUpdateUtc = RowReader.GetDateTime(row, "lastupdateutc");
@@ -91,6 +92,7 @@ namespace PepperX.Warden.Core.Database.Converters
                 .With("resourcetype", Clip(obj.ResourceType, 64))
                 .With("statuscode", obj.StatusCode)
                 .With("statusdescription", Clip(obj.StatusDescription, 256))
+                .With("details", Clip(obj.Details, AuditRecord.MaxDetailsLength))
                 .With("active", true)
                 .With("createdutc", obj.CreatedUtc)
                 .With("lastupdateutc", obj.CreatedUtc);

@@ -60,7 +60,9 @@ namespace PepperX.Server.Api.Mcp
          */
         private static readonly JsonSerializerOptions _ArgumentOptions = new JsonSerializerOptions
         {
-            PropertyNameCaseInsensitive = true
+            PropertyNameCaseInsensitive = true,
+            // As for commands over REST (CommandBody): a gateway may check the first of two and the node use the second.
+            AllowDuplicateProperties = false
         };
 
         private readonly ContainerService _Containers;
@@ -419,18 +421,22 @@ namespace PepperX.Server.Api.Mcp
                     ? "This node runs in Memory mode: data lives in process memory, is not persisted, and a write can fail with InsufficientStorage when the memory limit is reached."
                     : "This node runs in Durable mode: every committed command is persisted in PostgreSQL and visible on every node.";
 
-                Reg("pepperx_command", "Run one Redis data-type command against one key, atomically, and get its reply as JSON. PepperX stores native Redis types (strings, hashes, lists, sets, sorted sets, streams, geospatial indexes, HyperLogLog, bitmaps) and runs the same commands Redis does, for example HSET, HGETALL, HINCRBY, LPUSH, LRANGE, SADD, SMEMBERS, ZADD, ZRANGE, XADD, XRANGE, INCR, GET, SET, EXPIRE, TTL, TYPE, DEL. Give the key in key and the remaining arguments in arguments, in Redis order (for HSET user:1 name Ada: key \"user:1\", command \"HSET\", arguments [\"name\",\"Ada\"]). Extra keys of multi-key commands (SMOVE, LMOVE, RENAME, ZUNIONSTORE) are arguments in the same container. Keyless commands (KEYS, SCAN, DBSIZE, FT.*, TS.MRANGE) omit key. Replies: strings, numbers, null, arrays, and objects (maps); a Redis error is returned as an error with the Redis text, for example WRONGTYPE. Blocking (BLPOP), pub/sub, connection, and MULTI/EXEC commands are refused; use pepperx_transaction for atomic groups. The container is created if it does not exist. " + mode, SchemaCommand(), async (a, ct) =>
+                Reg("pepperx_command", "Run one Redis data-type command against one key, atomically, and get its reply as JSON. PepperX stores native Redis types (strings, hashes, lists, sets, sorted sets, streams, geospatial indexes, HyperLogLog, bitmaps) and runs the same commands Redis does, for example HSET, HGETALL, HINCRBY, LPUSH, LRANGE, SADD, SMEMBERS, ZADD, ZRANGE, XADD, XRANGE, INCR, GET, SET, EXPIRE, TTL, TYPE, DEL. Give the key in key and the remaining arguments in arguments, in Redis order (for HSET user:1 name Ada: key \"user:1\", command \"HSET\", arguments [\"name\",\"Ada\"]). Extra keys of multi-key commands (SMOVE, LMOVE, RENAME, ZUNIONSTORE) are arguments in the same container. Keyless commands (KEYS, SCAN, DBSIZE, FT.*, TS.MRANGE) omit key. Replies: strings, numbers, null, arrays, and objects (maps); a Redis error is returned as an error with the Redis text, for example WRONGTYPE. Blocking (BLPOP), pub/sub, connection, and MULTI/EXEC commands are refused; use pepperx_transaction for atomic groups. Lua scripts (EVAL, FCALL) are refused unless the administrator of the node allows them for MCP. The container is created if it does not exist. " + mode, SchemaCommand(), async (a, ct) =>
                 {
                     CommandRequest request = new CommandRequest { Key = a.Key, KeyBase64 = a.KeyBase64, Command = a.Command, Arguments = a.Arguments, ArgumentEncoding = a.ArgumentEncoding };
-                    CommandReply reply = await _DataTypes.ExecuteAsync(a.Container ?? string.Empty, request, CommandSourceEnum.Mcp, ct).ConfigureAwait(false);
-                    return Ok(DataTypeService.ToElement(CommandReplyJsonMapper.ToResponseJson(reply)));
+                    using (CommandJson reply = await _DataTypes.ExecuteJsonAsync(a.Container ?? string.Empty, request, CommandSourceEnum.Mcp, ct).ConfigureAwait(false))
+                    {
+                        return Ok(DataTypeService.ToElement(reply.Json));
+                    }
                 });
 
                 Reg("pepperx_transaction", "Run several Redis data-type commands (on strings, hashes, lists, sets, sorted sets, streams, and the other native Redis types) atomically and isolated, like MULTI/EXEC: no other client sees a partial result. Each entry of commands has key, command, and arguments as in pepperx_command. With watch ([{\"key\",\"version\"}], the version from pepperx_object_read or pepperx_object_read_metadata, 0 for a key that did not exist), the commands run only if no watched key changed; otherwise executed is false and nothing ran, so read again and retry. A command's runtime error (for example WRONGTYPE) is returned in its place and the others still run, as in Redis; a command that does not parse cancels the whole transaction (EXECABORT). The container is created if it does not exist. " + mode, SchemaTransaction(), async (a, ct) =>
                 {
                     TransactionRequest request = new TransactionRequest { Watch = a.Watch, Commands = a.Commands };
-                    DataTypeTransactionResult result = await _DataTypes.TransactionAsync(a.Container ?? string.Empty, request, CommandSourceEnum.Mcp, ct).ConfigureAwait(false);
-                    return Ok(DataTypeService.ToElement(CommandReplyJsonMapper.ToTransactionJson(result.Executed ? result.Replies : null)));
+                    using (CommandJson result = await _DataTypes.TransactionJsonAsync(a.Container ?? string.Empty, request, CommandSourceEnum.Mcp, ct).ConfigureAwait(false))
+                    {
+                        return Ok(DataTypeService.ToElement(result.Json));
+                    }
                 });
             }
 

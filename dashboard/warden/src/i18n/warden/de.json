@@ -328,7 +328,8 @@
     "detected": "Erkannt",
     "container": "Container",
     "s3Endpoint": "S3-Endpunkt",
-    "statusDescription": "Statusbeschreibung"
+    "statusDescription": "Statusbeschreibung",
+    "details": "Details"
   },
   "help": {
     "accountId": "Das Konto, zu dem dieser Mandant gehört. Leer lassen, um das Standardkonto zu verwenden.",
@@ -392,6 +393,7 @@
       "objectVersion": "Objektversion",
       "searchIndex": "Suchindex",
       "channel": "Kanal",
+      "script": "Skript",
       "backup": "Backup",
       "analytics": "Analytics",
       "requestHistory": "Anfrageverlauf",
@@ -505,7 +507,8 @@
       "tenantNuked": "Mandant vollständig gelöscht",
       "tenantNukeIncomplete": "Vollständiges Löschen des Mandanten unvollständig",
       "userNuked": "Benutzer vollständig gelöscht",
-      "objectVersionDeleted": "Objektversion endgültig gelöscht"
+      "objectVersionDeleted": "Objektversion endgültig gelöscht",
+      "scriptManaged": "Skript oder Funktionsbibliothek geändert"
     }
   },
   "pages": {
@@ -821,7 +824,11 @@
     "restartRequired": "Gespeichert. Diese erfordern einen Neustart, um wirksam zu werden: {{fields}}",
     "appliedLive": "Sofort angewendet: {{fields}}",
     "sections": {
-      "general": "Allgemein"
+      "general": "Allgemein",
+      "scripting": "Skripte"
+    },
+    "sectionHelp": {
+      "scripting": "Lua-Skripte und Funktionen über RESP. Solange enabled ausgeschaltet ist, lehnt Warden jeden Skriptbefehl ab. Alle Felder hier gelten sofort. 0 bei maxConcurrentPerTenant oder maxDurationMs bedeutet das Limit des Knotens."
     },
     "notPersisted": "Auf den laufenden Server angewendet, aber die Einstellungsdatei konnte nicht geschrieben werden; die Änderung geht beim Neustart verloren.",
     "s3": {
@@ -853,6 +860,7 @@
     "retry": "Erneut ausführen",
     "completed": "Fertig. Alles unten Aufgeführte wurde gelöscht. Ein Audit-Eintrag dieser Aktion bleibt erhalten.",
     "incompleteTitle": "Nicht abgeschlossen.",
+    "scriptFailures": "Skripte und Funktionsbibliotheken konnten von diesen Knoten nicht entfernt werden:",
     "incompleteMessage_one": "{{count}} Backend-Container konnte nicht gelöscht werden. Der Mandant ist deaktiviert und bleibt bestehen; führen Sie das Löschen erneut aus, um es abzuschließen.",
     "incompleteMessage_other": "{{count}} Backend-Container konnten nicht gelöscht werden. Der Mandant ist deaktiviert und bleibt bestehen; führen Sie das Löschen erneut aus, um es abzuschließen.",
     "irreversible": "Dies kann nicht rückgängig gemacht werden, und es gibt keine Sicherung.",

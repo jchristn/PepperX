@@ -211,7 +211,37 @@ namespace PepperX.Core.Memory.Engine
         /// <exception cref="ScriptIsolationException">The script does not hold the container.</exception>
         internal void RequireInScope(string containerId)
         {
-            if (Scope != null && Scope.IsScript && !Scope.Holds(containerId)) throw new ScriptIsolationException(containerId);
+            if (Scope != null && !Scope.Allows(containerId)) throw new ScriptIsolationException(containerId);
+        }
+
+        /// <summary>
+        /// Throw when a script that holds only its declared keys uses another one. Its commands take no locks, so running
+        /// them on that key would race.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Key.</param>
+        /// <exception cref="ScriptIsolationException">The script does not hold the key.</exception>
+        internal void RequireInScope(string containerId, string key)
+        {
+            if (Scope != null && Scope.IsShared && !Scope.Allows(containerId, key)) throw new ScriptIsolationException(containerId, null);
+        }
+
+        /// <summary>
+        /// Whether the locks of keys are held already, by an <c>EXEC</c> or a script. For a script that holds only its
+        /// declared keys, each key must be one of them.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="keys">Keys.</param>
+        /// <returns>True when no lock is needed.</returns>
+        /// <exception cref="ScriptIsolationException">The script does not hold a key.</exception>
+        private bool IsHeld(string containerId, IReadOnlyList<string> keys)
+        {
+            if (!InTransaction) return false;
+            if (Scope != null && Scope.IsShared)
+            {
+                for (int i = 0; i < keys.Count; i++) RequireInScope(containerId, keys[i]);
+            }
+            return true;
         }
 
         /// <summary>
@@ -220,6 +250,7 @@ namespace PepperX.Core.Memory.Engine
         /// </summary>
         /// <param name="container">Context container.</param>
         /// <returns>The container.</returns>
+        /// <exception cref="ContainerNotFoundException">Another container has the name.</exception>
         internal MemoryContainer EnsureContainer(DataTypeContainer container)
         {
             MemoryContainer? found = FindContainer(container);
@@ -256,7 +287,8 @@ namespace PepperX.Core.Memory.Engine
                     }
                 }
 
-                throw;
+                // The container was deleted, and another one has its name now. The caller looks the name up again.
+                throw new ContainerNotFoundException(container.Name);
             }
         }
 
@@ -314,7 +346,11 @@ namespace PepperX.Core.Memory.Engine
         {
             MemoryContainer? container = create ? EnsureContainer(context.Container) : FindContainer(context.Container);
             if (container == null) return new ValueTask<MemoryKeyLock>(_NoLock);
-            if (InTransaction) return new ValueTask<MemoryKeyLock>(new MemoryKeyLock(container, null, -1, false));
+            if (InTransaction)
+            {
+                RequireInScope(container.Id, key);
+                return new ValueTask<MemoryKeyLock>(new MemoryKeyLock(container, null, -1, false));
+            }
 
             MemoryGateAudit.Begin();
             MemoryGateAudit.AssertNotHeld(container.Gate);
@@ -356,7 +392,11 @@ namespace PepperX.Core.Memory.Engine
         internal ValueTask<TResult> RunKeyWriteAsync<TState, TResult>(DataTypeContext context, string key, TState state, Func<MemoryContainer, TState, TResult> body, CancellationToken token)
         {
             MemoryContainer container = EnsureContainer(context.Container);
-            if (InTransaction) return new ValueTask<TResult>(body(container, state));
+            if (InTransaction)
+            {
+                RequireInScope(container.Id, key);
+                return new ValueTask<TResult>(body(container, state));
+            }
 
             MemoryGateAudit.AssertNotHeld(container.Gate);
             if (!container.Gate.TryEnterRead()) return RunKeyWriteSlowAsync(context, container, key, state, body, token);
@@ -421,7 +461,7 @@ namespace PepperX.Core.Memory.Engine
         /// <returns>The lock; dispose it. <see cref="MemoryMultiLock.Shared"/> says how the stripes are held.</returns>
         internal Task<MemoryMultiLock> LockKeysReadAsync(MemoryContainer? container, IReadOnlyList<string> keys, CancellationToken token)
         {
-            if (container == null || InTransaction) return _NoLocks;
+            if (container == null || IsHeld(container.Id, keys)) return _NoLocks;
             MemoryGateAudit.Begin();
             return LockKeysReadCoreAsync(container, keys, token);
         }
@@ -457,7 +497,7 @@ namespace PepperX.Core.Memory.Engine
         /// <returns>The lock; dispose it.</returns>
         internal Task<MemoryMultiLock> LockKeysAsync(MemoryContainer? container, IReadOnlyList<string> keys, CancellationToken token)
         {
-            if (container == null || InTransaction) return _NoLocks;
+            if (container == null || IsHeld(container.Id, keys)) return _NoLocks;
             MemoryGateAudit.Begin();
             return LockKeysCoreAsync(container, keys, token);
         }
@@ -474,7 +514,15 @@ namespace PepperX.Core.Memory.Engine
         /// <returns>The lock; dispose it.</returns>
         internal Task<MemoryMultiLock> LockAcrossAsync(IReadOnlyList<DataTypeLockKey> keys, ICollection<string>? writeGateContainerIds, CancellationToken token, ICollection<string>? readGateContainerIds = null)
         {
-            if (InTransaction) return _NoLocks;
+            if (InTransaction)
+            {
+                if (Scope != null && Scope.IsShared)
+                {
+                    foreach (DataTypeLockKey key in keys) RequireInScope(key.ContainerId, key.Key);
+                    if (writeGateContainerIds != null && writeGateContainerIds.Count > 0) throw new ScriptIsolationException(String.Join(',', writeGateContainerIds), null);
+                }
+                return _NoLocks;
+            }
             MemoryGateAudit.Begin();
             return LockAcrossCoreAsync(keys, writeGateContainerIds, readGateContainerIds, token);
         }
@@ -488,6 +536,7 @@ namespace PepperX.Core.Memory.Engine
         /// <returns>The lock; dispose it.</returns>
         internal Task<MemoryMultiLock> LockContainerAsync(MemoryContainer? container, CancellationToken token)
         {
+            if (container != null && Scope != null && Scope.IsShared) throw new ScriptIsolationException(container.Id, null);
             if (container == null || InTransaction) return _NoLocks;
             MemoryGateAudit.Begin();
             return LockContainerCoreAsync(container, token);

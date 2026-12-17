@@ -89,6 +89,48 @@ namespace PepperX.Sdk.Models
         /// <summary>Entries per stream node, 0 (no limit) to 1000000.</summary>
         public int? RespStreamNodeMaxEntries { get; set; } = null;
 
+        /// <summary>Whether the node runs scripts and functions at all (next start).</summary>
+        public bool? ScriptingEnabled { get; set; } = null;
+
+        /// <summary>Milliseconds after which other clients get <c>BUSY</c> while a script runs, as Redis <c>busy-reply-threshold</c>; 0 never.</summary>
+        public int? ScriptingBusyReplyThresholdMs { get; set; } = null;
+
+        /// <summary>Longest run of one script in milliseconds; 0 means no limit.</summary>
+        public int? ScriptingMaxDurationMs { get; set; } = null;
+
+        /// <summary>Memory one script may use in bytes.</summary>
+        public long? ScriptingMaxMemoryBytes { get; set; } = null;
+
+        /// <summary>Memory all running scripts may use together in bytes (next start).</summary>
+        public long? ScriptingMaxTotalMemoryBytes { get; set; } = null;
+
+        /// <summary>Scripts that run at the same time; 0 means the processor count.</summary>
+        public int? ScriptingMaxConcurrent { get; set; } = null;
+
+        /// <summary>Commands one script may call.</summary>
+        public int? ScriptingMaxCommandsPerScript { get; set; } = null;
+
+        /// <summary>Largest script source in bytes.</summary>
+        public int? ScriptingMaxScriptBytes { get; set; } = null;
+
+        /// <summary>Deepest nesting of a script's reply.</summary>
+        public int? ScriptingMaxReplyDepth { get; set; } = null;
+
+        /// <summary>Scripts kept per container group for <c>EVALSHA</c>.</summary>
+        public int? ScriptingMaxCachedScripts { get; set; } = null;
+
+        /// <summary>Memory for compiled scripts and libraries in bytes.</summary>
+        public long? ScriptingMaxCacheBytes { get; set; } = null;
+
+        /// <summary>Whether scripts run over REST and WebSockets.</summary>
+        public bool? ScriptingAllowOnCommandInterface { get; set; } = null;
+
+        /// <summary>Whether scripts run over MCP.</summary>
+        public bool? ScriptingAllowOnMcp { get; set; } = null;
+
+        /// <summary>Whether scripts that use only their declared keys run side by side in Memory mode.</summary>
+        public bool? ScriptingSharedPathEnabled { get; set; } = null;
+
         /// <summary>Record requests for analytics (<c>Analytics.Enabled</c>).</summary>
         public bool? AnalyticsEnabled { get; set; } = null;
 

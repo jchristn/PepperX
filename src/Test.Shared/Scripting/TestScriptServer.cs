@@ -5,6 +5,7 @@ namespace Test.Shared.Scripting
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes;
+    using PepperX.Core.Enums;
     using PepperX.Core.Scripting;
     using PepperX.Core.Resp;
     using PepperX.Core.Scripting.Host;
@@ -24,6 +25,9 @@ namespace Test.Shared.Scripting
 
         /// <summary>Messages of <c>redis.log</c>: level, a space, and the text.</summary>
         internal List<string> Messages { get; } = new List<string>();
+
+        /// <summary>Called for every command that a script calls, also for refused ones.</summary>
+        internal Action<RespCommandSpec, IReadOnlyList<byte[]>>? OnRecord { get; set; } = null;
 
         #endregion
 
@@ -63,8 +67,9 @@ namespace Test.Shared.Scripting
         }
 
         /// <inheritdoc/>
-        public void Record(RespCommandSpec spec, IReadOnlyList<byte[]> args, string containerId, TimeSpan? elapsed, CommandReply reply)
+        public void Record(RespCommandSpec spec, IReadOnlyList<byte[]> args, CommandSourceEnum source, string containerId, TimeSpan? elapsed, CommandReply reply)
         {
+            OnRecord?.Invoke(spec, args);
         }
 
         /// <inheritdoc/>

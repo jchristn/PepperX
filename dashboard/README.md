@@ -40,6 +40,7 @@ src/
     search.js         FT.SEARCH and FT.AGGREGATE builders.
     snippets.js       Client snippets for the Connect page.
     storageSettings.js The Settings Storage fields: live or restart, validation, partial update.
+    scripts.js        Lua script calls, and the Settings fields for scripts.
   i18n/
     index.js          i18next init, imported before first paint.
     localeRegistry.js Supported locales, normalization, document lang/dir.
@@ -47,7 +48,7 @@ src/
     resources.js      Catalogs.
     en/es/fr/de/zh/ja.json  Translation catalogs.
   components/         Shared UI. Built before the views, and used by all of them.
-    values/           The value viewer per type, the envelope editor, and the command console.
+    values/           The value viewer per type, the envelope editor, the command console, and the Lua script editor.
     analytics/        Analytics tabs, toolbar, ChartFrame, and the SVG chart kit.
   views/              One file per route.
     analytics/        One lazily loaded panel per Analytics tab.

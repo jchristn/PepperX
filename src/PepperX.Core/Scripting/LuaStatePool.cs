@@ -2,12 +2,14 @@ namespace PepperX.Core.Scripting
 {
     using System;
     using System.Collections.Concurrent;
+    using System.Collections.Generic;
     using System.Security.Cryptography;
     using System.Text;
     using System.Threading;
     using PepperX.Core.Scripting.Host;
     using PepperX.Core.Scripting.Libraries;
     using PepperX.Core.Scripting.Lua;
+    using PepperX.Core.Scripting.Lua.CodeAnalysis.Compilation;
     using PepperX.Core.Scripting.Lua.Platforms;
     using PepperX.Core.Scripting.Lua.Runtime;
     using PepperX.Core.Scripting.Lua.Standard;
@@ -64,10 +66,11 @@ namespace PepperX.Core.Scripting
         /// <param name="timeLimit">Time limit.</param>
         /// <param name="token">Cancellation token.</param>
         /// <param name="pool">Memory of all scripts, see <see cref="LuaBudget.Start"/>, or null.</param>
+        /// <param name="exclusiveReason">Why the script has to run alone in its database, or null to find out from the source.</param>
         /// <returns>Compiled script.</returns>
         /// <exception cref="LuaCompileException">The source is not valid Lua.</exception>
         /// <exception cref="LuaAbortException">The compilation reached a limit.</exception>
-        internal CompiledScript Compile(ReadOnlySpan<byte> source, string name, long memoryLimit, TimeSpan timeLimit, CancellationToken token = default, LuaMemoryPool? pool = null)
+        internal CompiledScript Compile(ReadOnlySpan<byte> source, string name, long memoryLimit, TimeSpan timeLimit, CancellationToken token = default, LuaMemoryPool? pool = null, string? exclusiveReason = null)
         {
             LuaState state = Rent();
             bool reusable = false;
@@ -76,7 +79,8 @@ namespace PepperX.Core.Scripting
                 state.Budget.Start(memoryLimit, timeLimit, token, pool);
                 string text = Encoding.Latin1.GetString(source);
                 Prototype prototype = state.LoadCore(text.AsSpan(), "@" + name).Proto;
-                CompiledScript script = new CompiledScript(name, prototype, ScriptReachAnalyzer.Analyze(state, text));
+                List<Token> tokens = ScriptReachAnalyzer.Scan(state, text);
+                CompiledScript script = new CompiledScript(name, prototype, ScriptReachAnalyzer.Analyze(state, tokens), exclusiveReason ?? ScriptSharingAnalyzer.Analyze(state, tokens));
                 reusable = true;
                 return script;
             }

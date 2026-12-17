@@ -578,7 +578,9 @@
       "keyValue": "密钥",
       "active": "已附加",
       "stored": "仅保存在此浏览器标签页中，关闭后即清除。"
-    }
+    },
+    "exampleCommand": "命令",
+    "exampleScript": "Lua 脚本"
   },
   "settings": {
     "title": "设置",
@@ -746,6 +748,43 @@
     "s3Errors": {
       "domain": "“{{domain}}”不是域名（例如 s3.example.com，不含协议、端口或路径）。",
       "checksum": "请选择 CRC64NVME 或无。"
+    },
+    "scriptingSection": "Lua 脚本",
+    "scriptingSectionHint": "是否运行脚本和函数、在哪些协议上运行以及限制。",
+    "scriptingSaved": "脚本设置已保存",
+    "scriptingDirectory": "库目录",
+    "scriptingAllowWarning": "此后，任何能访问这些端口的人都可以在以下限制内在此节点上运行代码。",
+    "scriptingField": {
+      "Enabled": "运行脚本",
+      "AllowOnCommandInterface": "允许通过 REST 和 WebSockets",
+      "AllowOnMcp": "允许通过 MCP",
+      "SharedPathEnabled": "并行运行",
+      "MaxDurationMs": "最长运行时间（毫秒）",
+      "BusyReplyThresholdMs": "多久后返回 BUSY（毫秒）",
+      "MaxConcurrent": "同时运行的脚本数",
+      "MaxCommandsPerScript": "每个脚本的命令数",
+      "MaxMemoryBytes": "每个脚本的内存（字节）",
+      "MaxTotalMemoryBytes": "所有脚本的内存（字节）",
+      "MaxScriptBytes": "脚本大小上限（字节）",
+      "MaxReplyDepth": "回复嵌套深度上限",
+      "MaxCachedScripts": "缓存的脚本数",
+      "MaxCacheBytes": "缓存内存（字节）"
+    },
+    "scriptingHint": {
+      "Enabled": "关闭后，此节点不再提供 EVAL、FCALL、SCRIPT 和 FUNCTION。",
+      "AllowOnCommandInterface": "也允许此控制台运行脚本。",
+      "AllowOnMcp": "AI 代理将可以编写代码并对存储的数据运行。",
+      "SharedPathEnabled": "Memory 模式：只使用已声明键的脚本不会互相等待。",
+      "MaxDurationMs": "运行时间更长的脚本会被停止。0 表示不限制。",
+      "BusyReplyThresholdMs": "在 Memory 模式下，脚本运行超过此时间时，其他客户端会收到 BUSY。0 表示从不。",
+      "MaxConcurrent": "0 表示处理器数量。",
+      "MaxCommandsPerScript": "调用更多命令的脚本会被停止。",
+      "MaxMemoryBytes": "需要更多内存的脚本会被停止。",
+      "MaxTotalMemoryBytes": "所有脚本合计需要更多内存时，脚本会等待或失败。",
+      "MaxScriptBytes": "客户端可以发送的最大源代码。",
+      "MaxReplyDepth": "回复中数组可以嵌套的层数。",
+      "MaxCachedScripts": "为 EVALSHA 保留的脚本。最旧的先被移除。",
+      "MaxCacheBytes": "已编译的脚本；函数库另外使用相同的上限。"
     }
   },
   "setup": {
@@ -849,6 +888,30 @@
     "false": "(假)",
     "emptyArray": "(空数组)",
     "emptyMap": "(空映射)"
+  },
+  "scripts": {
+    "title": "Lua 脚本",
+    "help": "对容器 {{container}} 运行脚本或函数。它只能访问此容器。",
+    "kind": "运行对象",
+    "kindScript": "脚本",
+    "kindFunction": "库中的函数",
+    "readOnly": "只读（拒绝写入）",
+    "source": "脚本",
+    "sourceHint": "按 Ctrl+Enter 或 Cmd+Enter 运行脚本。",
+    "functionName": "函数",
+    "functionHint": "库通过 RESP 的 FUNCTION LOAD 加载。",
+    "keys": "键",
+    "arguments": "参数",
+    "linesHint": "每行一个。",
+    "run": "运行脚本",
+    "notAllowed": "此节点不运行来自控制台或 REST 的脚本。请在“Lua 脚本”部分中允许：",
+    "allowLink": "在设置中允许脚本",
+    "libraries": "函数库",
+    "librariesHint": "通过 RESP 的 FUNCTION LOAD 加载，此处仅供查看。",
+    "functions": "函数",
+    "viewSource": "查看源代码",
+    "noLibraries": "未加载任何库。",
+    "off": "此节点不运行脚本。"
   },
   "editor": {
     "newValue": "新建值",
@@ -1148,7 +1211,9 @@
       "transactions": "事务",
       "pubsub": "Pub/Sub",
       "command": "命令",
-      "transaction": "事务"
+      "transaction": "事务",
+      "scripts": "Lua 脚本",
+      "script": "Lua 脚本"
     },
     "s3Snippets": "S3 客户端代码片段",
     "s3Endpoint": "端点",

@@ -31,6 +31,8 @@ namespace PepperX.Core.Scripting.Host
         private const string _ChunkName = "user_script";
         private const string _LibraryChunkName = "user_function";
         private static readonly TimeSpan _LoadDuration = TimeSpan.FromMilliseconds(500);
+        // Another node has accepted the library already. This one may be slower or busier.
+        private static readonly TimeSpan _StoredLoadDuration = TimeSpan.FromSeconds(5);
 
         private readonly RespCommandTable _Table;
         private readonly IScriptServerCommands _Server;
@@ -128,20 +130,22 @@ namespace PepperX.Core.Scripting.Host
         /// <param name="source">Source.</param>
         /// <param name="header">Its first line.</param>
         /// <param name="limits">Limits. The time limit is 500 ms at most, as in Redis.</param>
+        /// <param name="stored">Whether it comes from the store. It gets more time then, and logs nothing.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The library.</returns>
         /// <exception cref="CommandException">The library is not valid, with Redis's text.</exception>
-        internal async Task<FunctionLibrary> CompileLibraryAsync(byte[] source, FunctionLibraryHeader header, ScriptLimits limits, CancellationToken token = default)
+        internal async Task<FunctionLibrary> CompileLibraryAsync(byte[] source, FunctionLibraryHeader header, ScriptLimits limits, bool stored, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(source);
             ArgumentNullException.ThrowIfNull(header);
             ArgumentNullException.ThrowIfNull(limits);
-            TimeSpan duration = limits.MaxDuration < _LoadDuration ? limits.MaxDuration : _LoadDuration;
+            TimeSpan most = stored ? _StoredLoadDuration : _LoadDuration;
+            TimeSpan duration = limits.MaxDuration < most ? limits.MaxDuration : most;
             CompiledScript code;
             try
             {
                 long start = Stopwatch.GetTimestamp();
-                code = _States.Compile(source.AsSpan(header.Length), _LibraryChunkName, limits.MaxMemoryBytes, limits.MaxDuration, token, limits.Pool);
+                code = _States.Compile(source.AsSpan(header.Length), _LibraryChunkName, limits.MaxMemoryBytes, limits.MaxDuration, token, limits.Pool, "it is a function of a library");
                 ScriptTelemetry.RecordCompile(Stopwatch.GetElapsedTime(start));
             }
             catch (LuaCompileException e)
@@ -159,7 +163,7 @@ namespace PepperX.Core.Scripting.Host
             try
             {
                 state.Budget.Start(limits.MaxMemoryBytes, duration, token, limits.Pool);
-                FunctionLoader loader = await LoadAsync(state, header.Name, code, limits.AllowLog, token).ConfigureAwait(false);
+                FunctionLoader loader = await LoadAsync(state, header.Name, code, limits.AllowLog && !stored, token).ConfigureAwait(false);
                 reusable = true;
                 if (loader.Functions.Count == 0) throw new CommandException("ERR No functions registered");
                 return new FunctionLibrary(header.Name, source, code, loader.Functions.Values);
@@ -223,6 +227,7 @@ namespace PepperX.Core.Scripting.Host
                 ScriptId = request.Script.Library == null ? request.Script.Sha : request.Script.Sha + ":" + request.Script.Label,
                 ReachesOtherDatabases = reaches,
                 Containers = reaches ? await ContainersAsync(request.Context, token).ConfigureAwait(false) : null,
+                TouchesOnlyKeys = request.IsShared && request.Script.Code.ExclusiveReason == null,
                 ReadOnly = request.ReadOnly || (request.Script.Flags & ScriptFlagsEnum.NoWrites) != 0,
                 IsFunction = request.Script.Library != null,
                 AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0
@@ -285,7 +290,7 @@ namespace PepperX.Core.Scripting.Host
                     }
                     else
                     {
-                        FunctionLoader loader = await LoadAsync(state, script.Library.Name, script.Code, request.Limits.AllowLog, deadline.Token).ConfigureAwait(false);
+                        FunctionLoader loader = await LoadAsync(state, script.Library.Name, script.Code, false, deadline.Token).ConfigureAwait(false);
                         LuaFunction function = loader.Find(script.Label).Read<LuaFunction>();
                         isBuiltIn = !(function is LuaClosure);
                         state.GlobalState.HostData = run;

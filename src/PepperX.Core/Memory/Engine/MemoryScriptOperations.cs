@@ -12,7 +12,8 @@ namespace PepperX.Core.Memory.Engine
 
     /// <summary>
     /// Runs scripts in Memory mode. A script holds the write side of its container's gate, or of every container's when it
-    /// reaches other databases, takes no other lock, and may then touch any key of what it holds.
+    /// reaches other databases, takes no other lock, and may then touch any key of what it holds. A script that touches only the
+    /// keys it declares holds the locks of those instead, as <c>EXEC</c> does, beside the other operations of its container.
     /// </summary>
     internal sealed class MemoryScriptOperations
     {
@@ -66,6 +67,14 @@ namespace PepperX.Core.Memory.Engine
                     using (MemoryAllContainersLock held = await MemoryAllContainersLock.AcquireAsync(store, session, token).ConfigureAwait(false))
                     {
                         return await RunAsync(request, session, new MemoryWriteScope(Array.Empty<string>(), true, true), token).ConfigureAwait(false);
+                    }
+                }
+
+                if (request.TouchesOnlyKeys)
+                {
+                    using (MemoryMultiLock held = await LockKeysAsync(context, request, token).ConfigureAwait(false))
+                    {
+                        return await RunAsync(request, session, new MemoryWriteScope(context.Container.Id, request.Keys), token).ConfigureAwait(false);
                     }
                 }
 
@@ -129,10 +138,28 @@ namespace PepperX.Core.Memory.Engine
             }
         }
 
+        private async Task<MemoryMultiLock> LockKeysAsync(DataTypeContext context, ScriptExecutionRequest request, CancellationToken token)
+        {
+            // The container's gate, read side, also for a script without keys
+            string[] containers = new string[] { context.Container.Id };
+            while (true)
+            {
+                _Core.EnsureContainer(context.Container);
+                MemoryMultiLock held = await _Core.LockAcrossAsync(request.Keys, null, token, containers).ConfigureAwait(false);
+                if (_Core.FindContainer(context.Container) != null) return held;
+
+                // Deleted while this caller waited.
+                held.Dispose();
+            }
+        }
+
         private async Task<ScriptExecutionResult> RunInTransactionAsync(DataTypeContext context, ScriptExecutionRequest request, MemoryScriptSession session, CancellationToken token)
         {
             MemoryWriteScope? outer = _Core.Scope;
             if (outer != null && outer.IsScript) throw new InvalidOperationException("A script cannot run another script.");
+            // The transaction holds the keys of every command in it, and a script's declared keys are among them.
+            if (outer != null && request.TouchesOnlyKeys && !request.ReachesOtherDatabases)
+                return await RunAsync(request, session, new MemoryWriteScope(context.Container.Id, request.Keys), token).ConfigureAwait(false);
             if (outer == null || !outer.Holds(context.Container.Id) || (request.ReachesOtherDatabases && request.Containers == null && !outer.HoldsEverything))
                 throw new InvalidOperationException("A script in a transaction needs the write gate of every container it may touch, and the transaction does not hold it.");
             List<string> containers = new List<string> { context.Container.Id };

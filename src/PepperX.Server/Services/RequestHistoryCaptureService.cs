@@ -121,7 +121,7 @@ namespace PepperX.Server.Services
 
             if (!excludeBody)
             {
-                string? requestBody = SafeRequestBody(context);
+                string? requestBody = ScriptBodyRedactor.Redact(path, SafeRequestBody(context));
                 ApplyBody(requestBody, _Settings.MaxRequestBodyBytes,
                     (body, bytes, truncated) => { entry.RequestBody = body; entry.RequestBodyBytes = bytes; entry.RequestBodyTruncated = truncated; });
 

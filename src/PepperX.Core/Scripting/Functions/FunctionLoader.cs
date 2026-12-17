@@ -26,6 +26,9 @@ namespace PepperX.Core.Scripting.Functions
         /// <summary>Whether the library may write to the server's log.</summary>
         internal bool AllowLog { get; init; } = true;
 
+        /// <summary>Messages that the library has logged.</summary>
+        internal int Messages { get; set; } = 0;
+
         /// <summary>Functions by name, in any letter case. The last registration of a name counts, as in Redis.</summary>
         internal Dictionary<string, FunctionDefinition> Functions { get; } = new Dictionary<string, FunctionDefinition>(StringComparer.OrdinalIgnoreCase);
 

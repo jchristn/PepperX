@@ -723,6 +723,7 @@ namespace Test.Shared.Suites.Warden
             Check.Equal(AuthorizationResultEnum.DeniedImplicit, await UserAsync(f, t.Id, u.Id, ResourceTypeEnum.Object, OperationTypeEnum.Read, Y).ConfigureAwait(false), "read in Y");
             Check.Equal(AuthorizationResultEnum.DeniedImplicit, await UserAsync(f, t.Id, u.Id, ResourceTypeEnum.Object, OperationTypeEnum.Read, null).ConfigureAwait(false), "tenant-level read");
             Check.Equal(AuthorizationResultEnum.DeniedImplicit, await UserAsync(f, t.Id, u.Id, ResourceTypeEnum.Channel, OperationTypeEnum.Read, X).ConfigureAwait(false), "channels are tenant-wide, so a container grant does not reach them");
+            Check.Equal(AuthorizationResultEnum.DeniedImplicit, await UserAsync(f, t.Id, u.Id, ResourceTypeEnum.Script, OperationTypeEnum.Read, X).ConfigureAwait(false), "and so are scripts");
             Check.Equal(AuthorizationResultEnum.DeniedImplicit, await UserAsync(f, t.Id, u.Id, ResourceTypeEnum.Container, OperationTypeEnum.Delete, X).ConfigureAwait(false), "editors cannot delete the container");
 
             OperationScope list = OperationScopeMap.ClassifyRest("GET", "/v1.0/containers", out Dictionary<string, string>? none);

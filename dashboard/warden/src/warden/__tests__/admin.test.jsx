@@ -120,7 +120,7 @@ describe('tenants (D18)', () => {
     const incomplete = reply(503, {
       error: 'TenantNukeIncomplete',
       message: '1 backend container(s) could not be deleted.',
-      details: { tenantId: 'ten_acme', completed: false, containersDeleted: 1, remainingContainers: [{ containerId: 'wct1', name: 'images', backendName: 'wx-1', reason: 'backend unavailable' }] },
+      details: { tenantId: 'ten_acme', completed: false, containersDeleted: 1, remainingContainers: [{ containerId: 'wct1', name: 'images', backendName: 'wx-1', reason: 'backend unavailable' }], scriptFailures: ['node-2: connection refused'] },
     });
     const done = reply(200, { tenantId: 'ten_acme', completed: true, containersDeleted: 1, usersDeleted: 3, auditRecordId: 'aud_1' });
     const fetchMock = mockServer({ nukeAnswers: [incomplete, done] });
@@ -135,6 +135,7 @@ describe('tenants (D18)', () => {
     fireEvent.click(button);
 
     expect(await screen.findByText('Not finished.')).toBeInTheDocument();
+    expect(screen.getByText('node-2: connection refused')).toBeInTheDocument();
     expect(screen.getByText('backend unavailable')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Run again' }));
     expect(await screen.findByText(/Done\. Everything listed below was deleted/)).toBeInTheDocument();

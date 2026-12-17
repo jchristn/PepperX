@@ -54,6 +54,11 @@ namespace PepperX.Server.Api.Rest
         /// </summary>
         public MemoryAdminService? MemoryAdmin { get; set; } = null;
 
+        /// <summary>
+        /// Data types, which list the function libraries. Null when the node has no data-type engine.
+        /// </summary>
+        public DataTypeService? DataTypes { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories
@@ -118,6 +123,11 @@ namespace PepperX.Server.Api.Rest
                 .WithTag("Admin").WithDescription("List cluster nodes and their liveness. A Memory-mode node lists itself only.")
                 .WithResponse(200, OpenApiResponseMetadata.Json("Nodes", OpenApiSchemaMetadata.CreateArray(OpenApiSchemaMetadata.CreateRef("NodeResponse")))));
 
+            server.Get("/v1.0/admin/functions", FunctionsAsync, openApi => openApi
+                .WithTag("Admin").WithDescription("List the function libraries that FUNCTION LOAD stored, with their functions, descriptions, and flags. Read only: load and delete libraries over RESP. Enabled is false when the node runs no scripts.")
+                .WithParameter(OpenApiParameterMetadata.Query("withCode", "true includes the source of each library in Code", false))
+                .WithResponse(200, DataTypeOpenApi.Json("Function libraries", "FunctionListResponse")));
+
             server.Get("/v1.0/admin/memory", MemoryAsync, openApi => openApi
                 .WithTags("Admin", "Memory").WithDescription("Memory report of a Memory-mode node (M13-03): limit, accounted and resident bytes, eviction policy and sampling, keys and bytes by value type, per-container usage, request history ring size (never counted against the limit), and the eviction, expiry, OOM, and keyspace counters. A Durable node answers 200 with Applicable false: Durable mode has no memory limit.")
                 .WithResponse(200, DataTypeOpenApi.Json("Memory report", "MemoryStatisticsResponse")));
@@ -174,6 +184,15 @@ namespace PepperX.Server.Api.Rest
         #endregion
 
         #region Private-Methods
+
+        private Task<object> FunctionsAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                if (DataTypes == null) return new FunctionListResponse();
+                return await DataTypes.FunctionsAsync(RouteHelpers.BoolQuery(request, "withCode"), request.CancellationToken).ConfigureAwait(false);
+            });
+        }
 
         private Task<object> StatsAsync(ApiRequest request)
         {

@@ -312,6 +312,12 @@
       "value": "",
       "type": "string",
       "description": "Its part 2 ETag"
+    },
+    {
+      "key": "scriptingAllowed",
+      "value": "false",
+      "type": "string",
+      "description": "Resp.Scripting.AllowOnCommandInterface before the Lua scripts folder changed it."
     }
   ],
   "item": [
@@ -8314,7 +8320,7 @@
                             }
                           ]
                         },
-                        "description": "Blocking, pub/sub, connection, server, scripting, and transaction-control commands are refused with 400 CommandNotAllowed.",
+                        "description": "Blocking, pub/sub, connection, server, and transaction-control commands, SCRIPT, and FUNCTION are refused with 400 CommandNotAllowed. So are EVAL, EVALSHA, FCALL, and their _RO forms, unless the node's setting Resp.Scripting.AllowOnCommandInterface is true (see the folder Lua scripts).",
                         "body": {
                           "mode": "raw",
                           "raw": "{\n  \"Command\": \"SUBSCRIBE\",\n  \"Arguments\": [\n    \"news\"\n  ]\n}",
@@ -8861,6 +8867,1246 @@
                     }
                   ],
                   "id": "2496fd40-640f-5081-ad49-87585cfa11ae"
+                }
+              ]
+            },
+            {
+              "name": "Lua scripts",
+              "description": "EVAL, EVALSHA, and FCALL over REST. The folder allows them with Resp.Scripting.AllowOnCommandInterface, which is off by default, and puts the setting back at the end.",
+              "item": [
+                {
+                  "name": "Scripting settings",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                          "pm.collectionVariables.set(\"scriptingAllowed\", String(pm.response.json().Scripting.AllowOnCommandInterface));",
+                          "pm.test(\"The Scripting block is present\", function () { pm.expect(pm.response.json().Scripting.MaxDurationMs).to.be.a('number'); pm.expect(pm.response.json().Scripting.AllowOnMcp).to.be.a('boolean'); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/settings",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "settings"
+                      ]
+                    },
+                    "description": "Reads the Scripting block and remembers AllowOnCommandInterface, which the last request of this folder puts back."
+                  },
+                  "response": [
+                    {
+                      "name": "200 OK",
+                      "status": "OK",
+                      "code": 200,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"Scripting\": {\n    \"Enabled\": true,\n    \"MaxDurationMs\": 30000,\n    \"AllowOnCommandInterface\": false,\n    \"AllowOnMcp\": false\n  }\n}",
+                      "originalRequest": {
+                        "method": "GET",
+                        "header": [],
+                        "url": {
+                          "raw": "{{baseUrl}}/v1.0/admin/settings",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "v1.0",
+                            "admin",
+                            "settings"
+                          ]
+                        }
+                      }
+                    }
+                  ],
+                  "id": "b2a3bc09-a9ba-5239-8dfc-cc0023856a77"
+                },
+                {
+                  "name": "Refuse scripts",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                          "pm.test(\"Applied at once\", function () { pm.expect(pm.response.json().AppliedLive).to.include('Resp.Scripting.AllowOnCommandInterface'); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/settings",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "settings"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"ScriptingAllowOnCommandInterface\": false\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    },
+                    "description": "Turns scripts over REST and WebSockets off, the default."
+                  },
+                  "response": [
+                    {
+                      "name": "200 OK",
+                      "status": "OK",
+                      "code": 200,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"AppliedLive\": [\n    \"Resp.Scripting.AllowOnCommandInterface\"\n  ],\n  \"RestartRequired\": []\n}",
+                      "originalRequest": {
+                        "method": "PUT",
+                        "header": [
+                          {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/v1.0/admin/settings",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "v1.0",
+                            "admin",
+                            "settings"
+                          ]
+                        },
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"ScriptingAllowOnCommandInterface\": false\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "id": "b1755e5d-18a1-5b26-a054-56171f3a4012"
+                },
+                {
+                  "name": "EVAL is refused by default (400)",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                          "pm.test(\"Error is CommandNotAllowed\", function () { pm.expect(pm.response.json().Error).to.eql('CommandNotAllowed'); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Command\": \"EVAL\",\n  \"Arguments\": [\n    \"return 1\",\n    0\n  ]\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    },
+                    "description": "Without Resp.Scripting.AllowOnCommandInterface, scripts run only over RESP."
+                  },
+                  "response": [
+                    {
+                      "name": "400 Bad Request",
+                      "status": "Bad Request",
+                      "code": 400,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"Error\": \"CommandNotAllowed\",\n  \"Message\": \"Command 'EVAL' is not allowed on the command interface: scripts run only over RESP (Resp.Scripting.AllowOnCommandInterface is false).\",\n  \"StatusCode\": 400\n}",
+                      "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                          {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "v1.0",
+                            "containers",
+                            "{{container}}",
+                            "command"
+                          ]
+                        },
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"Command\": \"EVAL\",\n  \"Arguments\": [\n    \"return 1\",\n    0\n  ]\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "id": "3791e887-631a-552b-a44e-aee16c1e8eaa"
+                },
+                {
+                  "name": "Allow scripts",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                          "pm.test(\"Allowed\", function () { pm.expect(pm.response.json().Scripting.AllowOnCommandInterface).to.eql(true); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/settings",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "settings"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"ScriptingAllowOnCommandInterface\": true\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    },
+                    "description": "Everyone who can reach this port can now run Lua on the node, within the limits of Resp.Scripting. The last request of this folder puts the setting back."
+                  },
+                  "response": [
+                    {
+                      "name": "200 OK",
+                      "status": "OK",
+                      "code": 200,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"Scripting\": {\n    \"AllowOnCommandInterface\": true\n  },\n  \"AppliedLive\": [\n    \"Resp.Scripting.AllowOnCommandInterface\"\n  ],\n  \"RestartRequired\": []\n}",
+                      "originalRequest": {
+                        "method": "PUT",
+                        "header": [
+                          {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/v1.0/admin/settings",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "v1.0",
+                            "admin",
+                            "settings"
+                          ]
+                        },
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"ScriptingAllowOnCommandInterface\": true\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "id": "497bf275-d940-5e66-b84d-d90bac9e0591"
+                },
+                {
+                  "name": "Delete the counter",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command?key=dt/script-counter",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ],
+                      "query": [
+                        {
+                          "key": "key",
+                          "value": "dt/script-counter"
+                        }
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Command\": \"DEL\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    },
+                    "description": "Makes the folder repeatable."
+                  },
+                  "response": [
+                    {
+                      "name": "200 OK",
+                      "status": "OK",
+                      "code": 200,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"Reply\": 0\n}",
+                      "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                          {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command?key=dt/script-counter",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "v1.0",
+                            "containers",
+                            "{{container}}",
+                            "command"
+                          ],
+                          "query": [
+                            {
+                              "key": "key",
+                              "value": "dt/script-counter"
+                            }
+                          ]
+                        },
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"Command\": \"DEL\"\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "id": "258a7d32-24ac-5df2-aab6-41697fb2c04a"
+                },
+                {
+                  "name": "EVAL",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                          "pm.test(\"The script added 5\", function () { pm.expect(pm.response.json().Reply).to.eql(5); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Command\": \"EVAL\",\n  \"Arguments\": [\n    \"return redis.call('incrby', KEYS[1], ARGV[1])\",\n    1,\n    \"dt/script-counter\",\n    5\n  ]\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    },
+                    "description": "A script request has no Key: Arguments holds the script, the number of keys, the keys, and the other arguments. The script reaches only this container."
+                  },
+                  "response": [
+                    {
+                      "name": "200 OK",
+                      "status": "OK",
+                      "code": 200,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"Reply\": 5\n}",
+                      "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                          {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "v1.0",
+                            "containers",
+                            "{{container}}",
+                            "command"
+                          ]
+                        },
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"Command\": \"EVAL\",\n  \"Arguments\": [\n    \"return redis.call('incrby', KEYS[1], ARGV[1])\",\n    1,\n    \"dt/script-counter\",\n    5\n  ]\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "id": "0b18dfa5-1d80-5ad5-b07e-fefa6b48c92b"
+                },
+                {
+                  "name": "EVALSHA",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                          "pm.test(\"The script added 5\", function () { pm.expect(pm.response.json().Reply).to.eql(10); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Command\": \"EVALSHA\",\n  \"Arguments\": [\n    \"65b45e1e1b8b36c8c3e885080b88ae484e64fde6\",\n    1,\n    \"dt/script-counter\",\n    5\n  ]\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    },
+                    "description": "Runs the script of the previous request by its SHA-1."
+                  },
+                  "response": [
+                    {
+                      "name": "200 OK",
+                      "status": "OK",
+                      "code": 200,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"Reply\": 10\n}",
+                      "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                          {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "v1.0",
+                            "containers",
+                            "{{container}}",
+                            "command"
+                          ]
+                        },
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"Command\": \"EVALSHA\",\n  \"Arguments\": [\n    \"65b45e1e1b8b36c8c3e885080b88ae484e64fde6\",\n    1,\n    \"dt/script-counter\",\n    5\n  ]\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "id": "dcae79c3-111e-5741-ba04-c3dbac51ffd4"
+                },
+                {
+                  "name": "EVALSHA of an unknown script (400 NOSCRIPT)",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                          "pm.test(\"NOSCRIPT\", function () { pm.expect(pm.response.json().Error).to.eql('CommandError'); pm.expect(pm.response.json().Message).to.match(/^NOSCRIPT/); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Command\": \"EVALSHA\",\n  \"Arguments\": [\n    \"ffffffffffffffffffffffffffffffffffffffff\",\n    0\n  ]\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    },
+                    "description": "A client then sends the source with EVAL, as the SDKs' eval helpers do."
+                  },
+                  "response": [
+                    {
+                      "name": "400 Bad Request",
+                      "status": "Bad Request",
+                      "code": 400,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"Error\": \"CommandError\",\n  \"Message\": \"NOSCRIPT No matching script. Please use EVAL.\",\n  \"StatusCode\": 400\n}",
+                      "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                          {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "v1.0",
+                            "containers",
+                            "{{container}}",
+                            "command"
+                          ]
+                        },
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"Command\": \"EVALSHA\",\n  \"Arguments\": [\n    \"ffffffffffffffffffffffffffffffffffffffff\",\n    0\n  ]\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "id": "b3db2fc4-3ebb-57d6-ba5e-46fb8377502f"
+                },
+                {
+                  "name": "EVAL_RO refuses writes (400)",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                          "pm.test(\"A Redis error\", function () { pm.expect(pm.response.json().Error).to.eql('CommandError'); pm.expect(pm.response.json().Message).to.include('Write commands are not allowed from read-only scripts'); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Command\": \"EVAL_RO\",\n  \"Arguments\": [\n    \"return redis.call('incrby', KEYS[1], ARGV[1])\",\n    1,\n    \"dt/script-counter\",\n    5\n  ]\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    },
+                    "description": "The read-only form stops at the first write."
+                  },
+                  "response": [
+                    {
+                      "name": "400 Bad Request",
+                      "status": "Bad Request",
+                      "code": 400,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"Error\": \"CommandError\",\n  \"Message\": \"ERR Write commands are not allowed from read-only scripts. script: 65b45e1e1b8b36c8c3e885080b88ae484e64fde6, on @user_script:1.\",\n  \"StatusCode\": 400\n}",
+                      "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                          {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "v1.0",
+                            "containers",
+                            "{{container}}",
+                            "command"
+                          ]
+                        },
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"Command\": \"EVAL_RO\",\n  \"Arguments\": [\n    \"return redis.call('incrby', KEYS[1], ARGV[1])\",\n    1,\n    \"dt/script-counter\",\n    5\n  ]\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "id": "4b20d20e-ed75-58e6-b859-92d757d06c62"
+                },
+                {
+                  "name": "FCALL of an unknown function (400)",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                          "pm.test(\"Function not found\", function () { pm.expect(pm.response.json().Message).to.eql('ERR Function not found'); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Command\": \"FCALL\",\n  \"Arguments\": [\n    \"pepperx_no_such_function\",\n    0\n  ]\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    },
+                    "description": "Function libraries are loaded over RESP with FUNCTION LOAD."
+                  },
+                  "response": [
+                    {
+                      "name": "400 Bad Request",
+                      "status": "Bad Request",
+                      "code": 400,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"Error\": \"CommandError\",\n  \"Message\": \"ERR Function not found\",\n  \"StatusCode\": 400\n}",
+                      "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                          {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "v1.0",
+                            "containers",
+                            "{{container}}",
+                            "command"
+                          ]
+                        },
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"Command\": \"FCALL\",\n  \"Arguments\": [\n    \"pepperx_no_such_function\",\n    0\n  ]\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "id": "e95bc663-f633-525c-b58b-6a7eb511e884"
+                },
+                {
+                  "name": "A script with a Key (400)",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                          "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql('BadRequest'); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "command"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Key\": \"dt/script-counter\",\n  \"Command\": \"EVAL\",\n  \"Arguments\": [\n    \"return 1\",\n    0\n  ]\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    },
+                    "description": "The keys of a script belong in Arguments, after their number."
+                  },
+                  "response": [
+                    {
+                      "name": "400 Bad Request",
+                      "status": "Bad Request",
+                      "code": 400,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"EVAL takes no Key; put the script, the number of keys, the keys, and the other arguments in Arguments.\",\n  \"StatusCode\": 400\n}",
+                      "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                          {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/v1.0/containers/{{container}}/command",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "v1.0",
+                            "containers",
+                            "{{container}}",
+                            "command"
+                          ]
+                        },
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"Key\": \"dt/script-counter\",\n  \"Command\": \"EVAL\",\n  \"Arguments\": [\n    \"return 1\",\n    0\n  ]\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "id": "13d5df1c-70d4-59f8-a2ac-d6d9314ae75f"
+                },
+                {
+                  "name": "Script in a transaction",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                          "pm.test(\"The script saw the SET, and its error stayed in place\", function () { const r = pm.response.json().Replies; pm.expect(r[1]).to.eql(3); pm.expect(r[2].Error).to.match(/^NOSCRIPT/); pm.expect(r[3]).to.eql('3'); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/transaction",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "transaction"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Commands\": [\n    {\n      \"Key\": \"dt/script-counter\",\n      \"Command\": \"SET\",\n      \"Arguments\": [\n        1\n      ]\n    },\n    {\n      \"Command\": \"EVAL\",\n      \"Arguments\": [\n        \"return redis.call('incrby', KEYS[1], ARGV[1])\",\n        1,\n        \"dt/script-counter\",\n        2\n      ]\n    },\n    {\n      \"Command\": \"EVALSHA\",\n      \"Arguments\": [\n        \"ffffffffffffffffffffffffffffffffffffffff\",\n        0\n      ]\n    },\n    {\n      \"Key\": \"dt/script-counter\",\n      \"Command\": \"GET\"\n    }\n  ]\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    },
+                    "description": "A script that fails puts its error in its place, and the commands after it run."
+                  },
+                  "response": [
+                    {
+                      "name": "200 OK",
+                      "status": "OK",
+                      "code": 200,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"Executed\": true,\n  \"Replies\": [\n    \"OK\",\n    3,\n    {\n      \"Error\": \"NOSCRIPT No matching script. Please use EVAL.\"\n    },\n    \"3\"\n  ]\n}",
+                      "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                          {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/v1.0/containers/{{container}}/transaction",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "v1.0",
+                            "containers",
+                            "{{container}}",
+                            "transaction"
+                          ]
+                        },
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"Commands\": [\n    {\n      \"Key\": \"dt/script-counter\",\n      \"Command\": \"SET\",\n      \"Arguments\": [\n        1\n      ]\n    },\n    {\n      \"Command\": \"EVAL\",\n      \"Arguments\": [\n        \"return redis.call('incrby', KEYS[1], ARGV[1])\",\n        1,\n        \"dt/script-counter\",\n        2\n      ]\n    },\n    {\n      \"Command\": \"EVALSHA\",\n      \"Arguments\": [\n        \"ffffffffffffffffffffffffffffffffffffffff\",\n        0\n      ]\n    },\n    {\n      \"Key\": \"dt/script-counter\",\n      \"Command\": \"GET\"\n    }\n  ]\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "id": "e8b9c40e-e7ba-55c7-bed2-327cbc8b83ec"
+                },
+                {
+                  "name": "Function libraries",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                          "pm.test(\"A list of libraries\", function () { pm.expect(pm.response.json().Enabled).to.eql(true); pm.expect(pm.response.json().Libraries).to.be.an('array'); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/functions",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "functions"
+                      ]
+                    },
+                    "description": "The libraries loaded over RESP, read-only. Add ?withCode=true for their source."
+                  },
+                  "response": [
+                    {
+                      "name": "200 OK",
+                      "status": "OK",
+                      "code": 200,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"Enabled\": true,\n  \"Libraries\": [\n    {\n      \"Name\": \"counters\",\n      \"Engine\": \"LUA\",\n      \"SizeBytes\": 148,\n      \"Functions\": [\n        {\n          \"Name\": \"bump\",\n          \"Description\": \"Add to a counter\",\n          \"Flags\": []\n        }\n      ]\n    }\n  ]\n}",
+                      "originalRequest": {
+                        "method": "GET",
+                        "header": [],
+                        "url": {
+                          "raw": "{{baseUrl}}/v1.0/admin/functions",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "v1.0",
+                            "admin",
+                            "functions"
+                          ]
+                        }
+                      }
+                    }
+                  ],
+                  "id": "685c3335-a6c1-5613-a69e-855b2f6a8518"
+                },
+                {
+                  "name": "Put the setting back",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                          "pm.test(\"As before\", function () { pm.expect(String(pm.response.json().Scripting.AllowOnCommandInterface)).to.eql(pm.collectionVariables.get('scriptingAllowed')); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/settings",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "settings"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"ScriptingAllowOnCommandInterface\": {{scriptingAllowed}}\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    },
+                    "description": "Restores the value that the first request of this folder read."
+                  },
+                  "response": [
+                    {
+                      "name": "200 OK",
+                      "status": "OK",
+                      "code": 200,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"Scripting\": {\n    \"AllowOnCommandInterface\": false\n  },\n  \"AppliedLive\": [\n    \"Resp.Scripting.AllowOnCommandInterface\"\n  ],\n  \"RestartRequired\": []\n}",
+                      "originalRequest": {
+                        "method": "PUT",
+                        "header": [
+                          {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/v1.0/admin/settings",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "v1.0",
+                            "admin",
+                            "settings"
+                          ]
+                        },
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"ScriptingAllowOnCommandInterface\": {{scriptingAllowed}}\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "id": "99739a15-5c7f-5b47-88d2-86d5fd8773aa"
                 }
               ]
             }

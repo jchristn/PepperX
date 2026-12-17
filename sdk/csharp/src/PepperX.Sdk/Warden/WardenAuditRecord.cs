@@ -140,6 +140,11 @@ namespace PepperX.Sdk.Warden
         public string? StatusDescription { get; set; } = null;
 
         /// <summary>
+        /// More about the event, or null. Holds the source of a loaded function library when Warden is set to keep it.
+        /// </summary>
+        public string? Details { get; set; } = null;
+
+        /// <summary>
         /// Whether the record is active.
         /// </summary>
         public bool Active { get; set; } = false;

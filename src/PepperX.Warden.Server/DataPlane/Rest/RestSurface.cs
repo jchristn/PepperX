@@ -417,7 +417,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// <param name="state">Request state.</param>
         /// <param name="context">Request.</param>
         /// <param name="body">The body, or null when refused.</param>
-        /// <returns>A refusal (413 too large, 411 not buffered, 400 not a JSON object), or null when
+        /// <returns>A refusal (413 too large, 411 not buffered, 400 not a JSON object, or one with a repeated property), or null when
         /// <paramref name="body"/> is set.</returns>
         public GatewayDecision? ReadJson(GatewayDecisionContext gateway, RestRequestState state, RequestContext context, out JsonObject? body)
         {
@@ -433,7 +433,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 case GatewayBodyStateEnum.OverBudget:
                     return Error(state, context, 503, "Unavailable", "Warden is inspecting too many large bodies at once (DataPlane.HookBufferBudgetBytes); retry shortly.", 1);
                 case GatewayBodyStateEnum.Buffered:
-                    body = RestPayload.ParseObject(gateway.Body);
+                    string? repeated;
+                    body = RestPayload.ParseObject(gateway.Body, out repeated);
+                    if (repeated != null) return Error(state, context, 400, "BadRequest", StrictJson.RepeatedMessage(repeated));
                     if (body == null) return Error(state, context, 400, "BadRequest", "The body must be a JSON object.");
                     return null;
                 default:

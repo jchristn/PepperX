@@ -1260,6 +1260,49 @@ class RespDataTypeSettings:
 
 
 @dataclass
+class ScriptingSettings:
+    """The ``Scripting`` block of the settings response: whether Lua scripts and functions run, where, and their
+    limits. ``function_directory`` is read-only here: it is set in the settings file or the environment."""
+
+    enabled: bool = False
+    busy_reply_threshold_ms: int = 0
+    max_duration_ms: int = 0
+    max_memory_bytes: int = 0
+    max_total_memory_bytes: int = 0
+    max_concurrent: int = 0
+    max_commands_per_script: int = 0
+    max_script_bytes: int = 0
+    max_reply_depth: int = 0
+    max_cached_scripts: int = 0
+    max_cache_bytes: int = 0
+    allow_on_command_interface: bool = False
+    allow_on_mcp: bool = False
+    shared_path_enabled: bool = True
+    function_directory: str = ""
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> ScriptingSettings:
+        """Build from the server's JSON representation."""
+        return ScriptingSettings(
+            enabled=data.get("Enabled", False),
+            busy_reply_threshold_ms=data.get("BusyReplyThresholdMs", 0),
+            max_duration_ms=data.get("MaxDurationMs", 0),
+            max_memory_bytes=data.get("MaxMemoryBytes", 0),
+            max_total_memory_bytes=data.get("MaxTotalMemoryBytes", 0),
+            max_concurrent=data.get("MaxConcurrent", 0),
+            max_commands_per_script=data.get("MaxCommandsPerScript", 0),
+            max_script_bytes=data.get("MaxScriptBytes", 0),
+            max_reply_depth=data.get("MaxReplyDepth", 0),
+            max_cached_scripts=data.get("MaxCachedScripts", 0),
+            max_cache_bytes=data.get("MaxCacheBytes", 0),
+            allow_on_command_interface=data.get("AllowOnCommandInterface", False),
+            allow_on_mcp=data.get("AllowOnMcp", False),
+            shared_path_enabled=data.get("SharedPathEnabled", True),
+            function_directory=data.get("FunctionDirectory") or "",
+        )
+
+
+@dataclass
 class ServerSettings:
     """Node settings from ``GET`` and ``PUT /v1.0/admin/settings``.
 
@@ -1289,6 +1332,7 @@ class ServerSettings:
     memory: MemorySettings = field(default_factory=MemorySettings)
     structured_values: StructuredValueSettings = field(default_factory=StructuredValueSettings)
     resp_data_types: RespDataTypeSettings = field(default_factory=RespDataTypeSettings)
+    scripting: ScriptingSettings = field(default_factory=ScriptingSettings)
     analytics: AnalyticsSettings = field(default_factory=AnalyticsSettings)
     applied_live: list[str] = field(default_factory=list)
     restart_required: list[str] = field(default_factory=list)
@@ -1318,6 +1362,7 @@ class ServerSettings:
             memory=MemorySettings.from_wire(data.get("Memory") or {}),
             structured_values=StructuredValueSettings.from_wire(data.get("StructuredValues") or {}),
             resp_data_types=RespDataTypeSettings.from_wire(data.get("RespDataTypes") or {}),
+            scripting=ScriptingSettings.from_wire(data.get("Scripting") or {}),
             analytics=AnalyticsSettings.from_wire(data.get("Analytics")),
             applied_live=list(data.get("AppliedLive") or []),
             restart_required=list(data.get("RestartRequired") or []),
@@ -1352,6 +1397,20 @@ _SETTINGS_UPDATE_FIELDS = {
     "resp_max_subscriptions_per_connection": "RespMaxSubscriptionsPerConnection",
     "resp_pub_sub_output_buffer_bytes": "RespPubSubOutputBufferBytes",
     "resp_stream_node_max_entries": "RespStreamNodeMaxEntries",
+    "scripting_enabled": "ScriptingEnabled",
+    "scripting_busy_reply_threshold_ms": "ScriptingBusyReplyThresholdMs",
+    "scripting_max_duration_ms": "ScriptingMaxDurationMs",
+    "scripting_max_memory_bytes": "ScriptingMaxMemoryBytes",
+    "scripting_max_total_memory_bytes": "ScriptingMaxTotalMemoryBytes",
+    "scripting_max_concurrent": "ScriptingMaxConcurrent",
+    "scripting_max_commands_per_script": "ScriptingMaxCommandsPerScript",
+    "scripting_max_script_bytes": "ScriptingMaxScriptBytes",
+    "scripting_max_reply_depth": "ScriptingMaxReplyDepth",
+    "scripting_max_cached_scripts": "ScriptingMaxCachedScripts",
+    "scripting_max_cache_bytes": "ScriptingMaxCacheBytes",
+    "scripting_allow_on_command_interface": "ScriptingAllowOnCommandInterface",
+    "scripting_allow_on_mcp": "ScriptingAllowOnMcp",
+    "scripting_shared_path_enabled": "ScriptingSharedPathEnabled",
     **ANALYTICS_SETTINGS_UPDATE_FIELDS,
 }
 
@@ -1390,6 +1449,20 @@ class SettingsUpdateRequest:
     resp_max_subscriptions_per_connection: int | None = None
     resp_pub_sub_output_buffer_bytes: int | None = None
     resp_stream_node_max_entries: int | None = None
+    scripting_enabled: bool | None = None
+    scripting_busy_reply_threshold_ms: int | None = None
+    scripting_max_duration_ms: int | None = None
+    scripting_max_memory_bytes: int | None = None
+    scripting_max_total_memory_bytes: int | None = None
+    scripting_max_concurrent: int | None = None
+    scripting_max_commands_per_script: int | None = None
+    scripting_max_script_bytes: int | None = None
+    scripting_max_reply_depth: int | None = None
+    scripting_max_cached_scripts: int | None = None
+    scripting_max_cache_bytes: int | None = None
+    scripting_allow_on_command_interface: bool | None = None
+    scripting_allow_on_mcp: bool | None = None
+    scripting_shared_path_enabled: bool | None = None
     # Analytics (M25.8): the flat Analytics* fields of the settings API.
     analytics_enabled: bool | None = None
     analytics_flush_interval_seconds: int | None = None

@@ -2,6 +2,7 @@ namespace PepperX.Core.Services
 {
     using System;
     using System.Threading;
+    using System.Threading.Tasks;
 
     /// <summary>
     /// A fixed pool of reader/writer locks addressed by a string key, used by the Local delete-coordination
@@ -41,9 +42,11 @@ namespace PepperX.Core.Services
         /// Enter a read lock for a key. Balance with <see cref="ExitRead"/>.
         /// </summary>
         /// <param name="key">Lock key.</param>
-        public void EnterRead(string key)
+        /// <param name="token">Cancellation token; a caller canceled while waiting does not hold the lock.</param>
+        /// <returns>A task that completes when the caller holds the lock.</returns>
+        public Task EnterReadAsync(string key, CancellationToken token = default)
         {
-            LockFor(key).EnterRead();
+            return LockFor(key).EnterReadAsync(token);
         }
 
         /// <summary>
@@ -59,9 +62,11 @@ namespace PepperX.Core.Services
         /// Enter a write lock for a key, waiting for in-flight readers. Balance with <see cref="ExitWrite"/>.
         /// </summary>
         /// <param name="key">Lock key.</param>
-        public void EnterWrite(string key)
+        /// <param name="token">Cancellation token; a caller canceled while waiting does not hold the lock.</param>
+        /// <returns>A task that completes when the caller holds the lock.</returns>
+        public Task EnterWriteAsync(string key, CancellationToken token = default)
         {
-            LockFor(key).EnterWrite();
+            return LockFor(key).EnterWriteAsync(token);
         }
 
         /// <summary>

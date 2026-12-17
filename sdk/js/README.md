@@ -353,8 +353,23 @@ for (const [field, value] of reply.asMap()) console.log(field, value.asString())
 `Uint8Array` argument switches the whole command to base64 arguments for you; you can also call
 `executeCommandRequest` with `argumentEncoding: 'Base64'` and base64 strings.
 
-Blocking, pub/sub, connection, server, scripting, and transaction-control commands are refused with
+Blocking, pub/sub, connection, server, and transaction-control commands are refused with
 `CommandNotAllowedError`.
+
+### Lua scripts
+
+```ts
+const reply = await client.eval('app', "return redis.call('incrby', KEYS[1], ARGV[1])", ['visits'], [5]);
+console.log(reply.asInteger());
+```
+
+`eval` sends the SHA-1 of the script and, when the node does not know it, the source. `evalSha` sends only the SHA-1 (from
+`scriptSha1`); an unknown script throws a `CommandError` whose `isNoScript` is true. `fcall` calls a function of a library loaded
+over RESP. All three take `{ readOnly: true }` for the `_RO` commands. In a browser page that is not a secure context there is no SHA-1,
+so `eval` always sends the source.
+
+The node refuses scripts with `CommandNotAllowedError` unless its setting `Resp.Scripting.AllowOnCommandInterface` is on. See
+[REST_API.md](../../docs/REST_API.md#lua-scripts).
 
 ### Convenience wrappers
 
@@ -372,6 +387,7 @@ Each wrapper is a thin call to the command interface and exists on both clients:
 | Bloom filters | `bloomReserve`, `bloomAdd`, `bloomExists` |
 | Time series | `timeSeriesCreate`, `timeSeriesAdd`, `timeSeriesRange` |
 | Vector sets | `vectorAdd`, `vectorSimilar` |
+| Lua scripts | `eval`, `evalSha`, `fcall` |
 | Query Engine | `searchIndex`, `aggregateIndex`, `listIndexes`, `indexInfo` (raw replies), `searchIndexInfo` (typed) |
 
 ```ts
@@ -555,7 +571,7 @@ counters; `applicable` is false on a Memory-mode node).
 | `DataLossConfirmationRequiredError` | `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode node without confirmation |
 | `InvalidValueEnvelopeError` | `InvalidValueEnvelope` | 400 | A malformed envelope; `jsonPath` names the element, for example `$.Value[0].Score` |
 | `CommandError` | `CommandError` | 400 | Redis returned an error; `redisMessage` is its text verbatim |
-| `CommandNotAllowedError` | `CommandNotAllowed` | 400 | The command is not allowed on the command interface |
+| `CommandNotAllowedError` | `CommandNotAllowed` | 400 | The command is not allowed on the command interface, or it is a script and the node does not allow scripts there |
 
 Every one extends `PepperXError`, so existing `catch` blocks keep working.
 

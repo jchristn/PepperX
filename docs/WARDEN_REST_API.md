@@ -273,7 +273,8 @@ tracing is on. `details` appears on some errors and is described with them.
 | `IndexInUse` | 409 | Another container in the tenant holds that RESP index |
 | `TooManyRequests` | 429 | Too many failed sign-ins; see `Retry-After` |
 | `Cancelled` | 499 | The client went away before the answer was ready |
-| `TenantNukeIncomplete` | 503 | A tenant nuke could not delete every backend container; `details` is the nuke result |
+| `TenantNukeIncomplete` | 503 | A tenant nuke could not delete every backend container or the tenant's scripts; `details` is the nuke result |
+| `TenantScriptsRemain` | 503 | A tenant delete could not remove the tenant's scripts and function libraries from every node |
 | `BackendUnavailable`, `Unavailable` | 503 | The container services, the audit service, or restart are not available in this process |
 | `DataPlaneUnavailable` | 503 | A node drain or undrain on a replica with no data plane running |
 
@@ -530,6 +531,10 @@ containers left it answers `409`:
 The refusal is deliberate. A plain delete never touches PepperX data, so it cannot leave a tenant's containers
 orphaned on the nodes. Delete the containers through the data plane, release them, or use the nuke.
 
+With scripting enabled, the delete first removes the tenant's scripts and function libraries from every node. If a node
+cannot do that, the answer is `503 TenantScriptsRemain` and the tenant stays; send the request again when the node is
+back.
+
 ### Nuking a tenant
 
 `DELETE /v1.0/tenants/{tenantGuid}/nuke` deletes the tenant and everything it owns: its backend containers and the
@@ -560,6 +565,7 @@ curl -X DELETE "http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/nuke
   "completed": true,
   "containersDeleted": 2,
   "remainingContainers": [],
+  "scriptFailures": [],
   "respIndexesDeleted": 0,
   "usersDeleted": 1,
   "credentialsDeleted": 0,
@@ -604,6 +610,10 @@ place but disabled, so nobody in it can sign in or reach data, and answers `503`
   }
 }
 ```
+
+With scripting enabled, the tenant's scripts and function libraries have to be gone from every node as well.
+`scriptFailures` lists the nodes where that failed, and the answer is the same `503`. With scripting disabled they are
+listed but do not stop the nuke.
 
 A `tenantNukeIncomplete` system audit record is written. The remaining containers are left in the `Deleting` state.
 Fix the cause and send the same request again: the nuke is resumable, and a backend container that is already gone
@@ -859,7 +869,7 @@ curl -X POST http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/roles/r
 |---|---|
 | `name` | Free text |
 | `permissionType` | `Permit` or `Deny`. A matching deny wins over any permit. |
-| `resourceTypes` | Any of `All`, `Account`, `Tenant`, `Admin`, `User`, `Credential`, `Session`, `Role`, `Permission`, `Assignment`, `Audit`, `Container`, `Object`, `SearchIndex`, `Channel`, `Backup`, `Analytics`, `RequestHistory`, `Node`, `Proxy`, `Settings`, `ObjectVersion` (`Delete` permits permanently deleting an object version; held by `TenantAdmin` and `ContainerAdmin` only; see "Object versions" in `WARDEN.md` for the operations that need it) |
+| `resourceTypes` | Any of `All`, `Account`, `Tenant`, `Admin`, `User`, `Credential`, `Session`, `Role`, `Permission`, `Assignment`, `Audit`, `Container`, `Object`, `SearchIndex`, `Channel`, `Script`, `Backup`, `Analytics`, `RequestHistory`, `Node`, `Proxy`, `Settings`, `ObjectVersion` (`Delete` permits permanently deleting an object version; held by `TenantAdmin` and `ContainerAdmin` only; see "Object versions" in `WARDEN.md` for the operations that need it) |
 | `operationTypes` | Any of `All`, `Create`, `Read`, `Write` (Create, Update, and Delete), `Update`, `Delete`, `Execute`, `Admin` |
 | `active` | `true` or `false` |
 
@@ -1027,14 +1037,16 @@ Event types: `AuthSuccess`, `AuthFailure`, `AdminApiKeyUsed`, `RateLimited`, `Te
 `AuthorizationDenied`, `AuthorizationBypass`, `SettingsChanged`, `ConfigurationWarning`, `RestartRequested`,
 `ContainerProvisioned`, `ContainerProvisionFailed`, `ContainerDeleted`, `ContainerAdopted`, `ContainerReleased`,
 `ReconcileFinding`, `AuditPurged`, `AccountCreated`, `AccountUpdated`, `AccountDeleted`, `TenantNuked`,
-`TenantNukeIncomplete`, `UserNuked`, `NodeDrained`, `NodeUndrained`, `ObjectVersionDeleted`. In a body, an unknown event type is a `400`; records return them in camelCase.
+`TenantNukeIncomplete`, `UserNuked`, `NodeDrained`, `NodeUndrained`, `ObjectVersionDeleted`, `ScriptManaged`. In a body, an unknown event type is a `400`; records return them in camelCase.
 
 There is no event type for a successful object read or write: on every protocol (REST, WebSockets, RESP, MCP, and
 S3, `PutObject`, `CopyObject`, `DeleteObject`, `DeleteObjects`, `CompleteMultipartUpload`, and POST uploads
 included) a successful data-plane request is recorded in request history, not in audit. A denied one is audited as
 `AuthorizationDenied` with its `requestType` (for example `ObjectWrite`), so filtering audit by `requestType` finds
 denials only. Container lifecycle (`ContainerProvisioned`, `ContainerDeleted`) and permanent version deletes
-(`ObjectVersionDeleted`) are the data-plane successes that are audited. See [WARDEN.md](WARDEN.md#accounting).
+(`ObjectVersionDeleted`) are the data-plane successes that are audited, with changes to scripts and function
+libraries (`ScriptManaged`: `statusDescription` names the SHA-1 or the library, and `details` holds the source of a
+loaded library when `scripting.auditFunctionSource` is on). See [WARDEN.md](WARDEN.md#accounting).
 
 Events written by authentication and at startup, rather than by a management route:
 
@@ -1322,7 +1334,7 @@ curl -X PUT http://127.0.0.1:9000/v1.0/settings -H "Authorization: Bearer $TOKEN
 ```
 
 `appliedLive` lists the fields in effect now: `management.corsOrigins`, `requestHistory.retentionDays`,
-`audit.retentionDays`, the `shutdown` section, and data-plane fields the embedded Switchboard accepts without
+`audit.retentionDays`, the `scripting` and `shutdown` sections, and data-plane fields the embedded Switchboard accepts without
 reopening a listener, which include the whole `dataPlane.s3Protocol` section (`baseDomains`, `postObjectEnabled`,
 `verifyChunkSignatures`, `regions`, and the rest), read by the S3 data plane on every request. Everything else is in `restartRequired`: it is saved to `warden.json` (`persisted: true`) and
 takes effect at the next start, and `GET` keeps showing the running value until then. A field that an environment

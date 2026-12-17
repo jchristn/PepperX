@@ -51,7 +51,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             ArgumentNullException.ThrowIfNull(scope);
             FunctionLibraryManifest manifest = new FunctionLibraryManifest { Scope = scope };
             // One statement reads one snapshot, so the libraries belong to the epoch.
-            const string sql = "SELECT e.epoch, l.name, l.functions, l.code FROM function_epochs e LEFT JOIN function_libraries l ON l.scope = e.scope WHERE e.scope = @scope ORDER BY l.name;";
+            const string sql = "SELECT e.epoch, l.name, l.functions, l.code, l.size FROM function_epochs e LEFT JOIN function_libraries l ON l.scope = e.scope WHERE e.scope = @scope ORDER BY l.name;";
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql))
             {
                 cmd.Parameters.AddWithValue("scope", scope);
@@ -65,7 +65,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         {
                             Name = reader.GetString(1),
                             Functions = new List<string>(reader.GetFieldValue<string[]>(2)),
-                            Code = reader.GetFieldValue<byte[]>(3)
+                            Code = reader.GetFieldValue<byte[]>(3),
+                            Size = reader.GetInt64(4)
                         });
                     }
                 }
@@ -155,14 +156,15 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private static async Task StoreAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string scope, FunctionLibraryRecord library, CancellationToken token)
         {
             const string sql =
-                "INSERT INTO function_libraries (scope, name, engine, functions, code) VALUES (@scope, @name, 'LUA', @functions, @code) " +
-                "ON CONFLICT (scope, name) DO UPDATE SET functions = EXCLUDED.functions, code = EXCLUDED.code, updated_utc = now();";
+                "INSERT INTO function_libraries (scope, name, engine, functions, code, size) VALUES (@scope, @name, 'LUA', @functions, @code, @size) " +
+                "ON CONFLICT (scope, name) DO UPDATE SET functions = EXCLUDED.functions, code = EXCLUDED.code, size = EXCLUDED.size, updated_utc = now();";
             await using (NpgsqlCommand cmd = new NpgsqlCommand(sql, connection, transaction))
             {
                 cmd.Parameters.AddWithValue("scope", scope);
                 cmd.Parameters.AddWithValue("name", library.Name);
                 cmd.Parameters.AddWithValue("functions", library.Functions.ToArray());
                 cmd.Parameters.AddWithValue("code", library.Code);
+                cmd.Parameters.AddWithValue("size", library.Size);
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }

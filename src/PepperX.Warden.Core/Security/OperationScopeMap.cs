@@ -56,14 +56,19 @@ namespace PepperX.Warden.Core.Security
         public static IReadOnlyList<RouteTemplate> RestRoutes => _Rest.Value;
 
         /// <summary>
-        /// RESP commands that Warden refuses to every caller, whatever its permissions, because it cannot yet pass a tenant's
-        /// rules to the node for the commands inside a Lua script (E10 in <c>EVAL_SUPPORT_PLAN.md</c>). They classify as
-        /// <see cref="Unmapped"/>. Never null.
+        /// Script and function commands that <see cref="ClassifyResp"/> answers with <see cref="Unmapped"/>, so every surface
+        /// denies them to every caller. Only the RESP listener accepts them, when scripting is enabled, through
+        /// <see cref="ClassifyScript"/> and after it has sent the node the caller's permissions for the commands inside a
+        /// script. The payload surfaces (<c>/command</c>, WebSocket, MCP) cannot send those, so they always deny them.
+        /// Never null.
         /// </summary>
         public static IReadOnlySet<string> DeniedRespCommands { get; } = new HashSet<string>(StringComparer.Ordinal)
         {
             "eval", "eval_ro", "evalsha", "evalsha_ro", "script|load", "script|exists", "script|flush", "script|kill", "script|debug",
-            "fcall", "fcall_ro", "function|load", "function|delete", "function|list", "function|stats", "function|kill", "function|flush", "function|dump", "function|restore"
+            "fcall", "fcall_ro", "function|load", "function|delete", "function|list", "function|stats", "function|kill", "function|flush", "function|dump", "function|restore",
+
+            // Warden sends these itself; from a client they would replace the rules for its scripts.
+            "pepperx.scriptcontext", "pepperx.scriptdenials"
         };
 
         /// <summary>
@@ -93,6 +98,19 @@ namespace PepperX.Warden.Core.Security
         public static IReadOnlyDictionary<string, OperationScope> RespServerCommands => _RespServer.Value;
 
         /// <summary>
+        /// Script and function commands by lower-case name or <c>parent|subcommand</c>, for a RESP connection on which
+        /// scripting is enabled (<see cref="ClassifyScript"/>). The commands that run a script also need
+        /// <see cref="ScriptContainer"/>. <c>script|debug</c> is absent: it is always denied. Never null.
+        /// </summary>
+        public static IReadOnlyDictionary<string, OperationScope> ScriptCommands => _Scripts.Value;
+
+        /// <summary>
+        /// What running a script needs on the selected container, besides <c>Script:Read</c>: <c>Container:Read</c>.
+        /// Never null.
+        /// </summary>
+        public static OperationScope ScriptContainer { get; } = Authorized("Resp:ScriptContainer", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+
+        /// <summary>
         /// The scope an S3 <c>DeleteObjects</c> request needs in addition to its own (<c>Object:Delete</c>) when its body
         /// names a version ID in any entry, or cannot be inspected: <c>ObjectVersion:Delete</c> on the bucket, request type
         /// <c>ObjectVersionDelete</c>. Never null.
@@ -117,6 +135,7 @@ namespace PepperX.Warden.Core.Security
         private static readonly Lazy<Dictionary<string, OperationScope>> _McpMethods = new Lazy<Dictionary<string, OperationScope>>(BuildMcpMethods);
         private static readonly Lazy<Dictionary<string, OperationScope>> _McpTools = new Lazy<Dictionary<string, OperationScope>>(BuildMcpTools);
         private static readonly Lazy<Dictionary<string, OperationScope>> _RespServer = new Lazy<Dictionary<string, OperationScope>>(BuildRespServer);
+        private static readonly Lazy<Dictionary<string, OperationScope>> _Scripts = new Lazy<Dictionary<string, OperationScope>>(BuildScripts);
         private static readonly Lazy<Dictionary<string, OperationScope>> _AnalyticsViews = new Lazy<Dictionary<string, OperationScope>>(BuildAnalyticsViews);
 
         private static readonly OperationScope _TransactionBaseline = Authorized("Transaction", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
@@ -224,6 +243,22 @@ namespace PepperX.Warden.Core.Security
             }
 
             return FromFlags(spec.Name, spec.CommandFlags);
+        }
+
+        /// <summary>
+        /// Classify a script or function command for a RESP connection on which scripting is enabled. Anything else,
+        /// including <c>SCRIPT DEBUG</c> and the <c>HELP</c> subcommands, is <see cref="Unmapped"/> here; use
+        /// <see cref="ClassifyResp"/> for those.
+        /// </summary>
+        /// <param name="command">Command name, any case.</param>
+        /// <param name="subcommand">Second argument, or null. Used only by <c>SCRIPT</c> and <c>FUNCTION</c>.</param>
+        /// <returns>The scope. Never null.</returns>
+        public static OperationScope ClassifyScript(string? command, string? subcommand)
+        {
+            if (String.IsNullOrEmpty(command)) return Unmapped;
+            string name = command.ToLowerInvariant();
+            if (name == "script" || name == "function") return Lookup(_Scripts.Value, name + "|" + subcommand?.ToLowerInvariant());
+            return Lookup(_Scripts.Value, name);
         }
 
         /// <summary>
@@ -582,7 +617,7 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("DELETE", "/v1.0/admin/analytics", SystemOnly("NodeAnalyticsReset", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
 
             // PepperX node administration (Q9).
-            foreach (string path in new string[] { "/v1.0/admin/stats", "/v1.0/admin/nodes", "/v1.0/admin/memory", "/v1.0/admin/memory/top-keys", "/v1.0/admin/settings", "/v1.0/admin/settings/raw" })
+            foreach (string path in new string[] { "/v1.0/admin/stats", "/v1.0/admin/nodes", "/v1.0/admin/memory", "/v1.0/admin/memory/top-keys", "/v1.0/admin/settings", "/v1.0/admin/settings/raw", "/v1.0/admin/functions" })
             {
                 r.Add(new RouteTemplate("GET", path, SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
             }
@@ -766,6 +801,32 @@ namespace PepperX.Warden.Core.Security
             foreach (string view in new string[] { "gauges", "live", "catalog" })
             {
                 d[view] = SystemOnly("NodeAnalytics", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            }
+
+            return d;
+        }
+
+        private static Dictionary<string, OperationScope> BuildScripts()
+        {
+            Dictionary<string, OperationScope> d = new Dictionary<string, OperationScope>(StringComparer.Ordinal);
+            foreach (string name in new string[] { "eval", "eval_ro", "evalsha", "evalsha_ro", "fcall", "fcall_ro", "script|exists", "function|list", "function|stats", "function|dump" })
+            {
+                d[name] = Authorized("Resp:" + name.ToUpperInvariant(), ResourceTypeEnum.Script, OperationTypeEnum.Read);
+            }
+
+            foreach (string name in new string[] { "script|load", "function|load" })
+            {
+                d[name] = Authorized("Resp:" + name.ToUpperInvariant(), ResourceTypeEnum.Script, OperationTypeEnum.Create);
+            }
+
+            foreach (string name in new string[] { "script|flush", "function|delete", "function|flush" })
+            {
+                d[name] = Authorized("Resp:" + name.ToUpperInvariant(), ResourceTypeEnum.Script, OperationTypeEnum.Delete);
+            }
+
+            foreach (string name in new string[] { "script|kill", "function|kill", "function|restore" })
+            {
+                d[name] = Admin("Resp:" + name.ToUpperInvariant(), ResourceTypeEnum.Script, OperationTypeEnum.Admin);
             }
 
             return d;

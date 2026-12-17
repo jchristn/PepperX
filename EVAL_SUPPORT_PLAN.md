@@ -64,10 +64,10 @@ relative (S, M, L, XL) and are not time estimates.
 | E8 | Functions: libraries, persistence, backup | E6, E7 | L | Done on branch |
 | E9 | Transactions, events, analytics, telemetry | E6 | M | Done on branch |
 | E10 | Warden | E7, E8, E9 | XL | In progress |
-| E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | Not started |
-| E12 | Differential, client, and fuzz tests | E6 to E11 | L | Not started |
+| E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | In progress (review findings) |
+| E12 | Differential, client, and fuzz tests | E6 to E11 | L | In progress |
 | E13 | Benchmarks | E11 | M | Not started |
-| E14 | REST, WebSockets, MCP, SDKs, dashboards, Postman | E10 | L | Not started |
+| E14 | REST, WebSockets, MCP, SDKs, dashboards, Postman | E10 | L | In progress |
 | E15 | Documentation and rollout | all others | M | Not started |
 
 E1, E4, and E5 are independent after E0. E4 and E5 need no interpreter: their tests drive the isolation layer from C#.
@@ -1237,6 +1237,27 @@ Log:
   with a higher epoch. If a commit fails after the copy was written, the copy is one change ahead until the next change.
 - A full restore stores the libraries before the objects and checks all of them first. A conflict answers 409 and changes nothing.
   Libraries that are the same are no conflict. The names of functions are stored after all, so that restoring needs no Lua.
+- 2026-12-16 (separate agent that did not write it): security review of E8 and of what the review of M1 had left out, at `35e0665d`.
+  3 high, 5 medium, and 6 low findings, each reproduced. No crash, no way out of the load environment, no state that leaks between
+  calls, and no read-only function that changed a key (397,000 calls). Forged `NOTIFY` messages, containers deleted during scripts,
+  eviction, and races between two nodes gave no finding. Fixed, with tests T-FUNC-40 to 46:
+  - High: descriptions and the objects of registered functions did not count, so 25 KB of libraries took 3.6 GB. They count now, and
+    the size is stored with the library (migration 13).
+  - High: one stored library that a node could not load made every `FUNCTION` and `FCALL` fail there, `FUNCTION FLUSH` as well. A node now
+    compiles a stored library when one of its functions is called. Only that library's callers see an error.
+  - High: `FUNCTION RESTORE` decompressed everything before it checked the sizes. Now it reads one library at a time, checks the length
+    first, and counts the memory. A data `RESTORE` refuses an impossible compressed length as well.
+  - Medium: the first `FUNCTION LOAD` after a loss of the database overwrote the last copy of the others. They are put back first.
+  - Medium: `FUNCTION RESTORE` had no limit for all libraries together (now 5 s). `FUNCTION KILL` still does not stop it, as in Redis.
+  - Medium: an error of `FUNCTION LOAD` after the commit replaced the replies of the whole `EXEC`. It is now in its own place. Names have
+    a limit of 1,024 characters, because PostgreSQL cannot index longer ones.
+  - Medium: one damaged file in `.functions/` stopped a whole metadata rebuild. It is reported now.
+  - Low: restoring with `Flush` a backup without libraries deleted nothing; `redis.log` at load had no limit and ran again on each call;
+    the replies of `FUNCTION LIST` and `DUMP` did not count as memory.
+- Left as it is: `SELECT` in a read-only function can create the empty container, as a direct `SELECT` and `GET` do. Documented: one function
+  with `SELECT` makes its whole library hold all databases in Memory mode; each `FUNCTION LOAD` rewrites the copy on the extent volume.
+- The review also found that a RESP connection keeps using a container that was deleted and created again. That is older than this work and
+  is fixed separately.
 
 ### E9. Transactions, events, analytics, telemetry
 
@@ -1261,12 +1282,12 @@ Log:
 Status: In progress · Depends on: E7, E8, E9 · Size: XL
 
 - [x] E10.1 Node: `PEPPERX.SCRIPTCONTEXT` and `PEPPERX.SCRIPTDENIALS`, allowed inside `MULTI`, in the extension table.
-- [ ] E10.2 Scope map entries, the `Script` resource type, and built-in role changes with a migration in all four
+- [x] E10.2 Scope map entries, the `Script` resource type, and built-in role changes with a migration in all four
       database providers.
-- [ ] E10.3 Policy builder from the catalog, cached by principal, container, and epoch.
-- [ ] E10.4 `RespSessionHandler`: lazy context, swallowed replies, refresh, and fail closed.
-- [ ] E10.5 Channel prefix, scopes, error text, audit, settings, and per-tenant limits.
-- [ ] E10.6 Tenant deletion removes the tenant's scripts and libraries.
+- [x] E10.3 Policy builder from the catalog, cached by principal, container, and epoch.
+- [x] E10.4 `RespSessionHandler`: lazy context, swallowed replies, refresh, and fail closed.
+- [x] E10.5 Channel prefix, scopes, error text, audit, settings, and per-tenant limits.
+- [x] E10.6 Tenant deletion removes the tenant's scripts and libraries.
 - [ ] E10.7 A review by someone who did not write it.
 
 Acceptance: the generated "inside equals direct" test passes for every command and role; the breach suite finds no
@@ -1285,19 +1306,51 @@ Log:
   - Behind Warden a script can select only databases that exist already, and `FLUSHALL` in a script empties the tenant's databases only.
   - Scripts, functions, transactions, pub/sub, server commands, and the catalog: 334 passed, 0 failed, 13 skipped. T-SCTX and
     container selection: 42 passed.
+- 2026-12-16, Warden side (E10.2 to E10.6). Off by default (`scripting.enabled`). Warden sends the rules of a connection before its first
+  script, after a change, and before `EXEC`, and denies the script when the node does not accept them.
+  - The generated test compares every catalog command, direct and in a script, for five tenant roles on two databases and for a system
+    administrator. Exceptions, listed in the test: the `PUBSUB` subcommands and `INFO` are refused in scripts, because Warden writes or
+    rewrites those replies itself.
+  - Nobody may send `PEPPERX.SCRIPTCONTEXT` or `PEPPERX.SCRIPTDENIALS` through Warden, system administrators included.
+  - BullMQ runs for two tenants with the same queue name, prefix, job IDs, and database.
+  - `WardenDatabase` and `WardenScript` on SQLite, PostgreSQL, MySQL, and SQL Server: 23 of 23 on each. Warden dashboard 491 of 491.
+  - Fault found on the node: a context that gave one container two database numbers was refused. It is accepted now when both entries
+    allow the same commands (T-SCTX-12).
+  - Not tested: clean-up of a deleted tenant on several nodes, the 503 answers when that clean-up fails, the cost in speed.
+  - Older than this work: a tenant without a database 0 must send `SELECT` before its first command. ioredis and BullMQ do not.
 - With scripts off by default, the affected suites gave 367 passed, 0 failed, 9 skipped (at `35e0665d`; the default was changed back).
 
 ### E11. Shared path
 
-Status: Not started · Depends on: E6, E9 · Size: M
+Status: Done on branch · Depends on: E6, E9 · Size: M
 
-- [ ] E11.1 Compile-time analysis, with a recorded reason whenever a script is exclusive.
-- [ ] E11.2 Shared execution with the run-time key check and the off switch.
-- [ ] E11.3 Property test: no generated script that reaches an undeclared key is ever classed as shared.
+- [x] E11.1 Compile-time analysis, with a recorded reason whenever a script is exclusive.
+- [x] E11.2 Shared execution with the run-time key check and the off switch.
+- [x] E11.3 Property test: no generated script that reaches an undeclared key is ever classed as shared.
 
 Acceptance: redis-py lock scripts take the shared path; the isolation suites pass with it on and off.
 
 Log:
+- 2026-12-16. A parser accepts only constructs known to be harmless and gives every other script a reason, which is on the
+  `script.execute` span. It accepts `ipairs(KEYS)` and `unpack(KEYS)`. All scripts of redis-py and node-redlock share, and 280 of the 655
+  in the corpus.
+- Key locks are shared by all databases, so a shared script must also be short: no `while`, `repeat`, functions, nested loops, or pattern
+  matching. Functions of libraries always run alone. Each command is checked again when it runs, before it changes anything.
+- 300,000 generated scripts: 34,831 reached a key that is not declared, and none of them was classed as shared. 30,795 shared ones gave
+  the same result on both paths. Seven deliberate faults in the analyzer: the test finds six, and the sandbox makes the seventh harmless.
+- The script, function, transaction, and isolation suites pass with sharing on and off. T-KSN-25 (eviction, no scripts) fails now and then,
+  also without this change.
+- Commands that wait for the key of a shared script get no `BUSY`, as with `EXEC`. Durable mode is unchanged. Throughput is open (E13).
+- 2026-12-16, after the merge. T-MSI-02 once hung for 120 s. The cause was older than scripting: the clean-up of an overwritten object
+  blocked a pool thread until the reads in progress ended (`LocalLockSlot`), and enough of them left no thread for those reads. A heap
+  dump and the thread stacks showed it. Waiting is asynchronous now (T-LLOCK-01 to 03). Four loops in parallel hung within 7 rounds
+  before, and 600 runs passed after. Object, S3, versioning, and Memory suites: 528 passed, 0 failed, 6 skipped.
+- 2026-12-16, independent review of the analysis and the shared path: 4 defects, all proven, being fixed on `wt/e11-fixes`.
+  1. `RENAME` of a time series rewrites linked series that the script has not declared (938 of 4,000 rounds lost a compaction rule).
+  2. A shared script can hold a lock stripe for seconds, and stripes belong to all containers: a `GET` in another database waited 13.6 s.
+  3. REST reads can see values from the middle of a shared script.
+  4. A slow shared script never leads to `BUSY`.
+  Older than E11: `FT.SEARCH` sees uncommitted values of a running script, and scripts get a false `OOM` while keys are evicted.
 
 ### E12. Differential, client, and fuzz tests
 
@@ -1325,21 +1378,32 @@ Log:
 
 ### E14. REST, WebSockets, MCP, SDKs, dashboards, Postman
 
-Status: Not started · Depends on: E10, H10 · Size: L
+Status: In progress · Depends on: E10, H10 · Size: L
 
-- [ ] E14.1 `DataTypeService`, OpenAPI, and the two settings.
+- [x] E14.1 `DataTypeService`, OpenAPI, and the two settings.
 - [ ] E14.2 Warden script context over HTTP.
-- [ ] E14.3 SDKs (`sdk/csharp`, `sdk/js`, `sdk/python`): `eval`, `evalsha`, and `fcall` helpers that fall back from
+- [x] E14.3 SDKs (`sdk/csharp`, `sdk/js`, `sdk/python`): `eval`, `evalsha`, and `fcall` helpers that fall back from
       `NOSCRIPT`, plus updated errors, fixtures, and tests.
 - [ ] E14.4 Dashboards: `CommandConsole.jsx`, `QueryView.jsx`, `ApiExplorerView.jsx`, and snippets in `dashboard/` and
       `dashboard/warden/`; a multi-line script editor; settings screens; a read-only list of libraries; all six
       languages.
-- [ ] E14.5 Postman requests for scripts, and the description of "Not allowed (400 CommandNotAllowed)", which says
+- [x] E14.5 Postman requests for scripts, and the description of "Not allowed (400 CommandNotAllowed)", which says
       scripting is refused.
 
 Acceptance: the same script gives the same result over RESP, REST, and WebSockets, and MCP refuses it by default.
 
 Log:
+- 2026-12-16, all but E14.2 and `dashboard/warden`. `EVAL`, `EVALSHA`, `FCALL`, and their `_RO` forms run on `/command`, `/transaction`,
+  and the WebSocket operations under `AllowOnCommandInterface`, and on MCP under `AllowOnMcp`. Both are off by default and live.
+  - `SCRIPT` and `FUNCTION` stay on RESP. A script reaches only the container of its request, and in Memory mode holds only that one.
+  - Request history keeps the SHA-1 and size of a script, never its source, keys, or arguments.
+  - `GET /v1.0/admin/functions` lists the libraries. Through Warden it is for system administrators only.
+  - The node refuses JSON properties given twice, also in another letter case.
+  - After the merge with E10 and E11: scripts, functions, transactions, settings, and every Warden suite: 334 passed, 3 failed, 16 skipped.
+    Two failures were a count of settings in a test. The third, T-SCTX-09, got `BUSY` because its script ran for more than 5 s on a
+    loaded machine; it has a shorter loop now. All three pass.
+  - The agent's runs: server suites 301 passed, 0 failed, 9 skipped; SDKs for C#, JavaScript, and Python against both modes without a
+    failure; dashboard 340 of 340. The translations have not been checked by native speakers.
 
 ### E15. Documentation and rollout
 

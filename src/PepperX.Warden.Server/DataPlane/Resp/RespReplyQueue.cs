@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Server.DataPlane.Resp
 {
     using System;
+    using System.Collections.Generic;
 
     /// <summary>
     /// A ring buffer of <see cref="RespPendingReply"/> in client order, with in-place access to the head so a
@@ -63,6 +64,23 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             _Items[_Head] = default(RespPendingReply);
             _Head = (_Head + 1) % _Items.Length;
             _Count--;
+        }
+
+        /// <summary>
+        /// The audit records of the entries with one action, in order.
+        /// </summary>
+        /// <param name="action">Action.</param>
+        /// <returns>The records. Never null.</returns>
+        public List<RespScriptRecord> Records(RespReplyActionEnum action)
+        {
+            List<RespScriptRecord> records = new List<RespScriptRecord>();
+            for (int i = 0; i < _Count; i++)
+            {
+                RespPendingReply entry = _Items[(_Head + i) % _Items.Length];
+                if (entry.Action == action && entry.Record != null) records.Add(entry.Record);
+            }
+
+            return records;
         }
 
         /// <summary>

@@ -52,6 +52,7 @@ namespace Test.Shared.Suites
             cases.Add(Case("T-SCTX-09", "A script that may reach other databases holds only those of its context", HoldsAsync));
             cases.Add(Case("T-SCTX-10", "A context for every database keeps the numbers of the server", AnyDatabaseAsync));
             cases.Add(Case("T-SCTX-11", "A script never creates a container that its context names", MissingAsync));
+            cases.Add(Case("T-SCTX-12", "Two database numbers may select one container", SharedAsync));
             return new TestSuiteDescriptor(SuiteId, "Script contexts over RESP (T-SCTX)", cases);
         }
 
@@ -233,10 +234,11 @@ namespace Test.Shared.Suites
                 Json("t:1", "[]", String.Empty, Entry(p + "a", 0, 1)),
                 Json("t:1", "[]", String.Empty, Entry(p + "a", -1, 0)),
                 Json("t:1", "[]", String.Empty, Entry(p + "a", 0, 0), Entry(p + "b", 0, 0)),
-                Json("t:1", "[]", String.Empty, Entry(p + "a", 0, 0), Entry(p + "a", 1, 0)),
+                Json("t:1", "[],[]", String.Empty, Entry(p + "a", 0, 0), Entry(p + "a", 1, 1)),
+                Json("t:1", "[]", String.Empty, Entry(p + "a", 0, 0), Entry(p + "a", null, 0)),
                 Json("t:1", "[]", String.Empty, Entry("Not Valid", 0, 0)),
                 Json("t:1", "[]", ",\"MaxDurationMs\":-1", Entry(p + "a", 0, 0)),
-                Json(new string('s', 257), "[]", String.Empty, Entry(p + "a", 0, 0))
+                Json(new string('s', 129), "[]", String.Empty, Entry(p + "a", 0, 0))
             };
             foreach (string json in bad)
             {
@@ -244,6 +246,14 @@ namespace Test.Shared.Suites
                 Check.True(reply.StartsWith("-ERR invalid script context: ", StringComparison.Ordinal), json + " gave " + reply);
             }
             Check.Equal(Refused("ping"), await EvalAsync(client, "return redis.pcall('ping')").ConfigureAwait(false), "the valid one still applies");
+        }
+
+        private static async Task SharedAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            using RespPushClient client = await ConnectAsync(server, p + "a", Json("t:1", "[" + All + "]", String.Empty, Entry(p + "a", 1, 0), Entry(p + "a", 5, 0)), token).ConfigureAwait(false);
+            Check.Equal("$1\r\nv\r\n", await EvalAsync(client, "redis.call('select', 1) redis.call('set', 'k', 'v') redis.call('select', 5) return redis.call('get', 'k')").ConfigureAwait(false), "both numbers are one container");
+            Check.Equal("+OK\r\n", await EvalAsync(client, "return redis.call('flushall')").ConfigureAwait(false), "FLUSHALL locks it once");
+            Check.Equal(":0\r\n", await client.CommandAsync("DBSIZE").ConfigureAwait(false), "and empties it");
         }
 
         private static async Task MultiAsync(RestTestServer server, string p, CancellationToken token)
@@ -301,7 +311,7 @@ namespace Test.Shared.Suites
                 await b.CommandAsync("SET", "n", "0").ConfigureAwait(false);
                 await c.CommandAsync("SET", "n", "0").ConfigureAwait(false);
                 // Reads, waits, and writes back in database 1: an INCR between them would be lost.
-                string body = "redis.call('select', 1) local n = redis.call('get', 'n') for i = 1, 4e7 do end redis.call('set', 'n', n + 1) return 1";
+                string body = "redis.call('select', 1) local n = redis.call('get', 'n') for i = 1, 2e7 do end redis.call('set', 'n', n + 1) return 1";
                 if (inMulti) await client.CommandAsync("MULTI").ConfigureAwait(false);
                 await client.SendAsync("EVAL", body, "0").ConfigureAwait(false);
                 if (inMulti)

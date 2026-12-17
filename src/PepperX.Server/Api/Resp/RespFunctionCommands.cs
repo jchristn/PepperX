@@ -2,6 +2,7 @@ namespace PepperX.Server.Api.Resp
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -19,6 +20,8 @@ namespace PepperX.Server.Api.Resp
     internal sealed class RespFunctionCommands
     {
         #region Private-Members
+
+        private static readonly TimeSpan _MaxListTime = TimeSpan.FromSeconds(5);
 
         private readonly RespProtocolHandler _Handler;
 
@@ -68,15 +71,17 @@ namespace PepperX.Server.Api.Resp
                 switch (spec.Name)
                 {
                     case "function|stats":
-                        return Stats(await service.Functions.CurrentAsync(access.Scope, limits, token).ConfigureAwait(false), service.RunningFunction(access.Scope));
+                        return Stats(await service.Functions.CurrentAsync(access.Scope, token).ConfigureAwait(false), service.RunningFunction(access.Scope));
                     case "function|list":
-                        return await ListAsync(access, args, limits, token).ConfigureAwait(false);
+                        return await ListAsync(access, args, limits, MemoryOf(state), token).ConfigureAwait(false);
                     case "function|dump":
-                        return CommandReply.Bulk(FunctionPayload.Encode((await service.Functions.CurrentAsync(access.Scope, limits, token).ConfigureAwait(false)).Libraries.Values));
+                        byte[] payload = FunctionPayload.Encode((await service.Functions.CurrentAsync(access.Scope, token).ConfigureAwait(false)).Libraries.Values);
+                        MemoryOf(state).Add(service.Admission, payload.Length);
+                        return CommandReply.Bulk(payload);
                     default:
-                        FunctionCatalog current = await service.Functions.CurrentAsync(access.Scope, limits, token).ConfigureAwait(false);
-                        FunctionEdit edit = await EditAsync(access, spec.Name, args, current, token).ConfigureAwait(false);
-                        await service.Functions.ChangeAsync(access.Scope, edit.Apply, limits, token).ConfigureAwait(false);
+                        FunctionCatalog current = await service.Functions.CurrentAsync(access.Scope, token).ConfigureAwait(false);
+                        FunctionEdit edit = await EditAsync(access, spec.Name, args, current, MemoryOf(state), token).ConfigureAwait(false);
+                        await service.Functions.ChangeAsync(access.Scope, edit.Apply, token).ConfigureAwait(false);
                         return edit.Reply;
                 }
             }
@@ -90,18 +95,19 @@ namespace PepperX.Server.Api.Resp
         /// <param name="name">Command name, or null.</param>
         /// <param name="args">Arguments, index 0 being the command name.</param>
         /// <param name="batch">The transaction.</param>
+        /// <param name="memory">Counts what the command needs until the transaction has ended.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
         /// <exception cref="CommandException">The command will fail.</exception>
-        internal async Task PrepareAsync(ScriptAccess access, string? name, IReadOnlyList<byte[]> args, ScriptBatch batch, CancellationToken token)
+        internal async Task PrepareAsync(ScriptAccess access, string? name, IReadOnlyList<byte[]> args, ScriptBatch batch, ScriptReplyMemory memory, CancellationToken token)
         {
             if (name != "function|load" && name != "function|delete" && name != "function|flush" && name != "function|restore") return;
-            FunctionCatalog current = batch.Functions ?? await access.Service.Functions.CurrentAsync(access.Scope, access.Service.Limits(access), token).ConfigureAwait(false);
+            FunctionCatalog current = batch.Functions ?? await access.Service.Functions.CurrentAsync(access.Scope, token).ConfigureAwait(false);
             batch.Functions = current;
-            FunctionCatalog changed = (await EditAsync(access, name, args, current, token).ConfigureAwait(false)).Apply(current);
+            FunctionCatalog changed = (await EditAsync(access, name, args, current, memory, token).ConfigureAwait(false)).Apply(current);
             foreach (FunctionLibrary library in changed.Libraries.Values)
             {
-                if (current.Libraries.GetValueOrDefault(library.Name) != library) batch.Count(library.Code);
+                if (current.Libraries.GetValueOrDefault(library.Name) != library && library.Code != null) batch.Count(library.Code);
             }
             batch.Functions = changed;
         }
@@ -109,6 +115,11 @@ namespace PepperX.Server.Api.Resp
         #endregion
 
         #region Private-Methods
+
+        private static ScriptReplyMemory MemoryOf(RespConnectionState state)
+        {
+            return state.ScriptReplies ??= new ScriptReplyMemory();
+        }
 
         private static bool Is(byte[] argument, string word)
         {
@@ -120,7 +131,7 @@ namespace PepperX.Server.Api.Resp
             return new CommandException("ERR unknown subcommand or wrong number of arguments for '" + subcommand + "'. Try FUNCTION HELP.");
         }
 
-        private static async Task<FunctionEdit> EditAsync(ScriptAccess access, string name, IReadOnlyList<byte[]> args, FunctionCatalog current, CancellationToken token)
+        private static async Task<FunctionEdit> EditAsync(ScriptAccess access, string name, IReadOnlyList<byte[]> args, FunctionCatalog current, ScriptReplyMemory memory, CancellationToken token)
         {
             ScriptService service = access.Service;
             ScriptLimits limits = service.Limits(access);
@@ -154,14 +165,14 @@ namespace PepperX.Server.Api.Resp
                         else if (Is(args[3], "replace")) policy = FunctionRestorePolicyEnum.Replace;
                         else if (!Is(args[3], "append")) throw new CommandException("ERR Wrong restore policy given, value should be either FLUSH, APPEND or REPLACE.");
                     }
-                    List<FunctionLibrary> restored = await service.Functions.DecodeAsync(args[2], limits, token).ConfigureAwait(false);
+                    List<FunctionLibrary> restored = await service.Functions.DecodeAsync(args[2], limits, memory, service.Admission, token).ConfigureAwait(false);
                     return new FunctionEdit(CommandReply.Ok, catalog => FunctionService.Restored(catalog, restored, policy));
                 default:
                     throw new ArgumentOutOfRangeException(nameof(name));
             }
         }
 
-        private static async Task<CommandReply> ListAsync(ScriptAccess access, IReadOnlyList<byte[]> args, ScriptLimits limits, CancellationToken token)
+        private static async Task<CommandReply> ListAsync(ScriptAccess access, IReadOnlyList<byte[]> args, ScriptLimits limits, ScriptReplyMemory memory, CancellationToken token)
         {
             bool withCode = false;
             byte[]? pattern = null;
@@ -182,12 +193,30 @@ namespace PepperX.Server.Api.Resp
                 }
             }
 
-            FunctionCatalog catalog = await access.Service.Functions.CurrentAsync(access.Scope, limits, token).ConfigureAwait(false);
+            FunctionCatalog catalog = await access.Service.Functions.CurrentAsync(access.Scope, token).ConfigureAwait(false);
             List<CommandReply> libraries = new List<CommandReply>();
-            foreach (FunctionLibrary library in catalog.Libraries.Values)
+            long start = Stopwatch.GetTimestamp();
+            foreach (FunctionLibrary stored in catalog.Libraries.Values)
             {
-                if (pattern != null && !GlobPattern.IsMatch(pattern, Encoding.Latin1.GetBytes(library.Name), true)) continue;
+                if (pattern != null && !GlobPattern.IsMatch(pattern, Encoding.Latin1.GetBytes(stored.Name), true)) continue;
+                FunctionLibrary library = stored;
                 List<CommandReply> functions = new List<CommandReply>();
+                if (library.Code == null && Stopwatch.GetElapsedTime(start) < _MaxListTime)
+                {
+                    try
+                    {
+                        library = await access.Service.Functions.CompiledAsync(access.Scope, stored, limits, token).ConfigureAwait(false);
+                    }
+                    catch (CommandException)
+                    {
+                        // Listed below with what the store knows, so that it can be found and deleted.
+                    }
+                }
+                if (library.Code == null)
+                {
+                    foreach (string name in library.FunctionNames) functions.Add(Map("name", CommandReply.Bulk(name), "description", CommandReply.Nil, "flags", CommandReply.SetOf(new List<CommandReply>())));
+                }
+                memory.Add(access.Service.Admission, library.Size);
                 foreach (ScriptDefinition script in library.Functions.Values)
                 {
                     FunctionDefinition function = script.Function!;
@@ -206,11 +235,7 @@ namespace PepperX.Server.Api.Resp
         private static List<CommandReply> FlagNames(ScriptFlagsEnum flags)
         {
             List<CommandReply> names = new List<CommandReply>();
-            if ((flags & ScriptFlagsEnum.NoWrites) != 0) names.Add(CommandReply.Simple("no-writes"));
-            if ((flags & ScriptFlagsEnum.AllowOom) != 0) names.Add(CommandReply.Simple("allow-oom"));
-            if ((flags & ScriptFlagsEnum.AllowStale) != 0) names.Add(CommandReply.Simple("allow-stale"));
-            if ((flags & ScriptFlagsEnum.NoCluster) != 0) names.Add(CommandReply.Simple("no-cluster"));
-            if ((flags & ScriptFlagsEnum.AllowCrossSlotKeys) != 0) names.Add(CommandReply.Simple("allow-cross-slot-keys"));
+            foreach (string name in FunctionDefinition.FlagNames(flags)) names.Add(CommandReply.Simple(name));
             return names;
         }
 

@@ -328,7 +328,8 @@
     "detected": "検出日時",
     "container": "コンテナー",
     "s3Endpoint": "S3 エンドポイント",
-    "statusDescription": "ステータスの説明"
+    "statusDescription": "ステータスの説明",
+    "details": "詳細"
   },
   "help": {
     "accountId": "このテナントが属するアカウントです。既定のアカウントを使用する場合は空欄のままにしてください。",
@@ -392,6 +393,7 @@
       "objectVersion": "オブジェクトのバージョン",
       "searchIndex": "検索インデックス",
       "channel": "チャネル",
+      "script": "スクリプト",
       "backup": "バックアップ",
       "analytics": "分析",
       "requestHistory": "リクエスト履歴",
@@ -505,7 +507,8 @@
       "tenantNuked": "テナント完全削除",
       "tenantNukeIncomplete": "テナント完全削除が未完了",
       "userNuked": "ユーザー完全削除",
-      "objectVersionDeleted": "オブジェクトのバージョンを完全に削除"
+      "objectVersionDeleted": "オブジェクトのバージョンを完全に削除",
+      "scriptManaged": "スクリプトまたは関数ライブラリの変更"
     }
   },
   "pages": {
@@ -821,7 +824,11 @@
     "restartRequired": "保存しました。次の項目を反映するには再起動が必要です: {{fields}}",
     "appliedLive": "即時に適用済み: {{fields}}",
     "sections": {
-      "general": "全般"
+      "general": "全般",
+      "scripting": "スクリプト"
+    },
+    "sectionHelp": {
+      "scripting": "RESP 経由の Lua スクリプトと関数です。enabled がオフの間、Warden はすべてのスクリプトコマンドを拒否します。ここの項目はすべてすぐに反映されます。maxConcurrentPerTenant または maxDurationMs の 0 はノード自身の上限を意味します。"
     },
     "notPersisted": "実行中のサーバーには適用されましたが、設定ファイルを書き込めませんでした。再起動すると変更は失われます。",
     "s3": {
@@ -853,6 +860,7 @@
     "retry": "再実行",
     "completed": "完了しました。以下に示すものはすべて削除されました。この操作の監査レコードが 1 件残ります。",
     "incompleteTitle": "完了していません。",
+    "scriptFailures": "次のノードからスクリプトと関数ライブラリを削除できませんでした:",
     "incompleteMessage_one": "{{count}} 個のバックエンドコンテナーを削除できませんでした。テナントは無効化されて残っています。完全削除をもう一度実行して完了してください。",
     "incompleteMessage_other": "{{count}} 個のバックエンドコンテナーを削除できませんでした。テナントは無効化されて残っています。完全削除をもう一度実行して完了してください。",
     "irreversible": "この操作は元に戻せず、バックアップもありません。",

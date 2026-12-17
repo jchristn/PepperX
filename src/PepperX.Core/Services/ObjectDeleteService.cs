@@ -307,7 +307,7 @@ namespace PepperX.Core.Services
             if (_Cluster.DeleteCoordinationMode == DeleteCoordinationModeEnum.Local)
             {
                 string lockKey = LockKey(extent.ContainerId, extent.Key);
-                _LocalLocks.EnterWrite(lockKey);
+                await _LocalLocks.EnterWriteAsync(lockKey, token).ConfigureAwait(false);
                 try
                 {
                     await DestroyAndPurgeAsync(extent, token).ConfigureAwait(false);
@@ -416,7 +416,7 @@ namespace PepperX.Core.Services
             {
                 // The local lock stands in for read leases: in-flight reads hold the key's read lock.
                 string lockKey = LockKey(tomb.ContainerId, tomb.Key);
-                _LocalLocks.EnterWrite(lockKey);
+                await _LocalLocks.EnterWriteAsync(lockKey, token).ConfigureAwait(false);
                 try
                 {
                     await DestroyAndPurgeAsync(tomb, token).ConfigureAwait(false);

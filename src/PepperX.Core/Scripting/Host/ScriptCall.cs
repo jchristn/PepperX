@@ -41,6 +41,11 @@ namespace PepperX.Core.Scripting.Host
         /// </summary>
         internal bool InTransaction { get; set; } = false;
 
+        /// <summary>
+        /// Whether the script may run beside other operations of its database when <see cref="CompiledScript.ExclusiveReason"/> is null.
+        /// </summary>
+        internal bool IsShared { get; set; } = true;
+
         #endregion
 
         #region Constructors-and-Factories

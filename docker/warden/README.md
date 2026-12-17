@@ -122,7 +122,7 @@ curl -H "Authorization: Bearer $TOKEN" -H "x-tenant-guid: default" "http://127.0
 ```
 
 Other overrides Warden reads: `PEPPERX_WARDEN_DB_TYPE`, `_DB_SERVER`, `_DB_PORT`, `_DB_DATABASE`, `_DB_USERNAME`,
-`_DB_PASSWORD`, `PEPPERX_WARDEN_NODE_HOSTNAME`, and `PEPPERX_WARDEN_SETTINGS_FILE`.
+`_DB_PASSWORD`, `PEPPERX_WARDEN_NODE_HOSTNAME`, `PEPPERX_WARDEN_SCRIPTING_ENABLED`, and `PEPPERX_WARDEN_SETTINGS_FILE`.
 
 ## edge/sb.json
 

@@ -65,7 +65,8 @@ class WardenResourceType(_CaseInsensitiveEnum):
     """A resource type a permission or scope covers.
 
     ``OBJECT_VERSION`` with ``DELETE`` permits permanently deleting an object version or delete marker in a
-    versioned container; reading and listing versions need ``OBJECT`` with ``READ``.
+    versioned container; reading and listing versions need ``OBJECT`` with ``READ``. ``SCRIPT`` covers Lua scripts and functions
+    over RESP and is tenant-wide.
     """
 
     ALL = "all"
@@ -90,6 +91,7 @@ class WardenResourceType(_CaseInsensitiveEnum):
     PROXY = "proxy"
     SETTINGS = "settings"
     OBJECT_VERSION = "objectVersion"
+    SCRIPT = "script"
 
 
 class WardenOperationType(_CaseInsensitiveEnum):
@@ -205,6 +207,7 @@ class WardenAuditEventType(_CaseInsensitiveEnum):
     TENANT_NUKE_INCOMPLETE = "tenantNukeIncomplete"
     USER_NUKED = "userNuked"
     OBJECT_VERSION_DELETED = "objectVersionDeleted"
+    SCRIPT_MANAGED = "scriptManaged"
 
 
 class WardenAuthScheme(_CaseInsensitiveEnum):

@@ -143,8 +143,21 @@ namespace PepperX.Core.DataTypes.Rdb
         /// <returns>Bytes (an integer as its decimal text).</returns>
         public byte[] ReadString()
         {
+            return ReadString(Int64.MaxValue, out long _)!;
+        }
+
+        /// <summary>
+        /// Read a string, unless it is longer than the caller wants. A compressed one is checked before it takes memory.
+        /// </summary>
+        /// <param name="maxLength">Most bytes.</param>
+        /// <param name="length">Length that the payload gives.</param>
+        /// <returns>Value, or null when it is longer.</returns>
+        internal byte[]? ReadString(long maxLength, out long length)
+        {
             bool encoded;
             ulong len = ReadLength(out encoded);
+            length = encoded ? 0 : (long)Math.Min(len, Int64.MaxValue);
+            if (length > maxLength) return null;
             if (!encoded) return ReadRaw((long)Math.Min(len, (ulong)Int32.MaxValue + 1));
             long v;
             switch (len)
@@ -170,6 +183,10 @@ namespace PepperX.Core.DataTypes.Rdb
                         ulong ulen = ReadLength();
                         if (clen > (ulong)Remaining) throw new RdbFormatException("LZF block larger than the payload.");
                         if (ulen > Int32.MaxValue) throw new RdbFormatException("LZF string too large.");
+                        // Three bytes give at most 264, so a length beyond that is wrong, and no memory is needed to find out.
+                        if (ulen > clen * 88) throw new RdbFormatException("Invalid LZF compressed string.");
+                        length = (long)ulen;
+                        if (length > maxLength) return null;
                         byte[] c = ReadRaw((long)clen);
                         return LzfCodec.Decompress(c, (int)ulen);
                     }

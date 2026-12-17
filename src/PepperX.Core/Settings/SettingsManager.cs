@@ -228,12 +228,21 @@ namespace PepperX.Core.Settings
 
             ScriptingSettings scripting = settings.Resp.Scripting;
             scripting.Enabled = OverrideBool("PEPPERX_RESP_SCRIPTING_ENABLED", scripting.Enabled);
+            scripting.SharedPathEnabled = OverrideBool("PEPPERX_RESP_SCRIPTING_SHARED_PATH_ENABLED", scripting.SharedPathEnabled);
             scripting.BusyReplyThresholdMs = OverrideInt("PEPPERX_RESP_SCRIPTING_BUSY_REPLY_THRESHOLD_MS", scripting.BusyReplyThresholdMs);
             scripting.MaxDurationMs = OverrideInt("PEPPERX_RESP_SCRIPTING_MAX_DURATION_MS", scripting.MaxDurationMs);
             scripting.MaxConcurrent = OverrideInt("PEPPERX_RESP_SCRIPTING_MAX_CONCURRENT", scripting.MaxConcurrent);
             scripting.MaxCommandsPerScript = OverrideInt("PEPPERX_RESP_SCRIPTING_MAX_COMMANDS", scripting.MaxCommandsPerScript);
             scripting.MaxMemoryBytes = OverrideLong("PEPPERX_RESP_SCRIPTING_MAX_MEMORY_BYTES", scripting.MaxMemoryBytes);
             scripting.MaxTotalMemoryBytes = OverrideLong("PEPPERX_RESP_SCRIPTING_MAX_TOTAL_MEMORY_BYTES", scripting.MaxTotalMemoryBytes);
+            scripting.MaxScriptBytes = OverrideInt("PEPPERX_RESP_SCRIPTING_MAX_SCRIPT_BYTES", scripting.MaxScriptBytes);
+            scripting.MaxReplyDepth = OverrideInt("PEPPERX_RESP_SCRIPTING_MAX_REPLY_DEPTH", scripting.MaxReplyDepth);
+            scripting.MaxCachedScripts = OverrideInt("PEPPERX_RESP_SCRIPTING_MAX_CACHED_SCRIPTS", scripting.MaxCachedScripts);
+            scripting.MaxCacheBytes = OverrideLong("PEPPERX_RESP_SCRIPTING_MAX_CACHE_BYTES", scripting.MaxCacheBytes);
+            string? functionDirectory = Environment.GetEnvironmentVariable("PEPPERX_RESP_SCRIPTING_FUNCTION_DIRECTORY");
+            if (!String.IsNullOrEmpty(functionDirectory)) scripting.FunctionDirectory = functionDirectory;
+            scripting.AllowOnCommandInterface = OverrideBool("PEPPERX_RESP_SCRIPTING_ALLOW_ON_COMMAND_INTERFACE", scripting.AllowOnCommandInterface);
+            scripting.AllowOnMcp = OverrideBool("PEPPERX_RESP_SCRIPTING_ALLOW_ON_MCP", scripting.AllowOnMcp);
 
             settings.Rest.TrustedProxies = OverrideList("PEPPERX_REST_TRUSTED_PROXIES", settings.Rest.TrustedProxies);
             settings.S3.TrustedProxies = OverrideList("PEPPERX_S3_TRUSTED_PROXIES", settings.S3.TrustedProxies);

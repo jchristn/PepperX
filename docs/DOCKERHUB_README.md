@@ -202,6 +202,7 @@ A few environment variables override the file at startup:
 | `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` | `S3.DefaultChecksumAlgorithm`: `CRC64NVME` (default) or `None`, the checksum stored for a write that sends none |
 | `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES` | `S3.VerifyChunkSignatures`: `true` (default) checks streamed uploads' chunk and trailer signatures when `S3.AllowAnonymous` is false |
 | `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST` | `S3.AttestEncryptionAtRest`: `true` only when the extent volume is encrypted; then `x-amz-server-side-encryption: AES256` is accepted instead of refused |
+| `PEPPERX_RESP_SCRIPTING_*` | `Resp.Scripting.*`: `PEPPERX_RESP_SCRIPTING_ENABLED` (default `true`) runs Lua scripts over RESP; `_ALLOW_ON_COMMAND_INTERFACE` and `_ALLOW_ON_MCP` (both `false`) also over REST and WebSockets, and over MCP; `_FUNCTION_DIRECTORY` names a directory of libraries for Memory mode; the others are limits |
 | `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`, `PEPPERX_MCP_HTTP_TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For` is trusted (addresses or CIDR ranges). Behind Warden, browser POST uploads need `S3.TrustedProxies` to include Warden and `PEPPERX_S3_BEHIND_WARDEN=true` |
 | `PEPPERX_TELEMETRY_ENABLED`, `PEPPERX_TELEMETRY_OTLP_ENDPOINT`, `PEPPERX_TELEMETRY_OTLP_PROTOCOL` | OpenTelemetry export |
 
@@ -367,6 +368,8 @@ The settings that matter most can come from the environment:
 | `PEPPERX_WARDEN_S3_BASE_DOMAINS` | Base domains shared by every tenant for virtual-hosted S3 requests, comma-separated (a tenant's own `s3BaseDomain` is set on the tenant) |
 | `PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED` | `false` refuses browser POST uploads (default `true`) |
 | `PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES` | `false` checks only the seed signature of a streamed upload instead of every chunk and trailer (default `true`) |
+| `PEPPERX_WARDEN_SCRIPTING_ENABLED` | `true` allows Lua scripts and functions on the RESP port (default `false`) |
+| `PEPPERX_WARDEN_SCRIPTING_MAX_CONCURRENT_PER_TENANT`, `_MAX_DURATION_MS`, `_AUDIT_FUNCTION_SOURCE`, `_ALLOW_LOG` | Limits and auditing for scripts (defaults `4`, `5000`, `false`, `false`) |
 | `PEPPERX_WARDEN_OTLP_ENDPOINT` | OTLP collector for metrics and traces |
 | `PEPPERX_WARDEN_BOOTSTRAP_EMAIL`, `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` | The first administrator, created on first start (default `admin@pepperx` / `password`) |
 | `PEPPERX_WARDEN_BOOTSTRAP_EXAMPLE_DATA` | `false` to skip the example container (`example`, holding `hello.txt`) that the first start puts in the default tenant, `default` (default `true`) |

@@ -38,6 +38,11 @@ namespace PepperX.Warden.Core.Services
     /// </summary>
     public sealed class TenantNukeService
     {
+        /// <summary>
+        /// Removes the tenant's scripts and function libraries from the nodes, or null when Warden serves no RESP.
+        /// </summary>
+        public IScriptScopeCleaner? Scripts { get; set; } = null;
+
         private const string _Header = "[TenantNuke] ";
         private readonly DatabaseDriverBase _Database;
         private readonly IBackendContainerClient _Backend;
@@ -109,11 +114,21 @@ namespace PepperX.Warden.Core.Services
                 else result.RemainingContainers.Add(left);
             }
 
-            if (result.RemainingContainers.Count > 0)
+            // After the sessions are gone, so that nothing is loaded again.
+            bool scriptsRemain = false;
+            IScriptScopeCleaner? scripts = Scripts;
+            if (scripts != null)
+            {
+                result.ScriptFailures = await scripts.RemoveAsync(tenant.Id, token).ConfigureAwait(false);
+                scriptsRemain = result.ScriptFailures.Count > 0 && scripts.IsRequired;
+                if (result.ScriptFailures.Count > 0) _Logging?.Warn(_Header + "tenant " + tenant.Id + " scripts not removed: " + String.Join("; ", result.ScriptFailures));
+            }
+
+            if (result.RemainingContainers.Count > 0 || scriptsRemain)
             {
                 result.Completed = false;
                 result.AuditRecordId = await RecordAsync(AuditEventTypeEnum.TenantNukeIncomplete, caller, result, 503, token).ConfigureAwait(false);
-                _Logging?.Warn(_Header + "tenant " + tenant.Id + " not finished: " + result.RemainingContainers.Count + " container(s) remain");
+                _Logging?.Warn(_Header + "tenant " + tenant.Id + " not finished: " + result.RemainingContainers.Count + " container(s) remain" + (scriptsRemain ? ", and scripts" : String.Empty));
                 return result;
             }
 
@@ -156,6 +171,7 @@ namespace PepperX.Warden.Core.Services
                 + (result.Completed ? " nuked" : " nuke incomplete")
                 + ": containers " + Count(result.ContainersDeleted)
                 + ", remaining containers " + Count(result.RemainingContainers.Count)
+                + (result.ScriptFailures.Count > 0 ? ", nodes that kept scripts " + Count(result.ScriptFailures.Count) : String.Empty)
                 + ", resp indexes " + Count(result.RespIndexesDeleted)
                 + ", users " + Count(result.UsersDeleted)
                 + ", credentials " + Count(result.CredentialsDeleted)
