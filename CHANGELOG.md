@@ -4,31 +4,6 @@ All notable changes to PepperX are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.1] - Unreleased
-
-Security and stability fixes for 0.3.0. Everyone who runs PepperX.Warden should upgrade it. No settings or schema change.
-
-### Security
-
-- **PepperX.Warden, RESP: a tenant could make Warden authorize commands against one container while the node ran them in another**,
-  including the node's own database 0, which tenants could then share. Warden now changes its view of a connection (container, `MULTI`,
-  subscriptions, RESP version) only after the node's answer, closes the connection when an answer leaves the state in doubt, and never
-  leaves a tenant's connection on a database of the node. 0.3.0 is affected.
-  It also sends plain-text (inline) commands to the node in the standard form, because the two read some of them differently.
-- **PepperX.Warden: a caller could run a command that Warden had not authorized**, with a REST `/command` or `/transaction` body that has
-  two property names that differ only in case. Warden now refuses such JSON on REST, WebSocket, and MCP. Names inside user data (tags,
-  user metadata, object bodies, structured values) may still differ in case only. 0.3.0 is affected.
-- **PepperX.Warden: the MCP event stream (`GET /events`)** could be attached to the session of another principal whose session ID was
-  known. Warden forwards only the session that it has checked.
-- **PepperX.Warden: WebSocket messages that Warden cannot read**, sent by a system administrator without a tenant, are refused. They used
-  to be forwarded. MCP messages with a repeated property get `-32600`; before, they gave an internal error or closed the connection.
-
-### Fixed
-
-- **A node could stop answering when one object was read and overwritten many times at once**, over REST, S3, WebSocket, or MCP. The
-  clean-up after each overwrite blocked a thread until the reads in progress ended, and those reads needed a thread to end. Memory mode
-  is affected, and Durable mode with `Cluster.DeleteCoordinationMode` `Local`; earlier releases have the fault too.
-
 ## [0.3.0] - 2026-12-13
 
 PepperX 0.3.0 adds three things. **Object versioning** keeps the earlier versions of a container's objects: an
@@ -60,7 +35,9 @@ The 0.3.0 images were first published on 2026-12-11 and republished on 2026-12-1
 migration 9; the version number did not change. The fixes of 2026-12-16 (S3Server 8.6.0, `S3.BehindWarden`, headers in
 presigned URLs, and the others that come with them) are part of 0.3.0 too, and the images were republished with them on
 that date. A second publication later the same day brought the durability work (schema migration 10) and the fix for
-Durable nodes that crashed under their first load (under Fixed). If you run earlier images, pull again and read the upgrade notes. The
+Durable nodes that crashed under their first load (under Fixed). The images were published again on 2026-12-17 with security fixes for
+PepperX.Warden (first entries under Security) and a fix for nodes that could stop answering; they need no settings or schema change.
+Everyone who runs Warden should pull them. If you run earlier images, pull again and read the upgrade notes. The
 release is alpha.
 
 ### Upgrade notes
@@ -1014,6 +991,9 @@ These changed during development, before any release; they matter to anyone who 
 
 #### PepperX server
 
+- **A node could stop answering when one object was read and overwritten many times at once**, over REST, S3, WebSocket, or MCP. The
+  clean-up after each overwrite blocked a thread until the reads in progress ended, and those reads needed a thread to end. Memory mode
+  is affected, and Durable mode with `Cluster.DeleteCoordinationMode` `Local`; earlier releases have the fault too.
 - **A Durable node could crash as traffic arrived.** The PostgreSQL driver tried Kerberos (GSS) encryption on every new
   connection, and on the Alpine images the Kerberos library ended the process (`SIGSEGV`, exit code 139, nothing in the
   log) when several connections opened at once, most often in the first burst of requests after a start. GSS encryption
@@ -1268,6 +1248,20 @@ These changed during development, before any release; they matter to anyone who 
 
 ### Security
 
+The first four entries came with the images of 2026-12-17; earlier 0.3.0 images are affected.
+
+- **PepperX.Warden, RESP: a tenant could make Warden authorize commands against one container while the node ran them in another**,
+  including the node's own database 0, which tenants could then share. Warden now changes its view of a connection (container, `MULTI`,
+  subscriptions, RESP version) only after the node's answer, closes the connection when an answer leaves the state in doubt, and never
+  leaves a tenant's connection on a database of the node.
+  It also sends plain-text (inline) commands to the node in the standard form, because the two read some of them differently.
+- **PepperX.Warden: a caller could run a command that Warden had not authorized**, with a REST `/command` or `/transaction` body that has
+  two property names that differ only in case. Warden now refuses such JSON on REST, WebSocket, and MCP. Names inside user data (tags,
+  user metadata, object bodies, structured values) may still differ in case only.
+- **PepperX.Warden: the MCP event stream (`GET /events`)** could be attached to the session of another principal whose session ID was
+  known. Warden forwards only the session that it has checked.
+- **PepperX.Warden: WebSocket messages that Warden cannot read**, sent by a system administrator without a tenant, are refused. They used
+  to be forwarded. MCP messages with a repeated property get `-32600`; before, they gave an internal error or closed the connection.
 - **Warden:** `Microsoft.Bcl.Cryptography` is pinned to 10.0.16, which clears the advisory NuGet reported (`NU1903`) for
   the version another package brought in.
 - **PepperX remains unauthenticated by design.** A bare node, or the stacks in `compose.yaml` and
@@ -1949,7 +1943,6 @@ PepperX is unauthenticated by design. It is backend infrastructure meant to sit 
 that performs its own access control. See [Security](README.md#security) before deploying.
 
 [Unreleased]: https://github.com/jchristn/PepperX/compare/v0.3.0...HEAD
-[0.3.1]: https://github.com/jchristn/PepperX/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/jchristn/PepperX/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jchristn/PepperX/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/jchristn/PepperX/compare/v0.1.3...v0.1.4

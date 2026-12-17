@@ -326,7 +326,8 @@ takes longer than usual.
 
 The `v0.3.0` images were first published on 2026-12-11 with migration 8 only, and republished on
 2026-12-13 with migration 9 as well, and twice on 2026-12-16: first with fixes, then with migration 10 and
-the fix for Durable nodes that crashed under their first load.
+the fix for Durable nodes that crashed under their first load. The publication of 2026-12-17 adds security fixes for PepperX.Warden and
+no migration.
 The tag did not change, so `docker compose pull` fetches the new
 images with `PEPPERX_VERSION` still at `v0.3.0`, and a node that has not been recreated since keeps
 running the old one. Check that `schema_migrations` lists version 10.

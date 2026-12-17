@@ -19,7 +19,7 @@ The S3 port is built for the AWS CLI and SDKs at their default settings: downloa
 and the flexible checksums are verified and returned, conditional reads and writes work, objects keep `x-amz-meta-*`
 user metadata and their content headers, and presigned URLs, browser POST uploads, and virtual-hosted addressing are
 supported ([S3_API.md](https://github.com/jchristn/PepperX/blob/main/docs/S3_API.md)). The `v0.3.0` images were
-last republished on 2026-12-16; if you pulled them earlier, see
+last republished on 2026-12-17, with security fixes for PepperX.Warden; if you pulled them earlier, see
 [Upgrading](#upgrading-from-020-or-from-the-first-030-images).
 
 The server image runs in one of two modes:
@@ -265,8 +265,9 @@ attributes: user metadata, content headers, checksums, part layout), and 10 (con
 node runs migrations 7 to 10 together. Copy the PostgreSQL and extent volumes first: there is no downgrade. See
 [Upgrading a Durable stack](https://github.com/jchristn/PepperX/blob/main/docker/README.md#upgrading-a-durable-stack-to-030).
 
-If you pulled `v0.3.0` on or before 2026-12-16, pull it again and restart every Durable node together: the last
-images add migration 10 and fix Durable nodes that crashed under their first load. Behind Warden, upgrade Warden before its nodes or together
+If you pulled `v0.3.0` before the publication of 2026-12-17, pull it again: it fixes security faults in PepperX.Warden, and nodes that
+could stop answering. If your images are from 2026-12-16 or before, restart every Durable node together, because they may lack
+migration 10 and the fix for Durable nodes that crashed under their first load. Behind Warden, upgrade Warden before its nodes or together
 with them, and set `PEPPERX_S3_BEHIND_WARDEN=true` on every node. If you pulled it before 2026-12-13, restart every
 Durable node together. The new image runs migration 9; a node left on the old image that changes an object's tags or metadata
 drops the object's new fields. A few S3 answers changed on purpose (`DeleteObject` of a missing key is `204`, headers
