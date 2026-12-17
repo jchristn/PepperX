@@ -60,6 +60,8 @@ filled in as each item lands.
 ### Changed
 
 - Fewer round trips to PostgreSQL inside `MULTI`/`EXEC` in Durable mode.
+- Durable nodes check idle PostgreSQL notification connections every 15 seconds, so one that was dropped silently is replaced within about
+  a minute.
 - Request history stores the SHA-1 and the size of a script instead of its source, keys, and arguments.
 - Command and transaction requests, and MCP tool arguments, that give a JSON property twice (also in another letter case) are refused.
 
@@ -69,6 +71,10 @@ filled in as each item lands.
   clean-up after each overwrite blocked a thread until the reads in progress ended, and those reads needed a thread to end. Memory mode
   is affected, and Durable mode with `Cluster.DeleteCoordinationMode` `Local`; earlier releases have the fault too. Waiting no longer
   blocks threads.
+- **RESP connections that were open when their container was deleted kept using the deleted container**, through whichever protocol and on
+  whichever node it was deleted: every write failed, and reads returned nil. They now use the new container, also in `MULTI` and scripts.
+  Blocked commands go on waiting in the new container, and `EXEC` returns nil when the container of a watched key was deleted. Assigning
+  or clearing a container's RESP database index moves open connections too.
 - **Memory mode: REST and S3 writes ignored the lock that a container-wide operation holds**, so an update could be lost. They
   now respect it. Two faults of that lock are fixed as well: a canceled writer could let two holders in at once, and steady
   writers could keep readers waiting.
