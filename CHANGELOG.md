@@ -72,9 +72,11 @@ filled in as each item lands.
 - Durable mode: what a script writes counts toward `Resp.Scripting.MaxMemoryBytes` and `MaxTotalMemoryBytes` until the commit: string
   values, published messages, and about 500 to 3,000 bytes per write or deletion. Scripts in one `MULTI` share the limit. A script that
   writes more than about 50 MiB of strings stops with the memory error and is undone. Use several scripts, or raise `MaxMemoryBytes`.
-- Durable mode: `FLUSHDB` and `FLUSHALL` need no memory per key. They reply once the keys are deleted, and files are removed in the
-  background: 10 to 20 seconds per million keys, up to twice that on a busy machine. Containers with versions manage 700 to 1,000 keys a
-  second.
+- Durable mode: `FLUSHDB` and `FLUSHALL` need no memory per key. They reply once the keys are deleted: after 10 to 20 seconds per million
+  keys, up to twice that on a busy machine. Files are then removed in the background, which takes about four minutes per million keys or
+  longer. Containers with versions manage 700 to 1,000 keys a second.
+- Durable mode: after a large flush, the background removal no longer reads all deleted rows again for every batch. `docs/OPERATIONS.md`
+  explains why some commands can be slower for a few seconds after such a flush.
 - Restoring strings from a backup into another container copies their files, so it takes more time and disk space.
 - Durable mode: deleting a value over RESP no longer waits for its readers, and large transactions and vector sets use less memory.
 - Durable nodes check idle PostgreSQL notification connections every 15 seconds, so one that was dropped silently is replaced within about

@@ -1526,6 +1526,10 @@ Log:
     a lost write, a returning key, or an orphan; two faults and five smaller ones found, six fixed (T-SRAC-18 to 21, T-BKP-11B).
     Open: a rebuild from files alone can revive flushed keys whose files are not yet removed (documented); versioned containers flush key
     by key. Restored values survive a rebuild from files now (suite `BackupRebuild`): strings had this fault in 0.3.0.
+  - 2026-12-17: T-SRAC-20 was slow at times. When the `ANALYZE` of autovacuum overlaps the commit of a large flush, PostgreSQL looks at all
+    deleted rows in every `FLUSHDB` until it ends (49 ms for 400,000; 122 ms before the flush was reworked). No query avoids that; it is in
+    `OPERATIONS.md`, and the test now creates both states itself. Also fixed: with old statistics the sweeper read all deleted rows for
+    every page of 256 (T-SRAC-22).
   - Open: `WARDEN.md`, the trial through Warden, its report in `user-testing/`, and the version in the README and Docker Hub pages.
 
 ## Rollout
