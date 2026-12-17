@@ -22,7 +22,7 @@ import websockets
 from .analytics import AnalyticsWebsocketMethods
 from .auth import AuthLike, AuthMode, PepperXAuth, build_auth
 from .datatypes import DataTypeCommands
-from .errors import PepperXError, classify_error, create_error
+from .errors import CommandError, PepperXError, classify_error, create_error
 from .keys import KeyLike, key_fields, key_text, key_to_bytes
 from .models import (
     ApiError,
@@ -666,6 +666,14 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
 
     async def _run_async(self, container: str, request: CommandRequest, convert: Callable[[CommandReply], R]) -> R:
         return convert(await self.execute_command(container, request.key, request))
+
+    async def _run_script(self, container: str, by_sha: CommandRequest, by_source: CommandRequest) -> CommandReply:
+        try:
+            return await self.execute_command(container, None, by_sha)
+        except CommandError as ex:
+            if not ex.is_no_script:
+                raise
+        return await self.execute_command(container, None, by_source)
 
     # ------------------------------------------------------------------------ backups
 

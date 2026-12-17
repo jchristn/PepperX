@@ -644,6 +644,22 @@ versions; its `ObjectDeleteResult` also reports `PromotedVersionId`. A permanent
 PepperX.Warden needs the `ObjectVersion:Delete` permission (`WardenResourceTypeEnum.ObjectVersion`),
 audited as `WardenAuditEventTypeEnum.ObjectVersionDeleted`.
 
+## Lua scripts
+
+```csharp
+CommandReply reply = await client.EvalAsync("app", "return redis.call('incrby', KEYS[1], ARGV[1])",
+    new string[] { "visits" }, new object?[] { 5 });
+Console.WriteLine(reply.AsInteger());
+```
+
+`EvalAsync` sends the SHA-1 of the script and, when the node does not know it, the source. `EvalShaAsync` sends only the SHA-1
+(from `PepperXScriptExtensions.ScriptSha1`); an unknown script throws a `CommandErrorException` whose `IsNoScript` is true.
+`FCallAsync` calls a function of a library loaded over RESP. All three take `readOnly: true` for the `_RO` commands and work on both
+clients. Keys and arguments are text or numbers; for binary data, send a `CommandRequest` with `ArgumentEncoding`.
+
+The node refuses scripts with `CommandNotAllowedException` unless its setting `Resp.Scripting.AllowOnCommandInterface` is on. See
+[REST_API.md](../../docs/REST_API.md#lua-scripts).
+
 ## Backups
 
 On a Durable node, a backup records the extents of every object at one point in time, so no payload
@@ -724,7 +740,7 @@ Each of these derives from `PepperXException`, so existing `catch` blocks still 
 | Exception | When |
 |---|---|
 | `CommandErrorException` | The command returned a Redis error. `RedisMessage` is the Redis text verbatim and `ErrorCode` its first word, such as `WRONGTYPE`. |
-| `CommandNotAllowedException` | The command is refused on the command interface: blocking, pub/sub, connection, server, and transaction-control commands run only over RESP, and scripting is not supported. |
+| `CommandNotAllowedException` | The command is refused on the command interface: blocking, pub/sub, connection, server, and transaction-control commands run only over RESP. Also a script, on a node that does not allow scripts here. |
 | `InvalidValueEnvelopeException` | A written envelope is malformed. `JsonPath` points at the offending member, such as `$.Value[0].Score`. |
 | `InsufficientStorageException` | A Memory node reached its memory limit (507). |
 | `NotSupportedInModeException` | The operation does not apply in this node's mode (409): backups or rehydrate on a Memory node, or changing memory settings (`PUT /v1.0/admin/memory`) on a Durable node. |

@@ -36,6 +36,7 @@ conventions:
 | Typed write | `WriteValueAsync` | `write_value` | `writeValue` |
 | One command | `ExecuteCommandAsync` | `execute_command` | `executeCommand` |
 | Transaction with watched keys | `ExecuteTransactionAsync` | `execute_transaction` | `executeTransaction` |
+| Lua scripts, when the node allows them | `EvalAsync`, `EvalShaAsync`, `FCallAsync` | `eval`, `evalsha`, `fcall` | `eval`, `evalSha`, `fcall` |
 | Backups | `CreateBackupAsync` and friends | `create_backup` and friends | `createBackup` and friends |
 | Server mode | `ServerModeAsync` | `server_mode` | `mode` |
 
@@ -53,7 +54,7 @@ The memory statistics and top-keys calls (`GET /v1.0/admin/memory` and
 false and no data, because Durable mode has no memory limit. Only changing memory settings
 (`PUT /v1.0/admin/memory`) is refused on a Durable node, with 409 `NotSupportedInMode`. Each SDK
 also reads and updates node settings (`GET` and `PUT /v1.0/admin/settings`), with typed `Memory`,
-`StructuredValues`, and `RespDataTypes` blocks and the `AppliedLive` and `RestartRequired` lists.
+`StructuredValues`, `RespDataTypes`, and `Scripting` blocks and the `AppliedLive` and `RestartRequired` lists.
 
 The C# SDK targets `net10.0`, the Python SDK needs Python 3.9 or newer, and the JavaScript SDK needs
 Node 18 or newer or a modern browser. See [DATA_TYPES.md](../docs/DATA_TYPES.md) for the envelope of each

@@ -83,10 +83,21 @@ class CommandError(PepperXError):
         super().__init__(error_type, status_code, message, body)
         self.redis_message = message
 
+    @property
+    def error_code(self) -> str:
+        """The Redis error code: the first word of the message, for example ``WRONGTYPE`` or ``ERR``."""
+        return (self.message or "").split(" ", 1)[0]
+
+    @property
+    def is_no_script(self) -> bool:
+        """Whether the node does not know the script of an ``EVALSHA``, so nothing ran and the source must be sent."""
+        return (self.message or "").startswith("NOSCRIPT No matching script")
+
 
 class CommandNotAllowedError(PepperXError):
-    """The command cannot run on the command interface: blocking, pub/sub, connection, server, or
-    transaction-control commands run only over RESP (400)."""
+    """The command cannot run on the command interface (400): blocking, pub/sub, connection, server, and
+    transaction-control commands, ``SCRIPT``, and ``FUNCTION`` run only over RESP. Scripts and functions are refused
+    unless the node's setting ``Resp.Scripting.AllowOnCommandInterface`` is on."""
 
 
 class InvalidVersioningTransitionError(PepperXError):

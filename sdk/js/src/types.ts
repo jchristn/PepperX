@@ -1057,6 +1057,38 @@ export interface RespDataTypeSettings {
   streamNodeMaxEntries: number;
 }
 
+/** The `Scripting` block of the settings response: whether Lua scripts and functions run, where, and their limits. */
+export interface ScriptingSettings {
+  /** Whether the node runs scripts and functions at all (next start). */
+  enabled: boolean;
+  /** Milliseconds after which other clients get `BUSY` while a script runs, as Redis `busy-reply-threshold`; 0 never. */
+  busyReplyThresholdMs: number;
+  /** Longest run of one script in milliseconds; 0 means no limit. */
+  maxDurationMs: number;
+  /** Memory one script may use in bytes. */
+  maxMemoryBytes: number;
+  /** Memory all running scripts may use together in bytes (next start). */
+  maxTotalMemoryBytes: number;
+  /** Scripts that run at the same time; 0 means the processor count. */
+  maxConcurrent: number;
+  /** Commands one script may call. */
+  maxCommandsPerScript: number;
+  /** Largest script source in bytes. */
+  maxScriptBytes: number;
+  /** Deepest nesting of a script's reply. */
+  maxReplyDepth: number;
+  /** Scripts kept per container group for `EVALSHA`. */
+  maxCachedScripts: number;
+  /** Memory for compiled scripts and libraries in bytes. */
+  maxCacheBytes: number;
+  /** Whether scripts run over REST and WebSockets. */
+  allowOnCommandInterface: boolean;
+  /** Whether scripts run over MCP. */
+  allowOnMcp: boolean;
+  /** Directory of function libraries a Memory-mode node loads at start; empty for none. Read-only here. */
+  functionDirectory: string;
+}
+
 /**
  * Node settings from `GET` and `PUT /v1.0/admin/settings`. `mode` is the mode in the settings file,
  * which applies at the next start. After an update, `appliedLive` names the settings that took effect
@@ -1104,6 +1136,8 @@ export interface ServerSettings {
   structuredValues: StructuredValueSettings;
   /** RESP settings that concern data types. */
   respDataTypes: RespDataTypeSettings;
+  /** Lua scripts and functions. */
+  scripting: ScriptingSettings;
   /** Analytics recording, retention, bounds, and privacy (the `Analytics` block). */
   analytics: AnalyticsSettings;
   /** After an update, settings that took effect at once. Empty on a read. */
@@ -1146,4 +1180,17 @@ export interface SettingsUpdateRequest extends AnalyticsSettingsUpdate {
   respMaxSubscriptionsPerConnection?: number;
   respPubSubOutputBufferBytes?: number;
   respStreamNodeMaxEntries?: number;
+  scriptingEnabled?: boolean;
+  scriptingBusyReplyThresholdMs?: number;
+  scriptingMaxDurationMs?: number;
+  scriptingMaxMemoryBytes?: number;
+  scriptingMaxTotalMemoryBytes?: number;
+  scriptingMaxConcurrent?: number;
+  scriptingMaxCommandsPerScript?: number;
+  scriptingMaxScriptBytes?: number;
+  scriptingMaxReplyDepth?: number;
+  scriptingMaxCachedScripts?: number;
+  scriptingMaxCacheBytes?: number;
+  scriptingAllowOnCommandInterface?: boolean;
+  scriptingAllowOnMcp?: boolean;
 }

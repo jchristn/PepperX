@@ -9,6 +9,7 @@ the result after awaiting.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from collections.abc import Sequence
 from typing import Any, Callable, TypeVar
@@ -28,6 +29,16 @@ from .values import (
 )
 
 T = TypeVar("T")
+
+
+def script_sha1(script: str | bytes) -> str:
+    """The name ``EVALSHA`` knows a script by: the SHA-1 of its source in lowercase hexadecimal."""
+    return hashlib.sha1(script.encode("utf-8") if isinstance(script, str) else script).hexdigest()
+
+
+def _script_arguments(keys: Sequence[KeyLike], arguments: Sequence[Argument]) -> list[Argument]:
+    names: list[Argument] = [key if isinstance(key, str) else bytes(key) for key in keys]
+    return [len(names), *names, *arguments]
 
 
 def _none(reply: CommandReply) -> None:
@@ -103,6 +114,9 @@ class DataTypeCommands:
 
     def _run(self, container: str, request: CommandRequest, convert: Callable[[CommandReply], T]) -> Any:
         """Execute ``request`` and convert its reply; implemented by each client."""
+        raise NotImplementedError
+
+    def _run_script(self, container: str, by_sha: CommandRequest, by_source: CommandRequest) -> Any:
         raise NotImplementedError
 
     def _cmd(
@@ -355,6 +369,56 @@ class DataTypeCommands:
             arguments = ["VALUES", len(query), *[float(v) for v in query]]
         arguments += ["WITHSCORES", "COUNT", count]
         return self._cmd(container, key, "VSIM", arguments, _matches)
+
+    # ------------------------------------------------------------------------ scripts
+
+    def eval(
+        self,
+        container: str,
+        script: str | bytes,
+        keys: Sequence[KeyLike] = (),
+        arguments: Sequence[Argument] = (),
+        read_only: bool = False,
+    ) -> Any:
+        """Run a Lua script (CommandReply). The client sends the SHA-1 of the source (``EVALSHA``) and sends the source
+        itself (``EVAL``) only when the node answers ``NOSCRIPT``, so a script that runs often is sent once per node.
+
+        A script reaches only this container. Raises :class:`~pepperx.CommandError` when the script fails or exceeds a
+        limit, and :class:`~pepperx.CommandNotAllowedError` unless the node's setting
+        ``Resp.Scripting.AllowOnCommandInterface`` is on.
+        """
+        suffix = "_RO" if read_only else ""
+        rest = _script_arguments(keys, arguments)
+        return self._run_script(
+            container,
+            CommandRequest(command="EVALSHA" + suffix, arguments=[script_sha1(script), *rest]),
+            CommandRequest(command="EVAL" + suffix, arguments=[script, *rest]),
+        )
+
+    def evalsha(
+        self,
+        container: str,
+        sha1: str,
+        keys: Sequence[KeyLike] = (),
+        arguments: Sequence[Argument] = (),
+        read_only: bool = False,
+    ) -> Any:
+        """``EVALSHA``: run a script that the node already knows (CommandReply); see :func:`~pepperx.script_sha1`. An
+        unknown script raises :class:`~pepperx.CommandError` with ``is_no_script``."""
+        command = "EVALSHA_RO" if read_only else "EVALSHA"
+        return self._cmd(container, None, command, [sha1, *_script_arguments(keys, arguments)], lambda r: r)
+
+    def fcall(
+        self,
+        container: str,
+        function: str,
+        keys: Sequence[KeyLike] = (),
+        arguments: Sequence[Argument] = (),
+        read_only: bool = False,
+    ) -> Any:
+        """``FCALL``: call a function of a library, which is loaded over RESP with ``FUNCTION LOAD`` (CommandReply)."""
+        command = "FCALL_RO" if read_only else "FCALL"
+        return self._cmd(container, None, command, [function, *_script_arguments(keys, arguments)], lambda r: r)
 
     # ------------------------------------------------------------------------- search
 

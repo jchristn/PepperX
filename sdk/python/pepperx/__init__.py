@@ -74,7 +74,7 @@ from .auth import (
     sign_canonical,
     signature_headers,
 )
-from .datatypes import DataTypeCommands
+from .datatypes import DataTypeCommands, script_sha1
 from .errors import (
     WARDEN_ERROR_TYPES,
     CommandError,
@@ -143,6 +143,7 @@ from .models import (
     ProtocolSettings,
     RespDataTypeSettings,
     RestoreVersionResult,
+    ScriptingSettings,
     ServerMode,
     ServerSettings,
     SettingsUpdateRequest,
@@ -337,6 +338,7 @@ __all__ = [
     "PepperXError",
     "ProtocolSettings",
     "RespDataTypeSettings",
+    "ScriptingSettings",
     "SearchIndexAttribute",
     "SearchIndexInfo",
     "ServerMode",
@@ -561,3 +563,6 @@ __all__ += [
     "PreconditionFailedError",
     "WardenS3ProtocolSettings",
 ]
+
+# Lua scripts.
+__all__ += ["script_sha1"]
