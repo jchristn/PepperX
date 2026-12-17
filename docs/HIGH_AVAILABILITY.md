@@ -70,6 +70,8 @@ These work the same whichever node a client reaches:
 - **`WATCH`** sees writes from every node and every protocol.
 - **Blocking commands** (`BLPOP`, `BRPOP`, `XREAD BLOCK`, and the others) wake for a push made on any
   node.
+- **Lua scripts and functions.** A script locks its keys against every node. `EVALSHA` finds scripts, and `FCALL` finds
+  libraries, that were loaded through another node. `SCRIPT KILL` and `FUNCTION KILL` reach scripts on every node.
 - **Object notifications** over WebSockets fan out across nodes (`Notifications.ClusterFanout`).
 - **Deletes** wait for reads in progress on every node before the payload is destroyed, through read
   leases in the database (`Cluster.DeleteCoordinationMode` `Cluster`).
@@ -82,6 +84,8 @@ These work the same whichever node a client reaches:
 
 - `CONFIG SET` changes the node that received it only and is not saved. Use the settings file for
   lasting changes.
+- `FUNCTION STATS` shows a function that runs on the node that answers.
+- The limits for scripts that run at once, and for their memory, count on each node.
 - `CLIENT LIST`, `CLIENT UNBLOCK`, and `CLIENT INFO` see the connections of one node.
 - `GET /v1.0/containers/{container}/cache` statistics are those of the node that answered.
 - MCP over HTTP sessions, as described above.
@@ -102,6 +106,7 @@ When a node stops:
 | A WebSocket connection to that node | Closes. The client reconnects, reaches another node, and subscribes again |
 | An MCP over HTTP session issued by that node | Is lost. The client's next request fails, and it runs `initialize` again |
 | A RESP or MCP over TCP connection to that node | Closes. Redis clients and MCP clients reconnect, and Switchboard connects them to a healthy node |
+| A Lua script running on that node | PostgreSQL undoes it. The client gets a connection error and sends it again |
 | Data | Nothing is lost. Everything committed is in PostgreSQL and the extent store |
 | Cluster state | The node's read leases expire after `Cluster.ReadLeaseTtlSeconds` (30), so a delete waiting on a read the node was serving goes ahead. After `Cluster.NodeDeadAfterSeconds` (60) with no heartbeat, `GET /v1.0/admin/nodes` lists it as dead until the janitor reaps it |
 
@@ -109,6 +114,25 @@ When the node comes back, it passes two health checks (about 4 seconds) and take
 
 A new node works the same way: Switchboard resolves the compose service name `node` every 5 seconds,
 adds one origin instance per address, and sends it traffic once it passes two health checks.
+
+### Scripts and job queues
+
+A script commits as a whole or not at all, so a node that dies in the middle of one leaves nothing behind. What the client
+sees is a broken connection. It cannot know whether the script was committed just before, and the same is true for
+`MULTI`. Clients such as ioredis send single commands again by themselves after they reconnect, but not a `MULTI` that was in progress.
+
+For job queues this means:
+
+- A job that was being added may or may not be there. Add it again with the same job ID.
+- Workers keep their jobs if they reconnect before their locks expire (BullMQ: 30 seconds). Otherwise another worker runs the job
+  again.
+- A job that was being handed to a worker at that moment waits until its lock expires. BullMQ then starts it again, with its
+  default settings within about a minute. A repeated job pauses for that long, because each run schedules the next.
+
+This was tried with BullMQ: an order application with two worker processes, flows with children, delayed and repeated jobs,
+retries, a rate limit, and progress events, through Switchboard on two nodes. In each of seven runs one node
+was restarted and both were killed in turn while jobs ran. All 4,200 jobs were completed, none of them twice.
+[SCRIPTING.md](SCRIPTING.md#job-queues-on-pepperx) has the advice for applications.
 
 ## PROXY protocol
 
@@ -424,6 +448,7 @@ read-heavy work use the nodes' object cache ([CACHING.md](CACHING.md)).
 
 ## See also
 
+- [SCRIPTING.md](SCRIPTING.md): Lua scripts and job queues
 - [OPERATIONS.md](OPERATIONS.md): scaling, rolling restarts, upgrades, backups, monitoring
 - [WARDEN.md](WARDEN.md): PepperX.Warden, the authenticating tier in front of the nodes
 - [`docker/README.md`](../docker/README.md): the stack, its variables, and the smoke tests
