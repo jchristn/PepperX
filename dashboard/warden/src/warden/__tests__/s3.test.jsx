@@ -343,3 +343,20 @@ describe('filters (S22.5)', () => {
     expect(labels.find((label) => label.startsWith('400:'))).toContain('BadDigest');
   });
 });
+
+describe('Settings, scripting section', () => {
+  it('explains the section and sends only the switch that changed', async () => {
+    const fetchMock = mockServer({ settings: { ...SETTINGS, scripting: { enabled: false, maxConcurrentPerTenant: 4 } } });
+    vi.stubGlobal('fetch', fetchMock);
+    renderAt('/dashboard/system/settings', ADMIN);
+
+    const card = (await screen.findByRole('heading', { name: 'Scripts' })).closest('section');
+    expect(within(card).getByText(/Warden denies every script command/)).toBeInTheDocument();
+    fireEvent.click(within(card).getByLabelText('scripting.enabled'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT');
+      expect(JSON.parse(put[1].body)).toEqual({ scripting: { enabled: true } });
+    });
+  });
+});

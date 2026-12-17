@@ -48,6 +48,7 @@ export type WardenResourceType =
   | 'proxy'
   | 'settings'
   | 'objectVersion'
+  | 'script'
   | (string & {});
 
 /** Operation types a permission names. */
@@ -129,6 +130,7 @@ export type WardenAuditEventType =
   | 'tenantNukeIncomplete'
   | 'userNuked'
   | 'objectVersionDeleted'
+  | 'scriptManaged'
   | (string & {});
 
 // ------------------------------------------------------------------------------------- paging
@@ -287,6 +289,8 @@ export interface WardenTenantNukeResult {
   completed: boolean;
   containersDeleted: number;
   remainingContainers: WardenNukeRemainingContainer[];
+  /** Nodes on which the scripts and function libraries could not be removed yet, with the reason. Absent before 0.4.0. */
+  scriptFailures?: string[];
   respIndexesDeleted: number;
   usersDeleted: number;
   credentialsDeleted: number;
@@ -613,6 +617,8 @@ export interface WardenAuditRecord {
   resourceType?: string | null;
   statusCode?: number | null;
   statusDescription?: string | null;
+  /** More about the event. Holds the source of a loaded function library when Warden is set to keep it. */
+  details?: string | null;
   active: boolean;
   createdUtc: Date;
   lastUpdateUtc: Date;

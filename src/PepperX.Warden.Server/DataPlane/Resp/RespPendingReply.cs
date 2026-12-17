@@ -25,5 +25,11 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         /// For <see cref="RespReplyActionEnum.Hello"/>: the protocol asked for (2 or 3), or 0 when not given.
         /// </summary>
         public int Protocol { get; set; }
+
+        /// <summary>
+        /// For <see cref="RespReplyActionEnum.ScriptDenials"/> and <see cref="RespReplyActionEnum.ScriptManaged"/>: what
+        /// to audit, else null.
+        /// </summary>
+        public RespScriptRecord? Record { get; set; }
     }
 }

@@ -328,7 +328,8 @@
     "detected": "Detected",
     "container": "Container",
     "s3Endpoint": "S3 endpoint",
-    "statusDescription": "Status description"
+    "statusDescription": "Status description",
+    "details": "Details"
   },
   "help": {
     "accountId": "The account this tenant belongs to. Leave empty to use the default account.",
@@ -392,6 +393,7 @@
       "objectVersion": "Object version",
       "searchIndex": "Search index",
       "channel": "Channel",
+      "script": "Script",
       "backup": "Backup",
       "analytics": "Analytics",
       "requestHistory": "Request history",
@@ -505,7 +507,8 @@
       "tenantNuked": "Tenant nuked",
       "tenantNukeIncomplete": "Tenant nuke incomplete",
       "userNuked": "User nuked",
-      "objectVersionDeleted": "Object version permanently deleted"
+      "objectVersionDeleted": "Object version permanently deleted",
+      "scriptManaged": "Script or function library changed"
     }
   },
   "pages": {
@@ -821,7 +824,11 @@
     "restartRequired": "Saved. These need a restart to take effect: {{fields}}",
     "appliedLive": "Applied now: {{fields}}",
     "sections": {
-      "general": "General"
+      "general": "General",
+      "scripting": "Scripts"
+    },
+    "sectionHelp": {
+      "scripting": "Lua scripts and functions over RESP. While enabled is off, Warden denies every script command. Every field here applies live. 0 in maxConcurrentPerTenant or maxDurationMs means the node's own limit."
     },
     "notPersisted": "Applied to the running server, but the settings file could not be written; the change is lost on restart.",
     "s3": {
@@ -853,6 +860,7 @@
     "retry": "Run again",
     "completed": "Done. Everything listed below was deleted. One audit record of this action is kept.",
     "incompleteTitle": "Not finished.",
+    "scriptFailures": "Scripts and function libraries could not be removed from these nodes:",
     "incompleteMessage_one": "{{count}} backend container could not be deleted. The tenant is disabled and kept; run the nuke again to finish.",
     "incompleteMessage_other": "{{count}} backend containers could not be deleted. The tenant is disabled and kept; run the nuke again to finish.",
     "irreversible": "This cannot be undone and there is no backup.",

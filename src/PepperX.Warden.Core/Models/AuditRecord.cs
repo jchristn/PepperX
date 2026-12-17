@@ -11,6 +11,11 @@ namespace PepperX.Warden.Core.Models
     public class AuditRecord
     {
         /// <summary>
+        /// Longest <see cref="Details"/> stored, in characters.
+        /// </summary>
+        public const int MaxDetailsLength = 65536;
+
+        /// <summary>
         /// Identifier, a 24-character PrettyId with the <c>aud_</c> prefix. Generated on construction.
         /// </summary>
         public string Id { get; set; } = IdGenerator.AuditId();
@@ -140,6 +145,12 @@ namespace PepperX.Warden.Core.Models
         /// Short description of the event or response, or null. Up to 256 characters.
         /// </summary>
         public string? StatusDescription { get; set; } = null;
+
+        /// <summary>
+        /// The source of the library a <c>FUNCTION LOAD</c> stored, when <c>scripting.auditFunctionSource</c> is on;
+        /// otherwise null. Cut to <see cref="MaxDetailsLength"/> characters when stored.
+        /// </summary>
+        public string? Details { get; set; } = null;
 
         /// <summary>
         /// Always true for stored records; kept for the common record shape.

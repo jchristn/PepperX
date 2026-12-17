@@ -96,6 +96,11 @@ namespace PepperX.Warden.Server.Routes
         public TenantNukeService? TenantNuke { get; set; } = null;
 
         /// <summary>
+        /// Removes a deleted tenant's scripts and function libraries from the nodes, or null when Warden serves no RESP.
+        /// </summary>
+        public IScriptScopeCleaner? Scripts { get; set; } = null;
+
+        /// <summary>
         /// The user nuke. Never null after construction.
         /// </summary>
         public UserNukeService UserNuke { get; }

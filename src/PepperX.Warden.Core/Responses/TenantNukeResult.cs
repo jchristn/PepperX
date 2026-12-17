@@ -46,6 +46,22 @@ namespace PepperX.Warden.Core.Responses
         }
 
         /// <summary>
+        /// Nodes on which the tenant's Lua scripts and function libraries could not be removed, one sentence each. While
+        /// scripting is enabled the nuke stays incomplete until this is empty. Never null.
+        /// </summary>
+        public List<string> ScriptFailures
+        {
+            get
+            {
+                return _ScriptFailures;
+            }
+            set
+            {
+                _ScriptFailures = value ?? new List<string>();
+            }
+        }
+
+        /// <summary>
         /// RESP index mappings removed.
         /// </summary>
         public long RespIndexesDeleted { get; set; } = 0;
@@ -111,5 +127,6 @@ namespace PepperX.Warden.Core.Responses
         public string? AuditRecordId { get; set; } = null;
 
         private List<NukeRemainingContainer> _RemainingContainers = new List<NukeRemainingContainer>();
+        private List<string> _ScriptFailures = new List<string>();
     }
 }

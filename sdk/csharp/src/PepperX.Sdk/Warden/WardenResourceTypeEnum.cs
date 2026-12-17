@@ -115,6 +115,11 @@ namespace PepperX.Sdk.Warden
         /// permanent deletion of a version or delete marker; reading and listing versions need <c>Object:Read</c>, and an
         /// ordinary delete (which leaves a delete marker) needs <c>Object:Delete</c>.
         /// </summary>
-        ObjectVersion
+        ObjectVersion,
+
+        /// <summary>
+        /// Lua scripts and functions over RESP. Tenant-wide: it cannot be limited to one container.
+        /// </summary>
+        Script
     }
 }

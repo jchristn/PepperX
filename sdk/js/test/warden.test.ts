@@ -294,7 +294,7 @@ describe('WardenError', () => {
         error: 'TenantNukeIncomplete',
         message: 'Some containers remain.',
         requestId: 'r2',
-        details: { tenantId: 'ten_1', completed: false, containersDeleted: 1, remainingContainers: [{ containerId: 'con_2', name: 'b', state: 'deleting', reason: 'busy' }] },
+        details: { tenantId: 'ten_1', completed: false, containersDeleted: 1, remainingContainers: [{ containerId: 'con_2', name: 'b', state: 'deleting', reason: 'busy' }], scriptFailures: ['node-1: refused'] },
       }),
     );
     const error = (await new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch }).tenants.nuke('ten_1', 'ten_1').catch((e) => e)) as WardenError;
@@ -302,6 +302,7 @@ describe('WardenError', () => {
     expect(error.statusCode).toBe(503);
     expect(error.tenantNukeResult?.completed).toBe(false);
     expect(error.tenantNukeResult?.remainingContainers[0].containerId).toBe('con_2');
+    expect(error.tenantNukeResult?.scriptFailures).toEqual(['node-1: refused']);
   });
 
   it('keeps the status-derived code for a body without one', async () => {

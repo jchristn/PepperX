@@ -328,7 +328,8 @@
     "detected": "检测时间",
     "container": "容器",
     "s3Endpoint": "S3 端点",
-    "statusDescription": "状态说明"
+    "statusDescription": "状态说明",
+    "details": "详细信息"
   },
   "help": {
     "accountId": "此租户所属的账户。留空则使用默认账户。",
@@ -392,6 +393,7 @@
       "objectVersion": "对象版本",
       "searchIndex": "搜索索引",
       "channel": "通道",
+      "script": "脚本",
       "backup": "备份",
       "analytics": "分析",
       "requestHistory": "请求历史",
@@ -505,7 +507,8 @@
       "tenantNuked": "租户已彻底清除",
       "tenantNukeIncomplete": "租户清除未完成",
       "userNuked": "用户已彻底清除",
-      "objectVersionDeleted": "对象版本已永久删除"
+      "objectVersionDeleted": "对象版本已永久删除",
+      "scriptManaged": "脚本或函数库已更改"
     }
   },
   "pages": {
@@ -821,7 +824,11 @@
     "restartRequired": "已保存。以下项需要重启才能生效：{{fields}}",
     "appliedLive": "已立即应用：{{fields}}",
     "sections": {
-      "general": "常规"
+      "general": "常规",
+      "scripting": "脚本"
+    },
+    "sectionHelp": {
+      "scripting": "通过 RESP 使用的 Lua 脚本和函数。enabled 关闭时，Warden 拒绝所有脚本命令。此处所有字段立即生效。maxConcurrentPerTenant 或 maxDurationMs 为 0 表示使用节点自身的限制。"
     },
     "notPersisted": "已应用到正在运行的服务器，但无法写入设置文件；重启后此更改会丢失。",
     "s3": {
@@ -853,6 +860,7 @@
     "retry": "再次运行",
     "completed": "完成。下面列出的内容均已删除。保留了此操作的一条审计记录。",
     "incompleteTitle": "未完成。",
+    "scriptFailures": "无法从以下节点删除脚本和函数库：",
     "incompleteMessage_one": "有 {{count}} 个后端容器无法删除。该租户已被禁用并保留；请再次运行清除以完成。",
     "incompleteMessage_other": "有 {{count}} 个后端容器无法删除。该租户已被禁用并保留；请再次运行清除以完成。",
     "irreversible": "此操作无法撤消，也没有备份。",

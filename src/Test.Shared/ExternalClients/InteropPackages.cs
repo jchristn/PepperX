@@ -162,24 +162,24 @@ namespace Test.Shared.ExternalClients
         /// <returns>Directory.</returns>
         public static Task<string> IoredisAsync(CancellationToken token)
         {
-            return NodeAsync("ioredis", "interop.mjs", token);
+            return NodeAsync("ioredis", token);
         }
 
         /// <summary>
-        /// A directory holding <c>check.mjs</c> with BullMQ and node-redlock installed beside it.
+        /// A directory holding <c>check.mjs</c> and <c>tenants.mjs</c> with BullMQ and node-redlock installed beside it.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Directory.</returns>
         public static Task<string> ScriptClientsAsync(CancellationToken token)
         {
-            return NodeAsync("script-clients", "check.mjs", token);
+            return NodeAsync("script-clients", token);
         }
 
         #endregion
 
         #region Private-Methods
 
-        private static async Task<string> NodeAsync(string folder, string script, CancellationToken token)
+        private static async Task<string> NodeAsync(string folder, CancellationToken token)
         {
             string source = ClientPins.RepositoryPath("tests", folder) ?? throw new InvalidOperationException("tests/" + folder + " not found");
             string lockFile = Path.Combine(source, "package-lock.json");
@@ -192,7 +192,7 @@ namespace Test.Shared.ExternalClients
                 Directory.CreateDirectory(dir);
                 File.Copy(Path.Combine(source, "package.json"), Path.Combine(dir, "package.json"), true);
                 File.Copy(lockFile, Path.Combine(dir, "package-lock.json"), true);
-                File.Copy(Path.Combine(source, script), Path.Combine(dir, script), true);
+                foreach (string script in Directory.GetFiles(source, "*.mjs")) File.Copy(script, Path.Combine(dir, Path.GetFileName(script)), true);
                 if (!Directory.Exists(Path.Combine(dir, "node_modules", "ioredis")))
                 {
                     ExternalTool npm = ExternalToolResolver.Resolve(ExternalToolEnum.Npm);

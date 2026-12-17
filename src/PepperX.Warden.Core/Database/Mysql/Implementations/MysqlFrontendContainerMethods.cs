@@ -105,6 +105,33 @@ namespace PepperX.Warden.Core.Database.Mysql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<List<FrontendContainer>> ReadByNamesAsync(string tenantId, IReadOnlyCollection<string> names, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(tenantId);
+            ArgumentNullException.ThrowIfNull(names);
+            List<FrontendContainer> found = new List<FrontendContainer>();
+            List<string> distinct = new List<string>(new HashSet<string>(names, StringComparer.Ordinal));
+            for (int start = 0; start < distinct.Count; start += _NameBatch)
+            {
+                int count = Math.Min(_NameBatch, distinct.Count - start);
+                StringBuilder list = new StringBuilder();
+                for (int i = 0; i < count; i++)
+                {
+                    if (i > 0) list.Append(", ");
+                    list.Append("@n").Append(i);
+                }
+
+                SqlStatement statement = new SqlStatement(String.Format(MysqlFrontendContainerQueries.SelectByNames, list.ToString()));
+                statement.With("tenantguid", tenantId);
+                for (int i = 0; i < count; i++) statement.With("n" + i, distinct[start + i]);
+                DataTable table = await _Database.ExecuteAsync(statement, false, token).ConfigureAwait(false);
+                foreach (DataRow row in table.Rows) found.Add(FrontendContainerConverter.FromRow(row));
+            }
+
+            return found;
+        }
+
+        /// <inheritdoc />
         public async Task<bool> TransitionAsync(string tenantId, string id, ContainerStateEnum fromState, ContainerStateEnum toState, CancellationToken token = default)
         {
             ArgumentException.ThrowIfNullOrEmpty(tenantId);

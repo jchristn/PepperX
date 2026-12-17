@@ -74,6 +74,20 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         }
 
         /// <summary>
+        /// Text for an audit record, as sent except that anything outside printable ASCII becomes <c>?</c>.
+        /// </summary>
+        /// <param name="bytes">Bytes.</param>
+        /// <param name="maxLength">Longest result, in characters.</param>
+        /// <returns>The text. Never null.</returns>
+        public static string Printable(ReadOnlySpan<byte> bytes, int maxLength)
+        {
+            int length = Math.Min(bytes.Length, maxLength);
+            StringBuilder sb = new StringBuilder(length);
+            for (int i = 0; i < length; i++) sb.Append(bytes[i] >= 33 && bytes[i] <= 126 ? (char)bytes[i] : '?');
+            return sb.ToString();
+        }
+
+        /// <summary>
         /// Parse a decimal integer.
         /// </summary>
         /// <param name="bytes">Bytes.</param>

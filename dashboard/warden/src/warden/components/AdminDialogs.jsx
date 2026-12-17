@@ -113,6 +113,7 @@ function NukeDialog({ title, warning, confirmValue, confirmLabel, actionLabel, r
 
   const started = Boolean(result || incomplete);
   const remaining = incomplete?.result?.remainingContainers || [];
+  const scriptFailures = incomplete?.result?.scriptFailures || [];
   const remainingColumns = [
     { key: 'name', label: t('warden.fields.name'), render: (item) => item.name || item.containerId },
     { key: 'backendName', label: t('warden.fields.backendName'), cellClass: 'mono', render: (item) => item.backendName || t('warden.common.none') },
@@ -152,6 +153,16 @@ function NukeDialog({ title, warning, confirmValue, confirmLabel, actionLabel, r
               </span>
             </div>
             {remaining.length ? <DataTable columns={remainingColumns} items={remaining} rowId={(item) => item.containerId || item.backendName || item.name} /> : null}
+            {scriptFailures.length ? (
+              <div>
+                <p>{t('warden.nuke.scriptFailures')}</p>
+                <ul>
+                  {scriptFailures.map((failure) => (
+                    <li key={failure}>{failure}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             <Counts result={incomplete.result} fields={counts} />
           </>
         ) : (

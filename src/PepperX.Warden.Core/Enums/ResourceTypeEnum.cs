@@ -115,6 +115,14 @@ namespace PepperX.Warden.Core.Enums
         /// permanent deletion of a version (D3 in <c>S3_VERSIONING_PLAN.md</c>); reading and listing versions need
         /// <c>Object:Read</c>, and an ordinary delete (which leaves a delete marker) needs <c>Object:Delete</c>.
         /// </summary>
-        ObjectVersion
+        ObjectVersion,
+
+        /// <summary>
+        /// Lua scripts and function libraries of the whole tenant, not of one container, so only tenant-wide grants cover
+        /// it. <c>Read</c> runs scripts and functions (with <c>Container:Read</c> on the selected container) and lists
+        /// them, <c>Create</c> loads them, <c>Delete</c> removes them, and <c>Admin</c> kills a running one or restores
+        /// libraries from a dump. The commands inside a script need their own permissions.
+        /// </summary>
+        Script
     }
 }

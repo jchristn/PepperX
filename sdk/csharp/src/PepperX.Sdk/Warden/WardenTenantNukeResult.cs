@@ -45,6 +45,21 @@ namespace PepperX.Sdk.Warden
         }
 
         /// <summary>
+        /// Nodes on which the tenant's scripts and function libraries could not be removed yet, with the reason. Never null.
+        /// </summary>
+        public List<string> ScriptFailures
+        {
+            get
+            {
+                return _ScriptFailures;
+            }
+            set
+            {
+                _ScriptFailures = value ?? new List<string>();
+            }
+        }
+
+        /// <summary>
         /// Number of resp indexes deleted.
         /// </summary>
         public long RespIndexesDeleted { get; set; } = 0;
@@ -114,6 +129,7 @@ namespace PepperX.Sdk.Warden
         #region Private-Members
 
         private List<WardenNukeRemainingContainer> _RemainingContainers = new List<WardenNukeRemainingContainer>();
+        private List<string> _ScriptFailures = new List<string>();
 
         #endregion
 

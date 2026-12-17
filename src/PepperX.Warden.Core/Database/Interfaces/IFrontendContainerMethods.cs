@@ -56,6 +56,15 @@ namespace PepperX.Warden.Core.Database.Interfaces
         Task<FrontendContainer?> ReadByBackendNameAsync(string backendName, CancellationToken token = default);
 
         /// <summary>
+        /// Read a tenant's records for several frontend names, in any state. Names with no record are skipped.
+        /// </summary>
+        /// <param name="tenantId">Tenant.</param>
+        /// <param name="names">Frontend names; any number (queried in batches).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The records found. Never null.</returns>
+        Task<List<FrontendContainer>> ReadByNamesAsync(string tenantId, IReadOnlyCollection<string> names, CancellationToken token = default);
+
+        /// <summary>
         /// Read the records for several backend names in any tenant (a system method). Names with no record are
         /// skipped.
         /// </summary>

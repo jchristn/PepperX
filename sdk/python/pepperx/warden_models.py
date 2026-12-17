@@ -423,6 +423,7 @@ class WardenAuditRecord(_WireRecord):
     )
     status_code: int = 0
     status_description: str | None = None
+    details: str | None = None
     active: bool = True
     created_utc: datetime | None = None
     last_update_utc: datetime | None = None
@@ -570,6 +571,7 @@ class WardenTenantNukeResult(_WireRecord):
     remaining_containers: list[WardenNukeRemainingContainer] = field(
         default_factory=list, metadata=_parse_with(_records(WardenNukeRemainingContainer.from_wire))
     )
+    script_failures: list[str] = field(default_factory=list)
     resp_indexes_deleted: int = 0
     users_deleted: int = 0
     credentials_deleted: int = 0

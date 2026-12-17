@@ -45,7 +45,9 @@ from pepperx import (
     ValueType,
     VersioningState,
     WardenAuditEventType,
+    WardenAuditRecord,
     WardenResourceType,
+    WardenTenantNukeResult,
     classify_error,
     create_error,
     error_type_for_status,
@@ -253,6 +255,15 @@ def test_warden_object_version_enums() -> None:
     assert WardenResourceType("ObjectVersion") == WardenResourceType.OBJECT_VERSION
     assert WardenResourceType.OBJECT_VERSION.value == "objectVersion"
     assert WardenAuditEventType("ObjectVersionDeleted") == WardenAuditEventType.OBJECT_VERSION_DELETED
+
+
+def test_warden_script_enums() -> None:
+    assert WardenResourceType("Script") == WardenResourceType.SCRIPT
+    assert WardenAuditEventType("ScriptManaged") == WardenAuditEventType.SCRIPT_MANAGED
+    result = WardenTenantNukeResult.from_wire({"tenantId": "ten_1", "scriptFailures": ["node-1: refused"]})
+    assert result.script_failures == ["node-1: refused"]
+    assert WardenTenantNukeResult.from_wire({"tenantId": "ten_1"}).script_failures == []
+    assert WardenAuditRecord.from_wire({"id": "aud_1", "details": "#!lua name=lib"}).details == "#!lua name=lib"
 
 
 # ------------------------------------------------------------------------------------------- REST

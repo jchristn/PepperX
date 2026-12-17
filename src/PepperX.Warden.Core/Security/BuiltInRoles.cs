@@ -109,7 +109,7 @@ namespace PepperX.Warden.Core.Security
                 ResourceTypeEnum.Permission, ResourceTypeEnum.Assignment, ResourceTypeEnum.Audit, ResourceTypeEnum.Tenant,
                 ResourceTypeEnum.RequestHistory
             };
-            ResourceTypeEnum[] contents = new ResourceTypeEnum[] { ResourceTypeEnum.Object, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Channel };
+            ResourceTypeEnum[] contents = new ResourceTypeEnum[] { ResourceTypeEnum.Object, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Channel, ResourceTypeEnum.Script };
             ResourceTypeEnum[] containerTree = new ResourceTypeEnum[]
             {
                 ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.ObjectVersion, ResourceTypeEnum.SearchIndex,
@@ -136,14 +136,14 @@ namespace PepperX.Warden.Core.Security
                 {
                     Permit("Container administration", containerTree, new OperationTypeEnum[] { OperationTypeEnum.All })
                 }),
-                new BuiltInRoleDefinition(Editor, "Reads the assigned container; reads, writes, and deletes its objects, search indexes, and channels.", ResourceScopeEnum.Resource, new List<BuiltInPermissionDefinition>
+                new BuiltInRoleDefinition(Editor, "Reads the assigned container; reads, writes, and deletes its objects, search indexes, and channels, and, when assigned for the whole tenant, its scripts and functions.", ResourceScopeEnum.Resource, new List<BuiltInPermissionDefinition>
                 {
                     Permit("Edit container contents", contents, new OperationTypeEnum[] { OperationTypeEnum.Read, OperationTypeEnum.Write, OperationTypeEnum.Delete }),
                     Permit("Edit container contents: read the container", new ResourceTypeEnum[] { ResourceTypeEnum.Container }, read)
                 }),
-                new BuiltInRoleDefinition(Viewer, "Reads the assigned container and its objects, search indexes, and channels.", ResourceScopeEnum.Resource, new List<BuiltInPermissionDefinition>
+                new BuiltInRoleDefinition(Viewer, "Reads the assigned container and its objects, search indexes, and channels, and, when assigned for the whole tenant, runs scripts and functions that only read.", ResourceScopeEnum.Resource, new List<BuiltInPermissionDefinition>
                 {
-                    Permit("View container contents", new ResourceTypeEnum[] { ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Channel }, read)
+                    Permit("View container contents", new ResourceTypeEnum[] { ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.SearchIndex, ResourceTypeEnum.Channel, ResourceTypeEnum.Script }, read)
                 }),
                 new BuiltInRoleDefinition(TenantMember, "Minimal tenant presence: reads tenant metadata.", ResourceScopeEnum.Tenant, new List<BuiltInPermissionDefinition>
                 {

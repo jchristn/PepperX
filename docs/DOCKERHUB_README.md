@@ -367,6 +367,8 @@ The settings that matter most can come from the environment:
 | `PEPPERX_WARDEN_S3_BASE_DOMAINS` | Base domains shared by every tenant for virtual-hosted S3 requests, comma-separated (a tenant's own `s3BaseDomain` is set on the tenant) |
 | `PEPPERX_WARDEN_S3_POST_OBJECT_ENABLED` | `false` refuses browser POST uploads (default `true`) |
 | `PEPPERX_WARDEN_S3_VERIFY_CHUNK_SIGNATURES` | `false` checks only the seed signature of a streamed upload instead of every chunk and trailer (default `true`) |
+| `PEPPERX_WARDEN_SCRIPTING_ENABLED` | `true` allows Lua scripts and functions on the RESP port (default `false`) |
+| `PEPPERX_WARDEN_SCRIPTING_MAX_CONCURRENT_PER_TENANT`, `_MAX_DURATION_MS`, `_AUDIT_FUNCTION_SOURCE`, `_ALLOW_LOG` | Limits and auditing for scripts (defaults `4`, `5000`, `false`, `false`) |
 | `PEPPERX_WARDEN_OTLP_ENDPOINT` | OTLP collector for metrics and traces |
 | `PEPPERX_WARDEN_BOOTSTRAP_EMAIL`, `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` | The first administrator, created on first start (default `admin@pepperx` / `password`) |
 | `PEPPERX_WARDEN_BOOTSTRAP_EXAMPLE_DATA` | `false` to skip the example container (`example`, holding `hello.txt`) that the first start puts in the default tenant, `default` (default `true`) |

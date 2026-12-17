@@ -21,7 +21,16 @@ namespace PepperX.Warden.Core.Database.Postgresql.Queries
         {
             return new List<SchemaMigration>
             {
-                new SchemaMigration(1, "Initial schema: identity, RBAC, audit, request history, containers, sessions, leases", Version1())
+                new SchemaMigration(1, "Initial schema: identity, RBAC, audit, request history, containers, sessions, leases", Version1()),
+                new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2())
+            };
+        }
+
+        private static List<string> Version2()
+        {
+            return new List<string>
+            {
+                "ALTER TABLE auditrecords ADD COLUMN IF NOT EXISTS details TEXT NULL"
             };
         }
 

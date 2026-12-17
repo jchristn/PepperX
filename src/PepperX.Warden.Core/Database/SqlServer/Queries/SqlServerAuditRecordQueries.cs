@@ -8,22 +8,22 @@ namespace PepperX.Warden.Core.Database.SqlServer.Queries
         /// <summary>
         /// Every column, in model order.
         /// </summary>
-        public const string Columns = "guid, eventtype, requestid, correlationid, traceid, protocol, authscheme, principaltype, principalguid, sessionguid, tenantguid, resourceguid, userguid, credentialguid, requesttype, httpmethod, urlpath, sourceip, authenticationresult, authorizationresult, denialreason, bypassreason, requiredpermission, resourcetype, statuscode, statusdescription, active, createdutc, lastupdateutc";
+        public const string Columns = "guid, eventtype, requestid, correlationid, traceid, protocol, authscheme, principaltype, principalguid, sessionguid, tenantguid, resourceguid, userguid, credentialguid, requesttype, httpmethod, urlpath, sourceip, authenticationresult, authorizationresult, denialreason, bypassreason, requiredpermission, resourcetype, statuscode, statusdescription, details, active, createdutc, lastupdateutc";
 
         /// <summary>
         /// Insert.
         /// </summary>
-        public const string Insert = "INSERT INTO auditrecords (guid, eventtype, requestid, correlationid, traceid, protocol, authscheme, principaltype, principalguid, sessionguid, tenantguid, resourceguid, userguid, credentialguid, requesttype, httpmethod, urlpath, sourceip, authenticationresult, authorizationresult, denialreason, bypassreason, requiredpermission, resourcetype, statuscode, statusdescription, active, createdutc, lastupdateutc) VALUES (@guid, @eventtype, @requestid, @correlationid, @traceid, @protocol, @authscheme, @principaltype, @principalguid, @sessionguid, @tenantguid, @resourceguid, @userguid, @credentialguid, @requesttype, @httpmethod, @urlpath, @sourceip, @authenticationresult, @authorizationresult, @denialreason, @bypassreason, @requiredpermission, @resourcetype, @statuscode, @statusdescription, @active, @createdutc, @lastupdateutc)";
+        public const string Insert = "INSERT INTO auditrecords (guid, eventtype, requestid, correlationid, traceid, protocol, authscheme, principaltype, principalguid, sessionguid, tenantguid, resourceguid, userguid, credentialguid, requesttype, httpmethod, urlpath, sourceip, authenticationresult, authorizationresult, denialreason, bypassreason, requiredpermission, resourcetype, statuscode, statusdescription, details, active, createdutc, lastupdateutc) VALUES (@guid, @eventtype, @requestid, @correlationid, @traceid, @protocol, @authscheme, @principaltype, @principalguid, @sessionguid, @tenantguid, @resourceguid, @userguid, @credentialguid, @requesttype, @httpmethod, @urlpath, @sourceip, @authenticationresult, @authorizationresult, @denialreason, @bypassreason, @requiredpermission, @resourcetype, @statuscode, @statusdescription, @details, @active, @createdutc, @lastupdateutc)";
 
         /// <summary>
         /// Select one record within a tenant.
         /// </summary>
-        public const string Select = "SELECT guid, eventtype, requestid, correlationid, traceid, protocol, authscheme, principaltype, principalguid, sessionguid, tenantguid, resourceguid, userguid, credentialguid, requesttype, httpmethod, urlpath, sourceip, authenticationresult, authorizationresult, denialreason, bypassreason, requiredpermission, resourcetype, statuscode, statusdescription, active, createdutc, lastupdateutc FROM auditrecords WHERE tenantguid = @tenantguid AND guid = @guid";
+        public const string Select = "SELECT guid, eventtype, requestid, correlationid, traceid, protocol, authscheme, principaltype, principalguid, sessionguid, tenantguid, resourceguid, userguid, credentialguid, requesttype, httpmethod, urlpath, sourceip, authenticationresult, authorizationresult, denialreason, bypassreason, requiredpermission, resourcetype, statuscode, statusdescription, details, active, createdutc, lastupdateutc FROM auditrecords WHERE tenantguid = @tenantguid AND guid = @guid";
 
         /// <summary>
         /// Select one record in any tenant.
         /// </summary>
-        public const string SelectById = "SELECT guid, eventtype, requestid, correlationid, traceid, protocol, authscheme, principaltype, principalguid, sessionguid, tenantguid, resourceguid, userguid, credentialguid, requesttype, httpmethod, urlpath, sourceip, authenticationresult, authorizationresult, denialreason, bypassreason, requiredpermission, resourcetype, statuscode, statusdescription, active, createdutc, lastupdateutc FROM auditrecords WHERE guid = @guid";
+        public const string SelectById = "SELECT guid, eventtype, requestid, correlationid, traceid, protocol, authscheme, principaltype, principalguid, sessionguid, tenantguid, resourceguid, userguid, credentialguid, requesttype, httpmethod, urlpath, sourceip, authenticationresult, authorizationresult, denialreason, bypassreason, requiredpermission, resourcetype, statuscode, statusdescription, details, active, createdutc, lastupdateutc FROM auditrecords WHERE guid = @guid";
 
         /// <summary>
         /// Delete one record within a tenant.

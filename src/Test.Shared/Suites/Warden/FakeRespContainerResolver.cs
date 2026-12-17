@@ -2,6 +2,7 @@ namespace Test.Shared.Suites.Warden
 {
     using System;
     using System.Collections.Concurrent;
+    using System.Collections.Generic;
     using System.Globalization;
     using System.Security.Cryptography;
     using System.Text;
@@ -50,6 +51,24 @@ namespace Test.Shared.Suites.Warden
             if (context.TenantId == null || Refused.ContainsKey(name) || !Valid(name)) return Task.FromResult<RespContainerTarget?>(null);
             string hash = Hash(context.TenantId);
             return Task.FromResult<RespContainerTarget?>(new RespContainerTarget(name, Backend(context.TenantId, name), "wct_" + hash + "_" + name));
+        }
+
+        /// <summary>
+        /// The indexes <see cref="ListIndexesAsync"/> reports (0 to this minus 1), except refused ones. Default 4.
+        /// </summary>
+        public int Listed { get; set; } = 4;
+
+        /// <inheritdoc />
+        public async Task<SortedDictionary<int, RespContainerTarget>> ListIndexesAsync(RequestContext context, CancellationToken token)
+        {
+            SortedDictionary<int, RespContainerTarget> targets = new SortedDictionary<int, RespContainerTarget>();
+            for (int i = 0; i < Listed; i++)
+            {
+                RespContainerTarget? target = await ResolveIndexAsync(context, i, token).ConfigureAwait(false);
+                if (target != null) targets[i] = target;
+            }
+
+            return targets;
         }
 
         /// <summary>

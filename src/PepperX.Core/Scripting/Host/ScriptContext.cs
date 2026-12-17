@@ -88,7 +88,11 @@ namespace PepperX.Core.Scripting.Host
             foreach (ScriptContextContainer? container in document.Containers!)
             {
                 if (container == null || !Container.IsValidName(container.Name)) throw Invalid("a container has no valid name");
-                if (!_Commands.TryAdd(container.Name!, SetAt(sets, container.Commands))) throw Invalid("a container is listed twice");
+                HashSet<string> commands = SetAt(sets, container.Commands);
+
+                // Two database numbers may select one container, but it has one set of rules.
+                if (!_Commands.TryAdd(container.Name!, commands) && (container.Database == null || !ReferenceEquals(_Commands[container.Name!], commands)))
+                    throw Invalid("a container is listed twice without a Database of its own, or with different Commands");
                 if (container.Database == null) continue;
                 if (container.Database < 0 || !_Databases.TryAdd(container.Database.Value, container.Name!)) throw Invalid("a database number is negative or listed twice");
             }

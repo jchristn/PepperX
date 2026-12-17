@@ -135,6 +135,13 @@
     "container": "wx-system-state",
     "authzChannel": "wx.authz"
   },
+  "scripting": {
+    "enabled": false,
+    "maxConcurrentPerTenant": 4,
+    "maxDurationMs": 5000,
+    "auditFunctionSource": false,
+    "allowLog": false
+  },
   "requestHistory": {
     "enabled": true,
     "captureDataPlaneBodies": false,
