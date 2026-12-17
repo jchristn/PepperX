@@ -665,7 +665,7 @@ namespace Test.Shared.Suites.Warden
                     {
                         "return redis.call('swapdb', 0, 1)", "return redis.call('move', 'k', 1)", "return redis.call('copy', 'k', 'k2', 'DB', 1)", "return redis.call('flushall')",
                         "return redis.call('config', 'set', 'maxmemory', 1)", "return redis.call('client', 'list')", "return redis.call('pubsub', 'channels')", "return redis.call('info')",
-                        "return redis.call('pepperx.select', '" + s.Secret.BackendName + "')", "return redis.call('pepperx.scriptcontext', '{}')", "return redis.call('subscribe', 'alerts')"
+                        "return redis.call('pepperx.select', '" + s.Secret.BackendName + "')", "return redis.call('pepperx.scriptcontext', '{}')", "return redis.call('pepperx.scriptdenials')", "return redis.call('subscribe', 'alerts')"
                     })
                     {
                         string reply = await a.CommandAsync("EVAL", body, "0").ConfigureAwait(false);
