@@ -644,7 +644,7 @@ namespace PepperX.Core.Memory.Engine
                     int[] stripes = _Core.Store.Locks.GetOrderedStripes(container.Id, keys);
                     try
                     {
-                        await _Core.Store.Locks.WaitAllAsync(stripes, token).ConfigureAwait(false);
+                        await _Core.Store.Locks.WaitAllUnlessBusyAsync(stripes, false, container.Id, token).ConfigureAwait(false);
                     }
                     catch (Exception)
                     {
@@ -928,7 +928,7 @@ namespace PepperX.Core.Memory.Engine
                 bool alpha = request.Alpha;
                 bool byPattern = request.ByPattern != null;
                 bool descending = request.Descending;
-                MemorySortComparer comparer = new MemorySortComparer(alpha, byPattern, descending);
+                MemorySortComparer comparer = new MemorySortComparer(alpha, byPattern, descending, request.Destination != null);
                 items.Sort(comparer.Compare);
             }
 

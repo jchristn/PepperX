@@ -55,7 +55,7 @@ namespace PepperX.Core.Scripting.Host
         internal bool AllowLog => _Request.Limits.AllowLog;
 
         /// <summary>Messages that the script has logged.</summary>
-        internal int Messages { get; set; } = 0;
+        internal int Messages { get; private set; } = 0;
 
         /// <summary>The command table.</summary>
         internal RespCommandTable Table { get; }
@@ -71,8 +71,13 @@ namespace PepperX.Core.Scripting.Host
         private static readonly HashSet<string> _Replicated = new HashSet<string>(StringComparer.Ordinal) { "publish", "spublish", "pfcount" };
         private static readonly HashSet<string> _ReachesDatabases = new HashSet<string>(StringComparer.Ordinal) { "select", "move", "flushall" };
 
+        private const int _MaxMessages = 50;
+
+        // What others can see of a script that may have to run again, until it is certain that it does not.
+        private readonly List<Action>? _Deferred;
         private readonly ScriptCall _Request;
         private readonly LuaBudget _Budget;
+        private bool _IsSettled = false;
         private readonly bool _ReadOnly;
         private readonly bool _AllowOom;
         private readonly IScriptSession _Session;
@@ -99,6 +104,7 @@ namespace PepperX.Core.Scripting.Host
             _AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0;
             _Session = session ?? throw new ArgumentNullException(nameof(session));
             _Session.Context.ReplyProtocol = ReplyProtocolEnum.Resp2;
+            if (session.CanRestart) _Deferred = new List<Action>();
             // Replies are converted at once and arguments are new, so neither side keeps the other's buffers.
             _Session.Context.SharesBuffers = true;
         }
@@ -106,6 +112,28 @@ namespace PepperX.Core.Scripting.Host
         #endregion
 
         #region Internal-Methods
+
+        /// <summary>
+        /// Write a message to the server's log. One script cannot use up what all scripts may log.
+        /// </summary>
+        /// <param name="level">Redis's log level, 0 to 3.</param>
+        /// <param name="message">Message.</param>
+        internal void Log(int level, string message)
+        {
+            if (++Messages < _MaxMessages) Show(() => Server.Log(level, Script.Label, message));
+            else if (Messages == _MaxMessages) Show(() => Server.Log(3, Script.Label, "the script logged " + _MaxMessages + " messages; the rest is dropped"));
+        }
+
+        /// <summary>
+        /// The script does not run again: show what it did.
+        /// </summary>
+        internal void Settle()
+        {
+            if (_Deferred == null) return;
+            foreach (Action action in _Deferred) action();
+            _Deferred.Clear();
+            _IsSettled = true;
+        }
 
         /// <summary>
         /// Find a command by its arguments, with its subcommand.
@@ -149,14 +177,14 @@ namespace PepperX.Core.Scripting.Host
             CommandReply? refused = Refuse(spec, args);
             if (refused != null)
             {
-                Server.Record(spec, args, _Session.Context.Source, _Session.Context.Container.Id, null, refused);
+                Record(spec, args, _Session.Context.Container.Id, null, refused);
                 return refused;
             }
 
             string container = _Session.Context.Container.Id;
             long start = Stopwatch.GetTimestamp();
             CommandReply reply = await RunAsync(spec, args, token).ConfigureAwait(false);
-            Server.Record(spec, args, _Session.Context.Source, container, Stopwatch.GetElapsedTime(start), reply);
+            Record(spec, args, container, Stopwatch.GetElapsedTime(start), reply);
             // A command costs few units of the budget however long it takes.
             _Budget.CheckNow();
             return reply;
@@ -166,21 +194,39 @@ namespace PepperX.Core.Scripting.Host
 
         #region Private-Methods
 
+        private void Record(RespCommandSpec spec, IReadOnlyList<byte[]> args, string containerId, TimeSpan? elapsed, CommandReply reply)
+        {
+            CommandSourceEnum source = _Session.Context.Source;
+            Show(() => Server.Record(spec, args, source, containerId, elapsed, reply));
+        }
+
+        private void Show(Action action)
+        {
+            if (_Deferred != null && !_IsSettled) _Deferred.Add(action);
+            else action();
+        }
+
         private CommandReply? Refuse(RespCommandSpec spec, IReadOnlyList<byte[]> args)
         {
             if (!spec.AcceptsArgumentCount(args.Count)) return CommandReply.Error("ERR Wrong number of args calling Redis command from script");
             if (spec.HasFlag("noscript") || spec.Name.StartsWith("pepperx.", StringComparison.Ordinal)) return CommandReply.Error("ERR This Redis command is not allowed from script");
             if (!IsAllowed(spec, args))
             {
-                _Session.Context.Scripts?.Denials?.Add(spec.Name, Script.Label);
+                Show(() => _Session.Context.Scripts?.Denials?.Add(spec.Name, Script.Label));
                 return CommandReply.Error(Denied(spec));
             }
             bool writes = spec.IsWrite || _Replicated.Contains(spec.Name);
             if (writes && _ReadOnly) return CommandReply.Error("ERR Write commands are not allowed from read-only scripts.");
             // After its first write a script may finish, so that it does not stop halfway.
-            if (spec.IsDenyOom && !Wrote && !_AllowOom && Server.IsOverMemoryLimit()) return CommandReply.Error(RedisErrors.OutOfMemory);
+            if (spec.IsDenyOom && !Wrote && !_AllowOom && _Session.IsOverMemoryLimit) return CommandReply.Error(RedisErrors.OutOfMemory);
             if (writes)
             {
+                if (_Deferred != null && !_IsSettled)
+                {
+                    // From here on the script has to finish where it is.
+                    _Budget.EndPreemption(ScriptSharingLimits.MaxMemoryBytes);
+                    Settle();
+                }
                 if (_Request.Control != null && !_Request.Control.TryWrite()) Stop(ScriptOutcomeEnum.Killed);
                 Wrote = true;
             }

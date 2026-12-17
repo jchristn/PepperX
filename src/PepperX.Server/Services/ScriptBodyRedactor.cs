@@ -16,6 +16,7 @@ namespace PepperX.Server.Services
     {
         #region Private-Members
 
+        private const string _Marker = "PEPPERX.SCRIPTCONTEXT";
         private static readonly HashSet<string> _WithSource = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "EVAL", "EVAL_RO" };
         private static readonly HashSet<string> _WithName = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "EVALSHA", "EVALSHA_RO", "FCALL", "FCALL_RO" };
 
@@ -36,7 +37,7 @@ namespace PepperX.Server.Services
             bool transaction = route.EndsWith("/transaction", StringComparison.OrdinalIgnoreCase);
             if (!transaction && !route.EndsWith("/command", StringComparison.OrdinalIgnoreCase)) return body;
             // A JSON escape could hide the name, so a body with one is parsed too.
-            if (!body.Contains("eval", StringComparison.OrdinalIgnoreCase) && !body.Contains("fcall", StringComparison.OrdinalIgnoreCase) && !body.Contains("\\u", StringComparison.Ordinal)) return body;
+            if (!body.Contains("eval", StringComparison.OrdinalIgnoreCase) && !body.Contains("fcall", StringComparison.OrdinalIgnoreCase) && !body.Contains("scriptcontext", StringComparison.OrdinalIgnoreCase) && !body.Contains("\\u", StringComparison.Ordinal)) return body;
 
             try
             {
@@ -45,6 +46,7 @@ namespace PepperX.Server.Services
                 if (!transaction) return RedactCommand(request) ? request.ToJsonString() : body;
 
                 bool changed = false;
+                if (request.Remove("ScriptContext")) changed = true;
                 if (request["Commands"] is JsonArray commands)
                 {
                     foreach (JsonNode? command in commands)
@@ -67,12 +69,20 @@ namespace PepperX.Server.Services
 
         private static bool RedactCommand(JsonObject command)
         {
+            bool ruled = command.Remove("ScriptContext");
             string text = (Text(command["Command"]) ?? String.Empty).Trim();
             // "EVAL <script> 0" may come in one string; the parser splits it at spaces.
             string[] words = text.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
-            if (words.Length == 0) return false;
+            string marker = String.Empty;
+            if (words.Length == 2 && String.Equals(words[0], _Marker, StringComparison.OrdinalIgnoreCase))
+            {
+                // A proxy sent rules for the script. They describe what its caller may do, so they are not kept.
+                marker = _Marker + " ";
+                words = words[1].Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+            }
+            if (words.Length == 0) return ruled;
             bool source = _WithSource.Contains(words[0]);
-            if (!source && !_WithName.Contains(words[0])) return false;
+            if (!source && !_WithName.Contains(words[0])) return ruled;
 
             JsonArray? arguments = command["Arguments"] as JsonArray;
             string? script = words.Length > 1 ? words[1] : arguments != null && arguments.Count > 0 ? Text(arguments[0]) : null;
@@ -82,7 +92,7 @@ namespace PepperX.Server.Services
             command.Remove("Arguments");
             command.Remove("Key");
             command.Remove("KeyBase64");
-            command["Command"] = words[0];
+            command["Command"] = marker + (marker.Length == 0 ? words[0] : words[0].ToUpperInvariant());
             command["ArgumentCount"] = count;
             if (script == null) return true;
             byte[] bytes = Bytes(script, base64);

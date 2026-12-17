@@ -276,10 +276,18 @@ LSET {p}l -4 x
 LSET {p}l x y
 LRANGE {p}l 0 -1
 ");
-            P(cases, "T-LST-32", "LSET on a missing key and arity", @"
+            P(cases, "T-LST-32", "LSET and LINDEX look at the key before the index", @"
 LSET {p}missing 0 x
 EXISTS {p}missing
 LSET {p}missing 0
+LSET {p}missing x y
+LINDEX {p}missing x
+SET {p}s v
+LSET {p}s x y
+LINDEX {p}s x
+RPUSH {p}l a
+LINDEX {p}l x
+LSET {p}l 1.5 y
 ");
             P(cases, "T-LST-33", "LINSERT BEFORE", @"
 RPUSH {p}l a b c b

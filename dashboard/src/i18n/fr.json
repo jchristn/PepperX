@@ -774,7 +774,7 @@
       "Enabled": "Désactivé, retire EVAL, FCALL, SCRIPT et FUNCTION de ce nœud.",
       "AllowOnCommandInterface": "Permet aussi à ce tableau de bord d’exécuter des scripts.",
       "AllowOnMcp": "Un agent IA pourrait alors écrire et exécuter du code sur les données stockées.",
-      "SharedPathEnabled": "Mode Memory : les scripts qui n'utilisent que leurs clés déclarées ne s'attendent pas.",
+      "SharedPathEnabled": "Mode Memory : les scripts qui n'utilisent que leurs clés déclarées ne s'attendent pas. Désactivé par défaut.",
       "MaxDurationMs": "Un script plus long est arrêté. 0 signifie sans limite.",
       "BusyReplyThresholdMs": "En mode Memory, les autres clients reçoivent BUSY quand un script dure plus longtemps. 0 signifie jamais.",
       "MaxConcurrent": "0 signifie le nombre de processeurs.",

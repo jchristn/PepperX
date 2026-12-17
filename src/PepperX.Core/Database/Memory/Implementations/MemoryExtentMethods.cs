@@ -90,14 +90,16 @@ namespace PepperX.Core.Database.Memory.Implementations
         /// <param name="id">Extent identifier.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The extent, or null if not found.</returns>
-        public Task<Extent?> ReadByIdAsync(string id, CancellationToken token = default)
+        public async Task<Extent?> ReadByIdAsync(string id, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
-            MemoryEntry? entry = _Store.GetEntryById(id);
-            if (entry != null && !entry.Removed) return Task.FromResult<Extent?>(entry.ToExtent());
-            MemoryVersion? version = _Store.GetVersionById(id);
-            if (version != null && !version.Dropped) return Task.FromResult<Extent?>(VersionExtent(version));
-            return Task.FromResult(_Store.GetTombstone(id));
+            Extent? known = _Store.GetEntryById(id)?.Metadata ?? _Store.GetVersionById(id)?.Metadata;
+            MemoryContainer? container = known == null ? null : _Store.GetContainer(known.ContainerId);
+            if (container == null) return ReadById(id);
+            using (MemoryKeyLock held = await _Store.LockKeyReadAsync(container, known!.Key, token).ConfigureAwait(false))
+            {
+                return ReadById(id);
+            }
         }
 
         /// <summary>
@@ -211,7 +213,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         /// <param name="includeExpired">When true, expired entries still present are included.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>A page of extents.</returns>
-        public Task<EnumerationResult<Extent>> EnumerateAsync(string? containerId, EnumerationQuery query, bool includeExpired, CancellationToken token = default)
+        public async Task<EnumerationResult<Extent>> EnumerateAsync(string? containerId, EnumerationQuery query, bool includeExpired, CancellationToken token = default)
         {
             if (query == null) throw new ArgumentNullException(nameof(query));
             DateTime start = DateTime.UtcNow;
@@ -222,25 +224,38 @@ namespace PepperX.Core.Database.Memory.Implementations
             QueryFilter filter = new QueryFilter(query);
 
             List<MemoryEntry> matched = new List<MemoryEntry>();
-            bool presorted = false;
-            foreach (MemoryContainer container in scope)
+            MemoryPage<MemoryEntry> page;
+            List<Extent> extents;
+            if (scope.Count == 1)
             {
-                token.ThrowIfCancellationRequested();
-                List<MemoryEntry> candidates = Candidates(container, query, keyOrdered && scope.Count == 1, out presorted);
-                foreach (MemoryEntry entry in candidates)
+                // Read as a whole, so that no script is seen halfway.
+                using (MemorySnapshotHold held = await _Store.EnterSnapshotAsync(scope[0], token).ConfigureAwait(false))
                 {
-                    if (entry.Removed) continue;
-                    if (!includeExpired && entry.IsExpiredAt(now)) continue;
-                    if (filter.Matches(entry)) matched.Add(entry);
+                    bool presorted;
+                    AddMatches(scope[0], query, filter, keyOrdered, includeExpired ? null : now, matched, out presorted);
+                    if (!presorted || query.Ordering != EnumerationOrderEnum.KeyAscending) matched.Sort(Comparer(query.Ordering));
+                    page = MemoryPage<MemoryEntry>.Build(matched, query, e => e.ExtentId);
+                    extents = new List<Extent>(page.Items.Count);
+                    foreach (MemoryEntry entry in page.Items) extents.Add(entry.ToExtent());
                 }
             }
+            else
+            {
+                // One container after the other: holding several while one of them waits for a script would stop them all.
+                foreach (MemoryContainer container in scope)
+                {
+                    token.ThrowIfCancellationRequested();
+                    using (MemorySnapshotHold held = await _Store.EnterSnapshotAsync(container, token).ConfigureAwait(false))
+                    {
+                        AddMatches(container, query, filter, false, includeExpired ? null : now, matched, out bool _);
+                    }
+                }
 
-            if (!(presorted && scope.Count == 1 && query.Ordering == EnumerationOrderEnum.KeyAscending))
                 matched.Sort(Comparer(query.Ordering));
-
-            MemoryPage<MemoryEntry> page = MemoryPage<MemoryEntry>.Build(matched, query, e => e.ExtentId);
-            List<Extent> extents = new List<Extent>(page.Items.Count);
-            foreach (MemoryEntry entry in page.Items) extents.Add(entry.ToExtent());
+                page = MemoryPage<MemoryEntry>.Build(matched, query, e => e.ExtentId);
+                extents = new List<Extent>(page.Items.Count);
+                foreach (MemoryEntry entry in page.Items) extents.Add(await CopyAsync(entry, token).ConfigureAwait(false));
+            }
 
             EnumerationResult<Extent> result = new EnumerationResult<Extent>
             {
@@ -255,7 +270,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (!result.EndOfResults && MemoryPage<MemoryEntry>.IsCreatedOrdered(query.Ordering) && extents.Count > 0)
                 result.ContinuationToken = extents[extents.Count - 1].Id;
             result.EndUtc = DateTime.UtcNow;
-            return Task.FromResult(result);
+            return result;
         }
 
         /// <summary>
@@ -392,21 +407,24 @@ namespace PepperX.Core.Database.Memory.Implementations
         /// <param name="containerId">Container identifier, or null for all containers.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Count.</returns>
-        public Task<long> CountActiveAsync(string? containerId, CancellationToken token = default)
+        public async Task<long> CountActiveAsync(string? containerId, CancellationToken token = default)
         {
+            List<MemoryContainer> containers = new List<MemoryContainer>();
+            MemoryContainer? named = String.IsNullOrEmpty(containerId) ? null : _Store.GetContainer(containerId);
+            if (named != null) containers.Add(named);
+            else if (String.IsNullOrEmpty(containerId)) containers = _Store.GetContainers();
+
             long total = 0;
-            if (String.IsNullOrEmpty(containerId))
+            foreach (MemoryContainer container in containers)
             {
-                foreach (MemoryContainer container in _Store.GetContainers()) total += container.EntryCount;
-            }
-            else
-            {
-                MemoryContainer? container = _Store.GetContainer(containerId);
-                if (container != null) total = container.EntryCount;
+                using (MemorySnapshotHold held = await _Store.EnterSnapshotAsync(container, token).ConfigureAwait(false))
+                {
+                    total += container.EntryCount;
+                }
             }
 
             total -= ExpiredEntries(containerId).Count;
-            return Task.FromResult(total < 0 ? 0 : total);
+            return total < 0 ? 0 : total;
         }
 
         /// <inheritdoc />
@@ -559,23 +577,24 @@ namespace PepperX.Core.Database.Memory.Implementations
         }
 
         /// <inheritdoc />
-        public Task<Extent?> ReadVersionAsync(string containerId, string key, string versionId, CancellationToken token = default)
+        public async Task<Extent?> ReadVersionAsync(string containerId, string key, string versionId, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (key == null) throw new ArgumentNullException(nameof(key));
             if (versionId == null) throw new ArgumentNullException(nameof(versionId));
             MemoryContainer? container = _Store.GetContainer(containerId);
-            if (container == null) return Task.FromResult<Extent?>(null);
+            if (container == null) return null;
 
+            using MemoryKeyLock held = await _Store.LockKeyReadAsync(container, key, token).ConfigureAwait(false);
             DateTime now = _Store.Clock.UtcNow;
             MemoryEntry live;
             bool hasLive = container.TryGetEntry(key, out live) && !live.Removed;
             if (hasLive && String.Equals(live.Metadata.VersionId, versionId, StringComparison.Ordinal))
             {
-                if (live.IsExpiredAt(now)) return Task.FromResult<Extent?>(null);
+                if (live.IsExpiredAt(now)) return null;
                 Extent current = live.ToExtent();
                 current.IsLatest = true;
-                return Task.FromResult<Extent?>(current);
+                return current;
             }
 
             List<MemoryVersion> chain = container.SnapshotVersions(key);
@@ -585,14 +604,14 @@ namespace PepperX.Core.Database.Memory.Implementations
                 if (!String.Equals(version.Metadata.VersionId, versionId, StringComparison.Ordinal)) continue;
                 Extent found = VersionExtent(version);
                 found.IsLatest = !hasLive && i == chain.Count - 1;
-                return Task.FromResult<Extent?>(found);
+                return found;
             }
 
-            return Task.FromResult<Extent?>(null);
+            return null;
         }
 
         /// <inheritdoc />
-        public Task<ObjectVersionEnumerationResult> EnumerateVersionsAsync(string containerId, ObjectVersionEnumerationQuery query, CancellationToken token = default)
+        public async Task<ObjectVersionEnumerationResult> EnumerateVersionsAsync(string containerId, ObjectVersionEnumerationQuery query, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (query == null) throw new ArgumentNullException(nameof(query));
@@ -609,7 +628,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             };
 
             MemoryContainer? container = _Store.GetContainer(containerId);
-            if (container == null) return Task.FromResult(result);
+            if (container == null) return result;
 
             string? skipUnder = null;
             if (delimiter.Length > 0 && !String.IsNullOrEmpty(query.KeyMarker)
@@ -619,6 +638,7 @@ namespace PepperX.Core.Database.Memory.Implementations
                 skipUnder = query.KeyMarker;
             }
 
+            using MemorySnapshotHold held = await _Store.EnterSnapshotAsync(container, token).ConfigureAwait(false);
             DateTime now = _Store.Clock.UtcNow;
             string? lastPrefix = null;
             string? lastKey = null;
@@ -656,7 +676,7 @@ namespace PepperX.Core.Database.Memory.Implementations
                     if (count >= query.MaxResults)
                     {
                         Truncate(result, lastWasPrefix, lastPrefix, lastKey, lastVersionId);
-                        return Task.FromResult(result);
+                        return result;
                     }
 
                     result.CommonPrefixes.Add(common);
@@ -687,7 +707,7 @@ namespace PepperX.Core.Database.Memory.Implementations
                     if (count >= query.MaxResults)
                     {
                         Truncate(result, lastWasPrefix, lastPrefix, lastKey, lastVersionId);
-                        return Task.FromResult(result);
+                        return result;
                     }
 
                     Extent v = versions[i];
@@ -699,7 +719,7 @@ namespace PepperX.Core.Database.Memory.Implementations
                 }
             }
 
-            return Task.FromResult(result);
+            return result;
         }
 
         /// <inheritdoc />
@@ -868,6 +888,15 @@ namespace PepperX.Core.Database.Memory.Implementations
         #endregion
 
         #region Private-Methods
+
+        private Extent? ReadById(string id)
+        {
+            MemoryEntry? entry = _Store.GetEntryById(id);
+            if (entry != null && !entry.Removed) return entry.ToExtent();
+            MemoryVersion? version = _Store.GetVersionById(id);
+            if (version != null && !version.Dropped) return VersionExtent(version);
+            return _Store.GetTombstone(id);
+        }
 
         /// <summary>
         /// S13.1: throw <see cref="ConditionalWriteConflictException"/> unless the key's live current entry (an expired one
@@ -1093,6 +1122,26 @@ namespace PepperX.Core.Database.Memory.Implementations
             }
 
             return container.SnapshotEntries();
+        }
+
+        private static void AddMatches(MemoryContainer container, EnumerationQuery query, QueryFilter filter, bool keyOrdered, DateTime? liveAt, List<MemoryEntry> matched, out bool presorted)
+        {
+            foreach (MemoryEntry entry in Candidates(container, query, keyOrdered, out presorted))
+            {
+                if (entry.Removed) continue;
+                if (liveAt.HasValue && entry.IsExpiredAt(liveAt.Value)) continue;
+                if (filter.Matches(entry)) matched.Add(entry);
+            }
+        }
+
+        private async Task<Extent> CopyAsync(MemoryEntry entry, CancellationToken token)
+        {
+            MemoryContainer? container = _Store.GetContainer(entry.ContainerId);
+            if (container == null) return entry.ToExtent();
+            using (MemoryKeyLock held = await _Store.LockKeyReadAsync(container, entry.Key, token).ConfigureAwait(false))
+            {
+                return entry.ToExtent();
+            }
         }
 
         private static Comparison<MemoryEntry> Comparer(EnumerationOrderEnum ordering)

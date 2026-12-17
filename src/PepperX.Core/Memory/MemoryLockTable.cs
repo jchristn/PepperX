@@ -124,7 +124,7 @@ namespace PepperX.Core.Memory
         /// <returns>Task.</returns>
         public Task WaitAllAsync(int[] orderedStripes, CancellationToken token = default)
         {
-            return WaitAllAsync(orderedStripes, false, token);
+            return WaitAllAsync(orderedStripes, false, false, token);
         }
 
         /// <summary>
@@ -136,7 +136,7 @@ namespace PepperX.Core.Memory
         /// <returns>Task.</returns>
         public Task WaitAllReadAsync(int[] orderedStripes, CancellationToken token = default)
         {
-            return WaitAllAsync(orderedStripes, true, token);
+            return WaitAllAsync(orderedStripes, true, false, token);
         }
 
         /// <summary>
@@ -156,6 +156,52 @@ namespace PepperX.Core.Memory
         public void Release(int stripe)
         {
             _Stripes[stripe].Release();
+        }
+
+        /// <summary>
+        /// Take a stripe for a command, which does not wait for a script that has held the stripe past the busy threshold.
+        /// </summary>
+        /// <param name="stripe">Stripe.</param>
+        /// <param name="shared">Whether to take it shared rather than exclusively.</param>
+        /// <param name="containerId">The caller's container.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task. It fails with <see cref="PepperX.Core.Exceptions.ScriptBusyException"/> when the caller has to give up.</returns>
+        internal Task WaitUnlessBusyAsync(int stripe, bool shared, string containerId, CancellationToken token)
+        {
+            return shared ? _Stripes[stripe].WaitReadAsync(token, true, containerId) : _Stripes[stripe].WaitAsync(token, true, containerId);
+        }
+
+        /// <summary>
+        /// Take several stripes as <see cref="WaitUnlessBusyAsync"/> does.
+        /// </summary>
+        /// <param name="orderedStripes">Distinct stripes, ascending.</param>
+        /// <param name="shared">Whether to take them shared rather than exclusively.</param>
+        /// <param name="containerId">The caller's container, or null when it uses several.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task. When it fails, no stripe is held.</returns>
+        internal Task WaitAllUnlessBusyAsync(int[] orderedStripes, bool shared, string? containerId, CancellationToken token)
+        {
+            return WaitAllAsync(orderedStripes, shared, true, token, containerId);
+        }
+
+        /// <summary>
+        /// Say which script holds a stripe, or that none does. The caller holds it exclusively.
+        /// </summary>
+        /// <param name="stripe">Stripe.</param>
+        /// <param name="hold">The script's hold, or null.</param>
+        internal void SetHold(int stripe, MemoryScriptHold? hold)
+        {
+            _Stripes[stripe].SetHold(hold);
+        }
+
+        /// <summary>
+        /// Send the commands away that wait for a stripe.
+        /// </summary>
+        /// <param name="stripe">Stripe.</param>
+        /// <param name="hold">The script that holds it.</param>
+        internal void RefuseWaiters(int stripe, MemoryScriptHold hold)
+        {
+            _Stripes[stripe].RefuseWaiters(hold);
         }
 
         /// <summary>
@@ -242,7 +288,7 @@ namespace PepperX.Core.Memory
 
         #region Private-Methods
 
-        private async Task WaitAllAsync(int[] orderedStripes, bool shared, CancellationToken token)
+        private async Task WaitAllAsync(int[] orderedStripes, bool shared, bool leavesWhenBusy, CancellationToken token, string? containerId = null)
         {
             if (orderedStripes == null) throw new ArgumentNullException(nameof(orderedStripes));
             int taken = 0;
@@ -251,7 +297,7 @@ namespace PepperX.Core.Memory
                 for (; taken < orderedStripes.Length; taken++)
                 {
                     MemoryStripeLock stripe = _Stripes[orderedStripes[taken]];
-                    Task wait = shared ? stripe.WaitReadAsync(token) : stripe.WaitAsync(token);
+                    Task wait = shared ? stripe.WaitReadAsync(token, leavesWhenBusy, containerId) : stripe.WaitAsync(token, leavesWhenBusy, containerId);
                     if (!wait.IsCompletedSuccessfully) await wait.ConfigureAwait(false);
                 }
             }

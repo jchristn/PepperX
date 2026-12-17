@@ -2,6 +2,8 @@ namespace Test.Shared.Scripting
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
+    using System.Threading;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Resp;
     using PepperX.Core.Scripting.Host;
@@ -11,6 +13,13 @@ namespace Test.Shared.Scripting
     /// </summary>
     internal sealed class TestScriptPolicy : IScriptCommandPolicy
     {
+        #region Internal-Members
+
+        /// <summary>How long each check takes.</summary>
+        internal TimeSpan Delay { get; set; } = TimeSpan.Zero;
+
+        #endregion
+
         #region Private-Members
 
         private readonly Dictionary<string, HashSet<string>> _Allowed = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
@@ -36,6 +45,8 @@ namespace Test.Shared.Scripting
         /// <inheritdoc/>
         public bool Allows(RespCommandSpec spec, IReadOnlyList<byte[]> args, DataTypeContainer container)
         {
+            long start = Stopwatch.GetTimestamp();
+            while (Stopwatch.GetElapsedTime(start) < Delay) Thread.SpinWait(20);
             return _Allowed.TryGetValue(container.Id, out HashSet<string>? commands) && commands.Contains(spec.Name);
         }
 

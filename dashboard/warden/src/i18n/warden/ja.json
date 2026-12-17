@@ -828,7 +828,7 @@
       "scripting": "スクリプト"
     },
     "sectionHelp": {
-      "scripting": "RESP 経由の Lua スクリプトと関数です。enabled がオフの間、Warden はすべてのスクリプトコマンドを拒否します。ここの項目はすべてすぐに反映されます。maxConcurrentPerTenant または maxDurationMs の 0 はノード自身の上限を意味します。"
+      "scripting": "RESP 経由の Lua スクリプトと関数、および REST と WebSocket 経由のスクリプトと関数呼び出しです。REST と WebSocket ではノードの設定 Resp.Scripting.AllowOnCommandInterface も必要です。MCP ではスクリプトは実行されません。enabled がオフの間、Warden はすべてのスクリプトコマンドを拒否します。ここの項目はすべてすぐに反映されます。maxConcurrentPerTenant または maxDurationMs の 0 はノード自身の上限を意味します。"
     },
     "notPersisted": "実行中のサーバーには適用されましたが、設定ファイルを書き込めませんでした。再起動すると変更は失われます。",
     "s3": {
@@ -899,6 +899,9 @@
     "unavailableTitle": "データプレーンを利用できません",
     "unreachable": "{{url}} の Warden REST データプレーンから応答がありません。ログインページのデータプレーン URL と、Warden が PepperX ノードに到達できることを確認してください。",
     "failed": "{{url}} の Warden REST データプレーンが {{status}} を返しました: {{message}}"
+  },
+  "scripts": {
+    "notAllowed": "Warden またはノードがスクリプトを拒否しました。スクリプトには Script 権限、Warden の設定 scripting.enabled、ノードの設定 Resp.Scripting.AllowOnCommandInterface が必要です。"
   },
   "setup": {
     "progress": "セットアップの進行状況",

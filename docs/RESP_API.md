@@ -186,7 +186,8 @@ await db.StringSetAsync("thumb:1", "...");
 ### Rules for the scripts of a connection (`PEPPERX.SCRIPTCONTEXT`)
 
 A proxy that authorizes commands, such as PepperX.Warden, sees `EVAL` but not the commands that the script calls. With
-`PEPPERX.SCRIPTCONTEXT <json>` it tells the node what the scripts and functions of a connection may do:
+`PEPPERX.SCRIPTCONTEXT <json>` it tells the node what the scripts and functions of a connection may do. For REST and
+WebSockets, the same document goes [with each request](REST_API.md#rules-from-a-proxy-scriptcontext).
 
 ```json
 {
@@ -400,7 +401,8 @@ commands (`FLUSHALL`, `CONFIG SET`, `CONFIG RESETSTAT`, `CLIENT UNBLOCK`, `FT.CO
 are reserved to system administrators; `INFO`, `CONFIG GET`, and `CLIENT LIST` are too, but Warden answers them
 itself for tenants ([below](#node-wide-commands-answered-by-warden)).
 
-Scripts and functions are refused until an administrator sets `scripting.enabled` on Warden. After that, a script may
+Scripts and functions are refused until an administrator sets `scripting.enabled` on Warden, which also covers REST and
+WebSockets. After that, a script may
 run exactly the commands that its caller may send directly, with a few exceptions, and each tenant has its own scripts
 and libraries. See [`WARDEN.md`](WARDEN.md#scripts-and-functions). `PEPPERX.SCRIPTCONTEXT` and `PEPPERX.SCRIPTDENIALS`
 are always refused through Warden, because Warden uses them itself.
@@ -1003,14 +1005,14 @@ dashboard. See [`VERSIONING.md`](VERSIONING.md).
 Lua 5.1 dialect, `redis.*` functions, libraries (`cjson`, `cmsgpack`, `struct`, `bit`), replies, and error texts. `redis.call`
 runs every command that PepperX has, except those that Redis also refuses in scripts. Two settings, both off by
 default, let them run over other protocols too: `AllowOnCommandInterface` for [REST](REST_API.md#lua-scripts) and WebSockets, and
-`AllowOnMcp` for MCP. PepperX.Warden runs scripts over RESP only, and only when its own setting allows them
-(see [WARDEN.md](WARDEN.md)).
+`AllowOnMcp` for MCP. PepperX.Warden has its own setting for RESP, REST, and WebSockets, and runs no scripts over MCP
+(see [WARDEN.md](WARDEN.md#scripts-and-functions)).
 
 A script is atomic. Nothing on any protocol sees or changes what it uses until it ends. How that works depends on the mode:
 
 | | Memory mode | Durable mode |
 |---|---|---|
-| While a script runs | Its whole container waits, or only the keys in `KEYS` for [scripts that use no others](#scripts-that-use-only-their-declared-keys). Other containers go on, unless the script can reach other databases (`SELECT`, `MOVE`, `COPY ... DB`, `FLUSHALL`): then all of them wait. | Only the keys that it has used wait, for reads as well as writes. |
+| While a script runs | Its whole container waits. With `SharedPathEnabled`, only the keys in `KEYS` wait for [scripts that use no others](#scripts-that-use-only-their-declared-keys). Other containers go on, unless the script can reach other databases (`SELECT`, `MOVE`, `COPY ... DB`, `FLUSHALL`): then all of them wait. | Only the keys that it has used wait, for reads as well as writes. |
 | A command that waits too long | `BUSY`, after `busy-reply-threshold` (5 seconds) | It waits. The script's time limit ends the wait. |
 | A script that raises an error | Keeps what it wrote, as in Redis | Same |
 | A script that is stopped (limit, kill) | Keeps what it wrote | Everything is undone. Inside `MULTI`, so is the whole transaction, and `EXEC` answers `EXECABORT`. |
@@ -1024,33 +1026,64 @@ Things to know when you write scripts:
   but `TIME` and `math.random` give other values each time. Declaring every key in `KEYS` avoids most conflicts.
 - `PUBLISH` in a script sends the message when the script's writes are final. In Durable mode a stopped script sends nothing.
 - `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every node.
+- In Memory mode, memory is compared with `maxmemory` once, after the eviction that comes before a script, as in Redis. For a `MULTI`
+  with scripts that happens once for the whole transaction. A script that starts below the limit may go above it. One that starts above it gets
+  `OOM` at its first write, unless it has the flag `allow-oom`. With an eviction policy that finds keys to evict it does not get `OOM`.
 - `SCRIPT DEBUG YES` and `SYNC` are refused. There is no debugger.
 - Upgrade every node before applications start to use scripts. Older nodes do not know the commands.
 
 ### Scripts that use only their declared keys
 
-In Memory mode a script normally holds its whole container, because it could touch any key. PepperX reads each script when it compiles
-it. If the source shows that the script touches only the keys in `KEYS` and is short, other commands and scripts on other keys run
+This is off by default. Set `Resp.Scripting.SharedPathEnabled` to `true` to turn it on; that works while the node runs.
+
+In Memory mode a script holds its whole container, because it could touch any key. With this setting PepperX reads each script when it
+compiles it. If the source shows that the script touches only the keys in `KEYS` and is short, other commands and scripts on other keys run
 at the same time. It is still atomic for its own keys. The lock scripts of redis-py and node-redlock are such scripts.
 
 A script qualifies when all of this holds:
 
 - Every command name is a string in the source, called with `redis.call` or `redis.pcall`, directly, through a local alias
   (`local call = redis.call`), or with `pcall(redis.call, ...)`.
-- The commands are common ones for single keys, or with a fixed layout of keys (`MGET`, `DEL`, `MSET`, `RENAME`, `SINTERSTORE`).
-  `SORT`, `ZUNIONSTORE`, `SCAN`, `KEYS`, the module commands, and commands that reach other databases do not qualify.
+- The commands are common ones for single keys, or with a fixed layout of keys (`MGET`, `DEL`, `MSET`, `SINTERSTORE`).
+  `SORT`, `ZUNIONSTORE`, `SCAN`, `KEYS`, `RENAME`, `RESTORE`, the module commands, and commands that reach other databases do not
+  qualify.
 - Every key is `KEYS[n]`, a local variable that is set once from it, the loop variable of `ipairs(KEYS)`, or `unpack(KEYS)`. A key that
   the script builds (`KEYS[1] .. ':lock'`) does not qualify: pass it in `KEYS`.
 - `KEYS` and `ARGV` are only read, by index or with `#`, `ipairs`, `pairs`, and `unpack`.
-- The only loops are over `KEYS` or `ARGV`, or have a number up to 10,000 as their end. There is no loop in a loop, no `while` or `repeat`,
-  no function, and no pattern matching or `string.rep`.
+- The only loops are over `KEYS` or `ARGV`, or have a number up to 64 as their end. There is no loop in a loop, no `while` or `repeat`,
+  no function, and no pattern matching or `string.rep`. A loop calls only commands that take the same time for any size of value, plus
+  `GET` of the key that the loop is at, and does not work on texts.
+- It is small: at most 512 calls of commands (a call in a loop counts 64 times), at most 8 of commands that read or write a whole
+  value, such as `SMEMBERS`, and at most 32,768 words and symbols of source, which also count 64 times in a loop.
+- It does little work on texts. To compare two texts, use one as an index, or pass one to a command counts 4, and to convert one to a
+  number (`tonumber`, `a + 0`) counts 32; in a loop, 64 times as much. The sum is at most 2,048. Numbers and texts in the source are
+  free, and so is comparing with a text in the source. Outside loops a script can join, encode, hash, or `unpack` 16 times.
+- After its first write, in the order of the source, it does not use `..` or `unpack` more than 4 times, and does not use
+  `table.concat`, `string.format`, `cjson`, `cmsgpack`, or `struct`.
+- The call is small: at most 64 keys, 1,024 arguments (64 if the script has a loop over `ARGV`), and 64 KiB of keys and arguments.
+- What its keys hold is small. If the script reads whole values or strings, at most 2,000 members and 256 KiB together. If it reads
+  elements, such as with `HGET`, at most 8 MiB in each key.
+- In a container with a search index, a script that writes makes at most 8 writes, does not build texts, and its arguments and what its
+  keys hold are at most 4 KiB together. The index reads a whole hash again after each write to it.
+
+A script that qualifies can still turn out to be slow. If it has run for 5 ms, or has used 1 MiB of memory, when it comes to its first
+write, PepperX stops it and runs it again alone. Nobody sees the first run: its log messages, command counts, and replies are dropped. Only
+the time of last use of the keys that it read can change. After the first write a script is not stopped, as in Redis. In `MULTI` a script
+cannot run again, so there a script that builds texts runs alone from the start.
+
+The limits keep such a script about as short as one ordinary command. They matter beyond the container, because containers share
+their key locks.
+
+Commands that look at the whole container wait for such a script too: `DBSIZE`, `SCAN`, `KEYS`, `FT.SEARCH` and the other commands
+on indexes, and listings over REST, WebSockets, MCP, and S3. So do all reads of its keys, over every protocol. `BUSY`, `SCRIPT KILL`, and
+`FUNCTION KILL` work as for any other script. A client in another database can wait for the same lock; its `BUSY` message does
+not name `SCRIPT KILL`, which stops only scripts of the client's own database. Only counters are not exact while a script runs: `INFO keyspace`, the metrics, and
+the container statistics.
 
 Any other script runs alone in its container, as before, and so does every function of a library. The results are the same. In a
 trace, the span `script.execute` has `pepperx.script.shared`, and `pepperx.script.exclusive_reason` when that is false.
 
-In Durable mode there is no difference: scripts lock their keys one by one.
-
-`Resp.Scripting.SharedPathEnabled` set to `false` makes every script run alone in its container.
+In Durable mode the setting changes nothing: scripts lock their keys one by one.
 
 ### Functions
 
@@ -1092,7 +1125,7 @@ The limits are in `Resp.Scripting`:
 | `MaxReplyDepth` | 128 | Nesting of the reply |
 | `MaxCachedScripts` | 500 | Scripts kept from `EVAL`. The oldest go first; those from `SCRIPT LOAD` stay until `SCRIPT FLUSH` |
 | `MaxCacheBytes` | 64 MiB | Memory of all kept scripts, and separately of all function libraries, compiled. In PostgreSQL it limits the size of the sources, with 512 bytes more for each script |
-| `SharedPathEnabled` | `true` | Memory mode: whether [scripts that use only their declared keys](#scripts-that-use-only-their-declared-keys) run beside other commands |
+| `SharedPathEnabled` | `false` | Memory mode: whether [scripts that use only their declared keys](#scripts-that-use-only-their-declared-keys) run beside other commands |
 | `FunctionDirectory` | empty | Memory mode: directory with function libraries to load at the start |
 
 Other limits have no setting:

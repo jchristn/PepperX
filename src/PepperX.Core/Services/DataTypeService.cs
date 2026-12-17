@@ -54,6 +54,11 @@ namespace PepperX.Core.Services
         #region Internal-Members
 
         /// <summary>
+        /// Word before the name of a script command that comes with rules (<see cref="CommandRequest.ScriptContext"/>).
+        /// </summary>
+        internal const string ScriptContextCommand = "PEPPERX.SCRIPTCONTEXT";
+
+        /// <summary>
         /// The node's scripts and functions, or null until the RESP handler has them (<see cref="AttachScripts"/>).
         /// </summary>
         internal ScriptAccess? Scripts { get; private set; } = null;
@@ -284,57 +289,7 @@ namespace PepperX.Core.Services
         /// <exception cref="ArgumentException">The request is malformed.</exception>
         public DataTypeCommand Prepare(CommandRequest request, int index = -1, CommandSourceEnum source = CommandSourceEnum.Rest)
         {
-            if (request == null) throw new ArgumentNullException(nameof(request));
-            string where = index < 0 ? String.Empty : "Commands[" + index + "]: ";
-            string text = (request.Command ?? String.Empty).Trim();
-            if (text.Length == 0) throw new ArgumentException(where + "Command is required.");
-
-            bool base64 = ParseArgumentEncoding(request.ArgumentEncoding, where);
-            List<byte[]> rest = new List<byte[]>();
-
-            // "XGROUP CREATE" is accepted as the command name and its subcommand.
-            string[] words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            string name = words[0].ToUpperInvariant();
-            for (int i = 1; i < words.Length; i++) rest.Add(Encoding.UTF8.GetBytes(words[i]));
-
-            string? reason;
-            if (_NotAllowed.TryGetValue(name, out reason)) throw new CommandNotAllowedException(name, reason);
-
-            DataTypeCommandSpec? script;
-            if (_ScriptSpecs.TryGetValue(name, out script)) CheckScriptsAllowed(name, source);
-
-            DataTypeCommandSpec? spec;
-            bool known = DataTypeCommandParser.TryGetSpec(name, out spec) && spec != null;
-            if (known && spec!.IsBlocking && name != "XREAD" && name != "XREADGROUP")
-                throw new CommandNotAllowedException(name, "blocking commands run only over RESP.");
-
-            if (request.Arguments != null)
-            {
-                for (int i = 0; i < request.Arguments.Count; i++) rest.Add(ArgumentBytes(request.Arguments[i], base64, where, i));
-            }
-
-            string? key = RequestKeys.Resolve(request.Key, request.KeyBase64, where);
-            if (key != null)
-            {
-                if (script != null) throw new ArgumentException(where + name + " takes no Key; put the script, the number of keys, the keys, and the other arguments in Arguments.");
-                if (IsKeyless(name, spec)) throw new ArgumentException(where + name + " takes no key; send it without one and put any names it needs in Arguments.");
-                rest.Insert(KeyIndex(name, spec, rest), RedisKeyCodec.Encode(key));
-            }
-
-            List<ReadOnlyMemory<byte>> args = new List<ReadOnlyMemory<byte>>(rest.Count + 1);
-            args.Add(Encoding.UTF8.GetBytes(name));
-            foreach (byte[] a in rest) args.Add(a);
-
-            if (script != null)
-            {
-                if (args.Count < 3) throw new CommandException(RedisErrors.WrongArgumentCount(name.ToLowerInvariant()));
-                return script.Parse(new CommandArguments(args, true));
-            }
-
-            DataTypeCommand command = DataTypeCommandParser.Parse(args);
-            if (command.BlockTimeoutSeconds.HasValue)
-                throw new CommandNotAllowedException(name, "blocking commands (BLOCK) run only over RESP.");
-            return command;
+            return Prepare(request, index, source, false);
         }
 
         /// <summary>
@@ -615,14 +570,82 @@ namespace PepperX.Core.Services
 
         #region Private-Methods
 
+        private DataTypeCommand Prepare(CommandRequest request, int index, CommandSourceEnum source, bool ruled)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            string where = index < 0 ? String.Empty : "Commands[" + index + "]: ";
+            string text = (request.Command ?? String.Empty).Trim();
+            if (text.Length == 0) throw new ArgumentException(where + "Command is required.");
+            if (request.ScriptContext != null && (index >= 0 || !ruled)) throw new ArgumentException(where + "ScriptContext belongs to a transaction, or to a command that is sent by itself.");
+
+            bool base64 = ParseArgumentEncoding(request.ArgumentEncoding, where);
+            List<byte[]> rest = new List<byte[]>();
+
+            // "XGROUP CREATE" is accepted as the command name and its subcommand.
+            string[] words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            bool marked = words.Length > 1 && String.Equals(words[0], ScriptContextCommand, StringComparison.OrdinalIgnoreCase);
+            int first = marked ? 1 : 0;
+            string name = words[first].ToUpperInvariant();
+            for (int i = first + 1; i < words.Length; i++) rest.Add(Encoding.UTF8.GetBytes(words[i]));
+            if (marked && !_ScriptSpecs.ContainsKey(name)) throw new ArgumentException(where + ScriptContextCommand + " goes before a script or function call.");
+            if (marked && !ruled) throw new ArgumentException(where + ScriptContextCommand + " needs the rules in ScriptContext.");
+            if (!marked && ruled && _ScriptSpecs.ContainsKey(name)) throw new ArgumentException(where + name + " needs " + ScriptContextCommand + " before it when the request has a ScriptContext.");
+
+            string? reason;
+            if (_NotAllowed.TryGetValue(name, out reason)) throw new CommandNotAllowedException(name, reason);
+
+            DataTypeCommandSpec? script;
+            if (_ScriptSpecs.TryGetValue(name, out script)) CheckScriptsAllowed(name, source);
+
+            DataTypeCommandSpec? spec;
+            bool known = DataTypeCommandParser.TryGetSpec(name, out spec) && spec != null;
+            if (known && spec!.IsBlocking && name != "XREAD" && name != "XREADGROUP")
+                throw new CommandNotAllowedException(name, "blocking commands run only over RESP.");
+
+            if (request.Arguments != null)
+            {
+                for (int i = 0; i < request.Arguments.Count; i++) rest.Add(ArgumentBytes(request.Arguments[i], base64, where, i));
+            }
+
+            string? key = RequestKeys.Resolve(request.Key, request.KeyBase64, where);
+            if (key != null)
+            {
+                if (script != null) throw new ArgumentException(where + name + " takes no Key; put the script, the number of keys, the keys, and the other arguments in Arguments.");
+                if (IsKeyless(name, spec)) throw new ArgumentException(where + name + " takes no key; send it without one and put any names it needs in Arguments.");
+                rest.Insert(KeyIndex(name, spec, rest), RedisKeyCodec.Encode(key));
+            }
+
+            List<ReadOnlyMemory<byte>> args = new List<ReadOnlyMemory<byte>>(rest.Count + 1);
+            args.Add(Encoding.UTF8.GetBytes(name));
+            foreach (byte[] a in rest) args.Add(a);
+
+            if (script != null)
+            {
+                if (args.Count < 3) throw new CommandException(RedisErrors.WrongArgumentCount(name.ToLowerInvariant()));
+                return script.Parse(new CommandArguments(args, true));
+            }
+
+            DataTypeCommand command = DataTypeCommandParser.Parse(args);
+            if (command.BlockTimeoutSeconds.HasValue)
+                throw new CommandNotAllowedException(name, "blocking commands (BLOCK) run only over RESP.");
+            return command;
+        }
+
         private async Task<CommandReply> ExecuteAsync(string containerName, CommandRequest request, CommandSourceEnum source, ScriptReplyMemory? memory, CancellationToken token)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
-            DataTypeCommand command = Prepare(request, -1, source);
+            ScriptContext? rules = null;
+            if (request.ScriptContext != null)
+            {
+                rules = ParseRules(request.ScriptContext, source);
+                request.ScriptDenials = new ScriptDenials();
+            }
+            DataTypeCommand command = Prepare(request, -1, source, rules != null);
+            if (rules != null && !(command is ScriptCommand)) throw new ArgumentException("ScriptContext is only for a script or function call.");
             DataTypeContext context = await ContextAsync(containerName, true, source, token).ConfigureAwait(false);
             if (!(command is ScriptCommand)) return await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
 
-            AllowScripts(context, memory, token);
+            AllowScripts(context, rules, request.ScriptDenials, memory, token);
             // Only Closing ends the script when the caller leaves, because Memory mode cannot undo the writes it has made.
             return await command.ExecuteAsync(_Engine, context, CancellationToken.None).ConfigureAwait(false);
         }
@@ -635,13 +658,19 @@ namespace PepperX.Core.Services
             if (request.Commands.Count > limit)
                 throw new ArgumentException("The transaction has " + request.Commands.Count + " commands; the limit is " + limit + " (Resp.MaxTransactionCommands).");
 
+            ScriptContext? rules = null;
+            if (request.ScriptContext != null)
+            {
+                rules = ParseRules(request.ScriptContext, source);
+                request.ScriptDenials = new ScriptDenials();
+            }
             List<DataTypeCommand> commands = new List<DataTypeCommand>();
             for (int i = 0; i < request.Commands.Count; i++)
             {
                 CommandRequest entry = request.Commands[i] ?? throw new ArgumentException("Commands[" + i + "] is null.");
                 try
                 {
-                    commands.Add(Prepare(entry, i, source));
+                    commands.Add(Prepare(entry, i, source, rules != null));
                 }
                 catch (CommandException ex)
                 {
@@ -651,8 +680,9 @@ namespace PepperX.Core.Services
             }
 
             bool hasScripts = commands.Exists(command => command is ScriptCommand);
+            if (rules != null && !hasScripts) throw new ArgumentException("ScriptContext is only for a transaction that calls a script or function.");
             DataTypeContext context = await ContextAsync(containerName, true, source, token).ConfigureAwait(false);
-            if (hasScripts) AllowScripts(context, memory, token);
+            if (hasScripts) AllowScripts(context, rules, request.ScriptDenials, memory, token);
             DataTypeTransactionRequest transaction = new DataTypeTransactionRequest();
             if (request.Watch != null)
             {
@@ -679,10 +709,18 @@ namespace PepperX.Core.Services
             if (source != CommandSourceEnum.Mcp && !settings.AllowOnCommandInterface) throw new CommandNotAllowedException(name, "scripts run only over RESP (Resp.Scripting.AllowOnCommandInterface is false).");
         }
 
-        private void AllowScripts(DataTypeContext context, ScriptReplyMemory? memory, CancellationToken token)
+        private ScriptContext ParseRules(string json, CommandSourceEnum source)
+        {
+            // Its replies have no place for the list of refusals.
+            if (source == CommandSourceEnum.Mcp) throw new ArgumentException("ScriptContext is for REST and WebSockets only.");
+            CheckScriptsAllowed(ScriptContextCommand, source);
+            return ScriptContext.Parse(Encoding.UTF8.GetBytes(json));
+        }
+
+        private void AllowScripts(DataTypeContext context, ScriptContext? rules, ScriptDenials? denials, ScriptReplyMemory? memory, CancellationToken token)
         {
             ScriptContainerResolver resolver = new ScriptContainerResolver(context.Container);
-            context.Scripts = new ScriptAccess(Scripts!.Service, resolver);
+            context.Scripts = rules == null ? new ScriptAccess(Scripts!.Service, resolver) : new ScriptAccess(Scripts!.Service, resolver, rules, denials!);
             context.ContainerResolver = resolver;
             context.Closing = token;
             context.ScriptReplies = memory;

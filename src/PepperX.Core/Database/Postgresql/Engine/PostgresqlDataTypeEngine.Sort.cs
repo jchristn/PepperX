@@ -100,11 +100,11 @@ namespace PepperX.Core.Database.Postgresql
                             if (a.Text == null && b.Text == null) cmp = 0;
                             else if (a.Text == null) cmp = -1;
                             else if (b.Text == null) cmp = 1;
-                            else cmp = a.Text.AsSpan().SequenceCompareTo(b.Text);
+                            else cmp = SortText.Compare(a.Text, b.Text, request.Destination != null);
                         }
                         else
                         {
-                            cmp = a.Element.AsSpan().SequenceCompareTo(b.Element);
+                            cmp = SortText.Compare(a.Element, b.Element, request.Destination != null);
                         }
                     }
                     else

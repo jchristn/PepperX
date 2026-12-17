@@ -24,6 +24,7 @@ namespace PepperX.Core.Memory.Engine
         #region Private-Members
 
         private readonly MemoryEngineCore _Core;
+        private readonly bool _InGate;
 
         #endregion
 
@@ -33,9 +34,12 @@ namespace PepperX.Core.Memory.Engine
         /// Instantiate and attach to the store.
         /// </summary>
         /// <param name="core">Engine core.</param>
-        internal MemorySearchOperations(MemoryEngineCore core)
+        /// <param name="inGate">Whether the caller has entered the container as a reader of all of it, so that only the stripes
+        /// of keys are taken here.</param>
+        internal MemorySearchOperations(MemoryEngineCore core, bool inGate)
         {
             _Core = core ?? throw new ArgumentNullException(nameof(core));
+            _InGate = inGate;
             if (!core.InTransaction)
             {
                 core.Store.SearchIndexer = OnEntry;
@@ -63,7 +67,7 @@ namespace PepperX.Core.Memory.Engine
             if (container == null) return;
             foreach (string key in due)
             {
-                using (MemoryKeyLock held = await _Core.LockKeyAsync(context, key, false, token).ConfigureAwait(false))
+                using (MemoryKeyLock held = await LockKeyAsync(context, container, key, token).ConfigureAwait(false))
                 {
                     MemoryEntry? entry = _Core.Lookup(container, key);
                     SearchLoadedDocument? doc = entry == null ? null : Load(entry, _Core.ClockUnixMs);
@@ -79,7 +83,7 @@ namespace PepperX.Core.Memory.Engine
             MemoryContainer? container = _Core.FindContainer(context.Container);
             if (container == null) return docs;
             // Loading result documents reads them only: the stripes are shared unless a key needs lazy expiry.
-            using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, keys, token).ConfigureAwait(false))
+            using (MemoryMultiLock held = await LockKeysReadAsync(container, keys, token).ConfigureAwait(false))
             {
                 long now = _Core.ClockUnixMs;
                 foreach (string key in keys)
@@ -105,7 +109,7 @@ namespace PepperX.Core.Memory.Engine
             // vectors included, of up to 1,000 documents a query).
             List<ByteKey> wanted = new List<ByteKey>(hashFields.Count);
             foreach (string f in hashFields) wanted.Add(new ByteKey(Encoding.UTF8.GetBytes(f)));
-            using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, keys, token).ConfigureAwait(false))
+            using (MemoryMultiLock held = await LockKeysReadAsync(container, keys, token).ConfigureAwait(false))
             {
                 long now = _Core.ClockUnixMs;
                 foreach (string key in keys)
@@ -142,7 +146,7 @@ namespace PepperX.Core.Memory.Engine
             if (container == null) return;
             foreach (string key in documentKeys)
             {
-                using (MemoryKeyLock held = await _Core.LockKeyAsync(context, key, false, token).ConfigureAwait(false))
+                using (MemoryKeyLock held = await LockKeyAsync(context, container, key, token).ConfigureAwait(false))
                 {
                     MemoryEntry? entry = _Core.Lookup(container, key);
                     if (entry != null && _Core.Remove(container, entry)) _Core.PublishDeleted(container, entry, "del");
@@ -309,6 +313,17 @@ namespace PepperX.Core.Memory.Engine
             return doc;
         }
 
+        private Task<MemoryMultiLock> LockKeysReadAsync(MemoryContainer container, IReadOnlyList<string> keys, CancellationToken token)
+        {
+            return _InGate ? _Core.LockKeysReadInGateAsync(container, keys, token) : _Core.LockKeysReadAsync(container, keys, token);
+        }
+
+        private async Task<MemoryKeyLock> LockKeyAsync(DataTypeContext context, MemoryContainer container, string key, CancellationToken token)
+        {
+            if (_InGate) return await _Core.LockKeyInGateAsync(container, key, token).ConfigureAwait(false);
+            return await _Core.LockKeyAsync(context, key, false, token).ConfigureAwait(false);
+        }
+
         private async Task BuildAsync(DataTypeContext context, SearchIndexHandle handle, List<string> order, CancellationToken token)
         {
             MemoryContainer? container = _Core.FindContainer(context.Container);
@@ -325,7 +340,7 @@ namespace PepperX.Core.Memory.Engine
             long generation = handle.BeginBuild(keys.Count);
             if (keys.Count <= SynchronousBuildThreshold || _Core.InTransaction)
             {
-                await IndexKeysAsync(context, container, handle, keys, generation, token).ConfigureAwait(false);
+                await IndexKeysAsync(context, container, _InGate, handle, keys, generation, token).ConfigureAwait(false);
                 handle.EndBuild(generation);
                 return;
             }
@@ -335,7 +350,7 @@ namespace PepperX.Core.Memory.Engine
                 MemoryGateAudit.Detach();
                 try
                 {
-                    await IndexKeysAsync(background, container, handle, keys, generation, CancellationToken.None).ConfigureAwait(false);
+                    await IndexKeysAsync(background, container, false, handle, keys, generation, CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (Exception)
                 {
@@ -348,7 +363,7 @@ namespace PepperX.Core.Memory.Engine
             });
         }
 
-        private async Task IndexKeysAsync(DataTypeContext context, MemoryContainer container, SearchIndexHandle handle, List<string> keys, long generation, CancellationToken token)
+        private async Task IndexKeysAsync(DataTypeContext context, MemoryContainer container, bool inGate, SearchIndexHandle handle, List<string> keys, long generation, CancellationToken token)
         {
             foreach (string key in keys)
             {
@@ -359,7 +374,7 @@ namespace PepperX.Core.Memory.Engine
                 }
                 else
                 {
-                    using (MemoryKeyLock held = await _Core.Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
+                    using (MemoryKeyLock held = inGate ? await _Core.LockKeyInGateAsync(container, key, token).ConfigureAwait(false) : await _Core.Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
                     {
                         IndexOne(container, handle, key);
                     }

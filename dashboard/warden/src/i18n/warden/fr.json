@@ -828,7 +828,7 @@
       "scripting": "Scripts"
     },
     "sectionHelp": {
-      "scripting": "Scripts Lua et fonctions via RESP. Tant que enabled est désactivé, Warden refuse toutes les commandes de script. Chaque champ s'applique immédiatement. 0 dans maxConcurrentPerTenant ou maxDurationMs signifie la limite du nœud."
+      "scripting": "Scripts Lua et fonctions via RESP, ainsi que scripts et appels de fonctions via REST et WebSockets, qui nécessitent aussi le paramètre Resp.Scripting.AllowOnCommandInterface du nœud. MCP n'exécute aucun script. Tant que enabled est désactivé, Warden refuse toutes les commandes de script. Chaque champ s'applique immédiatement. 0 dans maxConcurrentPerTenant ou maxDurationMs signifie la limite du nœud."
     },
     "notPersisted": "Appliqué au serveur en cours d'exécution, mais le fichier de paramètres n'a pas pu être écrit ; la modification sera perdue au redémarrage.",
     "s3": {
@@ -899,6 +899,9 @@
     "unavailableTitle": "Plan de données indisponible",
     "unreachable": "Le plan de données REST de Warden à {{url}} n'a pas répondu. Vérifiez l'URL du plan de données sur la page de connexion et que Warden atteint un nœud PepperX.",
     "failed": "Le plan de données REST de Warden à {{url}} a répondu {{status}} : {{message}}"
+  },
+  "scripts": {
+    "notAllowed": "Warden ou le nœud a refusé le script. Les scripts nécessitent la permission Script, le paramètre scripting.enabled de Warden et le paramètre Resp.Scripting.AllowOnCommandInterface du nœud."
   },
   "setup": {
     "progress": "Progression de la configuration",

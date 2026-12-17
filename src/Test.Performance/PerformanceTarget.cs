@@ -112,6 +112,10 @@ namespace Test.Performance
             d["value-size-16k"] = T(0.5, null, 3);
             d["value-size-256k"] = T(0.5, null, 10);
             d["value-size-1m"] = T(0.5, null, 25);
+            // EVAL_SUPPORT_PLAN.md, Performance targets. bench/scripts.sh judges them with the shared path on and off.
+            d["script-cad-evalsha"] = T(0.6, null, null);
+            d["script-cad-mismatch"] = T(0.6, null, null);
+            d["script-bullmq"] = T(0.4, null, null);
             d["rest-command"] = T(null, 1, 5);
             d["rest-envelope-read"] = T(null, 1, 5);
             return d;

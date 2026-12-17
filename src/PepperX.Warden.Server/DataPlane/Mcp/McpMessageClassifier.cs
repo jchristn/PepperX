@@ -29,6 +29,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         /// </summary>
         public McpToolCatalog Catalog { get; }
 
+        private const string _ScriptsDenied = "MCP runs no scripts";
         private readonly RestSurface _Surface;
         private readonly string _TenantHint;
 
@@ -118,6 +119,11 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                 {
                     AuthorizationDecision raw = await AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
                     if (!raw.IsPermitted) return Router.Denied(message, context, scope, raw);
+                    if (scope.IsPayloadDependent && RestPayload.ConcernsScripts(message.Arguments!))
+                    {
+                        return Router.Denied(message, context, OperationScopeMap.Unmapped, _Surface.RecordDenial(context, OperationScopeMap.Unmapped, _ScriptsDenied));
+                    }
+
                     return McpOutcome.Send(McpReplyPlanEnum.None);
                 }
 

@@ -2,6 +2,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 {
     using System;
     using System.Collections.Generic;
+    using System.Threading;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
@@ -43,6 +44,21 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         public RequestContext? VersionDeleteContext { get; set; } = null;
 
         /// <summary>
+        /// The script call the node still has to report on, or null. <see cref="TakeScript"/> takes it once.
+        /// </summary>
+        public RestScriptCall? Script
+        {
+            get
+            {
+                return _Script;
+            }
+            set
+            {
+                _Script = value;
+            }
+        }
+
+        /// <summary>
         /// Whether list rows naming a backend container outside <see cref="Containers"/> are dropped.
         /// </summary>
         public bool DropUnmapped { get; set; } = true;
@@ -51,6 +67,17 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// Backend name to the tenant's view of the container, for every container the response may name. Never null.
         /// </summary>
         public Dictionary<string, RestContainerRef> Containers { get; } = new Dictionary<string, RestContainerRef>(StringComparer.Ordinal);
+
+        private RestScriptCall? _Script = null;
+
+        /// <summary>
+        /// Take <see cref="Script"/>, so that the response and the end of the request do not both audit it.
+        /// </summary>
+        /// <returns>The call, or null when there is none or it was taken.</returns>
+        public RestScriptCall? TakeScript()
+        {
+            return Interlocked.Exchange(ref _Script, null);
+        }
 
         /// <summary>
         /// Record a container the response may name.

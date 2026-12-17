@@ -78,7 +78,7 @@ namespace PepperX.Core.Responses
         /// <summary>
         /// <c>Resp.Scripting.SharedPathEnabled</c>: whether scripts that use only their declared keys run side by side in Memory mode. Live.
         /// </summary>
-        public bool SharedPathEnabled { get; set; } = true;
+        public bool SharedPathEnabled { get; set; } = false;
 
         /// <summary>
         /// <c>Resp.Scripting.FunctionDirectory</c>: Memory mode only: directory whose <c>.lua</c> files are loaded at the start. Set it in the settings file or with <c>PEPPERX_RESP_SCRIPTING_FUNCTION_DIRECTORY</c>. Needs a restart.

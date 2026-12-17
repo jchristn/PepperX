@@ -68,6 +68,32 @@ namespace PepperX.Core.Scripting
         public bool TouchesOnlyKeys { get; set; } = false;
 
         /// <summary>
+        /// Whether a script that touches only its keys may read whole values or ranges. Then it runs alone after all when its keys
+        /// hold much.
+        /// </summary>
+        public bool ReadsWholeValues { get; set; } = false;
+
+        /// <summary>
+        /// Whether such a script may read single elements of its keys.
+        /// </summary>
+        public bool ReadsElements { get; set; } = false;
+
+        /// <summary>
+        /// How many writes such a script can make at most.
+        /// </summary>
+        public int Writes { get; set; } = 0;
+
+        /// <summary>
+        /// How long the texts can be that such a script writes, apart from what its keys hold, in bytes.
+        /// </summary>
+        public long TextBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Set by the engine when a script that touches only its keys ran alone after all: why.
+        /// </summary>
+        public string? ExclusiveReason { get; set; } = null;
+
+        /// <summary>
         /// Whether the script may not write (<c>EVAL_RO</c>, the <c>no-writes</c> flag). Default false. Its write commands
         /// get an error reply.
         /// </summary>

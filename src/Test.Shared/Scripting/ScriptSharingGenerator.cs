@@ -200,7 +200,7 @@ namespace Test.Shared.Scripting
                 case 1: return call + "'SET', " + key + ", " + Pick("'v'", "ARGV[3]", "1") + ")";
                 case 2: return call + "'del', " + key + ", " + Key(depth, tame) + ")";
                 case 3: return call + "'mset', " + key + ", 'm', " + Key(depth, tame) + ", 'm')";
-                case 4: return call + "'rename', " + key + ", " + Key(depth, tame) + ")";
+                case 4: return call + Pick("'rename', ", "'lmove', ", "'smove', ") + key + ", " + Key(depth, tame) + ")";
                 case 5: return call + "'append', " + key + ", " + Key(depth, tame) + ")";
                 case 6: return call + "'mget', " + key + ")";
                 case 7: return call + "'exists', unpack(KEYS))";

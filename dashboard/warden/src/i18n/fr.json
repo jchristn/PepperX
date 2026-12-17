@@ -541,7 +541,9 @@
       "keyValue": "Clé",
       "active": "Joint",
       "stored": "Conservé uniquement dans cet onglet du navigateur et effacé à sa fermeture."
-    }
+    },
+    "exampleCommand": "Commande",
+    "exampleScript": "Script Lua"
   },
   "settings": {
     "title": "Paramètres",
@@ -671,6 +673,43 @@
       "max": "Doit être au plus {{max}}.",
       "policy": "Choisissez une politique d'éviction dans la liste.",
       "flags": "Utilisez uniquement les caractères d'indicateur listés."
+    },
+    "scriptingSection": "Scripts Lua",
+    "scriptingSectionHint": "Si les scripts et les fonctions s’exécutent, sur quels protocoles et avec quelles limites.",
+    "scriptingSaved": "Paramètres des scripts enregistrés",
+    "scriptingDirectory": "Répertoire des bibliothèques",
+    "scriptingAllowWarning": "Toute personne ayant accès à ces ports pourra alors exécuter du code sur ce nœud, dans les limites ci-dessous.",
+    "scriptingField": {
+      "Enabled": "Exécuter les scripts",
+      "AllowOnCommandInterface": "Autoriser sur REST et WebSockets",
+      "AllowOnMcp": "Autoriser sur MCP",
+      "SharedPathEnabled": "Exécuter en parallèle",
+      "MaxDurationMs": "Durée maximale (ms)",
+      "BusyReplyThresholdMs": "Répondre BUSY après (ms)",
+      "MaxConcurrent": "Scripts simultanés",
+      "MaxCommandsPerScript": "Commandes par script",
+      "MaxMemoryBytes": "Mémoire par script (octets)",
+      "MaxTotalMemoryBytes": "Mémoire de tous les scripts (octets)",
+      "MaxScriptBytes": "Taille maximale d’un script (octets)",
+      "MaxReplyDepth": "Profondeur maximale de la réponse",
+      "MaxCachedScripts": "Scripts en cache",
+      "MaxCacheBytes": "Mémoire du cache (octets)"
+    },
+    "scriptingHint": {
+      "Enabled": "Désactivé, retire EVAL, FCALL, SCRIPT et FUNCTION de ce nœud.",
+      "AllowOnCommandInterface": "Permet aussi à ce tableau de bord d’exécuter des scripts.",
+      "AllowOnMcp": "Un agent IA pourrait alors écrire et exécuter du code sur les données stockées.",
+      "SharedPathEnabled": "Mode Memory : les scripts qui n'utilisent que leurs clés déclarées ne s'attendent pas. Désactivé par défaut.",
+      "MaxDurationMs": "Un script plus long est arrêté. 0 signifie sans limite.",
+      "BusyReplyThresholdMs": "En mode Memory, les autres clients reçoivent BUSY quand un script dure plus longtemps. 0 signifie jamais.",
+      "MaxConcurrent": "0 signifie le nombre de processeurs.",
+      "MaxCommandsPerScript": "Un script qui appelle plus de commandes est arrêté.",
+      "MaxMemoryBytes": "Un script qui a besoin de plus est arrêté.",
+      "MaxTotalMemoryBytes": "Les scripts attendent ou échouent s’ils ont besoin de plus à eux tous.",
+      "MaxScriptBytes": "Le plus grand code source qu’un client peut envoyer.",
+      "MaxReplyDepth": "Le niveau d’imbrication maximal des tableaux d’une réponse.",
+      "MaxCachedScripts": "Scripts conservés pour EVALSHA. Les plus anciens partent en premier.",
+      "MaxCacheBytes": "Scripts compilés et, séparément, bibliothèques de fonctions."
     }
   },
   "setup": {
@@ -769,6 +808,30 @@
     "false": "(faux)",
     "emptyArray": "(tableau vide)",
     "emptyMap": "(table vide)"
+  },
+  "scripts": {
+    "title": "Scripts Lua",
+    "help": "Exécutez un script ou une fonction sur le conteneur {{container}}. Il n’accède qu’à ce conteneur.",
+    "kind": "Exécuter",
+    "kindScript": "Un script",
+    "kindFunction": "Une fonction d’une bibliothèque",
+    "readOnly": "Lecture seule (refuse les écritures)",
+    "source": "Script",
+    "sourceHint": "Ctrl+Entrée ou Cmd+Entrée exécute le script.",
+    "functionName": "Fonction",
+    "functionHint": "Les bibliothèques se chargent par RESP avec FUNCTION LOAD.",
+    "keys": "Clés",
+    "arguments": "Arguments",
+    "linesHint": "Un par ligne.",
+    "run": "Exécuter le script",
+    "notAllowed": "Ce nœud n’exécute pas de scripts depuis le tableau de bord ni par REST. Autorisez-les dans la section Scripts Lua :",
+    "allowLink": "Autoriser les scripts dans les paramètres",
+    "libraries": "Bibliothèques de fonctions",
+    "librariesHint": "Chargées par RESP avec FUNCTION LOAD, et affichées ici en lecture seule.",
+    "functions": "Fonctions",
+    "viewSource": "Voir le code",
+    "noLibraries": "Aucune bibliothèque n’est chargée.",
+    "off": "Ce nœud n’exécute pas de scripts."
   },
   "editor": {
     "newValue": "Nouvelle valeur",
@@ -1068,7 +1131,9 @@
       "transactions": "Transactions",
       "pubsub": "Pub/Sub",
       "command": "Commande",
-      "transaction": "Transaction"
+      "transaction": "Transaction",
+      "scripts": "Scripts Lua",
+      "script": "Script Lua"
     }
   },
   "restart": {

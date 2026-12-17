@@ -76,6 +76,20 @@ namespace PepperX.Core.Scripting.Host
             Policy = _SingleContainer;
         }
 
+        /// <summary>
+        /// Instantiate for a caller with rules, whose scripts stay in one container.
+        /// </summary>
+        /// <param name="service">Service.</param>
+        /// <param name="resolver">Finds that container only.</param>
+        /// <param name="context">Rules.</param>
+        /// <param name="denials">Receives refused commands.</param>
+        internal ScriptAccess(ScriptService service, IDataTypeContainerResolver resolver, ScriptContext context, ScriptDenials denials) : this(service, resolver)
+        {
+            Context = context ?? throw new ArgumentNullException(nameof(context));
+            Denials = denials ?? throw new ArgumentNullException(nameof(denials));
+            Policy = new SingleContainerScriptPolicy(context);
+        }
+
         #endregion
     }
 }

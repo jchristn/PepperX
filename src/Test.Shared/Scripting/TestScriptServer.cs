@@ -17,9 +17,6 @@ namespace Test.Shared.Scripting
     {
         #region Internal-Members
 
-        /// <summary>Whether memory is over the limit.</summary>
-        internal bool OverMemoryLimit { get; set; } = false;
-
         /// <summary>What <c>INFO</c> does in place of replying, or null.</summary>
         internal Func<CancellationToken, Task>? OnInfo { get; set; } = null;
 
@@ -32,12 +29,6 @@ namespace Test.Shared.Scripting
         #endregion
 
         #region Public-Methods
-
-        /// <inheritdoc/>
-        public bool IsOverMemoryLimit()
-        {
-            return OverMemoryLimit;
-        }
 
         /// <inheritdoc/>
         public async Task<CommandReply> ExecuteAsync(RespCommandSpec spec, IReadOnlyList<byte[]> args, IScriptSession session, CancellationToken token = default)

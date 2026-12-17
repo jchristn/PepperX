@@ -27,6 +27,12 @@ namespace PepperX.Core.Memory.Engine
             }
         }
 
+        /// <inheritdoc />
+        public bool IsOverMemoryLimit { get; internal set; } = false;
+
+        /// <inheritdoc />
+        public bool CanRestart { get; internal set; } = false;
+
         /// <summary>
         /// Whether the script is a function of a library.
         /// </summary>
@@ -241,7 +247,7 @@ namespace PepperX.Core.Memory.Engine
             if (command.Spec.IsWrite)
             {
                 if (_Request.ReadOnly) throw new CommandException(RedisErrors.WriteInReadOnlyScript);
-                if (!_HasWritten && !_Request.AllowOom && IsDenyOom(command) && _Store.Accountant.UsedBytes > _Store.MaxMemoryBytes)
+                if (!_HasWritten && !_Request.AllowOom && IsDenyOom(command) && IsOverMemoryLimit)
                     throw new CommandException(RedisErrors.OutOfMemory);
 
                 // From here on the script may go over the limit: it cannot be undone, so it must be able to finish.

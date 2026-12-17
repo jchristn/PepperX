@@ -828,7 +828,7 @@
       "scripting": "Skripte"
     },
     "sectionHelp": {
-      "scripting": "Lua-Skripte und Funktionen über RESP. Solange enabled ausgeschaltet ist, lehnt Warden jeden Skriptbefehl ab. Alle Felder hier gelten sofort. 0 bei maxConcurrentPerTenant oder maxDurationMs bedeutet das Limit des Knotens."
+      "scripting": "Lua-Skripte und Funktionen über RESP sowie Skripte und Funktionsaufrufe über REST und WebSockets, für die der Knoten außerdem die Einstellung Resp.Scripting.AllowOnCommandInterface braucht. MCP führt keine Skripte aus. Solange enabled ausgeschaltet ist, lehnt Warden jeden Skriptbefehl ab. Alle Felder hier gelten sofort. 0 bei maxConcurrentPerTenant oder maxDurationMs bedeutet das Limit des Knotens."
     },
     "notPersisted": "Auf den laufenden Server angewendet, aber die Einstellungsdatei konnte nicht geschrieben werden; die Änderung geht beim Neustart verloren.",
     "s3": {
@@ -899,6 +899,9 @@
     "unavailableTitle": "Datenebene nicht verfügbar",
     "unreachable": "Die REST-Datenebene von Warden unter {{url}} hat nicht geantwortet. Prüfen Sie die Datenebenen-URL auf der Anmeldeseite und ob Warden einen PepperX-Knoten erreicht.",
     "failed": "Die REST-Datenebene von Warden unter {{url}} antwortete mit {{status}}: {{message}}"
+  },
+  "scripts": {
+    "notAllowed": "Warden oder der Knoten hat das Skript abgelehnt. Skripte brauchen die Berechtigung Script, die Warden-Einstellung scripting.enabled und die Knoteneinstellung Resp.Scripting.AllowOnCommandInterface."
   },
   "setup": {
     "progress": "Einrichtungsfortschritt",

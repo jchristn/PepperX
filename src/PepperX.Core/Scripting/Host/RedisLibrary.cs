@@ -185,7 +185,8 @@ namespace PepperX.Core.Scripting.Host
             {
                 // The first word of an error is its code. A leading '-' belongs to the protocol.
                 if (text.StartsWith('-')) text = text.Substring(1);
-                if (!text.Contains(' ')) text = "ERR " + text;
+                text = ScriptReplies.ErrorText(text);
+                if (!text.Contains(' ')) text = "ERR " + text.TrimStart('\r', '\n');
                 budget.ChargeString(text.Length);
             }
             return new ValueTask<int>(context.Return(ScriptReplies.Single(field, text, budget)));
@@ -223,9 +224,7 @@ namespace PepperX.Core.Scripting.Host
             }
             ScriptRun run = Run(context);
             if (!run.AllowLog) return new ValueTask<int>(context.Return());
-            // One script cannot use up what all scripts may log.
-            if (++run.Messages < _MaxMessages) run.Server.Log(number, run.Script.Label, message.ToString());
-            else if (run.Messages == _MaxMessages) run.Server.Log(3, run.Script.Label, "the script logged " + _MaxMessages + " messages; the rest is dropped");
+            run.Log(number, message.ToString());
             return new ValueTask<int>(context.Return());
         }
 

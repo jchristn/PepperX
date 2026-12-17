@@ -11,6 +11,7 @@ namespace PepperX.Server.Api.Rest
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
     using PepperX.Core.Requests;
+    using PepperX.Core.Scripting.Host;
     using PepperX.Core.Services;
     using WatsonWebserver;
     using WatsonWebserver.Core;
@@ -93,7 +94,16 @@ namespace PepperX.Server.Api.Rest
                 body.Key = key;
                 body.KeyBase64 = null;
 
-                using (CommandJson reply = await dataTypes.ExecuteJsonAsync(container, body, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false))
+                CommandJson? reply = null;
+                try
+                {
+                    reply = await dataTypes.ExecuteJsonAsync(container, body, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    AddDenials(request, body.ScriptDenials);
+                }
+                using (reply)
                 {
                     return await SendJsonAsync(request, reply.Json).ConfigureAwait(false);
                 }
@@ -108,7 +118,16 @@ namespace PepperX.Server.Api.Rest
                 string container = RouteHelpers.Container(request);
                 TransactionRequest body = Body<TransactionRequest>(request);
 
-                using (CommandJson result = await dataTypes.TransactionJsonAsync(container, body, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false))
+                CommandJson? result = null;
+                try
+                {
+                    result = await dataTypes.TransactionJsonAsync(container, body, CommandSourceEnum.Rest, request.CancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    AddDenials(request, body.ScriptDenials);
+                }
+                using (result)
                 {
                     return await SendJsonAsync(request, result.Json).ConfigureAwait(false);
                 }
@@ -133,6 +152,12 @@ namespace PepperX.Server.Api.Rest
             {
                 throw new ArgumentException("The request body is not valid JSON for this route: " + ex.Message);
             }
+        }
+
+        private static void AddDenials(ApiRequest request, ScriptDenials? denials)
+        {
+            // Errors carry it too.
+            if (denials != null) request.Http.Response.Headers.Add(ScriptDenialEntry.Header, ScriptDenialEntry.TakeJson(denials));
         }
 
         private static async Task<object> SendJsonAsync(ApiRequest request, byte[] json)

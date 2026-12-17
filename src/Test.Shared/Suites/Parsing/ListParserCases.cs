@@ -148,11 +148,6 @@ namespace Test.Shared.Suites.Parsing
                     new string[] { "BLMOVEM", k, d, "LEFT", "RIGHT", "-1", "COUNT", "1", "OBO" }
                 };
                 foreach (string[] a in all) await r.SameError(a);
-
-                string l = r.Key("l");
-                await r.Run("RPUSH", l, "a");
-                await r.SameError("LINDEX", l, "x");
-                await r.SameError("LSET", l, "x", "b");
             }));
 
             cases.Add(ParserKit.Diff("T-PRS-LST-03", "Option forms Redis accepts parse", async r =>

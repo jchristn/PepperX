@@ -69,6 +69,9 @@ namespace Test.Performance
             list.Add(RestCommand());
             list.Add(RestEnvelopeRead());
             list.Add(MixedProtocol());
+            list.Add(RestPut());
+            list.Add(S3Put());
+            list.AddRange(ScriptWorkloadCatalog.All());
             return list;
         }
 
@@ -875,6 +878,45 @@ namespace Test.Performance
                     return 1;
                 }
             };
+        }
+
+        private static Workload RestPut()
+        {
+            return new Workload
+            {
+                Name = "rest-put-1k",
+                Description = "PUT /object of 1 KiB over 1,000 keys",
+                RedisComparable = false,
+                UsesRest = true,
+                RestOnly = true,
+                SetupAsync = (ctx, t) => LoadStrings(ctx, "first", 1, t), // The first write over RESP creates the container.
+                OperationAsync = (ctx, w, t) => PutObjectAsync(ctx, w, "/v1.0/containers/" + _RestContainer + "/object?key=" + Uri.EscapeDataString(ctx.KeyText("rp", w.Uniform(1000))), t)
+            };
+        }
+
+        private static Workload S3Put()
+        {
+            return new Workload
+            {
+                Name = "s3-put-1k",
+                Description = "S3 PutObject (anonymous) of 1 KiB over 1,000 keys",
+                RedisComparable = false,
+                UsesS3 = true,
+                RestOnly = true,
+                SetupAsync = (ctx, t) => LoadStrings(ctx, "first", 1, t), // The first write over RESP creates the container.
+                OperationAsync = (ctx, w, t) => PutObjectAsync(ctx, w, ctx.Target.S3BaseUrl + "/" + _RestContainer + "/" + Uri.EscapeDataString(ctx.KeyText("sp", w.Uniform(1000))), t)
+            };
+        }
+
+        private static async Task<int> PutObjectAsync(WorkloadContext ctx, WorkerState w, string url, CancellationToken token)
+        {
+            using (ByteArrayContent content = new ByteArrayContent(_Value1K))
+            using (HttpResponseMessage response = await ctx.Http!.PutAsync(url, content, token).ConfigureAwait(false))
+            {
+                await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode) w.Errors++;
+            }
+            return 1;
         }
 
         private static Workload RestEnvelopeRead()

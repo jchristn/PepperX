@@ -80,7 +80,15 @@ namespace PepperX.Core.Scripting
                 string text = Encoding.Latin1.GetString(source);
                 Prototype prototype = state.LoadCore(text.AsSpan(), "@" + name).Proto;
                 List<Token> tokens = ScriptReachAnalyzer.Scan(state, text);
-                CompiledScript script = new CompiledScript(name, prototype, ScriptReachAnalyzer.Analyze(state, tokens), exclusiveReason ?? ScriptSharingAnalyzer.Analyze(state, tokens));
+                ScriptSharing sharing = exclusiveReason != null ? new ScriptSharing { ExclusiveReason = exclusiveReason } : ScriptSharingAnalyzer.Analyze(state, tokens);
+                CompiledScript script = new CompiledScript(name, prototype, ScriptReachAnalyzer.Analyze(state, tokens), sharing.ExclusiveReason)
+                {
+                    ReadsWholeValues = sharing.ReadsWholeValues,
+                    LoopsOverArguments = sharing.LoopsOverArguments,
+                    ReadsElements = sharing.ReadsElements,
+                    Writes = sharing.Writes,
+                    BuildsTexts = sharing.BuildsTexts
+                };
                 reusable = true;
                 return script;
             }
