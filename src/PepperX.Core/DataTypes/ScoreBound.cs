@@ -41,7 +41,7 @@ namespace PepperX.Core.DataTypes
 
         /// <summary>
         /// Parse a bound the way Redis's <c>zslParseRange</c> does: an optional <c>(</c>, then a number
-        /// accepted by <c>strtod</c> consuming the rest of the argument, not NaN.
+        /// accepted by <c>strtod</c> consuming the rest of the argument, not NaN. The argument ends at a NUL, as a C string does.
         /// </summary>
         /// <param name="arg">Argument bytes.</param>
         /// <param name="bound">Parsed bound.</param>
@@ -49,6 +49,8 @@ namespace PepperX.Core.DataTypes
         public static bool TryParse(ReadOnlySpan<byte> arg, out ScoreBound bound)
         {
             bound = default(ScoreBound);
+            int end = arg.IndexOf((byte)0);
+            if (end >= 0) arg = arg.Slice(0, end);
             bool exclusive = arg.Length > 0 && arg[0] == '(';
             ReadOnlySpan<byte> number = exclusive ? arg.Slice(1) : arg;
             double value;

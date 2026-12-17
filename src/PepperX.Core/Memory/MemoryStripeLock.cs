@@ -4,6 +4,7 @@ namespace PepperX.Core.Memory
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Exceptions;
 
     /// <summary>
     /// One stripe of <see cref="MemoryLockTable"/>: an async reader-writer lock (archive/WARDEN_PLAN.md PF5). Read-only
@@ -73,6 +74,7 @@ namespace PepperX.Core.Memory
         private LinkedList<MemoryStripeWaiter>? _Writers = null;
         private LinkedList<MemoryStripeWaiter>? _Readers = null;
         private bool _WriterReleased = false;
+        private MemoryScriptHold? _Hold = null;
 
         #endregion
 
@@ -93,11 +95,14 @@ namespace PepperX.Core.Memory
         /// Take the lock exclusively.
         /// </summary>
         /// <param name="token">Cancellation token; a caller canceled while waiting never holds the lock.</param>
+        /// <param name="leavesWhenBusy">Whether a script that holds the lock too long ends the wait with a
+        /// <see cref="ScriptBusyException"/>.</param>
+        /// <param name="containerId">The caller's container, or null.</param>
         /// <returns>A task that completes when the caller holds the lock (already completed when it was free).</returns>
-        internal Task WaitAsync(CancellationToken token)
+        internal Task WaitAsync(CancellationToken token, bool leavesWhenBusy = false, string? containerId = null)
         {
             if (Interlocked.CompareExchange(ref _State, _WriterHeld, 0) == 0) return Task.CompletedTask;
-            return Enqueue(true, null, token);
+            return Enqueue(true, null, leavesWhenBusy, token, containerId);
         }
 
         /// <summary>
@@ -112,19 +117,22 @@ namespace PepperX.Core.Memory
         {
             ArgumentNullException.ThrowIfNull(work);
             if (Interlocked.CompareExchange(ref _State, _WriterHeld, 0) == 0) return _Granted;
-            return Enqueue(true, work, token);
+            return Enqueue(true, work, true, token);
         }
 
         /// <summary>
         /// Take the lock shared.
         /// </summary>
         /// <param name="token">Cancellation token; a caller canceled while waiting never holds the lock.</param>
+        /// <param name="leavesWhenBusy">Whether a script that holds the lock too long ends the wait with a
+        /// <see cref="ScriptBusyException"/>.</param>
+        /// <param name="containerId">The caller's container, or null.</param>
         /// <returns>A task that completes when the caller holds the lock (already completed when no writer holds or
         /// waits for it).</returns>
-        internal Task WaitReadAsync(CancellationToken token)
+        internal Task WaitReadAsync(CancellationToken token, bool leavesWhenBusy = false, string? containerId = null)
         {
             if (TryEnterReadFast()) return Task.CompletedTask;
-            return Enqueue(false, null, token);
+            return Enqueue(false, null, leavesWhenBusy, token, containerId);
         }
 
         /// <summary>
@@ -259,9 +267,63 @@ namespace PepperX.Core.Memory
             }
         }
 
+        /// <summary>
+        /// Say which script holds the lock, or that none does. The caller holds it exclusively.
+        /// </summary>
+        /// <param name="hold">The script's hold, or null.</param>
+        internal void SetHold(MemoryScriptHold? hold)
+        {
+            lock (_Sync)
+            {
+                _Hold = hold;
+                if (hold != null && ((_Writers != null && _Writers.Count > 0) || (_Readers != null && _Readers.Count > 0))) hold.Arm();
+            }
+        }
+
+        /// <summary>
+        /// Send the callers away that do not wait for a slow script; they get a <see cref="ScriptBusyException"/>.
+        /// </summary>
+        /// <param name="hold">The script's hold. Nothing happens when it is no longer the one that holds the lock.</param>
+        internal void RefuseWaiters(MemoryScriptHold hold)
+        {
+            List<MemoryStripeWaiter> refused = new List<MemoryStripeWaiter>();
+            lock (_Sync)
+            {
+                if (!ReferenceEquals(_Hold, hold)) return;
+                Take(_Writers, _WritersWaiting, refused);
+                Take(_Readers, _ReadersWaiting, refused);
+            }
+
+            foreach (MemoryStripeWaiter waiter in refused)
+            {
+                waiter.Registration.Unregister();
+                waiter.Source.TrySetException(hold.Busy(waiter.ContainerId));
+            }
+        }
+
         #endregion
 
         #region Private-Methods
+
+        // The caller holds _Sync.
+        private void Take(LinkedList<MemoryStripeWaiter>? queue, int waitingBit, List<MemoryStripeWaiter> refused)
+        {
+            if (queue == null) return;
+            LinkedListNode<MemoryStripeWaiter>? node = queue.First;
+            while (node != null)
+            {
+                LinkedListNode<MemoryStripeWaiter>? next = node.Next;
+                if (node.Value.LeavesWhenBusy)
+                {
+                    queue.Remove(node);
+                    refused.Add(node.Value);
+                }
+
+                node = next;
+            }
+
+            if (refused.Count > 0 && queue.Count == 0) Interlocked.And(ref _State, ~waitingBit);
+        }
 
         private bool TryEnterReadFast()
         {
@@ -273,13 +335,19 @@ namespace PepperX.Core.Memory
             }
         }
 
-        private Task<bool> Enqueue(bool writer, MemoryStripeWork? work, CancellationToken token)
+        private Task<bool> Enqueue(bool writer, MemoryStripeWork? work, bool leavesWhenBusy, CancellationToken token, string? containerId = null)
         {
             if (token.IsCancellationRequested) return Task.FromCanceled<bool>(token);
 
-            MemoryStripeWaiter waiter = new MemoryStripeWaiter(this, writer, work);
+            MemoryStripeWaiter waiter = new MemoryStripeWaiter(this, writer, work) { LeavesWhenBusy = leavesWhenBusy, ContainerId = containerId };
             lock (_Sync)
             {
+                if (leavesWhenBusy && _Hold != null)
+                {
+                    if (_Hold.IsBusy) return Task.FromException<bool>(_Hold.Busy(containerId));
+                    _Hold.Arm();
+                }
+
                 if (writer)
                 {
                     if (_Writers == null) _Writers = new LinkedList<MemoryStripeWaiter>();

@@ -15,6 +15,9 @@ internal enum LuaAbortReason
     Deadline,
     Memory,
     Requested,
+
+    /// <summary>The script ran too long for the locks it holds, and will run again with others.</summary>
+    Preempted,
 }
 
 /// <summary>Raised when a limit stops a script. Scripts cannot catch it.</summary>
@@ -41,6 +44,7 @@ internal sealed class LuaBudget
     long threshold = long.MaxValue;
     long limit = long.MaxValue;
     long deadline = long.MaxValue;
+    long preemptAt = long.MaxValue;
     CancellationToken token;
     volatile LuaAbortReason requested;
     internal readonly List<LuaState> Resumed = [];
@@ -103,6 +107,7 @@ internal sealed class LuaBudget
         requested = LuaAbortReason.None;
         token = default;
         deadline = long.MaxValue;
+        preemptAt = long.MaxValue;
         limit = long.MaxValue;
         threshold = long.MaxValue;
         ticks = Slice;
@@ -136,6 +141,31 @@ internal sealed class LuaBudget
         unwoundAt = allocated;
         Unwound = true;
         return true;
+    }
+
+    /// <summary>
+    /// Stop the script with <see cref="LuaAbortReason.Preempted"/> when it runs longer than this, unless
+    /// <see cref="EndPreemption"/> comes first.
+    /// </summary>
+    internal void Preempt(TimeSpan time)
+    {
+        preemptAt = Stopwatch.GetTimestamp() + (long)(time.TotalSeconds * Stopwatch.Frequency);
+        ticks = Slice / 10;
+    }
+
+    /// <summary>
+    /// The script is about to do what cannot be undone, so it can no longer be preempted. This is the last time, for a script that
+    /// is late or has used more memory than this.
+    /// </summary>
+    internal void EndPreemption(long mostBytes)
+    {
+        if (preemptAt == long.MaxValue)
+            return;
+        if (Reason == LuaAbortReason.None && used - baseline > mostBytes)
+            preemptAt = 0;
+        CheckLimits();
+        preemptAt = long.MaxValue;
+        ticks = Slice;
     }
 
     /// <summary>Stops the running script from another thread.</summary>
@@ -215,6 +245,8 @@ internal sealed class LuaBudget
                 Reason = LuaAbortReason.Requested;
             else if (Stopwatch.GetTimestamp() >= deadline)
                 Reason = LuaAbortReason.Deadline;
+            else if (preemptAt != long.MaxValue && Stopwatch.GetTimestamp() >= preemptAt)
+                Reason = LuaAbortReason.Preempted;
         }
         if (Reason != LuaAbortReason.None)
         {
@@ -222,7 +254,8 @@ internal sealed class LuaBudget
             ticks = -1;
             throw new LuaAbortException(Reason);
         }
-        ticks = Slice;
+        // A short budget needs more frequent checks.
+        ticks = preemptAt == long.MaxValue ? Slice : Slice / 10;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

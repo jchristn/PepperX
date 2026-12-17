@@ -251,6 +251,20 @@ HINCRBYFLOAT {p}h i 1
 HINCRBYFLOAT {p}h i 0.5
 HGETALL {p}h
 ");
+            P(cases, "T-HSH-71", "HINCRBYFLOAT adds decimals and long integers exactly, and never writes an exponent", @"
+HINCRBYFLOAT {p}h a 0.1
+HINCRBYFLOAT {p}h a 0.2
+HSET {p}h b 10
+HINCRBYFLOAT {p}h b 0.1
+HINCRBYFLOAT {p}h b -10
+HINCRBYFLOAT {p}h c 9223372036854775797
+HINCRBYFLOAT {p}h c 10
+HINCRBYFLOAT {p}h d 1e-300
+HSET {p}h e 999999999999999999999
+HINCRBYFLOAT {p}h e 1
+HINCRBYFLOAT {p}h f 1e20
+HGETALL {p}h
+");
             P(cases, "T-HSH-24", "HINCRBYFLOAT errors", @"
 HSET {p}h s abc n 1 sp "" 1""
 HINCRBYFLOAT {p}h s 1

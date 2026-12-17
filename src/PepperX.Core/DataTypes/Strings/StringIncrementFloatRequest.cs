@@ -26,6 +26,15 @@ namespace PepperX.Core.DataTypes.Strings
 
         #endregion
 
+        #region Internal-Members
+
+        /// <summary>
+        /// The amount as the client wrote it, or null. It keeps the digits that <see cref="Delta"/> cannot hold.
+        /// </summary>
+        internal byte[]? DeltaText { get; set; } = null;
+
+        #endregion
+
         #region Public-Methods
 
         /// <inheritdoc/>

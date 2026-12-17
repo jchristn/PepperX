@@ -55,8 +55,15 @@ namespace PepperX.Core.Scripting
         /// </summary>
         internal ScriptDefinition? Prepared { get; set; } = null;
 
-        /// <summary>Whether the script in <see cref="Prepared"/> runs with the locks of its keys, and not alone in its database.</summary>
-        internal bool IsShared { get; set; } = false;
+        /// <summary>
+        /// Why the script runs alone in its container in Memory mode, or null when it holds only the keys it declares.
+        /// </summary>
+        internal string? ExclusiveReason { get; set; } = "it is not prepared";
+
+        /// <summary>
+        /// Whether the script holds only the keys it declares.
+        /// </summary>
+        internal bool IsShared => ExclusiveReason == null;
 
         /// <summary>The transaction that the script is part of, or null.</summary>
         internal ScriptBatch? Batch { get; set; } = null;

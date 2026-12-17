@@ -42,9 +42,9 @@ filled in as each item lands.
   `Resp.Scripting.Enabled` false removes the commands.
 - **`PEPPERX.SCRIPTCONTEXT` and `PEPPERX.SCRIPTDENIALS`**, with which a proxy such as PepperX.Warden limits what the scripts of a
   connection may do: containers, commands, channels, run time. See `docs/RESP_API.md`.
-- **Scripts that use only their declared keys run side by side** in Memory mode. PepperX decides from the source whether a script can touch
-  anything but `KEYS`; the lock scripts of redis-py and node-redlock qualify. Other scripts still hold their container.
-  `Resp.Scripting.SharedPathEnabled` false turns this off. See `docs/RESP_API.md`.
+- **Scripts that use only their declared keys can run beside other commands** in Memory mode. This is off by default:
+  `Resp.Scripting.SharedPathEnabled` turns it on. PepperX decides from the source whether a script is small and can touch nothing but
+  `KEYS`; the lock scripts of redis-py and node-redlock qualify. Other scripts hold their container. See `docs/RESP_API.md`.
 - **Lua scripts and functions through PepperX.Warden**, over RESP and off by default (`scripting.enabled`). A script may run the commands
   that its caller may send directly, except the `PUBSUB` subcommands and `INFO`. Each tenant has its own scripts and libraries, which go
   when the tenant is deleted or nuked. New: the resource type `Script`, the audit event `ScriptManaged`, and the audit field `details`.
@@ -55,6 +55,7 @@ filled in as each item lands.
 - The Warden dashboard has the script editor, the scripting settings of the node, the library list, and script snippets.
 - Scripting settings in the settings API, the environment (`PEPPERX_RESP_SCRIPTING_*`), and the dashboard, which also has a script
   editor and a list of the function libraries (`GET /v1.0/admin/functions`).
+- A compatibility matrix for client libraries that use Lua scripts: `tests/ScriptClientMatrix.sh`. `SUNIONCARD` accepts `APPROX`.
 - **Benchmarks for Lua scripts.** `bench/scripts.sh` compares scripts with Redis 8.12.1 in Memory mode, measures what scripting costs
   ordinary commands and other clients, and counts round trips to PostgreSQL in Durable mode. See `bench/README.md`.
 - SDK helpers: `EvalAsync`, `EvalShaAsync`, `FCallAsync` (C#); `eval`, `evalSha`, `fcall` (JavaScript); `eval`, `evalsha`, `fcall` (Python).
@@ -79,6 +80,17 @@ filled in as each item lands.
   whichever node it was deleted: every write failed, and reads returned nil. They now use the new container, also in `MULTI` and scripts.
   Blocked commands go on waiting in the new container, and `EXEC` returns nil when the container of a watched key was deleted. Assigning
   or clearing a container's RESP database index moves open connections too.
+- **Memory mode: a `PUT` with `If-Match` beside `INCR` or `MULTI` could overwrite a newer value**, and a `GET` could return a new body with the
+  old ETag and size.
+- **Warden: when several connections selected a new database at the same moment, some got `NOPERM`** and stayed in the old one. They now wait
+  until it is created.
+- `INCRBYFLOAT` and `HINCRBYFLOAT` add in decimal, keep 64-bit integers exact, and never store an exponent.
+- Memory mode: `SCAN`, `HSCAN`, `SSCAN`, and `ZSCAN` honor `COUNT` for small collections, and their cursors fit in 32 bits. `BZMOVE` from a key
+  to itself returns at once.
+- **Durable mode: a command or `MULTI` that was only waiting for its locks could fail with `ERR 40P01: deadlock detected`.** It is tried again.
+- `LSET` and `LINDEX` look at the key before the index, and score bounds and `SORT ... ALPHA` without `STORE` end at a NUL, as in Redis.
+- **Memory mode: `MULTI` with `RENAME` or time series writes could lose the compaction rules** of linked series when it raced with changes to
+  them.
 - **Memory mode: REST and S3 writes ignored the lock that a container-wide operation holds**, so an update could be lost. They
   now respect it. Two faults of that lock are fixed as well: a canceled writer could let two holders in at once, and steady
   writers could keep readers waiting.

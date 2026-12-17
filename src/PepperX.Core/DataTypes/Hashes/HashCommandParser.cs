@@ -242,7 +242,7 @@ namespace PepperX.Core.DataTypes.Hashes
         {
             double delta = args.Double(3);
             if (Double.IsInfinity(delta)) throw new CommandException(NanOrInfinity);
-            HashIncrementFloatRequest request = new HashIncrementFloatRequest { Key = args.Key(1), Field = args.Bytes(2), Delta = delta };
+            HashIncrementFloatRequest request = new HashIncrementFloatRequest { Key = args.Key(1), Field = args.Bytes(2), Delta = delta, DeltaText = args.Bytes(3) };
             return new DataTypeCommand<HashIncrementFloatRequest, HashIncrementFloatResult>(spec, request,
                 (e, c, r, t) => e.HashIncrementFloatAsync(c, r, t), HashReplies.IncrementFloat);
         }

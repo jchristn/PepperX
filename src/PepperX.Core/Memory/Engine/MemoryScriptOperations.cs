@@ -2,6 +2,7 @@ namespace PepperX.Core.Memory.Engine
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes;
@@ -9,6 +10,7 @@ namespace PepperX.Core.Memory.Engine
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Scripting;
+    using PepperX.Core.Scripting.Host;
 
     /// <summary>
     /// Runs scripts in Memory mode. A script holds the write side of its container's gate, or of every container's when it
@@ -56,9 +58,7 @@ namespace PepperX.Core.Memory.Engine
             MemoryGateAudit.Begin();
             _Core.EnsureContainer(context.Container);
 
-            // Once the gate is held, nothing in the container can be evicted, so make room first, as Redis does.
             MemoryStore store = _Core.Store;
-            if (IsOverLimit(store)) store.Evictor.EvictToLimit();
             try
             {
                 if (request.ReachesOtherDatabases && request.Containers != null) return await RunInContainersAsync(context, request, session, token).ConfigureAwait(false);
@@ -66,22 +66,39 @@ namespace PepperX.Core.Memory.Engine
                 {
                     using (MemoryAllContainersLock held = await MemoryAllContainersLock.AcquireAsync(store, session, token).ConfigureAwait(false))
                     {
-                        return await RunAsync(request, session, new MemoryWriteScope(Array.Empty<string>(), true, true), token).ConfigureAwait(false);
+                        return await SettleAndRunAsync(request, session, new MemoryWriteScope(Array.Empty<string>(), true, true), token).ConfigureAwait(false);
                     }
                 }
 
                 if (request.TouchesOnlyKeys)
                 {
-                    using (MemoryMultiLock held = await LockKeysAsync(context, request, token).ConfigureAwait(false))
+                    try
                     {
-                        return await RunAsync(request, session, new MemoryWriteScope(context.Container.Id, request.Keys), token).ConfigureAwait(false);
+                        using MemoryMultiLock held = await LockKeysAsync(context, request, session, token).ConfigureAwait(false);
+                        request.ExclusiveReason = TooLarge(_Core.FindContainer(context.Container), request.Keys.Select(k => k.Key).ToList(), request.ReadsWholeValues, request.ReadsElements, request.Writes, request.TextBytes);
+                        if (request.ExclusiveReason == null)
+                        {
+                            MemoryWriteScope scope = new MemoryWriteScope(context.Container.Id, request.Keys);
+                            session.IsOverMemoryLimit = await store.Evictor.SettleMemoryAsync(scope, token).ConfigureAwait(false);
+                            if (!session.IsOverMemoryLimit || store.EvictionPolicy == EvictionPolicyEnum.NoEviction) return await RunSharedAsync(request, session, scope, token).ConfigureAwait(false);
+
+                            // Alone in the container it can evict any key there.
+                            request.ExclusiveReason = "memory is full, and the keys to evict are in use";
+                        }
                     }
+                    catch (ScriptRestartException)
+                    {
+                        // The locks are released. It has written nothing.
+                        request.ExclusiveReason = "it ran too long, or used too much memory, before its first write";
+                    }
+
+                    session = new MemoryScriptSession(store, context, request);
                 }
 
                 MemoryContainer container = await EnterAsync(context, session, token).ConfigureAwait(false);
                 try
                 {
-                    return await RunAsync(request, session, new MemoryWriteScope(new string[] { container.Id }, true, false), token).ConfigureAwait(false);
+                    return await SettleAndRunAsync(request, session, new MemoryWriteScope(new string[] { container.Id }, true, false), token).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -92,6 +109,48 @@ namespace PepperX.Core.Memory.Engine
             {
                 if (IsOverLimit(store)) _ = store.Evictor.StartBackground();
             }
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// Whether the declared keys hold too much for a script that shares its container: it would keep the stripes of its keys,
+        /// which other containers use too, for much longer than one command does. Where there are search indexes the limits are lower,
+        /// because each write to a hash indexes all of it again. The caller holds the keys' locks.
+        /// </summary>
+        /// <param name="container">Container, or null.</param>
+        /// <param name="keys">Declared keys.</param>
+        /// <param name="readsWholeValues">Whether the script's time grows with what its keys hold.</param>
+        /// <param name="readsElements">Whether it reads single elements.</param>
+        /// <param name="writes">How many writes it can make.</param>
+        /// <param name="textBytes">How long the texts can be that it writes, apart from what its keys hold.</param>
+        /// <returns>The reason for the script to run alone, or null.</returns>
+        internal static string? TooLarge(MemoryContainer? container, IReadOnlyList<string> keys, bool readsWholeValues, bool readsElements, int writes, long textBytes)
+        {
+            if (container == null) return null;
+            bool indexed = container.HasSearchIndexes && writes > 0;
+            if (indexed && writes > ScriptSharingLimits.MaxIndexedWrites) return "it can write more than " + ScriptSharingLimits.MaxIndexedWrites + " times in a container with search indexes";
+            if (indexed && textBytes > ScriptSharingLimits.MaxIndexedBytes) return "it can write more than " + ScriptSharingLimits.MaxIndexedBytes + " bytes in a container with search indexes";
+            if (!readsWholeValues && !readsElements && !indexed) return null;
+            long whole = indexed ? textBytes : 0;
+            long members = 0;
+            foreach (string key in keys)
+            {
+                if (!container.TryGetEntry(key, out MemoryEntry entry)) continue;
+                MemoryValue value = entry.Value;
+                if (value.ValueBytes > ScriptSharingLimits.MaxElementBytes) return "a key holds more than " + ScriptSharingLimits.MaxElementBytes + " bytes";
+                if (!readsWholeValues && !indexed && entry.ValueType != ValueTypeEnum.String) continue;
+                whole += value.ValueBytes;
+                members += value.MemberCount;
+                if (value is MemoryStreamValue stream) members += stream.PendingCount;
+            }
+
+            long most = indexed ? ScriptSharingLimits.MaxIndexedBytes : ScriptSharingLimits.MaxValueBytes;
+            if (whole > most) return (indexed ? "its keys and arguments have more than " : "its keys hold more than ") + most + " bytes" + (indexed ? " in a container with search indexes" : String.Empty);
+            if (members > ScriptSharingLimits.MaxMembers) return "its keys hold more than " + ScriptSharingLimits.MaxMembers + " members";
+            return null;
         }
 
         #endregion
@@ -133,19 +192,19 @@ namespace PepperX.Core.Memory.Engine
                     if (!containers.Contains(context.Container.Id)) continue;
                     MemoryScriptHold hold = new MemoryScriptHold(session);
                     foreach (MemoryContainer container in held.WriteGates) container.Gate.SetScriptHold(hold);
-                    return await RunAsync(request, session, new MemoryWriteScope(containers, true, false), token).ConfigureAwait(false);
+                    return await SettleAndRunAsync(request, session, new MemoryWriteScope(containers, true, false), token).ConfigureAwait(false);
                 }
             }
         }
 
-        private async Task<MemoryMultiLock> LockKeysAsync(DataTypeContext context, ScriptExecutionRequest request, CancellationToken token)
+        private async Task<MemoryMultiLock> LockKeysAsync(DataTypeContext context, ScriptExecutionRequest request, MemoryScriptSession session, CancellationToken token)
         {
             // The container's gate, read side, also for a script without keys
             string[] containers = new string[] { context.Container.Id };
             while (true)
             {
                 _Core.EnsureContainer(context.Container);
-                MemoryMultiLock held = await _Core.LockAcrossAsync(request.Keys, null, token, containers).ConfigureAwait(false);
+                MemoryMultiLock held = await _Core.LockAcrossAsync(request.Keys, null, token, containers, containers, new MemoryScriptHold(session)).ConfigureAwait(false);
                 if (_Core.FindContainer(context.Container) != null) return held;
 
                 // Deleted while this caller waited.
@@ -156,6 +215,7 @@ namespace PepperX.Core.Memory.Engine
         private async Task<ScriptExecutionResult> RunInTransactionAsync(DataTypeContext context, ScriptExecutionRequest request, MemoryScriptSession session, CancellationToken token)
         {
             MemoryWriteScope? outer = _Core.Scope;
+            session.IsOverMemoryLimit = outer != null && outer.IsOverMemoryLimit;
             if (outer != null && outer.IsScript) throw new InvalidOperationException("A script cannot run another script.");
             // The transaction holds the keys of every command in it, and a script's declared keys are among them.
             if (outer != null && request.TouchesOnlyKeys && !request.ReachesOtherDatabases)
@@ -168,6 +228,31 @@ namespace PepperX.Core.Memory.Engine
                 if (outer.Holds(container.Id)) containers.Add(container.Id);
             }
             return await RunAsync(request, session, new MemoryWriteScope(containers, true, request.ReachesOtherDatabases && request.Containers == null), token).ConfigureAwait(false);
+        }
+
+        private async Task<ScriptExecutionResult> RunSharedAsync(ScriptExecutionRequest request, MemoryScriptSession session, MemoryWriteScope scope, CancellationToken token)
+        {
+            session.CanRestart = true;
+            scope.DefersLookups = true;
+            ScriptExecutionResult result;
+            try
+            {
+                result = await RunAsync(request, session, scope, token).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not ScriptRestartException)
+            {
+                scope.RecordLookups(_Core.Store.Statistics);
+                throw;
+            }
+
+            scope.RecordLookups(_Core.Store.Statistics);
+            return result;
+        }
+
+        private async Task<ScriptExecutionResult> SettleAndRunAsync(ScriptExecutionRequest request, MemoryScriptSession session, MemoryWriteScope scope, CancellationToken token)
+        {
+            session.IsOverMemoryLimit = await _Core.Store.Evictor.SettleMemoryAsync(scope, token).ConfigureAwait(false);
+            return await RunAsync(request, session, scope, token).ConfigureAwait(false);
         }
 
         private async Task<ScriptExecutionResult> RunAsync(ScriptExecutionRequest request, MemoryScriptSession session, MemoryWriteScope scope, CancellationToken token)

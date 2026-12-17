@@ -9,6 +9,7 @@ namespace PepperX.Core.Memory.Engine
     using PepperX.Core.DataTypes.KeySpace;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Scripting;
+    using PepperX.Core.Scripting.Host;
 
     /// <summary>
     /// Memory-mode transactions (<see cref="IDataTypeTransactionEngine"/>, D10): the batch takes the gates of every
@@ -23,6 +24,8 @@ namespace PepperX.Core.Memory.Engine
 
         private readonly MemoryEngineCore _Core;
         private readonly MemoryDataTypeEngine _Engine;
+
+        private const int _MaxLockAttempts = 4;
 
         #endregion
 
@@ -70,24 +73,33 @@ namespace PepperX.Core.Memory.Engine
             }
 
             await AddScriptContainersAsync(request, wide, token).ConfigureAwait(false);
+            AddSearchContainers(request, wide);
+
+            // Redis settles once, before EXEC, whether the scripts in it may use more memory.
+            bool settles = !_Core.InTransaction && HasScript(request);
 
             MemoryGateAudit.Begin();
             if (!_Core.InTransaction && ReachesOtherDatabases(request))
             {
                 // A script that may use any database needs every gate, and then no command needs a lock of its own.
-                MemoryDataTypeEngine all = _Engine.CreateTransactionView(new MemoryWriteScope(Array.Empty<string>(), false, true));
+                MemoryWriteScope everything = new MemoryWriteScope(Array.Empty<string>(), false, true);
+                MemoryDataTypeEngine all = _Engine.CreateTransactionView(everything);
                 using (MemoryAllContainersLock held = await MemoryAllContainersLock.AcquireAsync(_Core.Store, null, token).ConfigureAwait(false))
                 {
+                    if (settles) everything.IsOverMemoryLimit = await _Core.Store.Evictor.SettleMemoryAsync(everything, token).ConfigureAwait(false);
                     await RunAsync(all, request, result, token).ConfigureAwait(false);
                 }
 
                 return result;
             }
 
-            MemoryDataTypeEngine view = _Core.InTransaction ? _Engine : _Engine.CreateTransactionView(new MemoryWriteScope(wide, false, false));
             using (MemoryMultiLock held = await LockAsync(request, keys, wide, touched, token).ConfigureAwait(false))
             {
+                // After the locks are taken, because that may add to the containers that are held as a whole.
+                MemoryWriteScope scope = new MemoryWriteScope(wide, false, false);
+                MemoryDataTypeEngine view = _Core.InTransaction ? _Engine : _Engine.CreateTransactionView(scope);
                 if (!_Core.InTransaction) MarkScripts(request);
+                if (settles) scope.IsOverMemoryLimit = await _Core.Store.Evictor.SettleMemoryAsync(scope, token).ConfigureAwait(false);
                 await RunAsync(view, request, result, token).ConfigureAwait(false);
             }
 
@@ -164,18 +176,119 @@ namespace PepperX.Core.Memory.Engine
 
         private async Task<MemoryMultiLock> LockAsync(DataTypeTransactionRequest request, List<DataTypeLockKey> keys, List<string> wide, List<string> touched, CancellationToken token)
         {
-            while (true)
+            if (_Core.InTransaction) return await _Core.LockAcrossAsync(keys, wide, token, touched).ConfigureAwait(false);
+            for (int attempt = 0; ; attempt++)
             {
-                MemoryMultiLock held = await _Core.LockAcrossAsync(keys, wide, token, touched).ConfigureAwait(false);
-                if (_Core.InTransaction || !AnyRemoved(request)) return held;
+                AddLinkedSeries(keys, wide, false, attempt >= _MaxLockAttempts);
+                List<string> sharing = SharingContainers(request, wide);
+                MemoryScriptHold? hold = sharing.Count > 0 ? new MemoryScriptHold(null) : null;
+                MemoryMultiLock held = await _Core.LockAcrossAsync(keys, wide, token, touched, sharing, hold).ConfigureAwait(false);
+                try
+                {
+                    if (!AnyRemoved(request) && !AddLinkedSeries(keys, wide, true, false) && !AddLargeScripts(request, wide)) return held;
+                }
+                catch (Exception)
+                {
+                    held.Dispose();
+                    throw;
+                }
 
-                // A container was deleted while the batch waited for it. Its queued writes would create it again without
-                // its gate, so create it now and take the locks again.
+                // What has to be locked changed while the batch waited, or a container was deleted. Queued writes would create
+                // it again without its gate, so create it now and take the locks again.
                 held.Dispose();
                 foreach (DataTypeTransactionEntry entry in request.Entries)
                 {
                     if (entry.Command.MayWrite) _Core.EnsureContainer(entry.Context.Container);
                 }
+            }
+        }
+
+        // RENAME, RESTORE, and the commands on time series also change the series that compaction rules link to their keys. Adds
+        // those to the keys and returns whether any was missing. A container whose links keep changing is taken as a whole.
+        private bool AddLinkedSeries(List<DataTypeLockKey> keys, List<string> wide, bool locked, bool giveUp)
+        {
+            bool added = false;
+            List<string> containers = new List<string>();
+            foreach (DataTypeLockKey key in keys)
+            {
+                if (!containers.Contains(key.ContainerId) && !wide.Contains(key.ContainerId)) containers.Add(key.ContainerId);
+            }
+
+            foreach (string id in containers)
+            {
+                MemoryContainer? container = _Core.Store.GetContainer(id);
+                if (container == null || !container.HasTimeSeriesIndex) continue;
+                if (giveUp)
+                {
+                    wide.Add(id);
+                    added = true;
+                    continue;
+                }
+
+                List<string> names = new List<string>();
+                foreach (DataTypeLockKey key in keys)
+                {
+                    if (String.Equals(key.ContainerId, id, StringComparison.Ordinal)) names.Add(key.Key);
+                }
+
+                int known = names.Count;
+                MemoryTimeSeriesOperations.Expand(container, names, locked, _Core);
+                for (int i = known; i < names.Count; i++) keys.Add(new DataTypeLockKey(id, names[i]));
+                added = added || names.Count > known;
+            }
+
+            return added;
+        }
+
+        private static List<string> SharingContainers(DataTypeTransactionRequest request, List<string> wide)
+        {
+            List<string> containers = new List<string>();
+            foreach (DataTypeTransactionEntry entry in request.Entries)
+            {
+                string id = entry.Context.Container.Id;
+                if (entry.Command is ScriptCommand && !wide.Contains(id) && !containers.Contains(id)) containers.Add(id);
+            }
+
+            return containers;
+        }
+
+        // The caller holds the locks. Returns whether a script has to run alone in its container after all.
+        private bool AddLargeScripts(DataTypeTransactionRequest request, List<string> wide)
+        {
+            bool added = false;
+            foreach (DataTypeTransactionEntry entry in request.Entries)
+            {
+                ScriptCommand? script = entry.Command as ScriptCommand;
+                if (script == null || !script.IsShared || script.Prepared == null) continue;
+                string id = entry.Context.Container.Id;
+                string? reason = wide.Contains(id) ? null : MemoryScriptOperations.TooLarge(_Core.FindContainer(entry.Context.Container), script.Keys, script.Prepared.Code.ReadsWholeValues, script.Prepared.Code.ReadsElements, script.Prepared.Code.Writes, ScriptSharingLimits.TextBytes(script.Prepared.Code, script.Script.Arguments));
+                if (reason == null) continue;
+                script.ExclusiveReason = reason;
+                wide.Add(id);
+                added = true;
+            }
+
+            return added;
+        }
+
+        private static bool HasScript(DataTypeTransactionRequest request)
+        {
+            foreach (DataTypeTransactionEntry entry in request.Entries)
+            {
+                if (entry.Command is ScriptCommand) return true;
+            }
+
+            return false;
+        }
+
+        private static void AddSearchContainers(DataTypeTransactionRequest request, List<string> wide)
+        {
+            // An index shows what others write to any key, also what a script has not finished.
+            foreach (DataTypeTransactionEntry entry in request.Entries)
+            {
+                string name = entry.Command.Name;
+                if (!name.StartsWith("FT.", StringComparison.OrdinalIgnoreCase) || name.StartsWith("FT.SUG", StringComparison.OrdinalIgnoreCase) || name.StartsWith("FT.CONFIG", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!wide.Contains(entry.Context.Container.Id)) wide.Add(entry.Context.Container.Id);
             }
         }
 

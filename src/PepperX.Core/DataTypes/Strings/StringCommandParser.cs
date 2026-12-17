@@ -391,7 +391,7 @@ namespace PepperX.Core.DataTypes.Strings
         {
             double delta;
             if (!TryParseLongDouble(args, 2, out delta)) throw new CommandException(RedisErrors.NotFloat);
-            StringIncrementFloatRequest request = new StringIncrementFloatRequest { Key = args.Key(1), Delta = delta };
+            StringIncrementFloatRequest request = new StringIncrementFloatRequest { Key = args.Key(1), Delta = delta, DeltaText = args.Bytes(2) };
             return new DataTypeCommand<StringIncrementFloatRequest, StringIncrementFloatResult>(spec, request,
                 (e, c, r, t) => e.StringIncrementFloatAsync(c, r, t), StringReplies.IncrementFloat);
         }

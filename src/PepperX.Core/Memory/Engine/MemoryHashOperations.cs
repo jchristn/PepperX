@@ -334,15 +334,17 @@ namespace PepperX.Core.Memory.Engine
                 _Core.NotifyHashExpiryTouched(purge, new byte[][] { request.Field });
                 ByteKey field = new ByteKey(request.Field);
                 double current = 0;
+                byte[]? currentText = null;
                 byte[] existing;
                 if (hash != null && hash.TryGet(field, out existing))
                 {
                     if (!RedisDouble.TryParseStrict(existing, out current)) throw new CommandException(RedisErrors.HashValueNotFloat);
+                    currentText = existing;
                 }
 
                 double updated = current + request.Delta;
                 if (Double.IsNaN(updated) || Double.IsInfinity(updated)) throw new CommandException(RedisErrors.IncrementNanOrInfinity);
-                byte[] text = Encoding.ASCII.GetBytes(RedisDouble.Format(updated));
+                byte[] text = RedisFloatText.Add(currentText, current, request.DeltaText, request.Delta);
                 result.Value = updated;
                 result.Text = text;
                 SetField(container, entry, hash, request.Key, field, text, "hincrbyfloat");

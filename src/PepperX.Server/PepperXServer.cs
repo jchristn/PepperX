@@ -591,7 +591,7 @@ namespace PepperX.Server
                 + settings.MaxMemoryBytes + " bytes each, " + settings.MaxTotalMemoryBytes + " bytes in all, "
                 + settings.MaxCommandsPerScript + " commands, "
                 + (settings.MaxConcurrent > 0 ? settings.MaxConcurrent : Environment.ProcessorCount) + " at once"
-                + (settings.SharedPathEnabled ? String.Empty : ", each alone in its container (Memory mode)");
+                + (settings.SharedPathEnabled ? ", side by side when they use only their declared keys (Memory mode)" : String.Empty);
         }
 
         private void ForceMemoryModeSettings()

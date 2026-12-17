@@ -282,7 +282,7 @@ namespace PepperX.Core.Database.Postgresql
                 }
                 double next = current + request.Delta;
                 if (Double.IsNaN(next) || Double.IsInfinity(next)) throw new CommandException(RedisErrors.IncrementNanOrInfinity);
-                byte[] text = RedisFloatText.Add(currentText, current, request.Delta);
+                byte[] text = RedisFloatText.Add(currentText, current, request.DeltaText, request.Delta);
                 await WriteInPlaceAsync(s, context, request.Key, e, text, null, "incrbyfloat", token).ConfigureAwait(false);
                 return new StringIncrementFloatResult { Value = next, Text = text };
             }, token);
@@ -346,7 +346,7 @@ namespace PepperX.Core.Database.Postgresql
                     }
                     else
                     {
-                        stored = RedisFloatText.Add(currentText, current, request.FloatDelta);
+                        stored = RedisFloatText.Add(currentText, current, null, request.FloatDelta);
                         result.FloatAppliedText = RedisFloatText.Format(null, request.FloatDelta);
                     }
                     result.FloatValueText = stored;

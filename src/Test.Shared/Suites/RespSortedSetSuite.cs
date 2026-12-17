@@ -790,6 +790,18 @@ ZMOVEMEMBER {p}m {p}n XX MEMBERS 1 y
 ZRANGE {p}n 0 -1 WITHSCORES
 EXISTS {p}m
 "));
+            cases.Add(RespFamilyCases.Resp(SuiteId, "T-ZST-96", "BZMOVE from a key to itself moves nothing and does not wait", async (px, prefix, ct) =>
+            {
+                await px.CommandAsync("ZADD", prefix + "z", "1", "a", "2", "b");
+                foreach (string key in new string[] { "missing", "z" })
+                {
+                    Stopwatch watch = Stopwatch.StartNew();
+                    string reply = await px.CommandAsync("BZMOVE", prefix + key, prefix + key, "MIN", "20");
+                    Check.Equal("*-1\r\n", reply, key);
+                    Check.True(watch.Elapsed < TimeSpan.FromSeconds(10), key + " answers at once, took " + watch.ElapsedMilliseconds + " ms");
+                }
+                Check.Equal(":2\r\n", await px.CommandAsync("ZCARD", prefix + "z"), "nothing moved");
+            }));
             cases.Add(P("T-ZST-90", "Block: fuzz seed set", FuzzScript()));
 
             cases.Add(EnvelopeRoundTrip());

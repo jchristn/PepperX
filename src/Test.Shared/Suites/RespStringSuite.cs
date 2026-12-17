@@ -550,6 +550,19 @@ SETRANGE {p}k 1 ""\xc3\x28""
 GET {p}k
 DEL ""{p}\xc3\xa9 key\t\r\n""
 "));
+            cases.Add(P("T-STR-71", "INCRBYFLOAT adds decimals and long integers exactly", @"
+INCRBYFLOAT {p}a 0.1
+INCRBYFLOAT {p}a 0.2
+SET {p}b 10
+INCRBYFLOAT {p}b 0.1
+INCRBYFLOAT {p}b -10
+INCRBYFLOAT {p}c 9223372036854775797
+INCRBYFLOAT {p}c 10
+INCRBYFLOAT {p}d 1e-300
+SET {p}e 999999999999999999999
+INCRBYFLOAT {p}e 1
+GET {p}c
+"));
             cases.Add(P("T-STR-50", "Empty values", @"
 SET {p}k """"
 GET {p}k

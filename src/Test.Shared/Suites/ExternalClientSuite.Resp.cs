@@ -246,26 +246,17 @@ namespace Test.Shared.Suites
                 Same("0 failed, 0 skipped", LastLine(result.Output), "interop.mjs summary");
             });
 
-            add("T-EXT-170", "redis-py: tests/redis-py/locks.py, Lock and registered scripts under RESP2 and RESP3", Tools(ExternalToolEnum.Python), async c =>
+            add("T-EXT-170", "redis-py: tests/redis-py/locks.py, Lock and registered scripts under RESP2 and RESP3; in Durable mode also across two nodes", Tools(ExternalToolEnum.Python), async c =>
             {
                 ExternalTool python = await InteropPackages.RedisPyAsync(c.Token);
                 string script = ClientPins.RepositoryPath("tests", "redis-py", "locks.py") ?? throw new InvalidOperationException("tests/redis-py/locks.py not found");
-                ExternalRunRequest request = new ExternalRunRequest("-I", script, "--port", c.Server.RespPort.ToString(CultureInfo.InvariantCulture), "--db", "12");
-                request.Timeout = TimeSpan.FromMinutes(5);
-                ExternalRunResult result = await python.RunAsync(request, c.Token);
-                Ok(result, "locks.py");
-                Same("8 passed, 0 failed", LastLine(result.Output), "locks.py summary");
+                await OneAndTwoNodesAsync(c, python, new string[] { "-I", script }, null, "8 passed, 0 failed");
             });
 
-            add("T-EXT-171", "BullMQ and node-redlock: tests/script-clients/check.mjs", Tools(ExternalToolEnum.Node, ExternalToolEnum.Npm), async c =>
+            add("T-EXT-171", "ioredis, BullMQ, and node-redlock: tests/script-clients/check.mjs; in Durable mode also across two nodes", Tools(ExternalToolEnum.Node, ExternalToolEnum.Npm), async c =>
             {
                 string dir = await InteropPackages.ScriptClientsAsync(c.Token);
-                ExternalRunRequest request = new ExternalRunRequest(Path.Combine(dir, "check.mjs"), "--port", c.Server.RespPort.ToString(CultureInfo.InvariantCulture), "--db", "12");
-                request.WorkDirectory = dir;
-                request.Timeout = TimeSpan.FromMinutes(5);
-                ExternalRunResult result = await Tool(ExternalToolEnum.Node).RunAsync(request, c.Token);
-                Ok(result, "check.mjs");
-                Same("7 passed, 0 failed", LastLine(result.Output), "check.mjs summary");
+                await OneAndTwoNodesAsync(c, Tool(ExternalToolEnum.Node), new string[] { Path.Combine(dir, "check.mjs") }, dir, "10 passed, 0 failed");
             });
 
             add("T-EXT-54", "Newman: the Postman collection runs with no failed request or assertion", Tools(ExternalToolEnum.Newman), async c =>
@@ -294,6 +285,29 @@ namespace Test.Shared.Suites
                 Check.True(stats.GetProperty("requests").GetProperty("total").GetInt32() >= 150, "the collection ran (" + stats.GetProperty("requests").GetProperty("total").GetInt32() + " requests)");
                 Ok(result, "newman run");
             });
+        }
+
+        // Runs a script-library check on the shared server and, in Durable mode, with its second half on another node (E12.2).
+        private static async Task OneAndTwoNodesAsync(Ctx c, ExternalTool tool, string[] script, string? directory, string summary)
+        {
+            await ScriptLibraryAsync(c, tool, script, directory, summary, c.Server.RespPort, null);
+            if (c.Target != TestTargetEnum.Durable) return;
+            await using (TwoNodeCluster cluster = await TwoNodeCluster.StartAsync(null, c.Token))
+            {
+                await ScriptLibraryAsync(c, tool, script, directory, summary, cluster.RespPortA, cluster.RespPortB);
+            }
+        }
+
+        private static async Task ScriptLibraryAsync(Ctx c, ExternalTool tool, string[] script, string? directory, string summary, int port, int? peer)
+        {
+            List<string> arguments = new List<string>(script) { "--port", port.ToString(CultureInfo.InvariantCulture), "--db", "12" };
+            if (peer != null) arguments.AddRange(new string[] { "--peer", "127.0.0.1:" + peer.Value.ToString(CultureInfo.InvariantCulture) });
+            ExternalRunRequest request = new ExternalRunRequest(arguments.ToArray()) { Timeout = TimeSpan.FromMinutes(5) };
+            if (directory != null) request.WorkDirectory = directory;
+            ExternalRunResult result = await tool.RunAsync(request, c.Token);
+            string what = Path.GetFileName(script[script.Length - 1]) + (peer == null ? String.Empty : " on two nodes");
+            Ok(result, what);
+            Same(summary, LastLine(result.Output), what + " summary");
         }
 
         private static string LastLine(string output)

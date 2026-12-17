@@ -442,7 +442,10 @@ namespace Test.Shared.Suites
             JsonElement before = DataTypeApi.Parse(await GetAsync(server, "/v1.0/admin/settings", token).ConfigureAwait(false)).GetProperty("Scripting");
             Check.Equal(15, System.Linq.Enumerable.Count(before.EnumerateObject()), "every setting: " + before.GetRawText());
             Check.False(before.GetProperty("AllowOnMcp").GetBoolean(), "MCP is off");
-            Check.True(before.GetProperty("SharedPathEnabled").GetBoolean(), "the shared path is on");
+            Check.False(before.GetProperty("SharedPathEnabled").GetBoolean(), "the shared path is off");
+            await PutAsync(server, "{\"ScriptingSharedPathEnabled\":true}", 200, token).ConfigureAwait(false);
+            JsonElement shared = DataTypeApi.Parse(await GetAsync(server, "/v1.0/admin/settings", token).ConfigureAwait(false)).GetProperty("Scripting");
+            Check.True(shared.GetProperty("SharedPathEnabled").GetBoolean() && server.Settings!.Resp.Scripting.SharedPathEnabled, "until it is turned on");
 
             await EvalAsync(server, "set", "return 1", 400, token).ConfigureAwait(false);
             string changed = await PutAsync(server, "{\"ScriptingAllowOnCommandInterface\":true,\"ScriptingMaxCommandsPerScript\":7,\"ScriptingMaxTotalMemoryBytes\":1073741824,\"ScriptingEnabled\":true}", 200, token).ConfigureAwait(false);

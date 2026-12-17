@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Built by the Dockerfile beside it, which takes the two versions from tests/clients.env. Not part of PepperX.sln. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="StackExchange.Redis" Version="[$(STACKEXCHANGE_REDIS_VERSION)]" />
+    <PackageReference Include="DistributedLock.Redis" Version="[$(DISTRIBUTEDLOCK_REDIS_VERSION)]" />
+  </ItemGroup>
+
+</Project>

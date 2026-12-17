@@ -227,7 +227,11 @@ namespace PepperX.Core.Scripting.Host
                 ScriptId = request.Script.Library == null ? request.Script.Sha : request.Script.Sha + ":" + request.Script.Label,
                 ReachesOtherDatabases = reaches,
                 Containers = reaches ? await ContainersAsync(request.Context, token).ConfigureAwait(false) : null,
-                TouchesOnlyKeys = request.IsShared && request.Script.Code.ExclusiveReason == null,
+                TouchesOnlyKeys = request.IsShared && ScriptSharingLimits.ExclusiveReason(request.Script.Code, request.Keys, request.Arguments) == null,
+                ReadsWholeValues = request.Script.Code.ReadsWholeValues,
+                ReadsElements = request.Script.Code.ReadsElements,
+                Writes = request.Script.Code.Writes,
+                TextBytes = ScriptSharingLimits.TextBytes(request.Script.Code, request.Arguments),
                 ReadOnly = request.ReadOnly || (request.Script.Flags & ScriptFlagsEnum.NoWrites) != 0,
                 IsFunction = request.Script.Library != null,
                 AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0
@@ -241,6 +245,7 @@ namespace PepperX.Core.Scripting.Host
                 if (request.InTransaction && engine.Mode == ServerModeEnum.Durable) throw new ScriptLimitException(result, e);
                 // Stopped at a limit: the result says which.
             }
+            request.ExclusiveReason = execution.ExclusiveReason;
             return result!;
         }
 
@@ -261,13 +266,14 @@ namespace PepperX.Core.Scripting.Host
                 ScriptFlagsEnum flags = script.Flags;
                 bool noWrites = (flags & ScriptFlagsEnum.NoWrites) != 0;
                 if (request.ReadOnly && !noWrites) return Refuse("ERR Can not execute a script with write flag using *_ro command.");
-                if (!noWrites && (flags & ScriptFlagsEnum.AllowOom) == 0 && _Server.IsOverMemoryLimit()) return Refuse(RedisErrors.OutOfMemory);
+                if (!noWrites && (flags & ScriptFlagsEnum.AllowOom) == 0 && session.IsOverMemoryLimit) return Refuse(RedisErrors.OutOfMemory);
             }
 
             LuaState state = _States.Rent();
             bool isBuiltIn = false;
             ScriptRun run = new ScriptRun(request, session, _Table, _Server, state.Budget);
             bool reusable = false;
+            bool restarts = false;
             state.GlobalState.HostData = run;
             try
             {
@@ -275,6 +281,7 @@ namespace PepperX.Core.Scripting.Host
                 using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 if (request.Limits.MaxDuration != TimeSpan.MaxValue) deadline.CancelAfter(request.Limits.MaxDuration);
                 state.Budget.Start(request.Limits.MaxMemoryBytes, request.Limits.MaxDuration, token, request.Limits.Pool);
+                if (session.CanRestart) state.Budget.Preempt(ScriptSharingLimits.MaxDuration);
                 request.Control?.Start(() =>
                 {
                     state.Budget.RequestAbort();
@@ -304,23 +311,28 @@ namespace PepperX.Core.Scripting.Host
                     request.Control?.End();
                     // Whoever killed it has been told so.
                     if (request.Control != null && request.Control.IsKilled) throw new OperationCanceledException();
+                    run.Settle();
                     return new ScriptResult(reply, ScriptOutcomeEnum.Completed, run.Commands, run.Wrote) { ReplyBytes = state.Budget.HeldBytes - held };
                 }
                 catch (LuaRuntimeException e)
                 {
                     string message = await DescribeAsync(state, e, deadline.Token).ConfigureAwait(false);
                     reusable = true;
+                    run.Settle();
                     CommandReply error = Error(isBuiltIn ? message : message + Suffix(script, e.OriginSource, e.OriginLine));
                     return new ScriptResult(error, ScriptOutcomeEnum.Error, run.Commands, run.Wrote) { ReplyBytes = error.Bytes!.Length };
                 }
                 finally
                 {
                     // Before the state serves another script.
-                    request.Control?.End();
+                    restarts = run.Failure == null && !token.IsCancellationRequested && state.Budget.Reason == LuaAbortReason.Preempted && (request.Control == null || request.Control.Restart());
+                    if (!restarts) request.Control?.End();
                 }
             }
             catch (OperationCanceledException e)
             {
+                if (restarts) throw new ScriptRestartException();
+                run.Settle();
                 if (run.Failure != null) ExceptionDispatchInfo.Throw(run.Failure);
                 token.ThrowIfCancellationRequested();
                 LuaCanceledException? stopped = e as LuaCanceledException;
@@ -415,10 +427,10 @@ namespace PepperX.Core.Scripting.Host
                         text = LuaValue.Nil;
                     }
                 }
-                if (text.Type == LuaValueType.String || text.Type == LuaValueType.Number) return text.ToLuaString(state.Platform.NumberFormat);
+                if (text.Type == LuaValueType.String || text.Type == LuaValueType.Number) return ScriptReplies.UntilNul(text.ToLuaString(state.Platform.NumberFormat));
                 return "ERR unknown error";
             }
-            return "ERR " + value.ToLuaString(state.Platform.NumberFormat);
+            return "ERR " + ScriptReplies.UntilNul(value.ToLuaString(state.Platform.NumberFormat));
         }
 
         private static string Suffix(ScriptDefinition script, string? source, int line)

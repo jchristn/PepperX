@@ -393,6 +393,7 @@ start_arms() { # group round: starts the servers; sets ARMS for the harness
   for arm in $order; do
     case "$arm" in
       before|before-again) start_node "$arm" before "$mode" "$pg" ;;
+      shared) start_node "$arm" after "$mode" "$pg" PEPPERX_RESP_SCRIPTING_SHARED_PATH_ENABLED=true ;;
       exclusive) start_node "$arm" after "$mode" "$pg" PEPPERX_RESP_SCRIPTING_SHARED_PATH_ENABLED=false ;;
       after-off) start_node "$arm" after "$mode" "$pg" PEPPERX_RESP_SCRIPTING_ENABLED=false ;;
       *) start_node "$arm" after "$mode" "$pg" ;;

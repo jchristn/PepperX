@@ -784,7 +784,25 @@ namespace PepperX.Core.Services
             }
         }
 
-        private Task<ExtentPayloadStream> OpenPayloadAsync(Extent extent, long? offset, long? count, CancellationToken token)
+        private async Task<ExtentPayloadStream> OpenPayloadAsync(Extent extent, long? offset, long? count, CancellationToken token)
+        {
+            ExtentPayloadStream payload = await OpenStoredAsync(extent, offset, count, token).ConfigureAwait(false);
+            ExtentHeader header = payload.Header;
+            if (extent.ValueType == ValueTypeEnum.String && extent.Sha256.Length > 0 && header.Sha256.Length > 0 && header.Sha256 != extent.Sha256)
+            {
+                // Memory mode: a command such as INCR changed the value in place after the extent was read. The reader gets
+                // the size and entity tag of the bytes that it gets.
+                extent.SizeBytes = header.SizeBytes;
+                extent.Sha256 = header.Sha256;
+                extent.Md5 = header.Md5;
+                extent.Etag = header.Etag;
+                extent.Attributes = header.Attributes;
+                extent.Version = header.Version;
+            }
+            return payload;
+        }
+
+        private Task<ExtentPayloadStream> OpenStoredAsync(Extent extent, long? offset, long? count, CancellationToken token)
         {
             // A structured value's members live in the database (Durable) or the store (Memory), not in an extent
             // payload: its extent file is at most a snapshot. The handle carries the value type and an empty payload,

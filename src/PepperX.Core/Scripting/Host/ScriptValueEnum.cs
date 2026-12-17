@@ -21,6 +21,12 @@ namespace PepperX.Core.Scripting.Host
         Function,
 
         /// <summary><c>redis.call</c> or <c>redis.pcall</c>.</summary>
-        Call
+        Call,
+
+        /// <summary>A value that is certainly no text, such as a number: to calculate and compare with it takes no time.</summary>
+        NoText,
+
+        /// <summary>A text that stands in the script.</summary>
+        Literal
     }
 }

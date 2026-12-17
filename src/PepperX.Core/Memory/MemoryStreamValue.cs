@@ -46,6 +46,17 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Deliveries of all groups that are not acknowledged.
+        /// </summary>
+        internal long PendingCount
+        {
+            get
+            {
+                return _PendingCount;
+            }
+        }
+
+        /// <summary>
         /// The entries (read-only use).
         /// </summary>
         public StreamTree Entries

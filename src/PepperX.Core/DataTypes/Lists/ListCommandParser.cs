@@ -102,16 +102,23 @@ namespace PepperX.Core.DataTypes.Lists
                 (e, c, r, t) => e.ListRangeAsync(c, r, t), ListReplies.Range);
         }
 
+        // Redis looks at the key before the index.
+        private static long Index(CommandArguments args, out string? error)
+        {
+            error = CommandArguments.TryParseLong(args.Span(2), out long index) ? null : RedisErrors.NotInteger;
+            return index;
+        }
+
         private static DataTypeCommand ParseIndex(CommandArguments args, DataTypeCommandSpec spec)
         {
-            ListIndexRequest request = new ListIndexRequest { Key = args.Key(1), Index = args.Long(2) };
+            ListIndexRequest request = new ListIndexRequest { Key = args.Key(1), Index = Index(args, out string? error), IndexError = error };
             return new DataTypeCommand<ListIndexRequest, ListElementResult>(spec, request,
                 (e, c, r, t) => e.ListIndexAsync(c, r, t), ListReplies.Index);
         }
 
         private static DataTypeCommand ParseSet(CommandArguments args, DataTypeCommandSpec spec)
         {
-            ListSetRequest request = new ListSetRequest { Key = args.Key(1), Index = args.Long(2), Element = args.Bytes(3) };
+            ListSetRequest request = new ListSetRequest { Key = args.Key(1), Index = Index(args, out string? error), IndexError = error, Element = args.Bytes(3) };
             return new DataTypeCommand<ListSetRequest, OkResult>(spec, request,
                 (e, c, r, t) => e.ListSetAsync(c, r, t), ListReplies.Set);
         }

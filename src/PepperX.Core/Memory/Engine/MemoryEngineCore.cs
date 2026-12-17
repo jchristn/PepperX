@@ -319,7 +319,7 @@ namespace PepperX.Core.Memory.Engine
         /// <exception cref="ScriptBusyException">A script held the gate past the threshold; the caller is not inside.</exception>
         internal async ValueTask EnterReadAsync(MemoryContainer container, CancellationToken token)
         {
-            if (!await container.Gate.EnterReadAsync(Store.BusyReplyThreshold, token).ConfigureAwait(false)) throw new ScriptBusyException(container.Gate.ScriptHold?.IsFunction ?? false);
+            if (!await container.Gate.EnterReadAsync(Store.BusyReplyThreshold, token).ConfigureAwait(false)) throw new ScriptBusyException(container.Gate.RunningScript?.IsFunction ?? false);
         }
 
         /// <summary>
@@ -331,7 +331,7 @@ namespace PepperX.Core.Memory.Engine
         /// <exception cref="ScriptBusyException">A script held the gate past the threshold; the caller is not inside.</exception>
         internal async Task EnterWriteAsync(MemoryContainer container, CancellationToken token)
         {
-            if (!await container.Gate.EnterWriteAsync(Store.BusyReplyThreshold, token).ConfigureAwait(false)) throw new ScriptBusyException(container.Gate.ScriptHold?.IsFunction ?? false);
+            if (!await container.Gate.EnterWriteAsync(Store.BusyReplyThreshold, token).ConfigureAwait(false)) throw new ScriptBusyException(container.Gate.RunningScript?.IsFunction ?? false);
         }
 
         /// <summary>
@@ -360,7 +360,7 @@ namespace PepperX.Core.Memory.Engine
             Task wait;
             try
             {
-                wait = Store.Locks.WaitAsync(stripe, token);
+                wait = Store.Locks.WaitUnlessBusyAsync(stripe, false, container.Id, token);
             }
             catch (Exception)
             {
@@ -437,7 +437,7 @@ namespace PepperX.Core.Memory.Engine
             Task wait;
             try
             {
-                wait = Store.Locks.WaitReadAsync(stripe, token);
+                wait = Store.Locks.WaitUnlessBusyAsync(stripe, true, container.Id, token);
             }
             catch (Exception)
             {
@@ -511,8 +511,11 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="token">Cancellation token.</param>
         /// <param name="readGateContainerIds">Containers whose gate is taken on the read side though no key of them is
         /// named, or null.</param>
+        /// <param name="scriptContainerIds">Of the containers whose gate is taken on the read side, those where scripts run that
+        /// hold only their keys, or null.</param>
+        /// <param name="hold">The hold of those scripts, which begins when all locks are taken, or null when there are none.</param>
         /// <returns>The lock; dispose it.</returns>
-        internal Task<MemoryMultiLock> LockAcrossAsync(IReadOnlyList<DataTypeLockKey> keys, ICollection<string>? writeGateContainerIds, CancellationToken token, ICollection<string>? readGateContainerIds = null)
+        internal Task<MemoryMultiLock> LockAcrossAsync(IReadOnlyList<DataTypeLockKey> keys, ICollection<string>? writeGateContainerIds, CancellationToken token, ICollection<string>? readGateContainerIds = null, ICollection<string>? scriptContainerIds = null, MemoryScriptHold? hold = null)
         {
             if (InTransaction)
             {
@@ -524,7 +527,59 @@ namespace PepperX.Core.Memory.Engine
                 return _NoLocks;
             }
             MemoryGateAudit.Begin();
-            return LockAcrossCoreAsync(keys, writeGateContainerIds, readGateContainerIds, token);
+            return LockAcrossCoreAsync(keys, writeGateContainerIds, readGateContainerIds, scriptContainerIds, hold, token);
+        }
+
+        /// <summary>
+        /// Enter a container as a reader of all of it: no script is in the middle of its work there meanwhile, and commands on
+        /// single keys go on. Take the locks of keys with <see cref="LockKeyInGateAsync"/> and
+        /// <see cref="LockKeysReadInGateAsync"/> then.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The hold; dispose it.</returns>
+        /// <exception cref="ScriptBusyException">A script has run longer than the busy threshold.</exception>
+        internal async Task<MemorySnapshotHold> EnterSnapshotAsync(MemoryContainer container, CancellationToken token)
+        {
+            await EnterReadAsync(container, token).ConfigureAwait(false);
+            try
+            {
+                if (!await container.Gate.Room.EnterReaderAsync(Store.BusyReplyThreshold, token).ConfigureAwait(false)) throw new ScriptBusyException(container.Gate.RunningScript?.IsFunction ?? false);
+            }
+            catch (Exception)
+            {
+                container.Gate.ExitRead();
+                throw;
+            }
+
+            return new MemorySnapshotHold(container);
+        }
+
+        /// <summary>
+        /// Take a key's stripe exclusively. The caller has entered the container's gate and keeps it.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The lock; dispose it.</returns>
+        internal async Task<MemoryKeyLock> LockKeyInGateAsync(MemoryContainer container, string key, CancellationToken token)
+        {
+            int stripe = Store.Locks.GetStripe(container.Id, key);
+            await Store.Locks.WaitUnlessBusyAsync(stripe, false, container.Id, token).ConfigureAwait(false);
+            return new MemoryKeyLock(container, Store, stripe, false);
+        }
+
+        /// <summary>
+        /// Take the stripes of keys as <see cref="LockKeysReadAsync"/> does. The caller has entered the container's gate and keeps
+        /// it.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="keys">Keys.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The lock; dispose it.</returns>
+        internal Task<MemoryMultiLock> LockKeysReadInGateAsync(MemoryContainer container, IReadOnlyList<string> keys, CancellationToken token)
+        {
+            return LockStripesReadAsync(container, keys, new MemoryMultiLock(Store, Array.Empty<int>()), token);
         }
 
         /// <summary>
@@ -896,7 +951,8 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="entry">Entry, or null for a miss.</param>
         internal void Accessed(DataTypeContext context, MemoryEntry? entry)
         {
-            Store.Statistics.RecordLookup(entry != null);
+            if (Scope != null && Scope.DefersLookups) Scope.AddLookup(entry != null);
+            else Store.Statistics.RecordLookup(entry != null);
             if (entry != null && !context.NoTouch) Store.TouchEntry(entry);
         }
 
@@ -1386,13 +1442,18 @@ namespace PepperX.Core.Memory.Engine
 
         private async Task<MemoryMultiLock> LockKeysReadCoreAsync(MemoryContainer container, IReadOnlyList<string> keys, CancellationToken token)
         {
-            int[] stripes = Store.Locks.GetOrderedStripes(container.Id, keys);
             MemoryMultiLock held = new MemoryMultiLock(Store, Array.Empty<int>());
             await EnterReadAsync(container, token).ConfigureAwait(false);
             held.AddReadGate(container);
+            return await LockStripesReadAsync(container, keys, held, token).ConfigureAwait(false);
+        }
+
+        private async Task<MemoryMultiLock> LockStripesReadAsync(MemoryContainer container, IReadOnlyList<string> keys, MemoryMultiLock held, CancellationToken token)
+        {
+            int[] stripes = Store.Locks.GetOrderedStripes(container.Id, keys);
             try
             {
-                await Store.Locks.WaitAllReadAsync(stripes, token).ConfigureAwait(false);
+                await Store.Locks.WaitAllUnlessBusyAsync(stripes, true, container.Id, token).ConfigureAwait(false);
                 bool exclusive = false;
                 for (int i = 0; i < keys.Count && !exclusive; i++) exclusive = NeedsExclusive(container, keys[i]);
                 if (!exclusive)
@@ -1402,7 +1463,7 @@ namespace PepperX.Core.Memory.Engine
                 }
 
                 Store.Locks.ReleaseAllRead(stripes);
-                await Store.Locks.WaitAllAsync(stripes, token).ConfigureAwait(false);
+                await Store.Locks.WaitAllUnlessBusyAsync(stripes, false, container.Id, token).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -1422,7 +1483,7 @@ namespace PepperX.Core.Memory.Engine
             held.AddReadGate(container);
             try
             {
-                await Store.Locks.WaitAllAsync(stripes, token).ConfigureAwait(false);
+                await Store.Locks.WaitAllUnlessBusyAsync(stripes, false, container.Id, token).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -1434,7 +1495,7 @@ namespace PepperX.Core.Memory.Engine
             return held;
         }
 
-        private async Task<MemoryMultiLock> LockAcrossCoreAsync(IReadOnlyList<DataTypeLockKey> keys, ICollection<string>? writeGateContainerIds, ICollection<string>? readGateContainerIds, CancellationToken token)
+        private async Task<MemoryMultiLock> LockAcrossCoreAsync(IReadOnlyList<DataTypeLockKey> keys, ICollection<string>? writeGateContainerIds, ICollection<string>? readGateContainerIds, ICollection<string>? scriptContainerIds, MemoryScriptHold? hold, CancellationToken token)
         {
             List<string> containerIds = new List<string>();
             SortedSet<int> stripeSet = new SortedSet<int>();
@@ -1465,6 +1526,8 @@ namespace PepperX.Core.Memory.Engine
             stripeSet.CopyTo(stripes);
 
             MemoryMultiLock held = new MemoryMultiLock(Store, Array.Empty<int>());
+            List<MemoryContainer>? rooms = null;
+            hold?.Wait();
             try
             {
                 foreach (string id in containerIds)
@@ -1480,10 +1543,20 @@ namespace PepperX.Core.Memory.Engine
                     {
                         await EnterReadAsync(container, token).ConfigureAwait(false);
                         held.AddReadGate(container);
+                        if (hold == null || scriptContainerIds == null || !scriptContainerIds.Contains(id)) continue;
+                        rooms ??= new List<MemoryContainer>();
+                        rooms.Add(container);
                     }
                 }
 
-                await Store.Locks.WaitAllAsync(stripes, token).ConfigureAwait(false);
+                // After every gate and before any stripe
+                for (int i = 0; rooms != null && i < rooms.Count; i++)
+                {
+                    if (!await rooms[i].Gate.Room.EnterScriptAsync(hold!, Store.BusyReplyThreshold, token).ConfigureAwait(false)) throw new ScriptBusyException(rooms[i].Gate.RunningScript?.IsFunction ?? false);
+                    held.AddRoom(rooms[i], hold!);
+                }
+
+                await Store.Locks.WaitAllUnlessBusyAsync(stripes, false, containerIds.Count == 1 ? containerIds[0] : null, token).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -1492,6 +1565,7 @@ namespace PepperX.Core.Memory.Engine
             }
 
             held.SetStripes(stripes);
+            if (rooms != null) hold!.Begin(Store.Locks, stripes, Store.BusyReplyThreshold, rooms.ConvertAll(r => r.Id));
             return held;
         }
 
@@ -1516,7 +1590,7 @@ namespace PepperX.Core.Memory.Engine
             int stripe = Store.Locks.GetStripe(container.Id, key);
             try
             {
-                await Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+                await Store.Locks.WaitUnlessBusyAsync(stripe, false, container.Id, token).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -1539,7 +1613,7 @@ namespace PepperX.Core.Memory.Engine
             int stripe = Store.Locks.GetStripe(container.Id, key);
             try
             {
-                await Store.Locks.WaitReadAsync(stripe, token).ConfigureAwait(false);
+                await Store.Locks.WaitUnlessBusyAsync(stripe, true, container.Id, token).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -1575,7 +1649,7 @@ namespace PepperX.Core.Memory.Engine
             // the command's lookups see whatever is there now.
             try
             {
-                await Store.Locks.WaitAsync(stripe, token).ConfigureAwait(false);
+                await Store.Locks.WaitUnlessBusyAsync(stripe, false, container.Id, token).ConfigureAwait(false);
             }
             catch (Exception)
             {
