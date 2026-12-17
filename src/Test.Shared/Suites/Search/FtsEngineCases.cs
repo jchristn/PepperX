@@ -12,6 +12,7 @@ namespace Test.Shared.Suites.Search
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.DataTypes.Rdb;
+    using PepperX.Core.DataTypes.Search.Engine;
     using PepperX.Core.Enums;
     using PepperX.Core.Memory;
     using PepperX.Core.Responses;
@@ -46,6 +47,8 @@ namespace Test.Shared.Suites.Search
             Both(cases, "T-FTS-E14", "FT.INFO field flags in Redis 8.12.1's order: inline in RESP2, a flags array in each RESP3 attribute map", InfoFlagsAsync);
             Both(cases, "T-FTS-E15", "FT.AGGREGATE over 1,500 matches loads the GROUPBY, reducer, and LOAD fields of every document (Durable loads them in parallel chunks) and returns the stored values", AggregateLoadAsync);
             Both(cases, "T-FTS-E16", "FT.SEARCH LIMIT pages over tied scores (PF6): every page is its slice of the full order, ties in indexing order, counts in full; after updates and deletes too", LimitPagesAsync);
+            Both(cases, "T-FTS-E17", "An index that keeps what did not change answers as one that reads every value again: random writes, expiry, and index changes", ReuseAsync);
+            Both(cases, "T-FTS-E18", "A write to one field of a large indexed hash does not read the other fields again", SmallWriteAsync);
             cases.Add(MemoryOnly("T-FTS-E10-Memory", "Eviction removes evicted documents from the index (allkeys-lru)", EvictionAsync));
             cases.Add(DurableOnly("T-FTS-E11-Durable", "Two nodes: definitions, aliases, synonyms, and dictionaries made on one node apply on the other", TwoNodeCatalogAsync));
             cases.Add(DurableOnly("T-FTS-E12-Durable", "Two nodes: a write on one node is searchable on the other as soon as it commits; deletes and updates too", TwoNodeWritesAsync));
@@ -338,6 +341,196 @@ namespace Test.Shared.Suites.Search
             Check.Equal("rs:1", await env.FindAsync("rs", "@n:[2 2]", token).ConfigureAwait(false), "RESTORE REPLACE indexes the new value");
             await env.Engine.RestoreAsync(env.Context(), new RestoreRequest { Key = "rs:1", Payload = set, Replace = true }, token).ConfigureAwait(false);
             Check.Equal("", await env.FindAsync("rs", "beta", token).ConfigureAwait(false), "a type change by RESTORE removes the document");
+        }
+
+        private static async Task SmallWriteAsync(FtsEnv env, CancellationToken token)
+        {
+            const int writes = 40;
+            foreach (bool text in new bool[] { true, false })
+            {
+                string key = text ? "sw:text" : "sw:many";
+                await env.OkAsync(token, "FT.CREATE", key, "PREFIX", "1", key, "SCHEMA", "t", "TEXT", "n", "NUMERIC").ConfigureAwait(false);
+                List<string> args = new List<string> { "HSET", key };
+                StringBuilder words = new StringBuilder();
+                for (int i = 0; i < (text ? 100000 : 0); i++) words.Append('w').Append(I(i)).Append(' ');
+                args.Add("t");
+                args.Add(text ? words.ToString() : "one");
+                for (int i = 0; i < (text ? 0 : 20000); i++)
+                {
+                    args.Add("field" + I(i));
+                    args.Add("value" + I(i));
+                }
+                await env.OkAsync(token, args.ToArray()).ConfigureAwait(false);
+                await env.OkAsync(token, "HSET", key, "n", "0").ConfigureAwait(false);
+                await env.FindAsync(key, "@n:[0 0]", token).ConfigureAwait(false);
+
+                long before = GC.GetTotalAllocatedBytes(true);
+                for (int i = 1; i <= writes; i++)
+                {
+                    await env.OkAsync(token, "HINCRBY", key, "n", "1").ConfigureAwait(false);
+                    if (env.Durable) await env.FindAsync(key, "@n:[" + I(i) + " " + I(i) + "]", token).ConfigureAwait(false);
+                }
+                long each = (GC.GetTotalAllocatedBytes(true) - before) / writes;
+                Check.Equal(key, await env.FindAsync(key, "@n:[" + I(writes) + " " + I(writes) + "]", token).ConfigureAwait(false), key + " is found by the new value");
+                Check.Equal(key, await env.FindAsync(key, text ? "w99999" : "one", token).ConfigureAwait(false), key + " is found by its text");
+
+                // Durable reads the rows of a changed key again, once per search.
+                long most = env.Durable ? 12000000 : 100000;
+                Check.True(each < most, key + ": " + I((int)each) + " bytes allocated per write, at most " + I((int)most));
+            }
+        }
+
+        private static async Task<SearchIndexHandle> ReadEverythingAsync(FtsEnv env, string index, CancellationToken token)
+        {
+            SearchContainerState state = env.Durable
+                ? await ((PostgresqlDataTypeEngine)env.Engine).SearchOps.CatalogAsync(env.Context(), token).ConfigureAwait(false)
+                : ((MemoryDataTypeEngine)env.Engine).Store.GetContainer(env.ContainerId)!.SearchState;
+            SearchIndexHandle handle = state.Resolve(index) ?? throw new InvalidOperationException("no index " + index);
+            handle.ReadsEverything = true;
+            return handle;
+        }
+
+        private static async Task ReuseAsync(FtsEnv env, CancellationToken token)
+        {
+            string[] schema = new string[]
+            {
+                "SCHEMA", "t", "TEXT", "b", "TEXT", "WEIGHT", "2", "n", "NUMERIC", "SORTABLE", "g", "TAG", "INDEXMISSING", "p", "GEO",
+                "v", "VECTOR", "FLAT", "6", "TYPE", "FLOAT32", "DIM", "1", "DISTANCE_METRIC", "L2", "x", "TEXT", "SORTABLE", "NOINDEX"
+            };
+            string[][] heads = new string[][]
+            {
+                new string[] { "PREFIX", "1", "ru:" },
+                new string[] { "PREFIX", "1", "ru:", "FILTER", "@n < 80 || exists(@other)", "LANGUAGE_FIELD", "lang", "SCORE_FIELD", "score", "PAYLOAD_FIELD", "load" }
+            };
+            string[] texts = new string[] { "running fox", "quick brown fox jumps", "the lazy dogs", "fast running dogs run", "hello world hello", "" };
+            string[] geo = new string[] { "13.36,38.11", "15.08,37.50", "-70.1,40.2", "not a place" };
+            string[][] queries = new string[][]
+            {
+                new string[] { "*" }, new string[] { "fox" }, new string[] { "run" }, new string[] { "hello|dogs" }, new string[] { "@b:fox" },
+                new string[] { "\"quick brown\"" }, new string[] { "@n:[10 60]" }, new string[] { "@g:{red}" }, new string[] { "ismissing(@g)", "DIALECT", "2" },
+                new string[] { "@p:[13 38 300 km]" }, new string[] { "speedy" }, new string[] { "*", "SORTBY", "n", "DESC" }, new string[] { "*", "SORTBY", "x" },
+                new string[] { "*=>[KNN 5 @v $q]", "PARAMS", "2", "q", "aaaa", "DIALECT", "2" }, new string[] { "@later:fox" }
+            };
+            Random random = new Random(20816);
+            int steps = env.Durable ? 160 : 1500;
+
+            async Task CreateAsync(int kind)
+            {
+                foreach (string name in new string[] { "keep" + I(kind), "full" + I(kind) })
+                {
+                    List<string> args = new List<string> { "FT.CREATE", name };
+                    args.AddRange(heads[kind]);
+                    args.AddRange(schema);
+                    await env.OkAsync(token, args.ToArray()).ConfigureAwait(false);
+                }
+                await ReadEverythingAsync(env, "full" + I(kind), token).ConfigureAwait(false);
+            }
+
+            string Value(string field)
+            {
+                switch (field)
+                {
+                    case "n": return random.Next(40) == 0 ? "no number" : I(random.Next(100));
+                    case "g": return new string[] { "red", "red,blue", "Green , red", "blue" }[random.Next(4)];
+                    case "p": return random.Next(15) == 0 ? geo[3] : geo[random.Next(3)];
+                    case "v": return random.Next(25) == 0 ? "bad" : new string[] { "aaaa", "aaab", "zzzz" }[random.Next(3)];
+                    case "lang": return random.Next(20) == 0 ? "klingon" : new string[] { "english", "german", "french" }[random.Next(3)];
+                    case "score": return random.Next(20) == 0 ? "7" : new string[] { "0.5", "1", "0.25" }[random.Next(3)];
+                    default: return texts[random.Next(texts.Length)];
+                }
+            }
+
+            await CreateAsync(0).ConfigureAwait(false);
+            await CreateAsync(1).ConfigureAwait(false);
+            string[] fields = new string[] { "t", "b", "n", "g", "p", "v", "x", "lang", "score", "load", "other", "later", "far1", "far2" };
+            for (int i = 0; i < steps; i++)
+            {
+                string key = "ru:" + I(random.Next(8));
+                string second = (random.Next(5) == 0 ? "out:" : "ru:") + I(random.Next(8));
+                string field = fields[random.Next(fields.Length)];
+                string did;
+                bool expires = i >= steps / 2;
+                int what = random.Next(100);
+                if (what < 40) did = await env.RunAsync(token, "HSET", key, field, Value(field)).ConfigureAwait(false);
+                else if (what < 48)
+                {
+                    List<string> args = new List<string> { "HSET", key };
+                    foreach (string f in fields)
+                    {
+                        if (random.Next(2) == 0) continue;
+                        args.Add(f);
+                        args.Add(Value(f));
+                    }
+                    did = await env.RunAsync(token, args.ToArray()).ConfigureAwait(false);
+                }
+                else if (what < 58) did = await env.RunAsync(token, "HDEL", key, field).ConfigureAwait(false);
+                else if (what < 66) did = await env.RunAsync(token, "HINCRBY", key, "n", I(random.Next(9) - 4)).ConfigureAwait(false);
+                else if (what < 72) did = await env.RunAsync(token, "HINCRBYFLOAT", key, "n", "0.5").ConfigureAwait(false);
+                else if (what < 76)
+                {
+                    did = await env.RunAsync(token, "HPEXPIRE", key, expires ? "20" : "3600000", "FIELDS", "1", field).ConfigureAwait(false);
+                    if (expires) await Task.Delay(45, token).ConfigureAwait(false);
+                }
+                else if (what < 81) did = await env.RunAsync(token, "RENAME", key, second).ConfigureAwait(false);
+                else if (what < 86) did = await env.RunAsync(token, "COPY", second, key, "REPLACE").ConfigureAwait(false);
+                else if (what < 90)
+                {
+                    byte[]? dump = (await env.Engine.DumpAsync(env.Context(), new KeyRequest { Key = key }, token).ConfigureAwait(false)).Payload;
+                    if (dump != null) await env.Engine.RestoreAsync(env.Context(), new RestoreRequest { Key = second, Payload = dump, Replace = true }, token).ConfigureAwait(false);
+                    did = "restored";
+                }
+                else if (what < 94) did = await env.RunAsync(token, "DEL", key).ConfigureAwait(false);
+                else if (what < 96)
+                {
+                    string group = "g" + I(random.Next(2));
+                    string term = new string[] { "fast", "quick", "fox", "dogs" }[random.Next(4)];
+                    bool skip = random.Next(2) == 0;
+                    foreach (string name in new string[] { "keep0", "full0", "keep1", "full1" })
+                    {
+                        if (skip) await env.OkAsync(token, "FT.SYNUPDATE", name, group, "SKIPINITIALSCAN", "speedy", term).ConfigureAwait(false);
+                        else await env.OkAsync(token, "FT.SYNUPDATE", name, group, "speedy", term).ConfigureAwait(false);
+                    }
+                    did = "synonyms";
+                }
+                else if (what < 98)
+                {
+                    foreach (string name in new string[] { "keep0", "full0", "keep1", "full1" }) await env.RunAsync(token, "FT.ALTER", name, "SCHEMA", "ADD", "later", "TEXT").ConfigureAwait(false);
+                    did = "altered";
+                }
+                else
+                {
+                    int kind = random.Next(2);
+                    await env.OkAsync(token, "FT.DROPINDEX", "keep" + I(kind)).ConfigureAwait(false);
+                    await env.OkAsync(token, "FT.DROPINDEX", "full" + I(kind)).ConfigureAwait(false);
+                    await CreateAsync(kind).ConfigureAwait(false);
+                    did = "created again";
+                }
+                if (env.Durable && i % 2 == 1) continue;
+
+                string step = "step " + I(i) + " (" + I(what) + ", " + key + ", " + field + ", " + did.Trim() + ")";
+                for (int kind = 0; kind < 2; kind++)
+                {
+                    SearchIndexHandle full = await ReadEverythingAsync(env, "full" + I(kind), token).ConfigureAwait(false);
+                    foreach (string[] query in env.Durable ? new string[][] { queries[0], queries[random.Next(queries.Length)] } : queries)
+                    {
+                        List<string> args = new List<string> { "FT.SEARCH", "keep" + I(kind), query[0], "WITHSCORES", "WITHPAYLOADS", "LIMIT", "0", "50" };
+                        args.AddRange(query[1..]);
+                        string keep = await env.RunAsync(token, args.ToArray()).ConfigureAwait(false);
+                        args[1] = "full" + I(kind);
+                        Check.Equal((await env.RunAsync(token, args.ToArray()).ConfigureAwait(false)).Replace("full", "keep", StringComparison.Ordinal), keep, step + ", index " + I(kind) + ", " + query[0]);
+                    }
+                    string tags = await env.RunAsync(token, "FT.TAGVALS", "keep" + I(kind), "g").ConfigureAwait(false);
+                    Check.Equal(await env.RunAsync(token, "FT.TAGVALS", "full" + I(kind), "g").ConfigureAwait(false), tags, step + ", tags");
+                    string one = await env.OkAsync(token, "FT.INFO", "keep" + I(kind)).ConfigureAwait(false);
+                    string two = await env.OkAsync(token, "FT.INFO", "full" + I(kind)).ConfigureAwait(false);
+                    foreach (string item in new string[] { "num_docs", "max_doc_id", "num_terms", "num_records", "inverted_sz_mb", "hash_indexing_failures" })
+                    {
+                        // The index that is searched first after a field has expired takes the document in twice.
+                        if (item == "max_doc_id" && expires) continue;
+                        Check.Equal(FtsKit.Info(two, item), FtsKit.Info(one, item), step + ", index " + I(kind) + ", " + item);
+                    }
+                }
+            }
         }
 
         private static async Task FlushAsync(FtsEnv env, CancellationToken token)

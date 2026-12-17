@@ -97,6 +97,16 @@ namespace PepperX.Core.DataTypes.Search.Index
         #region Internal-Methods
 
         /// <summary>
+        /// Whether a field had a value.
+        /// </summary>
+        /// <param name="index">Field position in the schema.</param>
+        /// <returns>True when it had.</returns>
+        internal bool HasValues(int index)
+        {
+            return _FieldValues != null && index >= 0 && index < _FieldValues.Length && _FieldValues[index] != null;
+        }
+
+        /// <summary>
         /// A field's raw bytes when its one value is a hash field's bytes, without decoding them; otherwise null.
         /// </summary>
         /// <param name="index">Field index.</param>

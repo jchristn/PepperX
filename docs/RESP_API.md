@@ -1081,7 +1081,7 @@ A script qualifies when all of this holds:
 - What its keys hold is small. If the script reads whole values or strings, at most 2,000 members and 256 KiB together. If it reads
   elements, such as with `HGET`, at most 8 MiB in each key.
 - In a container with a search index, a script that writes makes at most 8 writes, does not build texts, and its arguments and what its
-  keys hold are at most 4 KiB together. The index reads a whole hash again after each write to it.
+  keys hold are at most 4 KiB together. The index reads all text fields of a hash again when one of them changes.
 
 A script that qualifies can still turn out to be slow. If it has run for 5 ms, or has used 1 MiB of memory, when it comes to its first
 write, PepperX stops it and runs it again alone. Nobody sees the first run: its log messages, command counts, and replies are dropped. Only

@@ -281,6 +281,12 @@ namespace PepperX.Core.DataTypes.Search.Engine
 
         #region Private-Methods
 
+        private static bool Reads(ApplyExpression filter, string name)
+        {
+            foreach (string property in filter.Properties) if (String.Equals(property, name, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
         private static bool PassesFilter(ApplyExpression filter, SearchIndexHandle handle, SearchLoadedDocument loaded, ISearchDocument doc)
         {
             AggregateRow row = new AggregateRow();
@@ -288,10 +294,15 @@ namespace PepperX.Core.DataTypes.Search.Engine
             row.Set("__key", loaded.Key);
             if (loaded.ValueType == PepperX.Core.Enums.ValueTypeEnum.Hash)
             {
-                foreach (KeyValuePair<byte[], byte[]> f in loaded.Fields) row.Set(Encoding.UTF8.GetString(f.Key), Encoding.UTF8.GetString(f.Value));
+                foreach (KeyValuePair<byte[], byte[]> f in loaded.Fields)
+                {
+                    string name = Encoding.UTF8.GetString(f.Key);
+                    if (Reads(filter, name)) row.Set(name, Encoding.UTF8.GetString(f.Value));
+                }
             }
             foreach (SearchFieldDefinition field in handle.Definition.Fields)
             {
+                if (!Reads(filter, field.Name)) continue;
                 IReadOnlyList<SearchFieldValue> values;
                 if (!doc.TryGetValues(field.Path, out values) || values.Count == 0) continue;
                 SearchFieldValue v = values[0];

@@ -112,7 +112,7 @@ namespace PepperX.Core.Memory.Engine
         /// <summary>
         /// Whether the declared keys hold too much for a script that shares its container: it would keep the stripes of its keys,
         /// which other containers use too, for much longer than one command does. Where there are search indexes the limits are lower,
-        /// because each write to a hash indexes all of it again. The caller holds the keys' locks.
+        /// because a write to a hash that changes its text indexes all of its text again. The caller holds the keys' locks.
         /// </summary>
         /// <param name="container">Container, or null.</param>
         /// <param name="keys">Declared keys.</param>
