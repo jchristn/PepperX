@@ -15,12 +15,41 @@ filled in as each item lands.
 - **A Lua 5.1 interpreter** in `src/PepperX.Core/Scripting/Lua/`, vendored from
   [Lua-CSharp](https://github.com/nuskey8/Lua-CSharp) (MIT) and changed to behave like the one in Redis: syntax, libraries,
   error texts, number formatting, and `math.random`. It limits the time, memory, and call depth of a script, and a script
-  cannot catch those limits. No command uses it yet. The changes are listed in that folder's `README.md`.
+  cannot catch those limits. The changes are listed in that folder's `README.md`.
+- **`EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, and `SCRIPT`** (`LOAD`, `EXISTS`, `FLUSH`, `KILL`, `HELP`) over RESP. A script
+  is isolated from every other operation on what it uses, on every protocol, also inside `MULTI`. `cjson`, `cmsgpack`, `struct`,
+  and `bit` are there as in Redis. Scripts may use keys that they do not declare, and other databases. In Durable mode the
+  source is stored in PostgreSQL, so `EVALSHA` works on every node and after a restart; a script that is stopped is undone.
+- **Limits for scripts**, in `Resp.Scripting`: run time (30 s), memory for one script (64 MiB) and for the node (512 MiB),
+  commands (100,000), source size, and how many run at once. `CONFIG` knows `busy-reply-threshold` and `lua-time-limit`.
+  `Resp.Scripting.Enabled` false removes the commands.
+- **Script figures**: the `pepperx.script.*` metrics, one `script.execute` span for each script, the script fields of `INFO`, and
+  `groupBy=scriptCommand` in analytics. None of them holds script text, keys, or arguments.
+
+### Changed
+
+- Fewer round trips to PostgreSQL inside `MULTI`/`EXEC` in Durable mode.
+- **PepperX.Warden refuses the script commands** to every caller until it can apply a tenant's rules inside a script.
+
+### Fixed
+
+- **Memory mode: REST and S3 writes ignored the lock that a container-wide operation holds**, so an update could be lost. They
+  now respect it. Two faults of that lock are fixed as well: a canceled writer could let two holders in at once, and steady
+  writers could keep readers waiting.
+- **Durable mode: some object operations could interleave with `MULTI`/`EXEC`**: deletes, creates without overwrite, tag and
+  metadata updates, and the expiry sweeper. The fix is complete once every node is upgraded.
+- **Durable mode: a transaction published the events of string writes after all its other events.** Notifications now follow the
+  order of the commands.
+- A transaction that was undone no longer leaves the expiry file of its `EXPIRE` behind.
+- **Warden dashboard, Govern > Access > Users**: the note that points a system administrator to System > Administrators, added
+  in 0.3.0, never appeared.
 
 ### Tests
 
 - `LuaConformanceSuite` compares the interpreter with Redis, and `LuaLimitsSuite` runs 133 scripts that try to escape the
   limits, plus random changes to real scripts (`LUA_FUZZ_SECONDS` sets how long).
+- `RespScriptSuite` compares the script commands with Redis in both modes. BullMQ, node-redlock, and redis-py's `Lock` run in the
+  external client tests (`tests/script-clients`, `tests/redis-py/locks.py`).
 - A corpus of 655 Redis scripts from 11 client libraries, and 968 Lua language probes with the answers of Redis 8.12.1 on
   x86-64 and arm64, in `src/Test.Shared/Fixtures/scripting/`. The tools that rebuild them are in `tests/scripting/`.
 

@@ -54,7 +54,7 @@ export function UsersView() {
   const { whoami } = useAuth();
   return (
     <>
-      {whoami?.principalType === 'Administrator' ? (
+      {String(whoami?.principalType || '').toLowerCase() === 'administrator' ? (
         <div className="banner banner-info" role="note">
           <InfoIcon size={16} />
           <span>

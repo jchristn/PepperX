@@ -141,6 +141,21 @@ describe('users (tenant-scoped)', () => {
   });
 });
 
+describe('where system administrators are', () => {
+  it('tells an administrator that its own account is listed under System > Administrators', async () => {
+    vi.stubGlobal('fetch', mockServer({ whoami: ADMIN, collections: {} }));
+    renderAt('/dashboard/access/users', ADMIN);
+    expect(await screen.findByRole('link', { name: i18n.t('warden.pages.users.openAdmins') })).toHaveAttribute('href', '/dashboard/system/administrators');
+  });
+
+  it('says nothing to a tenant administrator', async () => {
+    vi.stubGlobal('fetch', mockServer({ whoami: TENANT_ADMIN, collections: { '/v1.0/tenants/ten_acme/users': [user('usr_ed', 'Ed')] } }));
+    renderAt('/dashboard/access/users', TENANT_ADMIN);
+    await screen.findByText('Ed');
+    expect(screen.queryByRole('link', { name: i18n.t('warden.pages.users.openAdmins') })).not.toBeInTheDocument();
+  });
+});
+
 describe('protected rows', () => {
   it('never selects the system tenant, and asks for the count before deleting tenants', async () => {
     const fetchMock = mockServer({
