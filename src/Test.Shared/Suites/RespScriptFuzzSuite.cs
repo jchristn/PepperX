@@ -107,6 +107,22 @@ namespace Test.Shared.Suites
             "local x={}\nreturn 2 ^ - (x and\nx)"
         };
 
+        // Calls whose last argument gives several values, after a loop has used the registers above them.
+        private static readonly string[] _Counts = new string[]
+        {
+            "local function f(...) for _ in ipairs({1, 2, 3}) do end local n = select('#', ...) return n end return {f(), f(1), f(1, 2), f(1, 2, 3)}",
+            "local function f(...) for _ in pairs({1}) do end local a, b = select('#', ...), select('#', ...) return {a, b} end return f(1)",
+            "local function f(...) for _ in string.gmatch('a b', '%w') do end if select('#', ...) <= select('#', ...) then return 'yes' end return 'no' end return f(1)",
+            "local function g(...) return select('#', ...) end local function f(...) for _ in ipairs({1}) do end local n = g(...) return n end return {f(), f(1), f(nil, nil)}",
+            "local function g() end local function f() for _ in ipairs({1}) do end local n = select('#', g()) return n end return f()",
+            "local function g(...) return ... end local function f(...) for _ in ipairs({1}) do end local n = select('#', g(...)) return n end return {f(), f(1), f(1, 2)}",
+            "local function f(...) for _ in ipairs({1}) do end local n = select('#', pcall(type, ...)) return n end return f(1)",
+            "local function f(...) for _ in ipairs({1}) do end local t = {...} return #t end return {f(), f(1), f(1, 2)}",
+            "local function f(...) for _ in ipairs({1}) do end return ... end return {select('#', f()), select('#', f(1)), (select('#', f(1, 2)))}",
+            "local c = coroutine.wrap(function(...) for _ in ipairs({1}) do end local n = select('#', coroutine.yield(...)) return n end) c(1) return c()",
+            "local function f(...) for _ in ipairs({1}) do end local n = redis.pcall('exists', ...) return n end return {f('a'), f('a', 'b')}"
+        };
+
         private static readonly string[] _Wide = new string[]
         {
             "local o = {} for _, n in ipairs({1e100, -1e100, 1/0, -1/0, 0/0, 2^31, -2^31, 2^31 - 1, 2^32 + 2, -2^32 + 2, 2^53, 2^63, 1.9, -1.9}) do o[#o + 1] = string.format('%.17g', math.ldexp(1/3, n)) end return table.concat(o, ' ')",
@@ -157,6 +173,7 @@ namespace Test.Shared.Suites
             cases.Add(Case("T-SFZ-23", "A NaN has the sign that Redis shows on x86-64, on every processor", (endpoint, ct) => CompareAsync(endpoint, _NaN, ct)));
             cases.Add(Case("T-SFZ-24", "Numbers that do not fit an int in math.ldexp and string.format('%c')", (endpoint, ct) => CompareAsync(endpoint, _Wide, ct)));
             cases.Add(Case("T-SFZ-25", "A score bound ends at a NUL", (endpoint, ct) => CompareAsync(endpoint, _Arguments, ct)));
+            cases.Add(Case("T-SFZ-26", "A call after a loop gets the arguments that '...' and calls give, and no more", (endpoint, ct) => CompareAsync(endpoint, _Counts, ct)));
             return new TestSuiteDescriptor(Suite, "RESP: random scripts against Redis", cases);
         }
 

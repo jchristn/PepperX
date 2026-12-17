@@ -1047,7 +1047,12 @@ internal static class LuaVirtualMachine
                                         : default;
                             }
 
-                            stack.NotifyTop(ra + count);
+                            // With all values, the next instruction counts them from the top of the
+                            // stack, which an iterator's scratch slots may have left higher.
+                            if (instruction.B == 0)
+                                stack.SetTop(ra + count);
+                            else
+                                stack.NotifyTop(ra + count);
                         }
 
                         continue;

@@ -119,6 +119,8 @@ namespace Test.Shared.Scripting
                     string[] replies = await BothAsync(redis, pepperx, client => SendAsync(client, commands), token).ConfigureAwait(false);
                     Ran++;
                     if (replies[0].Contains("\r\n-", StringComparison.Ordinal)) Errors++;
+                    // Redis has no such limit, and the keys may differ from here on.
+                    if (replies[1].Contains("bytes of memory. script:", StringComparison.Ordinal)) return null;
                     if (replies[0] != replies[1]) return Describe(i, "reply", replies[0], replies[1], 1);
                     if (i % _StateEvery != _StateEvery - 1) continue;
                     string[] states = await BothAsync(redis, pepperx, StateAsync, token).ConfigureAwait(false);
