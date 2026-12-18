@@ -1366,6 +1366,9 @@ Log:
       (`WardenAuditShares.Throttle` and `.Throttled`, `audit.throttle*`). In the reviewer's hide scenario noise-0 to noise-100 are
       recorded one by one, and noise-101 to 109, the decoy, and `payroll` get `429` and one record that counts 11. The tenant share is a
       setting, `backend.tenantShare` (`WardenRestEndToEnd.TenantShareSetting`).
+    - The review of `75abb8e0` found the share and the RESP wait at fault. Fixed: a client that leaves in a later wait of one pipeline
+      (`WardenRespState.LeftInLaterWait`), a slot that stayed taken when the request ended before it was taken, slots that expired under
+      running downloads, and requests refused over the share after they had changed something (`WardenTenantShares`).
   - Open: an attempt over the rate limit on a key without a recent failure has no tenant in its record; a flood on one key can merge the
     attempts of another address on it; callers of a tenant with 20 or more script changes waiting wait when their tenant's share is full;
     the audit queue's bound grows by 300 units for each share that floods at once, two shares per tenant; the throttle counts on each

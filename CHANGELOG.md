@@ -105,12 +105,13 @@ filled in as each item lands.
 ### Security
 
 - **PepperX.Warden, RESP: a client that sent more behind a blocking command and then hung up was not noticed.** What it had sent ran when
-  the wait ended, in the database it had selected, and its node connection stayed open. Warden now ends the session, and none of it runs.
-  0.3.0 has this fault.
+  the wait ended, in the database it had selected, and its node connection stayed open. Warden now ends the session, and none of it runs,
+  also when the client leaves in a later wait of the same pipeline. 0.3.0 has this fault.
 - **PepperX.Warden: one tenant could take all of a node's parallel requests**, for example with downloads that its clients do not read, and
   other tenants' requests timed out. A tenant may now have at most half of `backend.maxParallelRequests` under way over REST, S3, and MCP
-  over HTTP; a further request of it waits up to 2 seconds, then gets `429`. `backend.tenantShare` sets the share as a fraction, a number
-  of requests, or 0 for no limit. 0.3.0 has this fault.
+  over HTTP; a further request of it waits up to 2 seconds, then gets `429`, over S3 `503 SlowDown`. `backend.tenantShare` sets the share
+  as a fraction, a number of requests, or 0 for no limit. With the default, two tenants together can still use every request; a smaller
+  share, such as 0.25, prevents that. 0.3.0 has this fault.
 
 ### Fixed
 
