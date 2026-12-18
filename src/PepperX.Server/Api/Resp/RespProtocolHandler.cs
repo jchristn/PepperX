@@ -1546,7 +1546,12 @@ namespace PepperX.Server.Api.Resp
 
         private void Drain(Guid clientGuid)
         {
-            if (!_Queues.TryGetValue(clientGuid, out RespCommandQueue? queue) || queue.IsEmpty || !queue.TryEnter()) return;
+            if (_Queues.TryGetValue(clientGuid, out RespCommandQueue? queue)) Drain(clientGuid, queue);
+        }
+
+        private void Drain(Guid clientGuid, RespCommandQueue queue)
+        {
+            if (queue.IsEmpty || !queue.TryEnter()) return;
             // Runs on the read loop's thread until a command waits; the read loop then goes back to reading.
             Task drain = DrainAsync(clientGuid, queue);
             if (!drain.IsCompleted) _ = drain.ContinueWith(t => _Logging?.Warn("[RespProtocolHandler] drain failed: " + t.Exception?.GetBaseException().Message), TaskContinuationOptions.OnlyOnFaulted);
@@ -1576,6 +1581,10 @@ namespace PepperX.Server.Api.Resp
             if (_Queues.TryRemove(e.GUID, out RespCommandQueue? queue)) queue.Complete();
             if (_States.TryRemove(e.GUID, out RespConnectionState? closed)) CloseConnection(closed);
             if (queue != null && queue.TryFinish()) ReleaseConnection(queue.State);
+
+            // The listener raises this after the connection's last requests, but should a command be added after the queue
+            // left the list, no read would start its drainer: either this or Enqueue starts it.
+            if (queue != null) Drain(e.GUID, queue);
             PepperXTelemetry.RespConnectionClosed();
             _Analytics?.Recorder.ConnectionClosed(AnalyticsProtocolEnum.Resp);
         }
@@ -1629,6 +1638,7 @@ namespace PepperX.Server.Api.Resp
             // loop once the read's requests are parsed: replies leave in the order the commands arrived, as the
             // protocol requires, and a command that waits never stops the connection from being read.
             queue.Add(args);
+            if (queue.Completed) Drain(clientGuid, queue);
         }
 
         private async Task DrainAsync(Guid clientGuid, RespCommandQueue queue)
