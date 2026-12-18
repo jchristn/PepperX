@@ -1463,6 +1463,8 @@ Log:
   - A transaction with scripts leaves the values that it deleted to the sweeper, which destroys them in batches after the reply (a
     remove waited 4.6 ms, two round trips on other connections). `DurableScript.E13-DeletedAfterReply` holds a lock that the
     destruction needs: the reply comes at once, and timed out before the change.
+  - A string changed in place (`INCR`, `APPEND`) reads what it carries over in one batch: 8 round trips to 5
+    (`DurableScript.E13-RoundTrips`, which counts them).
 
 ### E14. REST, WebSockets, MCP, SDKs, dashboards, Postman
 

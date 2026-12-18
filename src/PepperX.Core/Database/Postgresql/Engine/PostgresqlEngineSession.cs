@@ -1656,7 +1656,8 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Labels and tags of a row (strings carry them through in-place rewrites).
+        /// Labels and tags of a row (strings carry them through in-place rewrites), with its user metadata and part layout, in one
+        /// round trip.
         /// </summary>
         /// <param name="extent">Row; its lists are filled.</param>
         /// <param name="token">Cancellation token.</param>
@@ -1665,27 +1666,27 @@ namespace PepperX.Core.Database.Postgresql
         {
             extent.Labels.Clear();
             extent.Tags.Clear();
-            await using (NpgsqlCommand cmd = Command(StructuredValueQueries.Labels))
-            {
-                cmd.Parameters.AddWithValue("id", extent.Id);
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) extent.Labels.Add(reader.GetString(0));
-                }
-            }
-            await using (NpgsqlCommand cmd = Command(StructuredValueQueries.Tags))
-            {
-                cmd.Parameters.AddWithValue("id", extent.Id);
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) extent.Tags[reader.GetString(0)] = reader.GetString(1);
-                }
-            }
-
             // User metadata and the part layout (S06), which a rewrite of the same bytes carries too.
             Dictionary<string, Extent> byId = new Dictionary<string, Extent>(StringComparer.Ordinal);
             byId[extent.Id] = extent;
-            await PostgresqlObjectAttributes.HydrateAsync(Command, byId, true, token).ConfigureAwait(false);
+            await using (NpgsqlBatch batch = new NpgsqlBatch(Connection, Transaction))
+            {
+                NpgsqlBatchCommand labels = new NpgsqlBatchCommand(StructuredValueQueries.Labels);
+                labels.Parameters.AddWithValue("id", extent.Id);
+                batch.BatchCommands.Add(labels);
+                NpgsqlBatchCommand tags = new NpgsqlBatchCommand(StructuredValueQueries.Tags);
+                tags.Parameters.AddWithValue("id", extent.Id);
+                batch.BatchCommands.Add(tags);
+                PostgresqlObjectAttributes.AddHydrate(batch, byId);
+                await using (NpgsqlDataReader reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) extent.Labels.Add(reader.GetString(0));
+                    await reader.NextResultAsync(token).ConfigureAwait(false);
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) extent.Tags[reader.GetString(0)] = reader.GetString(1);
+                    await reader.NextResultAsync(token).ConfigureAwait(false);
+                    await PostgresqlObjectAttributes.ReadHydratedAsync(reader, byId, token).ConfigureAwait(false);
+                }
+            }
         }
 
         /// <summary>

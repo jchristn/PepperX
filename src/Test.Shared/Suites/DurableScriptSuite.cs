@@ -51,6 +51,7 @@ namespace Test.Shared.Suites
             AddCost(cases);
             AddSpeed(cases);
             AddSweeps(cases);
+            AddTrips(cases);
             AddDatabases(cases);
             AddMulti(cases);
             return new TestSuiteDescriptor(suiteId: SuiteId, displayName: "Durable: scripts (E5)", cases: cases);
@@ -836,6 +837,36 @@ namespace Test.Shared.Suites
                 HashSet<string> rows = await RowIdsAsync(n, ct);
                 foreach (string file in ExtentFiles(n)) Check.True(rows.Contains(file), "the file " + file + " has a row");
                 Check.Equal(3, ExtentFiles(n).Count - before, "one file for each of early, a, and b");
+            }));
+        }
+
+        private static void AddTrips(List<TestCaseDescriptor> cases)
+        {
+            cases.Add(DurableNodePair.Case(SuiteId, "E13-RoundTrips", "Commands that BullMQ's scripts use take few round trips", async (n, ct) =>
+            {
+                Ok(await n.RunAsync(0, ct, "SET", "counter", "41"));
+                Ok(await n.RunAsync(0, ct, "SET", "text", "a"));
+                Ok(await n.RunAsync(0, ct, "XADD", "events", "*", "f", "v"));
+                string[] lines = new string[] { "INCR counter", "APPEND text b", "XADD events * event waiting" };
+                StringBuilder trips = new StringBuilder();
+                await RunAsync(n, 0, ct, async (s, t) =>
+                {
+                    await s.ExecuteAsync(Parse("SET", "first", "x"), t);
+                    foreach (string line in lines)
+                    {
+                        using (StatementCounter counter = new StatementCounter())
+                        {
+                            await s.ExecuteAsync(Parse(line.Split(' ')), t);
+                            trips.Append(line).Append('=').Append(counter.Count).Append("; ");
+                        }
+                    }
+                    return CommandReply.Ok;
+                });
+                // Before 0.4.0's changes for BullMQ: INCR and APPEND 8 each (the old row's labels, tags, user metadata, and parts took
+                // a round trip each), XADD 5.
+                Check.Equal("INCR counter=5; APPEND text b=5; XADD events * event waiting=5; ", trips.ToString(), "round trips");
+                Check.Equal("42", await n.GetAsync(1, 0, "counter", ct), "counter");
+                Check.Equal("ab", await n.GetAsync(1, 0, "text", ct), "text");
             }));
         }
 

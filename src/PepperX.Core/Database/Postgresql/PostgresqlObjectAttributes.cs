@@ -154,53 +154,116 @@ namespace PepperX.Core.Database.Postgresql
         internal static async Task HydrateAsync(Func<string, NpgsqlCommand> createCommand, Dictionary<string, Extent> byId, bool includeParts, CancellationToken token)
         {
             if (byId.Count == 0) return;
-            string[] ids = new string[byId.Count];
-            byId.Keys.CopyTo(ids, 0);
+            string[] ids = Ids(byId);
 
             Dictionary<string, Dictionary<string, string>> metadata = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
             await using (NpgsqlCommand cmd = createCommand(_SelectUserMetadata))
             {
-                cmd.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = ids });
+                cmd.Parameters.Add(IdsParameter(ids));
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false))
-                    {
-                        string id = reader.GetString(0);
-                        if (!metadata.TryGetValue(id, out Dictionary<string, string>? entries))
-                        {
-                            entries = new Dictionary<string, string>(StringComparer.Ordinal);
-                            metadata[id] = entries;
-                        }
-                        entries[reader.GetString(1)] = reader.GetString(2);
-                    }
+                    await ReadUserMetadataAsync(reader, metadata, token).ConfigureAwait(false);
                 }
             }
 
-            Dictionary<string, List<long>> sizes = new Dictionary<string, List<long>>(StringComparer.Ordinal);
-            Dictionary<string, List<string?>> checksums = new Dictionary<string, List<string?>>(StringComparer.Ordinal);
+            PartLayouts parts = new PartLayouts();
             if (includeParts)
             {
                 await using (NpgsqlCommand cmd = createCommand(_SelectParts))
                 {
-                    cmd.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = ids });
+                    cmd.Parameters.Add(IdsParameter(ids));
                     await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
-                        while (await reader.ReadAsync(token).ConfigureAwait(false))
-                        {
-                            string id = reader.GetString(0);
-                            if (!sizes.TryGetValue(id, out List<long>? partSizes))
-                            {
-                                partSizes = new List<long>();
-                                sizes[id] = partSizes;
-                                checksums[id] = new List<string?>();
-                            }
-                            partSizes.Add(reader.GetInt64(2));
-                            checksums[id].Add(reader.IsDBNull(3) ? null : reader.GetString(3));
-                        }
+                        await ReadPartsAsync(reader, parts, token).ConfigureAwait(false);
                     }
                 }
             }
+            Apply(byId, metadata, parts, includeParts);
+        }
 
+        /// <summary>
+        /// Add the two queries of <see cref="HydrateAsync"/> with the part layout to a batch, so that they share its round trip.
+        /// Read their results with <see cref="ReadHydratedAsync"/>, in the batch's order.
+        /// </summary>
+        /// <param name="batch">Batch.</param>
+        /// <param name="byId">Rows by extent identifier; not empty.</param>
+        internal static void AddHydrate(NpgsqlBatch batch, Dictionary<string, Extent> byId)
+        {
+            string[] ids = Ids(byId);
+            NpgsqlBatchCommand metadata = new NpgsqlBatchCommand(_SelectUserMetadata);
+            metadata.Parameters.Add(IdsParameter(ids));
+            batch.BatchCommands.Add(metadata);
+            NpgsqlBatchCommand parts = new NpgsqlBatchCommand(_SelectParts);
+            parts.Parameters.Add(IdsParameter(ids));
+            batch.BatchCommands.Add(parts);
+        }
+
+        /// <summary>
+        /// Read the results of the queries that <see cref="AddHydrate"/> added and fill the rows, as <see cref="HydrateAsync"/> does
+        /// with the part layout. The reader stands on the first of them.
+        /// </summary>
+        /// <param name="reader">Reader.</param>
+        /// <param name="byId">Rows by extent identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal static async Task ReadHydratedAsync(NpgsqlDataReader reader, Dictionary<string, Extent> byId, CancellationToken token)
+        {
+            Dictionary<string, Dictionary<string, string>> metadata = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+            await ReadUserMetadataAsync(reader, metadata, token).ConfigureAwait(false);
+            await reader.NextResultAsync(token).ConfigureAwait(false);
+            PartLayouts parts = new PartLayouts();
+            await ReadPartsAsync(reader, parts, token).ConfigureAwait(false);
+            Apply(byId, metadata, parts, true);
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static string[] Ids(Dictionary<string, Extent> byId)
+        {
+            string[] ids = new string[byId.Count];
+            byId.Keys.CopyTo(ids, 0);
+            return ids;
+        }
+
+        private static NpgsqlParameter IdsParameter(string[] ids)
+        {
+            return new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = ids };
+        }
+
+        private static async Task ReadUserMetadataAsync(NpgsqlDataReader reader, Dictionary<string, Dictionary<string, string>> metadata, CancellationToken token)
+        {
+            while (await reader.ReadAsync(token).ConfigureAwait(false))
+            {
+                string id = reader.GetString(0);
+                if (!metadata.TryGetValue(id, out Dictionary<string, string>? entries))
+                {
+                    entries = new Dictionary<string, string>(StringComparer.Ordinal);
+                    metadata[id] = entries;
+                }
+                entries[reader.GetString(1)] = reader.GetString(2);
+            }
+        }
+
+        private static async Task ReadPartsAsync(NpgsqlDataReader reader, PartLayouts parts, CancellationToken token)
+        {
+            while (await reader.ReadAsync(token).ConfigureAwait(false))
+            {
+                string id = reader.GetString(0);
+                if (!parts.Sizes.TryGetValue(id, out List<long>? partSizes))
+                {
+                    partSizes = new List<long>();
+                    parts.Sizes[id] = partSizes;
+                    parts.Checksums[id] = new List<string?>();
+                }
+                partSizes.Add(reader.GetInt64(2));
+                parts.Checksums[id].Add(reader.IsDBNull(3) ? null : reader.GetString(3));
+            }
+        }
+
+        private static void Apply(Dictionary<string, Extent> byId, Dictionary<string, Dictionary<string, string>> metadata, PartLayouts parts, bool includeParts)
+        {
             foreach (KeyValuePair<string, Extent> row in byId)
             {
                 Extent extent = row.Value;
@@ -210,10 +273,10 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     attributes.PartSizes = null;
                     attributes.PartChecksums = null;
-                    if (sizes.TryGetValue(row.Key, out List<long>? partSizes))
+                    if (parts.Sizes.TryGetValue(row.Key, out List<long>? partSizes))
                     {
                         attributes.PartSizes = partSizes;
-                        List<string?> partChecksums = checksums[row.Key];
+                        List<string?> partChecksums = parts.Checksums[row.Key];
                         bool all = partChecksums.TrueForAll(c => c != null);
                         if (all)
                         {
@@ -226,10 +289,6 @@ namespace PepperX.Core.Database.Postgresql
                 extent.Attributes = ObjectAttributes.NullIfEmpty(attributes);
             }
         }
-
-        #endregion
-
-        #region Private-Methods
 
         private static NpgsqlParameter Text(string name, string? value)
         {
