@@ -9,9 +9,10 @@ namespace PepperX.Warden.Server.DataPlane
 
     /// <summary>
     /// The share of one tenant in the requests that Warden sends to its nodes at once: <c>Backend.TenantShare</c>, by
-    /// default half of a node's <c>Backend.MaxParallelRequests</c>, at least one (<see cref="ShareOf"/>). A tenant that holds its share, for example with downloads that
-    /// its clients read slowly, cannot take the rest of a node from other tenants. A request is released when Switchboard
-    /// reports it finished, or after <see cref="LeaseLifetime"/> should that report be lost. Thread-safe.
+    /// default half of a node's <c>Backend.MaxParallelRequests</c>, at least one (<see cref="ShareOf"/>). A tenant that
+    /// holds its share, for example with downloads that its clients read slowly, cannot take the rest of a node from other
+    /// tenants. A request is released when Switchboard reports it finished, or after <see cref="LeaseLifetime"/> should
+    /// that report be lost. Thread-safe.
     /// </summary>
     internal sealed class TenantSlots
     {

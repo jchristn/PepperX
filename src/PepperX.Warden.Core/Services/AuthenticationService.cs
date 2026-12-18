@@ -112,8 +112,9 @@ namespace PepperX.Warden.Core.Services
         }
 
         /// <summary>
-        /// Authenticate the credentials of an open connection again, as <see cref="AuthenticateAsync(AuthenticationRequest, RequestContext, CancellationToken)"/>
-        /// does, but without the throttle of callers refused too often: a recheck is not a request of the caller.
+        /// Authenticate the credentials of an open connection again, as
+        /// <see cref="AuthenticateAsync(AuthenticationRequest, RequestContext, CancellationToken)"/> does, but without the
+        /// throttle of callers refused too often: a recheck is not a request of the caller.
         /// </summary>
         /// <param name="request">Request the connection was authenticated with.</param>
         /// <param name="context">Context to fill.</param>
