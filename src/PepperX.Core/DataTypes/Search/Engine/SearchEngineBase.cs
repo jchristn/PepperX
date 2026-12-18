@@ -129,13 +129,15 @@ namespace PepperX.Core.DataTypes.Search.Engine
         protected abstract Task DroppedAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, List<string> documentKeys, CancellationToken token);
 
         /// <summary>
-        /// Persist the aliases (Durable).
+        /// Persist the change of one alias (Durable): it now points at <paramref name="target"/>, or at nothing.
         /// </summary>
         /// <param name="context">Context.</param>
         /// <param name="state">Container state.</param>
+        /// <param name="alias">Alias.</param>
+        /// <param name="target">The index it points at, or null when it was deleted.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
-        protected abstract Task AliasesChangedAsync(DataTypeContext context, SearchContainerState state, CancellationToken token);
+        protected abstract Task AliasesChangedAsync(DataTypeContext context, SearchContainerState state, string alias, SearchIndexHandle? target, CancellationToken token);
 
         /// <summary>
         /// Persist an index's synonyms (Durable) and, unless <paramref name="skipScan"/>, re-index its documents.

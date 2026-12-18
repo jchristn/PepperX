@@ -95,6 +95,14 @@ namespace PepperX.Core.Database.Postgresql
                 cmd.Parameters.AddWithValue("c", containerId);
                 dropped = await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
+
+            // With the lock no index can be created before this transaction ends. If there is none now, the tombstones that follow
+            // need no change log, and are not even queued for it.
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.QuietContainer, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("c", containerId);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
             if (dropped == 0) return;
             await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.DeleteContainerChanges, connection, transaction))
             {
@@ -233,7 +241,12 @@ namespace PepperX.Core.Database.Postgresql
             SearchIndexDefinition def = handle.Definition;
             ValueTypeEnum type = def.Target == SearchIndexTargetEnum.Json ? ValueTypeEnum.Json : ValueTypeEnum.Hash;
             byte[][] prefixes = new byte[def.Prefixes.Count][];
-            for (int i = 0; i < prefixes.Length; i++) prefixes[i] = PostgresqlKeys.PrefixLow(def.Prefixes[i]);
+            byte[]?[] highs = new byte[]?[prefixes.Length];
+            for (int i = 0; i < prefixes.Length; i++)
+            {
+                prefixes[i] = PostgresqlKeys.PrefixLow(def.Prefixes[i]);
+                highs[i] = PostgresqlKeys.PrefixHigh(prefixes[i]);
+            }
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
                 await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(token).ConfigureAwait(false))
@@ -253,12 +266,13 @@ namespace PepperX.Core.Database.Postgresql
                             cmd.Parameters.AddWithValue("def", DefinitionJson(handle));
                             cmd.Parameters.AddWithValue("t", (short)type);
                             cmd.Parameters.Add(new NpgsqlParameter("p", NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = prefixes });
+                            cmd.Parameters.Add(new NpgsqlParameter("lo", NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = prefixes });
+                            cmd.Parameters.Add(new NpgsqlParameter("hi", NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = highs });
                             cmd.Parameters.AddWithValue("skip", def.SkipInitialScan);
                             await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                             {
                                 await r.ReadAsync(token).ConfigureAwait(false);
                                 handle.CreatedSnapshot = r.GetString(0);
-                                handle.CreatedUtc = r.GetDateTime(1);
                             }
                         }
                         await BumpAsync(conn, tx, state.ContainerId, token).ConfigureAwait(false);
@@ -327,21 +341,26 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <inheritdoc/>
-        protected override async Task AliasesChangedAsync(DataTypeContext context, SearchContainerState state, CancellationToken token)
+        protected override async Task AliasesChangedAsync(DataTypeContext context, SearchContainerState state, string alias, SearchIndexHandle? target, CancellationToken token)
         {
-            SearchIndexHandle[] handles = state.Handles();
+            // Only this alias changes, in the rows: a catalog reload on this node between the change in memory and this write must not
+            // take another alias, or this one, away.
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
                 await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(token).ConfigureAwait(false))
                 {
-                    foreach (SearchIndexHandle h in handles)
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.RemoveAlias, conn, tx))
                     {
-                        List<string> aliases;
-                        lock (state.Sync) aliases = new List<string>(h.Aliases);
-                        await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.UpdateAliases, conn, tx))
+                        cmd.Parameters.AddWithValue("c", state.ContainerId);
+                        cmd.Parameters.AddWithValue("a", alias);
+                        await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    }
+                    if (target != null)
+                    {
+                        await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.AddAlias, conn, tx))
                         {
-                            cmd.Parameters.AddWithValue("id", h.StorageId);
-                            cmd.Parameters.AddWithValue("aliases", aliases.ToArray());
+                            cmd.Parameters.AddWithValue("id", target.StorageId);
+                            cmd.Parameters.AddWithValue("a", alias);
                             await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                         }
                     }
@@ -567,7 +586,6 @@ namespace PepperX.Core.Database.Postgresql
             List<string[]> rows = new List<string[]>();
             Dictionary<string, string[]> aliasesById = new Dictionary<string, string[]>(StringComparer.Ordinal);
             Dictionary<string, string> createdSnapshots = new Dictionary<string, string>(StringComparer.Ordinal);
-            Dictionary<string, DateTime> createdTimes = new Dictionary<string, DateTime>(StringComparer.Ordinal);
             await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.ListIndexes, conn))
             {
                 cmd.Parameters.AddWithValue("c", state.ContainerId);
@@ -579,7 +597,6 @@ namespace PepperX.Core.Database.Postgresql
                         rows.Add(new string[] { id, r.GetString(1), r.GetString(2) });
                         aliasesById[id] = r.IsDBNull(3) ? Array.Empty<string>() : r.GetFieldValue<string[]>(3);
                         createdSnapshots[id] = r.IsDBNull(4) ? String.Empty : r.GetString(4);
-                        createdTimes[id] = r.GetDateTime(5);
                     }
                 }
             }
@@ -630,7 +647,6 @@ namespace PepperX.Core.Database.Postgresql
                 SearchIndexHandle? parsed = ParseHandle(row[0], row[1], row[2]);
                 if (parsed == null) continue;
                 parsed.CreatedSnapshot = createdSnapshots[row[0]];
-                parsed.CreatedUtc = createdTimes[row[0]];
                 SearchIndexHandle? keep;
                 if (existing.TryGetValue(row[0], out keep) && keep.Version == parsed.Version)
                 {
@@ -669,7 +685,7 @@ namespace PepperX.Core.Database.Postgresql
 
         #region Private-Methods-Sync
 
-        // Reads every key the index covers (with SKIPINITIALSCAN: those written since it was created). The snapshot of the read is
+        // Reads every key the index covers (with SKIPINITIALSCAN: those a write after its creation indexed). The snapshot of the read is
         // where synchronization goes on from, so each change after it is applied once.
         private async Task FullLoadAsync(string cid, SearchIndexHandle handle, CancellationToken token)
         {
@@ -694,11 +710,7 @@ namespace PepperX.Core.Database.Postgresql
                             byte[] low = PostgresqlKeys.PrefixLow(prefix);
                             cmd.Parameters.Add(PostgresqlKeys.Bytes("lo", low));
                             cmd.Parameters.Add(PostgresqlKeys.Bytes("hi", PostgresqlKeys.PrefixHigh(low)));
-                            if (since)
-                            {
-                                cmd.Parameters.AddWithValue("since", handle.CreatedUtc);
-                                cmd.Parameters.AddWithValue("x", handle.CreatedSnapshot);
-                            }
+                            if (since) cmd.Parameters.AddWithValue("x", handle.CreatedSnapshot);
                             await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                             {
                                 while (await r.ReadAsync(token).ConfigureAwait(false))
@@ -802,16 +814,23 @@ namespace PepperX.Core.Database.Postgresql
                     KeyValuePair<string, long> now = await SnapshotAsync(conn, tx, token).ConfigureAwait(false);
                     List<string> changed = new List<string>();
                     HashSet<string> listed = new HashSet<string>(StringComparer.Ordinal);
+                    HashSet<string> outside = new HashSet<string>(StringComparer.Ordinal);
+                    bool since = handle.Definition.SkipInitialScan && handle.CreatedSnapshot.Length > 0;
                     await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.ChangesSince, conn, tx))
                     {
                         cmd.Parameters.AddWithValue("c", cid);
                         cmd.Parameters.AddWithValue("x", handle.SyncedSnapshot);
+                        cmd.Parameters.Add(new NpgsqlParameter("cs", NpgsqlDbType.Text) { Value = since ? handle.CreatedSnapshot : DBNull.Value });
                         await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                         {
                             while (await r.ReadAsync(token).ConfigureAwait(false))
                             {
                                 string key = PostgresqlKeys.Read(r, 0);
-                                if (handle.CoversKey(key) && listed.Add(key)) changed.Add(key);
+                                if (!handle.CoversKey(key) || !listed.Add(key)) continue;
+                                changed.Add(key);
+
+                                // An index created with SKIPINITIALSCAN holds a key only once a write after its creation indexed it.
+                                if (!r.GetBoolean(1)) outside.Add(key);
                             }
                         }
                     }
@@ -836,7 +855,7 @@ namespace PepperX.Core.Database.Postgresql
                             {
                                 SearchLoadedDocument? doc;
                                 docs.TryGetValue(key, out doc);
-                                ApplyDocument(handle, key, doc);
+                                ApplyDocument(handle, key, outside.Contains(key) ? null : doc);
                             }
                         }
                     }
