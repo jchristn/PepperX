@@ -19,6 +19,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server;
+    using PepperX.Warden.Server.Settings;
     using Touchstone.Core;
 
     /// <summary>
@@ -45,6 +46,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "Rest", "REST through Warden to PepperX: tenants, roles, rewrites, limits, streaming", ct => RestAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "ManyRequests", "More than 30 requests at once to one node are served, not refused with 429", ct => ManyRequestsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "TenantShare", "A tenant holding slow downloads leaves half of a node's parallel requests to other tenants", ct => TenantShareAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "TenantShareSetting", "backend.tenantShare sets the share as a number of requests, or turns it off", ct => TenantShareSettingAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "UnknownRoute", "A method and path PepperX does not serve answers 404 NotFound, audited and never forwarded; a PepperX route Warden refuses stays 403 (UT-13)", ct => UnknownRouteAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "EmptyTenantAnalytics", "A tenant with no containers reads empty analytics (200) on every per-container view and grouping, never another tenant's; without Analytics:Read it gets 403", ct => EmptyTenantAnalyticsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "RateLimited", "Failed sign-ins past the limit answer 429 TooManyRequests with Retry-After, even with the right secret", ct => RateLimitedAsync(ct))
@@ -154,6 +156,70 @@ namespace Test.Shared.Suites.Warden
                     foreach (Task<HttpResponseMessage> download in downloads)
                     {
                         if (download.IsCompletedSuccessfully) download.Result.Dispose();
+                    }
+                }
+            }
+        }
+
+        private static async Task TenantShareSettingAsync(CancellationToken ct)
+        {
+            BackendSettings backend = new BackendSettings();
+            Check.True(backend.TenantShare == 0.5, "half by default");
+            foreach (double bad in new double[] { -1, 1.5, 65537, Double.NaN, Double.PositiveInfinity })
+            {
+                Check.Throws<ArgumentOutOfRangeException>(() => backend.TenantShare = bad, "refused: " + bad);
+            }
+
+            foreach (double good in new double[] { 0, 0.25, 1, 3, 65536 }) backend.TenantShare = good;
+
+            // One request for each tenant, and no limit.
+            foreach (double share in new double[] { 1, 0 })
+            {
+                WardenHarnessOptions options = new WardenHarnessOptions();
+                options.NodeCount = 1;
+                options.S3 = false;
+                options.Websockets = false;
+                options.McpHttp = false;
+                options.McpTcp = false;
+                options.Resp = false;
+                options.Configure = s =>
+                {
+                    s.Backend.MaxParallelRequests = 4;
+                    s.Backend.TenantShare = share;
+                };
+
+                await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+                {
+                    Tenant a = await h.TenantAsync("tenant-a", ct).ConfigureAwait(false);
+                    Tenant b = await h.TenantAsync("tenant-b", ct).ConfigureAwait(false);
+                    Dictionary<string, string> adminA = await CredentialAsync(h, a.Id, "admin@a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                    Dictionary<string, string> adminB = await CredentialAsync(h, b.Id, "admin@b.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                    Check.Equal(201, (await SendAsync(h.Http, HttpMethod.Put, h.RestUrl + "/v1.0/containers", adminA, Json("{\"Name\":\"box\"}"), ct).ConfigureAwait(false)).Status, "create A's container");
+                    Check.Equal(201, (await SendAsync(h.Http, HttpMethod.Put, h.RestUrl + "/v1.0/containers", adminB, Json("{\"Name\":\"vbox\"}"), ct).ConfigureAwait(false)).Status, "create B's container");
+                    using (HttpRequestMessage put = new HttpRequestMessage(HttpMethod.Put, h.RestUrl + "/v1.0/containers/box/object?key=big"))
+                    {
+                        foreach (KeyValuePair<string, string> header in adminA) put.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                        put.Content = new ByteArrayContent(new byte[64 * 1024 * 1024]);
+                        using (HttpResponseMessage stored = await h.Http.SendAsync(put, ct).ConfigureAwait(false)) Check.True(stored.IsSuccessStatusCode, "write 64 MiB: " + (int)stored.StatusCode);
+                    }
+
+                    // One download of A that nobody reads holds one request.
+                    using (HttpClient client = new HttpClient { Timeout = TimeSpan.FromMinutes(2) })
+                    using (HttpRequestMessage get = new HttpRequestMessage(HttpMethod.Get, h.RestUrl + "/v1.0/containers/box/object?key=big"))
+                    {
+                        foreach (KeyValuePair<string, string> header in adminA) get.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                        Task<HttpResponseMessage> download = client.SendAsync(get, HttpCompletionOption.ResponseHeadersRead, ct);
+                        try
+                        {
+                            await Task.Delay(3000, ct).ConfigureAwait(false);
+                            WardenRestReply own = await SendAsync(h.Http, HttpMethod.Get, h.RestUrl + "/v1.0/containers/box/object?key=none", adminA, null, ct).ConfigureAwait(false);
+                            Check.Equal(share == 1 ? 429 : 404, own.Status, "A's next request with share " + share);
+                            Check.Equal(404, (await SendAsync(h.Http, HttpMethod.Get, h.RestUrl + "/v1.0/containers/vbox/object?key=none", adminB, null, ct).ConfigureAwait(false)).Status, "B with share " + share);
+                        }
+                        finally
+                        {
+                            if (download.IsCompletedSuccessfully) download.Result.Dispose();
+                        }
                     }
                 }
             }

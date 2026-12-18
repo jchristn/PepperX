@@ -24,6 +24,11 @@ namespace PepperX.Warden.Core.Services
     /// </summary>
     public class AuthenticationService
     {
+        /// <summary>
+        /// Message of the answer to a caller throttled after too many refusals.
+        /// </summary>
+        public const string ThrottledMessage = "Too many refused requests; try again later.";
+
         private const string _Unauthorized = "Authentication failed.";
         private static readonly TimeSpan _TenantCacheTtl = TimeSpan.FromSeconds(30);
         private readonly DatabaseDriverBase _Database;
@@ -101,7 +106,25 @@ namespace PepperX.Warden.Core.Services
         /// <param name="context">Context to fill.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The outcome. Never null.</returns>
-        public async Task<AuthenticationOutcome> AuthenticateAsync(AuthenticationRequest request, RequestContext context, CancellationToken token = default)
+        public Task<AuthenticationOutcome> AuthenticateAsync(AuthenticationRequest request, RequestContext context, CancellationToken token = default)
+        {
+            return AuthenticateAsync(request, context, true, token);
+        }
+
+        /// <summary>
+        /// Authenticate the credentials of an open connection again, as <see cref="AuthenticateAsync(AuthenticationRequest, RequestContext, CancellationToken)"/>
+        /// does, but without the throttle of callers refused too often: a recheck is not a request of the caller.
+        /// </summary>
+        /// <param name="request">Request the connection was authenticated with.</param>
+        /// <param name="context">Context to fill.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The outcome. Never null.</returns>
+        public Task<AuthenticationOutcome> RecheckAsync(AuthenticationRequest request, RequestContext context, CancellationToken token = default)
+        {
+            return AuthenticateAsync(request, context, false, token);
+        }
+
+        private async Task<AuthenticationOutcome> AuthenticateAsync(AuthenticationRequest request, RequestContext context, bool throttle, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(request);
             ArgumentNullException.ThrowIfNull(context);
@@ -115,15 +138,16 @@ namespace PepperX.Warden.Core.Services
                     : auth.SessionExpired ? AuditEventTypeEnum.SessionExpired
                     : AuditEventTypeEnum.AuthFailure;
                 await FindTargetAsync(auth, request, token).ConfigureAwait(false);
+                AuthenticationOutcome? throttled = throttle ? Throttle(context, request, false) : null;
+                if (throttled != null) return throttled;
                 Audit(kind, context, FailureDescription(auth), outcome.StatusCode);
-            }
-            else if (auth.Scheme == AuthSchemeEnum.AdminApiKey)
-            {
-                Audit(AuditEventTypeEnum.AdminApiKeyUsed, context, null, null);
             }
             else
             {
-                AuditCredentialUse(context);
+                AuthenticationOutcome? throttled = throttle ? Throttle(context, request, false) : null;
+                if (throttled != null) return throttled;
+                if (auth.Scheme == AuthSchemeEnum.AdminApiKey) Audit(AuditEventTypeEnum.AdminApiKeyUsed, context, null, null);
+                else AuditCredentialUse(context);
             }
 
             return outcome;
@@ -253,10 +277,14 @@ namespace PepperX.Warden.Core.Services
             {
                 AuditEventTypeEnum kind = outcome.ErrorCode == S3ErrorCodes.SlowDown ? AuditEventTypeEnum.RateLimited : outcome.Result == AuthenticationResultEnum.Conflict ? AuditEventTypeEnum.TenantConflict : AuditEventTypeEnum.AuthFailure;
                 await FindTargetAsync(auth, request, token).ConfigureAwait(false);
+                AuthenticationOutcome? throttled = Throttle(context, request, true);
+                if (throttled != null) return throttled;
                 Audit(kind, context, FailureDescription(auth), outcome.StatusCode);
             }
             else
             {
+                AuthenticationOutcome? throttled = Throttle(context, request, true);
+                if (throttled != null) return throttled;
                 AuditCredentialUse(context);
             }
 
@@ -293,10 +321,14 @@ namespace PepperX.Warden.Core.Services
             {
                 AuditEventTypeEnum kind = outcome.ErrorCode == S3ErrorCodes.SlowDown ? AuditEventTypeEnum.RateLimited : outcome.Result == AuthenticationResultEnum.Conflict ? AuditEventTypeEnum.TenantConflict : AuditEventTypeEnum.AuthFailure;
                 await FindTargetAsync(auth, request, token).ConfigureAwait(false);
+                AuthenticationOutcome? throttled = Throttle(context, request, true);
+                if (throttled != null) return throttled;
                 Audit(kind, context, FailureDescription(auth), outcome.StatusCode);
             }
             else
             {
+                AuthenticationOutcome? throttled = Throttle(context, request, true);
+                if (throttled != null) return throttled;
                 AuditCredentialUse(context);
             }
 
@@ -1148,6 +1180,27 @@ namespace PepperX.Warden.Core.Services
             }
 
             auth.Failed = target;
+        }
+
+        /// <summary>
+        /// Refuse the request of a caller that is throttled after too many refusals (<see cref="AuditService.Throttled"/>):
+        /// <c>429</c>, or <c>503 SlowDown</c> on S3, with <c>Retry-After</c>. It is counted in the caller's throttle record
+        /// and not audited by itself. Null when the caller is not throttled.
+        /// </summary>
+        private AuthenticationOutcome? Throttle(RequestContext context, AuthenticationRequest request, bool s3)
+        {
+            AuditService? audit = _Audit;
+            if (audit == null || !audit.IsThrottling) return null;
+            string? type = !String.IsNullOrEmpty(context.RequestType) ? null : request.RequestType ?? request.Protocol + " " + request.Method;
+            int? retry = audit.Throttled(context, type);
+            if (retry == null) return null;
+            AuthenticationOutcome outcome = new AuthenticationOutcome();
+            outcome.StatusCode = s3 ? 503 : 429;
+            outcome.Result = AuthenticationResultEnum.Invalid;
+            outcome.Message = s3 ? "Please reduce your request rate." : ThrottledMessage;
+            outcome.RetryAfterSeconds = retry;
+            if (s3) outcome.ErrorCode = S3ErrorCodes.SlowDown;
+            return outcome;
         }
 
         private static AuthenticationOutcome Limited(AuthenticationContext auth, TimeSpan retry)

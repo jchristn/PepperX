@@ -32,6 +32,11 @@ namespace PepperX.Warden.Core.Responses
         public const string NotFoundCode = "NotFound";
 
         /// <summary>
+        /// Error code for a caller throttled after too many refusals (429).
+        /// </summary>
+        public const string ThrottledCode = "TooManyRequests";
+
+        /// <summary>
         /// Short reason. Never null.
         /// </summary>
         public string Reason { get; set; } = String.Empty;
@@ -76,6 +81,12 @@ namespace PepperX.Warden.Core.Responses
             ArgumentNullException.ThrowIfNull(decision);
             string code = decision.Result == AuthorizationResultEnum.Conflict ? ConflictCode : decision.Result == AuthorizationResultEnum.NotFound ? NotFoundCode : DeniedCode;
             string message = decision.Result == AuthorizationResultEnum.Conflict ? "The request names more than one tenant." : "The request is not permitted.";
+            if (decision.IsThrottled)
+            {
+                code = ThrottledCode;
+                message = "Too many refused requests; try again later.";
+            }
+
             if (StatusCode(context, decision) == 401)
             {
                 code = NotAuthenticatedCode;
@@ -97,7 +108,7 @@ namespace PepperX.Warden.Core.Responses
 
         /// <summary>
         /// The HTTP status for a denial: 403, 404 for <c>NotFound</c>, 400 for <c>Conflict</c>, 401 when the caller is
-        /// not authenticated.
+        /// not authenticated, 429 for a throttled caller.
         /// </summary>
         /// <param name="context">The request.</param>
         /// <param name="decision">The denial.</param>
@@ -107,6 +118,7 @@ namespace PepperX.Warden.Core.Responses
         {
             ArgumentNullException.ThrowIfNull(context);
             ArgumentNullException.ThrowIfNull(decision);
+            if (decision.IsThrottled) return 429;
             if (decision.Result == AuthorizationResultEnum.NotFound) return 404;
             if (decision.Result == AuthorizationResultEnum.Conflict) return 400;
             if (!context.IsAuthenticated) return 401;

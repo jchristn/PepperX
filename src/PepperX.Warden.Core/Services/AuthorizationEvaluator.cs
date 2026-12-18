@@ -119,6 +119,17 @@ namespace PepperX.Warden.Core.Services
             context.Authorization.OperationType = scope.OperationType;
             context.Authorization.ResourceId = resourceId;
 
+            // A caller refused too often is refused without an evaluation, and its request is only counted.
+            IAuthorizationAuditSink? sink = AuditSink;
+            int? retry = sink != null && !(scope.Gate == OperationGateEnum.Anonymous && scope.IsMapped) ? sink.Throttled(context) : null;
+            if (retry != null)
+            {
+                AuthorizationDecision throttled = AuthorizationDecision.Throttle(retry.Value);
+                context.Authorization.Result = throttled.Result;
+                Interlocked.Increment(ref _Denials);
+                return throttled;
+            }
+
             AuthorizationDecision decision = await DecideAsync(context, scope, resourceId, token).ConfigureAwait(false);
             context.Authorization.Result = decision.Result;
             context.Authorization.Bypass = decision.Bypass;

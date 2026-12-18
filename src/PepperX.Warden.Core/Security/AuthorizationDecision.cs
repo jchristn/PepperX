@@ -10,6 +10,11 @@ namespace PepperX.Warden.Core.Security
     public sealed class AuthorizationDecision
     {
         /// <summary>
+        /// Reason of the decision for a throttled caller (<see cref="Throttle"/>).
+        /// </summary>
+        public const string ThrottledReason = "too many refused requests; try again later";
+
+        /// <summary>
         /// Result: <see cref="AuthorizationResultEnum.Permitted"/>, <see cref="AuthorizationResultEnum.DeniedExplicit"/>,
         /// <see cref="AuthorizationResultEnum.DeniedImplicit"/>, <see cref="AuthorizationResultEnum.NotFound"/>, or
         /// <see cref="AuthorizationResultEnum.Conflict"/>.
@@ -31,6 +36,16 @@ namespace PepperX.Warden.Core.Security
         /// permit. For the audit store only. Never null.
         /// </summary>
         public IReadOnlyList<string> MatchedPermissions { get; }
+
+        /// <summary>
+        /// The caller was throttled after too many refusals: the request was refused without being evaluated.
+        /// </summary>
+        public bool IsThrottled { get; private set; } = false;
+
+        /// <summary>
+        /// Seconds until the throttle of a throttled caller ends, or null.
+        /// </summary>
+        public int? RetryAfterSeconds { get; private set; } = null;
 
         /// <summary>
         /// Whether the request may proceed.
@@ -88,6 +103,19 @@ namespace PepperX.Warden.Core.Security
         public static AuthorizationDecision Deny(AuthorizationResultEnum result, string reason, IEnumerable<string>? matched = null)
         {
             return new AuthorizationDecision(result, reason, null, matched);
+        }
+
+        /// <summary>
+        /// Refuse a request of a throttled caller without evaluating it.
+        /// </summary>
+        /// <param name="retryAfterSeconds">Seconds until the throttle ends.</param>
+        /// <returns>The decision. Never null.</returns>
+        public static AuthorizationDecision Throttle(int retryAfterSeconds)
+        {
+            AuthorizationDecision decision = new AuthorizationDecision(AuthorizationResultEnum.DeniedImplicit, ThrottledReason, null, null);
+            decision.IsThrottled = true;
+            decision.RetryAfterSeconds = retryAfterSeconds;
+            return decision;
         }
 
         /// <inheritdoc />

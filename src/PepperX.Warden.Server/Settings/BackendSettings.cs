@@ -172,6 +172,31 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
+        /// Requests one tenant may have under way at once over REST, S3, and MCP over HTTP, on all nodes together for each
+        /// replica: a fraction below 1 of <see cref="MaxParallelRequests"/> (at least one request), a number of requests from
+        /// 1 up (a whole number), or 0 for no limit, for a deployment with one tenant. Default 0.5, half of
+        /// <see cref="MaxParallelRequests"/>.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is negative, above 65536, not a number, or a fraction
+        /// above 1.</exception>
+        public double TenantShare
+        {
+            get
+            {
+                return _TenantShare;
+            }
+            set
+            {
+                if (Double.IsNaN(value) || value < 0.0 || value > 65536.0 || (value > 1.0 && value != Math.Floor(value)))
+                {
+                    throw new ArgumentOutOfRangeException(nameof(TenantShare), "TenantShare must be 0 (no limit), a fraction below 1, or a whole number of requests from 1 to 65536.");
+                }
+
+                _TenantShare = value;
+            }
+        }
+
+        /// <summary>
         /// Most connections Warden holds open to one node on each TCP surface (RESP, MCP over TCP). Every client
         /// connection holds one, so this caps the client connections a replica can serve per node. Default 10000,
         /// minimum 1, maximum 1000000.
@@ -255,6 +280,7 @@ namespace PepperX.Warden.Server.Settings
         private int _RespPort = 6379;
         private int _DnsRefreshSeconds = 10;
         private int _HealthCheckIntervalMs = 2000;
+        private double _TenantShare = 0.5;
         private int _HealthCheckTimeoutMs = 1500;
         private int _MaxParallelRequests = 256;
         private int _MaxTcpConnections = 10000;

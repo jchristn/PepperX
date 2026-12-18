@@ -680,7 +680,7 @@ namespace PepperX.Warden.Server.DataPlane.McpTcp
                     CancellationTokenSource? closing = _Closing;
                     if (request == null || current == null || closing == null) return;
                     RequestContext context = NewContext(McpTcpHandshake.Method);
-                    AuthenticationOutcome outcome = await _Owner.Surface.Authentication.AuthenticateAsync(request, context, closing.Token).ConfigureAwait(false);
+                    AuthenticationOutcome outcome = await _Owner.Surface.Authentication.RecheckAsync(request, context, closing.Token).ConfigureAwait(false);
                     if (!outcome.Continue || !context.IsAuthenticated || !String.Equals(context.TenantId, current.TenantId, StringComparison.Ordinal))
                     {
                         await CloseWithErrorAsync("Warden closed the connection: its session or credential is no longer valid.").ConfigureAwait(false);

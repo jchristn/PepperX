@@ -42,6 +42,15 @@ namespace PepperX.Warden.Core.Security
         void NotFound(RequestContext context, OperationScope? scope, string reason, int statusCode = 404);
 
         /// <summary>
+        /// Called before every decision: whether the caller is throttled after too many refusals, so the request is
+        /// refused without being evaluated. A throttled request is counted in the caller's throttle record and must not
+        /// be reported as a denial.
+        /// </summary>
+        /// <param name="context">The request, authenticated. Never null.</param>
+        /// <returns>Seconds until the throttle ends, or null when the caller is not throttled.</returns>
+        int? Throttled(RequestContext context);
+
+        /// <summary>
         /// Called after every decision, before the caller gets it: wait while its tenant has too many records
         /// that are not stored yet.
         /// </summary>

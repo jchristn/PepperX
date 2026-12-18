@@ -39,6 +39,12 @@ namespace Test.Shared.Suites.Warden
         }
 
         /// <inheritdoc />
+        public int? Throttled(RequestContext context)
+        {
+            return null;
+        }
+
+        /// <inheritdoc />
         public ValueTask WaitAsync(RequestContext context, CancellationToken token)
         {
             return ValueTask.CompletedTask;

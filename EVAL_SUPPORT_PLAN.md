@@ -1361,12 +1361,18 @@ Log:
       fail first; `T-BLK-13D` guards the outcome.
     - A `DBSIZE` beside a 60-script `EXEC` waits for the `EXEC`, which holds its container and ends at the shared `MaxDurationMs` (5 s
       through Warden; 25 scripts ran, 35 were stopped). Other tenants answered in 0 to 5 ms. Expected, as documented.
+    - Then, by decision: one Viewer's flood of different refused targets wrote a row each (100,867 in 30 s in `WardenAuditCallers`).
+      A caller with more than 100 refusals in 5 s is now throttled: `429` unevaluated, counted in one record per throttle
+      (`WardenAuditShares.Throttle` and `.Throttled`, `audit.throttle*`). In the reviewer's hide scenario noise-0 to noise-100 are
+      recorded one by one, and noise-101 to 109, the decoy, and `payroll` get `429` and one record that counts 11. The tenant share is a
+      setting, `backend.tenantShare` (`WardenRestEndToEnd.TenantShareSetting`).
   - Open: an attempt over the rate limit on a key without a recent failure has no tenant in its record; a flood on one key can merge the
     attempts of another address on it; callers of a tenant with 20 or more script changes waiting wait when their tenant's share is full;
-    the audit queue's bound grows by 300 units for each share that floods at once, two shares per tenant; a flood of different refused
-    targets writes a row for each while the database keeps up; a tenant's share is half of one node's limit whatever the number of nodes,
-    and a slot whose completion report Switchboard dropped comes back only after 10 minutes; `EnableAsync` of a tenant is not atomic; one
-    early hang of `WardenRespState` is unexplained.
+    the audit queue's bound grows by 300 units for each share that floods at once, two shares per tenant; the throttle counts on each
+    replica, so a caller spread over replicas has its 100 refusals on each; a caller that keeps being refused below the threshold still
+    writes up to 100 records every 5 s; a tenant's default share is half of one node's limit whatever the number of nodes, and a slot whose
+    completion report Switchboard dropped comes back only after 10 minutes; `EnableAsync` of a tenant is not atomic; one early hang of
+    `WardenRespState` is unexplained.
 
 ### E11. Shared path
 

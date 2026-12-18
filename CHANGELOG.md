@@ -61,6 +61,11 @@ filled in as each item lands.
   between tenants, refused attempts on their keys and users, administrators, and requests without a valid credential, and then between
   callers, so a flood cannot hide the records of another tenant or make it wait. Records wait in memory while the database does not take
   them, within a bound that `docs/WARDEN.md` states.
+- **Warden throttles a caller that is refused too often.** After more than 100 refusals in 5 seconds (`audit.throttleRefusals`,
+  `audit.throttleWindowSeconds`), its requests get `429` with `Retry-After` for 5 seconds (`audit.throttleSeconds`), extended while it
+  goes on, without being evaluated or forwarded. They are counted in one `RateLimited` record per caller and throttle, never one by one;
+  every request that was evaluated keeps its own record. Other keys and users of the tenant, other tenants, and valid credentials from the
+  same address are not throttled.
 - Warden: a failed sign-in is recorded with the existing key, user, or administrator that was tried, in its tenant. A tenant that a
   request only names is recorded as `claimed tenant` in `details`.
 - Warden: tokens that are not Warden's are limited per address and then get `429`. An expired or revoked token always gets `401`. The
@@ -104,7 +109,8 @@ filled in as each item lands.
   0.3.0 has this fault.
 - **PepperX.Warden: one tenant could take all of a node's parallel requests**, for example with downloads that its clients do not read, and
   other tenants' requests timed out. A tenant may now have at most half of `backend.maxParallelRequests` under way over REST, S3, and MCP
-  over HTTP; a further request of it waits up to 2 seconds, then gets `429`. 0.3.0 has this fault.
+  over HTTP; a further request of it waits up to 2 seconds, then gets `429`. `backend.tenantShare` sets the share as a fraction, a number
+  of requests, or 0 for no limit. 0.3.0 has this fault.
 
 ### Fixed
 

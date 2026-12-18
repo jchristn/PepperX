@@ -54,6 +54,13 @@ namespace PepperX.Warden.Core.Services
         }
 
         /// <inheritdoc />
+        public int? Throttled(RequestContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            return _Audit.IsThrottling ? _Audit.Throttled(context) : null;
+        }
+
+        /// <inheritdoc />
         public ValueTask WaitAsync(RequestContext context, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(context);

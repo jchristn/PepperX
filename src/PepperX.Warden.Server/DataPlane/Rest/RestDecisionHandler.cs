@@ -215,10 +215,12 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             if (route != null && scope.Gate == OperationGateEnum.Anonymous) return Anonymous(gateway, state, context, route, scope);
 
             AuthenticationOutcome outcome;
+            AuthenticationRequest authentication = GatewayRequestBuilder.Authentication(gateway, ProtocolEnum.Rest);
+            if (route != null) authentication.RequestType = scope.RequestType;
             Stopwatch authWatch = Stopwatch.StartNew();
             using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.Authenticate))
             {
-                outcome = await Surface.Authentication.AuthenticateAsync(GatewayRequestBuilder.Authentication(gateway, ProtocolEnum.Rest), context, token).ConfigureAwait(false);
+                outcome = await Surface.Authentication.AuthenticateAsync(authentication, context, token).ConfigureAwait(false);
             }
 
             WardenTelemetry.RecordStage(ProtocolEnum.Rest, RequestStageEnum.Authenticate, authWatch.Elapsed.TotalSeconds);

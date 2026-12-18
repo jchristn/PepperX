@@ -16,7 +16,8 @@ namespace PepperX.Warden.Core.Services
     /// <summary>
     /// The audit store's service handle (W6.1, W6.2; <c>AUTHENTICATION.md</c>, Audit Store API). The <c>Record</c> methods
     /// store a record before they return. The <c>Post</c> methods do not wait: a queue stores the records in batches, and
-    /// equal events of a few seconds, and a caller's further events of one kind, as one record that says how many there were.
+    /// equal events of a few seconds as one record that says how many there were. A caller refused too often is throttled
+    /// (<see cref="Throttled"/>), so its further requests are counted in one record instead of one each.
     /// Script changes are listed one by one, so a principal that makes them without end waits for the store
     /// (<see cref="WaitAsync"/>). While the database does not answer, queued records are kept. No method throws for a
     /// store failure: they log it and count it on <c>warden_audit_write_errors_total</c>, so an audit outage cannot turn a
@@ -31,6 +32,7 @@ namespace PepperX.Warden.Core.Services
         private readonly DatabaseDriverBase _Database;
         private readonly LoggingModule? _Logging;
         private readonly AuditQueue _Queue;
+        private readonly CallerThrottle _Throttle;
 
         /// <summary>
         /// Instantiate.
@@ -38,12 +40,57 @@ namespace PepperX.Warden.Core.Services
         /// <param name="database">Driver.</param>
         /// <param name="logging">Logging module, or null.</param>
         /// <param name="options">Limits of the queue, or null for the defaults.</param>
+        /// <param name="throttle">When a caller is throttled after too many refusals, or null for the defaults.</param>
         /// <exception cref="ArgumentNullException"><paramref name="database"/> is null.</exception>
-        public AuditService(DatabaseDriverBase database, LoggingModule? logging = null, AuditQueueOptions? options = null)
+        public AuditService(DatabaseDriverBase database, LoggingModule? logging = null, AuditQueueOptions? options = null, CallerThrottleOptions? throttle = null)
         {
             _Database = database ?? throw new ArgumentNullException(nameof(database));
             _Logging = logging;
             _Queue = new AuditQueue(options ?? new AuditQueueOptions(), StoreAsync);
+            _Throttle = new CallerThrottle(throttle ?? new CallerThrottleOptions(), _Queue.Post);
+        }
+
+        /// <summary>
+        /// Whether any caller is throttled now (<see cref="Throttled"/>).
+        /// </summary>
+        public bool IsThrottling
+        {
+            get
+            {
+                return _Throttle.IsThrottling;
+            }
+        }
+
+        /// <summary>
+        /// The throttle of callers with too many refusals.
+        /// </summary>
+        internal CallerThrottle Throttle
+        {
+            get
+            {
+                return _Throttle;
+            }
+        }
+
+        /// <summary>
+        /// Check a request against the throttle of its caller (<see cref="CallerThrottleOptions"/>): a caller with more
+        /// refusals than it may have in a short time is throttled, and its requests are refused without being evaluated.
+        /// A throttled request is counted in the caller's throttle record, never recorded by itself, and extends the
+        /// throttle. Call it after authentication, which tells the caller.
+        /// </summary>
+        /// <param name="context">Request context.</param>
+        /// <param name="requestType">Request type for the throttle record, or null for the context's.</param>
+        /// <returns>Seconds until the throttle ends (for <c>Retry-After</c>), or null when the caller is not throttled.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
+        public int? Throttled(RequestContext context, string? requestType = null)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            if (!_Throttle.IsThrottling) return null;
+            AuditRecord request = AuditRecordFactory.FromContext(AuditEventTypeEnum.RateLimited, context);
+            if (!String.IsNullOrEmpty(requestType)) request.RequestType = requestType;
+            TimeSpan? retry = _Throttle.Check(request);
+            if (retry == null) return null;
+            return Math.Max(1, (int)Math.Ceiling(retry.Value.TotalSeconds));
         }
 
         /// <summary>
@@ -53,7 +100,7 @@ namespace PepperX.Warden.Core.Services
         /// <exception cref="ArgumentNullException"><paramref name="record"/> is null.</exception>
         public void Post(AuditRecord record)
         {
-            _Queue.Post(record);
+            Enqueue(record);
         }
 
         /// <summary>
@@ -66,7 +113,7 @@ namespace PepperX.Warden.Core.Services
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
         public void Post(AuditEventTypeEnum eventType, RequestContext context, string? description = null, int? statusCode = null)
         {
-            _Queue.Post(Build(eventType, context, description, statusCode));
+            Enqueue(Build(eventType, context, description, statusCode));
         }
 
         /// <summary>
@@ -78,7 +125,7 @@ namespace PepperX.Warden.Core.Services
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
         public void PostDenial(RequestContext context, string? reason, int statusCode)
         {
-            _Queue.Post(Denial(context, reason, statusCode));
+            Enqueue(Denial(context, reason, statusCode));
         }
 
         /// <summary>
@@ -88,7 +135,7 @@ namespace PepperX.Warden.Core.Services
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
         public void PostBypass(RequestContext context)
         {
-            _Queue.Post(Bypass(context));
+            Enqueue(Bypass(context));
         }
 
         /// <summary>
@@ -118,6 +165,7 @@ namespace PepperX.Warden.Core.Services
 
         private async Task<bool> FlushAsync(string? tenantId, CancellationToken token)
         {
+            _Throttle.Sweep();
             using (CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
                 limit.CancelAfter(_FlushLimitMs);
@@ -144,6 +192,7 @@ namespace PepperX.Warden.Core.Services
         public async Task<bool> RecordAsync(AuditRecord record, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(record);
+            _Throttle.Refused(record);
             try
             {
                 await _Database.AuditRecords.CreateAsync(record, token).ConfigureAwait(false);
@@ -323,6 +372,13 @@ namespace PepperX.Warden.Core.Services
         public Task<long> PruneAsync(DateTime olderThanUtc, CancellationToken token = default)
         {
             return _Database.AuditRecords.PruneAsync(olderThanUtc, token);
+        }
+
+        private void Enqueue(AuditRecord record)
+        {
+            ArgumentNullException.ThrowIfNull(record);
+            _Throttle.Refused(record);
+            _Queue.Post(record);
         }
 
         private static AuditRecord Build(AuditEventTypeEnum eventType, RequestContext context, string? description, int? statusCode)

@@ -8,8 +8,8 @@ namespace PepperX.Warden.Server.DataPlane
     using System.Threading.Tasks;
 
     /// <summary>
-    /// The share of one tenant in the requests that Warden sends to its nodes at once: half of a node's
-    /// <c>Backend.MaxParallelRequests</c>, at least one. A tenant that holds its share, for example with downloads that
+    /// The share of one tenant in the requests that Warden sends to its nodes at once: <c>Backend.TenantShare</c>, by
+    /// default half of a node's <c>Backend.MaxParallelRequests</c>, at least one (<see cref="ShareOf"/>). A tenant that holds its share, for example with downloads that
     /// its clients read slowly, cannot take the rest of a node from other tenants. A request is released when Switchboard
     /// reports it finished, or after <see cref="LeaseLifetime"/> should that report be lost. Thread-safe.
     /// </summary>
@@ -42,12 +42,26 @@ namespace PepperX.Warden.Server.DataPlane
         /// <summary>
         /// Instantiate.
         /// </summary>
-        /// <param name="maxParallelRequests">The most requests Warden sends to one node at once.</param>
+        /// <param name="share">Requests one tenant may have under way at once (<see cref="ShareOf"/>).</param>
         /// <exception cref="ArgumentOutOfRangeException">The number is less than 1.</exception>
-        internal TenantSlots(int maxParallelRequests)
+        internal TenantSlots(int share)
         {
-            ArgumentOutOfRangeException.ThrowIfLessThan(maxParallelRequests, 1);
-            Share = Math.Max(1, maxParallelRequests / 2);
+            ArgumentOutOfRangeException.ThrowIfLessThan(share, 1);
+            Share = share;
+        }
+
+        /// <summary>
+        /// The share of one tenant from the setting: 0 for no limit, a fraction below 1 of
+        /// <paramref name="maxParallelRequests"/> (at least one request), or a number of requests from 1 up.
+        /// </summary>
+        /// <param name="tenantShare"><c>Backend.TenantShare</c>.</param>
+        /// <param name="maxParallelRequests"><c>Backend.MaxParallelRequests</c>.</param>
+        /// <returns>Requests one tenant may have under way at once, or null for no limit.</returns>
+        internal static int? ShareOf(double tenantShare, int maxParallelRequests)
+        {
+            if (tenantShare <= 0) return null;
+            if (tenantShare < 1) return Math.Max(1, (int)Math.Floor(maxParallelRequests * tenantShare));
+            return (int)Math.Floor(tenantShare);
         }
 
         #endregion

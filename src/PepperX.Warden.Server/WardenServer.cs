@@ -373,7 +373,8 @@ namespace PepperX.Warden.Server
             {
                 DataPlaneGate gate = new DataPlaneGate(new TokenApi(Authentication, _Resolver), _HealthRoutes);
                 gate.CorsOrigins = () => _Settings.Management.CorsOrigins;
-                gate.Slots = new TenantSlots(_Settings.Backend.MaxParallelRequests);
+                int? share = TenantSlots.ShareOf(_Settings.Backend.TenantShare, _Settings.Backend.MaxParallelRequests);
+                gate.Slots = share != null ? new TenantSlots(share.Value) : null;
                 gate.SlotWait = TimeSpan.FromMilliseconds(Math.Min(2000, _Settings.DataPlane.HookTimeoutMs / 2));
                 SwitchboardHost host = new SwitchboardHost(_Settings, _Logging, gate);
                 if (SharedStore != null) host.AffinityStore = new SwitchboardStateStore(SharedStore);
@@ -963,7 +964,11 @@ namespace PepperX.Warden.Server
 
         private void StartAccounting(DatabaseDriverBase database)
         {
-            Audit = new AuditService(database, _Logging);
+            CallerThrottleOptions throttle = new CallerThrottleOptions();
+            throttle.Refusals = _Settings.Audit.ThrottleRefusals;
+            throttle.Window = TimeSpan.FromSeconds(_Settings.Audit.ThrottleWindowSeconds);
+            throttle.Period = TimeSpan.FromSeconds(_Settings.Audit.ThrottleSeconds);
+            Audit = new AuditService(database, _Logging, null, throttle);
 
             RequestHistoryOptions options = new RequestHistoryOptions();
             options.Enabled = _Settings.RequestHistory.Enabled;

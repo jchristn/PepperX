@@ -145,6 +145,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private bool _InMulti = false;
         private bool _MultiDirty = false;
         private bool _Denied = false;
+        private bool _Throttled = false;
         private long _BackendClientId = 0;
         private long _CommandCount = 0;
         private DateTime _LastCommandUtc = DateTime.UtcNow;
@@ -656,6 +657,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             if (!outcome.Continue || !context.IsAuthenticated)
             {
                 WardenTelemetry.RecordRequest(ProtocolEnum.Resp, RequestOutcomeEnum.Unauthenticated);
+                if (outcome.StatusCode == 429 && outcome.Message == AuthenticationService.ThrottledMessage) return RespWire.Error("ERR too many refused requests; try again in " + outcome.RetryAfterSeconds + " seconds");
                 if (outcome.StatusCode == 429) return RespWire.Error("WRONGPASS too many failed authentication attempts; try again later");
                 if (outcome.StatusCode == 400) return RespWire.Error("ERR " + (outcome.Message ?? "Invalid authentication request."));
                 return _WrongPass;
@@ -735,7 +737,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                     CancellationTokenSource? closing = _Closing;
                     if (request == null || current == null || closing == null) return;
                     RequestContext context = NewContext("AUTH");
-                    AuthenticationOutcome outcome = await _Owner.Authentication.AuthenticateAsync(request, context, closing.Token).ConfigureAwait(false);
+                    AuthenticationOutcome outcome = await _Owner.Authentication.RecheckAsync(request, context, closing.Token).ConfigureAwait(false);
                     if (!outcome.Continue || !context.IsAuthenticated || !String.Equals(context.TenantId, current.TenantId, StringComparison.Ordinal))
                     {
                         if (ReferenceEquals(_AuthRequest, request)) await CloseWithErrorAsync("ERR Warden closed the connection: its session or credential is no longer valid").ConfigureAwait(false);
@@ -809,9 +811,11 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 _PermitEpoch = epoch;
             }
 
-            if (cache && _Permits.Contains(scope)) return true;
+            // While a caller is throttled, nothing it sends runs on an earlier permit.
+            if (cache && _Permits.Contains(scope) && _Owner.Audit?.IsThrottling != true) return true;
             RequestContext check = CheckContext(name);
             AuthorizationDecision decision = await _Owner.Authorization.AuthorizeAsync(check, scope, resourceId, token).ConfigureAwait(false);
+            _Throttled = decision.IsThrottled;
             if (!decision.IsPermitted) return false;
             if (cache && epoch == Volatile.Read(ref _AuthzEpoch)) _Permits.Add(scope);
             return true;
@@ -823,6 +827,13 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             if (_InMulti) _MultiDirty = true;
             WardenTelemetry.RecordRequest(ProtocolEnum.Resp, RequestOutcomeEnum.Denied);
             string display = RespAscii.Display(name);
+            if (_Throttled)
+            {
+                _Throttled = false;
+                EnqueueLocal(RespWire.Error("ERR too many refused requests; try again later"));
+                return;
+            }
+
             string message = scope.IsMapped
                 ? "NOPERM this principal has no permission to run '" + display + "' (" + scope.RequestType + " needs " + scope.RequiredPermission() + ")"
                 : "NOPERM '" + display + "' is not available through Warden";
