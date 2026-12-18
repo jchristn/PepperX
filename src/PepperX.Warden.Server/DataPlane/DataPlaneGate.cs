@@ -149,6 +149,7 @@ namespace PepperX.Warden.Server.DataPlane
         {
             ArgumentNullException.ThrowIfNull(context);
             string key = context.HandlerKey ?? String.Empty;
+            if (Shares(key)) Slots?.Begin(context.RequestId);
             if (key == DataPlaneIds.RestHandler && _Health != null)
             {
                 HealthAnswer? probe = await _Health.AnswerAsync(context.Method, context.Path, token).ConfigureAwait(false);
@@ -185,12 +186,17 @@ namespace PepperX.Warden.Server.DataPlane
             return GatewayDecision.Respond(503, PepperX.Warden.Core.Constants.JsonContentType, _Serializer.SerializeJson(error));
         }
 
-        private async Task<GatewayDecision> ShareAsync(string key, GatewayDecisionContext context, GatewayDecision decision, CancellationToken token)
+        private static bool Shares(string key)
         {
             // WebSocket tunnels last as long as their connection and are not counted.
+            return key == DataPlaneIds.RestHandler || key == DataPlaneIds.S3Handler || key == DataPlaneIds.McpHttpHandler;
+        }
+
+        private async Task<GatewayDecision> ShareAsync(string key, GatewayDecisionContext context, GatewayDecision decision, CancellationToken token)
+        {
             TenantSlots? slots = Slots;
             if (slots == null || decision.Kind != GatewayDecisionKindEnum.Continue || decision.Identity == null) return decision;
-            if (key != DataPlaneIds.RestHandler && key != DataPlaneIds.S3Handler && key != DataPlaneIds.McpHttpHandler) return decision;
+            if (!Shares(key)) return decision;
             int slash = decision.Identity.IndexOf('/');
             string tenantId = slash < 0 ? decision.Identity : decision.Identity.Substring(0, slash);
             if (await slots.EnterAsync(tenantId, context.RequestId, SlotWait, token).ConfigureAwait(false)) return decision;

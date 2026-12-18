@@ -70,11 +70,22 @@ namespace PepperX.Warden.Server.DataPlane
         #region Internal-Methods
 
         /// <summary>
+        /// Register a request before anything else is done for it, so that the report of its end is seen even when it
+        /// comes before the request takes a slot.
+        /// </summary>
+        /// <param name="requestId">Switchboard's request ID, which its completion report names.</param>
+        internal void Begin(string requestId)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(requestId);
+            _Leases.TryAdd(requestId, new TenantSlotLease());
+        }
+
+        /// <summary>
         /// Take a slot of the tenant for a request, waiting for one of its own requests to end for at most
-        /// <paramref name="wait"/>.
+        /// <paramref name="wait"/>. A request that holds a slot keeps it, and one that has ended gets none.
         /// </summary>
         /// <param name="tenantId">Tenant, or the empty string for a principal without one.</param>
-        /// <param name="requestId">Switchboard's request ID, which its completion report names.</param>
+        /// <param name="requestId">The request, registered with <see cref="Begin"/>.</param>
         /// <param name="wait">The longest wait.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>True when the request has a slot.</returns>
@@ -82,6 +93,8 @@ namespace PepperX.Warden.Server.DataPlane
         {
             ArgumentNullException.ThrowIfNull(tenantId);
             ArgumentException.ThrowIfNullOrEmpty(requestId);
+            if (!_Leases.TryGetValue(requestId, out TenantSlotLease? lease)) return false;
+            if (lease.Slots != null) return true;
             SemaphoreSlim slots = _Tenants.GetOrAdd(tenantId, _ => new SemaphoreSlim(Share, Share));
             if (!await slots.WaitAsync(wait, token).ConfigureAwait(false))
             {
@@ -89,19 +102,19 @@ namespace PepperX.Warden.Server.DataPlane
                 if (Expire(slots) == 0 || !await slots.WaitAsync(TimeSpan.Zero, token).ConfigureAwait(false)) return false;
             }
 
-            TenantSlotLease lease = new TenantSlotLease(slots, Stopwatch.GetTimestamp());
-            if (!_Leases.TryAdd(requestId, lease)) lease.Release();
-            return true;
+            if (lease.TryHold(slots)) return true;
+            slots.Release();
+            return lease.Slots != null;
         }
 
         /// <summary>
-        /// A request ended: its slot is free again. A request without a slot is ignored.
+        /// A request ended: its slot, if it has one, is free again, and it gets none later.
         /// </summary>
         /// <param name="requestId">Switchboard's request ID.</param>
         internal void Exit(string? requestId)
         {
             if (String.IsNullOrEmpty(requestId)) return;
-            if (_Leases.TryRemove(requestId, out TenantSlotLease? lease)) lease.Release();
+            if (_Leases.TryRemove(requestId, out TenantSlotLease? lease)) lease.End();
         }
 
         #endregion
@@ -116,7 +129,7 @@ namespace PepperX.Warden.Server.DataPlane
                 if (!ReferenceEquals(pair.Value.Slots, slots) || Stopwatch.GetElapsedTime(pair.Value.Started) < LeaseLifetime) continue;
                 if (_Leases.TryRemove(pair.Key, out TenantSlotLease? lease))
                 {
-                    lease.Release();
+                    lease.End();
                     freed++;
                 }
             }
