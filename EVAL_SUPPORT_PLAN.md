@@ -1419,6 +1419,12 @@ Log:
   - The projects' own suites also ran. Causes of the differences that remain: commands PepperX does not have (`MONITOR`, `CLIENT KILL`,
     `CLIENT PAUSE`, `CLIENT TRACKING`), hash field notifications, documented limits, and, in Durable mode, tests with tight time limits.
     The 56 failures of BullMQ's suite in Durable mode (2 on Redis, of 1,136) were not all traced one by one.
+  - 2026-12-18, BullMQ 6.7.15's own suite again, at `0c86fcc4`, each failure traced: Redis 8.12.1 1,130 passed and 3 failed (flaky in the
+    suite); Memory 1,133 passed, 0 failed; Durable on one node 1,081 passed, 52 failed; on two nodes behind a round-robin proxy 1,057
+    passed, 76 failed. No PepperX fault was found. The Durable failures are the tests' time limits or races that its latency exposes:
+    adding a job about 50 ms, removing one 49 ms, a relay publish (one script of about 25 calls) 220 ms at p50 against 1.3 ms on Redis.
+    On two nodes, `CLIENT LIST` shows one node's connections, so BullMQ's worker counts differ (documented in HIGH_AVAILABILITY.md).
+    Not checked: Warden as the target, BullMQ's ioredis-only suites. Seen once: a node took more than 25 s to stop on `SIGTERM`.
   - Seen once each under heavy load: a lock check of redis-py counted 73 of 80, and a BullMQ script hit 30 s. The old check ignored a
     worker that stopped with an error; one that stopped after 3 of 10 rounds gives 73. A separate stress test made 10,996 lock rounds,
     6,743 of them across two nodes, with no lost count and never two owners.
