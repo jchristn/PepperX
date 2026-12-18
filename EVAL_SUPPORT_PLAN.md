@@ -1469,6 +1469,9 @@ Log:
   - A string write's intent row (separate pool) and the retire of the key's old rows run at the same time; one round trip less to
     wait for per string write, outside versioned containers (`DurableScript.E13-IntentBesideRetire` sees them in flight together;
     never before the change). BullMQ's lock renewal writes four strings.
+  - Npgsql's automatic preparation is on (`Database.MaxAutoPrepare`, default 256, statements used twice): `pg_stat_statements`
+    showed parse and plan of each statement on every call, up to about 1 ms each at load. `DurableScript.E13-Prepared` checks
+    `pg_prepared_statements` on a node's connection, and that 0 prepares nothing.
 
 ### E14. REST, WebSockets, MCP, SDKs, dashboards, Postman
 

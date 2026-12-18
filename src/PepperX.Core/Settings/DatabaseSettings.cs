@@ -108,6 +108,23 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// Statements that each PostgreSQL connection keeps prepared, the ones used most, so that PostgreSQL parses and plans
+        /// them once instead of for every use. Clamped to the range 0 to 1000; 0 prepares nothing, which a connection pooler
+        /// such as PgBouncer in transaction mode before version 1.21 needs. Default 256.
+        /// </summary>
+        public int MaxAutoPrepare
+        {
+            get
+            {
+                return _MaxAutoPrepare;
+            }
+            set
+            {
+                _MaxAutoPrepare = Math.Clamp(value, 0, 1000);
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -118,6 +135,7 @@ namespace PepperX.Core.Settings
         private string _Username = "pepperx";
         private string _Password = "pepperx";
         private int _MaxPoolSize = 100;
+        private int _MaxAutoPrepare = 256;
 
         #endregion
 
@@ -137,11 +155,13 @@ namespace PepperX.Core.Settings
         /// <summary>
         /// Build a PostgreSQL connection string from these settings. GSS (Kerberos) encryption is off: the driver would
         /// otherwise try it on every new connection, and on Alpine the Kerberos library crashes the process when several
-        /// connections open at once. Password authentication and TLS are unaffected.
+        /// connections open at once. Password authentication and TLS are unaffected. Statements used at least twice on a
+        /// connection are prepared there, up to <see cref="MaxAutoPrepare"/>.
         /// </summary>
         /// <returns>Connection string.</returns>
         public string BuildConnectionString()
         {
+            string prepare = _MaxAutoPrepare > 0 ? "Max Auto Prepare=" + _MaxAutoPrepare + ";Auto Prepare Min Usages=2;" : String.Empty;
             return
                 "Host=" + _Hostname + ";" +
                 "Port=" + _Port + ";" +
@@ -149,6 +169,7 @@ namespace PepperX.Core.Settings
                 "Username=" + _Username + ";" +
                 "Password=" + _Password + ";" +
                 "Maximum Pool Size=" + _MaxPoolSize + ";" +
+                prepare +
                 "GSS Encryption Mode=Disable;";
         }
 

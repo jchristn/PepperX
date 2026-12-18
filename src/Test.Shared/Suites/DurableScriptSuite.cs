@@ -52,6 +52,7 @@ namespace Test.Shared.Suites
             AddSpeed(cases);
             AddSweeps(cases);
             AddTrips(cases);
+            AddPrepared(cases);
             AddDatabases(cases);
             AddMulti(cases);
             return new TestSuiteDescriptor(suiteId: SuiteId, displayName: "Durable: scripts (E5)", cases: cases);
@@ -889,6 +890,55 @@ namespace Test.Shared.Suites
                 Check.Equal("8", await n.GetAsync(1, 0, "k", ct), "the last write");
                 Check.Equal(0L, await RowsAsync(n, "state = 'Pending'", ct), "no intent stays");
             }));
+        }
+
+        private static void AddPrepared(List<TestCaseDescriptor> cases)
+        {
+            cases.Add(new TestCaseDescriptor(SuiteId, "E13-PreparedSettings", "Database.MaxAutoPrepare is 256 by default, clamped, and 0 prepares nothing", _ =>
+            {
+                PepperX.Core.Settings.DatabaseSettings settings = new PepperX.Core.Settings.DatabaseSettings();
+                Check.Equal(256, settings.MaxAutoPrepare, "default");
+                Check.True(settings.BuildConnectionString().Contains("Max Auto Prepare=256;", StringComparison.Ordinal), "in the connection string");
+                Check.True(settings.BuildConnectionString().Contains("GSS Encryption Mode=Disable", StringComparison.Ordinal), "GSS stays off");
+                settings.MaxAutoPrepare = 5000;
+                Check.Equal(1000, settings.MaxAutoPrepare, "clamped above");
+                settings.MaxAutoPrepare = -1;
+                Check.Equal(0, settings.MaxAutoPrepare, "clamped below");
+                Check.False(settings.BuildConnectionString().Contains("Auto Prepare", StringComparison.Ordinal), "0 prepares nothing");
+                return Task.CompletedTask;
+            }));
+
+            cases.Add(DurableNodePair.Case(SuiteId, "E13-Prepared", "A statement used again on a node's connection is prepared there, so PostgreSQL does not plan it each time", async (n, ct) =>
+            {
+                Ok(await n.RunAsync(0, ct, "SET", "k", "v"));
+                await using (NpgsqlConnection connection = await DurableTestHelper.Pg(n.Stack1.Db).DataSource.OpenConnectionAsync(ct))
+                {
+                    Check.Equal(1L, await PreparedAfterThreeAsync(connection, n.Container.Id, ct), "prepared on the node's connections");
+                }
+                PepperX.Core.Settings.DatabaseSettings none = TestEnvironment.SettingsFor(TestEnvironment.BaseDatabase);
+                none.MaxAutoPrepare = 0;
+                await using (NpgsqlConnection connection = new NpgsqlConnection(none.BuildConnectionString()))
+                {
+                    await connection.OpenAsync(ct);
+                    Check.Equal(0L, await PreparedAfterThreeAsync(connection, n.Container.Id, ct), "nothing prepared with MaxAutoPrepare 0");
+                }
+            }));
+        }
+
+        private static async Task<long> PreparedAfterThreeAsync(NpgsqlConnection connection, string marker, CancellationToken token)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                await using (NpgsqlCommand read = new NpgsqlCommand("SELECT @m::text AS e13_prepared_probe;", connection))
+                {
+                    read.Parameters.AddWithValue("m", marker);
+                    await read.ExecuteScalarAsync(token);
+                }
+            }
+            await using (NpgsqlCommand count = new NpgsqlCommand("SELECT count(*) FROM pg_prepared_statements WHERE statement LIKE '%e13_prepared_probe%' AND statement NOT LIKE '%pg_prepared_statements%';", connection))
+            {
+                return Convert.ToInt64(await count.ExecuteScalarAsync(token), CultureInfo.InvariantCulture);
+            }
         }
 
         private static void AddSweeps(List<TestCaseDescriptor> cases)

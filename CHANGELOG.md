@@ -80,6 +80,9 @@ filled in as each item lands.
   - A string write records its intent on its own connection while the old value is retired on the transaction's, instead of
     after it: one round trip less of waiting for each `SET`, `INCR`, and the like, in scripts and outside, except in containers
     that keep versions.
+  - Each PostgreSQL connection keeps the statements it uses again prepared (up to 256), so PostgreSQL no longer parses and plans
+    every statement on every use. A setting, `Database.MaxAutoPrepare`, changes the number; 0 turns it off for a pooler that cannot
+    keep prepared statements (PgBouncer in transaction mode before 1.21).
 - A write to a large hash with a search index indexes only what changed, in both modes.
 - Memory mode: when all keys that could be evicted are in use, commands and scripts that add data wait for up to a second, without
   holding locks, before they answer `OOM`. A transaction waits for up to a second in all. Scripts that only read or delete do not wait.
