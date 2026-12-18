@@ -3,6 +3,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
     using System;
     using System.Collections.Generic;
     using System.Threading;
+    using System.Threading.Tasks;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
@@ -68,7 +69,24 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// </summary>
         public Dictionary<string, RestContainerRef> Containers { get; } = new Dictionary<string, RestContainerRef>(StringComparer.Ordinal);
 
+        /// <summary>
+        /// Takes the request's slot in its tenant's share; null on a surface without shares.
+        /// </summary>
+        internal Func<CancellationToken, Task<bool>>? Slot { get; set; } = null;
+
         private RestScriptCall? _Script = null;
+
+        /// <summary>
+        /// Take the request's slot in its tenant's share. Called before anything is changed for a request that is then
+        /// forwarded, because a forwarded request over the share is refused.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        /// <exception cref="TenantShareException">The tenant has as many requests under way as it may have.</exception>
+        internal async Task TakeSlotAsync(CancellationToken token)
+        {
+            if (Slot != null && !await Slot(token).ConfigureAwait(false)) throw new TenantShareException(this);
+        }
 
         /// <summary>
         /// Take <see cref="Script"/>, so that the response and the end of the request do not both audit it.
