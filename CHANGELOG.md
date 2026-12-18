@@ -72,6 +72,8 @@ filled in as each item lands.
   - The file of a string that a script writes is written and flushed while the script goes on, not at its commit. A BullMQ add
     waited 6 to 8 ms at the end for the file of its job counter. Up to 16 files per script start early; a string that the script
     replaces again is removed before the commit, as before.
+  - The values that a script deletes are destroyed by the node's sweeper after the reply. The reply used to wait for up to 64 of
+    them; a BullMQ remove waited 4.6 ms for its job hash. They are gone for every reader at the commit, as before.
 - A write to a large hash with a search index indexes only what changed, in both modes.
 - Memory mode: when all keys that could be evicted are in use, commands and scripts that add data wait for up to a second, without
   holding locks, before they answer `OOM`. A transaction waits for up to a second in all. Scripts that only read or delete do not wait.

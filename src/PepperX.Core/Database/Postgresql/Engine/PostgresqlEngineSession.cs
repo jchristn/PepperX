@@ -104,6 +104,13 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         internal TransactionVectorGraphs VectorGraphs { get; }
 
+        /// <summary>
+        /// True when the values that this transaction deleted are destroyed in the background after its commit, by the node's
+        /// sweeper, so that the caller does not wait for them: a transaction with scripts. Otherwise up to 64 are destroyed before
+        /// the caller gets its reply.
+        /// </summary>
+        internal bool SweepsDeleted { get; set; } = false;
+
         #endregion
 
         #region Private-Members
@@ -927,13 +934,14 @@ namespace PepperX.Core.Database.Postgresql
         /// <summary>
         /// After commit, command by command: publish its events, then run its deferred work (snapshot notifications, tombstone
         /// destruction, staged-write completion). A deleted value that somebody still reads is destroyed in the background, when the
-        /// last reader is done. Failures of deferred work are logged, never thrown: the command has committed.
+        /// last reader is done, and so are all that a transaction with scripts deleted (<see cref="SweepsDeleted"/>). Failures of
+        /// deferred work are logged, never thrown: the command has committed.
         /// </summary>
         /// <returns>Task.</returns>
         internal async Task AfterCommitAsync()
         {
             await PublishAsync().ConfigureAwait(false);
-            if (_Sweeps.Count > 0)
+            if (_Sweeps.Count > 0 || (SweepsDeleted && _Tombs.Count > 0))
             {
                 // These include the rows below, and no connection is needed for each.
                 foreach (Extent tomb in _Tombs) _Sweeps.Add(tomb.ContainerId);

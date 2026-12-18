@@ -1460,6 +1460,9 @@ Log:
   - The file of a string that a script writes starts at once and is flushed while the script goes on; the add no longer waits for
     its counter's file at the commit (6 to 8 ms). Replaced and undone ones are removed (`DurableScript.E13-EarlyFiles`, which fails
     without the change).
+  - A transaction with scripts leaves the values that it deleted to the sweeper, which destroys them in batches after the reply (a
+    remove waited 4.6 ms, two round trips on other connections). `DurableScript.E13-DeletedAfterReply` holds a lock that the
+    destruction needs: the reply comes at once, and timed out before the change.
 
 ### E14. REST, WebSockets, MCP, SDKs, dashboards, Postman
 

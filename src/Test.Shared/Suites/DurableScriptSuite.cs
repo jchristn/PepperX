@@ -50,6 +50,7 @@ namespace Test.Shared.Suites
             AddVisibility(cases);
             AddCost(cases);
             AddSpeed(cases);
+            AddSweeps(cases);
             AddDatabases(cases);
             AddMulti(cases);
             return new TestSuiteDescriptor(suiteId: SuiteId, displayName: "Durable: scripts (E5)", cases: cases);
@@ -835,6 +836,39 @@ namespace Test.Shared.Suites
                 HashSet<string> rows = await RowIdsAsync(n, ct);
                 foreach (string file in ExtentFiles(n)) Check.True(rows.Contains(file), "the file " + file + " has a row");
                 Check.Equal(3, ExtentFiles(n).Count - before, "one file for each of early, a, and b");
+            }));
+        }
+
+        private static void AddSweeps(List<TestCaseDescriptor> cases)
+        {
+            cases.Add(DurableNodePair.Case(SuiteId, "E13-DeletedAfterReply", "A script's reply does not wait until the values that it deleted are destroyed", async (n, ct) =>
+            {
+                Ok(await n.RunAsync(0, ct, "HSET", "h", "f", "v"));
+                Ok(await n.RunAsync(0, ct, "SET", "s", "v"));
+                Extent? hash = await n.Stack1.Db.Extents.ReadActiveAsync(n.Container.Id, "h", ct);
+                Check.NotNull(hash, "the hash");
+                Task<ScriptExecutionResult> script;
+                // Destroying the row waits for this lock; marking it deleted does not.
+                await using (NpgsqlConnection holder = await DurableTestHelper.Pg(n.Stack1.Db).DataSource.OpenConnectionAsync(ct))
+                await using (NpgsqlTransaction tx = await holder.BeginTransactionAsync(ct))
+                {
+                    await using (NpgsqlCommand share = new NpgsqlCommand("SELECT 1 FROM extents WHERE id = @id FOR KEY SHARE;", holder, tx))
+                    {
+                        share.Parameters.AddWithValue("id", hash!.Id);
+                        await share.ExecuteScalarAsync(ct);
+                    }
+                    script = RunAsync(n, 0, ct, async (s, t) =>
+                    {
+                        await s.ExecuteAsync(Parse("DEL", "h"), t);
+                        return await s.ExecuteAsync(Parse("DEL", "s"), t);
+                    }, "h", "s");
+                    Task first = await Task.WhenAny(script, Task.Delay(TimeSpan.FromSeconds(15), ct));
+                    Check.True(ReferenceEquals(first, script), "the reply came while the deleted hash could not be destroyed");
+                    await tx.RollbackAsync(ct);
+                }
+                Check.Equal(1L, (await script).Reply.Integer, "the reply");
+                Check.Equal(":0\r\n", await n.RunAsync(1, ct, "EXISTS", "h", "s"), "both are gone");
+                await UntilAsync(async () => await RowsAsync(n, "state = 'Deleting'", ct) == 0, "the node destroys them afterwards", ct);
             }));
         }
 
