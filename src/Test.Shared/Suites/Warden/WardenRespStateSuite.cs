@@ -41,6 +41,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenRespState", "Ahead", "Behind an unanswered MULTI, EXEC, or DISCARD only ordinary commands go to the node", _ => AheadAsync()),
                     new TestCaseDescriptor("WardenRespState", "Waiting", "Input sent while a SELECT waits behind a blocking command is kept, and a client that leaves is noticed", _ => WaitingAsync()),
                     new TestCaseDescriptor("WardenRespState", "Drain", "A drain answers every command that was read before it closes the connection", _ => DrainAsync()),
+                    new TestCaseDescriptor("WardenRespState", "LeftAfterMore", "A client that sends more behind a wait and then leaves is noticed, and nothing it sent runs", _ => LeftAfterMoreAsync()),
                     new TestCaseDescriptor("WardenRespState", "LeftWaiting", "Commands behind the wait of a client that left never run in a database of the node", _ => LeftWaitingAsync()),
                     new TestCaseDescriptor("WardenRespState", "InlineForms", "Inline commands reach the node as Warden read them", _ => InlineFormsAsync()),
                     new TestCaseDescriptor("WardenRespState", "SameReading", "Whatever form a request has, the node reads the command that Warden authorized", _ => SameReadingAsync()),
@@ -73,6 +74,52 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal("$4\r\nnode\r\n", await node.CommandAsync("GET", "canary").ConfigureAwait(false), "nothing was deleted in database 0 of the node");
                 }
             }
+        }
+
+        private static async Task LeftAfterMoreAsync()
+        {
+            await using (WardenRespFixture f = await WardenRespFixture.StartAsync().ConfigureAwait(false))
+            {
+                Tenant tenant = await f.TenantAsync("StateLeftMore").ConfigureAwait(false);
+                string token = await EditorAsync(f, tenant, "leftmore@example.com").ConfigureAwait(false);
+                string db0 = FakeRespContainerResolver.Backend(tenant.Id, "resp0");
+                string db1 = FakeRespContainerResolver.Backend(tenant.Id, "resp1");
+                for (int i = 0; i < 3; i++)
+                {
+                    using (RespPushClient c = await f.AuthenticatedAsync(token).ConfigureAwait(false))
+                    {
+                        // The second write arrives before Warden starts to read ahead, so its first read returns data.
+                        await c.SendRawAsync(Encoding.ASCII.GetBytes("*3\r\n$5\r\nBLPOP\r\n$2\r\nzl\r\n$1\r\n0\r\n*2\r\n$6\r\nSELECT\r\n$1\r\n1\r\n")).ConfigureAwait(false);
+                        await Task.Delay(100).ConfigureAwait(false);
+                        await c.SendRawAsync(Encoding.ASCII.GetBytes("SET zombie" + i + " x\r\n")).ConfigureAwait(false);
+                        await Task.Delay(1500).ConfigureAwait(false);
+                    }
+                }
+
+                using (RespPushClient node = await f.NodeAsync().ConfigureAwait(false))
+                {
+                    Check.True(await TestWait.UntilAsync(async () => Tenants(await node.CommandAsync("CLIENT", "LIST").ConfigureAwait(false), db0, db1) == 0, CancellationToken.None).ConfigureAwait(false), "the node connections are closed");
+                    using (RespPushClient other = await f.AuthenticatedAsync(token).ConfigureAwait(false))
+                    {
+                        for (int i = 0; i < 3; i++) await other.CommandAsync("LPUSH", "zl", "x").ConfigureAwait(false);
+                    }
+
+                    await Task.Delay(1000).ConfigureAwait(false);
+                    await node.CommandAsync("PEPPERX.SELECT", db1).ConfigureAwait(false);
+                    for (int i = 0; i < 3; i++) Check.Equal(":0\r\n", await node.CommandAsync("EXISTS", "zombie" + i).ConfigureAwait(false), "nothing sent behind the wait ran");
+                }
+            }
+        }
+
+        private static int Tenants(string list, string db0, string db1)
+        {
+            int count = 0;
+            foreach (string line in list.Split('\n'))
+            {
+                if (line.Contains(db0, StringComparison.Ordinal) || line.Contains(db1, StringComparison.Ordinal)) count++;
+            }
+
+            return count;
         }
 
         private static async Task InlineFormsAsync()

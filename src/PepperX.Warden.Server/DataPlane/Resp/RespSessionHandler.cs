@@ -119,6 +119,8 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private volatile bool _Unfit = false;
         private Task<int>? _ReadAhead = null;
         private byte[] _Ahead = Array.Empty<byte>();
+        private Task<int>? _Pending = null;
+        private byte[] _PendingBuffer = Array.Empty<byte>();
         private TaskCompletionSource<bool>? _ContextWaiter = null;
         private TaskCompletionSource? _DenialsWaiter = null;
         private RespScriptPolicy? _ConfirmedPolicy = null;
@@ -264,12 +266,22 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
                 int read;
                 Task<int>? ahead = _ReadAhead;
+                Task<int>? pending = _Pending;
                 if (ahead != null)
                 {
                     read = await ahead.ConfigureAwait(false);
                     _ReadAhead = null;
+                    if (read < 0) return;
                     if (filled + read > buffer.Length) Array.Resize(ref buffer, filled + read);
                     Buffer.BlockCopy(_Ahead, 0, buffer, filled, read);
+                    if (read == 0) continue;
+                }
+                else if (pending != null)
+                {
+                    read = await pending.ConfigureAwait(false);
+                    _Pending = null;
+                    if (filled + read > buffer.Length) Array.Resize(ref buffer, filled + read);
+                    Buffer.BlockCopy(_PendingBuffer, 0, buffer, filled, read);
                 }
                 else
                 {
@@ -2163,16 +2175,60 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             {
             }
 
-            // A blocking command before this one can hold the answer back for ever, so notice when the client leaves.
-            if (_ReadAhead == null)
-            {
-                if (_Ahead.Length == 0) _Ahead = new byte[16384];
-                _ReadAhead = _Client.ReadAsync(_Ahead.AsMemory(), token).AsTask();
-            }
-
-            Task<int> read = _ReadAhead;
-            if (await Task.WhenAny(answer, read).ConfigureAwait(false) == read && (!read.IsCompletedSuccessfully || read.Result == 0)) Cancel();
+            // A blocking command before this one can hold the answer back for ever, so notice when the client leaves, also
+            // after it sent more.
+            if (_ReadAhead == null) _ReadAhead = ReadAheadAsync(answer, token);
             return await answer.WaitAsync(token).ConfigureAwait(false);
+        }
+
+        private async Task<int> ReadAheadAsync(Task answer, CancellationToken token)
+        {
+            // Reads until the answer has come. A client that leaves, or sends more than one request may hold, ends the
+            // connection, so nothing that it sent behind the wait runs. Returns what was read, or -1 when the connection ends.
+            // A read still under way when the answer comes stays for the client loop.
+            int filled = 0;
+            try
+            {
+                while (true)
+                {
+                    if (_Pending == null)
+                    {
+                        if (_PendingBuffer.Length == 0) _PendingBuffer = new byte[16384];
+                        _Pending = _Client.ReadAsync(_PendingBuffer.AsMemory(), token).AsTask();
+                    }
+
+                    Task<int> pending = _Pending;
+                    if (await Task.WhenAny(pending, answer).ConfigureAwait(false) != pending) return filled;
+                    int read = await pending.ConfigureAwait(false);
+                    _Pending = null;
+                    if (read == 0)
+                    {
+                        Cancel();
+                        return -1;
+                    }
+
+                    if (filled + read > _Ahead.Length)
+                    {
+                        long size = Math.Max(Math.Max(16384L, (long)_Ahead.Length * 2), filled + read);
+                        if (size > _Owner.Options.MaxRequestBytes || size > Array.MaxLength)
+                        {
+                            _Owner.Logging?.Warn(_Header + _ConnectionTag + " closing: more input behind a waiting command than a request may hold");
+                            Cancel();
+                            return -1;
+                        }
+
+                        Array.Resize(ref _Ahead, (int)size);
+                    }
+
+                    Buffer.BlockCopy(_PendingBuffer, 0, _Ahead, filled, read);
+                    filled += read;
+                }
+            }
+            catch (Exception e) when (e is IOException || e is ObjectDisposedException || e is OperationCanceledException)
+            {
+                Cancel();
+                return -1;
+            }
         }
 
         private bool Doubt(string command, string answer)
