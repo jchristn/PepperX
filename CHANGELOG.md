@@ -76,6 +76,7 @@ filled in as each item lands.
     them; a BullMQ remove waited 4.6 ms for its job hash. They are gone for every reader at the commit, as before.
   - `INCR`, `APPEND`, and the other commands that change a string in place read the labels, tags, user metadata, and parts of the
     old value in one round trip instead of four: 5 round trips instead of 8, also outside scripts.
+  - `XADD` writes the entry and the stream's counters in one round trip: 4 instead of 5. A BullMQ add has two of them.
 - A write to a large hash with a search index indexes only what changed, in both modes.
 - Memory mode: when all keys that could be evicted are in use, commands and scripts that add data wait for up to a second, without
   holding locks, before they answer `OOM`. A transaction waits for up to a second in all. Scripts that only read or delete do not wait.

@@ -863,8 +863,8 @@ namespace Test.Shared.Suites
                     return CommandReply.Ok;
                 });
                 // Before 0.4.0's changes for BullMQ: INCR and APPEND 8 each (the old row's labels, tags, user metadata, and parts took
-                // a round trip each), XADD 5.
-                Check.Equal("INCR counter=5; APPEND text b=5; XADD events * event waiting=5; ", trips.ToString(), "round trips");
+                // a round trip each), XADD 5 (the entry and the stream's counters took one each).
+                Check.Equal("INCR counter=5; APPEND text b=5; XADD events * event waiting=4; ", trips.ToString(), "round trips");
                 Check.Equal("42", await n.GetAsync(1, 0, "counter", ct), "counter");
                 Check.Equal("ab", await n.GetAsync(1, 0, "text", ct), "text");
             }));

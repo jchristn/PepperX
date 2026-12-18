@@ -129,6 +129,41 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <summary>
+        /// Append an entry and write the stream's counters in one round trip (<c>XADD</c>).
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="transaction">Transaction, or null.</param>
+        /// <param name="extentId">Extent identifier.</param>
+        /// <param name="entry">Entry; its id must be above every entry's.</param>
+        /// <param name="meta">Counters after the entry.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The member bytes the entry adds.</returns>
+        public async Task<long> AddEntryWithMetaAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string extentId, StreamEntry entry, StreamMeta meta, CancellationToken token = default)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            if (meta == null) throw new ArgumentNullException(nameof(meta));
+            await using (NpgsqlBatch batch = new NpgsqlBatch(connection, transaction))
+            {
+                NpgsqlBatchCommand insert = new NpgsqlBatchCommand(StreamQueries.InsertEntry);
+                insert.Parameters.AddWithValue("eid", extentId);
+                insert.Parameters.AddWithValue("ms", ToColumn(entry.Id.Ms));
+                insert.Parameters.AddWithValue("seq", ToColumn(entry.Id.Seq));
+                insert.Parameters.Add(Converters.ByteaParam("fields", EncodeFields(entry.Fields)));
+                batch.BatchCommands.Add(insert);
+                NpgsqlBatchCommand upsert = new NpgsqlBatchCommand(StreamQueries.UpsertMeta);
+                upsert.Parameters.AddWithValue("eid", extentId);
+                upsert.Parameters.AddWithValue("lms", ToColumn(meta.LastId.Ms));
+                upsert.Parameters.AddWithValue("lseq", ToColumn(meta.LastId.Seq));
+                upsert.Parameters.AddWithValue("dms", ToColumn(meta.MaxDeletedId.Ms));
+                upsert.Parameters.AddWithValue("dseq", ToColumn(meta.MaxDeletedId.Seq));
+                upsert.Parameters.AddWithValue("added", meta.EntriesAdded);
+                batch.BatchCommands.Add(upsert);
+                await batch.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+            return PostgresqlMemberBytes.StreamEntry(entry.Fields);
+        }
+
+        /// <summary>
         /// Read one entry.
         /// </summary>
         /// <param name="connection">Open connection.</param>
