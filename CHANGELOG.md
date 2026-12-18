@@ -37,7 +37,8 @@ presigned URLs, and the others that come with them) are part of 0.3.0 too, and t
 that date. A second publication later the same day brought the durability work (schema migration 10) and the fix for
 Durable nodes that crashed under their first load (under Fixed). The images were published again on 2026-12-17, twice, with security fixes for
 PepperX.Warden (first entries under Security) and a fix for nodes that could stop answering; they need no settings or schema change.
-Everyone who runs Warden should pull them. If you run earlier images, pull again and read the upgrade notes. The
+Everyone who runs Warden should pull them. They were republished a third time on 2026-12-18 with fixes for Durable mode: rebuilds from
+files, and large flushes (first entries under Fixed). If you run earlier images, pull again and read the upgrade notes. The
 release is alpha.
 
 ### Upgrade notes
@@ -991,6 +992,19 @@ These changed during development, before any release; they matter to anyone who 
 
 #### PepperX server
 
+The first five entries came with the images of 2026-12-18; earlier 0.3.0 images are affected.
+
+- **Strings that were restored from a backup were missing after `rehydrate --mode Rebuild`.** Strings that were restored with earlier
+  images become safe when they are restored again. Restoring strings into another container now copies their files, so it takes more
+  time and disk space.
+- In a versioned container, a rebuild from files could make a newer version current instead of the restored one.
+- A rebuild from files no longer restores deleted hashes, lists, and other structured values that only a backup keeps.
+- Durable mode: `FLUSHDB` and `FLUSHALL` kept a row in memory for each key, and removed all files before the reply. They now need no
+  memory per key and reply once the keys are deleted: after 10 to 20 seconds per million keys, up to twice that on a busy machine.
+  Files are then removed in the background, which takes about four minutes per million keys or longer, without reading all deleted rows
+  again for every batch. Containers with versions still go key by key, 700 to 1,000 keys a second. `docs/OPERATIONS.md` explains why some
+  commands can be slower for a few seconds after a large flush, and what a rebuild from files does in that time.
+- Durable mode: the events of a transaction now come in the order of its commands.
 - **A node could stop answering when one object was read and overwritten many times at once**, over REST, S3, WebSocket, or MCP. The
   clean-up after each overwrite blocked a thread until the reads in progress ended, and those reads needed a thread to end. Memory mode
   is affected, and Durable mode with `Cluster.DeleteCoordinationMode` `Local`; earlier releases have the fault too.
