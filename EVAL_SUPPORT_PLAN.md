@@ -1463,6 +1463,8 @@ Log:
   - A transaction with scripts leaves the values that it deleted to the sweeper, which destroys them in batches after the reply (a
     remove waited 4.6 ms, two round trips on other connections). `DurableScript.E13-DeletedAfterReply` holds a lock that the
     destruction needs: the reply comes at once, and timed out before the change.
+    The sweep leaves out what somebody reads. The first version left that to the janitor, which `RespScriptRace.T-SRAC-19` caught;
+    the sweeper now follows each such row to its last reader, as the reply's path did.
   - A string changed in place (`INCR`, `APPEND`) reads what it carries over in one batch: 8 round trips to 5
     (`DurableScript.E13-RoundTrips`, which counts them).
   - `XADD` sends the entry and the stream's counters in one batch: 5 round trips to 4 (same test).

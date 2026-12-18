@@ -343,28 +343,6 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Destroy a tombstoned extent in the background, once nobody reads it any more.
-        /// </summary>
-        /// <param name="tomb">Tombstoned row.</param>
-        internal void DestroyLater(Extent tomb)
-        {
-            using (ExecutionContext.SuppressFlow())
-            {
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        await Deletes.FinishTombstonedAsync(tomb, CancellationToken.None).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        LogDebug("destroying extent " + tomb.Id + " is left to the janitor: " + ex.Message);
-                    }
-                });
-            }
-        }
-
-        /// <summary>
         /// Whether anybody gets events.
         /// </summary>
         internal bool PublishesEvents => _Events != null && _Events.Active;

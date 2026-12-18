@@ -941,10 +941,10 @@ namespace PepperX.Core.Database.Postgresql
         internal async Task AfterCommitAsync()
         {
             await PublishAsync().ConfigureAwait(false);
-            if (_Sweeps.Count > 0 || (SweepsDeleted && _Tombs.Count > 0))
+            if (_Sweeps.Count > 0 || SweepsDeleted)
             {
-                // These include the rows below, and no connection is needed for each.
-                foreach (Extent tomb in _Tombs) _Sweeps.Add(tomb.ContainerId);
+                // No connection is needed for each row.
+                Engine.Deletes.FinishInBackground(_Tombs);
                 foreach (string container in _Sweeps) Engine.Deletes.Sweeper.Start(container);
                 return;
             }
@@ -955,7 +955,7 @@ namespace PepperX.Core.Database.Postgresql
             for (int i = 0; i < destroyed.Length; i++)
             {
                 // Two values of one key were in each other's way, or somebody reads it.
-                if (!destroyed[i] && !await TryDestroyAsync(_Tombs[i]).ConfigureAwait(false)) Engine.DestroyLater(_Tombs[i]);
+                if (!destroyed[i] && !await TryDestroyAsync(_Tombs[i]).ConfigureAwait(false)) Engine.Deletes.FinishLater(_Tombs[i]);
             }
         }
 

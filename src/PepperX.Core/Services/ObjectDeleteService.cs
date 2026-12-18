@@ -64,7 +64,7 @@ namespace PepperX.Core.Services
             _Cache = cache ?? throw new ArgumentNullException(nameof(cache));
             _Logging = logging;
             _Reclaimer = new ExtentReclaimer(db, storage, logging);
-            Sweeper = new TombstoneSweeper(db.Backups, _Reclaimer, _Cluster, _LocalLocks, logging);
+            Sweeper = new TombstoneSweeper(db.Backups, _Reclaimer, _Cluster, _LocalLocks, logging, FinishLater);
         }
 
         #endregion
@@ -90,6 +90,53 @@ namespace PepperX.Core.Services
         /// Destroys many deleted extents in batches.
         /// </summary>
         internal TombstoneSweeper Sweeper { get; }
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// Destroy the extents that a committed transaction deleted, in the background and in batches; one that somebody still reads
+        /// as soon as its last reader is done. Their cache entries go at once.
+        /// </summary>
+        /// <param name="deleted">Extents whose deletion is committed.</param>
+        internal void FinishInBackground(IReadOnlyList<Extent> deleted)
+        {
+            Dictionary<string, List<Extent>> byContainer = new Dictionary<string, List<Extent>>(StringComparer.Ordinal);
+            foreach (Extent extent in deleted)
+            {
+                _Cache.Get(extent.ContainerId)?.Remove(extent.Key);
+                if (!byContainer.TryGetValue(extent.ContainerId, out List<Extent>? rows))
+                {
+                    rows = new List<Extent>();
+                    byContainer[extent.ContainerId] = rows;
+                }
+                rows.Add(extent);
+            }
+            foreach (KeyValuePair<string, List<Extent>> kv in byContainer) Sweeper.Start(kv.Key, kv.Value);
+        }
+
+        /// <summary>
+        /// Destroy a deleted extent in the background, once nobody reads it any more.
+        /// </summary>
+        /// <param name="extent">Extent whose deletion is committed.</param>
+        internal void FinishLater(Extent extent)
+        {
+            using (ExecutionContext.SuppressFlow())
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await FinishTombstonedAsync(extent, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        _Logging?.Debug(_Header + "destroying extent " + extent.Id + " is left to the janitor: " + ex.Message);
+                    }
+                });
+            }
+        }
 
         #endregion
 
