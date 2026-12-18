@@ -373,6 +373,8 @@ namespace PepperX.Warden.Server
             {
                 DataPlaneGate gate = new DataPlaneGate(new TokenApi(Authentication, _Resolver), _HealthRoutes);
                 gate.CorsOrigins = () => _Settings.Management.CorsOrigins;
+                gate.Slots = new TenantSlots(_Settings.Backend.MaxParallelRequests);
+                gate.SlotWait = TimeSpan.FromMilliseconds(Math.Min(2000, _Settings.DataPlane.HookTimeoutMs / 2));
                 SwitchboardHost host = new SwitchboardHost(_Settings, _Logging, gate);
                 if (SharedStore != null) host.AffinityStore = new SwitchboardStateStore(SharedStore);
                 host.Certificates = _Certificates;

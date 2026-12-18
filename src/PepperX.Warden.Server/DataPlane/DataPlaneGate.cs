@@ -49,6 +49,25 @@ namespace PepperX.Warden.Server.DataPlane
         public Func<IReadOnlyCollection<string>?>? CorsOrigins { get; set; } = null;
 
         /// <summary>
+        /// Each tenant's share of the requests under way to the nodes over REST, S3, and MCP over HTTP. Null for no shares.
+        /// </summary>
+        internal TenantSlots? Slots { get; set; } = null;
+
+        /// <summary>
+        /// How long a request of a tenant that holds its share waits for one of its own to end, before it gets a 429.
+        /// </summary>
+        internal TimeSpan SlotWait { get; set; } = TimeSpan.FromSeconds(2);
+
+        /// <summary>
+        /// Switchboard finished a request: the slot of its tenant is free again.
+        /// </summary>
+        /// <param name="requestId">Switchboard's request ID.</param>
+        public void Completed(string? requestId)
+        {
+            Slots?.Exit(requestId);
+        }
+
+        /// <summary>
         /// Register or replace a surface's decision handler.
         /// </summary>
         /// <param name="key">Handler key from <see cref="DataPlaneIds"/>.</param>
@@ -156,9 +175,32 @@ namespace PepperX.Warden.Server.DataPlane
             }
 
             Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>? handler;
-            if (_Handlers.TryGetValue(key, out handler)) return await handler(context, token).ConfigureAwait(false);
+            if (_Handlers.TryGetValue(key, out handler))
+            {
+                GatewayDecision decision = await handler(context, token).ConfigureAwait(false);
+                return await ShareAsync(key, context, decision, token).ConfigureAwait(false);
+            }
+
             ErrorResponse error = new ErrorResponse("SurfaceUnavailable", "This surface is not available yet.", context.RequestId);
             return GatewayDecision.Respond(503, PepperX.Warden.Core.Constants.JsonContentType, _Serializer.SerializeJson(error));
+        }
+
+        private async Task<GatewayDecision> ShareAsync(string key, GatewayDecisionContext context, GatewayDecision decision, CancellationToken token)
+        {
+            // WebSocket tunnels last as long as their connection and are not counted.
+            TenantSlots? slots = Slots;
+            if (slots == null || decision.Kind != GatewayDecisionKindEnum.Continue || decision.Identity == null) return decision;
+            if (key != DataPlaneIds.RestHandler && key != DataPlaneIds.S3Handler && key != DataPlaneIds.McpHttpHandler) return decision;
+            int slash = decision.Identity.IndexOf('/');
+            string tenantId = slash < 0 ? decision.Identity : decision.Identity.Substring(0, slash);
+            if (await slots.EnterAsync(tenantId, context.RequestId, SlotWait, token).ConfigureAwait(false)) return decision;
+
+            ErrorResponse error = new ErrorResponse("TooManyRequests", "This tenant has as many requests under way as it may have at once; retry.", context.RequestId);
+            NameValueCollection headers = new NameValueCollection();
+            headers.Add("Retry-After", "1");
+            GatewayDecision refused = GatewayDecision.Respond(429, PepperX.Warden.Core.Constants.JsonContentType, _Serializer.SerializeJson(error), Cors(context, headers));
+            refused.State = decision.State;
+            return refused;
         }
 
         private NameValueCollection? Cors(GatewayDecisionContext context, NameValueCollection? headers)

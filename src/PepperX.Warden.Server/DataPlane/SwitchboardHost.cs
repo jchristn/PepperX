@@ -391,6 +391,7 @@ namespace PepperX.Warden.Server.DataPlane
                 WardenTelemetry.RecordStage(DataPlaneIds.ProtocolOf(summary.ListenerId), RequestStageEnum.Backend, summary.TimeToFirstByteMs / 1000.0);
             }
 
+            Gate.Completed(summary.RequestId);
             RequestCompleted?.Invoke(summary);
         }
 

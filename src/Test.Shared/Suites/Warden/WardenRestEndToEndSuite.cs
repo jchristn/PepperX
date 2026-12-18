@@ -2,6 +2,7 @@ namespace Test.Shared.Suites.Warden
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.IO;
     using System.Net.Http;
     using System.Net.Http.Headers;
@@ -43,6 +44,7 @@ namespace Test.Shared.Suites.Warden
                 {
                     new TestCaseDescriptor(_SuiteId, "Rest", "REST through Warden to PepperX: tenants, roles, rewrites, limits, streaming", ct => RestAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "ManyRequests", "More than 30 requests at once to one node are served, not refused with 429", ct => ManyRequestsAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "TenantShare", "A tenant holding slow downloads leaves half of a node's parallel requests to other tenants", ct => TenantShareAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "UnknownRoute", "A method and path PepperX does not serve answers 404 NotFound, audited and never forwarded; a PepperX route Warden refuses stays 403 (UT-13)", ct => UnknownRouteAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "EmptyTenantAnalytics", "A tenant with no containers reads empty analytics (200) on every per-container view and grouping, never another tenant's; without Analytics:Read it gets 403", ct => EmptyTenantAnalyticsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "RateLimited", "Failed sign-ins past the limit answer 429 TooManyRequests with Retry-After, even with the right secret", ct => RateLimitedAsync(ct))
@@ -86,6 +88,74 @@ namespace Test.Shared.Suites.Warden
                 await Task.WhenAll(callers).ConfigureAwait(false);
                 Check.Equal(0, refused, "requests refused with 429, of 500");
                 Check.Equal(0, other, "requests that failed otherwise");
+            }
+        }
+
+        private static async Task TenantShareAsync(CancellationToken ct)
+        {
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.S3 = false;
+            options.Websockets = false;
+            options.McpHttp = false;
+            options.McpTcp = false;
+            options.Resp = false;
+            options.Configure = s => s.Backend.MaxParallelRequests = 4;
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                Tenant a = await h.TenantAsync("tenant-a", ct).ConfigureAwait(false);
+                Tenant b = await h.TenantAsync("tenant-b", ct).ConfigureAwait(false);
+                Dictionary<string, string> adminA = await CredentialAsync(h, a.Id, "admin@a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                Dictionary<string, string> adminB = await CredentialAsync(h, b.Id, "admin@b.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                Check.Equal(201, (await SendAsync(h.Http, HttpMethod.Put, h.RestUrl + "/v1.0/containers", adminA, Json("{\"Name\":\"box\"}"), ct).ConfigureAwait(false)).Status, "create A's container");
+                Check.Equal(201, (await SendAsync(h.Http, HttpMethod.Put, h.RestUrl + "/v1.0/containers", adminB, Json("{\"Name\":\"vbox\"}"), ct).ConfigureAwait(false)).Status, "create B's container");
+                using (HttpRequestMessage put = new HttpRequestMessage(HttpMethod.Put, h.RestUrl + "/v1.0/containers/box/object?key=big"))
+                {
+                    foreach (KeyValuePair<string, string> header in adminA) put.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                    put.Content = new ByteArrayContent(new byte[64 * 1024 * 1024]);
+                    using (HttpResponseMessage stored = await h.Http.SendAsync(put, ct).ConfigureAwait(false)) Check.True(stored.IsSuccessStatusCode, "write 64 MiB: " + (int)stored.StatusCode);
+                }
+
+                // A's downloads are read by nobody, so each holds its request to the node.
+                List<HttpClient> clients = new List<HttpClient>();
+                List<Task<HttpResponseMessage>> downloads = new List<Task<HttpResponseMessage>>();
+                try
+                {
+                    for (int i = 0; i < 4; i++)
+                    {
+                        HttpClient client = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
+                        clients.Add(client);
+                        HttpRequestMessage get = new HttpRequestMessage(HttpMethod.Get, h.RestUrl + "/v1.0/containers/box/object?key=big");
+                        foreach (KeyValuePair<string, string> header in adminA) get.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                        downloads.Add(client.SendAsync(get, HttpCompletionOption.ResponseHeadersRead, ct));
+                    }
+
+                    await Task.Delay(3000, ct).ConfigureAwait(false);
+                    using (CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                    {
+                        limit.CancelAfter(10000);
+                        Stopwatch time = Stopwatch.StartNew();
+                        WardenRestReply reply;
+                        try
+                        {
+                            reply = await SendAsync(h.Http, HttpMethod.Get, h.RestUrl + "/v1.0/containers/vbox/object?key=none", adminB, null, limit.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                        {
+                            throw new InvalidOperationException("B got no answer in 10 s while A held its downloads");
+                        }
+
+                        Check.Equal(404, reply.Status, "B's read of a missing object, after " + time.ElapsedMilliseconds + " ms");
+                    }
+                }
+                finally
+                {
+                    foreach (HttpClient client in clients) client.Dispose();
+                    foreach (Task<HttpResponseMessage> download in downloads)
+                    {
+                        if (download.IsCompletedSuccessfully) download.Result.Dispose();
+                    }
+                }
             }
         }
 
