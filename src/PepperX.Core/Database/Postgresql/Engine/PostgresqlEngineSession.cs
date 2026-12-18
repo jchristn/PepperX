@@ -2,6 +2,7 @@ namespace PepperX.Core.Database.Postgresql
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Globalization;
     using System.IO;
     using System.Threading;
@@ -63,6 +64,8 @@ namespace PepperX.Core.Database.Postgresql
         // destroys them all in the background.
         private const int _MostTombs = 64;
         private const int _ReadBackRows = 1000;
+        // How long the rows are asked for again when PostgreSQL has ended the connection. A restart takes seconds.
+        private static readonly TimeSpan _ReadBackPatience = TimeSpan.FromSeconds(30);
         private readonly List<ChangeRecord> _Changes = new List<ChangeRecord>();
         private readonly HashSet<long> _HeldLocks = new HashSet<long>();
         private readonly Dictionary<string, SetExpiryPurge> _SetPurges = new Dictionary<string, SetExpiryPurge>(StringComparer.Ordinal);
@@ -1924,9 +1927,11 @@ namespace PepperX.Core.Database.Postgresql
 
         /// <summary>
         /// Run a query now and handle its rows once the transaction commits, in the order of its commands. PostgreSQL keeps the rows
-        /// until then, on disk when there are many, and what others do after the commit does not change them.
+        /// until then, on disk when there are many, and what others do after the commit does not change them. They go with the
+        /// connection: when that ends, the query runs again for the rows that are left.
         /// </summary>
-        /// <param name="query">Fills in a command. It gets the text that has to come before the query.</param>
+        /// <param name="query">Fills in a command. It gets the text that has to come before the query. Called again, it has to ask only for
+        /// rows behind the last one that was handled.</param>
         /// <param name="handle">Takes one row.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
@@ -1940,25 +1945,61 @@ namespace PepperX.Core.Database.Postgresql
             }
             AfterCommit(async () =>
             {
-                bool any = true;
-                while (any)
+                long start = Stopwatch.GetTimestamp();
+                int pause = 50;
+                bool isHeld = true;
+                while (true)
                 {
-                    any = false;
-                    await using (NpgsqlCommand cmd = new NpgsqlCommand("FETCH " + _ReadBackRows.ToString(CultureInfo.InvariantCulture) + " FROM " + name + ";", Connection))
-                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false))
+                    try
                     {
-                        while (await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false))
-                        {
-                            any = true;
-                            handle(reader);
-                        }
+                        if (isHeld) await FetchAsync(name, handle).ConfigureAwait(false);
+                        else await QueryAgainAsync(query, handle).ConfigureAwait(false);
+                        return;
                     }
-                }
-                await using (NpgsqlCommand cmd = new NpgsqlCommand("CLOSE " + name + ";", Connection))
-                {
-                    await cmd.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+                    catch (Exception ex) when (Stopwatch.GetElapsedTime(start) < _ReadBackPatience)
+                    {
+                        isHeld = false;
+                        Engine.LogDebug("reading rows again after " + ex.Message);
+                    }
+                    await Task.Delay(pause).ConfigureAwait(false);
+                    pause = Math.Min(pause * 2, 2000);
                 }
             });
+        }
+
+        private async Task FetchAsync(string cursor, Action<NpgsqlDataReader> handle)
+        {
+            bool any = true;
+            while (any)
+            {
+                any = false;
+                await using (NpgsqlCommand cmd = new NpgsqlCommand("FETCH " + _ReadBackRows.ToString(CultureInfo.InvariantCulture) + " FROM " + cursor + ";", Connection))
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false))
+                    {
+                        any = true;
+                        handle(reader);
+                    }
+                }
+            }
+            await using (NpgsqlCommand cmd = new NpgsqlCommand("CLOSE " + cursor + ";", Connection))
+            {
+                await cmd.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
+        private async Task QueryAgainAsync(Action<NpgsqlCommand, string> query, Action<NpgsqlDataReader> handle)
+        {
+            await using (NpgsqlConnection connection = await Engine.Pg.DataSource.OpenConnectionAsync(CancellationToken.None).ConfigureAwait(false))
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(String.Empty, connection))
+            {
+                query(cmd, String.Empty);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false)) handle(reader);
+                }
+            }
         }
 
         private static async Task<byte[]> DrainAsync(Stream source, long expectedLength, CancellationToken token)

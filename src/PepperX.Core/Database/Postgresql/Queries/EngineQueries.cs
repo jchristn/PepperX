@@ -144,10 +144,11 @@ namespace PepperX.Core.Database.Postgresql.Queries
 
         /// <summary>
         /// What an event says about the rows that <see cref="TombstoneContainer"/> has tombstoned. <c>@first</c> and <c>@last</c> are where
-        /// they are stored: without that all rows of the container that wait to be destroyed would be read.
+        /// they are stored: without that all rows of the container that wait to be destroyed would be read. The rows come in that order,
+        /// with their place in the last column, so that reading can go on behind any of them: <c>@after</c>.
         /// </summary>
         internal const string TombstonedBy =
-            "SELECT id, object_key, size_bytes, value_type, version, expires_utc FROM extents WHERE container_id = @cid AND state = 'Deleting' AND ctid BETWEEN @first AND @last AND xmin::text = @writer;";
+            "SELECT id, object_key, size_bytes, value_type, version, expires_utc, ctid FROM extents WHERE container_id = @cid AND state = 'Deleting' AND ctid BETWEEN @first AND @last AND ctid > @after AND xmin::text = @writer ORDER BY ctid;";
 
         /// <summary>
         /// Tombstone the active rows of a container among <c>@ids</c>; the column list is appended after <c>RETURNING</c>.
