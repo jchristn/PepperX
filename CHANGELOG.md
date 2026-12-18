@@ -66,6 +66,9 @@ filled in as each item lands.
 ### Changed
 
 - Fewer round trips to PostgreSQL inside `MULTI`/`EXEC` in Durable mode.
+- **Durable mode: scripts take less time.** Measured with BullMQ 6.7.15, which spends most of its time in scripts:
+  - A transaction that changes the expiry of several values writes their expiry records beside the files at once, not one after
+    another. Each takes two flushes to disk. BullMQ's relay publish, which sets the expiry of four inboxes, waited 19 ms for them.
 - A write to a large hash with a search index indexes only what changed, in both modes.
 - Memory mode: when all keys that could be evicted are in use, commands and scripts that add data wait for up to a second, without
   holding locks, before they answer `OOM`. A transaction waits for up to a second in all. Scripts that only read or delete do not wait.

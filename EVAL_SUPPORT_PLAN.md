@@ -1448,6 +1448,15 @@ Log:
   is known. Counted: `FCALL` costs one round trip more than `EVALSHA` (4 against 3 for a compare-and-delete that does not match);
   `EVALSHA` looks up no script; 5 `INCR` cost about 62 round trips as a script and as `MULTI`. E13.2 needs a quiet machine for about 4.5
   hours, at most 9.
+- 2026-12-18 (`wt/durable-speed`), profile of BullMQ 6.7.15 in Durable mode on one node, before any change: an add (`addStandardJob`,
+  8 `redis.call`) is one transaction of 36 round trips: `INCR` 9 (4 of them read labels, tags, user metadata, and parts of the
+  counter to carry them over), `HMSET` 5, `XADD` 5 each, `LPUSH` 4, `HGET`, `HMGET`, and `ZADD` 2 each, plus lock, counters, and
+  commit. Time: 75% in those round trips (about 0.5 ms each on a quiet machine, 1 to 4 ms at load 30), 15% waiting for the counter's
+  file and its flush at the commit, the rest lock and commit. Admission, Lua, notifications, and the reply take under 0.2 ms; the
+  `pg_notify` of events runs after the reply. A remove (`removeJob`, 19 calls, 43 round trips) waited 4.6 ms after its commit for the
+  deleted hash to be destroyed. The relay publish (`relayPublish`, 26 calls, 58 round trips) waited 19 ms for the expiry records of
+  four inboxes, one after another, and longer for the locks of the inbox readers. Every statement is parsed and planned each time.
+  - The expiry records of a transaction are written at once (`DurableScript.E13-ExpiryRecords`).
 
 ### E14. REST, WebSockets, MCP, SDKs, dashboards, Postman
 

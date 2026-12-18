@@ -1132,21 +1132,23 @@ namespace PepperX.Core.Storage.Disk
 
         /// <summary>
         /// Replace a small text file so that after a crash it holds either the old or the new content, never neither:
-        /// the content is flushed before the rename that publishes it, and the rename is flushed after.
+        /// the content is flushed before the rename that publishes it, and the rename is flushed after. The flushes run on
+        /// the flush threads, so that several records written at once neither wait for each other nor block the thread pool.
         /// </summary>
         private static async Task WriteTextDurablyAsync(string temp, string finalPath, string text, CancellationToken token)
         {
             try
             {
                 await File.WriteAllTextAsync(temp, text, token).ConfigureAwait(false);
-                FlushFile(temp);
+                await FlushThreads.RunAsync(() => FlushFile(temp)).ConfigureAwait(false);
                 File.Move(temp, finalPath, true);
             }
             finally
             {
                 TryDelete(temp);
             }
-            DirectorySync.Flush(Path.GetDirectoryName(finalPath)!);
+            string directory = Path.GetDirectoryName(finalPath)!;
+            await FlushThreads.RunAsync(() => DirectorySync.Flush(directory)).ConfigureAwait(false);
         }
 
         private static void Describe(ExtentHeader header, HashResult hash)

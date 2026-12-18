@@ -748,15 +748,33 @@ namespace PepperX.Core.Database.Postgresql
             await FlushStagedAsync(token).ConfigureAwait(false);
             await FlushCountersAsync(token).ConfigureAwait(false);
             // Last, because these sit beside files that stay when the transaction is undone: only the commit can still fail.
-            foreach (KeyValuePair<string, ExtentExpiryRecord> kv in _ExpiryRecords)
-            {
-                await Engine.Storage.WriteExpiryRecordAsync(kv.Key, kv.Value, token).ConfigureAwait(false);
-            }
+            await WriteExpiryRecordsAsync(token).ConfigureAwait(false);
         }
 
         #endregion
 
         #region Private-Methods-Settle
+
+        /// <summary>
+        /// Write the expiry records of the transaction next to their files, all at once: each is flushed to disk twice, and a
+        /// script that changes the expiry of several values (BullMQ's relay publishes to four inboxes) waited for them one by one.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        private async Task WriteExpiryRecordsAsync(CancellationToken token)
+        {
+            if (_ExpiryRecords.Count == 0) return;
+            if (_ExpiryRecords.Count == 1)
+            {
+                foreach (KeyValuePair<string, ExtentExpiryRecord> kv in _ExpiryRecords)
+                {
+                    await Engine.Storage.WriteExpiryRecordAsync(kv.Key, kv.Value, token).ConfigureAwait(false);
+                }
+                return;
+            }
+            ParallelOptions options = new ParallelOptions { MaxDegreeOfParallelism = _FileParallelism, CancellationToken = token };
+            await Parallel.ForEachAsync(_ExpiryRecords, options, async (kv, ct) => await Engine.Storage.WriteExpiryRecordAsync(kv.Key, kv.Value, ct).ConfigureAwait(false)).ConfigureAwait(false);
+        }
 
         /// <summary>
         /// Wait for flushes still running, whatever their outcome (a rollback is about to remove the files).

@@ -16,8 +16,10 @@ namespace Test.Shared.Suites
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Models;
     using PepperX.Core.Scripting;
     using PepperX.Core.Scripting.Host;
+    using PepperX.Core.Storage;
     using Touchstone.Core;
 
     /// <summary>
@@ -47,6 +49,7 @@ namespace Test.Shared.Suites
             AddErrors(cases);
             AddVisibility(cases);
             AddCost(cases);
+            AddSpeed(cases);
             AddDatabases(cases);
             AddMulti(cases);
             return new TestSuiteDescriptor(suiteId: SuiteId, displayName: "Durable: scripts (E5)", cases: cases);
@@ -732,6 +735,61 @@ namespace Test.Shared.Suites
                 await Task.WhenAll(scripts);
                 Check.Equal(2L, held, "declared keys locked while eight scripts waited");
                 Check.Equal(2, most, "most scripts at once");
+            }));
+        }
+
+        #endregion
+
+        #region Private-Methods-Speed
+
+        private static void AddSpeed(List<TestCaseDescriptor> cases)
+        {
+            cases.Add(DurableNodePair.Case(SuiteId, "E13-ExpiryRecords", "A script that changes the expiry of several values records each beside its file, and an undone one none", async (n, ct) =>
+            {
+                const int count = 6;
+                List<string> keys = new List<string>();
+                for (int i = 0; i < count; i++)
+                {
+                    keys.Add("e" + i.ToString(CultureInfo.InvariantCulture));
+                    Ok(await n.RunAsync(0, ct, "SET", keys[i], "v"));
+                }
+                DateTime before = DateTime.UtcNow;
+                await RunAsync(n, 0, ct, async (s, t) =>
+                {
+                    foreach (string key in keys) await s.ExecuteAsync(Parse("PEXPIRE", key, "600000"), t);
+                    return CommandReply.Ok;
+                });
+                List<Extent> rows = new List<Extent>();
+                foreach (string key in keys)
+                {
+                    Extent? row = await n.Stack1.Db.Extents.ReadActiveAsync(n.Container.Id, key, ct);
+                    Check.NotNull(row, "row of " + key);
+                    rows.Add(row!);
+                    ExtentExpiryRecord? record = await n.Stack1.Storage.ReadExpiryRecordAsync(row!.StorageLocation, ct);
+                    Check.NotNull(record, "the expiry of " + key + " is beside its file");
+                    Check.Equal(row.Id, record!.ExtentId, "the record names its value");
+                    Check.True(record.ExpiresUtc.HasValue && Math.Abs((record.ExpiresUtc.Value - before.AddMinutes(10)).TotalSeconds) < 60, "the record of " + key + " holds the new expiry");
+                }
+
+                try
+                {
+                    await RunAsync(n, 0, ct, async (s, t) =>
+                    {
+                        foreach (string key in keys) await s.ExecuteAsync(Parse("PERSIST", key), t);
+                        await s.ExecuteAsync(Failing(() => new IOException("injected")), t);
+                        return CommandReply.Ok;
+                    });
+                }
+                catch (Exception)
+                {
+                    // Undone, as expected.
+                }
+                foreach (Extent row in rows)
+                {
+                    ExtentExpiryRecord? record = await n.Stack1.Storage.ReadExpiryRecordAsync(row.StorageLocation, ct);
+                    Check.True(record != null && record.ExpiresUtc.HasValue, "an undone script leaves the record of " + row.Key);
+                }
+                Check.Equal(":1\r\n", await n.RunAsync(1, ct, "EXISTS", keys[0]), "the keys stay");
             }));
         }
 
