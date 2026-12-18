@@ -381,6 +381,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             byte[]? replacement = null;
             if (script != null)
             {
+                // A script call that is never forwarded must not be audited as one whose answer was lost.
+                await state.TakeSlotAsync(token).ConfigureAwait(false);
                 state.Script = await Surface.Scripts!.ApplyAsync(body!, scope.RequestType == "Transaction", context, container, script, scripting!, token).ConfigureAwait(false);
                 if (state.Script == null)
                 {

@@ -15,6 +15,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Server.DataPlane;
     using Touchstone.Core;
 
     /// <summary>
@@ -46,6 +47,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "OtherNode", "A node that does not take the rules runs nothing, and the caller is told that scripts are not available", ct => OtherNodeAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "DenialsAudited", "A refusal that the script hides is audited, and the client does not see the list", ct => DenialsAuditedAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "HangUp", "A client that leaves before the reply is audited", ct => HangUpAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "OverShare", "A script refused because its tenant is over its share never ran, so nothing is audited for it", ct => OverShareAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "TenantsApart", "Two tenants with the same script, library, channel, and container name", ct => TenantsApartAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "McpRefused", "MCP runs no script through Warden, although the node allows it", ct => McpRefusedAsync(ct))
                 });
@@ -424,6 +426,27 @@ namespace Test.Shared.Suites.Warden
                 }
 
                 await WaitMissedAsync(f, admin.TenantId, 2).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task OverShareAsync(CancellationToken ct)
+        {
+            await using (WardenScriptFixture f = await StartAsync().ConfigureAwait(false))
+            {
+                User admin = await f.TenantAsync("over").ConfigureAwait(false);
+                Dictionary<string, string> headers = await TokenAsync(f, admin, ct).ConfigureAwait(false);
+                await CreateAsync(f, headers, "box", ct).ConfigureAwait(false);
+                DataPlaneGate gate = f.Harness.Server.DataPlane!.Gate;
+                gate.InFlight = null;
+                gate.SlotWait = TimeSpan.FromMilliseconds(100);
+                gate.Slots = new TenantSlots(1);
+                gate.Slots.Begin("held", DataPlaneIds.RestListener);
+                Check.True(await gate.Slots.EnterAsync(admin.TenantId, "held", TimeSpan.Zero, ct).ConfigureAwait(false), "the slot is taken");
+                Is(429, await SendAsync(f, null, headers, false, "command", "box", Eval("redis.pcall('info') return 1", "0"), ct).ConfigureAwait(false), "over the share");
+
+                // The end of the request is recorded on its own.
+                await Task.Delay(1000, ct).ConfigureAwait(false);
+                Check.Equal(0, await MissedAsync(f, admin.TenantId).ConfigureAwait(false), "records of refusals that were not reported");
             }
         }
 
