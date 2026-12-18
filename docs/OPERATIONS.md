@@ -320,8 +320,16 @@ older node does not know the newer data, and would serve it incorrectly.
 
 ### Upgrading to 0.4.0
 
-0.4.0 brings Lua scripts and three schema migrations: 11 ("Lua scripts"), 12 ("Function libraries"), and 13 ("Function
-library sizes"). They run when the first 0.4.0 node starts and only add tables. Follow the steps above.
+0.4.0 brings Lua scripts and five schema migrations: 11 ("Lua scripts"), 12 ("Function libraries"), 13 ("Function
+library sizes"), 14 ("Search changes logged at commit"), and 15 ("Search changes: indexing writes, any isolation, flushes"). They
+run when the first 0.4.0 node starts. 11 to 13 only add tables; 14 and 15 add columns to the search catalog and change log and
+replace the change-log triggers. Follow the steps above.
+
+**Write in `READ COMMITTED`.** The search change log relies on it. Leave PostgreSQL's `default_transaction_isolation` at
+`read committed` (the default) for the PepperX database. PepperX sets it explicitly for RESP commands and `MULTI`; its other
+writing transactions (backups, the expiry sweeper, object writes) use the server default. They stay correct under
+`repeatable read` or `serializable`, but then every write of a hash or JSON value adds a row to the change log, also in a container
+with no search index, until the row is an hour old.
 
 Scripting is on by default over RESP. Let applications use scripts only when every node runs 0.4.0:
 
