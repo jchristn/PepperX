@@ -136,7 +136,8 @@ namespace PepperX.Core.Database.Postgresql
         {
             CancellationToken none = CancellationToken.None;
             PostgresqlEngineSession session;
-            await using (NpgsqlConnection connection = await Pg.DataSource.OpenConnectionAsync(none).ConfigureAwait(false))
+            NpgsqlConnection connection = await Pg.DataSource.OpenConnectionAsync(none).ConfigureAwait(false);
+            await using (new PostgresqlConnectionScope(connection, LogDebug).ConfigureAwait(false))
             {
                 NpgsqlTransaction tx = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, none).ConfigureAwait(false);
                 session = new PostgresqlEngineSession(this, connection, tx, true);
@@ -172,7 +173,6 @@ namespace PepperX.Core.Database.Postgresql
                     if (BeforeCommitHook != null) await BeforeCommitHook(connection, none).ConfigureAwait(false);
                     committing = true;
                     await tx.CommitAsync(none).ConfigureAwait(false);
-                    await tx.DisposeAsync().ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {

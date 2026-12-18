@@ -67,7 +67,8 @@ namespace PepperX.Core.Database.Postgresql
             {
                 PostgresqlEngineSession? done = null;
                 DataTypeTransactionResult? executed = null;
-                await using (NpgsqlConnection connection = await Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+                NpgsqlConnection connection = await Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false);
+                await using (new PostgresqlConnectionScope(connection, LogDebug).ConfigureAwait(false))
                 {
                     NpgsqlTransaction tx = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, token).ConfigureAwait(false);
                     PostgresqlEngineSession session = new PostgresqlEngineSession(this, connection, tx, true);
@@ -114,9 +115,9 @@ namespace PepperX.Core.Database.Postgresql
                         }
 
                         await session.SettleAsync(token).ConfigureAwait(false);
+                        if (BeforeCommitHook != null) await BeforeCommitHook(connection, token).ConfigureAwait(false);
                         await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         committed = true;
-                        await tx.DisposeAsync().ConfigureAwait(false);
                         done = session;
                         executed = result;
                         await session.ReadBackAfterCommitAsync().ConfigureAwait(false);

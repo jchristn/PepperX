@@ -257,7 +257,8 @@ namespace PepperX.Core.Database.Postgresql
             {
                 PostgresqlEngineSession? done = null;
                 T result = default!;
-                await using (NpgsqlConnection connection = await Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+                NpgsqlConnection connection = await Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false);
+                await using (new PostgresqlConnectionScope(connection, LogDebug).ConfigureAwait(false))
                 {
                     NpgsqlTransaction tx = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, token).ConfigureAwait(false);
                     PostgresqlEngineSession session = new PostgresqlEngineSession(this, connection, tx, false);
@@ -273,7 +274,6 @@ namespace PepperX.Core.Database.Postgresql
                         // Not cancellable: a caller that gives up during COMMIT would leave its outcome unknown.
                         await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         committed = true;
-                        await tx.DisposeAsync().ConfigureAwait(false);
                         done = session;
                         await session.ReadBackAfterCommitAsync().ConfigureAwait(false);
                     }

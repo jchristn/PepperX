@@ -2,8 +2,10 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.Data;
     using System.Diagnostics;
     using System.Globalization;
+    using System.IO;
     using System.Net.WebSockets;
     using System.Text;
     using System.Text.Json;
@@ -30,7 +32,8 @@ namespace Test.Shared.Suites
         /// </summary>
         public static IReadOnlyDictionary<string, string> MemorySkips { get; } = new Dictionary<string, string>
         {
-            { "T-TXN-33", "Durable only (string extents)" }
+            { "T-TXN-33", "Durable only (string extents)" },
+            { "T-TXN-56", "Durable only (commit)" }
         };
 
         #endregion
@@ -788,12 +791,61 @@ a MGET {p}a {p}b {p}c
                 }
             }));
 
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-TXN-56", "T-TXN-56: A connection that fails to close after a commit costs neither the reply nor the events, and runs no command twice", CloseFailureAsync,
+                skipReason: PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"));
+
             return new TestSuiteDescriptor(SuiteId, "RESP transactions (T-TXN)", cases);
         }
 
         #endregion
 
         #region Private-Methods
+
+        private static async Task CloseFailureAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Durable, false, true, false, false, null, token).ConfigureAwait(false);
+            using RespPushClient client = await Db9Async(server, token).ConfigureAwait(false);
+            using RespPushClient listener = await Db9Async(server, token).ConfigureAwait(false);
+            await client.CommandAsync("CONFIG", "SET", "notify-keyspace-events", "EA").ConfigureAwait(false);
+            await listener.CommandAsync("PSUBSCRIBE", "__keyevent*").ConfigureAwait(false);
+            server.Server.DurableEngine!.BeforeCommitHook = (connection, _) =>
+            {
+                connection.StateChange += (_, change) =>
+                {
+                    if (change.CurrentState == ConnectionState.Closed) throw new IOException("injected");
+                };
+                return Task.CompletedTask;
+            };
+
+            List<string> wrong = new List<string>();
+            await client.CommandAsync("MULTI").ConfigureAwait(false);
+            await client.CommandAsync("SET", "a", "x").ConfigureAwait(false);
+            string reply = await client.CommandAsync("EXEC").ConfigureAwait(false);
+            if (reply != "*1\r\n+OK\r\n") wrong.Add("MULTI: " + reply.Trim());
+            reply = await client.CommandAsync("SET", "b", "x").ConfigureAwait(false);
+            if (reply != "+OK\r\n") wrong.Add("a plain command: " + reply.Trim());
+
+            // Several at once on one key share a transaction.
+            List<RespPushClient> clients = new List<RespPushClient>();
+            for (int i = 0; i < 20; i++) clients.Add(await Db9Async(server, token).ConfigureAwait(false));
+            for (int round = 0; round < 5; round++)
+            {
+                await Task.WhenAll(clients.ConvertAll(each => each.CommandAsync("INCR", "n"))).ConfigureAwait(false);
+            }
+            foreach (RespPushClient each in clients) each.Dispose();
+            server.Server.DurableEngine!.BeforeCommitHook = null;
+            reply = await client.CommandAsync("GET", "n").ConfigureAwait(false);
+            if (reply != "$3\r\n100\r\n") wrong.Add("the counter after 100 INCR: " + reply.Replace("\r\n", " ").Trim());
+
+            foreach (string key in new string[] { "a", "b" })
+            {
+                string message;
+                do message = await listener.ReadAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+                while (message.Contains("pmessage", StringComparison.Ordinal) && !message.Contains(":set\r\n", StringComparison.Ordinal));
+                if (!message.EndsWith("\r\n" + key + "\r\n", StringComparison.Ordinal)) wrong.Add("the event of " + key + ": " + message.Replace("\r\n", " ").Trim());
+            }
+            Check.Equal(String.Empty, String.Join("; ", wrong), "after a connection that fails to close");
+        }
 
         private static void Parity(List<TestCaseDescriptor> cases, string id, string name, string script)
         {
