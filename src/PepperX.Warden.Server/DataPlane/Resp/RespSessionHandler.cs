@@ -2187,17 +2187,19 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             }
 
             // A blocking command before this one can hold the answer back for ever, so notice when the client leaves, also
-            // after it sent more.
-            if (_ReadAhead == null) _ReadAhead = ReadAheadAsync(answer, token);
+            // after it sent more. A pipeline can wait more than once: the reading of an earlier wait ended with its answer, and
+            // goes on from what it read.
+            int filled = _ReadAhead == null ? 0 : await _ReadAhead.ConfigureAwait(false);
+            if (filled >= 0) _ReadAhead = ReadAheadAsync(filled, answer, token);
             return await answer.WaitAsync(token).ConfigureAwait(false);
         }
 
-        private async Task<int> ReadAheadAsync(Task answer, CancellationToken token)
+        private async Task<int> ReadAheadAsync(int filled, Task answer, CancellationToken token)
         {
             // Reads until the answer has come. A client that leaves, or sends more than one request may hold, ends the
-            // connection, so nothing that it sent behind the wait runs. Returns what was read, or -1 when the connection ends.
-            // A read still under way when the answer comes stays for the client loop.
-            int filled = 0;
+            // connection, so nothing that it sent behind the wait runs. Returns how much _Ahead holds, filled bytes of which
+            // were there before, or -1 when the connection ends. A read still under way when the answer comes stays for the
+            // next wait or the client loop.
             try
             {
                 while (true)

@@ -42,6 +42,8 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenRespState", "Waiting", "Input sent while a SELECT waits behind a blocking command is kept, and a client that leaves is noticed", _ => WaitingAsync()),
                     new TestCaseDescriptor("WardenRespState", "Drain", "A drain answers every command that was read before it closes the connection", _ => DrainAsync()),
                     new TestCaseDescriptor("WardenRespState", "LeftAfterMore", "A client that sends more behind a wait and then leaves is noticed, and nothing it sent runs", _ => LeftAfterMoreAsync()),
+                    new TestCaseDescriptor("WardenRespState", "LeftInLaterWait", "A client that leaves in the second or third wait of one pipeline is noticed, also when it sent more before or between the waits", _ => LeftInLaterWaitAsync()),
+                    new TestCaseDescriptor("WardenRespState", "StaysInLaterWait", "A client that stays through three waits of one pipeline gets every reply, whatever it sent during them", _ => StaysInLaterWaitAsync()),
                     new TestCaseDescriptor("WardenRespState", "LeftWaiting", "Commands behind the wait of a client that left never run in a database of the node", _ => LeftWaitingAsync()),
                     new TestCaseDescriptor("WardenRespState", "InlineForms", "Inline commands reach the node as Warden read them", _ => InlineFormsAsync()),
                     new TestCaseDescriptor("WardenRespState", "SameReading", "Whatever form a request has, the node reads the command that Warden authorized", _ => SameReadingAsync()),
@@ -107,6 +109,96 @@ namespace Test.Shared.Suites.Warden
                     await Task.Delay(1000).ConfigureAwait(false);
                     await node.CommandAsync("PEPPERX.SELECT", db1).ConfigureAwait(false);
                     for (int i = 0; i < 3; i++) Check.Equal(":0\r\n", await node.CommandAsync("EXISTS", "zombie" + i).ConfigureAwait(false), "nothing sent behind the wait ran");
+                }
+            }
+        }
+
+        private static async Task LeftInLaterWaitAsync()
+        {
+            await using (WardenRespFixture f = await WardenRespFixture.StartAsync().ConfigureAwait(false))
+            {
+                Tenant tenant = await f.TenantAsync("StateLeftLater").ConfigureAwait(false);
+                string token = await EditorAsync(f, tenant, "leftlater@example.com").ConfigureAwait(false);
+                string db0 = FakeRespContainerResolver.Backend(tenant.Id, "resp0");
+                string db1 = FakeRespContainerResolver.Backend(tenant.Id, "resp1");
+                using (RespPushClient node = await f.NodeAsync().ConfigureAwait(false))
+                {
+                    foreach (int waits in new int[] { 2, 3 })
+                    {
+                        foreach (string when in new string[] { "never", "first", "between" })
+                        {
+                            string name = waits + when;
+                            using (RespPushClient c = await f.AuthenticatedAsync(token).ConfigureAwait(false))
+                            {
+                                StringBuilder pipeline = new StringBuilder();
+                                for (int i = 0; i < waits; i++) pipeline.Append("BLPOP " + name + i + " 0\r\nSELECT 0\r\n");
+                                pipeline.Append("SET zombie" + name + " x\r\n");
+                                await c.SendRawAsync(Encoding.ASCII.GetBytes(pipeline.ToString())).ConfigureAwait(false);
+                                for (int i = 0; i < waits - 1; i++)
+                                {
+                                    // Longer than Warden waits before it starts to read ahead.
+                                    await Task.Delay(1500).ConfigureAwait(false);
+                                    if (when == "first" && i == 0) await c.SendRawAsync(Encoding.ASCII.GetBytes("SET zombie" + name + " y\r\n")).ConfigureAwait(false);
+                                    using (RespPushClient other = await f.AuthenticatedAsync(token).ConfigureAwait(false))
+                                    {
+                                        Check.Equal(":1\r\n", await other.CommandAsync("LPUSH", name + i, "x").ConfigureAwait(false), "LPUSH");
+                                    }
+
+                                    if (when == "between") await c.SendRawAsync(Encoding.ASCII.GetBytes("SET zombie" + name + " z\r\n")).ConfigureAwait(false);
+                                }
+
+                                await Task.Delay(1500).ConfigureAwait(false);
+                            }
+
+                            Check.True(await TestWait.UntilAsync(async () => Tenants(await node.CommandAsync("CLIENT", "LIST").ConfigureAwait(false), db0, db1) == 0, CancellationToken.None).ConfigureAwait(false), "the node connection is closed, " + name);
+                            using (RespPushClient other = await f.AuthenticatedAsync(token).ConfigureAwait(false))
+                            {
+                                await other.CommandAsync("LPUSH", name + (waits - 1), "x").ConfigureAwait(false);
+                                await Task.Delay(500).ConfigureAwait(false);
+                                Check.Equal(":0\r\n", await other.CommandAsync("EXISTS", "zombie" + name).ConfigureAwait(false), "nothing of the client that left ran, " + name);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private static async Task StaysInLaterWaitAsync()
+        {
+            await using (WardenRespFixture f = await WardenRespFixture.StartAsync().ConfigureAwait(false))
+            {
+                Tenant tenant = await f.TenantAsync("StateStays").ConfigureAwait(false);
+                string token = await EditorAsync(f, tenant, "stays@example.com").ConfigureAwait(false);
+                string big = new string('b', 40000);
+                using (RespPushClient other = await f.AuthenticatedAsync(token).ConfigureAwait(false))
+                using (RespPushClient c = await f.AuthenticatedAsync(token).ConfigureAwait(false))
+                {
+                    StringBuilder pipeline = new StringBuilder();
+                    for (int i = 0; i < 3; i++) pipeline.Append("BLPOP list" + i + " 0\r\nSELECT 0\r\nECHO wait" + i + "\r\n");
+                    await c.SendRawAsync(Encoding.ASCII.GetBytes(pipeline.ToString())).ConfigureAwait(false);
+                    for (int i = 0; i < 3; i++)
+                    {
+                        // One request arrives in two parts, the second during the next wait.
+                        await Task.Delay(1500).ConfigureAwait(false);
+                        await c.SendRawAsync(Encoding.ASCII.GetBytes((i == 0 ? String.Empty : big.Substring(20000) + "\r\n") + "*2\r\n$4\r\nECHO\r\n$5\r\nsent" + i + "\r\n" + (i == 2 ? String.Empty : "*2\r\n$4\r\nECHO\r\n$40000\r\n" + big.Substring(0, 20000)))).ConfigureAwait(false);
+                        await Task.Delay(200).ConfigureAwait(false);
+                        Check.Equal(":1\r\n", await other.CommandAsync("LPUSH", "list" + i, "x").ConfigureAwait(false), "LPUSH");
+                    }
+
+                    for (int i = 0; i < 3; i++)
+                    {
+                        Check.True((await c.ReadAsync().ConfigureAwait(false)).StartsWith("*2", StringComparison.Ordinal), "BLPOP " + i);
+                        Check.Equal(_Ok, await c.ReadAsync().ConfigureAwait(false), "SELECT " + i);
+                        Check.Equal("$5\r\nwait" + i + "\r\n", await c.ReadAsync().ConfigureAwait(false), "ECHO " + i);
+                    }
+
+                    for (int i = 0; i < 3; i++)
+                    {
+                        Check.Equal("$5\r\nsent" + i + "\r\n", await c.ReadAsync().ConfigureAwait(false), "sent during wait " + i);
+                        if (i < 2) Check.Equal("$40000\r\n" + big + "\r\n", await c.ReadAsync().ConfigureAwait(false), "sent in two parts " + i);
+                    }
+
+                    Check.Equal("+PONG\r\n", await c.CommandAsync("PING").ConfigureAwait(false), "the connection goes on");
                 }
             }
         }
