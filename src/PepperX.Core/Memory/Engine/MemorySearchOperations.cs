@@ -151,7 +151,7 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <inheritdoc/>
-        protected override Task AliasesChangedAsync(DataTypeContext context, SearchContainerState state, CancellationToken token)
+        protected override Task AliasesChangedAsync(DataTypeContext context, SearchContainerState state, string alias, SearchIndexHandle? target, CancellationToken token)
         {
             return Task.CompletedTask;
         }

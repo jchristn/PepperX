@@ -113,6 +113,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             SearchContainerState state = await StateAsync(context, token).ConfigureAwait(false);
+            SearchIndexHandle changed;
             lock (state.Sync)
             {
                 SearchIndexHandle? target = state.Get(request.IndexName);
@@ -121,8 +122,9 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 if (state.AliasTargetLocked(request.Alias) != null) throw new CommandException(SearchErrors.AliasExists);
                 state.SetAliasLocked(request.Alias, target);
                 target.CountAdmin();
+                changed = target;
             }
-            await AliasesChangedAsync(context, state, token).ConfigureAwait(false);
+            await AliasesChangedAsync(context, state, request.Alias, changed, token).ConfigureAwait(false);
             return new OkResult();
         }
 
@@ -131,6 +133,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             SearchContainerState state = await StateAsync(context, token).ConfigureAwait(false);
+            SearchIndexHandle changed;
             lock (state.Sync)
             {
                 SearchIndexHandle? target = state.Get(request.IndexName);
@@ -138,8 +141,9 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 if (state.HasIndexLocked(request.Alias)) throw new CommandException(SearchErrors.AliasConflict);
                 state.SetAliasLocked(request.Alias, target);
                 target.CountAdmin();
+                changed = target;
             }
-            await AliasesChangedAsync(context, state, token).ConfigureAwait(false);
+            await AliasesChangedAsync(context, state, request.Alias, changed, token).ConfigureAwait(false);
             return new OkResult();
         }
 
@@ -153,7 +157,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 if (state.AliasTargetLocked(request.Alias) == null) throw new CommandException(SearchErrors.AliasDoesNotExist);
                 state.RemoveAliasLocked(request.Alias);
             }
-            await AliasesChangedAsync(context, state, token).ConfigureAwait(false);
+            await AliasesChangedAsync(context, state, request.Alias, null, token).ConfigureAwait(false);
             return new OkResult();
         }
 

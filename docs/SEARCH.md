@@ -523,18 +523,18 @@ These are the known differences in 0.3.0. Everything not listed here is intended
   in memory and keeps it current from a trigger-fed change log, reloading it whole when the catalog
   version changes or the node falls more than an hour behind. The `search_terms`, `search_numeric`,
   `search_tags`, `search_geo`, and `search_vectors` tables exist in the schema but are not used.
-- **`SKIPINITIALSCAN`** in Durable mode: every node that loads the index indexes the keys written in
-  or after the time of the transaction that created it, and those of transactions that committed
-  after it. A key written by a transaction that began before `FT.CREATE`, committed after it, and was
-  not written again within the change-log retention (one hour) is missed by a node that loads the
-  index later. An index created before migration 14 (by the images before 2026-12-18) indexes the existing documents when a node loads it.
+- **`SKIPINITIALSCAN`** in Durable mode holds the keys that a write after `FT.CREATE` indexed, as in
+  Redis, on every node and for as long as the key lives: a change of the expiry alone (`EXPIRE`,
+  `PERSIST`, `HPERSIST`) does not bring in an older key. The change log keeps a row for each such key.
+  An index created by images before 2026-12-18 indexes the existing documents when a node loads it.
 - **`FT.SYNUPDATE ... SKIPINITIALSCAN`** can diverge between Durable nodes: a node that loads the
   index whole applies the synonyms to the existing documents.
 - **`FT.INFO` in Durable mode** reports the same figures on every node for the same writes.
   `max_doc_id` is counted from the change log: the documents at `FT.CREATE`, then one for each
-  command that changed a covered key (`EXPIRE`, `PERSIST`, and `DEL` take none), as in Redis. Unlike
-  Redis, a write whose document fails to index takes one too, as does a key renamed within the
-  index's prefixes, and `FT.ALTER` keeps the count. `hash_indexing_failures` is the number of
+  command that changed a covered key (`EXPIRE`, `PERSIST`, `HPERSIST`, `DEL`, and the `HDEL` that
+  deletes a hash's last field take none), as in Redis. Unlike Redis, a write whose document fails to
+  index takes one too, as do a key renamed within the index's prefixes and `HEXPIRE` of a field that
+  is not in the schema, and `FT.ALTER` keeps the count. `hash_indexing_failures` is the number of
   documents that fail to index now, where Redis counts every failure so far.
 - **Vector fields** are searched exactly; `HNSW` and `SVS-VAMANA` parameters have no effect on
   results.

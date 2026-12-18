@@ -231,6 +231,16 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     counters = await Pg.Structured.TouchAsync(Connection, Transaction, change.Extent.Id, change.CountDelta, change.BytesDelta, token).ConfigureAwait(false);
                 }
+                if (String.Equals(change.Command, "hpersist", StringComparison.Ordinal) && change.LeadCommands == null && change.Extent.ValueType == ValueTypeEnum.Hash)
+                {
+                    // Redis does not index a hash again for HPERSIST; the change log must not count it as a write.
+                    await using (NpgsqlCommand cmd = Command(SearchQueries.QuietChange))
+                    {
+                        cmd.Parameters.AddWithValue("id", change.Extent.Id);
+                        cmd.Parameters.AddWithValue("v", counters.Version);
+                        await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    }
+                }
                 change.Extent.Version = counters.Version;
                 change.Extent.MemberCount = counters.MemberCount;
                 change.Extent.MemberBytes = counters.MemberBytes;
