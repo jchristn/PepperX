@@ -409,6 +409,10 @@ in Durable mode. A container's `NoncurrentBytes` and `NoncurrentVersionCount` sh
 database row names are reported by the janitor and never deleted automatically. A Memory-mode node
 keeps nothing on disk.
 
+`FLUSHDB`, `FLUSHALL`, and transactions that delete more than 64 keys reply when the keys are deleted in PostgreSQL. The node then
+removes the files and rows in the background, about 4,000 a second. If it stops meanwhile, the janitor of any node goes on. Until
+the files are gone, a rebuild from the files alone would bring their keys back, as after any delete that was cut off.
+
 The rehydrate modes are `Verify` (report differences), `Repair` (fix them), and `Rebuild` (start from
 storage alone). They run through the REST endpoint, or on the command line in a one-off container:
 `docker compose run --rm node rehydrate --mode Verify`.

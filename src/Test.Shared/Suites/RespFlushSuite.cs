@@ -1,0 +1,156 @@
+namespace Test.Shared.Suites
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Diagnostics;
+    using System.Globalization;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using Npgsql;
+    using PepperX.Core.Enums;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// T-FLSH: <c>FLUSHDB</c> and <c>FLUSHALL</c> of very many keys in Durable mode, through a running server: no row in memory for each
+    /// key, events in order, and the deleted rows destroyed in the background.
+    /// </summary>
+    public static class RespFlushSuite
+    {
+        #region Private-Members
+
+        private const string Suite = "RespFlush";
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Build the suite.
+        /// </summary>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build()
+        {
+            return new TestSuiteDescriptor(Suite, "RESP: FLUSHDB and FLUSHALL of very many keys (Durable)", new List<TestCaseDescriptor>
+            {
+                Case("T-FLSH-01", "FLUSHDB and FLUSHALL of very many keys, alone and in MULTI: a quick reply, events in order, all rows destroyed afterwards", FlushManyAsync)
+            });
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static TestCaseDescriptor Case(string id, string name, Func<CancellationToken, Task> body)
+        {
+            return new TestCaseDescriptor(Suite, id, id + ": " + name, async ct => await body(ct).ConfigureAwait(false), skipReason: PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable");
+        }
+
+        private static async Task<RespPushClient> ConnectAsync(int port, int database, CancellationToken token)
+        {
+            RespPushClient client = await RespPushClient.ConnectAsync(port, token).ConfigureAwait(false);
+            client.ReplyTimeout = TimeSpan.FromMinutes(2);
+            await client.CommandAsync("SELECT", database.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+            return client;
+        }
+
+        private static Task<RestTestServer> ServerAsync(CancellationToken token)
+        {
+            return RestTestServer.StartAsync(TestTargetEnum.Durable, false, true, false, false, null, token);
+        }
+
+        private static async Task OkAsync(RespPushClient client, params string[] command)
+        {
+            string reply = await client.CommandAsync(command).ConfigureAwait(false);
+            Check.False(reply.StartsWith('-'), String.Join(" ", command) + ": " + reply);
+        }
+
+        // Rows as of strings. Their files are missing, which is no obstacle to deleting them.
+        private static async Task SeedAsync(RestTestServer server, int rows, CancellationToken token)
+        {
+            await using NpgsqlCommand find = server.Server.DurableEngine!.Pg.DataSource.CreateCommand("SELECT container_id FROM extents WHERE state = 'Active' LIMIT 1;");
+            string id = (string)(await find.ExecuteScalarAsync(token).ConfigureAwait(false))!;
+            await using NpgsqlCommand cmd = server.Server.DurableEngine!.Pg.DataSource.CreateCommand(
+                "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location) " +
+                "SELECT @cid || '_' || g, @cid, convert_to('seeded:' || g, 'UTF8'), 'Active', 10, '', 'Disk', @cid || '/00/00/' || @cid || '_' || g || '.ext' FROM generate_series(1, @rows) g;" +
+                "UPDATE containers SET object_count = object_count + @rows, total_bytes = total_bytes + 10 * @rows WHERE id = @cid;");
+            cmd.CommandTimeout = 0;
+            cmd.Parameters.AddWithValue("cid", id);
+            cmd.Parameters.AddWithValue("rows", rows);
+            await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+        }
+
+        private static async Task<long> DeletingAsync(RestTestServer server, CancellationToken token)
+        {
+            await using NpgsqlCommand cmd = server.Server.DurableEngine!.Pg.DataSource.CreateCommand("SELECT count(*) FROM extents WHERE state = 'Deleting';");
+            return (long)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!;
+        }
+
+        private static async Task FlushManyAsync(CancellationToken token)
+        {
+            int rows = Int32.TryParse(Environment.GetEnvironmentVariable("FLUSH_TEST_KEYS"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int configured) ? configured : 50000;
+            await using RestTestServer server = await ServerAsync(token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            List<string> events = new List<string>();
+            int flushed = 0;
+            server.Server.Events!.AddObserver(evt =>
+            {
+                lock (events)
+                {
+                    if (evt.Command == "flushdb" && evt.EventType == ObjectEventTypeEnum.Deleted) flushed++;
+                    if (events.Count == 0 || events[events.Count - 1] != evt.Command) events.Add(evt.Command ?? String.Empty);
+                }
+            });
+            foreach (string flush in new string[] { "FLUSHDB", "FLUSHALL" })
+            foreach (string way in new string[] { "MULTI", "plain" })
+            {
+                string mark = flush + " " + way;
+                await OkAsync(client, "SET", "real", "x").ConfigureAwait(false);
+                await client.CommandAsync("HSET", "hash", "f", "v").ConfigureAwait(false);
+                await SeedAsync(server, rows, token).ConfigureAwait(false);
+                lock (events)
+                {
+                    events.Clear();
+                    flushed = 0;
+                }
+                long start = Stopwatch.GetTimestamp();
+                string reply;
+                if (way == "plain")
+                {
+                    reply = await client.CommandAsync(flush).ConfigureAwait(false);
+                }
+                else
+                {
+                    await OkAsync(client, "MULTI").ConfigureAwait(false);
+                    await OkAsync(client, "RPUSH", "first", "1").ConfigureAwait(false);
+                    await OkAsync(client, "SET", "own", "x").ConfigureAwait(false);
+                    await OkAsync(client, flush).ConfigureAwait(false);
+                    await OkAsync(client, "HSET", "last", "a", "1").ConfigureAwait(false);
+                    await OkAsync(client, "DBSIZE").ConfigureAwait(false);
+                    reply = await client.CommandAsync("EXEC").ConfigureAwait(false);
+                }
+                TimeSpan took = Stopwatch.GetElapsedTime(start);
+                string expected = way == "plain" ? "+OK\r\n" : "*5\r\n:1\r\n+OK\r\n+OK\r\n:1\r\n:1\r\n";
+                Check.Equal(expected, reply, mark);
+                Check.Equal(way == "plain" ? ":0\r\n" : ":1\r\n", await client.CommandAsync("DBSIZE").ConfigureAwait(false), mark + ", keys");
+                lock (events)
+                {
+                    // The reply comes after the events.
+                    Check.Equal(rows + (way == "plain" ? 2 : 4), flushed, mark + ", events");
+                    Check.Equal(way == "plain" ? "flushdb" : "rpush,set,flushdb,hset", String.Join(",", events), mark + ", order of events");
+                }
+                Console.WriteLine("T-FLSH-01: " + mark + " of " + rows + " keys: reply after " + took.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture) + " ms, then " + await DeletingAsync(server, token).ConfigureAwait(false) + " rows left to destroy");
+                long left = -1;
+                while (left != 0 && Stopwatch.GetElapsedTime(start) < TimeSpan.FromMinutes(20))
+                {
+                    if (left > 0) await Task.Delay(100, token).ConfigureAwait(false);
+                    left = await DeletingAsync(server, token).ConfigureAwait(false);
+                }
+                Check.Equal(0L, left, mark + ", rows left");
+                Console.WriteLine("T-FLSH-01: " + mark + ": all destroyed after " + Stopwatch.GetElapsedTime(start).TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture) + " ms");
+                await OkAsync(client, "FLUSHDB").ConfigureAwait(false);
+            }
+        }
+
+        #endregion
+    }
+}

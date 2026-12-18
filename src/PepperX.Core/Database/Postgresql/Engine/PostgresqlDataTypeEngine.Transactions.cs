@@ -119,6 +119,7 @@ namespace PepperX.Core.Database.Postgresql
                         await tx.DisposeAsync().ConfigureAwait(false);
                         done = session;
                         executed = result;
+                        await session.ReadBackAfterCommitAsync().ConfigureAwait(false);
                     }
                     catch (Exception ex) when (!committed && attempt < _ConflictRetries && IsTransient(ex))
                     {

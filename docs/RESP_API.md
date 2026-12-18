@@ -499,9 +499,10 @@ front PepperX, leave it off.
   key; in Durable mode it is an estimate.
 - **`FLUSHDB [ASYNC|SYNC]`** deletes every key in the current container. `FLUSHALL [ASYNC|SYNC]`
   deletes every key in every container that maps to a RESP database. Both drop the container's search
-  indexes too, as Redis does. In Durable mode this is a real delete through the usual delete path, so
-  it takes time proportional to the number of keys; `ASYNC` is accepted and the flush still finishes
-  before the reply.
+  indexes too, as Redis does. In Durable mode it takes time proportional to the number of keys, about 10 to 20
+  seconds for a million. When the reply comes, all keys are gone and their events are sent. Their files and rows
+  are then removed in the background, about 4,000 a second, so disk space becomes free a little later. That holds with
+  `ASYNC`, with `SYNC`, and in `MULTI`.
 - **`LASTSAVE`** returns the node's start time. There is no `SAVE` or `BGSAVE`.
 
 ### Strings

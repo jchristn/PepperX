@@ -3,6 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.Linq;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -578,28 +579,83 @@ namespace PepperX.Core.Database.Postgresql
                 return;
             }
 
-            List<Extent> tombs = new List<Extent>();
-            await using (NpgsqlCommand cmd = s.Command(EngineQueries.TombstoneContainerReturning + PostgresqlExtentMethods.Columns + ";"))
+            // What this transaction has written itself has no file yet, and nobody will need one.
+            List<string> staged = s.StagedIn(container.Id);
+            long count = 0;
+            long bytes = 0;
+            string writer = String.Empty;
+            await s.ExecuteAsync(EngineQueries.InStoredOrder, token).ConfigureAwait(false);
+            await using (NpgsqlCommand cmd = s.Command(EngineQueries.TombstoneContainer))
             {
+                cmd.CommandTimeout = 0;
                 cmd.Parameters.AddWithValue("cid", container.Id);
+                cmd.Parameters.AddWithValue("staged", staged.ToArray());
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) tombs.Add(Converters.ReadExtent(reader));
+                    await reader.ReadAsync(token).ConfigureAwait(false);
+                    count = reader.GetInt64(0);
+                    bytes = reader.GetInt64(1);
+                    if (count > 0) writer = reader.GetString(2);
                 }
             }
+            await s.ExecuteAsync(EngineQueries.InAnyOrder, token).ConfigureAwait(false);
 
-            long bytes = 0;
-            foreach (Extent t in tombs) bytes += t.SizeBytes;
-            if (tombs.Count > 0) await PostgresqlExtentMethods.AdjustCountersAsync(s.Connection, s.Transaction, container.Id, -tombs.Count, -bytes, token).ConfigureAwait(false);
-
-            Cache.Get(container.Id)?.Clear();
-            foreach (Extent t in tombs)
+            if (count > 0)
             {
-                bool expired = t.ExpiresUtc.HasValue && t.ExpiresUtc.Value <= s.Now;
-                s.QueueEvent(expired ? ObjectEventTypeEnum.Expired : ObjectEventTypeEnum.Deleted, container, t, "flushdb");
-                Extent tomb = t;
-                s.AfterCommit(() => DestroyAsync(tomb));
+                s.DeferSweep(container.Id);
+                if (PublishesEvents) await QueueFlushEventsAsync(s, container, writer, token).ConfigureAwait(false);
             }
+            foreach (string[] ids in staged.Chunk(500))
+            {
+                List<Extent> tombs = new List<Extent>();
+                await using (NpgsqlCommand cmd = s.Command(EngineQueries.TombstoneManyReturning + PostgresqlExtentMethods.Columns + ";"))
+                {
+                    cmd.Parameters.AddWithValue("ids", ids);
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        while (await reader.ReadAsync(token).ConfigureAwait(false)) tombs.Add(Converters.ReadExtent(reader));
+                    }
+                }
+                foreach (Extent t in tombs)
+                {
+                    count++;
+                    bytes += t.SizeBytes;
+                    s.QueueEvent(FlushEvent(t, s.Now), container, t, "flushdb");
+                    s.DeferDestroy(t);
+                }
+            }
+            if (count > 0) await PostgresqlExtentMethods.AdjustCountersAsync(s.Connection, s.Transaction, container.Id, -count, -bytes, token).ConfigureAwait(false);
+            Cache.Get(container.Id)?.Clear();
+        }
+
+        // There can be millions, so nothing is kept of them here: PostgreSQL has the rows.
+        private Task QueueFlushEventsAsync(PostgresqlEngineSession s, DataTypeContainer container, string writer, CancellationToken token)
+        {
+            DateTime now = s.Now;
+            return s.ReadBackAsync((cmd, prefix) =>
+            {
+                cmd.CommandText = prefix + EngineQueries.TombstonedBy;
+                cmd.Parameters.AddWithValue("cid", container.Id);
+                cmd.Parameters.AddWithValue("writer", writer);
+            }, row =>
+            {
+                Extent gone = new Extent
+                {
+                    Id = row.GetString(0),
+                    ContainerId = container.Id,
+                    Key = RedisKeyCodec.Decode((byte[])row.GetValue(1)),
+                    SizeBytes = row.GetInt64(2),
+                    ValueType = (ValueTypeEnum)row.GetInt16(3),
+                    Version = row.GetInt64(4),
+                    ExpiresUtc = row.IsDBNull(5) ? null : Converters.AsUtc(row.GetDateTime(5))
+                };
+                Publish(PostgresqlEngineSession.NewEvent(FlushEvent(gone, now), container, gone, "flushdb", null));
+            }, token);
+        }
+
+        private static ObjectEventTypeEnum FlushEvent(Extent gone, DateTime now)
+        {
+            return gone.ExpiresUtc.HasValue && gone.ExpiresUtc.Value <= now ? ObjectEventTypeEnum.Expired : ObjectEventTypeEnum.Deleted;
         }
 
         /// <summary>

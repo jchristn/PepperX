@@ -111,10 +111,35 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string CountKeys = "SELECT count(*) FROM extents WHERE container_id = @cid AND state = 'Active' AND " + Live + ";";
 
         /// <summary>
-        /// Tombstone every active row of a container; the column list is appended after <c>RETURNING</c>.
+        /// Tombstone the active rows of a container but for those in <c>@staged</c>. Returns how many there were, their bytes, and the
+        /// identifier of the (sub)transaction, which names exactly these rows (<see cref="TombstonedBy"/>).
         /// </summary>
-        internal const string TombstoneContainerReturning =
-            "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND state = 'Active' RETURNING ";
+        internal const string TombstoneContainer =
+            "WITH gone AS (UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND state = 'Active' AND NOT (id = ANY(@staged)) " +
+            "RETURNING size_bytes, xmin::text AS writer) SELECT count(*), COALESCE(sum(size_bytes), 0)::bigint, min(writer) FROM gone;";
+
+        /// <summary>
+        /// Before a statement that touches a large part of a table: read the rows in the order in which they are stored. In the order of
+        /// an index each row would be read from another page.
+        /// </summary>
+        internal const string InStoredOrder = "SET LOCAL enable_indexscan = off;";
+
+        /// <summary>
+        /// End <see cref="InStoredOrder"/>.
+        /// </summary>
+        internal const string InAnyOrder = "SET LOCAL enable_indexscan TO DEFAULT;";
+
+        /// <summary>
+        /// What an event says about the rows that <see cref="TombstoneContainer"/> has tombstoned.
+        /// </summary>
+        internal const string TombstonedBy =
+            "SELECT id, object_key, size_bytes, value_type, version, expires_utc FROM extents WHERE container_id = @cid AND state = 'Deleting' AND xmin::text = @writer;";
+
+        /// <summary>
+        /// Tombstone the active rows among <c>@ids</c>; the column list is appended after <c>RETURNING</c>.
+        /// </summary>
+        internal const string TombstoneManyReturning =
+            "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE id = ANY(@ids) AND state = 'Active' RETURNING ";
 
         /// <summary>
         /// Encoding statistics of a hash: live field count, longest field or value, and whether any field has an

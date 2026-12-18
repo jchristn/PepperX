@@ -60,6 +60,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         #region Private-Members
 
+        private const int _FileParallelism = 16;
         private const string _SerializationFailure = "40001";
         private const string _DeadlockDetected = "40P01";
         private const string _ForeignKeyViolation = "23503";
@@ -179,13 +180,14 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<IReadOnlyList<Extent>> ReclaimSimpleAsync(IReadOnlyCollection<string> extentIds, Func<Extent, CancellationToken, Task> destroyFiles, CancellationToken token = default)
+        public async Task<ExtentReclaimBatch> ReclaimSimpleAsync(IReadOnlyCollection<string> extentIds, Func<Extent, CancellationToken, Task> destroyFiles, CancellationToken token = default)
         {
             if (extentIds == null) throw new ArgumentNullException(nameof(extentIds));
             if (destroyFiles == null) throw new ArgumentNullException(nameof(destroyFiles));
 
+            ExtentReclaimBatch batch = new ExtentReclaimBatch();
+            if (extentIds.Count == 0) return batch;
             List<Extent> rows = new List<Extent>();
-            if (extentIds.Count == 0) return rows;
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
@@ -194,30 +196,78 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     cmd.Parameters.AddWithValue("ids", new List<string>(extentIds).ToArray());
                     await ReadExtentsAsync(cmd, rows, token).ConfigureAwait(false);
                 }
-                if (rows.Count == 0) return rows;
+                if (rows.Count == 0) return batch;
 
                 // Asked once the rows are locked: from here on no reference to them can appear.
-                HashSet<string> referenced = new HashSet<string>(StringComparer.Ordinal);
+                HashSet<string> declined = new HashSet<string>(StringComparer.Ordinal);
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(ExtentReferenceQueries.ReferencedAmong, connection, tx))
                 {
                     cmd.Parameters.AddWithValue("ids", rows.ConvertAll(r => r.Id).ToArray());
                     await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
-                        while (await reader.ReadAsync(token).ConfigureAwait(false)) referenced.Add(reader.GetString(0));
+                        while (await reader.ReadAsync(token).ConfigureAwait(false)) declined.Add(reader.GetString(0));
                     }
                 }
-                rows.RemoveAll(r => referenced.Contains(r.Id));
-                if (rows.Count == 0) return rows;
+                foreach (Extent row in rows)
+                {
+                    if (!String.IsNullOrEmpty(row.FileExtentId)) declined.Add(row.Id);
+                }
+                batch.Declined.AddRange(declined);
+                rows.RemoveAll(r => declined.Contains(r.Id));
+                if (rows.Count == 0) return batch;
 
-                foreach (Extent row in rows) await destroyFiles(row, token).ConfigureAwait(false);
+                ParallelOptions options = new ParallelOptions { MaxDegreeOfParallelism = _FileParallelism, CancellationToken = token };
+                await Parallel.ForEachAsync(rows, options, async (row, ct) => await destroyFiles(row, ct).ConfigureAwait(false)).ConfigureAwait(false);
+
+                List<Extent> released = new List<Extent>();
+                List<string> values = rows.FindAll(r => r.ValueType != ValueTypeEnum.String && String.IsNullOrEmpty(r.SourceExtentId)).ConvertAll(r => r.Id);
+                if (values.Count > 0)
+                {
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand(ExtentReferenceQueries.ReleaseSnapshotsOfManyReturning + PostgresqlExtentMethods.Columns + ";", connection, tx))
+                    {
+                        cmd.Parameters.AddWithValue("ids", values.ToArray());
+                        await ReadExtentsAsync(cmd, released, token).ConfigureAwait(false);
+                    }
+                }
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(ExtentReferenceQueries.DeleteRows, connection, tx))
                 {
                     cmd.Parameters.AddWithValue("ids", rows.ConvertAll(r => r.Id).ToArray());
                     await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                 }
                 await tx.CommitAsync(token).ConfigureAwait(false);
+                batch.Destroyed.AddRange(rows);
+                batch.Released.AddRange(released);
             }
-            return rows;
+            return batch;
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<string>> ListTombstoneContainersAsync(CancellationToken token = default)
+        {
+            List<string> containers = new List<string>();
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(ExtentReferenceQueries.TombstoneContainers))
+            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+            {
+                while (await reader.ReadAsync(token).ConfigureAwait(false)) containers.Add(reader.GetString(0));
+            }
+            return containers;
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<Extent>> ListTombstonesAsync(string containerId, Extent? after, int limit, bool leased, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            List<Extent> results = new List<Extent>();
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT " + PostgresqlExtentMethods.Columns + ExtentReferenceQueries.TombstonesWhere))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", after?.Key ?? String.Empty));
+                cmd.Parameters.AddWithValue("id", after?.Id ?? String.Empty);
+                cmd.Parameters.AddWithValue("leased", leased);
+                cmd.Parameters.AddWithValue("limit", Math.Max(1, limit));
+                await ReadExtentsAsync(cmd, results, token).ConfigureAwait(false);
+            }
+            return results;
         }
 
         /// <inheritdoc />
