@@ -1,6 +1,5 @@
 namespace PepperX.Warden.Server.DataPlane
 {
-    using System.Diagnostics;
     using System.Threading;
 
     /// <summary>
@@ -26,9 +25,9 @@ namespace PepperX.Warden.Server.DataPlane
         }
 
         /// <summary>
-        /// When the request took the slot, as a <see cref="Stopwatch"/> timestamp.
+        /// The listener that received the request.
         /// </summary>
-        internal long Started { get; private set; } = 0;
+        internal string ListenerId { get; }
 
         #endregion
 
@@ -37,6 +36,19 @@ namespace PepperX.Warden.Server.DataPlane
         private readonly object _Lock = new object();
         private SemaphoreSlim? _Slots = null;
         private bool _Ended = false;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate, without a slot.
+        /// </summary>
+        /// <param name="listenerId">The listener that received the request.</param>
+        internal TenantSlotLease(string listenerId)
+        {
+            ListenerId = listenerId;
+        }
 
         #endregion
 
@@ -53,7 +65,6 @@ namespace PepperX.Warden.Server.DataPlane
             lock (_Lock)
             {
                 if (_Ended || _Slots != null) return false;
-                Started = Stopwatch.GetTimestamp();
                 _Slots = slots;
                 return true;
             }

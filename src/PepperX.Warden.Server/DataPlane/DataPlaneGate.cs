@@ -59,6 +59,11 @@ namespace PepperX.Warden.Server.DataPlane
         internal TimeSpan SlotWait { get; set; } = TimeSpan.FromSeconds(2);
 
         /// <summary>
+        /// How many requests a listener serves now, by its ID, or null when that is not known.
+        /// </summary>
+        internal Func<string, int>? InFlight { get; set; } = null;
+
+        /// <summary>
         /// Switchboard finished a request: the slot of its tenant is free again.
         /// </summary>
         /// <param name="requestId">Switchboard's request ID.</param>
@@ -149,7 +154,13 @@ namespace PepperX.Warden.Server.DataPlane
         {
             ArgumentNullException.ThrowIfNull(context);
             string key = context.HandlerKey ?? String.Empty;
-            if (Shares(key)) Slots?.Begin(context.RequestId);
+            if (Slots != null && Shares(key))
+            {
+                string listener = context.ListenerId ?? String.Empty;
+                Slots.Begin(context.RequestId, listener);
+                if (InFlight != null) Slots.EndLost(context.RequestId, listener, InFlight, token);
+            }
+
             if (key == DataPlaneIds.RestHandler && _Health != null)
             {
                 HealthAnswer? probe = await _Health.AnswerAsync(context.Method, context.Path, token).ConfigureAwait(false);

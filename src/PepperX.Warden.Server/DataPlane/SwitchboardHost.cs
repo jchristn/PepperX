@@ -14,6 +14,7 @@ namespace PepperX.Warden.Server.DataPlane
     using Switchboard.Core;
     using Switchboard.Core.Models;
     using Switchboard.Core.Models.Analytics;
+    using Switchboard.Core.Services;
     using Switchboard.Core.Settings;
     using Switchboard.Core.SharedState;
     using Switchboard.Core.Tcp;
@@ -89,6 +90,7 @@ namespace PepperX.Warden.Server.DataPlane
         public Action<string>? ConfigurationWarning { get; set; } = null;
 
         private const string _Header = "[SwitchboardHost] ";
+        private const int _CompletionQueueCapacity = 100000;
         private WardenSettings _Settings;
         private SwitchboardDaemon? _Daemon = null;
         private readonly LoggingModule _Logging;
@@ -107,6 +109,7 @@ namespace PepperX.Warden.Server.DataPlane
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Logging = logging ?? throw new ArgumentNullException(nameof(logging));
             Gate = gate ?? throw new ArgumentNullException(nameof(gate));
+            Gate.InFlight = InFlight;
             _TcpHandlers[DataPlaneIds.RespHandler] = new ClosedTcpHandlerFactory();
             _TcpHandlers[DataPlaneIds.McpTcpHandler] = new ClosedTcpHandlerFactory();
             _Interceptors[DataPlaneIds.WebsocketHandler] = new ClosedInterceptorFactory();
@@ -378,12 +381,30 @@ namespace PepperX.Warden.Server.DataPlane
             foreach (KeyValuePair<string, IWebSocketInterceptorFactory> kv in _Interceptors) callbacks.WebSocketInterceptors[kv.Key] = kv.Value;
             foreach (KeyValuePair<string, ITcpSessionHandlerFactory> kv in _TcpHandlers) callbacks.TcpSessionHandlers[kv.Key] = kv.Value;
             callbacks.RequestCompleted = OnRequestCompleted;
+
+            // A report that finds the queue full is lost, and a tenant's slot with it until its listener is quiet
+            // (TenantSlots.EndLost), so the queue holds far more than the callbacks, which only queue, ever leave in it.
+            callbacks.CompletionQueueCapacity = _CompletionQueueCapacity;
             callbacks.TcpSessionCompleted = OnTcpSessionCompleted;
             return callbacks;
         }
 
+        private int InFlight(string listenerId)
+        {
+            SwitchboardDaemon? daemon = _Daemon;
+            if (daemon == null) return Int32.MaxValue;
+            foreach (GatewayListener listener in daemon.Listeners)
+            {
+                if (String.Equals(listener.Id, listenerId, StringComparison.Ordinal)) return listener.InFlightRequests;
+            }
+
+            return Int32.MaxValue;
+        }
+
         private void OnRequestCompleted(GatewayRequestSummary summary)
         {
+            Gate.Completed(summary.RequestId);
+
             // The backend stage: time to the origin's first byte, for responses a node produced. It includes the
             // policy stages that ran before the request was forwarded; those are recorded on their own.
             if (summary.ResponseSource == ResponseSourceEnum.Origin && summary.TimeToFirstByteMs > 0)
@@ -391,7 +412,6 @@ namespace PepperX.Warden.Server.DataPlane
                 WardenTelemetry.RecordStage(DataPlaneIds.ProtocolOf(summary.ListenerId), RequestStageEnum.Backend, summary.TimeToFirstByteMs / 1000.0);
             }
 
-            Gate.Completed(summary.RequestId);
             RequestCompleted?.Invoke(summary);
         }
 

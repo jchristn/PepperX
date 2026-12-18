@@ -28,7 +28,8 @@ namespace Test.Shared.Suites.Warden
                 cases: new List<TestCaseDescriptor>
                 {
                     new TestCaseDescriptor("WardenTenantShares", "Orders", "Every order of taking a slot, cancelling, timing out, failing, and the report that the request ended gives the slot back once", _ => OrdersAsync()),
-                    new TestCaseDescriptor("WardenTenantShares", "Storm", "After thousands of requests that end at random moments, the tenant has its whole share", _ => StormAsync())
+                    new TestCaseDescriptor("WardenTenantShares", "Storm", "After thousands of requests that end at random moments, the tenant has its whole share", _ => StormAsync()),
+                    new TestCaseDescriptor("WardenTenantShares", "LostReport", "The slot of a request whose report was lost comes back once its listener serves no such request, never while it may still run", _ => LostReportAsync())
                 });
         }
 
@@ -137,6 +138,48 @@ namespace Test.Shared.Suites.Warden
 
             await Task.WhenAll(callers).ConfigureAwait(false);
             await WholeShareAsync(gate, "storm, seed " + seed).ConfigureAwait(false);
+        }
+
+        private static async Task LostReportAsync()
+        {
+            DataPlaneGate gate = Gate();
+            int serving = 0;
+            gate.InFlight = listener => listener == "rest" ? serving : 1;
+            gate.Register(DataPlaneIds.RestHandler, (context, token) => Task.FromResult(Forward()));
+            for (int i = 0; i < _Share; i++)
+            {
+                serving++;
+                Check.Equal(GatewayDecisionKindEnum.Continue, (await gate.DecideAsync(Request("lost" + i), CancellationToken.None).ConfigureAwait(false)).Kind, "request " + i);
+            }
+
+            // Both may still run, then one of them.
+            for (int running = _Share; running > 0; running--)
+            {
+                serving = running + 1;
+                Check.Equal(GatewayDecisionKindEnum.Respond, (await gate.DecideAsync(Request("over" + running), CancellationToken.None).ConfigureAwait(false)).Kind, "over the share while " + running + " run");
+                gate.Completed("over" + running);
+            }
+
+            // A request that Switchboard no longer waits for is not the one being served.
+            serving = 1;
+            using (CancellationTokenSource gone = new CancellationTokenSource())
+            {
+                await gone.CancelAsync().ConfigureAwait(false);
+                await Check.ThrowsAsync<OperationCanceledException>(async () => await gate.DecideAsync(Request("gone"), gone.Token).ConfigureAwait(false), "cancelled").ConfigureAwait(false);
+                gate.Completed("gone");
+            }
+
+            gate.InFlight = null;
+            Check.Equal(GatewayDecisionKindEnum.Respond, (await gate.DecideAsync(Request("unknown"), CancellationToken.None).ConfigureAwait(false)).Kind, "still over the share");
+            gate.Completed("unknown");
+
+            // The listener serves only the request that asks, so the others have ended, and their reports never came.
+            gate.InFlight = listener => 1;
+            Check.Equal(GatewayDecisionKindEnum.Continue, (await gate.DecideAsync(Request("alone"), CancellationToken.None).ConfigureAwait(false)).Kind, "alone on the listener");
+            gate.Completed("alone");
+            for (int i = 0; i < _Share; i++) gate.Completed("lost" + i);
+            gate.InFlight = null;
+            await WholeShareAsync(gate, "lost reports").ConfigureAwait(false);
         }
 
         private static DataPlaneGate Gate()

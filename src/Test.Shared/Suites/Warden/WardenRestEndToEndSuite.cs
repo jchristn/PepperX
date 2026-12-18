@@ -19,6 +19,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server;
+    using PepperX.Warden.Server.DataPlane;
     using PepperX.Warden.Server.Settings;
     using Touchstone.Core;
 
@@ -46,6 +47,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "Rest", "REST through Warden to PepperX: tenants, roles, rewrites, limits, streaming", ct => RestAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "ManyRequests", "More than 30 requests at once to one node are served, not refused with 429", ct => ManyRequestsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "TenantShare", "A tenant holding slow downloads leaves half of a node's parallel requests to other tenants", ct => TenantShareAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "TenantShareLostReport", "A slot whose request's end was never reported comes back with the next request of a quiet listener, and stays while a download runs", ct => TenantShareLostReportAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "TenantShareSetting", "backend.tenantShare sets the share as a number of requests, or turns it off", ct => TenantShareSettingAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "UnknownRoute", "A method and path PepperX does not serve answers 404 NotFound, audited and never forwarded; a PepperX route Warden refuses stays 403 (UT-13)", ct => UnknownRouteAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "EmptyTenantAnalytics", "A tenant with no containers reads empty analytics (200) on every per-container view and grouping, never another tenant's; without Analytics:Read it gets 403", ct => EmptyTenantAnalyticsAsync(ct)),
@@ -156,6 +158,55 @@ namespace Test.Shared.Suites.Warden
                     foreach (Task<HttpResponseMessage> download in downloads)
                     {
                         if (download.IsCompletedSuccessfully) download.Result.Dispose();
+                    }
+                }
+            }
+        }
+
+        private static async Task TenantShareLostReportAsync(CancellationToken ct)
+        {
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.S3 = false;
+            options.Websockets = false;
+            options.McpHttp = false;
+            options.McpTcp = false;
+            options.Resp = false;
+            options.Configure = s => s.Backend.MaxParallelRequests = 2;
+
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                Tenant a = await h.TenantAsync("tenant-a", ct).ConfigureAwait(false);
+                Dictionary<string, string> adminA = await CredentialAsync(h, a.Id, "admin@a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                Check.Equal(201, (await SendAsync(h.Http, HttpMethod.Put, h.RestUrl + "/v1.0/containers", adminA, Json("{\"Name\":\"box\"}"), ct).ConfigureAwait(false)).Status, "create A's container");
+                using (HttpRequestMessage put = new HttpRequestMessage(HttpMethod.Put, h.RestUrl + "/v1.0/containers/box/object?key=big"))
+                {
+                    foreach (KeyValuePair<string, string> header in adminA) put.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                    put.Content = new ByteArrayContent(new byte[64 * 1024 * 1024]);
+                    using (HttpResponseMessage stored = await h.Http.SendAsync(put, ct).ConfigureAwait(false)) Check.True(stored.IsSuccessStatusCode, "write 64 MiB: " + (int)stored.StatusCode);
+                }
+
+                // A request that nobody will report as ended holds the only slot.
+                TenantSlots slots = h.Server.DataPlane!.Gate.Slots!;
+                Check.True(await TestWait.UntilAsync(async () =>
+                {
+                    slots.Begin("lost", DataPlaneIds.RestListener);
+                    return await slots.EnterAsync(a.Id, "lost", TimeSpan.FromMilliseconds(100), ct).ConfigureAwait(false);
+                }, ct).ConfigureAwait(false), "the slot is taken");
+                Check.Equal(404, (await SendAsync(h.Http, HttpMethod.Get, h.RestUrl + "/v1.0/containers/box/object?key=none", adminA, null, ct).ConfigureAwait(false)).Status, "the next request, alone on the listener");
+
+                // A download that nobody reads is under way, so its slot stays.
+                using (HttpClient client = new HttpClient { Timeout = TimeSpan.FromMinutes(2) })
+                using (HttpRequestMessage get = new HttpRequestMessage(HttpMethod.Get, h.RestUrl + "/v1.0/containers/box/object?key=big"))
+                {
+                    foreach (KeyValuePair<string, string> header in adminA) get.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                    using (HttpResponseMessage download = await client.SendAsync(get, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+                    {
+                        Check.Equal(200, (int)download.StatusCode, "the download");
+                        for (int i = 0; i < 3; i++)
+                        {
+                            Check.Equal(429, (await SendAsync(h.Http, HttpMethod.Get, h.RestUrl + "/v1.0/containers/box/object?key=none", adminA, null, ct).ConfigureAwait(false)).Status, "over the share while the download runs");
+                        }
                     }
                 }
             }

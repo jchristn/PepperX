@@ -3,7 +3,6 @@ namespace PepperX.Warden.Server.DataPlane
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
-    using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
 
@@ -11,18 +10,13 @@ namespace PepperX.Warden.Server.DataPlane
     /// The share of one tenant in the requests that Warden sends to its nodes at once: <c>Backend.TenantShare</c>, by
     /// default half of a node's <c>Backend.MaxParallelRequests</c>, at least one (<see cref="ShareOf"/>). A tenant that
     /// holds its share, for example with downloads that its clients read slowly, cannot take the rest of a node from other
-    /// tenants. A request is released when Switchboard reports it finished, or after <see cref="LeaseLifetime"/> should
-    /// that report be lost. Thread-safe.
+    /// tenants. A slot is held for as long as its request, however long that is: until Switchboard reports the request
+    /// finished, or, should that report be lost, until its listener is seen with no such request (<see cref="EndLost"/>).
+    /// Thread-safe.
     /// </summary>
     internal sealed class TenantSlots
     {
         #region Internal-Members
-
-        /// <summary>
-        /// How long a request counts at most. Switchboard drops completion reports when its queue is full; a request whose
-        /// report was lost stops counting after this time.
-        /// </summary>
-        internal static readonly TimeSpan LeaseLifetime = TimeSpan.FromMinutes(10);
 
         /// <summary>
         /// Requests one tenant may have under way at once.
@@ -74,10 +68,40 @@ namespace PepperX.Warden.Server.DataPlane
         /// comes before the request takes a slot.
         /// </summary>
         /// <param name="requestId">Switchboard's request ID, which its completion report names.</param>
-        internal void Begin(string requestId)
+        /// <param name="listenerId">The listener that received the request.</param>
+        internal void Begin(string requestId, string listenerId)
         {
             ArgumentException.ThrowIfNullOrEmpty(requestId);
-            _Leases.TryAdd(requestId, new TenantSlotLease());
+            ArgumentNullException.ThrowIfNull(listenerId);
+            _Leases.TryAdd(requestId, new TenantSlotLease(listenerId));
+        }
+
+        /// <summary>
+        /// End the requests whose completion report was lost: Switchboard drops reports when its queue is full. When a
+        /// listener serves only the calling request, every other one that it received before has ended, whatever was
+        /// reported. Nothing else says that a request without a report has ended, so while the listener serves others too,
+        /// nothing is done.
+        /// </summary>
+        /// <param name="requestId">The calling request, which is being decided on.</param>
+        /// <param name="listenerId">The listener that received it.</param>
+        /// <param name="inFlight">How many requests a listener serves now, the calling one included.</param>
+        /// <param name="token">The calling request's token, cancelled before Switchboard goes on without its decision.</param>
+        internal void EndLost(string requestId, string listenerId, Func<string, int> inFlight, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(inFlight);
+            if (inFlight(listenerId) != 1) return;
+            List<string>? others = null;
+            foreach (KeyValuePair<string, TenantSlotLease> pair in _Leases)
+            {
+                if (String.Equals(pair.Key, requestId, StringComparison.Ordinal) || !String.Equals(pair.Value.ListenerId, listenerId, StringComparison.Ordinal)) continue;
+                others ??= new List<string>();
+                others.Add(pair.Key);
+            }
+
+            // Asked again, because one of the others may have arrived since; and the one request served is the calling one
+            // only while its decision is awaited.
+            if (others == null || inFlight(listenerId) != 1 || token.IsCancellationRequested) return;
+            foreach (string other in others) Exit(other);
         }
 
         /// <summary>
@@ -96,12 +120,7 @@ namespace PepperX.Warden.Server.DataPlane
             if (!_Leases.TryGetValue(requestId, out TenantSlotLease? lease)) return false;
             if (lease.Slots != null) return true;
             SemaphoreSlim slots = _Tenants.GetOrAdd(tenantId, _ => new SemaphoreSlim(Share, Share));
-            if (!await slots.WaitAsync(wait, token).ConfigureAwait(false))
-            {
-                // Lost reports would keep the tenant out for good, so their slots come back here.
-                if (Expire(slots) == 0 || !await slots.WaitAsync(TimeSpan.Zero, token).ConfigureAwait(false)) return false;
-            }
-
+            if (!await slots.WaitAsync(wait, token).ConfigureAwait(false)) return false;
             if (lease.TryHold(slots)) return true;
             slots.Release();
             return lease.Slots != null;
@@ -115,26 +134,6 @@ namespace PepperX.Warden.Server.DataPlane
         {
             if (String.IsNullOrEmpty(requestId)) return;
             if (_Leases.TryRemove(requestId, out TenantSlotLease? lease)) lease.End();
-        }
-
-        #endregion
-
-        #region Private-Methods
-
-        private int Expire(SemaphoreSlim slots)
-        {
-            int freed = 0;
-            foreach (KeyValuePair<string, TenantSlotLease> pair in _Leases)
-            {
-                if (!ReferenceEquals(pair.Value.Slots, slots) || Stopwatch.GetElapsedTime(pair.Value.Started) < LeaseLifetime) continue;
-                if (_Leases.TryRemove(pair.Key, out TenantSlotLease? lease))
-                {
-                    lease.End();
-                    freed++;
-                }
-            }
-
-            return freed;
         }
 
         #endregion

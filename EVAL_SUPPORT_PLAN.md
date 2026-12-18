@@ -1371,8 +1371,8 @@ Log:
     the audit queue's bound grows by 300 units for each share that floods at once, two shares per tenant; the throttle counts on each
     replica, so a caller spread over replicas has its 100 refusals on each; a caller that keeps being refused below the threshold still
     writes up to 100 records every 5 s; a tenant's default share is half of one node's limit whatever the number of nodes, and a slot whose
-    completion report Switchboard dropped comes back only after 10 minutes; `EnableAsync` of a tenant is not atomic; one early hang of
-    `WardenRespState` is unexplained.
+    completion report Switchboard dropped comes back only when its listener serves no other request (Switchboard has no other signal that a
+    request without a report ended); `EnableAsync` of a tenant is not atomic; one early hang of `WardenRespState` is unexplained.
 
 ### E11. Shared path
 
