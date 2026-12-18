@@ -317,11 +317,11 @@ namespace Test.Shared.Suites.Warden
                 List<RespPushClient> clients = new List<RespPushClient>();
                 try
                 {
+                    // Signed in first: the flood throttles its principal, also for a sign-in.
                     List<Task> loops = new List<Task>();
-                    for (int i = 0; i < 4; i++)
+                    for (int i = 0; i < 4; i++) clients.Add(await f.ConnectAsync(loud).ConfigureAwait(false));
+                    foreach (RespPushClient client in clients)
                     {
-                        RespPushClient client = await f.ConnectAsync(loud).ConfigureAwait(false);
-                        clients.Add(client);
                         loops.Add(Task.Run(async () =>
                         {
                             while (Interlocked.Read(ref stop) == 0)
@@ -330,7 +330,7 @@ namespace Test.Shared.Suites.Warden
                                 string reply = managed
                                     ? await client.CommandAsync("SCRIPT", "LOAD", "return " + number.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false)
                                     : await client.CommandAsync("FLUSHALL").ConfigureAwait(false);
-                                Check.True(reply.StartsWith(managed ? "$40" : "-NOPERM", StringComparison.Ordinal), reply);
+                                Check.True(reply.StartsWith(managed ? "$40" : "-NOPERM", StringComparison.Ordinal) || (!managed && reply.StartsWith("-ERR too many refused requests", StringComparison.Ordinal)), reply);
                             }
                         }));
                     }
@@ -353,9 +353,17 @@ namespace Test.Shared.Suites.Warden
                     foreach (RespPushClient client in clients) client.Dispose();
                 }
 
+                // A refusal while the principal is throttled is counted in the throttle's record, written when it ends.
                 long expected = Interlocked.Read(ref sent);
+                if (!managed) await Task.Delay(6500, token).ConfigureAwait(false);
                 long counted = await CountAsync(f, loud.TenantId, managed ? AuditEventTypeEnum.ScriptManaged : AuditEventTypeEnum.AuthorizationDenied, token).ConfigureAwait(false);
-                Check.Equal(expected, counted, "every event is counted");
+                long throttled = 0;
+                foreach (AuditRecord record in await f.RecordsAsync(loud.TenantId, AuditEventTypeEnum.RateLimited).ConfigureAwait(false))
+                {
+                    if (record.DenialReason == CallerThrottle.ThrottledDenial) throttled += Int64.Parse(record.StatusDescription!.Split(' ')[0], CultureInfo.InvariantCulture);
+                }
+
+                Check.Equal(expected, counted + throttled, "every event is counted: " + counted + " recorded, " + throttled + " while throttled");
             }
         }
 
