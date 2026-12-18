@@ -34,6 +34,8 @@ namespace PepperX.Core.Database.Postgresql
         private const int _SetIntsetEntries = 512;
         private const int _ListListpackBytes = 8192;
         private const int _EmbstrLimit = 44;
+        // FLUSHDB of no more keys than this treats them as DEL does.
+        private const int _FewKeys = 1000;
 
         #endregion
 
@@ -579,11 +581,31 @@ namespace PepperX.Core.Database.Postgresql
                 return;
             }
 
-            // What this transaction has written itself has no file yet, and nobody will need one.
-            List<string> staged = s.StagedIn(container.Id);
             long count = 0;
             long bytes = 0;
+            Cache.Get(container.Id)?.Clear();
+            List<string> few = new List<string>();
+            await using (NpgsqlCommand cmd = s.Command(EngineQueries.InKeyOrder + EngineQueries.FirstActive + EngineQueries.InAnyOrder))
+            {
+                cmd.Parameters.AddWithValue("cid", container.Id);
+                cmd.Parameters.AddWithValue("limit", _FewKeys + 1);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) few.Add(reader.GetString(0));
+                }
+            }
+            if (few.Count == 0) return;
+            if (few.Count <= _FewKeys)
+            {
+                await FlushKeysAsync(s, container, few, token).ConfigureAwait(false);
+                return;
+            }
+
+            // What this transaction has written itself has no file yet, and nobody will need one.
+            List<string> staged = s.StagedIn(container.Id);
             string writer = String.Empty;
+            NpgsqlTid first = default;
+            NpgsqlTid last = default;
             await s.ExecuteAsync(EngineQueries.InStoredOrder, token).ConfigureAwait(false);
             await using (NpgsqlCommand cmd = s.Command(EngineQueries.TombstoneContainer))
             {
@@ -595,7 +617,12 @@ namespace PepperX.Core.Database.Postgresql
                     await reader.ReadAsync(token).ConfigureAwait(false);
                     count = reader.GetInt64(0);
                     bytes = reader.GetInt64(1);
-                    if (count > 0) writer = reader.GetString(2);
+                    if (count > 0)
+                    {
+                        writer = reader.GetString(2);
+                        first = reader.GetFieldValue<NpgsqlTid>(3);
+                        last = reader.GetFieldValue<NpgsqlTid>(4);
+                    }
                 }
             }
             await s.ExecuteAsync(EngineQueries.InAnyOrder, token).ConfigureAwait(false);
@@ -603,13 +630,24 @@ namespace PepperX.Core.Database.Postgresql
             if (count > 0)
             {
                 s.DeferSweep(container.Id);
-                if (PublishesEvents) await QueueFlushEventsAsync(s, container, writer, token).ConfigureAwait(false);
+                if (PublishesEvents) await QueueFlushEventsAsync(s, container, writer, first, last, token).ConfigureAwait(false);
             }
-            foreach (string[] ids in staged.Chunk(500))
+            await FlushKeysAsync(s, container, staged, token).ConfigureAwait(false);
+            if (count > 0) await PostgresqlExtentMethods.AdjustCountersAsync(s.Connection, s.Transaction, container.Id, -count, -bytes, token).ConfigureAwait(false);
+            Cache.Get(container.Id)?.Clear();
+        }
+
+        // Keeps the rows, so these must not be many.
+        private async Task FlushKeysAsync(PostgresqlEngineSession s, DataTypeContainer container, List<string> all, CancellationToken token)
+        {
+            long count = 0;
+            long bytes = 0;
+            foreach (string[] ids in all.Chunk(500))
             {
                 List<Extent> tombs = new List<Extent>();
                 await using (NpgsqlCommand cmd = s.Command(EngineQueries.TombstoneManyReturning + PostgresqlExtentMethods.Columns + ";"))
                 {
+                    cmd.Parameters.AddWithValue("cid", container.Id);
                     cmd.Parameters.AddWithValue("ids", ids);
                     await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
@@ -625,11 +663,10 @@ namespace PepperX.Core.Database.Postgresql
                 }
             }
             if (count > 0) await PostgresqlExtentMethods.AdjustCountersAsync(s.Connection, s.Transaction, container.Id, -count, -bytes, token).ConfigureAwait(false);
-            Cache.Get(container.Id)?.Clear();
         }
 
         // There can be millions, so nothing is kept of them here: PostgreSQL has the rows.
-        private Task QueueFlushEventsAsync(PostgresqlEngineSession s, DataTypeContainer container, string writer, CancellationToken token)
+        private Task QueueFlushEventsAsync(PostgresqlEngineSession s, DataTypeContainer container, string writer, NpgsqlTid first, NpgsqlTid last, CancellationToken token)
         {
             DateTime now = s.Now;
             return s.ReadBackAsync((cmd, prefix) =>
@@ -637,6 +674,8 @@ namespace PepperX.Core.Database.Postgresql
                 cmd.CommandText = prefix + EngineQueries.TombstonedBy;
                 cmd.Parameters.AddWithValue("cid", container.Id);
                 cmd.Parameters.AddWithValue("writer", writer);
+                cmd.Parameters.AddWithValue("first", NpgsqlDbType.Tid, first);
+                cmd.Parameters.AddWithValue("last", NpgsqlDbType.Tid, last);
             }, row =>
             {
                 Extent gone = new Extent
