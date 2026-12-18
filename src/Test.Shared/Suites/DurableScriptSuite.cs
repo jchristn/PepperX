@@ -868,6 +868,27 @@ namespace Test.Shared.Suites
                 Check.Equal("42", await n.GetAsync(1, 0, "counter", ct), "counter");
                 Check.Equal("ab", await n.GetAsync(1, 0, "text", ct), "text");
             }));
+
+            cases.Add(DurableNodePair.Case(SuiteId, "E13-IntentBesideRetire", "A string write records its intent while the old value is retired, on another connection", async (n, ct) =>
+            {
+                Ok(await n.RunAsync(0, ct, "SET", "k", "0"));
+                int overlapped = 0;
+                await RunAsync(n, 0, ct, async (s, t) =>
+                {
+                    for (int i = 1; i <= 8; i++)
+                    {
+                        using (StatementCounter counter = new StatementCounter())
+                        {
+                            await s.ExecuteAsync(Parse("SET", "k", i.ToString(CultureInfo.InvariantCulture)), t);
+                            if (counter.MaxInFlight >= 2) overlapped++;
+                        }
+                    }
+                    return CommandReply.Ok;
+                });
+                Check.True(overlapped > 0, "the two round trips overlapped in " + overlapped + " of 8 writes");
+                Check.Equal("8", await n.GetAsync(1, 0, "k", ct), "the last write");
+                Check.Equal(0L, await RowsAsync(n, "state = 'Pending'", ct), "no intent stays");
+            }));
         }
 
         private static void AddSweeps(List<TestCaseDescriptor> cases)

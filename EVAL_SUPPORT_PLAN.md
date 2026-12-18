@@ -1466,6 +1466,9 @@ Log:
   - A string changed in place (`INCR`, `APPEND`) reads what it carries over in one batch: 8 round trips to 5
     (`DurableScript.E13-RoundTrips`, which counts them).
   - `XADD` sends the entry and the stream's counters in one batch: 5 round trips to 4 (same test).
+  - A string write's intent row (separate pool) and the retire of the key's old rows run at the same time; one round trip less to
+    wait for per string write, outside versioned containers (`DurableScript.E13-IntentBesideRetire` sees them in flight together;
+    never before the change). BullMQ's lock renewal writes four strings.
 
 ### E14. REST, WebSockets, MCP, SDKs, dashboards, Postman
 

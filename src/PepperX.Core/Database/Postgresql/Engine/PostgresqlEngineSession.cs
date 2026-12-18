@@ -1909,10 +1909,28 @@ namespace PepperX.Core.Database.Postgresql
                 }
             }
 
+            // The intent row is written on a connection of its own: in a container without versions, the key's old rows are
+            // retired on this one meanwhile, which takes one round trip less. A versioned key's rows are retired after it, as
+            // they always were.
+            Task<StagedObjectWrite> staging = Engine.Writes.StageWithoutFileAsync(info, key, value, contentType, labels, tags, metadataObject, expiresUtc, attributes, etag, token);
+            List<Extent>? retired = null;
+            if (!PostgresqlVersioning.IsVersioned(info.VersioningState))
+            {
+                try
+                {
+                    retired = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    await AbandonUnusedAsync(staging).ConfigureAwait(false);
+                    throw;
+                }
+            }
+
             StagedObjectWrite staged;
             try
             {
-                staged = await Engine.Writes.StageWithoutFileAsync(info, key, value, contentType, labels, tags, metadataObject, expiresUtc, attributes, etag, token).ConfigureAwait(false);
+                staged = await staging.ConfigureAwait(false);
             }
             catch (ObjectTooLargeException)
             {
@@ -1937,7 +1955,7 @@ namespace PepperX.Core.Database.Postgresql
                 StartFile(staged);
             }
 
-            List<Extent> prior2 = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
+            List<Extent> prior2 = retired ?? await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
             staged.Created = prior2.Count == 0;
             long priorVersion = -1;
             foreach (Extent p in prior2)
@@ -1981,6 +1999,22 @@ namespace PepperX.Core.Database.Postgresql
         #endregion
 
         #region Private-Methods
+
+        /// <summary>
+        /// Remove the intent of a write that a failed command did not get to use, once it is recorded.
+        /// </summary>
+        private async Task AbandonUnusedAsync(Task<StagedObjectWrite> staging)
+        {
+            try
+            {
+                StagedObjectWrite unused = await staging.ConfigureAwait(false);
+                await Engine.Writes.AbandonStagedAsync(unused).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Nothing was staged, or the janitor removes the intent.
+            }
+        }
 
         /// <summary>
         /// Whether a value is byte for byte the payload of a string row (its length and SHA-256 match).

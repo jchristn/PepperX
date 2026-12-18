@@ -6,7 +6,8 @@ namespace Test.Shared
 
     /// <summary>
     /// Counts the PostgreSQL round trips made under the current activity, through the driver's own tracing: one span for
-    /// each command or batch executed. Concurrent work outside the activity is not counted.
+    /// each command or batch executed, and how many of them were in flight at once. Concurrent work outside the activity is not
+    /// counted.
     /// </summary>
     public sealed class StatementCounter : IDisposable
     {
@@ -17,6 +18,11 @@ namespace Test.Shared
         /// </summary>
         public int Count => Volatile.Read(ref _Count);
 
+        /// <summary>
+        /// The most round trips that were in flight at the same time, on any connections.
+        /// </summary>
+        public int MaxInFlight => Volatile.Read(ref _MaxInFlight);
+
         #endregion
 
         #region Private-Members
@@ -24,6 +30,8 @@ namespace Test.Shared
         private readonly Activity _Root;
         private readonly ActivityListener _Listener;
         private int _Count = 0;
+        private int _InFlight = 0;
+        private int _MaxInFlight = 0;
 
         #endregion
 
@@ -42,7 +50,14 @@ namespace Test.Shared
             {
                 ShouldListenTo = source => String.Equals(source.Name, "Npgsql", StringComparison.Ordinal),
                 Sample = (ref ActivityCreationOptions<ActivityContext> options) => options.Parent.TraceId == trace ? ActivitySamplingResult.PropagationData : ActivitySamplingResult.None,
-                ActivityStarted = _ => Interlocked.Increment(ref _Count)
+                ActivityStarted = _ =>
+                {
+                    Interlocked.Increment(ref _Count);
+                    int now = Interlocked.Increment(ref _InFlight);
+                    int seen = Volatile.Read(ref _MaxInFlight);
+                    while (now > seen && Interlocked.CompareExchange(ref _MaxInFlight, now, seen) != seen) seen = Volatile.Read(ref _MaxInFlight);
+                },
+                ActivityStopped = _ => Interlocked.Decrement(ref _InFlight)
             };
             ActivitySource.AddActivityListener(_Listener);
         }
