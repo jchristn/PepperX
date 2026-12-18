@@ -1334,8 +1334,8 @@ Log:
   - Not tested: clean-up of a deleted tenant on several nodes, the 503 answers when that clean-up fails, the cost in speed.
   - Older than this work: a tenant without a database 0 must send `SELECT` before its first command. ioredis and BullMQ do not.
 - With scripts off by default, the affected suites gave 367 passed, 0 failed, 9 skipped (at `35e0665d`; the default was changed back).
-- 2026-12-16 and 17, three independent reviews (E10.7). Every finding is fixed, each with a test that failed before. The fixes of the third
-  round have not been reviewed again.
+- 2026-12-16 to 18, four independent reviews (E10.7). Every finding is fixed, each with a test that failed before, except where noted.
+  The fixes of the fourth round have not been reviewed again.
   - Older than scripting, and published in 0.3.0: Warden's view of a connection follows the node's answers; JSON and inline commands that
     the node could read differently; commands behind the wait of a client that left ran in database 0 of the node; `429` from 30 requests on.
   - First review (`bc8ff405`, `5a3a0f27`): audit events in batches; script changes in a `MULTI` are recorded whatever becomes of it;
@@ -1348,10 +1348,25 @@ Log:
   - Third review (`233d9ce9`, `9d9e8f88`, `031887d1`): the audit queue is divided by tenant and then by caller (60 of 60 denials keep their
     details in another tenant's flood, 24 before), with a model test (2,000 random runs); failures name the key or user; records wait
     while the database takes no writes (0 of 5 kept before, 5 after); `401` for expired and revoked tokens; a drain answers what was read.
+  - Fourth review, of `08ec3be2` (2026-12-18): fit to merge with conditions. It held: about 1,050 random pipelines, none in database 0 of
+    the node, another tenant, or a refused database; no event forged into another audit share; `*` reaches the audit. Fixed:
+    - A client that sent more behind a wait and then hung up was not noticed, and what it sent ran (3 of 3; 50 such clients left 50 node
+      connections). Warden reads on until the answer comes (`WardenRespState.LeftAfterMore`). 0.3.0 has it.
+    - After 100 different denials of a caller in 5 s, further ones were merged and kept the first one's path, so a Viewer's refused delete
+      of `payroll` was nowhere. Different events are no longer merged; without room they are counted (`WardenAuditShares.Distinct`).
+    - One tenant's unread downloads held all of a node's `maxParallelRequests` (another tenant's `GET` timed out after 20 s, 3 of 3). A
+      tenant now holds at most half, on all nodes of a replica together (`WardenRestEndToEnd.TenantShare`). 0.3.0 has it.
+    - Summaries did not count toward the audit queue's bound (7,501 units against a bound of 1,125 in `WardenAuditShares.Summaries`).
+    - A command queued after its connection closed would never be drained. The listener raises both events on one loop, so no test can
+      fail first; `T-BLK-13D` guards the outcome.
+    - A `DBSIZE` beside a 60-script `EXEC` waits for the `EXEC`, which holds its container and ends at the shared `MaxDurationMs` (5 s
+      through Warden; 25 scripts ran, 35 were stopped). Other tenants answered in 0 to 5 ms. Expected, as documented.
   - Open: an attempt over the rate limit on a key without a recent failure has no tenant in its record; a flood on one key can merge the
     attempts of another address on it; callers of a tenant with 20 or more script changes waiting wait when their tenant's share is full;
-    the bound of the queue grows by 100 units for each tenant that floods at once; `EnableAsync` of a tenant is not atomic; one early
-    hang of `WardenRespState` is unexplained.
+    the audit queue's bound grows by 300 units for each share that floods at once, two shares per tenant; a flood of different refused
+    targets writes a row for each while the database keeps up; a tenant's share is half of one node's limit whatever the number of nodes,
+    and a slot whose completion report Switchboard dropped comes back only after 10 minutes; `EnableAsync` of a tenant is not atomic; one
+    early hang of `WardenRespState` is unexplained.
 
 ### E11. Shared path
 

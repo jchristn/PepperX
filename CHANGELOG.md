@@ -56,10 +56,11 @@ filled in as each item lands.
 
 ### Changed
 
-- **Warden stores data-plane audit events in the background, in batches.** Equal events become one record with their number, and very many
-  different ones are merged. The room is divided between tenants, refused attempts on their keys and users, administrators, and requests
-  without a valid credential, and then between callers, so a flood cannot hide the records of another tenant or make it wait. Records wait
-  in memory while the database does not take them.
+- **Warden stores data-plane audit events in the background, in batches.** Equal events become one record with their number. Different
+  ones are never merged: each has its own record, or, without room, is dropped and counted in a record of its type. The room is divided
+  between tenants, refused attempts on their keys and users, administrators, and requests without a valid credential, and then between
+  callers, so a flood cannot hide the records of another tenant or make it wait. Records wait in memory while the database does not take
+  them, within a bound that `docs/WARDEN.md` states.
 - Warden: a failed sign-in is recorded with the existing key, user, or administrator that was tried, in its tenant. A tenant that a
   request only names is recorded as `claimed tenant` in `details`.
 - Warden: tokens that are not Warden's are limited per address and then get `429`. An expired or revoked token always gets `401`. The
@@ -95,6 +96,15 @@ filled in as each item lands.
   a minute.
 - Request history stores the SHA-1 and the size of a script instead of its source, keys, and arguments.
 - Command and transaction requests, and MCP tool arguments, that give a JSON property twice (also in another letter case) are refused.
+
+### Security
+
+- **PepperX.Warden, RESP: a client that sent more behind a blocking command and then hung up was not noticed.** What it had sent ran when
+  the wait ended, in the database it had selected, and its node connection stayed open. Warden now ends the session, and none of it runs.
+  0.3.0 has this fault.
+- **PepperX.Warden: one tenant could take all of a node's parallel requests**, for example with downloads that its clients do not read, and
+  other tenants' requests timed out. A tenant may now have at most half of `backend.maxParallelRequests` under way over REST, S3, and MCP
+  over HTTP; a further request of it waits up to 2 seconds, then gets `429`. 0.3.0 has this fault.
 
 ### Fixed
 
