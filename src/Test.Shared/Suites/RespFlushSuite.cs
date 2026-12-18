@@ -3,11 +3,15 @@ namespace Test.Shared.Suites
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
+    using System.Data;
     using System.Diagnostics;
     using System.Globalization;
+    using System.Text;
+    using System.Text.RegularExpressions;
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
+    using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Models;
@@ -36,8 +40,9 @@ namespace Test.Shared.Suites
             return new TestSuiteDescriptor(Suite, "RESP: FLUSHDB and FLUSHALL of very many keys (Durable)", new List<TestCaseDescriptor>
             {
                 Case("T-FLSH-01", "FLUSHDB and FLUSHALL of very many keys, alone and in MULTI: a quick reply, events in order, all rows destroyed afterwards", FlushManyAsync),
-                Case("T-FLSH-02", "FLUSHDB of a few keys takes no longer while very many deleted ones wait to be destroyed", FlushBesideAsync),
-                Case("T-FLSH-03", "Every event of FLUSHDB arrives once, also when PostgreSQL ends the connection meanwhile", FlushEventsSurviveAsync)
+                Case("T-FLSH-02", "FLUSHDB of a few keys takes no longer while very many deleted ones wait to be destroyed, and reads them only while an older transaction can see them", FlushBesideAsync),
+                Case("T-FLSH-03", "Every event of FLUSHDB arrives once, also when PostgreSQL ends the connection meanwhile", FlushEventsSurviveAsync),
+                Case("T-FLSH-04", "Each page of deleted rows reads only its own rows, also when the statistics do not know that so many are deleted", DeletedPagesAsync)
             });
         }
 
@@ -160,33 +165,180 @@ namespace Test.Shared.Suites
         {
             await using RestTestServer server = await ServerAsync(token).ConfigureAwait(false);
             using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
-            async Task<double> MedianAsync(int keys)
+            using RespPushClient elsewhere = await ConnectAsync(server.RespPort, 8, token).ConfigureAwait(false);
+
+            // The same in a container without deleted rows, in turns, so that a busy machine slows down both. Returns the medians.
+            async Task<double[]> FlushesAsync(int keys)
             {
-                List<double> took = new List<double>();
+                RespPushClient[] clients = new RespPushClient[] { client, elsewhere };
+                List<double>[] took = new List<double>[] { new List<double>(), new List<double>() };
                 for (int round = 0; round < 9; round++)
                 {
-                    List<string> set = new List<string> { "MSET" };
-                    for (int i = 0; i < keys; i++) set.AddRange(new string[] { "k" + i, "v" });
-                    await OkAsync(client, set.ToArray()).ConfigureAwait(false);
-                    long start = Stopwatch.GetTimestamp();
-                    await OkAsync(client, "FLUSHDB").ConfigureAwait(false);
-                    took.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
-                    Check.Equal(":0\r\n", await client.CommandAsync("DBSIZE").ConfigureAwait(false), "keys");
+                    for (int c = 0; c < clients.Length; c++)
+                    {
+                        List<string> set = new List<string> { "MSET" };
+                        for (int i = 0; i < keys; i++) set.AddRange(new string[] { "k" + i, "v" });
+                        await OkAsync(clients[c], set.ToArray()).ConfigureAwait(false);
+                        long start = Stopwatch.GetTimestamp();
+                        await OkAsync(clients[c], "FLUSHDB").ConfigureAwait(false);
+                        took[c].Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                        Check.Equal(":0\r\n", await clients[c].CommandAsync("DBSIZE").ConfigureAwait(false), "keys");
+                    }
                 }
-                took.Sort();
-                return took[4];
+                return Array.ConvertAll(took, list =>
+                {
+                    list.Sort();
+                    return list[list.Count / 2];
+                });
             }
-            double one = await MedianAsync(1).ConfigureAwait(false);
-            double more = await MedianAsync(200).ConfigureAwait(false);
+
+            // As long as a transaction is open that began before the rows were deleted, PostgreSQL has to look at each of them every
+            // time. An ANALYZE that autovacuum starts by chance is such a transaction, for up to ten seconds. So here autovacuum
+            // leaves the table alone, and the test opens the transaction itself.
+            NpgsqlDataSource database = server.Server.DurableEngine!.Pg.DataSource;
+            await ExecuteAsync(database, "ALTER TABLE extents SET (autovacuum_enabled = off);", token).ConfigureAwait(false);
             await OkAsync(client, "SET", "seed", "x").ConfigureAwait(false);
             await SeedAsync(server, 400000, token).ConfigureAwait(false);
-            await OkAsync(client, "FLUSHDB").ConfigureAwait(false);
-            double oneBeside = await MedianAsync(1).ConfigureAwait(false);
-            double moreBeside = await MedianAsync(200).ConfigureAwait(false);
+            double[] oneSeen;
+            double[] moreSeen;
+            List<string> passSeen;
+            await using (NpgsqlConnection older = await database.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction open = await older.BeginTransactionAsync(IsolationLevel.RepeatableRead, token).ConfigureAwait(false))
+            {
+                await using (NpgsqlCommand look = new NpgsqlCommand("SELECT count(*) FROM containers;", older, open)) await look.ExecuteScalarAsync(token).ConfigureAwait(false);
+                await OkAsync(client, "FLUSHDB").ConfigureAwait(false);
+                oneSeen = await FlushesAsync(1).ConfigureAwait(false);
+                moreSeen = await FlushesAsync(200).ConfigureAwait(false);
+                passSeen = await PassAsync(database, token).ConfigureAwait(false);
+            }
+            double[] one = await FlushesAsync(1).ConfigureAwait(false);
+            double[] more = await FlushesAsync(200).ConfigureAwait(false);
+            List<string> pass = await PassAsync(database, token).ConfigureAwait(false);
             long left = await DeletingAsync(server, token).ConfigureAwait(false);
-            Console.WriteLine("T-FLSH-02: FLUSHDB of 1 key " + one.ToString("F0", CultureInfo.InvariantCulture) + " ms, of 200 " + more.ToString("F0", CultureInfo.InvariantCulture) + " ms; beside " + left + " deleted rows " + oneBeside.ToString("F0", CultureInfo.InvariantCulture) + " and " + moreBeside.ToString("F0", CultureInfo.InvariantCulture) + " ms");
-            Check.True(left > 200000, "rows left to destroy: " + left);
-            Check.True(oneBeside < (one * 3) + 30 && moreBeside < (more * 3) + 30, "FLUSHDB takes longer: " + oneBeside + " and " + moreBeside + " ms");
+
+            Report("beside " + left + " deleted rows", one, more, pass);
+            Report("while an older transaction sees them", oneSeen, moreSeen, passSeen);
+
+            // The sweeper goes on meanwhile, but the index keeps an entry for each of the 400000 rows, and those are what counts.
+            Check.True(left > 100000, "rows left to destroy: " + left);
+            Check.True(Pages(passSeen) > 50000, "pages of the deleted rows: " + Pages(passSeen));
+
+            // How many pages a pass reads does not depend on how busy the machine is, so this tells whether the rows are out of the way.
+            Check.True(Pages(pass) < Pages(passSeen) / 4, "pages read beside deleted rows: " + Pages(pass) + ", while they are seen " + Pages(passSeen));
+            Check.True(one[0] < (one[1] * 3) + 30 && more[0] < (more[1] * 3) + 30, "FLUSHDB takes longer: " + one[0] + " and " + more[0] + " ms, elsewhere " + one[1] + " and " + more[1] + " ms");
+            double most = 30 + (Took(passSeen) * 2);
+            Check.True(oneSeen[0] < (oneSeen[1] * 3) + most && moreSeen[0] < (moreSeen[1] * 3) + most, "FLUSHDB takes longer than a pass over the deleted rows: " + oneSeen[0] + " and " + moreSeen[0] + " ms, a pass " + Took(passSeen) + " ms");
+        }
+
+        private static void Report(string when, double[] one, double[] more, List<string> pass)
+        {
+            string Ms(double value)
+            {
+                return value.ToString("F0", CultureInfo.InvariantCulture);
+            }
+            Console.WriteLine("T-FLSH-02: FLUSHDB of 1 and of 200 keys " + when + ": " + Ms(one[0]) + " and " + Ms(more[0]) + " ms, elsewhere " + Ms(one[1]) + " and " + Ms(more[1]) +
+                " ms; one pass over them " + Ms(Took(pass)) + " ms, " + Pages(pass) + " pages");
+        }
+
+        // What PostgreSQL itself needs to find out that the index of the active keys has no active row: plans with their figures.
+        private static async Task<List<string>> PassAsync(NpgsqlDataSource database, CancellationToken token)
+        {
+            List<string> plans = new List<string>();
+            await using NpgsqlConnection connection = await database.OpenConnectionAsync(token).ConfigureAwait(false);
+            await using NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false);
+            for (int round = 0; round < 5; round++)
+            {
+                await using NpgsqlCommand cmd = new NpgsqlCommand("SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off; SET LOCAL enable_sort = off; EXPLAIN (ANALYZE, BUFFERS) " +
+                    "SELECT id FROM extents WHERE container_id = (SELECT container_id FROM extents WHERE state = 'Deleting' LIMIT 1) AND state = 'Active' ORDER BY object_key LIMIT 1;", connection, tx);
+                await using NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
+                StringBuilder plan = new StringBuilder();
+                while (await reader.ReadAsync(token).ConfigureAwait(false)) plan.AppendLine(reader.GetString(0));
+                plans.Add(plan.ToString());
+            }
+            return plans;
+        }
+
+        private static double Took(List<string> plans)
+        {
+            List<double> took = plans.ConvertAll(plan => Double.Parse(Regex.Match(plan, "Execution Time: ([0-9.]+)").Groups[1].Value, CultureInfo.InvariantCulture));
+            took.Sort();
+            return took[took.Count / 2];
+        }
+
+        // The first line about buffers is that of the whole statement.
+        private static long Pages(List<string> plans)
+        {
+            Match line = Regex.Match(plans[plans.Count - 1], "Buffers: shared(?: hit=([0-9]+))?(?: read=([0-9]+))?");
+            Check.True(line.Success, "a plan with buffers: " + plans[plans.Count - 1]);
+            long pages = 0;
+            for (int i = 1; i <= 2; i++)
+            {
+                if (line.Groups[i].Success) pages += Int64.Parse(line.Groups[i].Value, CultureInfo.InvariantCulture);
+            }
+            return pages;
+        }
+
+        private static async Task ExecuteAsync(NpgsqlDataSource database, string sql, CancellationToken token)
+        {
+            await using NpgsqlCommand cmd = database.CreateCommand(sql);
+            cmd.CommandTimeout = 0;
+            await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+        }
+
+        private static async Task DeletedPagesAsync(CancellationToken token)
+        {
+            const int rows = 100000;
+            const int pages = 20;
+            const int size = 256;
+            await using RestTestServer server = await ServerAsync(token).ConfigureAwait(false);
+            NpgsqlDataSource database = server.Server.DurableEngine!.Pg.DataSource;
+            using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
+            await OkAsync(client, "SET", "seed", "x").ConfigureAwait(false);
+            await ExecuteAsync(database, "ALTER TABLE extents SET (autovacuum_enabled = off);", token).ConfigureAwait(false);
+            await SeedAsync(server, rows, token).ConfigureAwait(false);
+            await ExecuteAsync(database, "ANALYZE extents;", token).ConfigureAwait(false);
+            await ExecuteAsync(database, "UPDATE extents SET state = 'Deleting';", token).ConfigureAwait(false);
+            string container;
+            await using (NpgsqlCommand cmd = database.CreateCommand("SELECT container_id FROM extents LIMIT 1;")) container = (string)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!;
+
+            foreach (bool leased in new bool[] { true, false })
+            {
+                long before = await FetchedAsync(database, 0, token).ConfigureAwait(false);
+                IBackupMethods backups = server.Server.DurableEngine!.Pg.Backups!;
+                HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+                Extent? last = null;
+                long start = Stopwatch.GetTimestamp();
+                for (int page = 0; page < pages; page++)
+                {
+                    IReadOnlyList<Extent> found = await backups.ListTombstonesAsync(container, last, size, leased, token).ConfigureAwait(false);
+                    Check.Equal(size, found.Count, "rows of a page");
+                    foreach (Extent row in found) Check.True(seen.Add(row.Id), "twice: " + row.Id);
+                    last = found[found.Count - 1];
+                }
+                double took = Stopwatch.GetElapsedTime(start).TotalMilliseconds / pages;
+                long fetched = await FetchedAsync(database, before + (pages * size), token).ConfigureAwait(false) - before;
+                Console.WriteLine("T-FLSH-04: " + pages + " pages of " + size + " rows (leased " + leased + "): " + took.ToString("F1", CultureInfo.InvariantCulture) + " ms each, " + fetched + " rows read");
+                Check.True(fetched >= pages * size, "PostgreSQL has counted the reads: " + fetched);
+                Check.True(fetched < pages * size * 4, "rows read for " + (pages * size) + " rows: " + fetched);
+            }
+        }
+
+        // Rows read through an index. The server reads the whole table now and then for its figures, which does not count here.
+        // PostgreSQL adds a session's reads with a delay of up to ten seconds.
+        private static async Task<long> FetchedAsync(NpgsqlDataSource database, long atLeast, CancellationToken token)
+        {
+            long fetched = 0;
+            for (int i = 0; i < 60; i++)
+            {
+                await Task.Delay(i == 0 ? 1500 : 250, token).ConfigureAwait(false);
+                await using NpgsqlCommand cmd = database.CreateCommand("SELECT pg_stat_force_next_flush(); SELECT idx_tup_fetch FROM pg_stat_user_tables WHERE relname = 'extents';");
+                await using NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
+                await reader.NextResultAsync(token).ConfigureAwait(false);
+                await reader.ReadAsync(token).ConfigureAwait(false);
+                fetched = reader.GetInt64(0);
+                if (fetched >= atLeast) break;
+            }
+            return fetched;
         }
 
         private static async Task FlushEventsSurviveAsync(CancellationToken token)

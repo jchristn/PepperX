@@ -313,14 +313,19 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             List<Extent> results = new List<Extent>();
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT " + PostgresqlExtentMethods.Columns + ExtentReferenceQueries.TombstonesWhere))
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
-                cmd.Parameters.AddWithValue("cid", containerId);
-                cmd.Parameters.Add(PostgresqlKeys.Param("key", after?.Key ?? String.Empty));
-                cmd.Parameters.AddWithValue("id", after?.Id ?? String.Empty);
-                cmd.Parameters.AddWithValue("leased", leased);
-                cmd.Parameters.AddWithValue("limit", Math.Max(1, limit));
-                await ReadExtentsAsync(cmd, results, token).ConfigureAwait(false);
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(EngineQueries.InKeyOrder + "SELECT " + PostgresqlExtentMethods.Columns + ExtentReferenceQueries.TombstonesWhere, connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("cid", containerId);
+                    cmd.Parameters.Add(PostgresqlKeys.Param("key", after?.Key ?? String.Empty));
+                    cmd.Parameters.AddWithValue("id", after?.Id ?? String.Empty);
+                    cmd.Parameters.AddWithValue("leased", leased);
+                    cmd.Parameters.AddWithValue("limit", Math.Max(1, limit));
+                    await ReadExtentsAsync(cmd, results, token).ConfigureAwait(false);
+                }
+                await tx.CommitAsync(token).ConfigureAwait(false);
             }
             return results;
         }
