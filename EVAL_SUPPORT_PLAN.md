@@ -1539,6 +1539,12 @@ Log:
     FLUSHDB races without deadlock). After the merge: Search, schema, flush and backup suites 358 of 360, 2 skipped. Follow-ups open:
     `SKIPINITIALSCAN` after `EXPIRE`, writers at `REPEATABLE READ`, `FLUSHDB` about 40% slower, `max_doc_id` above Redis for some commands,
     T-FTS-P19 under parallel load.
+  - 2026-12-18: those follow-ups fixed (`af0cb4d0`, migration 15, T-FTS-E30 to E33, each failing before): change-log rows keep the
+    transaction of the last indexing write, writers that are not `READ COMMITTED` always log, `FLUSHDB` of a container without an index
+    queues no trigger events (100,000 hashes 1.1 to 1.3 s), `FT.CREATE` counts over its prefix ranges (1M keys: worst `HSET` wait 364 ms,
+    was 1,039 ms), aliases written one at a time (P19 0 of 20 under parallel 8). After the merge 439 of 441, 2 skipped. Open: the
+    `FT.CREATE` stall grows with covered documents; failed writes, renames and `HEXPIRE` of fields outside the schema still count toward
+    `max_doc_id`; `hash_indexing_failures` counts documents failing now.
   - Open: `WARDEN.md`, the trial through Warden, its report in `user-testing/`, and the version in the README and Docker Hub pages.
 
 ## Rollout

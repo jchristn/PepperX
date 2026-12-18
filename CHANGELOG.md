@@ -82,7 +82,11 @@ filled in as each item lands.
   longer waits for transactions of other containers or databases. Each change is applied once, also while transactions are open elsewhere
   on the PostgreSQL server, so `FT.INFO` `max_doc_id` is the same on every node and no longer grows by itself; `hash_indexing_failures`
   counts the documents that fail now. A field coming due during a search no longer removes the whole document. `SKIPINITIALSCAN` is
-  honoured on every node. Writers must use `READ COMMITTED`, the PostgreSQL default.
+  honoured on every node: such an index holds only keys written after it was created, also after `EXPIRE`, `PERSIST` or `HPERSIST` of
+  older keys. Writes in `REPEATABLE READ` or `SERIALIZABLE` transactions are not missed. `FLUSHDB` writes no search changes for a
+  container without an index (100,000 hashes: about 1.2 s, was 1.7 to 2.1 s). `FT.CREATE` reads only the keys its prefixes cover. The
+  `HDEL` that empties a hash and `HPERSIST` take no `max_doc_id`, as in Redis. `FT.ALIASADD`, `FT.ALIASUPDATE` and `FT.ALIASDEL` can no
+  longer be lost to a concurrent reload of the index list.
 - Restoring strings from a backup into another container copies their files, so it takes more time and disk space.
 - Durable mode: deleting a value over RESP no longer waits for its readers, and large transactions and vector sets use less memory.
 - Durable nodes check idle PostgreSQL notification connections every 15 seconds, so one that was dropped silently is replaced within about
