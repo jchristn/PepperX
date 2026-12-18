@@ -211,10 +211,12 @@ namespace Test.Shared.Suites.Warden
         {
             foreach (bool enabled in new bool[] { false, true })
             {
+                // Refused many times on purpose, which would throttle the administrator.
                 await using (WardenScriptFixture f = await WardenScriptFixture.StartAsync(false, s =>
                 {
                     s.Scripting.Enabled = enabled;
                     s.Security.RequireTenantHeaderForAdmins = false;
+                    s.Audit.ThrottleRefusals = 0;
                 }, true, AllowOnNode).ConfigureAwait(false))
                 {
                     User tenant = await f.TenantAsync("raw").ConfigureAwait(false);

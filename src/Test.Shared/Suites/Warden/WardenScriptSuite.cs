@@ -73,7 +73,8 @@ namespace Test.Shared.Suites.Warden
 
         private static async Task InsideEqualsDirectAsync(CancellationToken ct)
         {
-            await using (WardenScriptFixture f = await WardenScriptFixture.StartAsync(false, null, true, s => s.Resp.Scripting.AllowOnCommandInterface = true).ConfigureAwait(false))
+            // Refused hundreds of times on purpose, which would throttle the principals.
+            await using (WardenScriptFixture f = await WardenScriptFixture.StartAsync(false, s => s.Audit.ThrottleRefusals = 0, true, s => s.Resp.Scripting.AllowOnCommandInterface = true).ConfigureAwait(false))
             {
                 User admin = await f.TenantAsync("parity").ConfigureAwait(false);
                 string tenant = admin.TenantId;
@@ -585,7 +586,8 @@ namespace Test.Shared.Suites.Warden
 
         private static async Task PayloadSurfacesAsync(CancellationToken ct)
         {
-            await using (WardenScriptFixture f = await WardenScriptFixture.StartAsync(false, null, true).ConfigureAwait(false))
+            // Refused hundreds of times on purpose, which would throttle the principals.
+            await using (WardenScriptFixture f = await WardenScriptFixture.StartAsync(false, s => s.Audit.ThrottleRefusals = 0, true).ConfigureAwait(false))
             {
                 User admin = await f.TenantAsync("payload").ConfigureAwait(false);
                 CredentialSecret secret = await f.Harness.CredentialAsync(admin.TenantId, "robot@payload.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);

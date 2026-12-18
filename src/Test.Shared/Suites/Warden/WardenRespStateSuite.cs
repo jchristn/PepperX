@@ -588,7 +588,9 @@ namespace Test.Shared.Suites.Warden
             int runs = String.IsNullOrEmpty(configured) ? 60 : Int32.Parse(configured, CultureInfo.InvariantCulture);
             string? first = Environment.GetEnvironmentVariable("PEPPERX_WARDEN_STATE_SEED");
             int seed = String.IsNullOrEmpty(first) ? 1 : Int32.Parse(first, CultureInfo.InvariantCulture);
-            await using (WardenRespFixture f = await WardenRespFixture.StartAsync().ConfigureAwait(false))
+
+            // The model is refused hundreds of times on purpose, which would throttle its principals.
+            await using (WardenRespFixture f = await WardenRespFixture.StartAsync(false, default, s => s.Audit.ThrottleRefusals = 0).ConfigureAwait(false))
             {
                 Tenant tenant = await f.TenantAsync("StateModel").ConfigureAwait(false);
                 Tenant other = await f.TenantAsync("StateOther").ConfigureAwait(false);

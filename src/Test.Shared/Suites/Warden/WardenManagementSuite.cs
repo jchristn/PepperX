@@ -175,7 +175,8 @@ namespace Test.Shared.Suites.Warden
 
         private static async Task RouteMatrixAsync()
         {
-            await using (WardenManagementFixture f = await WardenManagementFixture.StartAsync().ConfigureAwait(false))
+            // Each principal is refused hundreds of times on purpose, which would throttle it.
+            await using (WardenManagementFixture f = await WardenManagementFixture.StartAsync(s => s.Audit.ThrottleRefusals = 0).ConfigureAwait(false))
             {
                 DatabaseDriverBase db = f.Server.Database!;
                 string a = await f.CreateTenantAsync("matrix-a").ConfigureAwait(false);
