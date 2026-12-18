@@ -91,6 +91,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             SearchIndexHandle handle = Require(state, request.IndexName);
             request.ThrowIfArgumentError();
             await PrepareAsync(context, state, handle, token).ConfigureAwait(false);
+            await CountersAsync(state, handle, token).ConfigureAwait(false);
             SearchValue resp2 = SearchInfoBuilder.Build(state, handle);
             return new SearchValueResult { Value = resp2, Resp3Value = SearchInfoBuilder.Resp3Layout(resp2, handle.Definition) };
         }

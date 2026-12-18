@@ -579,7 +579,7 @@ namespace Test.Shared.Suites.Search
             return FtsKit.Async(id, "[Memory] " + name, body);
         }
 
-        private static TestCaseDescriptor DurableOnly(string id, string name, Func<FtsEnv, CancellationToken, Task> body)
+        internal static TestCaseDescriptor DurableOnly(string id, string name, Func<FtsEnv, CancellationToken, Task> body)
         {
             if (!PostgresTestFixture.IsAvailable()) return FtsKit.Skipped(id, name, FtsKit.NoDatabase);
             return FtsKit.Async(id, name, async ct =>

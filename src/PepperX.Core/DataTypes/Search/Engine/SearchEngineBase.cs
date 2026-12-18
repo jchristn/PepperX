@@ -162,6 +162,18 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// <returns>Task.</returns>
         protected abstract Task DictionaryChangedAsync(DataTypeContext context, SearchContainerState state, string dictionary, List<string> added, List<string> removed, CancellationToken token);
 
+        /// <summary>
+        /// Bring the counters <c>FT.INFO</c> reports up to date where they are kept outside the index (Durable). Nothing by default.
+        /// </summary>
+        /// <param name="state">Container state.</param>
+        /// <param name="handle">Index.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        protected virtual Task CountersAsync(SearchContainerState state, SearchIndexHandle handle, CancellationToken token)
+        {
+            return Task.CompletedTask;
+        }
+
         #endregion
 
         #region Internal-Methods

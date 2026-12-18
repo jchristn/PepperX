@@ -172,14 +172,23 @@ bytes are charged to the memory accountant, so they count against `Storage.Memor
 
 **Durable mode.** Index definitions, aliases, synonyms, and dictionaries are rows in PostgreSQL.
 The index data itself is held in memory on each node; it is not stored in PostgreSQL tables. A
-trigger on the `extents` table writes a row to a change log (`search_changes`) inside the writing
-transaction whenever a hash or JSON key changes in a container that has an index. Before every
-search, a node reads the change log rows committed since its last read and applies them to its
-in-memory index. So the change becomes visible with the write's commit, and a search on any node
+trigger on the `extents` table writes a row to a change log (`search_changes`) when the writing
+transaction commits, for each hash or JSON key it changed in a container that has an index. Before
+every search, a node reads the change log rows that were not visible in its last read and applies
+them to its in-memory index. So the change becomes visible with the write's commit, and a search on any node
 sees every committed write. The first use of an index on a node, a node whose last catch-up is
 older than the change-log retention (one hour), and any catalog change (`FT.CREATE`, `FT.ALTER`,
 `FT.DROPINDEX`, alias, synonym, or dictionary changes, which bump a per-container catalog version)
-make the node load the index whole from the data.
+make the node load the index whole from the data. A node applies each change once, whatever other
+transactions are open on the PostgreSQL server. Documents with equal scores come in the order the node
+applied them, so two nodes can order the documents of transactions that overlapped differently.
+
+**Writes that are open while `FT.CREATE` runs.** A transaction that wrote a key before `FT.CREATE`
+and commits after it is logged as any other: the trigger looks for an index when the transaction
+commits. A committing writer that finds no index takes a lock that `FT.CREATE` holds until it
+commits, and looks again. So `FT.CREATE` waits only for writers of its own container that are
+committing at that moment, not for open transactions, and every node finds such a write at its
+next search after the commit.
 
 **Existing keys.** `FT.CREATE` and `FT.ALTER` index the keys that already exist under the
 prefixes. Up to 10,000 keys are indexed before the command returns. Above that, indexing continues
@@ -514,10 +523,19 @@ These are the known differences in 0.3.0. Everything not listed here is intended
   in memory and keeps it current from a trigger-fed change log, reloading it whole when the catalog
   version changes or the node falls more than an hour behind. The `search_terms`, `search_numeric`,
   `search_tags`, `search_geo`, and `search_vectors` tables exist in the schema but are not used.
-- **`SKIPINITIALSCAN`** is honored when the index is created, but in Durable mode a node that loads
-  the index whole (first use on another node, a catalog change, or a long idle) indexes the
-  existing documents anyway.
-- **`FT.SYNUPDATE ... SKIPINITIALSCAN`** can diverge between Durable nodes for the same reason.
+- **`SKIPINITIALSCAN`** in Durable mode: every node that loads the index indexes the keys written in
+  or after the time of the transaction that created it, and those of transactions that committed
+  after it. A key written by a transaction that began before `FT.CREATE`, committed after it, and was
+  not written again within the change-log retention (one hour) is missed by a node that loads the
+  index later. An index created before migration 14 (by the images before 2026-12-18) indexes the existing documents when a node loads it.
+- **`FT.SYNUPDATE ... SKIPINITIALSCAN`** can diverge between Durable nodes: a node that loads the
+  index whole applies the synonyms to the existing documents.
+- **`FT.INFO` in Durable mode** reports the same figures on every node for the same writes.
+  `max_doc_id` is counted from the change log: the documents at `FT.CREATE`, then one for each
+  command that changed a covered key (`EXPIRE`, `PERSIST`, and `DEL` take none), as in Redis. Unlike
+  Redis, a write whose document fails to index takes one too, as does a key renamed within the
+  index's prefixes, and `FT.ALTER` keeps the count. `hash_indexing_failures` is the number of
+  documents that fail to index now, where Redis counts every failure so far.
 - **Vector fields** are searched exactly; `HNSW` and `SVS-VAMANA` parameters have no effect on
   results.
 - **`GEOSHAPE`** relations are computed on a plane for both `FLAT` and `SPHERICAL` fields.
