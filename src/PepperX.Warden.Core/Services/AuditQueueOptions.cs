@@ -13,17 +13,6 @@ namespace PepperX.Warden.Core.Services
         public TimeSpan Window { get; set; } = TimeSpan.FromSeconds(5);
 
         /// <summary>
-        /// Different denials of one caller that are listed in each window, and as many of its other events. Further ones are
-        /// merged by event type and operation.
-        /// </summary>
-        public int DetailLimit { get; set; } = 100;
-
-        /// <summary>
-        /// Merged records of one caller. Beyond them only the event type is kept.
-        /// </summary>
-        public int KindLimit { get; set; } = 32;
-
-        /// <summary>
         /// Units of one share: a tenant, refused attempts on a tenant's keys, administrators, or everyone without a valid
         /// credential. Beyond it, only callers with less than <see cref="CallerReserve"/> waiting keep details, up to twice as
         /// many units. Script changes and permanent version deletes have the same number again.
@@ -46,7 +35,8 @@ namespace PepperX.Warden.Core.Services
         public int CallerReserve { get; set; } = 20;
 
         /// <summary>
-        /// Units of all shares. Beyond them, a share keeps details only within its <see cref="ShareReserve"/>.
+        /// Units of all shares, summaries included. Beyond them, a share keeps details only within its <see cref="ShareReserve"/>, of
+        /// ordinary events and of script changes and permanent version deletes, and has as many summaries of its own.
         /// </summary>
         public int TotalLimit { get; set; } = 20000;
 

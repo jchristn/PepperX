@@ -18,26 +18,14 @@ namespace PepperX.Warden.Core.Services
         internal Queue<AuditQueueEntry> Ready { get; } = new Queue<AuditQueueEntry>();
 
         /// <summary>
-        /// Events listed one by one since <see cref="WindowStart"/>: denials, and everything else.
-        /// </summary>
-        internal int[] Details { get; } = new int[2];
-
-        internal long WindowStart { get; set; } = 0;
-
-        /// <summary>
-        /// Has no entries and is kept until its window ends, so that it does not get its <see cref="Details"/> again.
-        /// </summary>
-        internal bool IsIdle { get; set; } = false;
-
-        /// <summary>
-        /// Entries of merged events.
-        /// </summary>
-        internal int Kinds { get; set; } = 0;
-
-        /// <summary>
         /// This caller's part of <see cref="AuditQueueShare.Units"/>.
         /// </summary>
         internal int Units { get; set; } = 0;
+
+        /// <summary>
+        /// The part of <see cref="Units"/> that denials and bypasses hold, so that they do not displace the caller's other events.
+        /// </summary>
+        internal int Denied { get; set; } = 0;
 
         /// <summary>
         /// This caller's part of <see cref="AuditQueueShare.Listed"/>.

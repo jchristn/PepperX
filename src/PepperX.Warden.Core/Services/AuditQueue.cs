@@ -65,7 +65,6 @@ namespace PepperX.Warden.Core.Services
 
         // Stored entries whose repeats are still collected, oldest first.
         private readonly Queue<AuditQueueMark> _Stored = new Queue<AuditQueueMark>();
-        private readonly Queue<AuditQueueCaller> _Idle = new Queue<AuditQueueCaller>();
         private readonly HashSet<AuditQueueCaller> _Waiting = new HashSet<AuditQueueCaller>();
 
         // Flushes that wait for the batch that is being stored.
@@ -225,33 +224,33 @@ namespace PepperX.Warden.Core.Services
 
             AuditQueueCaller? caller;
             share.Callers.TryGetValue(source.Caller, out caller);
-            bool room = HasRoom(share, caller, listed);
+            bool denial = record.EventType == AuditEventTypeEnum.AuthorizationDenied || record.EventType == AuditEventTypeEnum.AuthorizationBypass;
+            bool room = HasRoom(share, caller, listed, denial);
             AuditQueueEntry? entry = null;
             if (caller != null && caller.Entries.TryGetValue(key, out entry) && (entry.Pending != null || room)) return entry;
+            // Different events are never merged: each has its own record, or, without room, is only counted.
             if (room && entry == null)
             {
-                caller ??= AddCaller(share, source.Caller);
-                if (listed) return Add(caller, key, AuditQueueEntryKindEnum.Listed);
-                if (TakeDetail(caller, record.EventType)) return Add(caller, key, AuditQueueEntryKindEnum.Detail);
-                key = MergedKey("merged", record, record.RequestType);
-                if (caller.Entries.TryGetValue(key, out entry)) return entry;
-                if (caller.Kinds < _Options.KindLimit) return Add(caller, key, AuditQueueEntryKindEnum.Merged);
+                entry = Add(caller ?? AddCaller(share, source.Caller), key, listed ? AuditQueueEntryKindEnum.Listed : AuditQueueEntryKindEnum.Detail);
+                entry.IsDenial = denial && !listed;
+                return entry;
             }
 
-            key = MergedKey("summary", record, null);
+            key = SummaryKey(record);
             if (caller != null && caller.Entries.TryGetValue(key, out entry)) return entry;
-            if (share.Summaries < _Options.SummaryLimit) return Add(caller ?? AddCaller(share, source.Caller), key, AuditQueueEntryKindEnum.Summary);
+            bool crowded = _Units + _Summaries >= _Options.TotalLimit && share.Summaries >= _Options.ShareReserve;
+            if (share.Summaries < _Options.SummaryLimit && !crowded) return Add(caller ?? AddCaller(share, source.Caller), key, AuditQueueEntryKindEnum.Summary);
 
             // Too many callers. One entry for each event type and tenant is left.
             if (!share.Callers.TryGetValue(_Others, out caller)) caller = AddCaller(share, _Others);
             return caller.Entries.TryGetValue(key, out entry) ? entry : Add(caller, key, AuditQueueEntryKindEnum.Summary);
         }
 
-        private bool HasRoom(AuditQueueShare share, AuditQueueCaller? caller, bool listed)
+        private bool HasRoom(AuditQueueShare share, AuditQueueCaller? caller, bool listed, bool denial)
         {
             int shareUnits = listed ? share.Listed : share.Units;
-            int callerUnits = caller == null ? 0 : listed ? caller.Listed : caller.Units;
-            if (_Units >= _Options.TotalLimit && shareUnits >= _Options.ShareReserve) return false;
+            int callerUnits = caller == null ? 0 : listed ? caller.Listed : denial ? caller.Denied : caller.Units - caller.Denied;
+            if (_Units + _Summaries >= _Options.TotalLimit && shareUnits >= _Options.ShareReserve) return false;
             if (callerUnits < _Options.CallerReserve) return shareUnits < _Options.ShareLimit * 2;
 
             // A caller waits at its limit, and the requests that are under way then are still listed.
@@ -275,25 +274,9 @@ namespace PepperX.Warden.Core.Services
         {
             AuditQueueEntry entry = new AuditQueueEntry(caller, key, kind);
             caller.Entries[key] = entry;
-            if (kind == AuditQueueEntryKindEnum.Merged) caller.Kinds++;
             if (kind == AuditQueueEntryKindEnum.Summary && caller.Name != _Others) caller.Share.Summaries++;
             MakeReady(entry);
             return entry;
-        }
-
-        // A part for denials and a part for the rest, so that neither hides the other.
-        private bool TakeDetail(AuditQueueCaller caller, AuditEventTypeEnum type)
-        {
-            if (caller.WindowStart == 0 || Stopwatch.GetElapsedTime(caller.WindowStart) >= _Options.Window)
-            {
-                caller.WindowStart = Stopwatch.GetTimestamp();
-                Array.Clear(caller.Details);
-            }
-
-            int part = type == AuditEventTypeEnum.AuthorizationDenied || type == AuditEventTypeEnum.AuthorizationBypass ? 0 : 1;
-            if (caller.Details[part] >= _Options.DetailLimit) return false;
-            caller.Details[part]++;
-            return true;
         }
 
         private Task Join(AuditQueueFlushSlot slot)
@@ -392,28 +375,18 @@ namespace PepperX.Warden.Core.Services
                         else Forget(mark.Entry);
                     }
 
-                    while (_Idle.Count > 0 && Stopwatch.GetElapsedTime(_Idle.Peek().WindowStart) >= _Options.Window)
-                    {
-                        AuditQueueCaller caller = _Idle.Dequeue();
-                        caller.IsIdle = false;
-                        caller.Share.Idle--;
-                        Release(caller);
-                    }
-
                     Collect(batch);
                     _InFlight = batch.Count > 0;
                     if (!_InFlight)
                     {
-                        if (_Stored.Count == 0 && _Idle.Count == 0)
+                        if (_Stored.Count == 0)
                         {
                             // The next event starts a new writer.
                             _Running = false;
                             return;
                         }
 
-                        long oldest = _Stored.Count > 0 ? _Stored.Peek().At : Int64.MaxValue;
-                        if (_Idle.Count > 0) oldest = Math.Min(oldest, _Idle.Peek().WindowStart);
-                        wait = _Options.Window - Stopwatch.GetElapsedTime(oldest);
+                        wait = _Options.Window - Stopwatch.GetElapsedTime(_Stored.Peek().At);
                     }
                 }
 
@@ -514,22 +487,13 @@ namespace PepperX.Warden.Core.Services
             if (!caller.Entries.TryGetValue(entry.Key, out AuditQueueEntry? current) || !ReferenceEquals(current, entry)) return;
             caller.Entries.Remove(entry.Key);
             share.Remembered--;
-            if (entry.Kind == AuditQueueEntryKindEnum.Merged) caller.Kinds--;
             if (entry.Kind == AuditQueueEntryKindEnum.Summary && caller.Name != _Others) share.Summaries--;
             Release(caller);
         }
 
         private void Release(AuditQueueCaller caller)
         {
-            if (caller.Entries.Count > 0 || caller.Ready.Count > 0 || caller.IsIdle) return;
-            if (caller.WindowStart != 0 && caller.Share.Idle < _Options.SummaryLimit && Stopwatch.GetElapsedTime(caller.WindowStart) < _Options.Window)
-            {
-                caller.IsIdle = true;
-                caller.Share.Idle++;
-                _Idle.Enqueue(caller);
-                return;
-            }
-
+            if (caller.Entries.Count > 0 || caller.Ready.Count > 0) return;
             caller.Share.Callers.Remove(caller.Name);
             Release(caller.Share);
         }
@@ -552,6 +516,7 @@ namespace PepperX.Warden.Core.Services
             if (entry.Kind != AuditQueueEntryKindEnum.Listed)
             {
                 caller.Units += units;
+                if (entry.IsDenial) caller.Denied += units;
                 caller.Share.Units += units;
                 return;
             }
@@ -629,8 +594,7 @@ namespace PepperX.Warden.Core.Services
         {
             AuditRecord record = entry.Pending!;
             if (entry.Count < 2) return record;
-            string what = entry.Kind == AuditQueueEntryKindEnum.Merged ? " times, also with other details, last at " : " times, last at ";
-            string suffix = " (" + entry.Count.ToString(CultureInfo.InvariantCulture) + what + entry.LastUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture) + ")";
+            string suffix = " (" + entry.Count.ToString(CultureInfo.InvariantCulture) + " times, last at " + entry.LastUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture) + ")";
             if (record.DenialReason != null) record.DenialReason = Append(record.DenialReason, suffix, _MaxReasonLength);
             else if (record.BypassReason != null) record.BypassReason = Append(record.BypassReason, suffix, _MaxReasonLength);
             else record.StatusDescription = Append(record.StatusDescription ?? "repeated", suffix, _MaxDescriptionLength);
@@ -644,9 +608,9 @@ namespace PepperX.Warden.Core.Services
             return (text.Length > room ? text.Substring(0, room) : text) + suffix;
         }
 
-        private static string MergedKey(string kind, AuditRecord record, string? operation)
+        private static string SummaryKey(AuditRecord record)
         {
-            return String.Join(_Separator, kind, record.EventType.ToString(), record.TenantId, operation);
+            return String.Join(_Separator, "summary", record.EventType.ToString(), record.TenantId);
         }
 
         private static string KeyOf(AuditRecord record)

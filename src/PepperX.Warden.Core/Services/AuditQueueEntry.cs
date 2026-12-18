@@ -16,6 +16,11 @@ namespace PepperX.Warden.Core.Services
         internal AuditQueueEntryKindEnum Kind { get; }
 
         /// <summary>
+        /// Stands for denials or bypasses, which have their own room of the caller.
+        /// </summary>
+        internal bool IsDenial { get; set; } = false;
+
+        /// <summary>
         /// Not stored yet. Null when everything so far is stored.
         /// </summary>
         internal AuditRecord? Pending { get; set; } = null;

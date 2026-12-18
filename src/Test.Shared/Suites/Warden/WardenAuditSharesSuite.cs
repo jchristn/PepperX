@@ -41,7 +41,8 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "Targets", "Wrong secrets and passwords are recorded with the key, user, or administrator, also behind a flood and over the rate limit", ct => TargetsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "ApiKey", "An administrator API key keeps its details in an anonymous flood, and waits for its own script changes", ct => ApiKeyAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Searches", "Searches that give up while the store does not answer leave nothing behind", ct => SearchesAsync(ct)),
-                    new TestCaseDescriptor(_SuiteId, "Drip", "A caller that is forgotten early does not get its number of details again", ct => DripAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "Summaries", "With the queue full, the summaries of very many callers count toward its bound", ct => SummariesAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "Distinct", "Every different target that a caller is refused is recorded, also after hundreds of others", ct => DistinctAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Locked", "Records wait while the database can be read but not written", ct => LockedAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Tokens", "A token that has expired or was revoked is always answered with 401, and forged ones are limited per network", ct => TokensAsync(ct))
                 });
@@ -250,26 +251,56 @@ namespace Test.Shared.Suites.Warden
             Check.Equal(10000L, Sum(store.Take(), "ten_x"), "every event is counted once");
         }
 
-        private static async Task DripAsync(CancellationToken token)
+        private static async Task SummariesAsync(CancellationToken token)
         {
             AuditStoreProbe store = new AuditStoreProbe();
-            AuditQueue queue = new AuditQueue(new AuditQueueOptions { Window = TimeSpan.FromMinutes(5), ShareLimit = 50, DetailLimit = 20 }, store.StoreAsync);
-            for (int p = 0; p < 10; p++)
+            AuditQueueOptions options = new AuditQueueOptions { TotalLimit = 1000, ShareLimit = 1000, ShareReserve = 10, CallerLimit = 1000 };
+            AuditQueue queue = new AuditQueue(options, store.StoreAsync);
+            store.Hold();
+            for (int i = 0; i < 1000; i++) queue.Post(Denied("ten_a", "crd_full", i));
+            for (int t = 0; t < 5; t++)
             {
-                for (int i = 0; i < 10; i++) queue.Post(Denied("ten_x", "crd_" + p.ToString(CultureInfo.InvariantCulture), i));
-                await queue.FlushAsync(null, token).ConfigureAwait(false);
+                string tenant = "ten_" + t.ToString(CultureInfo.InvariantCulture);
+                for (int c = 0; c < 1500; c++) queue.Post(Denied(tenant, "crd_" + c.ToString(CultureInfo.InvariantCulture), c));
             }
 
-            store.Take();
-            for (int i = 0; i < 200; i++)
-            {
-                queue.Post(Denied("ten_x", "crd_drip", i));
-                await queue.FlushAsync(null, token).ConfigureAwait(false);
-            }
+            // The total, and for each of the five other shares its events and its summaries, and one summary for the rest.
+            int bound = 1000 + (5 * 2 * (10 + 2)) + 5;
+            Check.True(queue.Units <= bound, queue.Units + " units wait, more than " + bound);
+            store.Release();
+            await queue.FlushAsync(null, token).ConfigureAwait(false);
+            List<AuditRecord> stored = store.Take();
+            long all = 0;
+            foreach (AuditRecord record in stored) all += AuditQueueModel.CountOf(record);
+            Check.Equal(8500L, all, "every event is counted");
+        }
+
+        private static async Task DistinctAsync(CancellationToken token)
+        {
+            AuditStoreProbe store = new AuditStoreProbe();
+            AuditQueue queue = new AuditQueue(new AuditQueueOptions(), store.StoreAsync);
+            for (int i = 0; i < 300; i++) queue.Post(Denied("ten_x", "crd_viewer", i));
+            for (int i = 0; i < 50; i++) queue.Post(Denied("ten_x", "crd_viewer", 7));
+            AuditRecord payroll = Denied("ten_x", "crd_viewer", 0);
+            payroll.UrlPath = "/payroll";
+            queue.Post(payroll);
+            await queue.FlushAsync(null, token).ConfigureAwait(false);
 
             List<AuditRecord> stored = store.Take();
-            Check.Equal(200L, Sum(stored, "ten_x"), "every event is counted");
-            Check.Equal(20, stored.FindAll(r => r.DenialReason == "reason" && r.RequestType == "Resp:DEL" && Int32.Parse(r.UrlPath!.Substring(1), CultureInfo.InvariantCulture) < 20).Count, "listed one by one");
+            Check.Equal(351L, Sum(stored, "ten_x"), "every event is counted");
+            HashSet<string> paths = new HashSet<string>(StringComparer.Ordinal);
+            long sevens = 0;
+            foreach (AuditRecord record in stored)
+            {
+                Check.True(record.UrlPath != null && record.DenialReason!.StartsWith("reason", StringComparison.Ordinal), "a record of one target: " + record.UrlPath + " " + record.DenialReason);
+                paths.Add(record.UrlPath!);
+                if (record.UrlPath == "/7") sevens += AuditQueueModel.CountOf(record);
+            }
+
+            Check.Equal(301, paths.Count, "a record for each target");
+            Check.True(paths.Contains("/payroll"), "the last target has its own record");
+            Check.Equal(51L, sevens, "equal denials are counted under their target");
+            Check.True(stored.Count < 310, "equal denials are merged: " + stored.Count + " records");
         }
 
         private static async Task LockedAsync(CancellationToken token)

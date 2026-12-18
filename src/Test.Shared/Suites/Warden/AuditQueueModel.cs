@@ -42,8 +42,6 @@ namespace Test.Shared.Suites.Warden
             _Random = new Random(seed);
             _Options = new AuditQueueOptions();
             _Options.Window = TimeSpan.FromMilliseconds(_Random.Next(2) == 0 ? 20 : 60000);
-            _Options.DetailLimit = 30;
-            _Options.KindLimit = 4;
             _Options.CallerLimit = 60;
             _Options.CallerReserve = 10;
             _Options.ShareLimit = 100;
@@ -54,18 +52,11 @@ namespace Test.Shared.Suites.Warden
             _Options.RetryPause = TimeSpan.FromMilliseconds(1);
             _Queue = new AuditQueue(_Options, StoreAsync);
 
-            // The total and each share's two reserves, or every share at twice its two limits. An event has up to 3 units, so a
-            // limit can be passed by 2. And the summaries: one for each caller that has one, and one for each type and tenant.
-            int details = Math.Min(_Options.TotalLimit + _Shares * 2 * (_Options.ShareReserve + 2), _Shares * 4 * (_Options.ShareLimit + 2));
-            _Bound = details + _Shares * _Options.SummaryLimit + _Types.Length * 20;
+            // The total, and then each share's reserves of events, of script changes and version deletes, and of summaries. An
+            // event has up to 3 units, so a limit can be passed by 2. The summaries beyond: one for each type and tenant (7).
+            _Bound = _Options.TotalLimit + (_Shares * 3 * (_Options.ShareReserve + 2)) + (_Shares * _Types.Length * 7);
         }
 
-        /// <summary>
-        /// Run it.
-        /// </summary>
-        /// <param name="steps">Steps.</param>
-        /// <param name="token">Cancellation token.</param>
-        /// <returns>What is wrong, or null.</returns>
         internal async Task<string?> RunAsync(int steps, CancellationToken token)
         {
             for (int step = 0; step < steps && _Problem == null; step++)
@@ -110,7 +101,7 @@ namespace Test.Shared.Suites.Warden
         /// <returns>1 or more.</returns>
         internal static long CountOf(AuditRecord record)
         {
-            Match match = Regex.Match(record.DenialReason ?? record.BypassReason ?? record.StatusDescription ?? String.Empty, " \\(([0-9]+) times, (?:also with other details, )?last at [^)]+\\)$");
+            Match match = Regex.Match(record.DenialReason ?? record.BypassReason ?? record.StatusDescription ?? String.Empty, " \\(([0-9]+) times, last at [^)]+\\)$");
             return match.Success ? Int64.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) : 1;
         }
 

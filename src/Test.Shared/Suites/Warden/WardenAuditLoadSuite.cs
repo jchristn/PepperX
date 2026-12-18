@@ -35,7 +35,7 @@ namespace Test.Shared.Suites.Warden
                 {
                     new TestCaseDescriptor(_SuiteId, "Repeats", "Equal events are stored as one record with their number, different ones one by one", ct => RepeatsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Bounded", "While the store hangs, a principal's script changes are bounded, it has to wait, and no count is lost", ct => BoundedAsync(ct)),
-                    new TestCaseDescriptor(_SuiteId, "Merged", "Events with ever new details become a bounded number of records, denials apart from the rest, and nobody waits", ct => MergedAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "NewDetails", "Events with ever new details each have a record or are counted, never under another event, and nobody waits", ct => NewDetailsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Claims", "A flood without credentials takes nothing from a principal, and many addresses at once are summarized first", ct => ClaimsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Principals", "Many principals of one tenant stay bounded, and each keeps its name in the records", ct => PrincipalsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Memory", "Long paths do not fill the memory", ct => MemoryAsync(ct)),
@@ -110,7 +110,7 @@ namespace Test.Shared.Suites.Warden
             Check.True(queue.WaitAsync(Caller("a"), token).IsCompleted, "nobody waits");
         }
 
-        private static async Task MergedAsync(CancellationToken token)
+        private static async Task NewDetailsAsync(CancellationToken token)
         {
             AuditStoreProbe store = new AuditStoreProbe();
             AuditQueue queue = new AuditQueue(new AuditQueueOptions { Window = TimeSpan.FromMinutes(5) }, store.StoreAsync);
@@ -123,16 +123,23 @@ namespace Test.Shared.Suites.Warden
             }
 
             Check.True(queue.WaitAsync(Caller("a"), token).IsCompleted, "nobody waits");
+            Check.True(queue.Units <= 600, "bounded: " + queue.Units);
             AuditRecord used = Denied("a", "credential used");
             used.EventType = AuditEventTypeEnum.CredentialUsed;
             queue.Post(used);
             await queue.FlushAsync(null, token).ConfigureAwait(false);
             List<AuditRecord> stored = store.Take();
             Check.Equal(20001L, CountOf(stored), "every event is counted");
-            Check.True(stored.Count >= 101 && stored.Count <= 110, "records: " + stored.Count);
             Check.True(stored.TrueForAll(r => r.TenantId == "ten_x" && r.PrincipalId == "a"), "all name tenant and principal");
             Check.True(stored.Exists(r => r.DenialReason == "credential used"), "another kind of event is still listed");
-            Check.True(stored.Exists(r => r.RequestType == "Resp:SET" && r.DenialReason!.Contains(" times, also with other details, last at ", StringComparison.Ordinal)), "merged by operation");
+            HashSet<string> paths = new HashSet<string>(StringComparer.Ordinal);
+            foreach (AuditRecord record in stored)
+            {
+                if (record.StatusDescription != null && record.StatusDescription.StartsWith(AuditQueue.NotListed, StringComparison.Ordinal)) continue;
+                Check.True(CountOf(new List<AuditRecord> { record }) == 1 && paths.Add(record.UrlPath ?? record.DenialReason!), "one record for one event: " + record.UrlPath + " " + record.DenialReason);
+            }
+
+            Check.True(paths.Count >= 500, "events with their own record: " + paths.Count);
             Check.True(queue.Units == 0, "nothing waits");
         }
 
@@ -161,11 +168,13 @@ namespace Test.Shared.Suites.Warden
             Check.Equal(2, stored.FindAll(r => r.PrincipalId == "victim" && r.TenantId == "ten_x" && (r.UrlPath == "/mine" || r.EventType == AuditEventTypeEnum.ScriptManaged)).Count, "the principal's records are whole");
             Check.True(stored.Exists(r => r.SourceIp == null && r.StatusDescription != null && r.StatusDescription.StartsWith(AuditQueue.NotListed, StringComparison.Ordinal)), "addresses are summarized");
 
-            // One network is one caller.
+            // One network is one caller: while the store hangs, it has the room of one.
+            store.Hold();
             for (int i = 0; i < 5000; i++) queue.Post(Anonymous("2001:db8:2:2::" + i.ToString("x", CultureInfo.InvariantCulture), i));
+            Check.True(queue.Units <= options.CallerLimit + 10, "units of one network: " + queue.Units);
+            store.Release();
             await queue.FlushAsync(null, token).ConfigureAwait(false);
             stored = store.Take();
-            Check.True(stored.Count <= 110, "records of one network: " + stored.Count);
             Check.Equal(5000L, CountOf(stored), "and their count");
         }
 
@@ -370,7 +379,7 @@ namespace Test.Shared.Suites.Warden
             long count = 0;
             foreach (AuditRecord record in records)
             {
-                Match match = Regex.Match(record.DenialReason ?? record.StatusDescription ?? String.Empty, " \\(([0-9]+) times, (?:also with other details, )?last at [^)]+\\)$");
+                Match match = Regex.Match(record.DenialReason ?? record.StatusDescription ?? String.Empty, " \\(([0-9]+) times, last at [^)]+\\)$");
                 count += match.Success ? long.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) : 1;
             }
 

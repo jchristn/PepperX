@@ -789,21 +789,26 @@ purges apply to them. An expired session token writes `SessionExpired` (in place
 `Audit.CredentialUsedIntervalSeconds` (300) on each replica, so a credential on a hot path does not write a row per
 request. Each settings warning at startup (and each tenant name several tenants share, and each warning the embedded Switchboard returns) writes
 `ConfigurationWarning`. Data-plane events are stored in the background. Equal events of one caller within five seconds
-become one record whose reason or description ends in a count, such as `(250 times, last at 2026-12-16T20:15:04Z)`. After
-100 different denials of a caller in five seconds, further ones are merged per event type and operation, with one path or
-reason as an example: `(250 times, also with other details, last at 2026-12-16T20:15:04Z)`. A caller's other events have
-their own 100, so denials do not displace them.
+become one record whose reason or description ends in a count, such as `(250 times, last at 2026-12-16T20:15:04Z)`. Events
+that differ are never merged: each target that a caller was refused has a record of its own. A caller's denials and its other
+events have separate room, so denials do not displace them.
 
 The room for waiting records is divided first into shares: each tenant has one for its principals and one for refused
 attempts on its keys and users, administrators with their API keys have one, and so do all requests without a valid
 credential together. Inside a share it is divided between the callers: the principal, the key or user that was tried, or the
 client address (an IPv6 /64 network). Only the events of a share can shorten its
 records, unless more than 20,000 wait in all shares together: each is sure of 100 then. A caller keeps up to 500 records
-waiting and a share 1,000; beyond that, callers with fewer than 20 still get theirs, and for the rest the record
-`events that were too many to store one by one` has the number. Such a record always has one event type and one tenant, and
-the caller too unless a share has more than 2,000 of them. `ScriptManaged` and `ObjectVersionDeleted` have the same room
-again and are not merged by operation: a principal, or an administrator API key, that causes more of them than its part faster
-than the database stores them waits for it, for up to five seconds at a time. Nobody else waits.
+of denials and 500 of other events waiting, and a share 1,000; beyond that, callers with fewer than 20 still get theirs. The
+rest are dropped, and only counted: the record `events that were too many to store one by one` has their number. Such a
+record always has one event type and one tenant, and the caller too unless a share has 2,000 of them, or 100 while the
+queue is full. `ScriptManaged` and `ObjectVersionDeleted` have the same room again: a principal, or an administrator API key, that
+causes more of them than its part faster than the database stores them waits for it, for up to five seconds at a time.
+Nobody else waits.
+
+What waits is bounded in units, a record of up to 1,024 characters each, with these summaries counted too: 20,000 units, and
+beyond them, for each share, 100 units of events, 100 of `ScriptManaged` and `ObjectVersionDeleted`, and 100 summaries, and
+one summary for each event type and tenant. Each tenant has two shares, so the bound grows with the number of tenants whose
+events flood at once.
 
 While the database does not take records, also when it can still be read, they wait in memory, within the same limits. A
 record loses its details only when the database refuses that record and takes others.

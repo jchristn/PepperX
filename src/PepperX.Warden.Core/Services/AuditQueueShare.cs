@@ -44,11 +44,6 @@ namespace PepperX.Warden.Core.Services
         /// </summary>
         internal int Remembered { get; set; } = 0;
 
-        /// <summary>
-        /// Callers without entries that are kept for their number of details.
-        /// </summary>
-        internal int Idle { get; set; } = 0;
-
         internal AuditQueueShare(string name)
         {
             Name = name;
