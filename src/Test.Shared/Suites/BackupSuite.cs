@@ -278,7 +278,7 @@ namespace Test.Shared.Suites
                 // The marks do not hinder a restore, and what it restores comes back from its own files.
                 await rig.Backups.RestoreAsync(backup.Id, new BackupRestoreRequest { ClearTarget = true }, ct);
                 Extent restored = (await rig.Stack.Db.Extents.ReadActiveAsync(c.Id, "hash", ct))!;
-                Check.True(await rig.Snapshots.WriteSnapshotAsync(restored.Id, ct), "snapshot of a restored value");
+                Check.True(!String.IsNullOrEmpty(restored.StorageLocation), "a restored value has a snapshot at once");
                 database = await PostgresTestFixture.CreateDatabaseAsync(ct);
                 try
                 {
@@ -582,7 +582,7 @@ namespace Test.Shared.Suites
                 await rig.Backups.DeleteAsync(backup.Id, ct);
             });
 
-            yield return Fresh("T-BKP-27", "Restore shares extents instead of copying payloads", async (rig, ct) =>
+            yield return Fresh("T-BKP-27", "A restore at the same key shares the extent; one into another container gets a file that names it", async (rig, ct) =>
             {
                 ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
                 Extent e = await RowAsync(rig, (await WriteAsync(rig, c.Name, "k", new string('x', 10000), ct)).ExtentId, ct);
@@ -591,26 +591,27 @@ namespace Test.Shared.Suites
                 await rig.Stack.Deletes.DeleteAsync(c.Name, "k", ct);
                 string target = DbTest.NewContainerName();
                 await rig.Backups.RestoreAsync(backup.Id, null, ct);
+                Check.Equal(files, ExtentFiles(rig.Root).Count, "no new extent file");
                 await rig.Backups.RestoreAsync(backup.Id, new BackupRestoreRequest { TargetContainer = target }, ct);
-                Check.Equal(files, ExtentFiles(rig.Root).Count, "no new extent files");
+                Check.Equal(files + 1, ExtentFiles(rig.Root).Count, "a copy for the other container");
 
                 Container t = (await rig.Stack.Db.Containers.ReadByNameAsync(target, ct))!;
                 Extent r1 = (await rig.Stack.Db.Extents.ReadActiveAsync(c.Id, "k", ct))!;
                 Extent r2 = (await rig.Stack.Db.Extents.ReadActiveAsync(t.Id, "k", ct))!;
                 Check.Equal(e.Id, r1.FileExtentId!, "same-container restore names the backed-up extent");
-                Check.Equal(e.Id, r2.FileExtentId!, "new-container restore names the backed-up extent");
-                Check.Equal(e.StorageLocation, r2.StorageLocation, "same file");
+                Check.True(String.IsNullOrEmpty(r2.FileExtentId), "the other one owns its file");
+                Check.Equal(e.Sha256, r2.Sha256, "same payload");
 
                 // The file outlives the backup while a restored object uses it.
                 await rig.Backups.DeleteAsync(backup.Id, ct);
                 await rig.Stack.Janitor.RunOnceAsync(ct);
-                Check.True(await rig.Stack.Storage.ExistsAsync(e.StorageLocation, ct), "kept for the restored objects");
+                Check.True(await rig.Stack.Storage.ExistsAsync(e.StorageLocation, ct), "kept for the restored object");
                 await rig.Stack.Deletes.DeleteAsync(c.Name, "k", ct);
                 await rig.Stack.Janitor.RunOnceAsync(ct);
-                Check.True(await rig.Stack.Storage.ExistsAsync(e.StorageLocation, ct), "kept for the remaining restored object");
-                await rig.Stack.Deletes.DeleteAsync(target, "k", ct);
-                await rig.Stack.Janitor.RunOnceAsync(ct);
                 Check.False(await rig.Stack.Storage.ExistsAsync(e.StorageLocation, ct), "removed once nothing uses it");
+                Check.True(await rig.Stack.Storage.ExistsAsync(r2.StorageLocation, ct), "the copy is still there");
+                await rig.Stack.Deletes.DeleteAsync(target, "k", ct);
+                Check.Equal(0, ExtentFiles(rig.Root).Count, "no file left");
                 Check.True(await rig.Stack.Db.Extents.ReadByIdAsync(e.Id, ct) == null, "row reclaimed");
             });
 

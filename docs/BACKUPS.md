@@ -111,9 +111,11 @@ file.
 `source_extent_id` naming the live value. A backup references the snapshot as of its point in time,
 so later changes to the value never change what the backup holds.
 
-**Restored rows share files.** An object restored from a backup gets its own `Active` row whose
+**Restored rows share files.** A string restored at its own key gets its own `Active` row whose
 `file_extent_id` names the extent that owns the file. That owner cannot be dropped while a row shares
-its file (`ON DELETE RESTRICT`), and it stays `Retained` until the last sharing row goes.
+its file (`ON DELETE RESTRICT`), and it stays `Retained` until the last sharing row goes. A file that
+only backups need is marked as deleted, so that a rebuild from files skips it. A file that a row shares
+is never marked: a restore removes the mark before the object goes live.
 
 Read leases and the delete drain work as before: a reader holding a lease keeps the file readable
 until it finishes, whatever happens to the row.
@@ -244,9 +246,12 @@ What a restore does:
 
 - Each object becomes the live object at its key in the target container, replacing whatever is live
   there now.
-- A string gets a new row that shares the backed-up extent file. No bytes are copied.
-- A structured value is rebuilt from its snapshot into new member rows, and a new snapshot is
-  scheduled.
+- A string restored at the key it came from shares the backed-up extent file, and no bytes are copied.
+  In another container it gets a file of its own, because the header of a file names its container and
+  key, and a rebuild from files goes by that. Such a restore takes time and disk space for the copies.
+  The same holds in a versioned container when the key already has that version or a newer one.
+- A structured value is rebuilt from its snapshot into new member rows, and gets a snapshot file of its
+  own at once.
 - Labels, tags, content type, creation time, and expiry come from the backup. So do a string's user
   metadata (`x-amz-meta-*`), content headers (`Content-Disposition`, `Content-Encoding`,
   `Content-Language`, `Cache-Control`, `Expires`), checksum, and multipart part layout, so a restored
@@ -357,7 +362,7 @@ markers alongside its current objects. Backups handle them this way:
   later deleted by ID or by version retention: the extent becomes `Retained`, as for any other extent
   a backup needs.
 - **Rehydrate.** Each extent file's header records its version ID, so `rehydrate --mode Rebuild`
-  brings back noncurrent versions from their files, ordered by version sequence. Delete markers have no
+  brings back noncurrent versions from their files, in the order in which these were written. Delete markers have no
   file and cannot be rebuilt that way; `rehydrate --from-backup` with a backup taken with
   `IncludeVersions` restores them. Noncurrent structured versions live in the database, not in files of
   their own, so a rebuild does not recover them either: for a key with no current version left, the

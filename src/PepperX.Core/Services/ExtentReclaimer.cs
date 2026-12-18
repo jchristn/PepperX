@@ -108,11 +108,7 @@ namespace PepperX.Core.Services
                 if (handled == 0) first = result.Outcome;
                 handled++;
 
-                if (result.Outcome == ExtentReclaimOutcomeEnum.Retained && result.Extent != null && result.Extent.ValueType == ValueTypeEnum.String)
-                {
-                    await MarkRetainedFileAsync(result.Extent, token).ConfigureAwait(false);
-                }
-                foreach (Extent snapshot in result.ForBackupsOnly) await MarkRetainedFileAsync(snapshot, token).ConfigureAwait(false);
+                await MarkForBackupsOnlyAsync(result.ForBackupsOnly, token).ConfigureAwait(false);
                 foreach (Extent released in result.Released) queue.Enqueue(released.Id);
             }
 
@@ -178,11 +174,37 @@ namespace PepperX.Core.Services
                     return destroyed + await ReclaimManyAsync(next, token).ConfigureAwait(false);
                 }
                 destroyed += batch.Destroyed.Count;
-                foreach (Extent snapshot in batch.ForBackupsOnly) await MarkRetainedFileAsync(snapshot, token).ConfigureAwait(false);
+                await MarkForBackupsOnlyAsync(batch.ForBackupsOnly, token).ConfigureAwait(false);
                 destroyed += await ReclaimManyAsync(batch.Declined.ConvertAll(id => byId[id]), token).ConfigureAwait(false);
                 next = batch.Released;
             }
             return destroyed;
+        }
+
+        /// <summary>
+        /// Mark the files of retained extents that only backups need, so that a rebuild from storage alone leaves their values deleted.
+        /// Those that a row shares get no mark. A failure is logged, not thrown: a deleted value that a rebuild brings back is better
+        /// than a live one that it does not.
+        /// </summary>
+        /// <param name="extentIds">Extent identifiers.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task MarkForBackupsOnlyAsync(IReadOnlyCollection<string> extentIds, CancellationToken token)
+        {
+            if (extentIds.Count == 0 || _Db.Backups == null) return;
+            try
+            {
+                await _Db.Backups.MarkForBackupsOnlyAsync(extentIds, async (row, ct) =>
+                {
+                    if (!OwnsFile(row)) return;
+                    ExtentExpiryRecord record = new ExtentExpiryRecord { ExtentId = row.Id, ExpiresUtc = DateTime.UtcNow, UpdatedUtc = DateTime.UtcNow };
+                    await _Storage.WriteExpiryRecordAsync(row.StorageLocation, record, ct).ConfigureAwait(false);
+                }, token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                _Logging?.Debug(_Header + "could not mark " + extentIds.Count + " retained extent(s): " + ex.Message);
+            }
         }
 
         /// <summary>
@@ -257,13 +279,13 @@ namespace PepperX.Core.Services
                     }
                 }
 
+                if (together != null) await MarkForBackupsOnlyAsync(together.ForBackupsOnly, CancellationToken.None).ConfigureAwait(false);
                 foreach (KeyValuePair<string, TaskCompletionSource<ExtentReclaimResult>> item in batch)
                 {
                     if (destroyed.Remove(item.Key, out Extent? row))
                     {
                         ExtentReclaimResult result = new ExtentReclaimResult { Extent = row, Outcome = ExtentReclaimOutcomeEnum.Destroyed };
                         result.Released.AddRange(together!.Released.FindAll(r => r.SourceExtentId == row.Id));
-                        result.ForBackupsOnly.AddRange(together.ForBackupsOnly.FindAll(r => r.SourceExtentId == row.Id));
                         item.Value.TrySetResult(result);
                         continue;
                     }
@@ -282,22 +304,6 @@ namespace PepperX.Core.Services
         private async Task DestroyFilesAsync(Extent row, CancellationToken token)
         {
             if (OwnsFile(row)) await _Storage.DeleteAsync(row.StorageLocation, token).ConfigureAwait(false);
-        }
-
-        private async Task MarkRetainedFileAsync(Extent row, CancellationToken token)
-        {
-            // The file of a retained string, or of a snapshot that only a backup needs, stays, but the object is gone: mark the
-            // file so a rebuild from storage alone does not bring it back.
-            if (!OwnsFile(row)) return;
-            try
-            {
-                ExtentExpiryRecord record = new ExtentExpiryRecord { ExtentId = row.Id, ExpiresUtc = DateTime.UtcNow, UpdatedUtc = DateTime.UtcNow };
-                await _Storage.WriteExpiryRecordAsync(row.StorageLocation, record, token).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (!(ex is OperationCanceledException))
-            {
-                _Logging?.Debug(_Header + "could not mark retained extent " + row.Id + ": " + ex.Message);
-            }
         }
 
         #endregion

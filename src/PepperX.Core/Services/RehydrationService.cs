@@ -342,12 +342,9 @@ namespace PepperX.Core.Services
 
         private async Task RebuildVersionsAsync(List<RehydrationVersionFile> files, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
         {
-            // Oldest first. Files do not carry the version order, so creation time (then extent ID) stands in for it.
-            files.Sort((a, b) =>
-            {
-                int byTime = a.Header.CreatedUtc.CompareTo(b.Header.CreatedUtc);
-                return byTime != 0 ? byTime : String.CompareOrdinal(a.Header.ExtentId, b.Header.ExtentId);
-            });
+            // Oldest first. Files do not carry the version order, so the order of the extent IDs stands in for it: they begin with the
+            // time at which the file was written. A version restored from a backup keeps the creation time it had.
+            files.Sort((a, b) => String.CompareOrdinal(a.Header.ExtentId, b.Header.ExtentId));
 
             string containerId = files[0].Header.ContainerId;
             string key = files[0].Header.Key;
@@ -357,8 +354,13 @@ namespace PepperX.Core.Services
                 Extent rebuilt = BuildExtent(files[i].Header, files[i].Location);
                 rebuilt.ExpiresUtc = files[i].ExpiresUtc;
                 rebuilt.VersionId = String.IsNullOrEmpty(files[i].Header.VersionId) ? Constants.NullVersionId : files[i].Header.VersionId!;
-                // Noncurrent since the next newer version was written.
-                if (i + 1 < files.Count) rebuilt.NoncurrentSinceUtc = files[i + 1].Header.CreatedUtc;
+                // Noncurrent since the next newer version was written. That one can be a restored version with an earlier creation time:
+                // then from now on, so that retention does not remove this one too early.
+                if (i + 1 < files.Count)
+                {
+                    DateTime next = files[i + 1].Header.CreatedUtc;
+                    rebuilt.NoncurrentSinceUtc = next >= files[i].Header.CreatedUtc ? next : DateTime.UtcNow;
+                }
                 versions.Add(rebuilt);
             }
 

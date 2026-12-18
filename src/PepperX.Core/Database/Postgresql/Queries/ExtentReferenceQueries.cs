@@ -164,11 +164,30 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "UPDATE extents SET state = 'Deleting', last_update_utc = now() WHERE source_extent_id = ANY(@ids) AND state = 'Snapshot' RETURNING ";
 
         /// <summary>
-        /// The end of a query for retained snapshots that only backups need: no row shares their files, so no version of a value is in
-        /// them. A condition on <c>e</c> follows.
+        /// Retained snapshots of structured values. Parameter <c>@ids</c>: the values.
         /// </summary>
-        internal const string ForBackupsOnlyWhere =
-            " FROM extents e WHERE e.state = 'Retained' AND e.source_extent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM extents fr WHERE fr.file_extent_id = e.id) AND ";
+        internal const string RetainedSnapshots = "SELECT id FROM extents WHERE source_extent_id = ANY(@ids) AND state = 'Retained';";
+
+        /// <summary>
+        /// Lock the retained ones among <c>@ids</c>; the column list is prepended by the caller. No row can begin to share their files
+        /// until the transaction ends.
+        /// </summary>
+        internal const string LockRetainedWhere = " FROM extents WHERE id = ANY(@ids) AND state = 'Retained' ORDER BY id FOR UPDATE;";
+
+        /// <summary>
+        /// Those of <c>@ids</c> whose files rows share.
+        /// </summary>
+        internal const string SharedAmong = "SELECT DISTINCT file_extent_id FROM extents WHERE file_extent_id = ANY(@ids);";
+
+        /// <summary>
+        /// Whether a restored object may share the file of an extent. A rebuild orders the versions of a key by the identifiers of
+        /// their files. Parameters <c>@id</c>, <c>@cid</c>, <c>@key</c>, <c>@versioned</c>.
+        /// </summary>
+        internal const string CanShareFile =
+            "SELECT EXISTS (SELECT 1 FROM extents f WHERE f.id = @id AND f.container_id = @cid AND f.object_key = @key AND (f.state = 'Retained' OR (NOT @versioned AND f.state IN ('Active', 'Deleting')))) " +
+            "AND NOT EXISTS (SELECT 1 FROM extents o WHERE o.file_extent_id = @id AND (o.container_id <> @cid OR o.object_key <> @key)) " +
+            "AND NOT (@versioned AND EXISTS (SELECT 1 FROM extents o WHERE o.container_id = @cid AND o.object_key = @key AND o.state IN ('Active', 'Noncurrent') AND NOT o.is_delete_marker " +
+            "AND COALESCE(o.file_extent_id, o.id) COLLATE \"C\" >= @id));";
 
         /// <summary>
         /// Release a retained extent whose last reference went away; the column list is appended by the caller.

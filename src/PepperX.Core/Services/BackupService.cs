@@ -421,7 +421,7 @@ namespace PepperX.Core.Services
 
                     try
                     {
-                        if (obj.ValueType == ValueTypeEnum.String) await RestoreStringAsync(obj, target, token).ConfigureAwait(false);
+                        if (obj.ValueType == ValueTypeEnum.String) await RestoreStringAsync(backups, obj, target, token).ConfigureAwait(false);
                         else
                         {
                             await RestoreStructuredAsync(backups, obj, target, token).ConfigureAwait(false);
@@ -731,7 +731,7 @@ namespace PepperX.Core.Services
             _Logging?.Info(_Header + "registered backup " + record.Id + " from its export (" + inserted + " extent row(s) added)");
         }
 
-        private async Task RestoreStringAsync(BackupObjectRecord obj, Container target, CancellationToken token)
+        private async Task RestoreStringAsync(IBackupMethods backups, BackupObjectRecord obj, Container target, CancellationToken token)
         {
             Extent restored = new Extent
             {
@@ -765,20 +765,16 @@ namespace PepperX.Core.Services
                 restored.VersionId = obj.VersionId;
             }
 
+            // Sharing the file costs nothing, but a rebuild from storage alone finds in a file only the key and container that its
+            // header names. Anywhere else, or behind a newer version, the object gets a file of its own.
+            ExtentHeader source = await _Storage.ReadHeaderAsync(obj.StorageLocation, token).ConfigureAwait(false);
+            bool shares = String.Equals(source.ContainerId, target.Id, StringComparison.Ordinal) && String.Equals(source.Key, obj.Key, StringComparison.Ordinal)
+                && await backups.CanShareFileAsync(restored.FileExtentId, target.Id, obj.Key, target.IsVersioned, token).ConfigureAwait(false);
+
             _Cache.Get(target.Id)?.Remove(obj.Key);
-            string? oldId = null;
-            for (int attempt = 0; ; attempt++)
-            {
-                try
-                {
-                    oldId = await _Db.Extents.ReplaceAsync(restored, token).ConfigureAwait(false);
-                    break;
-                }
-                catch (ConcurrentModificationException) when (attempt < 3)
-                {
-                    await Task.Delay(5 * (attempt + 1), token).ConfigureAwait(false);
-                }
-            }
+            string? oldId = shares
+                ? await ReplaceSharingAsync(restored, source, token).ConfigureAwait(false)
+                : await ReplaceWithCopyAsync(restored, source, target, token).ConfigureAwait(false);
             _Cache.Get(target.Id)?.Remove(obj.Key);
 
             if (oldId != null)
@@ -787,6 +783,141 @@ namespace PepperX.Core.Services
                 if (old != null) await _Deletes.FinishTombstonedAsync(old, token).ConfigureAwait(false);
             }
             PublishWritten(target, obj.Key, restored.Id, restored.SizeBytes, restored.ExpiresUtc, ValueTypeEnum.String);
+        }
+
+        /// <summary>
+        /// Make a restored string live on the file of the extent that the backup kept. That file can be marked as deleted, or carry an
+        /// expiry that the object did not have. What a crash leaves is at worst a deleted value that a rebuild brings back.
+        /// </summary>
+        private async Task<string?> ReplaceSharingAsync(Extent restored, ExtentHeader source, CancellationToken token)
+        {
+            string fileExtentId = restored.FileExtentId!;
+            ExtentExpiryRecord? record = await _Storage.ReadExpiryRecordAsync(restored.StorageLocation, token).ConfigureAwait(false);
+            DateTime? stored = record != null ? record.ExpiresUtc : source.ExpiresUtc;
+            // Until the commit the file can still be that of the live value, so it gets the later expiry of both.
+            DateTime? later = stored.HasValue && restored.ExpiresUtc.HasValue ? (stored.Value > restored.ExpiresUtc.Value ? stored : restored.ExpiresUtc) : null;
+            string? oldId;
+            try
+            {
+                if (later != stored) await WriteExpiryAsync(restored, later, token).ConfigureAwait(false);
+                oldId = await ReplaceAsync(restored, token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                await _Deletes.Reclaimer.MarkForBackupsOnlyAsync(new string[] { fileExtentId }, CancellationToken.None).ConfigureAwait(false);
+                throw;
+            }
+
+            // From here on nobody marks the file. Somebody could have until the commit.
+            record = await _Storage.ReadExpiryRecordAsync(restored.StorageLocation, token).ConfigureAwait(false);
+            stored = record != null ? record.ExpiresUtc : source.ExpiresUtc;
+            if (stored != restored.ExpiresUtc)
+            {
+                Extent? live = await _Db.Extents.ReadByIdAsync(restored.Id, token).ConfigureAwait(false);
+                if (live != null && live.State == ExtentStateEnum.Active) await WriteExpiryAsync(restored, live.ExpiresUtc, token).ConfigureAwait(false);
+            }
+            return oldId;
+        }
+
+        private Task WriteExpiryAsync(Extent restored, DateTime? expiresUtc, CancellationToken token)
+        {
+            ExtentExpiryRecord record = new ExtentExpiryRecord { ExtentId = restored.FileExtentId!, ExpiresUtc = expiresUtc, UpdatedUtc = DateTime.UtcNow };
+            return _Storage.WriteExpiryRecordAsync(restored.StorageLocation, record, token);
+        }
+
+        /// <summary>
+        /// Make a restored string live on a copy of the file that the backup kept, with a header for its own container and version.
+        /// </summary>
+        private async Task<string?> ReplaceWithCopyAsync(Extent restored, ExtentHeader source, Container target, CancellationToken token)
+        {
+            string from = restored.StorageLocation;
+            if (target.VersioningState == ContainerVersioningStateEnum.Enabled && !VersionIdGenerator.IsValid(restored.VersionId)) restored.VersionId = VersionIdGenerator.Generate();
+            ExtentHeader header = new ExtentHeader
+            {
+                ExtentId = restored.Id,
+                ContainerId = target.Id,
+                ContainerName = target.Name,
+                Key = restored.Key,
+                ContentType = restored.ContentType,
+                Etag = restored.Etag,
+                Labels = new List<string>(restored.Labels),
+                Tags = new Dictionary<string, string>(restored.Tags),
+                Object = source.Object,
+                CreatedUtc = restored.CreatedUtc,
+                ExpiresUtc = restored.ExpiresUtc,
+                Attributes = ObjectAttributes.CloneOrNull(restored.Attributes),
+                VersionId = target.VersioningState == ContainerVersioningStateEnum.Enabled ? restored.VersionId
+                    : (target.VersioningState == ContainerVersioningStateEnum.Suspended ? Constants.NullVersionId : null)
+            };
+            restored.FileExtentId = null;
+            restored.StorageLocation = _Storage.ResolveLocation(target.Id, restored.Id) ?? String.Empty;
+            Extent intent = new Extent
+            {
+                Id = restored.Id,
+                ContainerId = target.Id,
+                Key = restored.Key,
+                State = ExtentStateEnum.Pending,
+                StorageDriver = StorageDriverTypeEnum.Disk,
+                StorageLocation = restored.StorageLocation
+            };
+            await _Db.Extents.RecordPendingAsync(intent, token).ConfigureAwait(false);
+            try
+            {
+                await using (ExtentPayloadStream stream = await _Storage.OpenReadAsync(from, true, token).ConfigureAwait(false))
+                {
+                    await _Storage.WriteAsync(header, stream, token).ConfigureAwait(false);
+                }
+                // The intent row becomes the live one.
+                restored.State = ExtentStateEnum.Pending;
+                string? oldId = await ReplaceAsync(restored, token).ConfigureAwait(false);
+                restored.State = ExtentStateEnum.Active;
+                return oldId;
+            }
+            catch (Exception)
+            {
+                try
+                {
+                    await _Db.Extents.AbandonPendingAsync(restored.Id, ct => _Storage.DeleteAsync(intent.StorageLocation, ct), CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _Logging?.Debug(_Header + "could not abandon extent " + restored.Id + ", the janitor will: " + ex.Message);
+                }
+                throw;
+            }
+        }
+
+        private async Task<string?> ReplaceAsync(Extent restored, CancellationToken token)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    return await _Db.Extents.ReplaceAsync(restored, token).ConfigureAwait(false);
+                }
+                catch (ConcurrentModificationException) when (attempt < 3)
+                {
+                    await Task.Delay(5 * (attempt + 1), token).ConfigureAwait(false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Write the first snapshot of a restored value now, not after the snapshot delay: the file of the backup may be marked as
+        /// deleted, so until then a rebuild from storage alone would find neither.
+        /// </summary>
+        private async Task SnapshotRestoredAsync(string extentId, CancellationToken token)
+        {
+            if (_Snapshots == null) return;
+            try
+            {
+                if (await _Snapshots.WriteSnapshotAsync(extentId, token).ConfigureAwait(false)) return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _Logging?.Warn(_Header + "the first snapshot of restored value " + extentId + " failed and will be tried again: " + ex.Message);
+            }
+            _Snapshots.MarkDirty(extentId);
         }
 
         private static bool HasHistory(List<BackupObjectRecord> records)
@@ -847,8 +978,8 @@ namespace PepperX.Core.Services
             _Cache.Get(target.Id)?.Remove(obj.Key);
             IReadOnlyList<Extent> replaced = await backups.RestoreStructuredAsync(restored, value, token).ConfigureAwait(false);
             _Cache.Get(target.Id)?.Remove(obj.Key);
+            await SnapshotRestoredAsync(restored.Id, token).ConfigureAwait(false);
             foreach (Extent old in replaced) await _Deletes.FinishTombstonedAsync(old, token).ConfigureAwait(false);
-            _Snapshots?.MarkDirty(restored.Id);
             PublishWritten(target, obj.Key, restored.Id, restored.SizeBytes, restored.ExpiresUtc, obj.ValueType);
         }
 
