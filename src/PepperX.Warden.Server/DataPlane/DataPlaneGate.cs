@@ -5,6 +5,7 @@ namespace PepperX.Warden.Server.DataPlane
     using System.Collections.Generic;
     using System.Collections.Specialized;
     using System.Globalization;
+    using System.Runtime.CompilerServices;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Enums;
@@ -24,6 +25,7 @@ namespace PepperX.Warden.Server.DataPlane
     /// </summary>
     public sealed class DataPlaneGate
     {
+        private readonly ConditionalWeakTable<GatewayDecisionContext, TenantSlotLease> _Requests = new ConditionalWeakTable<GatewayDecisionContext, TenantSlotLease>();
         private readonly ConcurrentDictionary<string, Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>> _Handlers = new ConcurrentDictionary<string, Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>>(StringComparer.Ordinal);
         private readonly object _AttachLock = new object();
         private SwitchboardCallbacks _Callbacks = new SwitchboardCallbacks();
@@ -62,6 +64,11 @@ namespace PepperX.Warden.Server.DataPlane
         /// How many requests a listener serves now, by its ID, or null when that is not known.
         /// </summary>
         internal Func<string, int>? InFlight { get; set; } = null;
+
+        /// <summary>
+        /// How many reports of finished requests Switchboard has dropped, or null when that is not known.
+        /// </summary>
+        internal Func<long>? DroppedReports { get; set; } = null;
 
         /// <summary>
         /// Switchboard finished a request: the slot of its tenant is free again.
@@ -156,9 +163,8 @@ namespace PepperX.Warden.Server.DataPlane
             string key = context.HandlerKey ?? String.Empty;
             if (Slots != null && Shares(key))
             {
-                string listener = context.ListenerId ?? String.Empty;
-                Slots.Begin(context.RequestId, listener);
-                if (InFlight != null) Slots.EndLost(context.RequestId, listener, InFlight, token);
+                _Requests.AddOrUpdate(context, Slots.Begin(context.RequestId, context.ListenerId ?? String.Empty, IsCounted(context.Method, context.Path)));
+                if (InFlight != null && DroppedReports != null) Slots.EndLost(context.RequestId, InFlight, DroppedReports, token);
             }
 
             if (key == DataPlaneIds.RestHandler && _Health != null)
@@ -215,8 +221,23 @@ namespace PepperX.Warden.Server.DataPlane
         internal async Task<bool> TakeSlotAsync(GatewayDecisionContext context, string tenantId, CancellationToken token)
         {
             TenantSlots? slots = Slots;
-            if (slots == null || !Shares(context.HandlerKey ?? String.Empty)) return true;
-            return await slots.EnterAsync(tenantId, context.RequestId, SlotWait, token).ConfigureAwait(false);
+            if (slots == null || !_Requests.TryGetValue(context, out TenantSlotLease? lease)) return true;
+            return await slots.EnterAsync(tenantId, lease, SlotWait, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Whether a Switchboard listener counts a request in <c>InFlightRequests</c>. Switchboard 7.6.1 gives <c>GET /</c>
+        /// and <c>HEAD /</c> to the endpoint from a static route of its own, past the counter; every other request that
+        /// reaches the decision hook is counted. Taking a counted request for one that is not is harmless, so the path is
+        /// compared loosely.
+        /// </summary>
+        /// <param name="method">Method.</param>
+        /// <param name="path">Path as Switchboard passes it to the hook, without the query.</param>
+        /// <returns>False when the listener does not count the request.</returns>
+        internal static bool IsCounted(string? method, string? path)
+        {
+            bool reads = method == null || method.Equals("GET", StringComparison.OrdinalIgnoreCase) || method.Equals("HEAD", StringComparison.OrdinalIgnoreCase);
+            return !reads || (path != null && path.Trim().Trim('/').Length > 0);
         }
 
         private static bool Shares(string key)

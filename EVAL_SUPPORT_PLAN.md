@@ -1369,13 +1369,17 @@ Log:
     - The review of `75abb8e0` found the share and the RESP wait at fault. Fixed: a client that leaves in a later wait of one pipeline
       (`WardenRespState.LeftInLaterWait`), a slot that stayed taken when the request ended before it was taken, slots that expired under
       running downloads, and requests refused over the share after they had changed something (`WardenTenantShares`).
+    - The second review found that a `GET /` freed the slots of running requests, because Switchboard's listeners do not count it. Fixed:
+      slots without a report are freed only after Switchboard dropped a report, never by or for a request that is not counted, and a
+      request that had its slot is not refused later (`WardenTenantShares.RootRequests`, `ListBucketsLoop`, `ListBucketsFlood`, `Counted`).
   - Open: an attempt over the rate limit on a key without a recent failure has no tenant in its record; a flood on one key can merge the
     attempts of another address on it; callers of a tenant with 20 or more script changes waiting wait when their tenant's share is full;
     the audit queue's bound grows by 300 units for each share that floods at once, two shares per tenant; the throttle counts on each
     replica, so a caller spread over replicas has its 100 refusals on each; a caller that keeps being refused below the threshold still
     writes up to 100 records every 5 s; a tenant's default share is half of one node's limit whatever the number of nodes, and a slot whose
-    completion report Switchboard dropped comes back only when its listener serves no other request (Switchboard has no other signal that a
-    request without a report ended); `EnableAsync` of a tenant is not atomic; one early hang of `WardenRespState` is unexplained.
+    completion report Switchboard dropped comes back only when its listener serves no other request, and that of a `GET /` or `HEAD /` only
+    with a restart, because Switchboard's listeners do not count those two (Switchboard has no other signal that a request without a report
+    ended); `EnableAsync` of a tenant is not atomic; one early hang of `WardenRespState` is unexplained.
 
 ### E11. Shared path
 

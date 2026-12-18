@@ -112,6 +112,7 @@ namespace PepperX.Warden.Server.DataPlane
             _Logging = logging ?? throw new ArgumentNullException(nameof(logging));
             Gate = gate ?? throw new ArgumentNullException(nameof(gate));
             Gate.InFlight = InFlight;
+            Gate.DroppedReports = () => _Dropped?.Total ?? 0;
             _TcpHandlers[DataPlaneIds.RespHandler] = new ClosedTcpHandlerFactory();
             _TcpHandlers[DataPlaneIds.McpTcpHandler] = new ClosedTcpHandlerFactory();
             _Interceptors[DataPlaneIds.WebsocketHandler] = new ClosedInterceptorFactory();
@@ -161,6 +162,7 @@ namespace PepperX.Warden.Server.DataPlane
             options.PersistGeneratedSecrets = false;
             options.SettingsFilePath = null;
             options.LearnedAffinityStore = AffinityStore;
+            DroppedReportWatch dropped = new DroppedReportWatch(line => _Logging.Warn(line), _CollectDropped);
             SwitchboardDaemon daemon = new SwitchboardDaemon(SwitchboardSettingsBuilder.Settings(_Settings, Certificates), options);
             try
             {
@@ -182,12 +184,14 @@ namespace PepperX.Warden.Server.DataPlane
                     ConfigurationWarning?.Invoke(warning.Code + ": " + warning.Message);
                 }
 
+                _Dropped = dropped;
                 await daemon.StartAsync(token).ConfigureAwait(false);
                 _Daemon = daemon;
-                _Dropped = new DroppedReportWatch(line => _Logging.Warn(line), _CollectDropped);
             }
             catch
             {
+                _Dropped = null;
+                dropped.Dispose();
                 daemon.Dispose();
                 throw;
             }
@@ -387,8 +391,9 @@ namespace PepperX.Warden.Server.DataPlane
             foreach (KeyValuePair<string, ITcpSessionHandlerFactory> kv in _TcpHandlers) callbacks.TcpSessionHandlers[kv.Key] = kv.Value;
             callbacks.RequestCompleted = OnRequestCompleted;
 
-            // A report that finds the queue full is lost, and a tenant's slot with it until its listener is quiet
-            // (TenantSlots.EndLost), so the queue holds far more than the callbacks, which only queue, ever leave in it.
+            // A report that finds the queue full is lost, and a tenant's slot with it, at least until its listener serves
+            // nothing else (TenantSlots.EndLost), so the queue holds far more than the callbacks, which only queue, ever
+            // leave in it.
             callbacks.CompletionQueueCapacity = _CompletionQueueCapacity;
             callbacks.TcpSessionCompleted = OnTcpSessionCompleted;
             return callbacks;

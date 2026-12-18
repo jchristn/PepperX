@@ -12,18 +12,23 @@ namespace PepperX.Warden.Server.DataPlane
         #region Internal-Members
 
         /// <summary>
-        /// The tenant's slots, one of which the request holds, or null while it holds none.
+        /// Whether the request holds a slot or held one.
         /// </summary>
-        internal SemaphoreSlim? Slots
+        internal bool WasHeld
         {
             get
             {
                 lock (_Lock)
                 {
-                    return _Slots;
+                    return _WasHeld;
                 }
             }
         }
+
+        /// <summary>
+        /// Whether the listener counts the request while it runs.
+        /// </summary>
+        internal bool IsCounted { get; }
 
         /// <summary>
         /// The listener that received the request.
@@ -36,6 +41,7 @@ namespace PepperX.Warden.Server.DataPlane
 
         private readonly object _Lock = new object();
         private SemaphoreSlim? _Slots = null;
+        private bool _WasHeld = false;
         private bool _Ended = false;
 
         #endregion
@@ -46,9 +52,11 @@ namespace PepperX.Warden.Server.DataPlane
         /// Instantiate, without a slot.
         /// </summary>
         /// <param name="listenerId">The listener that received the request.</param>
-        internal TenantSlotLease(string listenerId)
+        /// <param name="isCounted">Whether the listener counts the request while it runs.</param>
+        internal TenantSlotLease(string listenerId, bool isCounted)
         {
             ListenerId = listenerId;
+            IsCounted = isCounted;
         }
 
         #endregion
@@ -67,6 +75,7 @@ namespace PepperX.Warden.Server.DataPlane
             {
                 if (_Ended || _Slots != null) return false;
                 _Slots = slots;
+                _WasHeld = true;
                 WardenTelemetry.TenantSlotTaken();
                 return true;
             }

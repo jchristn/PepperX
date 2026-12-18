@@ -18,12 +18,24 @@ namespace PepperX.Warden.Server.DataPlane
         /// </summary>
         internal const string InstrumentName = "switchboard_completion_dropped_total";
 
+        /// <summary>
+        /// Reports dropped since the watch began.
+        /// </summary>
+        internal long Total
+        {
+            get
+            {
+                return Interlocked.Read(ref _Total);
+            }
+        }
+
         private const string _Header = "[DroppedReportWatch] ";
         private readonly Action<string> _Warn;
         private readonly TimeSpan _Collect;
         private readonly MeterListener _Listener = new MeterListener();
         private readonly Timer _Timer;
         private long _Dropped = 0;
+        private long _Total = 0;
 
         /// <summary>
         /// Instantiate and start to watch.
@@ -61,6 +73,7 @@ namespace PepperX.Warden.Server.DataPlane
                 if (tag.Key == "kind" && !String.Equals(tag.Value as string, "request", StringComparison.Ordinal)) return;
             }
 
+            Interlocked.Add(ref _Total, value);
             if (Interlocked.Add(ref _Dropped, value) != value) return;
             try
             {
@@ -76,7 +89,7 @@ namespace PepperX.Warden.Server.DataPlane
         {
             long dropped = Interlocked.Exchange(ref _Dropped, 0);
             if (dropped == 0) return;
-            _Warn(_Header + "Switchboard dropped the reports of " + dropped + " finished requests; the tenant slots they held stay taken until their listener serves no other request or Warden restarts");
+            _Warn(_Header + "Switchboard dropped the reports of " + dropped + " finished requests; the tenant slots they held stay taken until their listener serves no other request, those of GET / and HEAD / until Warden restarts");
         }
     }
 }

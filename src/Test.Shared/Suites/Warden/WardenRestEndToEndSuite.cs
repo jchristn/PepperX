@@ -21,6 +21,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Server;
     using PepperX.Warden.Server.DataPlane;
     using PepperX.Warden.Server.Settings;
+    using Switchboard.Core.Telemetry;
     using Touchstone.Core;
 
     /// <summary>
@@ -193,7 +194,11 @@ namespace Test.Shared.Suites.Warden
                     slots.Begin("lost", DataPlaneIds.RestListener);
                     return await slots.EnterAsync(a.Id, "lost", TimeSpan.FromMilliseconds(100), ct).ConfigureAwait(false);
                 }, ct).ConfigureAwait(false), "the slot is taken");
-                Check.Equal(404, (await SendAsync(h.Http, HttpMethod.Get, h.RestUrl + "/v1.0/containers/box/object?key=none", adminA, null, ct).ConfigureAwait(false)).Status, "the next request, alone on the listener");
+                Check.Equal(429, (await SendAsync(h.Http, HttpMethod.Get, h.RestUrl + "/v1.0/containers/box/object?key=none", adminA, null, ct).ConfigureAwait(false)).Status, "no report was dropped, so the request may still run");
+                HookTelemetry.RecordCompletionDropped("request");
+
+                // Switchboard is done with the request before this one a moment after it was answered.
+                Check.True(await TestWait.UntilAsync(async () => (await SendAsync(h.Http, HttpMethod.Get, h.RestUrl + "/v1.0/containers/box/object?key=none", adminA, null, ct).ConfigureAwait(false)).Status == 404, ct).ConfigureAwait(false), "the next request, alone on the listener");
 
                 // A download that nobody reads is under way, so its slot stays.
                 using (HttpClient client = new HttpClient { Timeout = TimeSpan.FromMinutes(2) })
