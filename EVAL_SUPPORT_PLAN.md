@@ -1530,6 +1530,15 @@ Log:
     deleted rows in every `FLUSHDB` until it ends (49 ms for 400,000; 122 ms before the flush was reworked). No query avoids that; it is in
     `OPERATIONS.md`, and the test now creates both states itself. Also fixed: with old statistics the sweeper read all deleted rows for
     every page of 256 (T-SRAC-22).
+  - 2026-12-17: T-FTS-E17 failed under parallel load: a Durable node synchronized its search index from the oldest open transaction of the
+    whole PostgreSQL server and applied every change since then before each search, and a write that began before `FT.CREATE` and
+    committed late could be missing for good (both since 0.3.0). Now the change log is written at commit (constraint triggers, migration
+    14), a per-container advisory lock orders `FT.CREATE` against committing writers, a node applies only what its last snapshot did not
+    see, and `max_doc_id` comes from per-key write counts, equal on all nodes. T-FTS-E25 to E29 fail on 8110a449. A first version (pg_locks
+    wait) was rejected by independent review; the second was found fit (30 create-and-commit races, rolling upgrade with an old node,
+    FLUSHDB races without deadlock). After the merge: Search, schema, flush and backup suites 358 of 360, 2 skipped. Follow-ups open:
+    `SKIPINITIALSCAN` after `EXPIRE`, writers at `REPEATABLE READ`, `FLUSHDB` about 40% slower, `max_doc_id` above Redis for some commands,
+    T-FTS-P19 under parallel load.
   - Open: `WARDEN.md`, the trial through Warden, its report in `user-testing/`, and the version in the README and Docker Hub pages.
 
 ## Rollout

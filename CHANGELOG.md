@@ -77,6 +77,12 @@ filled in as each item lands.
   longer. Containers with versions manage 700 to 1,000 keys a second.
 - Durable mode: after a large flush, the background removal no longer reads all deleted rows again for every batch. `docs/OPERATIONS.md`
   explains why some commands can be slower for a few seconds after such a flush.
+- Durable search (fixed since 0.3.0): a write that began before `FT.CREATE` and committed after it is now found on every node. Before, it
+  could stay at its old value in search until written again. The change log is written when a transaction commits, so `FT.CREATE` no
+  longer waits for transactions of other containers or databases. Each change is applied once, also while transactions are open elsewhere
+  on the PostgreSQL server, so `FT.INFO` `max_doc_id` is the same on every node and no longer grows by itself; `hash_indexing_failures`
+  counts the documents that fail now. A field coming due during a search no longer removes the whole document. `SKIPINITIALSCAN` is
+  honoured on every node. Writers must use `READ COMMITTED`, the PostgreSQL default.
 - Restoring strings from a backup into another container copies their files, so it takes more time and disk space.
 - Durable mode: deleting a value over RESP no longer waits for its readers, and large transactions and vector sets use less memory.
 - Durable nodes check idle PostgreSQL notification connections every 15 seconds, so one that was dropped silently is replaced within about
