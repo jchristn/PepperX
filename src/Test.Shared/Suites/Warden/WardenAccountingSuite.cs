@@ -262,7 +262,7 @@ namespace Test.Shared.Suites.Warden
                     "auth_requests_total", "session_events_total", "rbac_mutations_total", "authz_requests_total", "authz_denials_total",
                     "warden_requests_total", "warden_request_duration_seconds", "warden_rewrite_errors_total", "warden_containers_total",
                     "warden_reconcile_findings_total", "warden_cache_events_total", "warden_backend_calls_total",
-                    "warden_shared_state_calls_total", "warden_history_dropped_total", "warden_connections"
+                    "warden_shared_state_calls_total", "warden_history_dropped_total", "warden_connections", "warden_tenant_slots_held"
                 };
                 foreach (string name in names) Check.True(metrics.Instruments.ContainsKey(name), name + " published");
 

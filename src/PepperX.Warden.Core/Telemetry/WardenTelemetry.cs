@@ -99,6 +99,11 @@ namespace PepperX.Warden.Core.Telemetry
         public const string Connections = "warden_connections";
 
         /// <summary>
+        /// Tenant slots (<c>Backend.TenantShare</c>) held by requests now, over all tenants.
+        /// </summary>
+        public const string TenantSlotsHeld = "warden_tenant_slots_held";
+
+        /// <summary>
         /// Audit records that could not be written (an addition to the W6.6 list, so a failing audit store is visible).
         /// </summary>
         public const string AuditWriteErrorsTotal = "warden_audit_write_errors_total";
@@ -176,6 +181,7 @@ namespace PepperX.Warden.Core.Telemetry
         private static readonly Counter<long> _SharedStateCalls = Meter.CreateCounter<long>(SharedStateCallsTotal, null, "Calls to the shared state store.");
         private static readonly Counter<long> _HistoryDropped = Meter.CreateCounter<long>(HistoryDroppedTotal, null, "Request history entries dropped.");
         private static readonly UpDownCounter<long> _Connections = Meter.CreateUpDownCounter<long>(Connections, null, "Open long-lived connections.");
+        private static readonly UpDownCounter<long> _TenantSlots = Meter.CreateUpDownCounter<long>(TenantSlotsHeld, null, "Tenant slots held by requests.");
         private static readonly Counter<long> _AuditWriteErrors = Meter.CreateCounter<long>(AuditWriteErrorsTotal, null, "Audit records that could not be written.");
         private static readonly Counter<long> _S3Requests = Meter.CreateCounter<long>(S3RequestsTotal, null, "S3 requests by operation, status class, and authentication.");
         private static readonly Counter<long> _S3Conditional = Meter.CreateCounter<long>(S3ConditionalRequestsTotal, null, "Conditional S3 requests by outcome.");
@@ -358,6 +364,22 @@ namespace PepperX.Warden.Core.Telemetry
         }
 
         /// <summary>
+        /// Record that a request took a slot of its tenant.
+        /// </summary>
+        public static void TenantSlotTaken()
+        {
+            AddTenantSlots(1);
+        }
+
+        /// <summary>
+        /// Record that a request gave its tenant's slot back.
+        /// </summary>
+        public static void TenantSlotFreed()
+        {
+            AddTenantSlots(-1);
+        }
+
+        /// <summary>
         /// Record a long-lived connection opening.
         /// </summary>
         /// <param name="protocol">Protocol.</param>
@@ -537,6 +559,17 @@ namespace PepperX.Warden.Core.Telemetry
             try
             {
                 _Connections.Add(delta, new KeyValuePair<string, object?>("protocol", Label(protocol)));
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private static void AddTenantSlots(long delta)
+        {
+            try
+            {
+                _TenantSlots.Add(delta);
             }
             catch (Exception)
             {

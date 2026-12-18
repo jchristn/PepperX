@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Server.DataPlane
 {
     using System.Threading;
+    using PepperX.Warden.Core.Telemetry;
 
     /// <summary>
     /// The slot of its tenant that one request holds, if any. Taken at most once, not at all once the request has ended, and
@@ -66,6 +67,7 @@ namespace PepperX.Warden.Server.DataPlane
             {
                 if (_Ended || _Slots != null) return false;
                 _Slots = slots;
+                WardenTelemetry.TenantSlotTaken();
                 return true;
             }
         }
@@ -83,7 +85,9 @@ namespace PepperX.Warden.Server.DataPlane
                 _Slots = null;
             }
 
-            slots?.Release();
+            if (slots == null) return;
+            WardenTelemetry.TenantSlotFreed();
+            slots.Release();
         }
 
         #endregion

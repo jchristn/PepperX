@@ -12,7 +12,7 @@ namespace Test.Shared.Suites.Warden
     public sealed class WardenHarnessOptions
     {
         /// <summary>
-        /// Number of in-process PepperX nodes (Memory mode). Default 2, minimum 1, maximum 4. Warden fronts
+        /// Number of in-process PepperX nodes. Default 2, minimum 1, maximum 4. Warden fronts
         /// <see cref="ActiveNode"/>; <see cref="WardenHarness.FailOverAsync"/> moves it to another.
         /// </summary>
         /// <exception cref="ArgumentOutOfRangeException">The value is out of range.</exception>
@@ -28,6 +28,11 @@ namespace Test.Shared.Suites.Warden
                 _NodeCount = value;
             }
         }
+
+        /// <summary>
+        /// Mode of the nodes. Default Memory. Durable nodes need the PostgreSQL test server, and have backups.
+        /// </summary>
+        public TestTargetEnum NodeTarget { get; set; } = TestTargetEnum.Memory;
 
         /// <summary>
         /// The node Warden fronts at start, an index into the nodes. Default 0, minimum 0, less than

@@ -92,7 +92,9 @@ namespace PepperX.Warden.Server.DataPlane
         private const string _Header = "[SwitchboardHost] ";
         private const int _CompletionQueueCapacity = 100000;
         private WardenSettings _Settings;
+        private static readonly TimeSpan _CollectDropped = TimeSpan.FromSeconds(10);
         private SwitchboardDaemon? _Daemon = null;
+        private DroppedReportWatch? _Dropped = null;
         private readonly LoggingModule _Logging;
         private readonly ConcurrentDictionary<string, ITcpSessionHandlerFactory> _TcpHandlers = new ConcurrentDictionary<string, ITcpSessionHandlerFactory>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, IWebSocketInterceptorFactory> _Interceptors = new ConcurrentDictionary<string, IWebSocketInterceptorFactory>(StringComparer.Ordinal);
@@ -182,6 +184,7 @@ namespace PepperX.Warden.Server.DataPlane
 
                 await daemon.StartAsync(token).ConfigureAwait(false);
                 _Daemon = daemon;
+                _Dropped = new DroppedReportWatch(line => _Logging.Warn(line), _CollectDropped);
             }
             catch
             {
@@ -264,6 +267,7 @@ namespace PepperX.Warden.Server.DataPlane
         public async Task StopAsync()
         {
             SwitchboardDaemon? daemon = Interlocked.Exchange(ref _Daemon, null);
+            Interlocked.Exchange(ref _Dropped, null)?.Dispose();
             if (daemon == null) return;
             try
             {
@@ -334,6 +338,7 @@ namespace PepperX.Warden.Server.DataPlane
         public void Dispose()
         {
             SwitchboardDaemon? daemon = Interlocked.Exchange(ref _Daemon, null);
+            Interlocked.Exchange(ref _Dropped, null)?.Dispose();
             daemon?.Dispose();
         }
 

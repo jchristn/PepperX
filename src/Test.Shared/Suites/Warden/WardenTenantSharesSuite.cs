@@ -1,6 +1,7 @@
 namespace Test.Shared.Suites.Warden
 {
     using System;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Net.Http;
     using System.Text;
@@ -13,8 +14,10 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Requests;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.DataPlane;
     using Switchboard.Core;
+    using Switchboard.Core.Telemetry;
     using Touchstone.Core;
 
     /// <summary>
@@ -40,7 +43,9 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenTenantShares", "Storm", "After thousands of requests that end at random moments, the tenant has its whole share", _ => StormAsync()),
                     new TestCaseDescriptor("WardenTenantShares", "LostReport", "The slot of a request whose report was lost comes back once its listener serves no such request, never while it may still run", _ => LostReportAsync()),
                     new TestCaseDescriptor("WardenTenantShares", "S3Refusal", "S3 over the share answers 503 SlowDown in XML, and a refused DeleteBucket or CreateBucket changes nothing", ct => S3RefusalAsync(ct)),
-                    new TestCaseDescriptor("WardenTenantShares", "RestAndMcpRefusal", "REST and MCP requests refused over the share created no container and audited no delete", ct => RestAndMcpRefusalAsync(ct))
+                    new TestCaseDescriptor("WardenTenantShares", "RestAndMcpRefusal", "REST and MCP requests refused over the share created no container and audited no delete", ct => RestAndMcpRefusalAsync(ct)),
+                    new TestCaseDescriptor("WardenTenantShares", "RestoreRefusal", "A restore into a new container that is refused over the share, over REST or MCP, does not create it", ct => RestoreRefusalAsync(ct), skipReason: PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"),
+                    new TestCaseDescriptor("WardenTenantShares", "Visible", "The slots held are a metric, and reports that Switchboard drops are one warning with their number", _ => VisibleAsync())
                 });
         }
 
@@ -266,6 +271,82 @@ namespace Test.Shared.Suites.Warden
             }
         }
 
+        private static async Task RestoreRefusalAsync(CancellationToken ct)
+        {
+            await using (WardenHarness h = await StartAsync(ct, TestTargetEnum.Durable).ConfigureAwait(false))
+            {
+                Tenant tenant = await h.TenantAsync("tenant-a", ct).ConfigureAwait(false);
+                CredentialSecret admin = await h.CredentialAsync(tenant.Id, "admin@a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                Dictionary<string, string> headers = WardenHarness.Headers(admin);
+                Check.Equal(201, (await h.RestAsync(HttpMethod.Put, "/v1.0/containers", headers, "{\"Name\":\"box\"}", ct).ConfigureAwait(false)).Status, "create box");
+                WardenRestReply made = await h.RestAsync(HttpMethod.Post, "/v1.0/backups", headers, "{\"Name\":\"nightly\",\"Container\":\"box\"}", ct).ConfigureAwait(false);
+                Check.True(made.Status >= 200 && made.Status < 300, "backup: " + made);
+                string id = made.Json().RootElement.GetProperty("Id").GetString()!;
+                await HoldAsync(h, tenant.Id, ct).ConfigureAwait(false);
+                string restore = "{\"TargetContainer\":\"fromrest\"}";
+                Check.Equal(429, (await h.RestAsync(HttpMethod.Post, "/v1.0/backups/" + id + "/restore", headers, restore, ct).ConfigureAwait(false)).Status, "REST restore over the share");
+                string call = Call(1, "pepperx_backup_restore", "{\"backupId\":\"" + id + "\",\"targetContainer\":\"frommcp\"}");
+                using (StringContent content = new StringContent(call, Encoding.UTF8, "application/json"))
+                {
+                    WardenRestReply reply = await h.HttpAsync(HttpMethod.Post, h.McpUrl, headers, content, ct).ConfigureAwait(false);
+                    Check.Equal(429, reply.Status, "MCP restore over the share: " + reply);
+                }
+
+                h.Server.DataPlane!.Gate.Completed("held");
+                foreach (string name in new string[] { "fromrest", "frommcp" })
+                {
+                    Check.Equal(404, (await h.RestAsync(HttpMethod.Head, "/v1.0/containers/" + name, headers, null, ct).ConfigureAwait(false)).Status, name + " was not created");
+                }
+
+                WardenRestReply later = await h.RestAsync(HttpMethod.Post, "/v1.0/backups/" + id + "/restore", headers, restore, ct).ConfigureAwait(false);
+                Check.True(later.Status >= 200 && later.Status < 300, "the same restore later: " + later);
+                Check.Equal(200, (await h.RestAsync(HttpMethod.Head, "/v1.0/containers/fromrest", headers, null, ct).ConfigureAwait(false)).Status, "then its container exists");
+            }
+        }
+
+        private static async Task VisibleAsync()
+        {
+            // Other tests hold slots too, so the number is compared only after this test's large, even changes.
+            using (WardenMetricCapture metrics = new WardenMetricCapture())
+            {
+                TenantSlots slots = new TenantSlots(5000);
+                for (int i = 0; i < 5000; i++)
+                {
+                    slots.Begin("r" + i, "rest");
+                    Check.True(await slots.EnterAsync("tenant", "r" + i, TimeSpan.Zero, CancellationToken.None).ConfigureAwait(false), "slot " + i);
+                }
+
+                long held = metrics.Sum(WardenTelemetry.TenantSlotsHeld);
+                Check.True(held >= 4500 && held <= 5500, "held: " + held);
+                for (int i = 0; i < 5000; i++)
+                {
+                    slots.Exit("r" + i);
+                    slots.Exit("r" + i);
+                }
+
+                held = metrics.Sum(WardenTelemetry.TenantSlotsHeld);
+                Check.True(held >= -500 && held <= 500, "held afterwards: " + held);
+            }
+
+            ConcurrentQueue<string> lines = new ConcurrentQueue<string>();
+            using (DroppedReportWatch watch = new DroppedReportWatch(line => lines.Enqueue(line), TimeSpan.FromMinutes(10)))
+            {
+                HookTelemetry.RecordCompletionDropped("tcp_session");
+                for (int i = 0; i < 3; i++) HookTelemetry.RecordCompletionDropped("request");
+                Check.Equal(0, lines.Count, "collected first");
+            }
+
+            Check.Equal(1, lines.Count, "one warning");
+            Check.True(lines.TryPeek(out string? warning) && warning.Contains("dropped the reports of 3 finished requests", StringComparison.Ordinal), warning ?? "none");
+            using (DroppedReportWatch watch = new DroppedReportWatch(line => lines.Enqueue(line), TimeSpan.FromMilliseconds(50)))
+            {
+                HookTelemetry.RecordCompletionDropped("request");
+                await TestWait.UntilAsync(() => lines.Count == 2, CancellationToken.None, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            }
+
+            Check.Equal(2, lines.Count, "a warning while it runs");
+        }
+
         private static string Call(int id, string tool, string arguments)
         {
             return "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"tools/call\",\"params\":{\"name\":\"" + tool + "\",\"arguments\":" + arguments + "}}";
@@ -286,10 +367,11 @@ namespace Test.Shared.Suites.Warden
             throw new InvalidOperationException(label + " was not refused");
         }
 
-        private static Task<WardenHarness> StartAsync(CancellationToken ct)
+        private static Task<WardenHarness> StartAsync(CancellationToken ct, TestTargetEnum nodes = TestTargetEnum.Memory)
         {
             WardenHarnessOptions options = new WardenHarnessOptions();
             options.NodeCount = 1;
+            options.NodeTarget = nodes;
             options.Websockets = false;
             options.McpTcp = false;
             options.Resp = false;
