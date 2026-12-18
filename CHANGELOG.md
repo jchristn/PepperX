@@ -36,9 +36,10 @@ migration 9; the version number did not change. The fixes of 2026-12-16 (S3Serve
 presigned URLs, and the others that come with them) are part of 0.3.0 too, and the images were republished with them on
 that date. A second publication later the same day brought the durability work (schema migration 10) and the fix for
 Durable nodes that crashed under their first load (under Fixed). The images were published again on 2026-12-17, twice, with security fixes for
-PepperX.Warden (first entries under Security) and a fix for nodes that could stop answering; they need no settings or schema change.
+PepperX.Warden (first entries under Security) and a fix for nodes that could stop answering, without a settings or schema change.
 Everyone who runs Warden should pull them. They were republished a third time on 2026-12-18 with fixes for Durable mode: rebuilds from
-files, and large flushes (first entries under Fixed). If you run earlier images, pull again and read the upgrade notes. The
+files, large flushes, and search (first entries under Fixed). These images change the schema (migrations 14 and 15), so stop every
+Durable node before you start one on them. If you run earlier images, pull again and read the upgrade notes. The
 release is alpha.
 
 ### Upgrade notes
@@ -57,6 +58,16 @@ release is alpha.
   `container_counters`, so SQL of your own that reads the columns of `containers` sees only part of the count; read
   it through the API instead. **Upgrade all nodes together:** a node without migration 10 that keeps running against
   the upgraded database reports wrong counts.
+- **Schema migrations 14 ("Search changes logged at commit") and 15 ("Search changes: indexing writes, any isolation,
+  flushes") run at startup** with the images of 2026-12-18. They add columns to the search tables and replace the triggers that log
+  changes for search. **Stop every Durable node first.** A node of the new images that starts while an older node writes can exit with
+  `deadlock detected`; nothing is changed then, and it starts once the older nodes are stopped.
+- **`schema_migrations` goes from 10 to 14. That is intended**: 11 to 13 belong to 0.4.0, which adds them when it opens the database.
+- **Do not run an earlier 0.3.0 image on the database after migrations 14 and 15.** It starts, and reads and writes data and ordinary
+  search indexes correctly, but it removes change-log rows that the new images need: `SKIPINITIALSCAN` indexes lose keys, and
+  `FT.INFO` `max_doc_id` becomes too low. If it happened, stop the older nodes and create the affected indexes again.
+- **Search indexes created by earlier images keep working.** Their `max_doc_id` is still counted by each node on its own; create
+  the index again to get the same figure on every node.
 - **PostgreSQL connections:** a node now opens up to 1.25 times `Database.MaxPoolSize` (125 by default), because
   write intents have a small pool of their own. Check `max_connections` if you run your own PostgreSQL.
 - **Deployed the 0.3.0 images published on 2026-12-11?** Pull the republished `v0.3.0` images. The first node to
@@ -992,7 +1003,7 @@ These changed during development, before any release; they matter to anyone who 
 
 #### PepperX server
 
-The first five entries came with the images of 2026-12-18; earlier 0.3.0 images are affected.
+The first eight entries came with the images of 2026-12-18; earlier 0.3.0 images are affected.
 
 - **Strings that were restored from a backup were missing after `rehydrate --mode Rebuild`.** Strings that were restored with earlier
   images become safe when they are restored again. Restoring strings into another container now copies their files, so it takes more
@@ -1005,6 +1016,20 @@ The first five entries came with the images of 2026-12-18; earlier 0.3.0 images 
   again for every batch. Containers with versions still go key by key, 700 to 1,000 keys a second. `docs/OPERATIONS.md` explains why some
   commands can be slower for a few seconds after a large flush, and what a rebuild from files does in that time.
 - Durable mode: the events of a transaction now come in the order of its commands.
+- Durable mode: when a PostgreSQL connection failed to close after a commit, the client got an error for a write that was stored, its
+  events were lost, and commands such as `INCR` could run twice.
+- Durable search: a write that began before `FT.CREATE` and committed after it is now found on every node. Before, it could stay at its
+  old value in search until written again. `FT.CREATE` no longer waits for transactions of other containers or databases, and reads
+  only the keys its prefixes cover. Each change is applied once, so `FT.INFO` `max_doc_id` is the same on every node and no longer
+  grows by itself. `hash_indexing_failures` counts the documents that fail now. A field that expires during a search no longer removes
+  the whole document.
+- Durable search: `FLUSHDB` writes no search changes for a container without an index. The `HDEL` that empties a hash and `HPERSIST`
+  take no `max_doc_id`, as in Redis. `FT.ALIASADD`, `FT.ALIASUPDATE`, and `FT.ALIASDEL` can no longer be lost when the index list is
+  loaded at the same time.
+
+**Known issue:** in Durable mode, an index created with `SKIPINITIALSCAN` loses a hash or JSON key a few seconds after it was written,
+when the snapshot file of the value is written. Create indexes without `SKIPINITIALSCAN` until this is fixed.
+
 - **A node could stop answering when one object was read and overwritten many times at once**, over REST, S3, WebSocket, or MCP. The
   clean-up after each overwrite blocked a thread until the reads in progress ended, and those reads needed a thread to end. Memory mode
   is affected, and Durable mode with `Cluster.DeleteCoordinationMode` `Local`; earlier releases have the fault too.
