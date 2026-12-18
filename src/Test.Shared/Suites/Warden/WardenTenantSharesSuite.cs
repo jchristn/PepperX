@@ -2,8 +2,17 @@ namespace Test.Shared.Suites.Warden
 {
     using System;
     using System.Collections.Generic;
+    using System.Net.Http;
+    using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using Amazon.S3;
+    using Amazon.S3.Model;
+    using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Requests;
+    using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Core.Services;
     using PepperX.Warden.Server.DataPlane;
     using Switchboard.Core;
     using Touchstone.Core;
@@ -29,7 +38,9 @@ namespace Test.Shared.Suites.Warden
                 {
                     new TestCaseDescriptor("WardenTenantShares", "Orders", "Every order of taking a slot, cancelling, timing out, failing, and the report that the request ended gives the slot back once", _ => OrdersAsync()),
                     new TestCaseDescriptor("WardenTenantShares", "Storm", "After thousands of requests that end at random moments, the tenant has its whole share", _ => StormAsync()),
-                    new TestCaseDescriptor("WardenTenantShares", "LostReport", "The slot of a request whose report was lost comes back once its listener serves no such request, never while it may still run", _ => LostReportAsync())
+                    new TestCaseDescriptor("WardenTenantShares", "LostReport", "The slot of a request whose report was lost comes back once its listener serves no such request, never while it may still run", _ => LostReportAsync()),
+                    new TestCaseDescriptor("WardenTenantShares", "S3Refusal", "S3 over the share answers 503 SlowDown in XML, and a refused DeleteBucket or CreateBucket changes nothing", ct => S3RefusalAsync(ct)),
+                    new TestCaseDescriptor("WardenTenantShares", "RestAndMcpRefusal", "REST and MCP requests refused over the share created no container and audited no delete", ct => RestAndMcpRefusalAsync(ct))
                 });
         }
 
@@ -180,6 +191,120 @@ namespace Test.Shared.Suites.Warden
             for (int i = 0; i < _Share; i++) gate.Completed("lost" + i);
             gate.InFlight = null;
             await WholeShareAsync(gate, "lost reports").ConfigureAwait(false);
+        }
+
+        private static async Task S3RefusalAsync(CancellationToken ct)
+        {
+            await using (WardenHarness h = await StartAsync(ct).ConfigureAwait(false))
+            {
+                Tenant tenant = await h.TenantAsync("tenant-a", ct).ConfigureAwait(false);
+                CredentialSecret admin = await h.CredentialAsync(tenant.Id, "admin@a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                using (AmazonS3Client s3 = h.S3Client(admin))
+                {
+                    await s3.PutBucketAsync("gone", ct).ConfigureAwait(false);
+                    await HoldAsync(h, tenant.Id, ct).ConfigureAwait(false);
+                    await SlowDownAsync(() => s3.DeleteBucketAsync("gone", ct), "DeleteBucket").ConfigureAwait(false);
+                    await SlowDownAsync(() => s3.PutBucketAsync("fresh", ct), "CreateBucket").ConfigureAwait(false);
+                    await SlowDownAsync(() => s3.GetObjectAsync("gone", "k", ct), "GetObject").ConfigureAwait(false);
+                    string url = await s3.GetPreSignedURLAsync(new GetPreSignedUrlRequest { BucketName = "gone", Key = "k", Expires = DateTime.UtcNow.AddMinutes(5), Protocol = Protocol.HTTP }).ConfigureAwait(false);
+                    using (HttpResponseMessage raw = await h.Http.GetAsync(url, ct).ConfigureAwait(false))
+                    {
+                        string body = await raw.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                        Check.Equal(503, (int)raw.StatusCode, "status: " + body);
+                        Check.Equal("application/xml", raw.Content.Headers.ContentType?.MediaType, "content type");
+                        Check.Equal("1", raw.Headers.RetryAfter?.ToString(), "Retry-After");
+                        Check.True(body.Contains("<Code>SlowDown</Code>", StringComparison.Ordinal), body);
+                    }
+
+                    h.Server.DataPlane!.Gate.Completed("held");
+                    await s3.PutObjectAsync(new PutObjectRequest { BucketName = "gone", Key = "k", ContentBody = "v" }, ct).ConfigureAwait(false);
+                    await s3.PutBucketAsync("fresh", ct).ConfigureAwait(false);
+                    await s3.DeleteBucketAsync("fresh", ct).ConfigureAwait(false);
+                }
+            }
+        }
+
+        private static async Task RestAndMcpRefusalAsync(CancellationToken ct)
+        {
+            await using (WardenHarness h = await StartAsync(ct).ConfigureAwait(false))
+            {
+                Tenant tenant = await h.TenantAsync("tenant-a", ct).ConfigureAwait(false);
+                CredentialSecret admin = await h.CredentialAsync(tenant.Id, "admin@a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                Dictionary<string, string> headers = WardenHarness.Headers(admin);
+                Check.Equal(201, (await h.RestAsync(HttpMethod.Put, "/v1.0/containers", headers, "{\"Name\":\"box\"}", ct).ConfigureAwait(false)).Status, "create box");
+                await HoldAsync(h, tenant.Id, ct).ConfigureAwait(false);
+                string set = "{\"Command\":\"SET\",\"Arguments\":[\"k\",\"v\"]}";
+                Check.Equal(429, (await h.RestAsync(HttpMethod.Post, "/v1.0/containers/fromrest/command", headers, set, ct).ConfigureAwait(false)).Status, "REST command that creates its container");
+                string[] calls = new string[]
+                {
+                    Call(1, "pepperx_command", "{\"container\":\"frommcp\",\"command\":\"SET\",\"arguments\":[\"k\",\"v\"]}"),
+                    "[" + Call(1, "pepperx_container_create", "{\"name\":\"frombatch\"}") + "," + Call(2, "pepperx_object_read", "{\"container\":\"box\",\"key\":\"k\"}") + "]",
+                    "[" + Call(1, "pepperx_container_delete", "{\"container\":\"box\",\"force\":true}") + "," + Call(2, "pepperx_container_list", "{}") + "," + Call(3, "pepperx_command", "{\"container\":\"box\",\"command\":\"GET\",\"arguments\":[\"k\"]}") + "]",
+                    Call(1, "pepperx_object_delete", "{\"container\":\"box\",\"key\":\"k\",\"versionId\":\"v1\"}")
+                };
+
+                foreach (string call in calls)
+                {
+                    using (StringContent content = new StringContent(call, Encoding.UTF8, "application/json"))
+                    {
+                        WardenRestReply reply = await h.HttpAsync(HttpMethod.Post, h.McpUrl, headers, content, ct).ConfigureAwait(false);
+                        Check.Equal(429, reply.Status, call + ": " + reply);
+                    }
+                }
+
+                h.Server.DataPlane!.Gate.Completed("held");
+                foreach (string name in new string[] { "fromrest", "frommcp", "frombatch" })
+                {
+                    Check.Equal(404, (await h.RestAsync(HttpMethod.Head, "/v1.0/containers/" + name, headers, null, ct).ConfigureAwait(false)).Status, name + " was not created");
+                }
+
+                Check.Equal(200, (await h.RestAsync(HttpMethod.Head, "/v1.0/containers/box", headers, null, ct).ConfigureAwait(false)).Status, "box was not deleted");
+                AuditFilter deletes = new AuditFilter();
+                deletes.EventTypes = new List<AuditEventTypeEnum> { AuditEventTypeEnum.ObjectVersionDeleted };
+                Check.Equal(0, (await h.Server.Audit!.EnumerateSystemAsync(deletes, new EnumerationQuery(), ct).ConfigureAwait(false)).Objects.Count, "version deletes audited");
+                Check.Equal(200, (await h.RestAsync(HttpMethod.Post, "/v1.0/containers/fromrest/command", headers, set, ct).ConfigureAwait(false)).Status, "the same command later");
+            }
+        }
+
+        private static string Call(int id, string tool, string arguments)
+        {
+            return "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"tools/call\",\"params\":{\"name\":\"" + tool + "\",\"arguments\":" + arguments + "}}";
+        }
+
+        private static async Task SlowDownAsync(Func<Task> action, string label)
+        {
+            try
+            {
+                await action().ConfigureAwait(false);
+            }
+            catch (AmazonS3Exception e)
+            {
+                Check.Equal("503 SlowDown", (int)e.StatusCode + " " + e.ErrorCode, label);
+                return;
+            }
+
+            throw new InvalidOperationException(label + " was not refused");
+        }
+
+        private static Task<WardenHarness> StartAsync(CancellationToken ct)
+        {
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.Websockets = false;
+            options.McpTcp = false;
+            options.Resp = false;
+            options.Configure = s => s.Backend.MaxParallelRequests = 2;
+            return WardenHarness.StartAsync(options, ct);
+        }
+
+        // Takes the tenant's only slot, until the gate is told that "held" has ended.
+        private static async Task HoldAsync(WardenHarness h, string tenantId, CancellationToken ct)
+        {
+            DataPlaneGate gate = h.Server.DataPlane!.Gate;
+            gate.InFlight = null;
+            gate.SlotWait = TimeSpan.FromMilliseconds(100);
+            gate.Slots!.Begin("held", DataPlaneIds.RestListener);
+            Check.True(await gate.Slots.EnterAsync(tenantId, "held", TimeSpan.FromSeconds(10), ct).ConfigureAwait(false), "the slot is taken");
         }
 
         private static DataPlaneGate Gate()

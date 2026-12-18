@@ -47,6 +47,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
         private readonly IS3ContainerResolver _Containers;
         private readonly Func<S3Options> _OptionsSource;
         private readonly LoggingModule? _Logging;
+        private DataPlaneGate? _Gate = null;
         private Func<IReadOnlyCollection<string>?> _CorsOrigins = () => _AnyOrigin;
 
         /// <summary>
@@ -121,6 +122,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
         public void Register(DataPlaneGate gate)
         {
             ArgumentNullException.ThrowIfNull(gate);
+            _Gate = gate;
             gate.Register(DataPlaneIds.S3Handler, DecideAsync);
             gate.RegisterTransform(DataPlaneIds.S3Handler, TransformAsync);
             gate.RegisterRequestBodyFilter(DataPlaneIds.S3Handler, S3RequestBodyFilter.Create);
@@ -390,7 +392,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
             if (classified.Operation == "ListBuckets") return await ListBucketsAsync(context, classified, state, SigV4.QueryValues(gateway.QueryString), token).ConfigureAwait(false);
             if (classified.Operation == "CreateBucket")
             {
-                GatewayDecision created = await CreateBucketAsync(context, classified, state, head, resource, token).ConfigureAwait(false);
+                GatewayDecision created = await CreateBucketAsync(gateway, context, classified, state, head, resource, token).ConfigureAwait(false);
                 return WithBodyCheck(gateway, created, chunkVerifier, context, classified, state, resource);
             }
 
@@ -437,6 +439,8 @@ namespace PepperX.Warden.Server.DataPlane.S3
                 if (refusal != null) return refusal;
             }
 
+            // Before the bucket is marked for deletion: a refusal after that would leave it so.
+            if (!await TakeSlotAsync(gateway, context, token).ConfigureAwait(false)) return OverShare(resource, context, state, head);
             if (classified.Operation == "DeleteBucket")
             {
                 if (!await _Containers.BeginDeleteAsync(bucket, token).ConfigureAwait(false))
@@ -826,7 +830,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
             return decision;
         }
 
-        private async Task<GatewayDecision> CreateBucketAsync(RequestContext context, S3ClassifiedRequest classified, S3RequestState state, bool head, string resource, CancellationToken token)
+        private async Task<GatewayDecision> CreateBucketAsync(GatewayDecisionContext gateway, RequestContext context, S3ClassifiedRequest classified, S3RequestState state, bool head, string resource, CancellationToken token)
         {
             AuthorizationDecision decision = await AuthorizeAsync(context, classified.Scope, null, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Denied(resource, context, state, head);
@@ -836,6 +840,8 @@ namespace PepperX.Warden.Server.DataPlane.S3
                 return Error(400, S3ErrorCodes.InvalidBucketName, "The specified bucket is not valid.", resource, context, state, head, null);
             }
 
+            // Before the name is reserved: a refusal after that would leave it so.
+            if (!await TakeSlotAsync(gateway, context, token).ConfigureAwait(false)) return OverShare(resource, context, state, head);
             S3BucketMapping? reserved;
             try
             {
@@ -855,6 +861,16 @@ namespace PepperX.Warden.Server.DataPlane.S3
             state.PendingCreate = true;
             state.Touch(reserved);
             return Forward(context, classified, reserved, null, state);
+        }
+
+        private async Task<bool> TakeSlotAsync(GatewayDecisionContext gateway, RequestContext context, CancellationToken token)
+        {
+            return _Gate == null || await _Gate.TakeSlotAsync(gateway, context.TenantId ?? String.Empty, token).ConfigureAwait(false);
+        }
+
+        private static GatewayDecision OverShare(string resource, RequestContext context, S3RequestState state, bool head)
+        {
+            return Error(503, S3ErrorCodes.SlowDown, "Please reduce your request rate.", resource, context, state, head, 1);
         }
 
         private async Task<GatewayDecision> MissingBucketAsync(RequestContext context, OperationScope scope, string resource, S3RequestState state, bool head, CancellationToken token)

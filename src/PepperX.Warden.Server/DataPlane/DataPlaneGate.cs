@@ -189,12 +189,34 @@ namespace PepperX.Warden.Server.DataPlane
             Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>? handler;
             if (_Handlers.TryGetValue(key, out handler))
             {
-                GatewayDecision decision = await handler(context, token).ConfigureAwait(false);
-                return await ShareAsync(key, context, decision, token).ConfigureAwait(false);
+                try
+                {
+                    GatewayDecision decision = await handler(context, token).ConfigureAwait(false);
+                    return await ShareAsync(context, decision, token).ConfigureAwait(false);
+                }
+                catch (TenantShareException e)
+                {
+                    return OverShare(context, e.State);
+                }
             }
 
             ErrorResponse error = new ErrorResponse("SurfaceUnavailable", "This surface is not available yet.", context.RequestId);
             return GatewayDecision.Respond(503, PepperX.Warden.Core.Constants.JsonContentType, _Serializer.SerializeJson(error));
+        }
+
+        /// <summary>
+        /// Take a slot of the tenant for a request that will be forwarded. A handler asks before it changes anything for
+        /// the request; the gate asks again for every forwarded request, which keeps the slot it has.
+        /// </summary>
+        /// <param name="context">Decision context.</param>
+        /// <param name="tenantId">Tenant, or the empty string for a principal without one.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>False when the tenant has as many requests under way as it may have.</returns>
+        internal async Task<bool> TakeSlotAsync(GatewayDecisionContext context, string tenantId, CancellationToken token)
+        {
+            TenantSlots? slots = Slots;
+            if (slots == null || !Shares(context.HandlerKey ?? String.Empty)) return true;
+            return await slots.EnterAsync(tenantId, context.RequestId, SlotWait, token).ConfigureAwait(false);
         }
 
         private static bool Shares(string key)
@@ -203,20 +225,22 @@ namespace PepperX.Warden.Server.DataPlane
             return key == DataPlaneIds.RestHandler || key == DataPlaneIds.S3Handler || key == DataPlaneIds.McpHttpHandler;
         }
 
-        private async Task<GatewayDecision> ShareAsync(string key, GatewayDecisionContext context, GatewayDecision decision, CancellationToken token)
+        private async Task<GatewayDecision> ShareAsync(GatewayDecisionContext context, GatewayDecision decision, CancellationToken token)
         {
-            TenantSlots? slots = Slots;
-            if (slots == null || decision.Kind != GatewayDecisionKindEnum.Continue || decision.Identity == null) return decision;
-            if (!Shares(key)) return decision;
+            if (decision.Kind != GatewayDecisionKindEnum.Continue || decision.Identity == null) return decision;
             int slash = decision.Identity.IndexOf('/');
             string tenantId = slash < 0 ? decision.Identity : decision.Identity.Substring(0, slash);
-            if (await slots.EnterAsync(tenantId, context.RequestId, SlotWait, token).ConfigureAwait(false)) return decision;
+            if (await TakeSlotAsync(context, tenantId, token).ConfigureAwait(false)) return decision;
+            return OverShare(context, decision.State);
+        }
 
+        private GatewayDecision OverShare(GatewayDecisionContext context, object? state)
+        {
             ErrorResponse error = new ErrorResponse("TooManyRequests", "This tenant has as many requests under way as it may have at once; retry.", context.RequestId);
             NameValueCollection headers = new NameValueCollection();
             headers.Add("Retry-After", "1");
             GatewayDecision refused = GatewayDecision.Respond(429, PepperX.Warden.Core.Constants.JsonContentType, _Serializer.SerializeJson(error), Cors(context, headers));
-            refused.State = decision.State;
+            refused.State = state;
             return refused;
         }
 
