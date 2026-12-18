@@ -500,9 +500,13 @@ front PepperX, leave it off.
 - **`FLUSHDB [ASYNC|SYNC]`** deletes every key in the current container. `FLUSHALL [ASYNC|SYNC]`
   deletes every key in every container that maps to a RESP database. Both drop the container's search
   indexes too, as Redis does. In Durable mode it takes time proportional to the number of keys, about 10 to 20
-  seconds for a million. When the reply comes, all keys are gone and their events are sent. Their files and rows
+  seconds for a million, and up to twice that on a busy machine. When the reply comes, all keys are gone and their events are sent. Their files and rows
   are then removed in the background, about 4,000 a second, so disk space becomes free a little later. That holds with
   `ASYNC`, with `SYNC`, and in `MULTI`.
+  A [versioned container](VERSIONING.md) is much slower, because each key gets a delete marker: about 700 to 1,000 keys a
+  second.
+  If PostgreSQL ends the connection while the events are sent, the node reads the rest again for up to 30 seconds. Events are lost
+  if PostgreSQL stays away longer, if the node stops, or for keys whose rows another node has removed by then.
 - **`LASTSAVE`** returns the node's start time. There is no `SAVE` or `BGSAVE`.
 
 ### Strings

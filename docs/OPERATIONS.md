@@ -410,8 +410,15 @@ database row names are reported by the janitor and never deleted automatically. 
 keeps nothing on disk.
 
 `FLUSHDB`, `FLUSHALL`, and transactions that delete more than 64 keys reply when the keys are deleted in PostgreSQL. The node then
-removes the files and rows in the background, about 4,000 a second. If it stops meanwhile, the janitor of any node goes on. Until
-the files are gone, a rebuild from the files alone would bring their keys back, as after any delete that was cut off.
+removes the files and rows in the background, about 4,000 a second. If it stops meanwhile, the janitor of any node goes on. With
+fewer keys the files are removed before the reply, except that of a value that somebody still reads: it goes after the last reader.
+
+**Deleted keys can come back in a rebuild from files.** Only PostgreSQL knows that a key is deleted while its file still exists. If
+the database is lost in that time and you run `rehydrate` with `Rebuild`, these keys are live again, although the client had its
+reply. After a `FLUSHDB` of a million keys that time is about four minutes, and longer if all nodes stop. It does not matter as long
+as the database exists, also after a crash of a node or of PostgreSQL. To see whether files are left, count the rows:
+`SELECT count(*) FROM extents WHERE state = 'Deleting';`. After a rebuild in such a case, run the `FLUSHDB` again before clients
+write.
 
 The rehydrate modes are `Verify` (report differences), `Repair` (fix them), and `Rebuild` (start from
 storage alone). They run through the REST endpoint, or on the command line in a one-off container:
