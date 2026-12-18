@@ -1543,7 +1543,26 @@ Log:
     `MULTI`: 47 s before, 1.6 s after). Independent review: 54 rounds of `kill -9` on two nodes and 300 random rounds against Redis without
     a lost write, a returning key, or an orphan; two faults and five smaller ones found, six fixed (T-SRAC-18 to 21, T-BKP-11B).
     Open: a rebuild from files alone can revive flushed keys whose files are not yet removed (documented); versioned containers flush key
-    by key; a string restored from a backup shares a marked file, so a rebuild from files might miss it (read in the code, to be tested).
+    by key. Restored values survive a rebuild from files now (suite `BackupRebuild`): strings had this fault in 0.3.0.
+  - 2026-12-17: T-SRAC-20 was slow at times. When the `ANALYZE` of autovacuum overlaps the commit of a large flush, PostgreSQL looks at all
+    deleted rows in every `FLUSHDB` until it ends (49 ms for 400,000; 122 ms before the flush was reworked). No query avoids that; it is in
+    `OPERATIONS.md`, and the test now creates both states itself. Also fixed: with old statistics the sweeper read all deleted rows for
+    every page of 256 (T-SRAC-22).
+  - 2026-12-17: T-FTS-E17 failed under parallel load: a Durable node synchronized its search index from the oldest open transaction of the
+    whole PostgreSQL server and applied every change since then before each search, and a write that began before `FT.CREATE` and
+    committed late could be missing for good (both since 0.3.0). Now the change log is written at commit (constraint triggers, migration
+    14), a per-container advisory lock orders `FT.CREATE` against committing writers, a node applies only what its last snapshot did not
+    see, and `max_doc_id` comes from per-key write counts, equal on all nodes. T-FTS-E25 to E29 fail on 8110a449. A first version (pg_locks
+    wait) was rejected by independent review; the second was found fit (30 create-and-commit races, rolling upgrade with an old node,
+    FLUSHDB races without deadlock). After the merge: Search, schema, flush and backup suites 358 of 360, 2 skipped. Follow-ups open:
+    `SKIPINITIALSCAN` after `EXPIRE`, writers at `REPEATABLE READ`, `FLUSHDB` about 40% slower, `max_doc_id` above Redis for some commands,
+    T-FTS-P19 under parallel load.
+  - 2026-12-18: those follow-ups fixed (`af0cb4d0`, migration 15, T-FTS-E30 to E33, each failing before): change-log rows keep the
+    transaction of the last indexing write, writers that are not `READ COMMITTED` always log, `FLUSHDB` of a container without an index
+    queues no trigger events (100,000 hashes 1.1 to 1.3 s), `FT.CREATE` counts over its prefix ranges (1M keys: worst `HSET` wait 364 ms,
+    was 1,039 ms), aliases written one at a time (P19 0 of 20 under parallel 8). After the merge 439 of 441, 2 skipped. Open: the
+    `FT.CREATE` stall grows with covered documents; failed writes, renames and `HEXPIRE` of fields outside the schema still count toward
+    `max_doc_id`; `hash_indexing_failures` counts documents failing now.
   - Open: `WARDEN.md`, the trial through Warden, its report in `user-testing/`, and the version in the README and Docker Hub pages.
 
 ## Rollout

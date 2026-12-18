@@ -445,6 +445,7 @@ namespace PepperX.Core.Services
                 SnapshotRecordResult recorded = await backups.RecordSnapshotAsync(extent.Id, extent.Version, capture.SnapshotExtentId, capture.Written!, null, token).ConfigureAwait(false);
 
                 await _Reclaimer.ReclaimManyAsync(recorded.Released, token).ConfigureAwait(false);
+                await _Reclaimer.MarkForBackupsOnlyAsync(recorded.ForBackupsOnly, token).ConfigureAwait(false);
                 if (recorded.Current)
                 {
                     Interlocked.Increment(ref _Written);

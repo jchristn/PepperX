@@ -129,13 +129,15 @@ namespace PepperX.Core.DataTypes.Search.Engine
         protected abstract Task DroppedAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, List<string> documentKeys, CancellationToken token);
 
         /// <summary>
-        /// Persist the aliases (Durable).
+        /// Persist the change of one alias (Durable): it now points at <paramref name="target"/>, or at nothing.
         /// </summary>
         /// <param name="context">Context.</param>
         /// <param name="state">Container state.</param>
+        /// <param name="alias">Alias.</param>
+        /// <param name="target">The index it points at, or null when it was deleted.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
-        protected abstract Task AliasesChangedAsync(DataTypeContext context, SearchContainerState state, CancellationToken token);
+        protected abstract Task AliasesChangedAsync(DataTypeContext context, SearchContainerState state, string alias, SearchIndexHandle? target, CancellationToken token);
 
         /// <summary>
         /// Persist an index's synonyms (Durable) and, unless <paramref name="skipScan"/>, re-index its documents.
@@ -161,6 +163,18 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
         protected abstract Task DictionaryChangedAsync(DataTypeContext context, SearchContainerState state, string dictionary, List<string> added, List<string> removed, CancellationToken token);
+
+        /// <summary>
+        /// Bring the counters <c>FT.INFO</c> reports up to date where they are kept outside the index (Durable). Nothing by default.
+        /// </summary>
+        /// <param name="state">Container state.</param>
+        /// <param name="handle">Index.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        protected virtual Task CountersAsync(SearchContainerState state, SearchIndexHandle handle, CancellationToken token)
+        {
+            return Task.CompletedTask;
+        }
 
         #endregion
 

@@ -74,9 +74,22 @@ filled in as each item lands.
 - Durable mode: what a script writes counts toward `Resp.Scripting.MaxMemoryBytes` and `MaxTotalMemoryBytes` until the commit: string
   values, published messages, and about 500 to 3,000 bytes per write or deletion. Scripts in one `MULTI` share the limit. A script that
   writes more than about 50 MiB of strings stops with the memory error and is undone. Use several scripts, or raise `MaxMemoryBytes`.
-- Durable mode: `FLUSHDB` and `FLUSHALL` need no memory per key. They reply once the keys are deleted, and files are removed in the
-  background: 10 to 20 seconds per million keys, up to twice that on a busy machine. Containers with versions manage 700 to 1,000 keys a
-  second.
+- Durable mode: `FLUSHDB` and `FLUSHALL` need no memory per key. They reply once the keys are deleted: after 10 to 20 seconds per million
+  keys, up to twice that on a busy machine. Files are then removed in the background, which takes about four minutes per million keys or
+  longer. Containers with versions manage 700 to 1,000 keys a second.
+- Durable mode: after a large flush, the background removal no longer reads all deleted rows again for every batch. `docs/OPERATIONS.md`
+  explains why some commands can be slower for a few seconds after such a flush.
+- Durable search (fixed since 0.3.0): a write that began before `FT.CREATE` and committed after it is now found on every node. Before, it
+  could stay at its old value in search until written again. The change log is written when a transaction commits, so `FT.CREATE` no
+  longer waits for transactions of other containers or databases. Each change is applied once, also while transactions are open elsewhere
+  on the PostgreSQL server, so `FT.INFO` `max_doc_id` is the same on every node and no longer grows by itself; `hash_indexing_failures`
+  counts the documents that fail now. A field coming due during a search no longer removes the whole document. `SKIPINITIALSCAN` is
+  honoured on every node: such an index holds only keys written after it was created, also after `EXPIRE`, `PERSIST` or `HPERSIST` of
+  older keys. Writes in `REPEATABLE READ` or `SERIALIZABLE` transactions are not missed. `FLUSHDB` writes no search changes for a
+  container without an index (100,000 hashes: about 1.2 s, was 1.7 to 2.1 s). `FT.CREATE` reads only the keys its prefixes cover. The
+  `HDEL` that empties a hash and `HPERSIST` take no `max_doc_id`, as in Redis. `FT.ALIASADD`, `FT.ALIASUPDATE` and `FT.ALIASDEL` can no
+  longer be lost to a concurrent reload of the index list.
+- Restoring strings from a backup into another container copies their files, so it takes more time and disk space.
 - Durable mode: deleting a value over RESP no longer waits for its readers, and large transactions and vector sets use less memory.
 - Durable nodes check idle PostgreSQL notification connections every 15 seconds, so one that was dropped silently is replaced within about
   a minute.
@@ -86,6 +99,9 @@ filled in as each item lands.
 ### Fixed
 
 - Durable mode: a connection to PostgreSQL that failed to close after a commit cost the reply, and could run a command such as `INCR` twice.
+- **Strings that were restored from a backup were missing after `rehydrate --mode Rebuild`.** 0.3.0 has this fault. Strings that were
+  restored with 0.3.0 become safe when they are restored again.
+- In a versioned container, a rebuild could make a newer version current instead of the restored one.
 - A rebuild from files no longer restores deleted hashes, lists, and other structured values that only a backup keeps.
 - **RESP connections that were open when their container was deleted kept using the deleted container**, through whichever protocol and on
   whichever node it was deleted: every write failed, and reads returned nil. They now use the new container, also in `MULTI` and scripts.

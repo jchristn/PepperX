@@ -91,6 +91,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             SearchIndexHandle handle = Require(state, request.IndexName);
             request.ThrowIfArgumentError();
             await PrepareAsync(context, state, handle, token).ConfigureAwait(false);
+            await CountersAsync(state, handle, token).ConfigureAwait(false);
             SearchValue resp2 = SearchInfoBuilder.Build(state, handle);
             return new SearchValueResult { Value = resp2, Resp3Value = SearchInfoBuilder.Resp3Layout(resp2, handle.Definition) };
         }
@@ -112,6 +113,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             SearchContainerState state = await StateAsync(context, token).ConfigureAwait(false);
+            SearchIndexHandle changed;
             lock (state.Sync)
             {
                 SearchIndexHandle? target = state.Get(request.IndexName);
@@ -120,8 +122,9 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 if (state.AliasTargetLocked(request.Alias) != null) throw new CommandException(SearchErrors.AliasExists);
                 state.SetAliasLocked(request.Alias, target);
                 target.CountAdmin();
+                changed = target;
             }
-            await AliasesChangedAsync(context, state, token).ConfigureAwait(false);
+            await AliasesChangedAsync(context, state, request.Alias, changed, token).ConfigureAwait(false);
             return new OkResult();
         }
 
@@ -130,6 +133,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             SearchContainerState state = await StateAsync(context, token).ConfigureAwait(false);
+            SearchIndexHandle changed;
             lock (state.Sync)
             {
                 SearchIndexHandle? target = state.Get(request.IndexName);
@@ -137,8 +141,9 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 if (state.HasIndexLocked(request.Alias)) throw new CommandException(SearchErrors.AliasConflict);
                 state.SetAliasLocked(request.Alias, target);
                 target.CountAdmin();
+                changed = target;
             }
-            await AliasesChangedAsync(context, state, token).ConfigureAwait(false);
+            await AliasesChangedAsync(context, state, request.Alias, changed, token).ConfigureAwait(false);
             return new OkResult();
         }
 
@@ -152,7 +157,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 if (state.AliasTargetLocked(request.Alias) == null) throw new CommandException(SearchErrors.AliasDoesNotExist);
                 state.RemoveAliasLocked(request.Alias);
             }
-            await AliasesChangedAsync(context, state, token).ConfigureAwait(false);
+            await AliasesChangedAsync(context, state, request.Alias, null, token).ConfigureAwait(false);
             return new OkResult();
         }
 

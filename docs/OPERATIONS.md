@@ -320,8 +320,16 @@ older node does not know the newer data, and would serve it incorrectly.
 
 ### Upgrading to 0.4.0
 
-0.4.0 brings Lua scripts and three schema migrations: 11 ("Lua scripts"), 12 ("Function libraries"), and 13 ("Function
-library sizes"). They run when the first 0.4.0 node starts and only add tables. Follow the steps above.
+0.4.0 brings Lua scripts and five schema migrations: 11 ("Lua scripts"), 12 ("Function libraries"), 13 ("Function
+library sizes"), 14 ("Search changes logged at commit"), and 15 ("Search changes: indexing writes, any isolation, flushes"). They
+run when the first 0.4.0 node starts. 11 to 13 only add tables; 14 and 15 add columns to the search catalog and change log and
+replace the change-log triggers. Follow the steps above.
+
+**Write in `READ COMMITTED`.** The search change log relies on it. Leave PostgreSQL's `default_transaction_isolation` at
+`read committed` (the default) for the PepperX database. PepperX sets it explicitly for RESP commands and `MULTI`; its other
+writing transactions (backups, the expiry sweeper, object writes) use the server default. They stay correct under
+`repeatable read` or `serializable`, but then every write of a hash or JSON value adds a row to the change log, also in a container
+with no search index, until the row is an hour old.
 
 Scripting is on by default over RESP. Let applications use scripts only when every node runs 0.4.0:
 
@@ -436,6 +444,14 @@ reply. After a `FLUSHDB` of a million keys that time is about four minutes, and 
 as the database exists, also after a crash of a node or of PostgreSQL. To see whether files are left, count the rows:
 `SELECT count(*) FROM extents WHERE state = 'Deleting';`. After a rebuild in such a case, run the `FLUSHDB` again before clients
 write.
+
+**Some commands can be slower for a while after a large flush.** PostgreSQL has to look at each deleted row again as long as a
+transaction is open that began before the flush was committed. Until it ends, commands that go over the keys of the container take
+longer: with 400,000 deleted rows about 50 ms more for a `FLUSHDB` of a few keys and 120 ms more for `DBSIZE`, and several times
+that on a busy machine. Usually the transaction is an `ANALYZE` that autovacuum starts because of the flush; it takes about ten
+seconds. A `pg_dump` or a forgotten session can stay open much longer. To find it:
+`SELECT pid, backend_type, state, xact_start, query FROM pg_stat_activity WHERE backend_xmin IS NOT NULL ORDER BY xact_start;`.
+Afterwards only a few milliseconds remain, until the next vacuum of the table `extents`.
 
 The rehydrate modes are `Verify` (report differences), `Repair` (fix them), and `Rebuild` (start from
 storage alone). They run through the REST endpoint, or on the command line in a one-off container:

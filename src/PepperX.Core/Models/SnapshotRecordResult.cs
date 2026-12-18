@@ -31,6 +31,12 @@ namespace PepperX.Core.Models
             }
         }
 
+        /// <summary>
+        /// Identifiers of retained extents that perhaps only backups still need: the one whose file the value shared until it got this
+        /// snapshot. The caller passes them to <see cref="PepperX.Core.Database.Interfaces.IBackupMethods.MarkForBackupsOnlyAsync"/>.
+        /// </summary>
+        public List<string> ForBackupsOnly { get; } = new List<string>();
+
         #endregion
 
         #region Private-Members

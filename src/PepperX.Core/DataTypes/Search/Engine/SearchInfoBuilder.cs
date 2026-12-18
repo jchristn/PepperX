@@ -32,7 +32,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             handle.Read(index =>
             {
                 numDocs = index.DocumentCount;
-                maxDocId = index.MaxDocId;
+                maxDocId = handle.SharedMaxDocId >= 0 ? handle.SharedMaxDocId : index.MaxDocId;
                 numTerms = index.TermCount;
                 records = index.RecordCount;
                 bytes = index.EstimatedBytes;
@@ -66,7 +66,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             map.Add(Entry("bytes_per_record_avg", SearchValues.InfoDouble(records == 0 ? Double.NaN : (double)bytes / records)));
             map.Add(Entry("offsets_per_term_avg", SearchValues.InfoDouble(records == 0 ? Double.NaN : 1)));
             map.Add(Entry("offset_bits_per_record_avg", SearchValues.InfoDouble(records == 0 ? Double.NaN : 8)));
-            map.Add(Entry("hash_indexing_failures", SearchValues.Int(handle.IndexingFailures)));
+            map.Add(Entry("hash_indexing_failures", SearchValues.Int(handle.ReportedFailures)));
             map.Add(Entry("total_indexing_time", SearchValues.InfoDouble(Math.Round(handle.IndexingMs, 6))));
             bool indexing = handle.Indexing;
             map.Add(Entry("indexing", SearchValues.Int(indexing ? 1 : 0)));
@@ -103,7 +103,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             List<KeyValuePair<string, SearchValue>> dialects = new List<KeyValuePair<string, SearchValue>>();
             for (int d = 1; d <= 4; d++) dialects.Add(Entry("dialect_" + d.ToString(CultureInfo.InvariantCulture), SearchValues.Int(handle.DialectUses[d] > 0 ? 1 : 0)));
             map.Add(Entry("dialect_stats", SearchValues.Map(dialects)));
-            List<KeyValuePair<string, SearchValue>> errors = ErrorMap(handle.IndexingFailures, handle.LastError, handle.LastErrorKey);
+            List<KeyValuePair<string, SearchValue>> errors = ErrorMap(handle.ReportedFailures, handle.LastError, handle.LastErrorKey);
             errors.Add(Entry("background indexing status", SearchValues.Simple("OK")));
             map.Add(Entry("Index Errors", SearchValues.Map(errors)));
             List<SearchValue> fieldStats = new List<SearchValue>();

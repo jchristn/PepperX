@@ -120,8 +120,9 @@ namespace PepperX.Core.Database.Postgresql.Queries
 
         /// <summary>
         /// The first active rows of a container, at most <c>@limit</c>. Run it between <see cref="InKeyOrder"/> and
-        /// <see cref="InAnyOrder"/>: the index has only active rows, and reading along it costs nothing for rows deleted before, of
-        /// which there can be millions. The statistics of the table may not know that yet.
+        /// <see cref="InAnyOrder"/>: the index has only active rows, and reading along it costs next to nothing for rows deleted before,
+        /// of which there can be millions. The statistics of the table may not know that yet. Only while a transaction is open that began
+        /// before they were deleted (an ANALYZE, for example) does PostgreSQL look at each of them every time, with any plan.
         /// </summary>
         internal const string FirstActive = "SELECT id FROM extents WHERE container_id = @cid AND state = 'Active' ORDER BY object_key LIMIT @limit;";
 
