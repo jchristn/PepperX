@@ -82,8 +82,43 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// <summary>Build generation: a newer build cancels an older one.</summary>
         internal long Generation => Interlocked.Read(ref _Generation);
 
-        /// <summary>Durable: the change-log watermark (transaction id) the cache is synchronized to.</summary>
-        internal ulong SyncedXmin { get; set; } = 0;
+        /// <summary>Durable: the database snapshot that the cache is synchronized to (text).</summary>
+        internal string SyncedSnapshot { get; set; } = String.Empty;
+
+        /// <summary>Durable: the snapshot the index was created in (text), or empty when not known.</summary>
+        internal string CreatedSnapshot { get; set; } = String.Empty;
+
+        /// <summary>Durable: the time of the transaction that created the index.</summary>
+        internal DateTime CreatedUtc { get; set; } = DateTime.MinValue;
+
+        /// <summary>
+        /// Durable: <c>max_doc_id</c> as every node counts it from the change log, or -1 to report the index's own.
+        /// </summary>
+        internal long SharedMaxDocId { get; set; } = -1;
+
+        /// <summary>
+        /// Whether <c>hash_indexing_failures</c> reports the documents that fail now rather than every failure so far (Durable, where
+        /// a node that synchronizes less often sees fewer of the writes in between).
+        /// </summary>
+        internal bool ReportsFailingNow { get; set; } = false;
+
+        /// <summary>The failures <c>FT.INFO</c> reports: see <see cref="ReportsFailingNow"/>.</summary>
+        internal long ReportedFailures
+        {
+            get
+            {
+                if (!ReportsFailingNow) return IndexingFailures;
+                _Lock.EnterReadLock();
+                try
+                {
+                    return _Failing.Count;
+                }
+                finally
+                {
+                    _Lock.ExitReadLock();
+                }
+            }
+        }
 
         /// <summary>Durable: when the cache last synchronized.</summary>
         internal DateTime LastSyncUtc { get; set; } = DateTime.MinValue;
@@ -132,6 +167,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
         private long _AdminOps = 0;
         private long _Generation = 0;
         private readonly Dictionary<string, long> _Due = new Dictionary<string, long>(StringComparer.Ordinal);
+        private readonly HashSet<string> _Failing = new HashSet<string>(StringComparer.Ordinal);
         private long _NextDue = Int64.MaxValue;
 
         #endregion
@@ -262,6 +298,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 if (document == null)
                 {
                     _Index.Remove(key);
+                    _Failing.Remove(key);
                     ForgetDue(key);
                 }
                 else
@@ -272,17 +309,20 @@ namespace PepperX.Core.DataTypes.Search.Engine
                     if (id == 0)
                     {
                         Interlocked.Increment(ref _Failures);
+                        _Failing.Add(key);
                         LastError = error;
                         LastErrorKey = key;
                         ForgetDue(key);
                     }
                     else if (dueMs > 0)
                     {
+                        _Failing.Remove(key);
                         _Due[key] = dueMs;
                         if (dueMs < _NextDue) _NextDue = dueMs;
                     }
                     else
                     {
+                        _Failing.Remove(key);
                         ForgetDue(key);
                     }
                 }
@@ -338,6 +378,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 _Filter = null;
                 _FilterParsed = false;
                 _Due.Clear();
+                _Failing.Clear();
                 _NextDue = Int64.MaxValue;
             }
             finally

@@ -197,7 +197,9 @@ namespace PepperX.Core.Database.Postgresql
 
                 new SchemaMigration(11, "Lua scripts", Scripts()),
                 new SchemaMigration(12, "Function libraries", Functions()),
-                new SchemaMigration(13, "Function library sizes", new List<string> { "ALTER TABLE function_libraries ADD COLUMN IF NOT EXISTS size bigint NOT NULL DEFAULT 0;" })
+                new SchemaMigration(13, "Function library sizes", new List<string> { "ALTER TABLE function_libraries ADD COLUMN IF NOT EXISTS size bigint NOT NULL DEFAULT 0;" }),
+
+                new SchemaMigration(14, "Search changes logged at commit", SearchChangesAtCommit())
             };
         }
 
@@ -841,6 +843,75 @@ namespace PepperX.Core.Database.Postgresql
                     PRIMARY KEY (scope, sha)
                 );",
                 @"CREATE INDEX IF NOT EXISTS ix_scripts_last_used ON scripts (scope, last_used_utc) WHERE NOT loaded;"
+            };
+        }
+
+        // The change log is written when the writing transaction commits (constraint triggers, under names of their own so that
+        // replaying migration 7 does not meet them), and an index is created under a lock that a committing writer
+        // of its container takes when it sees no index. So every write that is not visible in the snapshot of FT.CREATE is in the log, also
+        // one whose transaction began before the index existed. Each row counts the writes of its key, from which every node computes the
+        // same max_doc_id; an index keeps what was created with it (doc_base, the snapshot, the creation time) and what pruning removed.
+        private static List<string> SearchChangesAtCommit()
+        {
+            return new List<string>
+            {
+                @"ALTER TABLE search_changes ADD COLUMN IF NOT EXISTS writes bigint NOT NULL DEFAULT 0;",
+                @"ALTER TABLE search_changes ADD COLUMN IF NOT EXISTS value_type smallint;",
+                @"ALTER TABLE search_indexes ADD COLUMN IF NOT EXISTS target smallint;",
+                @"ALTER TABLE search_indexes ADD COLUMN IF NOT EXISTS prefixes bytea[];",
+                @"ALTER TABLE search_indexes ADD COLUMN IF NOT EXISTS created_snapshot text;",
+                @"ALTER TABLE search_indexes ADD COLUMN IF NOT EXISTS doc_base bigint;",
+                @"ALTER TABLE search_indexes ADD COLUMN IF NOT EXISTS doc_pruned bigint NOT NULL DEFAULT 0;",
+                @"CREATE OR REPLACE FUNCTION pepperx_search_indexed(c varchar) RETURNS boolean LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF EXISTS (SELECT 1 FROM search_indexes WHERE container_id = c) THEN
+                        RETURN true;
+                    END IF;
+                    PERFORM pg_advisory_xact_lock_shared(1349552211, hashtext(c));
+                    RETURN EXISTS (SELECT 1 FROM search_indexes WHERE container_id = c);
+                END;
+                $$;",
+                @"CREATE OR REPLACE FUNCTION pepperx_search_log() RETURNS trigger LANGUAGE plpgsql AS $$
+                DECLARE
+                    counted bigint := 0;
+                BEGIN
+                    IF TG_OP = 'INSERT' OR TG_OP = 'UPDATE' THEN
+                        IF pepperx_search_indexed(NEW.container_id) THEN
+                            -- A command that changes a live value bumps its version once; one that creates it inserts the row and
+                            -- then bumps it. A change of the expiry alone (EXPIRE, PERSIST) does not count, as in Redis.
+                            IF TG_OP = 'UPDATE' AND NEW.state = 'Active' AND OLD.state = 'Active' AND NEW.version > OLD.version
+                                AND OLD.object_key = NEW.object_key AND OLD.expires_utc IS NOT DISTINCT FROM NEW.expires_utc THEN
+                                counted := 1;
+                            END IF;
+                            INSERT INTO search_changes (container_id, object_key, xid, changed_utc, writes, value_type)
+                            VALUES (NEW.container_id, NEW.object_key, pg_current_xact_id(), now(), counted, NEW.value_type)
+                            ON CONFLICT (container_id, object_key) DO UPDATE SET xid = EXCLUDED.xid, changed_utc = EXCLUDED.changed_utc,
+                                writes = search_changes.writes + EXCLUDED.writes, value_type = EXCLUDED.value_type;
+                        END IF;
+                    END IF;
+                    IF TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND (OLD.object_key <> NEW.object_key OR OLD.container_id <> NEW.container_id)) THEN
+                        IF pepperx_search_indexed(OLD.container_id) THEN
+                            INSERT INTO search_changes (container_id, object_key, xid, changed_utc, writes, value_type)
+                            VALUES (OLD.container_id, OLD.object_key, pg_current_xact_id(), now(), 0, OLD.value_type)
+                            ON CONFLICT (container_id, object_key) DO UPDATE SET xid = EXCLUDED.xid, changed_utc = EXCLUDED.changed_utc;
+                        END IF;
+                    END IF;
+                    RETURN NULL;
+                END;
+                $$;",
+                @"DROP TRIGGER IF EXISTS trg_extents_search_insert ON extents;",
+                @"DROP TRIGGER IF EXISTS trg_extents_search_delete ON extents;",
+                @"DROP TRIGGER IF EXISTS trg_extents_search_update ON extents;",
+                @"DROP TRIGGER IF EXISTS trg_extents_search_commit_insert ON extents;",
+                @"DROP TRIGGER IF EXISTS trg_extents_search_commit_delete ON extents;",
+                @"DROP TRIGGER IF EXISTS trg_extents_search_commit_update ON extents;",
+                @"CREATE CONSTRAINT TRIGGER trg_extents_search_commit_insert AFTER INSERT ON extents DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+                    WHEN (NEW.value_type IN (1, 6)) EXECUTE FUNCTION pepperx_search_log();",
+                @"CREATE CONSTRAINT TRIGGER trg_extents_search_commit_delete AFTER DELETE ON extents DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+                    WHEN (OLD.value_type IN (1, 6)) EXECUTE FUNCTION pepperx_search_log();",
+                @"CREATE CONSTRAINT TRIGGER trg_extents_search_commit_update AFTER UPDATE OF state, version, object_key, container_id, expires_utc, value_type ON extents
+                    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+                    WHEN (OLD.value_type IN (1, 6) OR NEW.value_type IN (1, 6)) EXECUTE FUNCTION pepperx_search_log();"
             };
         }
 
