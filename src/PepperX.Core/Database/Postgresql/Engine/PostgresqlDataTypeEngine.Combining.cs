@@ -9,6 +9,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Services;
 
     /// <summary>
     /// Command combining (PF11, PF12). Commands on one key run one at a time, and each used to pay for a transaction, a
@@ -165,7 +166,9 @@ namespace PepperX.Core.Database.Postgresql
                         catch (CommandException ex)
                         {
                             await session.ExecuteAsync(Queries.EngineQueries.RollbackSavepoint, none).ConfigureAwait(false);
-                            await AbandonAsync(session.DiscardCommand()).ConfigureAwait(false);
+                            List<StagedObjectWrite> abandoned = session.DiscardCommand();
+                            await session.WaitForFilesAsync(abandoned).ConfigureAwait(false);
+                            await AbandonAsync(abandoned).ConfigureAwait(false);
                             command.Hold(ex);
                         }
                     }

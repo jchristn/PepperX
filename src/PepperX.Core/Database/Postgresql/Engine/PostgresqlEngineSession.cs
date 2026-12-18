@@ -109,6 +109,8 @@ namespace PepperX.Core.Database.Postgresql
         #region Private-Members
 
         private const int _FileParallelism = 16;
+        // Files of a script's strings that are written while the script goes on, at most, rather than all at its end.
+        private const int _MostEarlyFiles = 16;
         // Deleted rows that this session destroys itself after the commit, before the caller gets its reply. With more, the node
         // destroys them all in the background.
         private const int _MostTombs = 64;
@@ -156,6 +158,7 @@ namespace PepperX.Core.Database.Postgresql
         private readonly LinkedList<StagedObjectWrite> _Unspilled = new LinkedList<StagedObjectWrite>();
         private long _UnspilledBytes = 0;
         private int _ReadBacks = 0;
+        private int _EarlyFiles = 0;
         private bool _IsPublished = false;
         private readonly List<StagedObjectWrite> _Staged = new List<StagedObjectWrite>();
         private readonly Dictionary<string, StagedObjectWrite> _StagedById = new Dictionary<string, StagedObjectWrite>(StringComparer.Ordinal);
@@ -367,7 +370,9 @@ namespace PepperX.Core.Database.Postgresql
             }
             await ExecuteAsync(EngineQueries.UndoSavepoint, token).ConfigureAwait(false);
             _SavepointOpen = false;
-            return DiscardCommand();
+            List<StagedObjectWrite> abandoned = DiscardCommand();
+            await WaitForFilesAsync(abandoned).ConfigureAwait(false);
+            return abandoned;
         }
 
         private void Count(long more)
@@ -782,16 +787,32 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Task.</returns>
         internal async Task QuiesceAsync()
         {
-            foreach (Task flush in _Flushes.Values)
+            foreach (Task flush in _Flushes.Values) await QuietlyAsync(flush).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Wait until the files of some staged writes that are being written are there, whatever the outcome, so that they can be
+        /// removed: the writes of a command that is undone.
+        /// </summary>
+        /// <param name="staged">Staged writes.</param>
+        /// <returns>Task.</returns>
+        internal async Task WaitForFilesAsync(List<StagedObjectWrite> staged)
+        {
+            foreach (StagedObjectWrite s in staged)
             {
-                try
-                {
-                    await flush.ConfigureAwait(false);
-                }
-                catch (Exception)
-                {
-                    // The write is being abandoned.
-                }
+                if (_Flushes.Remove(s.Extent.Id, out Task? flush)) await QuietlyAsync(flush).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task QuietlyAsync(Task flush)
+        {
+            try
+            {
+                await flush.ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // The write is being abandoned.
             }
         }
 
@@ -811,16 +832,19 @@ namespace PepperX.Core.Database.Postgresql
             foreach (StagedObjectWrite staged in _Staged)
             {
                 if (String.IsNullOrEmpty(staged.Extent.StorageLocation)) continue;
-                if (_Flushes.TryGetValue(staged.Extent.Id, out Task? started))
-                {
-                    await started.ConfigureAwait(false);
-                    continue;
-                }
+                bool isStarted = _Flushes.TryGetValue(staged.Extent.Id, out Task? started);
                 if (_Superseded.Contains(staged.Extent.Id))
                 {
-                    // Usually never written. A file goes before its row, as everywhere (D37).
-                    if (staged.MayHaveFile) await Engine.Storage.DeleteAsync(staged.Extent.StorageLocation, token).ConfigureAwait(false);
+                    // Usually never written; a script's may be on its way (WriteStringAsync), and is removed once it is there. A
+                    // file goes before its row, as everywhere (D37).
+                    if (isStarted) await QuietlyAsync(started!).ConfigureAwait(false);
+                    if (isStarted || staged.MayHaveFile) await Engine.Storage.DeleteAsync(staged.Extent.StorageLocation, token).ConfigureAwait(false);
                     superseded.Add(staged.Extent.Id);
+                    continue;
+                }
+                if (isStarted)
+                {
+                    await started!.ConfigureAwait(false);
                     continue;
                 }
                 if (staged.WriteFile != null) unwritten.Add(staged);
@@ -1895,6 +1919,14 @@ namespace PepperX.Core.Database.Postgresql
             _StagedById[staged.Extent.Id] = staged;
             HoldValue(staged);
             if (IsTransaction && !staged.IsHeld) await LimitUnspilledAsync(staged, token).ConfigureAwait(false);
+            if (IsTransaction && staged.IsHeld && _EarlyFiles < _MostEarlyFiles)
+            {
+                // A script's string stays in memory until the commit, so its file can be written and flushed while the script
+                // goes on, instead of at the commit, where the script would wait for it. One that the script replaces again is
+                // removed before the commit (FlushStagedAsync).
+                _EarlyFiles++;
+                StartFile(staged);
+            }
 
             List<Extent> prior2 = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
             staged.Created = prior2.Count == 0;

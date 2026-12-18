@@ -1457,6 +1457,9 @@ Log:
   deleted hash to be destroyed. The relay publish (`relayPublish`, 26 calls, 58 round trips) waited 19 ms for the expiry records of
   four inboxes, one after another, and longer for the locks of the inbox readers. Every statement is parsed and planned each time.
   - The expiry records of a transaction are written at once (`DurableScript.E13-ExpiryRecords`).
+  - The file of a string that a script writes starts at once and is flushed while the script goes on; the add no longer waits for
+    its counter's file at the commit (6 to 8 ms). Replaced and undone ones are removed (`DurableScript.E13-EarlyFiles`, which fails
+    without the change).
 
 ### E14. REST, WebSockets, MCP, SDKs, dashboards, Postman
 

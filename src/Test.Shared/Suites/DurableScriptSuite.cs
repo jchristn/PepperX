@@ -791,6 +791,73 @@ namespace Test.Shared.Suites
                 }
                 Check.Equal(":1\r\n", await n.RunAsync(1, ct, "EXISTS", keys[0]), "the keys stay");
             }));
+
+            cases.Add(DurableNodePair.Case(SuiteId, "E13-EarlyFiles", "A script's string is on disk before the script ends; one it replaces, and an undone script's, leave nothing", async (n, ct) =>
+            {
+                int before = ExtentFiles(n).Count;
+                bool early = false;
+                await RunAsync(n, 0, ct, async (s, t) =>
+                {
+                    await s.ExecuteAsync(Parse("SET", "early", "x"), t);
+                    Stopwatch waited = Stopwatch.StartNew();
+                    while (!early && waited.Elapsed < TimeSpan.FromSeconds(15))
+                    {
+                        early = ExtentFiles(n).Count > before;
+                        if (!early) await Task.Delay(10, t);
+                    }
+                    await s.ExecuteAsync(Parse("SET", "a", "1"), t);
+                    await s.ExecuteAsync(Parse("SET", "a", "2"), t);
+                    await s.ExecuteAsync(Parse("SET", "b", "3"), t);
+                    return CommandReply.Ok;
+                });
+                Check.True(early, "the file was written while the script went on");
+                Check.Equal("x", await n.GetAsync(1, 0, "early", ct), "early");
+                Check.Equal("2", await n.GetAsync(1, 0, "a", ct), "a");
+                Check.Equal("3", await n.GetAsync(1, 0, "b", ct), "b");
+                await UntilAsync(async () => await RowsAsync(n, "state = 'Deleting'", ct) == 0, "the replaced value of a is purged with the commit", ct);
+
+                try
+                {
+                    await RunAsync(n, 0, ct, async (s, t) =>
+                    {
+                        await s.ExecuteAsync(Parse("SET", "r1", "x"), t);
+                        await s.ExecuteAsync(Parse("SET", "r2", "y"), t);
+                        await s.ExecuteAsync(Failing(() => new IOException("injected")), t);
+                        return CommandReply.Ok;
+                    });
+                }
+                catch (Exception)
+                {
+                    // Undone, as expected.
+                }
+                Check.Equal("(missing)", await ObjectAsync(n.Stack2, n, "r1", ct), "r1 undone");
+                Check.Equal(0L, await RowsAsync(n, "state = 'Pending'", ct), "no intent stays");
+                HashSet<string> rows = await RowIdsAsync(n, ct);
+                foreach (string file in ExtentFiles(n)) Check.True(rows.Contains(file), "the file " + file + " has a row");
+                Check.Equal(3, ExtentFiles(n).Count - before, "one file for each of early, a, and b");
+            }));
+        }
+
+        private static List<string> ExtentFiles(DurableNodePair n)
+        {
+            List<string> ids = new List<string>();
+            string directory = Path.Combine(n.Root, n.Container.Id);
+            if (!Directory.Exists(directory)) return ids;
+            foreach (string path in Directory.GetFiles(directory, "*.pxe", SearchOption.AllDirectories)) ids.Add(Path.GetFileNameWithoutExtension(path));
+            return ids;
+        }
+
+        private static async Task<long> RowsAsync(DurableNodePair n, string condition, CancellationToken token)
+        {
+            return Convert.ToInt64(await DurableTestHelper.ScalarAsync(n.Stack1.Db, "SELECT count(*) FROM extents WHERE container_id = @p0 AND " + condition + ";", token, n.Container.Id), CultureInfo.InvariantCulture);
+        }
+
+        private static async Task<HashSet<string>> RowIdsAsync(DurableNodePair n, CancellationToken token)
+        {
+            object? ids = await DurableTestHelper.ScalarAsync(n.Stack1.Db, "SELECT string_agg(id, ',') FROM extents WHERE container_id = @p0;", token, n.Container.Id);
+            HashSet<string> set = new HashSet<string>(StringComparer.Ordinal);
+            if (ids is string text) foreach (string id in text.Split(',')) set.Add(id);
+            return set;
         }
 
         #endregion
