@@ -1024,11 +1024,9 @@ The first eight entries came with the images of 2026-12-18; earlier 0.3.0 images
   grows by itself. `hash_indexing_failures` counts the documents that fail now. A field that expires during a search no longer removes
   the whole document.
 - Durable search: `FLUSHDB` writes no search changes for a container without an index. The `HDEL` that empties a hash and `HPERSIST`
-  take no `max_doc_id`, as in Redis. `FT.ALIASADD`, `FT.ALIASUPDATE`, and `FT.ALIASDEL` can no longer be lost when the index list is
+  take no `max_doc_id`, as in Redis. `SKIPINITIALSCAN` is honoured on every node and after a restart: such an index holds only keys
+  written after it was created, also after `EXPIRE`, `PERSIST`, or `HPERSIST` of older keys. `FT.ALIASADD`, `FT.ALIASUPDATE`, and `FT.ALIASDEL` can no longer be lost when the index list is
   loaded at the same time.
-
-**Known issue:** in Durable mode, an index created with `SKIPINITIALSCAN` loses a hash or JSON key a few seconds after it was written,
-when the snapshot file of the value is written. Create indexes without `SKIPINITIALSCAN` until this is fixed.
 
 - **A node could stop answering when one object was read and overwritten many times at once**, over REST, S3, WebSocket, or MCP. The
   clean-up after each overwrite blocked a thread until the reads in progress ended, and those reads needed a thread to end. Memory mode

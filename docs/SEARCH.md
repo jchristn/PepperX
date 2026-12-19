@@ -526,9 +526,9 @@ These are the known differences in 0.3.0. Everything not listed here is intended
 - **`SKIPINITIALSCAN`** in Durable mode holds the keys that a write after `FT.CREATE` indexed, as in
   Redis, on every node and for as long as the key lives: a change of the expiry alone (`EXPIRE`,
   `PERSIST`, `HPERSIST`) does not bring in an older key. The change log keeps a row for each such key.
+  Hashes that a backup restores, and versions made current again, count as written. Unlike in Redis,
+  `RENAME` of an older key to a name that the index covers brings it into the index.
   An index created by images before 2026-12-18 indexes the existing documents when a node loads it.
-  **Known issue:** such an index loses a key a few seconds after it was written, when the snapshot file of
-  the value is written. Do not use `SKIPINITIALSCAN` in Durable mode until this is fixed.
 - **`FT.SYNUPDATE ... SKIPINITIALSCAN`** can diverge between Durable nodes: a node that loads the
   index whole applies the synonyms to the existing documents.
 - **`FT.INFO` in Durable mode** reports the same figures on every node for the same writes. For an index
