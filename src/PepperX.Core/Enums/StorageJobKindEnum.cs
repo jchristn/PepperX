@@ -21,11 +21,6 @@ namespace PepperX.Core.Enums
         Reprotect,
 
         /// <summary>
-        /// Follows one pass in which storage nodes read all their shards.
-        /// </summary>
-        Scrub,
-
-        /// <summary>
         /// Moves shards from full volumes to empty ones.
         /// </summary>
         Rebalance,

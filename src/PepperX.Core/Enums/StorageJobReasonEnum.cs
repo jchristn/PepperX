@@ -28,11 +28,6 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// An operator asked for it.
         /// </summary>
-        OperatorRequest,
-
-        /// <summary>
-        /// It was due.
-        /// </summary>
-        Schedule
+        OperatorRequest
     }
 }

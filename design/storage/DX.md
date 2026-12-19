@@ -87,9 +87,9 @@ in `StorageNodeConstants` already; the rest go in `PepperX.Core.Constants`:
 | `ProtectionSchemeEnum` | `Replication`, `ErasureCoding` |
 | `FailureDomainLevelEnum` | `Zone`, `Rack`, `Host` |
 | `StorageHealthStatusEnum` | `Healthy`, `Degraded`, `AtRisk`, `Unavailable` |
-| `StorageJobKindEnum` | `Repair`, `Drain`, `Reprotect`, `Scrub`, `Rebalance`, `OrphanPurge` |
+| `StorageJobKindEnum` | `Repair`, `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge` |
 | `StorageJobStateEnum` | `Queued`, `Running`, `Completed`, `Failed`, `Cancelled` |
-| `StorageJobReasonEnum` | `StorageNodeDown`, `DegradedWrite`, `CorruptShard`, `MissingShard`, `OperatorRequest`, `Schedule` |
+| `StorageJobReasonEnum` | `StorageNodeDown`, `DegradedWrite`, `CorruptShard`, `MissingShard`, `OperatorRequest` |
 | `RebalancePlanStateEnum` | `Planning`, `Ready`, `Running`, `Paused`, `Completed`, `Cancelled`, `Failed` |
 | `RebalanceMoveStateEnum` | `Pending`, `Running`, `Completed`, `Failed`, `Skipped` |
 
@@ -535,7 +535,7 @@ curl "$PX/v1.0/admin/storage/jobs/job_mz1k9x0b_R4tYw8NcJ2s"
 ```
 
 Work is claimed one extent at a time, so losing a node can create a million rows. A list without `parentJobId` therefore
-returns top-level jobs only: one per lost node, drain, re-protection, scrub pass, purge, or executing plan. Every
+returns top-level jobs only: one per lost node, drain, re-protection, purge, or executing plan. Every
 single-extent job has a parent and is listed with `parentJobId=job_...`. Repairs that no lost node caused share one open
 parent per `Reason`. `Progress` runs from 0 to 100, as it does on a backup.
 
@@ -545,7 +545,7 @@ curl -X POST "$PX/v1.0/admin/storage/jobs/job_mz1kb9qp_Ue4Hn7YwB2k/cancel"
 ```
 
 `retry` takes a `Failed` or `Cancelled` job, queues what did not finish, and returns `202` with the same job. `cancel`
-stops a `Reprotect`, `Scrub`, or `OrphanPurge` job and returns `200`; the job stays listed as `Cancelled`. A drain is stopped with
+stops a `Reprotect` or `OrphanPurge` job and returns `200`; the job stays listed as `Cancelled`. A drain is stopped with
 `undrain`, a rebalance through its plan, and repairs cannot be cancelled.
 
 ### Rebalance
@@ -1411,11 +1411,11 @@ number.
   },
   {
     "name": "pepperx_storage_job_list",
-    "description": "List storage background jobs, newest first, with Progress from 0 to 100: repair, drain, re-protection, scrub, rebalance, and orphan purges. Use it after pepperx_storage_health reports Degraded or AtRisk to see whether repair is moving.",
+    "description": "List storage background jobs, newest first, with Progress from 0 to 100: repair, drain, re-protection, rebalance, and orphan purges. Use it after pepperx_storage_health reports Degraded or AtRisk to see whether repair is moving.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "kind": { "type": "string", "enum": ["Repair", "Drain", "Reprotect", "Scrub", "Rebalance", "OrphanPurge"], "description": "Only jobs of this kind." },
+        "kind": { "type": "string", "enum": ["Repair", "Drain", "Reprotect", "Rebalance", "OrphanPurge"], "description": "Only jobs of this kind." },
         "state": { "type": "string", "enum": ["Queued", "Running", "Completed", "Failed", "Cancelled"], "description": "Only jobs in this state." },
         "maxResults": { "type": "integer", "description": "Maximum results to return (1-1000). Defaults to 100." },
         "skip": { "type": "integer", "description": "Records to skip. Not with continuationToken." },

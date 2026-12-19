@@ -1370,7 +1370,6 @@ Two naming rules. A map keyed by an API value keeps that value's spelling (`stor
         "Drain": "Drain",
         "Reprotect": "Re-protect",
         "Rebalance": "Rebalance",
-        "Scrub": "Integrity check",
         "OrphanPurge": "File cleanup"
       },
       "state": {
@@ -1391,8 +1390,6 @@ Two naming rules. A map keyed by an API value keeps that value's spelling (`stor
         "ReprotectPolicy": "Re-protect policy {{policy}}",
         "ReprotectContainer": "Re-protect container {{container}}",
         "Rebalance": "Rebalance",
-        "Scrub": "Integrity check",
-        "ScrubNode": "Integrity check of {{host}}",
         "OrphanPurge": "Delete files without a record"
       },
       "failures": "Failures ({{count, number}})",
@@ -1732,7 +1729,7 @@ Which key goes where, when the name does not say it:
 | `storage.verdict.Unknown` | `/health` failed |
 | `storage.policies.layoutHost`, `survivesHost`, `needsHost`, and their Rack and Zone forms | Chosen by `FailureDomainLevel`. The number in `needs*` is copies, or data plus parity shards |
 | `storage.policies.survivesShort*` | The Survives column of the table; the long forms are for the form and the container dialog |
-| `storage.jobs.name.*` | `Repair` jobs by `Reason`; `Drain` and `Scrub` by whether a volume, a storage node, or nothing is set; `Reprotect` by whether a container is set; the rest by `Kind`. `storage.jobs.name.Repair` is for a `Reason` the dashboard does not know |
+| `storage.jobs.name.*` | `Repair` jobs by `Reason`; `Drain` by whether a volume, a storage node, or nothing is set; `Reprotect` by whether a container is set; the rest by `Kind`. `storage.jobs.name.Repair` is for a `Reason` the dashboard does not know |
 | `storage.jobs.waiting` | A `Queued` job with `Attempts` above 0 |
 | `storage.reason.noSpace`, `noSource`, `targetDown` | `ErrorCode` `InsufficientStorage`, `SourceUnavailable`, `Unavailable` |
 | `storage.nodeActions.drainDetail` | Also below the volume drain message |

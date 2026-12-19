@@ -83,6 +83,8 @@ namespace Test.Shared
                     RepairSuite.Build(),
                     RebalanceSuite.Build(),
                     ShardGarbageSuite.Build(),
+                    PlacementSuite.Build(),
+                    StorageClusterSuite.Build(),
                     DistributedRehydrationSuite.Build(),
                     DriverConversionSuite.Build(),
                     MemoryStorageContractSuite.Build(),
