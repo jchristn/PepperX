@@ -265,7 +265,55 @@ was stored; a refused header family tells you which client setting to change.
 |---|---|---|
 | `pepperx_storage_operation_duration` / `pepperx_storage_operations` | histogram / counter | `pepperx_operation`, `pepperx_status` |
 | `pepperx_storage_bytes_written` / `pepperx_storage_bytes_read` | counter (bytes) | none |
-| `pepperx_storage_capacity_total_bytes` / `pepperx_storage_capacity_free_bytes` / `pepperx_storage_capacity_used_bytes` | gauge (bytes) | none |
+| `pepperx_storage_capacity_total_bytes` / `pepperx_storage_capacity_free_bytes` / `pepperx_storage_capacity_used_bytes` | gauge (bytes) | none; what clients can store, which is the raw space divided by the overhead of the default protection policy. Every controller reports the same number, so take `max`, not `sum` |
+
+#### Distributed storage (controllers)
+
+In Durable mode, controllers spread extents over storage nodes. These metrics are not emitted in Memory mode.
+
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_storage_write_stage_duration` | histogram (s) | `pepperx_stage`: `plan` (choose volumes), `encode` (compute parity), `shards` (send them), `finish` (wait until a quorum is durable) |
+| `pepperx_storage_writes` | counter | `pepperx_scheme`, `pepperx_outcome`: `full`, `degraded` (enough shards for the policy but not all; repair adds the rest), `refused` (too few, nothing stored) |
+| `pepperx_storage_write_retries` | counter | none; shards sent to another storage node because the first one failed |
+| `pepperx_storage_read_failovers` | counter | `pepperx_reason`: `corrupt`, `missing`, `unavailable` |
+| `pepperx_storage_read_hedges` | counter | `pepperx_outcome`: `first` or `second`, the storage node that was faster. Only with `Storage.Distributed.HedgeAfterMs` above 0 |
+| `pepperx_storage_read_decode_duration` | histogram (s) | none; time to rebuild one stripe of an erasure coded extent for a reader |
+| `pepperx_storage_jobs` | counter | `pepperx_kind`, `pepperx_outcome`; jobs that ended |
+| `pepperx_storage_job_extent_duration` | histogram (s) | `pepperx_kind`, `pepperx_outcome`; time spent on one extent |
+| `pepperx_storage_job_bytes` | counter (bytes) | none; shards written by repair, reprotection, drains, and rebalancing |
+
+The gauges below describe the whole cluster. Every controller computes them from the database at most every 30 seconds
+and reports the same numbers, so take `max`, not `sum`.
+
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_storage_extents` | gauge | `pepperx_state`: `protected`, `degraded`, `at_risk` (no redundancy left), `unavailable` |
+| `pepperx_storage_extent_bytes` | gauge (bytes) | `pepperx_state`: `degraded`, `at_risk`, `unavailable` |
+| `pepperx_storage_nodes` | gauge | `pepperx_state`: `healthy`, `suspect`, `down`, `draining` |
+| `pepperx_storage_repair_extents` / `pepperx_storage_repair_bytes` | gauge | none; what waits for repair |
+| `pepperx_storage_repair_paused` | gauge | none; 1 while repair is paused or blocked |
+| `pepperx_storage_shards_corrupt` / `pepperx_storage_shards_deleting` | gauge | none; damaged shards not repaired yet, and shards whose files are still to be deleted |
+| `pepperx_storage_orphan_files` / `pepperx_storage_orphan_bytes` | gauge | none; files on storage nodes that no database row names. They are reported, never deleted by themselves |
+| `pepperx_storage_zone_total_bytes` / `pepperx_storage_zone_free_bytes` | gauge (bytes) | `pepperx_zone`; raw space, before copies or parity |
+
+#### Storage nodes (`pepperx_storage_node_*`)
+
+Emitted by `pepperx-storage`, and by a controller that runs its storage node in its own process. Requests are counted
+only where they go over the network.
+
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_storage_node_requests` | counter | `route`, `status` |
+| `pepperx_storage_node_request_duration` | histogram (s) | `route` |
+| `pepperx_storage_node_flush_duration` | histogram (s) | none; time the disk took to make a shard durable |
+| `pepperx_storage_node_signatures_refused` | counter | none |
+| `pepperx_storage_node_shards_written` / `pepperx_storage_node_shards_deleted` | counter | none |
+| `pepperx_storage_node_bytes_written` / `pepperx_storage_node_bytes_read` / `pepperx_storage_node_bytes_scrubbed` | counter (bytes) | none |
+| `pepperx_storage_node_findings` | counter | `kind`; damage that scrubbing or a read found |
+| `pepperx_storage_node_volume_total_bytes` / `pepperx_storage_node_volume_free_bytes` | gauge (bytes) | `storage_node`, `volume`, `path` |
+| `pepperx_storage_node_volume_shards` / `pepperx_storage_node_volume_errors` | gauge | `storage_node`, `volume`, `path` |
+| `pepperx_storage_node_volume_healthy` | gauge | `storage_node`, `volume`, `path`; 1 while the volume takes writes |
 
 #### Background workflows
 | Metric | Type | Labels |
@@ -569,6 +617,23 @@ given scrape port.
 pipelines. The other config files: `docker/prometheus/prometheus.yaml`, `docker/tempo/tempo.yaml`,
 `docker/loki/loki.yaml`, and Grafana provisioning under `docker/grafana/provisioning/`.
 
+### Controllers and storage nodes
+
+Every signal carries two resource attributes that say which process sent it:
+
+| Attribute | Values |
+|---|---|
+| `pepperx.node.role` | `Controller` (`pepperx-server`) or `StorageNode` (`pepperx-storage`) |
+| `pepperx.node.id` | The node ID (`GET /v1.0/admin/cluster` lists them) |
+
+They are the labels `pepperx_node_role` and `pepperx_node_id` in Prometheus, and the bundled Loki indexes
+`pepperx_node_role`, so `{pepperx_node_role="StorageNode"}` shows the logs of every storage node. `service.name` is
+`PepperX` for controllers and `PepperX.StorageNode` for storage nodes.
+
+A controller sends the W3C `traceparent` header with every request to a storage node. One trace therefore covers a write
+from the client's request through `storage.write` to the request span on each storage node: open a slow write in Tempo to
+see which storage node it waited for.
+
 ### Additional resource attributes
 
 Radiant stamps `service.name` and `service.instance.id`. To add `deployment.environment`, `service.
@@ -652,7 +717,9 @@ dashboards are separated by domain through their titles). Switchboard's are in f
 | `PepperX - RESP` | Redis commands, connections, latency |
 | `PepperX - WebSockets` | Operations, messages, connections |
 | `PepperX - MCP` | Tool calls by tool & transport, latency |
-| `PepperX - Storage` | Capacity, extent I/O rate & latency, throughput |
+| `PepperX - Cluster` | Is the data safe: storage nodes by state, extents without redundancy or unavailable, repair backlog and speed, jobs, capacity by zone, files that no row names |
+| `PepperX - Storage` | Capacity, extent I/O rate & latency, throughput; a Distributed writes and reads row (where a write spends its time, degraded and refused writes, failovers, decoding) |
+| `PepperX - Storage Nodes` | Which storage node is slow: flush and request p99, errors, throughput, scrubbing, and the fill, shards, and errors of each volume |
 | `PepperX - Services` | Object/container/multipart/search ops, cache hit ratio |
 | `PepperX - Workflows` | Janitor, heartbeat, rehydration, request-history, expiry sweeper, change notifications |
 | `PepperX - Data Types` | Both modes: operations by family and command, error ratio, latency by command, keys by value type, transactions, pub/sub, blocked clients, snapshot lag and writes, backups |
@@ -685,6 +752,29 @@ six dashboards (Overview, Authentication, Authorization, Protocols, Backend, and
 [WARDEN.md](WARDEN.md). `PepperX.Warden - Protocols` has an **S3 outcomes** row for the `warden_s3_*` counters
 (conditional outcomes, checksums, refused headers, status classes and authentication, and the chunk signatures
 Warden verified, failures in red).
+
+---
+
+## Alerts
+
+Grafana provisions these rules from `docker/grafana/provisioning/alerting/pepperx-storage.yaml`. They appear in Grafana
+under **Alerting**. To be notified, add a contact point and a notification policy there; every rule has the labels
+`service=pepperx` and `severity`.
+
+| Alert | Fires when | Severity | What to do |
+|---|---|---|---|
+| Storage node down | A storage node has not answered for 1 minute | critical | Bring it back. After `Storage.Distributed.RepairDelaySeconds` its shards are rebuilt elsewhere |
+| Data without redundancy | Extents that cannot lose another shard, for 2 minutes | critical | Nothing else may fail now: postpone restarts until repair is done |
+| Data unavailable | Extents that cannot be read, for 1 minute | critical | Bring storage nodes back |
+| Repair falls behind | The backlog is larger than 30 minutes ago, for 30 minutes | warning | Raise `Storage.Distributed.RepairBytesPerSecond`, or add storage nodes |
+| Repair cannot go on | Repair is paused or blocked for 10 minutes | warning | `GET /v1.0/admin/storage/health` says why |
+| Volume nearly full | A volume is over 85% full for 5 minutes | warning | Add storage nodes or volumes, then plan a rebalance |
+| Volume takes no writes | A volume is read-only or failed for 1 minute | critical | Replace the disk, and retire the volume |
+| Slow disk | Flush p99 over 100 ms for 10 minutes | warning | `PepperX - Storage Nodes` shows which |
+| Damage not repaired | Damaged shards remain for 1 hour | warning | `GET /v1.0/admin/storage/health` |
+
+A storage node whose protocol version a controller cannot speak counts as down, and
+`GET /v1.0/admin/storage/nodes/{storageNodeId}` names both versions.
 
 ---
 

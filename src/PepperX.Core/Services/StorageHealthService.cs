@@ -14,12 +14,14 @@ namespace PepperX.Core.Services
     using PepperX.Core.Responses;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage.Distributed;
+    using PepperX.Core.Telemetry;
     using PepperX.StorageNode.Core.Enums;
+    using SyslogLogging;
 
     /// <summary>
     /// Answers whether the data is safe. It reads every extent, so the answer is kept for a while.
     /// </summary>
-    public sealed class StorageHealthService
+    public sealed class StorageHealthService : IAsyncDisposable
     {
         #region Private-Members
 
@@ -31,6 +33,10 @@ namespace PepperX.Core.Services
         private readonly SemaphoreSlim _Computing = new SemaphoreSlim(1, 1);
         private StorageHealth? _Health = null;
         private DateTime _ExpiresUtc = DateTime.MinValue;
+        private static readonly TimeSpan _RefreshInterval = TimeSpan.FromSeconds(30);
+        private readonly CancellationTokenSource _Stop = new CancellationTokenSource();
+        private readonly LoggingModule? _Logging;
+        private Task? _Refreshing = null;
 
         #endregion
 
@@ -43,13 +49,15 @@ namespace PepperX.Core.Services
         /// <param name="topology">Topology.</param>
         /// <param name="settings">Application settings.</param>
         /// <param name="maintenance">Background work, or null in Memory mode.</param>
+        /// <param name="logging">Logging.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public StorageHealthService(IMetadataDatabaseDriver db, StorageTopologyService topology, PepperXSettings settings, StorageMaintenance? maintenance)
+        public StorageHealthService(IMetadataDatabaseDriver db, StorageTopologyService topology, PepperXSettings settings, StorageMaintenance? maintenance, LoggingModule? logging = null)
         {
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Topology = topology ?? throw new ArgumentNullException(nameof(topology));
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Maintenance = maintenance;
+            _Logging = logging;
         }
 
         #endregion
@@ -70,6 +78,7 @@ namespace PepperX.Core.Services
                 Stopwatch watch = Stopwatch.StartNew();
                 StorageTopology topology = await _Topology.ReadAsync(token).ConfigureAwait(false);
                 _Health = _Db.StorageAudit == null ? await ComputeInMemoryAsync(topology, token).ConfigureAwait(false) : await ComputeAsync(topology, _Db.StorageAudit, token).ConfigureAwait(false);
+                DistributedStorageTelemetry.SetHealth(_Health, ZonesOf(topology));
                 // On a large cluster, spend at most a twentieth of the time on counting.
                 _ExpiresUtc = DateTime.UtcNow + TimeSpan.FromSeconds(Math.Max(_Settings.Storage.Distributed.StorageNodeHealthIntervalSeconds, watch.Elapsed.TotalSeconds * _CostFactor));
                 return _Health;
@@ -80,9 +89,64 @@ namespace PepperX.Core.Services
             }
         }
 
+        /// <summary>
+        /// Keep the answer fresh, for metrics that nobody asks for.
+        /// </summary>
+        public void StartRefreshing()
+        {
+            _Refreshing ??= Task.Run(() => RefreshAsync(_Stop.Token));
+        }
+
+        /// <inheritdoc />
+        public async ValueTask DisposeAsync()
+        {
+            if (_Stop.IsCancellationRequested) return;
+            await _Stop.CancelAsync().ConfigureAwait(false);
+            if (_Refreshing != null) await _Refreshing.ConfigureAwait(false);
+            _Stop.Dispose();
+            _Computing.Dispose();
+        }
+
         #endregion
 
         #region Private-Methods
+
+        private async Task RefreshAsync(CancellationToken token)
+        {
+            try
+            {
+                while (true)
+                {
+                    try
+                    {
+                        await ReadAsync(token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (!token.IsCancellationRequested)
+                    {
+                        _Logging?.Debug("[StorageHealth] could not be computed: " + ex.Message);
+                    }
+                    await Task.Delay(_RefreshInterval, token).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // The controller stops.
+            }
+        }
+
+        private static List<StorageZoneCapacity> ZonesOf(StorageTopology topology)
+        {
+            Dictionary<string, StorageZoneCapacity> zones = new Dictionary<string, StorageZoneCapacity>(StringComparer.Ordinal);
+            foreach (TopologyVolume volume in topology.Volumes.Values)
+            {
+                if (volume.Node.Row.AdminState == "Retired" || volume.Record.State == StorageVolumeStateEnum.Retired) continue;
+                string name = volume.Node.Row.Record.FailureDomain.Zone;
+                if (!zones.TryGetValue(name, out StorageZoneCapacity? zone)) zones[name] = zone = new StorageZoneCapacity { Zone = name };
+                zone.TotalBytes += volume.Record.TotalBytes;
+                if (volume.IsWritable) zone.FreeBytes += volume.Record.FreeBytes;
+            }
+            return zones.Values.ToList();
+        }
 
         private async Task<StorageHealth> ComputeInMemoryAsync(StorageTopology topology, CancellationToken token)
         {

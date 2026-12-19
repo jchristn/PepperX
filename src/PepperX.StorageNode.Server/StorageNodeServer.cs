@@ -134,7 +134,7 @@ namespace PepperX.StorageNode.Server
                     Interlocked.Decrement(ref _Active);
                     KeyValuePair<string, object?> routeTag = new KeyValuePair<string, object?>("route", method + " " + route);
                     StorageNodeTelemetry.Requests.Add(1, routeTag, new KeyValuePair<string, object?>("status", context.Response.StatusCode));
-                    StorageNodeTelemetry.RequestDuration.Record(Stopwatch.GetElapsedTime(start).TotalMilliseconds, routeTag);
+                    StorageNodeTelemetry.RequestDuration.Record(Stopwatch.GetElapsedTime(start).TotalSeconds, routeTag);
                 }
             }
         }

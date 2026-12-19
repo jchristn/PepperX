@@ -86,6 +86,7 @@ namespace Test.Shared
                     PlacementSuite.Build(),
                     StorageClusterSuite.Build(),
                     StorageAdminSuite.Build(),
+                    StorageTelemetrySuite.Build(),
                     DistributedRehydrationSuite.Build(),
                     DriverConversionSuite.Build(),
                     MemoryStorageContractSuite.Build(),

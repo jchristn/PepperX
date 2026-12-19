@@ -86,6 +86,7 @@ namespace PepperX.StorageNode.Core.Services
             foreach (IShardVolume volume in _Volumes) _Scrubs[volume] = new ScrubStatus { CompletedUtc = (volume as DiskShardVolume)?.Label.LastScrubUtc };
             _Logging?.Info(_Header + StorageNodeId + " started with " + _Volumes.Count + " volume(s): " + String.Join(", ", _Volumes.Select(v => v.VolumeId + " at " + v.Path)));
             _Scan = Task.Run(() => Scan(_Stop.Token));
+            StorageNodeTelemetry.Add(this);
             foreach (DiskShardVolume volume in _Volumes.OfType<DiskShardVolume>()) _Background.Add(Task.Run(() => ScrubWhenDueAsync(volume, _Stop.Token)));
         }
 
@@ -372,6 +373,7 @@ namespace PepperX.StorageNode.Core.Services
         public async ValueTask DisposeAsync()
         {
             if (Interlocked.Exchange(ref _IsDisposed, 1) != 0) return;
+            StorageNodeTelemetry.Remove(this);
             await _Stop.CancelAsync().ConfigureAwait(false);
             _Background.Add(_Scan);
             foreach (Task task in _Background)
@@ -414,6 +416,7 @@ namespace PepperX.StorageNode.Core.Services
                 if (record != null && ReferenceEquals(_Inventory.Find(id), record)) ReportMissing(id, record.Volume!);
                 throw new StorageNodeException(StorageNodeErrorEnum.NotFound, "Shard " + Describe(id) + " is not on this storage node.");
             }
+            StorageNodeTelemetry.BytesRead.Add(content.Body.Length);
             if (content.Body is VerifiedBodyStream body)
                 body.Failed = error => Report(id, record?.Volume, error.InnerException is IOException ? FindingKindEnum.Unreadable : FindingKindEnum.Corrupt, error.Message);
             return content;

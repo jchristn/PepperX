@@ -1,6 +1,7 @@
 namespace PepperX.Core.Services
 {
     using System;
+    using System.Threading.Tasks;
     using PepperX.Core.Database;
     using PepperX.Core.Memory;
     using PepperX.Core.Settings;
@@ -11,7 +12,7 @@ namespace PepperX.Core.Services
     /// <summary>
     /// Everything that administrators can see and change of the storage, for REST, WebSocket, and MCP.
     /// </summary>
-    public sealed class StorageAdminServices
+    public sealed class StorageAdminServices : IAsyncDisposable
     {
         /// <summary>
         /// Controllers, storage nodes, and volumes.
@@ -50,7 +51,14 @@ namespace PepperX.Core.Services
             Topology = new StorageTopologyService(db, settings, nodeId, (storage as DistributedExtentStorageDriver)?.Cluster, memoryStore, logging);
             Policies = new ProtectionPolicyService(db, Topology, containers);
             Jobs = new StorageJobService(db, Topology, settings);
-            Health = new StorageHealthService(db, Topology, settings, maintenance);
+            Health = new StorageHealthService(db, Topology, settings, maintenance, logging);
+            if (settings.Telemetry.Enabled) Health.StartRefreshing();
+        }
+
+        /// <inheritdoc />
+        public ValueTask DisposeAsync()
+        {
+            return Health.DisposeAsync();
         }
     }
 }

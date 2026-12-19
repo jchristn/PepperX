@@ -111,7 +111,7 @@ Version numbers are not changed by any item. A release item proposes a version a
 | ST12 | Manifests, sidecars, exports, and multipart parts | ST6 | L | In progress |
 | ST13 | Rebuilding metadata from storage nodes | ST12 | M | Done on branch |
 | ST14 | Offline conversion from the legacy Disk driver | ST1, ST6, ST12 | M | Done on branch |
-| ST15 | Telemetry and Grafana | ST6 to ST11 | M | Not started |
+| ST15 | Telemetry and Grafana | ST6 to ST11 | M | Done on branch |
 | ST16 | Admin REST API, OpenAPI, Postman, SDKs, MCP | ST3, ST4, ST9, ST11, ST26 | L | In progress |
 | ST17 | Node dashboard | ST16, ST25 | L | Not started |
 | ST18 | Warden | ST16, ST25 | M | In progress |
@@ -969,7 +969,7 @@ Status: In progress · Depends on: ST6 · Size: L
 - [x] ST12.1 Decide whether expiry sidecars can become a header field; if not, small replicated objects.
 - [x] ST12.2 `_system` namespace for container manifests, function manifests, and backup exports.
 - [x] ST12.3 Multipart parts as distributed extents; part cleanup through the reclaimer.
-- [ ] ST12.4 `GetCapacityAsync` returns the cluster's usable capacity (raw capacity divided by the default policy's
+- [x] ST12.4 `GetCapacityAsync` returns the cluster's usable capacity (raw capacity divided by the default policy's
       overhead) and the raw figures; statistics and analytics show both.
 - [ ] ST12.5 Measure multipart complete; propose composite extents if the copy dominates.
 
@@ -980,6 +980,10 @@ Log:
 
 - 2026-12-19 (Claude): Expiry records, manifests, exports, and parts are system extents. An expiry record cannot be a header field, because expiry
   changes after the write. Open: capacity in statistics (ST12.4) and the cost of completing a multipart upload (ST12.5).
+- 2026-12-19 (Claude): Capacity is what clients can store (raw space divided by the overhead of the default policy), with the raw figures beside it
+  in the statistics and in storage health. Analytics records the usable figures only: the raw ones are in the cluster gauges. The capacity gauges
+  were missing in Durable mode and are back. Suites run: StorageTelemetry, StorageAdmin, AdminSurface, Analytics, RestApi and others, 104 of 104.
+  Open: ST12.5.
 
 ### ST13. Rebuilding metadata from storage nodes
 
@@ -1015,17 +1019,20 @@ Log:
 
 ### ST15. Telemetry and Grafana
 
-Status: Not started · Depends on: ST6 to ST11 · Size: M
+Status: Done on branch · Depends on: ST6 to ST11 · Size: M
 
-- [ ] ST15.1 Metrics and spans listed in [Telemetry](#telemetry).
-- [ ] ST15.2 Grafana dashboards; `docs/TELEMETRY.md` rows.
+- [x] ST15.1 Metrics and spans listed in [Telemetry](#telemetry).
+- [x] ST15.2 Grafana dashboards; `docs/TELEMETRY.md` rows.
 
 Acceptance: an on-call engineer can tell from Grafana alone which storage node made a write slow and how far repair has to
 go.
 
 Log:
 
-- (none yet)
+- 2026-12-19 (Claude): DistributedStorageTelemetry and more instruments on the PepperX.StorageNode meter; durations are in seconds with the same
+  buckets as elsewhere. Dashboards PepperX - Cluster and PepperX - Storage Nodes, and a new row in PepperX - Storage. A write has the stages plan,
+  encode, shards, and finish: waiting for the quorum and flushing are one wait for the controller, and the storage node's own flush histogram splits
+  them. New suite StorageTelemetry (3). Suites run: StorageTelemetry, Telemetry, LibraryTelemetry, StorageNode, 72 of 72.
 
 ### ST16. Admin REST API, OpenAPI, Postman, SDKs, MCP
 
@@ -1194,15 +1201,16 @@ says which is which.
 - [ ] ST24.3 Warden dashboard: `system/proxy` gains a node-type column and shows storage nodes (read-only; Switchboard
       never routes to them); a system **Storage** page mirrors ST17 for global administrators; `ROUTES.md` and
       `PARITY.md` updated.
-- [ ] ST24.4 Telemetry identity: resource attributes `service.name` (`pepperx-server` or `pepperx-storage`),
+- [x] ST24.4 Telemetry identity: resource attributes `service.name` (`pepperx-server` or `pepperx-storage`),
       `pepperx.node.role` (`controller` or `storage`), `pepperx.node.id`; W3C trace context from controller to storage
       node so one trace covers a write end to end; Loki labels by role.
-- [ ] ST24.5 Grafana: `pepperx-cluster.json` (node counts and health by role, data at risk, repair backlog, capacity by
+- [x] ST24.5 Grafana: `pepperx-cluster.json` (node counts and health by role, data at risk, repair backlog, capacity by
       domain), `pepperx-storage-nodes.json` (per storage node and volume: throughput, fsync latency, errors, scrub),
       role and node variables on the existing PepperX dashboards.
-- [ ] ST24.6 Provisioned Grafana alert rules (`docker/grafana/provisioning/alerting/`): storage node Down, data with no
-      redundancy left, repair backlog growing for 30 minutes, volume above 85% full, fsync p99 above 100 ms, orphan
-      sweeper failing, controller and storage node protocol version mismatch. Documented in `TELEMETRY.md`.
+- [x] ST24.6 Provisioned Grafana alert rules (`docker/grafana/provisioning/alerting/`): storage node Down, data with no
+      redundancy left, repair backlog growing for 30 minutes, volume above 85% full, fsync p99 above 100 ms, ~~orphan
+      sweeper failing, controller and storage node protocol version mismatch~~ data unavailable, repair blocked, a
+      volume that takes no writes, damage not repaired for an hour. Documented in `TELEMETRY.md`.
 - [ ] ST24.7 Playwright coverage for the Cluster and Storage pages in both dashboards; i18n in all six languages.
 
 Acceptance: from the dashboard alone an operator can tell how many controllers and storage nodes are healthy and which
@@ -1213,6 +1221,10 @@ Log:
 
 - 2026-12-19 (Claude): GET /v1.0/admin/cluster with version, protocols, background jobs, and the in-process storage node of each controller. SDKs
   and Postman follow with ST16.
+- 2026-12-19 (Claude): Role and node ID on every signal of both processes (Controller, StorageNode, as in the API); the service names stay PepperX
+  and PepperX.StorageNode, because existing dashboards select by them. One trace covers a write on the controller and on each storage node (tested).
+  Nine provisioned alerts. There is no orphan sweeper to alert on, and a storage node with another protocol version counts as down, which has an
+  alert. Open: the dashboards (ST24.2, ST24.3, ST24.7), and loading the alerts in a running Grafana (with ST21).
 
 ### ST25. UX design pass
 

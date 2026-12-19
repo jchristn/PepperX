@@ -391,6 +391,7 @@ services:
       # the PepperX and Switchboard folders compose.yaml provisions.
       - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./warden/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ./grafana/provisioning/alerting:/etc/grafana/provisioning/alerting:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
     depends_on:

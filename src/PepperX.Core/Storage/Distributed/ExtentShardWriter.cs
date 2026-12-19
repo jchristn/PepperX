@@ -17,6 +17,7 @@ namespace PepperX.Core.Storage.Distributed
     using PepperX.Core.Models;
     using PepperX.Core.Serialization;
     using PepperX.Core.Storage.Format;
+    using PepperX.Core.Telemetry;
     using PepperX.StorageNode.Core;
     using PepperX.StorageNode.Core.Enums;
     using PepperX.StorageNode.Core.Models;
@@ -63,6 +64,9 @@ namespace PepperX.Core.Storage.Distributed
             List<ShardUpload> uploads = new List<ShardUpload>(layout.ShardCount);
             List<Task> naming = new List<Task>();
             bool succeeded = false;
+            long started = Stopwatch.GetTimestamp();
+            TimeSpan encoding = TimeSpan.Zero;
+            TimeSpan sending = TimeSpan.Zero;
             try
             {
                 await first.FillAsync(request.Payload, token).ConfigureAwait(false);
@@ -82,6 +86,7 @@ namespace PepperX.Core.Storage.Distributed
                 }
                 if (!request.IsReplacement) naming.Add(_Shards.InsertPendingAsync(uploads.ConvertAll(upload => upload.Row), token));
 
+                DistributedStorageTelemetry.RecordWriteStage("plan", Stopwatch.GetElapsedTime(started).TotalSeconds);
                 ShardWriteOutcome outcome;
                 using (IncrementalHash sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
                 using (IncrementalHash md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5))
@@ -104,7 +109,9 @@ namespace PepperX.Core.Storage.Distributed
                         try
                         {
                             if (request.Limiter != null) await request.Limiter.WaitAsync((long)current.Length * layout.ShardCount / StripeMath.DataShardsOf(layout), token).ConfigureAwait(false);
+                            long mark = Stopwatch.GetTimestamp();
                             current.Encode(coder);
+                            encoding += Stopwatch.GetElapsedTime(mark);
                             foreach (ShardUpload upload in uploads)
                             {
                                 if (upload.IsAlive) upload.Current = SendAsync(request, upload, current, stripes == 0, candidates, naming, token);
@@ -117,7 +124,9 @@ namespace PepperX.Core.Storage.Distributed
                                 upload.BodyBytes += chunk.Length;
                                 upload.Hash?.AppendData(chunk.Span);
                             }
+                            mark = Stopwatch.GetTimestamp();
                             await SettleAsync(request, uploads, current, token).ConfigureAwait(false);
+                            sending += Stopwatch.GetElapsedTime(mark);
                         }
                         finally
                         {
@@ -137,10 +146,20 @@ namespace PepperX.Core.Storage.Distributed
                     request.Header.SizeBytes = size;
                     request.Header.Sha256 = Convert.ToHexStringLower(sha256.GetHashAndReset());
                     request.Header.Md5 = Convert.ToHexStringLower(md5.GetHashAndReset());
+                    long finishing = Stopwatch.GetTimestamp();
                     outcome = await FinishAsync(request, uploads, first, stripes, candidates, naming, token).ConfigureAwait(false);
+                    DistributedStorageTelemetry.RecordWriteStage("encode", encoding.TotalSeconds);
+                    DistributedStorageTelemetry.RecordWriteStage("shards", sending.TotalSeconds);
+                    DistributedStorageTelemetry.RecordWriteStage("finish", Stopwatch.GetElapsedTime(finishing).TotalSeconds);
                 }
+                DistributedStorageTelemetry.CountWrite(layout.Scheme.ToString(), uploads.TrueForAll(upload => upload.IsComplete) ? "full" : "degraded");
                 succeeded = true;
                 return outcome;
+            }
+            catch (StorageUnavailableException)
+            {
+                DistributedStorageTelemetry.CountWrite(layout.Scheme.ToString(), "refused");
+                throw;
             }
             finally
             {
@@ -341,6 +360,7 @@ namespace PepperX.Core.Storage.Distributed
                 return false;
             }
 
+            DistributedStorageTelemetry.CountWriteRetry();
             upload.Abandoned.Add(upload.Row);
             upload.Volume = next;
             upload.Row = RowOf(request, upload.Index, upload.Row.Generation + 1, next);

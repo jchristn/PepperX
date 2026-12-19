@@ -3,6 +3,7 @@ namespace PepperX.Core.Storage.Distributed
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
@@ -12,6 +13,7 @@ namespace PepperX.Core.Storage.Distributed
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
+    using PepperX.Core.Telemetry;
     using PepperX.StorageNode.Core;
     using PepperX.StorageNode.Core.Enums;
     using PepperX.StorageNode.Core.Models;
@@ -411,6 +413,7 @@ namespace PepperX.Core.Storage.Distributed
         private async Task EndAsync(StorageJob job, StorageJobStateEnum state, string? error, CancellationToken token)
         {
             if (!await _Jobs.FinishAsync(job.Id, state, error, token).ConfigureAwait(false)) return;
+            DistributedStorageTelemetry.CountJob(job.Kind, state);
             string text = _Header + job.Kind + " job " + job.Id + (job.VolumeId != null ? " of volume " + job.VolumeId : job.StorageNodeId != null ? " of storage node " + job.StorageNodeId : String.Empty) + " is " + state;
             if (state == StorageJobStateEnum.Failed) _Logging?.Warn(text + ": " + error);
             else _Logging?.Info(text);
@@ -624,15 +627,18 @@ namespace PepperX.Core.Storage.Distributed
 
         private async Task RunJobAsync(StorageJob job, CancellationToken token)
         {
+            long started = Stopwatch.GetTimestamp();
             try
             {
                 if (job.Kind == StorageJobKindEnum.Reprotect) await _Driver.ReprotectAsync(job.ExtentId!, _Limiter, token).ConfigureAwait(false);
                 else await _Driver.RestoreAsync(job.ExtentId!, _Limiter, token).ConfigureAwait(false);
                 await _Jobs.CompleteAsync(job.Id, _Cluster.ControllerId, token).ConfigureAwait(false);
+                DistributedStorageTelemetry.RecordJobExtent(job.Kind, Stopwatch.GetElapsedTime(started).TotalSeconds, true);
             }
             catch (Exception ex) when (!token.IsCancellationRequested)
             {
                 _Logging?.Debug(_Header + job.Kind + " of extent " + job.ExtentId + " failed: " + ex.Message);
+                DistributedStorageTelemetry.RecordJobExtent(job.Kind, Stopwatch.GetElapsedTime(started).TotalSeconds, false);
                 // What is lost is never given up: a storage node may come back, or a new one may join.
                 await _Jobs.FailAsync(job.Id, _Cluster.ControllerId, StorageWorkError.Of(ex), job.Kind == StorageJobKindEnum.Repair ? 0 : _MaxAttempts, token).ConfigureAwait(false);
             }

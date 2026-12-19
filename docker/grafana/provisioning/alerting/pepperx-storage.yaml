@@ -1,0 +1,265 @@
+# Alert rules for distributed storage. Grafana shows them under Alerting; to be told, add a contact point and a
+# notification policy there (labels: service=pepperx, severity=critical|warning). Described in docs/TELEMETRY.md.
+# Every controller reports the same cluster numbers, so the rules take the highest. No data is no alert: a node in
+# Memory mode has none of these metrics.
+
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: pepperx-storage
+    folder: PepperX
+    interval: 30s
+    rules:
+      - uid: pepperx-storage-node-down
+        title: Storage node down
+        condition: B
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: critical
+        annotations:
+          summary: '{{ $values.A.Value }} storage node(s) do not answer. Repair starts after Storage.Distributed.RepairDelaySeconds.'
+          description: 'GET /v1.0/admin/storage/nodes?state=Down'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'max(pepperx_storage_nodes{pepperx_state="down"})'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+      - uid: pepperx-extents-at-risk
+        title: Data without redundancy
+        condition: B
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: critical
+        annotations:
+          summary: '{{ $values.A.Value }} extents cannot lose another shard.'
+          description: 'GET /v1.0/admin/storage/health'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'max(pepperx_storage_extents{pepperx_state="at_risk"})'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+      - uid: pepperx-extents-unavailable
+        title: Data unavailable
+        condition: B
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: critical
+        annotations:
+          summary: '{{ $values.A.Value }} extents cannot be read. Bring storage nodes back.'
+          description: 'GET /v1.0/admin/storage/health'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'max(pepperx_storage_extents{pepperx_state="unavailable"})'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+      - uid: pepperx-repair-growing
+        title: Repair falls behind
+        condition: B
+        for: 30m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: warning
+        annotations:
+          summary: 'The repair backlog has grown for 30 minutes.'
+          description: 'Look at PepperX - Cluster; raise Storage.Distributed.RepairBytesPerSecond, or add storage nodes.'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: '(max(pepperx_storage_repair_extents) - max(pepperx_storage_repair_extents offset 30m)) and (max(pepperx_storage_repair_extents) > 0)'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+      - uid: pepperx-repair-blocked
+        title: Repair cannot go on
+        condition: B
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: warning
+        annotations:
+          summary: 'Repair is paused or blocked.'
+          description: 'Repair.PausedReason and Repair.BlockedReason in GET /v1.0/admin/storage/health'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'max(pepperx_storage_repair_paused)'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+      - uid: pepperx-volume-full
+        title: Volume nearly full
+        condition: B
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: warning
+        annotations:
+          summary: 'Volume {{ $labels.path }} of storage node {{ $labels.storage_node }} is {{ printf "%.0f" $values.A.Value }}% full.'
+          description: 'Add storage nodes or volumes, then plan a rebalance.'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: '100 * (1 - pepperx_storage_node_volume_free_bytes / clamp_min(pepperx_storage_node_volume_total_bytes, 1))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [85] }
+      - uid: pepperx-volume-unhealthy
+        title: Volume takes no writes
+        condition: B
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: critical
+        annotations:
+          summary: 'Volume {{ $labels.path }} of storage node {{ $labels.storage_node }} is read-only or failed.'
+          description: 'GET /v1.0/admin/storage/volumes'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: '1 - pepperx_storage_node_volume_healthy'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+      - uid: pepperx-flush-slow
+        title: Slow disk
+        condition: B
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: warning
+        annotations:
+          summary: 'Flushing on {{ $labels.service_instance_id }} takes over 100 ms (p99). Writes wait for it.'
+          description: 'PepperX - Storage Nodes'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'histogram_quantile(0.99, sum by (le, service_instance_id) (rate(pepperx_storage_node_flush_duration_bucket[5m])))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.1] }
+      - uid: pepperx-shards-corrupt
+        title: Damage not repaired
+        condition: B
+        for: 1h
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: warning
+        annotations:
+          summary: '{{ $values.A.Value }} damaged shards have not been repaired for an hour.'
+          description: 'GET /v1.0/admin/storage/health'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'max(pepperx_storage_shards_corrupt)'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }

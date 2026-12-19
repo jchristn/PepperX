@@ -12,6 +12,7 @@ namespace PepperX.Core.Storage.Distributed
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
+    using PepperX.Core.Telemetry;
     using PepperX.StorageNode.Core;
     using PepperX.StorageNode.Core.Enums;
     using PepperX.StorageNode.Core.Models;
@@ -160,6 +161,7 @@ namespace PepperX.Core.Storage.Distributed
                 if (late.IsCompletedSuccessfully) late.Result.Dispose();
                 else _Logging?.Debug("[ExtentShardReader] the other storage node of a hedged read failed: " + late.Exception?.InnerException?.Message);
             }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            DistributedStorageTelemetry.CountHedge(winner == two);
             return new KeyValuePair<ExtentShard, ShardContent>(winner == one ? first : second, await winner.ConfigureAwait(false));
         }
 
@@ -171,6 +173,7 @@ namespace PepperX.Core.Storage.Distributed
         {
             if (!(failure is StorageNodeException error)) return;
             ShardStateEnum state;
+            DistributedStorageTelemetry.CountReadFailover(error.Error == StorageNodeErrorEnum.ShardCorrupt || error.Error == StorageNodeErrorEnum.InvalidFrame ? "corrupt" : error.Error == StorageNodeErrorEnum.NotFound ? "missing" : "unavailable");
             if (error.Error == StorageNodeErrorEnum.ShardCorrupt || error.Error == StorageNodeErrorEnum.InvalidFrame) state = ShardStateEnum.Corrupt;
             else if (error.Error == StorageNodeErrorEnum.NotFound) state = ShardStateEnum.Missing;
             else return;

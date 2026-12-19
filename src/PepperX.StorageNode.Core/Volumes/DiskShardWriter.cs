@@ -3,6 +3,7 @@ namespace PepperX.StorageNode.Core.Volumes
     using System;
     using System.Buffers;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.IO;
     using System.Threading;
     using System.Threading.Tasks;
@@ -10,6 +11,7 @@ namespace PepperX.StorageNode.Core.Volumes
     using PepperX.StorageNode.Core.Enums;
     using PepperX.StorageNode.Core.Format;
     using PepperX.StorageNode.Core.Models;
+    using PepperX.StorageNode.Core.Telemetry;
 
     /// <summary>
     /// Writes a shard to a temp file, moves it into place, and flushes the file and its directory. A shard of one small chunk takes one
@@ -100,8 +102,10 @@ namespace PepperX.StorageNode.Core.Volumes
                 {
                     await FlushThreads.RunAsync(() =>
                     {
+                        long started = Stopwatch.GetTimestamp();
                         RandomAccess.FlushToDisk(file);
                         DirectorySync.Flush(Path.GetDirectoryName(_Final)!);
+                        StorageNodeTelemetry.FlushDuration.Record(Stopwatch.GetElapsedTime(started).TotalSeconds);
                     }).ConfigureAwait(false);
                 }
                 catch (IOException e)

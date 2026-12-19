@@ -3,6 +3,7 @@ namespace PepperX.StorageNode.Core.Volumes
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.IO;
     using System.Text.Json;
     using System.Threading;
@@ -11,6 +12,7 @@ namespace PepperX.StorageNode.Core.Volumes
     using PepperX.StorageNode.Core.Enums;
     using PepperX.StorageNode.Core.Format;
     using PepperX.StorageNode.Core.Models;
+    using PepperX.StorageNode.Core.Telemetry;
 
     /// <summary>
     /// A directory on a disk: <c>volume.json</c>, <c>shards/{xx}/{extentId}.{index}.{generation}.pxs</c>, and <c>tmp/</c>.
@@ -247,7 +249,9 @@ namespace PepperX.StorageNode.Core.Volumes
         {
             using (SafeFileHandle file = File.OpenHandle(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
             {
+                long started = Stopwatch.GetTimestamp();
                 RandomAccess.FlushToDisk(file);
+                StorageNodeTelemetry.FlushDuration.Record(Stopwatch.GetElapsedTime(started).TotalSeconds);
             }
         }
     }

@@ -4,6 +4,7 @@ namespace PepperX.Core.Storage.Distributed
     using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// Holds background work to a number of bytes per second, shared by all who use it.
@@ -53,6 +54,7 @@ namespace PepperX.Core.Storage.Distributed
                 _Next += (long)((double)bytes / Math.Max(1, _BytesPerSecond()) * Stopwatch.Frequency);
             }
             Interlocked.Add(ref _Total, bytes);
+            DistributedStorageTelemetry.CountJobBytes(bytes);
             if (wait > 0) await Task.Delay(TimeSpan.FromSeconds((double)wait / Stopwatch.Frequency), token).ConfigureAwait(false);
         }
     }

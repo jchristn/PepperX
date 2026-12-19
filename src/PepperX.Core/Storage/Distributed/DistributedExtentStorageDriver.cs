@@ -17,6 +17,7 @@ namespace PepperX.Core.Storage.Distributed
     using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Serialization;
+    using PepperX.Core.Services;
     using PepperX.Core.Storage.Format;
     using PepperX.Core.Telemetry;
     using PepperX.StorageNode.Core;
@@ -92,6 +93,11 @@ namespace PepperX.Core.Storage.Distributed
         public async Task InitializeAsync(CancellationToken token = default)
         {
             await Cluster.StartAsync(token).ConfigureAwait(false);
+            PepperXTelemetry.SetStorageCapacityProvider(() =>
+            {
+                StorageCapacity capacity = GetCapacity();
+                return new StorageCapacitySnapshot(capacity.TotalBytes, capacity.FreeBytes);
+            });
             if (Cluster.Settings.RunBackgroundJobs) _Deleter.Start();
         }
 
@@ -398,6 +404,11 @@ namespace PepperX.Core.Storage.Distributed
         /// <inheritdoc />
         public Task<StorageCapacity> GetCapacityAsync(CancellationToken token = default)
         {
+            return Task.FromResult(GetCapacity());
+        }
+
+        private StorageCapacity GetCapacity()
+        {
             long total = 0;
             long free = 0;
             foreach (TopologyVolume volume in Cluster.Topology.Volumes.Values)
@@ -406,7 +417,9 @@ namespace PepperX.Core.Storage.Distributed
                 total += volume.Record.TotalBytes;
                 if (volume.IsWritable) free += volume.Record.FreeBytes;
             }
-            return Task.FromResult(new StorageCapacity(total, free));
+            // What clients can store: an object of the default policy takes this many times its size.
+            double overhead = Math.Max(1, ProtectionPolicyService.OverheadOf(Cluster.Topology.DefaultPolicy));
+            return new StorageCapacity((long)(total / overhead), (long)(free / overhead)) { RawTotalBytes = total, RawFreeBytes = free };
         }
 
         /// <inheritdoc />

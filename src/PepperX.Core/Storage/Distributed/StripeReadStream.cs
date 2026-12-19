@@ -3,11 +3,13 @@ namespace PepperX.Core.Storage.Distributed
     using System;
     using System.Buffers;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.IO;
     using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Models;
+    using PepperX.Core.Telemetry;
     using PepperX.StorageNode.Core;
     using PepperX.StorageNode.Core.Enums;
     using PepperX.StorageNode.Core.Models;
@@ -186,6 +188,7 @@ namespace PepperX.Core.Storage.Distributed
 
         private async Task<bool> DecodeAsync(int stripe, List<int> lost, HashSet<int> loaded, CancellationToken token)
         {
+            long started = Stopwatch.GetTimestamp();
             int length = StripeMath.ChunkLengthOf(_Layout, _Extent.SizeBytes, stripe, _Layout.DataShards);
             // A data chunk that the last stripe does not reach is all zeros, and needs no storage node.
             for (int i = 0; i < _Layout.DataShards; i++)
@@ -211,6 +214,7 @@ namespace PepperX.Core.Storage.Distributed
             List<ReadOnlyMemory<byte>> have = sources.ConvertAll(index => (ReadOnlyMemory<byte>)BufferOf(index).AsMemory(0, length));
             List<Memory<byte>> results = lost.ConvertAll(index => BufferOf(index).AsMemory(0, length));
             ExtentShardWriter.CoderOf(_Layout).Recover(sources, have, lost, results);
+            DistributedStorageTelemetry.RecordDecode(Stopwatch.GetElapsedTime(started).TotalSeconds);
             return true;
         }
 

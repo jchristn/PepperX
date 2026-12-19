@@ -35,6 +35,12 @@ limits_config:
   allow_structured_metadata: true
   volume_enabled: true
   retention_period: 168h
+  # Besides the defaults (service_name, service_instance_id), pick log lines by controller or storage node.
+  otlp_config:
+    resource_attributes:
+      attributes_config:
+        - action: index_label
+          attributes: [pepperx.node.role]
 
 analytics:
   reporting_enabled: false

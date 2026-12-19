@@ -547,6 +547,7 @@ namespace PepperX.Server
             _Sweeper?.Dispose();
             _Retention?.Dispose();
             _Janitor?.Dispose();
+            if (StorageAdmin != null) await StorageAdmin.DisposeAsync().ConfigureAwait(false);
             if (_Maintenance != null)
             {
                 await _Maintenance.DisposeAsync().ConfigureAwait(false);
