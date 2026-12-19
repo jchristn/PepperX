@@ -99,8 +99,10 @@ namespace Test.Shared
                 string root = StorageTestHelper.NewRoot();
                 try
                 {
-                    ServiceStack stack = await ServiceStack.CreateAsync(driver, root, mode, null, ct).ConfigureAwait(false);
-                    await body(stack, ct).ConfigureAwait(false);
+                    using (ServiceStack stack = await ServiceStack.CreateAsync(driver, root, mode, null, ct).ConfigureAwait(false))
+                    {
+                        await body(stack, ct).ConfigureAwait(false);
+                    }
                 }
                 finally
                 {
@@ -167,8 +169,8 @@ namespace Test.Shared
                 Key = key,
                 SizeBytes = sizeBytes,
                 Sha256 = new string('0', 64),
-                StorageDriver = StorageDriverTypeEnum.Disk,
-                StorageLocation = containerId + "/xx/" + IdGenerator.GenerateExtentId() + ".pxe",
+                StorageDriver = StorageDriverTypeEnum.Distributed,
+                StorageLocation = containerId + "/" + IdGenerator.GenerateExtentId(),
                 HasMetadataObject = false
             };
             if (labels != null) extent.Labels = labels;

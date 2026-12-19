@@ -217,7 +217,7 @@ namespace Test.Shared.Suites
                 await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Durable, false, true, false, false, settings =>
                 {
                     settings.Database = TestEnvironment.SettingsFor(dbName);
-                    settings.Storage.Disk.RootDirectory = root;
+                    TestStorage.HostInProcess(settings, root);
                 }, ct).ConfigureAwait(false))
                 {
                     foreach (string text in texts)

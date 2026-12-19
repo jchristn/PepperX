@@ -14,7 +14,7 @@ namespace PepperX.Core.Storage
     /// <see cref="ExtentStorageDriverExtensions.For(IExtentStorageDriver, Extent)"/>, so that the extent is served by the driver that wrote it.
     /// Thread-safe: the set of drivers is fixed at construction.
     /// </summary>
-    public sealed class ExtentStorageDriverRegistry : IExtentStorageDriver
+    public sealed class ExtentStorageDriverRegistry : IExtentStorageDriver, IAsyncDisposable
     {
         #region Public-Members
 
@@ -114,6 +114,15 @@ namespace PepperX.Core.Storage
         public Task<ExtentPayloadStream> OpenReadRangeAsync(string location, long offset, long count, CancellationToken token = default) => _Write.OpenReadRangeAsync(location, offset, count, token);
 
         /// <inheritdoc />
+        public bool DeletesWithRow => _Write.DeletesWithRow;
+
+        /// <inheritdoc />
+        public void ExtentsDeleted()
+        {
+            foreach (IExtentStorageDriver driver in _Drivers) driver.ExtentsDeleted();
+        }
+
+        /// <inheritdoc />
         public Task<bool> DeleteAsync(string location, CancellationToken token = default) => _Write.DeleteAsync(location, token);
 
         /// <inheritdoc />
@@ -211,6 +220,15 @@ namespace PepperX.Core.Storage
 
         /// <inheritdoc />
         public Task<int> CleanupOrphanedPartsAsync(TimeSpan olderThan, IReadOnlyCollection<string> knownUploadIds, CancellationToken token = default) => _Write.CleanupOrphanedPartsAsync(olderThan, knownUploadIds, token);
+
+        /// <inheritdoc />
+        public async ValueTask DisposeAsync()
+        {
+            foreach (IExtentStorageDriver driver in _Drivers)
+            {
+                if (driver is IAsyncDisposable disposable) await disposable.DisposeAsync().ConfigureAwait(false);
+            }
+        }
 
         #endregion
 

@@ -73,6 +73,31 @@ namespace PepperX.Core
         public const string BackupIdPrefix = "bkp_";
 
         /// <summary>
+        /// Protection policy identifier prefix.
+        /// </summary>
+        public const string ProtectionPolicyIdPrefix = "pol_";
+
+        /// <summary>
+        /// Storage job identifier prefix.
+        /// </summary>
+        public const string StorageJobIdPrefix = "job_";
+
+        /// <summary>
+        /// Rebalance plan identifier prefix.
+        /// </summary>
+        public const string RebalancePlanIdPrefix = "rbp_";
+
+        /// <summary>
+        /// Rebalance move identifier prefix.
+        /// </summary>
+        public const string RebalanceMoveIdPrefix = "rbm_";
+
+        /// <summary>
+        /// Identifier of the protection policy that exists from the start.
+        /// </summary>
+        public const string DefaultProtectionPolicyId = "pol_default";
+
+        /// <summary>
         /// Total length, including prefix, of generated identifiers.
         /// </summary>
         public const int IdLength = 24;

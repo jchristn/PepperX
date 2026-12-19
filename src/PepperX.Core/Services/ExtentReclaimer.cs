@@ -174,6 +174,7 @@ namespace PepperX.Core.Services
                     return destroyed + await ReclaimManyAsync(next, token).ConfigureAwait(false);
                 }
                 destroyed += batch.Destroyed.Count;
+                _Storage.ExtentsDeleted();
                 await MarkForBackupsOnlyAsync(batch.ForBackupsOnly, token).ConfigureAwait(false);
                 destroyed += await ReclaimManyAsync(batch.Declined.ConvertAll(id => byId[id]), token).ConfigureAwait(false);
                 next = batch.Released;
@@ -297,12 +298,15 @@ namespace PepperX.Core.Services
                         item.Value.TrySetException(ex);
                     }
                 }
+                _Storage.ExtentsDeleted();
             }
         }
 
         private async Task DestroyFilesAsync(Extent row, CancellationToken token)
         {
-            if (OwnsFile(row)) await _Storage.For(row).DeleteAsync(row.StorageLocation, token).ConfigureAwait(false);
+            if (!OwnsFile(row)) return;
+            IExtentStorageDriver driver = _Storage.For(row);
+            if (!driver.DeletesWithRow) await driver.DeleteAsync(row.StorageLocation, token).ConfigureAwait(false);
         }
 
         #endregion

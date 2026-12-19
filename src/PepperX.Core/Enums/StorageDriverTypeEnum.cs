@@ -6,7 +6,8 @@ namespace PepperX.Core.Enums
     public enum StorageDriverTypeEnum
     {
         /// <summary>
-        /// Local (or shared-mount) filesystem storage. Used in Durable mode.
+        /// Files on a file system that every controller mounts. Earlier versions used it. A controller no longer runs with it;
+        /// <c>convert-storage</c> reads it.
         /// </summary>
         Disk,
 
@@ -14,6 +15,11 @@ namespace PepperX.Core.Enums
         /// Process memory. Used in Memory mode (single node, no persistence) together with
         /// <see cref="DatabaseTypeEnum.Memory"/>.
         /// </summary>
-        Memory
+        Memory,
+
+        /// <summary>
+        /// Shards on storage nodes, one of them inside the controller when there are no others. Used in Durable mode.
+        /// </summary>
+        Distributed
     }
 }

@@ -8,6 +8,7 @@ namespace PepperX.Core.Settings
     using PepperX.Core.Enums;
     using PepperX.Core.Serialization;
     using PepperX.Core.Storage.Disk;
+    using PepperX.StorageNode.Core.Settings;
 
     /// <summary>
     /// Loads, persists, and environment-overrides <see cref="PepperXSettings"/>. Loading order is: JSON file
@@ -164,6 +165,8 @@ namespace PepperX.Core.Settings
             string? storageRoot = Environment.GetEnvironmentVariable("PEPPERX_STORAGE_ROOT");
             if (!String.IsNullOrEmpty(storageRoot)) settings.Storage.Disk.RootDirectory = storageRoot;
 
+            ApplyDistributedOverrides(settings.Storage.Distributed);
+
             string? nodeId = Environment.GetEnvironmentVariable("PEPPERX_NODE_ID");
             if (!String.IsNullOrEmpty(nodeId)) settings.Cluster.NodeId = nodeId;
 
@@ -268,6 +271,53 @@ namespace PepperX.Core.Settings
         }
 
         #region Private-Methods
+
+        private static void ApplyDistributedOverrides(DistributedStorageSettings distributed)
+        {
+            distributed.Seeds = OverrideList("PEPPERX_STORAGE_SEEDS", distributed.Seeds);
+            string? clusterKey = Environment.GetEnvironmentVariable("PEPPERX_STORAGE_CLUSTER_KEY");
+            if (!String.IsNullOrEmpty(clusterKey)) distributed.ClusterKey = clusterKey;
+            string? caFile = Environment.GetEnvironmentVariable("PEPPERX_STORAGE_CA_CERTIFICATE_FILE");
+            if (!String.IsNullOrEmpty(caFile)) distributed.CaCertificateFile = caFile;
+            distributed.WriteTimeoutMs = (int)OverrideStrict("PEPPERX_STORAGE_WRITE_TIMEOUT_MS", distributed.WriteTimeoutMs, 1000, 600000);
+            distributed.HedgeAfterMs = (int)OverrideStrict("PEPPERX_STORAGE_HEDGE_AFTER_MS", distributed.HedgeAfterMs, 0, 10000);
+            distributed.StorageNodeHealthIntervalSeconds = (int)OverrideStrict("PEPPERX_STORAGE_HEALTH_INTERVAL_SECONDS", distributed.StorageNodeHealthIntervalSeconds, 1, 60);
+            distributed.StorageNodeSuspectAfterSeconds = (int)OverrideStrict("PEPPERX_STORAGE_SUSPECT_AFTER_SECONDS", distributed.StorageNodeSuspectAfterSeconds, 5, 600);
+            distributed.StorageNodeDownAfterSeconds = (int)OverrideStrict("PEPPERX_STORAGE_DOWN_AFTER_SECONDS", distributed.StorageNodeDownAfterSeconds, 10, 3600);
+            distributed.RepairDelaySeconds = (int)OverrideStrict("PEPPERX_STORAGE_REPAIR_DELAY_SECONDS", distributed.RepairDelaySeconds, 0, 86400);
+            distributed.RepairConcurrency = (int)OverrideStrict("PEPPERX_STORAGE_REPAIR_CONCURRENCY", distributed.RepairConcurrency, 1, 256);
+            distributed.RepairBytesPerSecond = OverrideStrict("PEPPERX_STORAGE_REPAIR_BYTES_PER_SECOND", distributed.RepairBytesPerSecond, 1048576, 10737418240);
+            distributed.OrphanGraceSeconds = (int)OverrideStrict("PEPPERX_STORAGE_ORPHAN_GRACE_SECONDS", distributed.OrphanGraceSeconds, 3600, 2592000);
+            distributed.RebalanceTolerancePercent = (int)OverrideStrict("PEPPERX_STORAGE_REBALANCE_TOLERANCE_PERCENT", distributed.RebalanceTolerancePercent, 1, 50);
+            distributed.VolumeErrorLimit = (int)OverrideStrict("PEPPERX_STORAGE_VOLUME_ERROR_LIMIT", distributed.VolumeErrorLimit, 1, 10000);
+            distributed.RunBackgroundJobs = OverrideBool("PEPPERX_STORAGE_RUN_BACKGROUND_JOBS", distributed.RunBackgroundJobs);
+
+            InProcessStorageNodeSettings inProcess = distributed.InProcessStorageNode;
+            string? storageNodeId = Environment.GetEnvironmentVariable("PEPPERX_STORAGE_IN_PROCESS_STORAGE_NODE_ID");
+            if (!String.IsNullOrEmpty(storageNodeId)) inProcess.StorageNodeId = storageNodeId;
+            List<string> paths = OverridePaths("PEPPERX_STORAGE_VOLUMES");
+            if (paths.Count > 0) inProcess.Volumes = paths.ConvertAll(path => inProcess.Volumes.Find(volume => volume.Path == path) ?? new StorageVolumeSettings { Path = path });
+            foreach (string path in OverridePaths("PEPPERX_STORAGE_INITIALIZE_VOLUMES"))
+            {
+                StorageVolumeSettings? volume = inProcess.Volumes.Find(candidate => candidate.Path == path);
+                if (volume == null) throw new ArgumentException("PEPPERX_STORAGE_INITIALIZE_VOLUMES '" + path + "' is not valid: use paths that are in Storage.Distributed.InProcessStorageNode.Volumes.");
+                volume.Initialize = true;
+            }
+        }
+
+        private static List<string> OverridePaths(string variable)
+        {
+            string value = Environment.GetEnvironmentVariable(variable) ?? String.Empty;
+            return value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        }
+
+        private static long OverrideStrict(string variable, long current, long minimum, long maximum)
+        {
+            string? value = Environment.GetEnvironmentVariable(variable)?.Trim();
+            if (String.IsNullOrEmpty(value)) return current;
+            if (Int64.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long parsed) && parsed >= minimum && parsed <= maximum) return parsed;
+            throw new ArgumentException(variable + " '" + value + "' is not valid: use a whole number from " + minimum + " to " + maximum + ".");
+        }
 
         private static string ResolvePath(string? path)
         {

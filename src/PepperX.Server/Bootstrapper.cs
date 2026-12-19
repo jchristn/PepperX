@@ -13,6 +13,7 @@ namespace PepperX.Server
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
+    using PepperX.Core.Storage.Distributed;
     using PepperX.Server.Services;
     using SyslogLogging;
 
@@ -32,7 +33,7 @@ namespace PepperX.Server
         {
             get
             {
-                return "PepperX cannot rehydrate: Memory mode keeps no extent files or database to rebuild from (set Storage.Driver to Disk and Database.Type to Postgresql for Durable mode).";
+                return "PepperX cannot rehydrate: Memory mode keeps no extent files or database to rebuild from (set Storage.Driver to Distributed and Database.Type to Postgresql for Durable mode).";
             }
         }
 
@@ -135,9 +136,10 @@ namespace PepperX.Server
             }
 
             IMetadataDatabaseDriver db = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(settings.Database, logging).ConfigureAwait(false);
+            DistributedExtentStorageDriver? storage = null;
             try
             {
-                IExtentStorageDriver storage = await ExtentStorageDriverFactory.CreateAndInitializeAsync(settings.Storage).ConfigureAwait(false);
+                storage = await ExtentStorageDriverFactory.CreateDistributedAsync(settings.Storage, db, "rehydrate-" + Environment.MachineName, logging).ConfigureAwait(false);
 
                 if (!String.IsNullOrEmpty(fromBackup))
                 {
@@ -156,8 +158,14 @@ namespace PepperX.Server
                 Console.WriteLine(serializer.SerializeJson(report, true));
                 return report.Success ? 0 : 1;
             }
+            catch (InvalidOperationException ex) when (storage == null)
+            {
+                Console.Error.WriteLine("PepperX cannot rehydrate: " + ex.Message);
+                return 2;
+            }
             finally
             {
+                if (storage != null) await storage.DisposeAsync().ConfigureAwait(false);
                 await db.DisposeAsync().ConfigureAwait(false);
             }
         }

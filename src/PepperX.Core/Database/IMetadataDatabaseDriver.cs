@@ -76,6 +76,31 @@ namespace PepperX.Core.Database
         IBackupMethods? Backups => null;
 
         /// <summary>
+        /// Rows that name shards, or null when extents are not kept on storage nodes.
+        /// </summary>
+        IExtentShardMethods? Shards => null;
+
+        /// <summary>
+        /// Storage nodes, volumes, and protection policies, or null when extents are not kept on storage nodes.
+        /// </summary>
+        IStorageClusterMethods? StorageCluster => null;
+
+        /// <summary>
+        /// Background work on stored data. Null in Memory mode.
+        /// </summary>
+        IStorageJobMethods? StorageJobs => null;
+
+        /// <summary>
+        /// Rebalance plans. Null in Memory mode.
+        /// </summary>
+        IRebalanceMethods? Rebalance => null;
+
+        /// <summary>
+        /// Comparison of storage nodes with the rows, and protection summary. Null in Memory mode.
+        /// </summary>
+        IStorageAuditMethods? StorageAudit => null;
+
+        /// <summary>
         /// Initialize the driver: open the connection pool and apply pending migrations.
         /// </summary>
         /// <param name="token">Cancellation token.</param>

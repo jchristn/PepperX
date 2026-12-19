@@ -66,7 +66,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <summary>
         /// Drop the intent row of a write whose file was already removed.
         /// </summary>
-        internal const string DiscardPending = "DELETE FROM extents WHERE id = @id AND state = 'Pending';";
+        internal const string DiscardPending = "SELECT pepperx_release_shards(ARRAY(SELECT id FROM extents WHERE id = @id AND state = 'Pending')::varchar[]); DELETE FROM extents WHERE id = @id AND state = 'Pending';";
 
         /// <summary>
         /// Remove rows the same transaction created and tombstoned. Parameter <c>@ids</c>.
@@ -128,7 +128,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// Drop the read leases of several rows, then the rows (see <see cref="DeleteRow"/>). Parameter <c>@ids</c>.
         /// </summary>
         internal const string DeleteRows =
-            "DELETE FROM extent_read_leases WHERE extent_id = ANY(@ids); SELECT set_config('synchronous_commit', 'off', true); DELETE FROM extents WHERE id = ANY(@ids);";
+            "DELETE FROM extent_read_leases WHERE extent_id = ANY(@ids); SELECT pepperx_release_shards(@ids::varchar[]); SELECT set_config('synchronous_commit', 'off', true); DELETE FROM extents WHERE id = ANY(@ids);";
 
         /// <summary>
         /// Whether a backup or a restored row references the extent.
@@ -149,7 +149,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// Drop a reclaimed row (member rows cascade). The commit does not wait for the WAL flush: if a database crash
         /// brings the row back it is still not live, and the janitor reclaims it again.
         /// </summary>
-        internal const string DeleteRow = "DELETE FROM extents WHERE id = @id RETURNING set_config('synchronous_commit', 'off', true);";
+        internal const string DeleteRow = "SELECT pepperx_release_shards(ARRAY[@id]::varchar[]); DELETE FROM extents WHERE id = @id RETURNING set_config('synchronous_commit', 'off', true);";
 
         /// <summary>
         /// Release the current snapshot of a structured value that is going away; the column list is appended by

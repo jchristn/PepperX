@@ -683,7 +683,7 @@ namespace Test.Shared.Suites
                     try
                     {
                         await ExpectFailureAsync(engine, n.Context, ct, "SET", "s", "never committed");
-                        Check.True(file != null && await n.Stack1.Storage.ExistsAsync(file, ct), "the file is there while PostgreSQL is down");
+                        Check.True(file != null && TestStorage.FilesOf(n.Stack1.Settings.Storage.Disk.RootDirectory, n.Stack1.Storage.ExtentIdOf(file)).Length == 1, "the file is there while PostgreSQL is down");
                     }
                     finally
                     {

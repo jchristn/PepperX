@@ -180,7 +180,7 @@ namespace Test.Shared
             {
                 settings.Database = TestEnvironment.SettingsFor(dbName);
             }
-            settings.Storage.Disk.RootDirectory = root;
+            TestStorage.HostInProcess(settings, root);
             settings.Rest.Hostname = "127.0.0.1";
             settings.Rest.Port = port;
             settings.S3.Enabled = enableS3;

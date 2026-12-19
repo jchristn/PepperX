@@ -1,7 +1,6 @@
 namespace Test.Shared.Suites
 {
     using System;
-    using System.Buffers.Binary;
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.IO;
@@ -193,17 +192,16 @@ namespace Test.Shared.Suites
                         }, ct);
                     }),
 
-                    Case("T-DSN-14", "A version 1 reader (simulated) would skip version 2 files", async (stack, root, ct) =>
+                    Case("T-DSN-14", "Strings have format version 1, and structured values version 2", async (stack, root, ct) =>
                     {
                         ContainerResponse c = await DurableTestHelper.NewContainerAsync(stack, ct);
                         ObjectWriteResponse s = await stack.Writes.WriteAsync(c.Name, "s", new MemoryStream(Encoding.UTF8.GetBytes("v")), "text/plain", null, null, null, false, ct);
                         Extent h = await DurableTestHelper.SeedAsync(stack.Db, c.Id, "h", DurableTestHelper.Hash("a", "1"), ct);
                         using (StructuredSnapshotWriter writer = DurableTestHelper.Writer(stack, 0)) await writer.WriteSnapshotAsync(h.Id, ct);
 
-                        // v0.1.x rejects any prefix version above 1 as unsupported, so it skips (and reports) every
-                        // structured snapshot while still reading strings, which stay at version 1.
-                        Check.Equal(1, PrefixVersion(root, (await stack.Db.Extents.ReadByIdAsync(s.ExtentId, ct))!.StorageLocation), "strings stay version 1");
-                        Check.Equal(2, PrefixVersion(root, (await stack.Db.Extents.ReadByIdAsync(h.Id, ct))!.StorageLocation), "structured snapshots are version 2");
+                        // The reader of a value goes by this version.
+                        Check.Equal(1, (await stack.Storage.ReadHeaderAsync((await stack.Db.Extents.ReadByIdAsync(s.ExtentId, ct))!.StorageLocation, ct)).FormatVersion, "strings stay version 1");
+                        Check.Equal(2, (await stack.Storage.ReadHeaderAsync((await stack.Db.Extents.ReadByIdAsync(h.Id, ct))!.StorageLocation, ct)).FormatVersion, "structured snapshots are version 2");
                     }),
 
                     Case("T-DSN-15", "Deleting a value removes its snapshot", async (stack, root, ct) =>
@@ -623,17 +621,7 @@ namespace Test.Shared.Suites
 
         private static string PathOf(string root, string location)
         {
-            return Path.Combine(root, location.Replace('/', Path.DirectorySeparatorChar));
-        }
-
-        private static int PrefixVersion(string root, string location)
-        {
-            byte[] prefix = new byte[6];
-            using (FileStream fs = File.OpenRead(PathOf(root, location)))
-            {
-                fs.ReadExactly(prefix, 0, 6);
-            }
-            return BinaryPrimitives.ReadUInt16LittleEndian(prefix.AsSpan(4, 2));
+            return TestStorage.PathOf(root, location);
         }
 
         #endregion

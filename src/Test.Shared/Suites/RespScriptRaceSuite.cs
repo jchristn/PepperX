@@ -1185,7 +1185,7 @@ namespace Test.Shared.Suites
             string root = server.Settings!.Storage.Disk.RootDirectory;
             await OkAsync(client, "SET", "before", "x").ConfigureAwait(false);
             await client.CommandAsync("SETRANGE", "committed", "1048575", "c").ConfigureAwait(false);
-            int files = Files(root, ".pxe").Length;
+            int files = TestStorage.FilesOf(root).Length;
             foreach (string[] command in new string[][]
             {
                 new string[] { "SETRANGE", "k#", "1048576", "x" },
@@ -1213,7 +1213,7 @@ namespace Test.Shared.Suites
                     engine.BeforeCommitHook = null;
                     if (round == 1) continue;
                     Check.Equal(":2\r\n", await client.CommandAsync("DBSIZE").ConfigureAwait(false), mark + ", keys after the undo");
-                    Check.Equal(files, Files(root, ".pxe").Length, mark + ", files after the undo");
+                    Check.Equal(files, TestStorage.FilesOf(root).Length, mark + ", files after the undo");
                 }
                 Console.WriteLine("T-SRAC-17: 300 x " + mark + ": the live heap grew by " + ((live - before) / 1048576) + " MiB");
                 Check.True(live - before < 120L * 1024 * 1024, mark + ": the live heap grew by " + ((live - before) / 1048576) + " MiB");
@@ -1221,8 +1221,8 @@ namespace Test.Shared.Suites
                 string length = command[0] == "COPY" ? ":1048576\r\n" : command[0] == "APPEND" ? ":1048876\r\n" : ":1048577\r\n";
                 Check.Equal(length, await client.CommandAsync("STRLEN", command[0] == "COPY" ? "k0" : first).ConfigureAwait(false), mark + ", length");
                 await client.CommandAsync("EVAL", "for i = 0, 299 do redis.call('del', 'k' .. i) end redis.call('del', 'one')", "0").ConfigureAwait(false);
-                for (int i = 0; i < 400 && Files(root, ".pxe").Length != files; i++) await Task.Delay(50, token).ConfigureAwait(false);
-                Check.Equal(files, Files(root, ".pxe").Length, mark + ", files at the end");
+                for (int i = 0; i < 400 && TestStorage.FilesOf(root).Length != files; i++) await Task.Delay(50, token).ConfigureAwait(false);
+                Check.Equal(files, TestStorage.FilesOf(root).Length, mark + ", files at the end");
             }
 
             // Values that are in their files already are still there for later commands.
@@ -1257,12 +1257,7 @@ namespace Test.Shared.Suites
             Check.Equal("$5\r\nshort\r\n", await client.CommandAsync("GET", "k8").ConfigureAwait(false), "k8");
             Check.Equal("*2\r\n:0\r\n:0\r\n", await client.CommandAsync("EVAL", "return {redis.call('exists', 'k3'), redis.call('exists', 'k6')}", "0").ConfigureAwait(false), "k3 and k6");
             Check.Equal(":101\r\n", await client.CommandAsync("DBSIZE").ConfigureAwait(false), "keys");
-            Check.Equal(101, Files(root, ".pxe").Length, "files");
-        }
-
-        private static string[] Files(string root, string extension)
-        {
-            return Directory.GetFiles(root, "*" + extension, SearchOption.AllDirectories);
+            Check.Equal(101, TestStorage.FilesOf(root).Length, "files");
         }
 
         private static long LiveBytes()
@@ -1578,10 +1573,10 @@ namespace Test.Shared.Suites
                 Console.WriteLine("T-SRAC-19: " + way + ": reply after " + Stopwatch.GetElapsedTime(start).TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture) + " ms, the live heap grew by " + ((live - before) / 1048576) + " MiB");
                 Check.True(live - before < 8L * 1024 * 1024, way + ": the live heap grew by " + ((live - before) / 1048576) + " MiB");
                 Check.Equal(2L, await DeletingAsync(server, token).ConfigureAwait(false), way + ": rows that are being read");
-                int files = Files(root, ".pxe").Length;
+                int files = TestStorage.FilesOf(root).Length;
                 await using (NpgsqlCommand done = database.CreateCommand("DELETE FROM extent_read_leases;")) await done.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                 Check.Equal(0L, await LeftAsync(server, token).ConfigureAwait(false), way + ": rows left after the last reader");
-                Check.True(Files(root, ".pxe").Length < files, way + ": the files are gone");
+                Check.True(TestStorage.FilesOf(root).Length < files, way + ": the files are gone");
                 Check.Equal(":1500000\r\n", await client.CommandAsync("STRLEN", "v24").ConfigureAwait(false), way + ", a value");
             }
         }
@@ -1676,7 +1671,7 @@ namespace Test.Shared.Suites
 
         private static string Files(string root)
         {
-            return String.Join("\n", Directory.GetFiles(root, "*", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal));
+            return String.Join("\n", TestStorage.FilesOf(root).OrderBy(f => f, StringComparer.Ordinal));
         }
 
         #endregion

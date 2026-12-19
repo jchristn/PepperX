@@ -1,0 +1,262 @@
+namespace Test.Shared.Suites
+{
+    using System;
+    using System.Collections.Generic;
+    using System.IO;
+    using System.Linq;
+    using System.Security.Cryptography;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Models;
+    using PepperX.StorageNode.Core.Enums;
+    using PepperX.StorageNode.Core.Models;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// Repair of lost and damaged shards (STORAGE_BACKEND_PLAN.md, ST9 and ST10).
+    /// </summary>
+    public static class RepairSuite
+    {
+        private const string _Suite = "Repair";
+        private const int _Chunk = 65536;
+
+        /// <summary>
+        /// Build the suite.
+        /// </summary>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build()
+        {
+            List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>
+            {
+                Case("LostCopies", "A storage node that stays down is repaired after the delay, and not before", ct => LostNodesAsync(5, 1, Copies(3), 3, ct)),
+                Case("LostCoded", "Two lost storage nodes of an erasure-coded cluster are rebuilt", ct => LostNodesAsync(8, 2, StorageClusterHarness.ErasureCoding(4, 2), 6, ct)),
+                Case("Returned", "A storage node that returns during repair ends it, and no shard is in two places", ReturnedAsync),
+                Case("Degraded", "A write that could not place every shard is completed later", DegradedAsync),
+                Case("Corrupt", "A shard found corrupt by a read or a scrub is replaced, and the old file goes", CorruptAsync),
+                Case("Paused", "Repair waits while more than half of the storage nodes are down", PausedAsync),
+                Case("Blocked", "Repair without a free host says why, goes on trying, and succeeds when there is one", BlockedAsync),
+                Case("Reader", "A reader of a shard that is replaced meanwhile gets every byte", ReaderAsync),
+                Case("Deleted", "An extent deleted while its repair is queued leaves nothing", DeletedAsync)
+            };
+            return new TestSuiteDescriptor(_Suite, "Repair of stored data (ST9, ST10)", cases);
+        }
+
+        private static TestCaseDescriptor Case(string id, string name, Func<CancellationToken, Task> run)
+        {
+            return new TestCaseDescriptor(_Suite, id, name, run);
+        }
+
+        private static ProtectionPolicy Copies(int copies)
+        {
+            return new ProtectionPolicy { Copies = copies, MinWriteShards = copies / 2 + 1, ChunkBytes = _Chunk };
+        }
+
+        private static async Task<Dictionary<string, byte[]>> FillAsync(StorageClusterHarness cluster, int count, CancellationToken ct)
+        {
+            Dictionary<string, byte[]> extents = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            int[] sizes = new int[] { 0, 1, _Chunk, 4 * _Chunk + 7, 9 * _Chunk - 1 };
+            for (int i = 0; i < count; i++)
+            {
+                byte[] body = RandomNumberGenerator.GetBytes(sizes[i % sizes.Length]);
+                extents[await cluster.WriteAsync(body, ct).ConfigureAwait(false)] = body;
+            }
+            return extents;
+        }
+
+        private static async Task<StorageJob> JobAsync(StorageClusterHarness cluster, CancellationToken ct)
+        {
+            List<StorageJob> jobs = (await cluster.Db.StorageJobs!.EnumerateAsync(new StorageJobQuery(), ct).ConfigureAwait(false)).Objects;
+            Check.Equal(1, jobs.Count, "one job without a parent");
+            return jobs[0];
+        }
+
+        private static async Task LostNodesAsync(int nodes, int lost, ProtectionPolicy policy, int shards, CancellationToken ct)
+        {
+            await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("Http", nodes, ct, policy).ConfigureAwait(false))
+            {
+                Dictionary<string, byte[]> extents = await FillAsync(cluster, 30, ct).ConfigureAwait(false);
+                for (int i = 0; i < lost; i++) await cluster.LoseAsync(cluster.Nodes[i], ct).ConfigureAwait(false);
+
+                await cluster.Maintenance.PlanOnceAsync(ct).ConfigureAwait(false);
+                Check.Equal(0, await cluster.Maintenance.WorkOnceAsync(ct).ConfigureAwait(false), "nothing is repaired before the delay");
+                await cluster.ExpireRepairDelayAsync(ct).ConfigureAwait(false);
+                await cluster.SettleAsync(ct).ConfigureAwait(false);
+
+                foreach (KeyValuePair<string, byte[]> extent in extents) await cluster.CheckWholeAsync(extent.Key, extent.Value, shards, ct).ConfigureAwait(false);
+                List<StorageJob> jobs = (await cluster.Db.StorageJobs!.EnumerateAsync(new StorageJobQuery { Kind = StorageJobKindEnum.Repair }, ct).ConfigureAwait(false)).Objects;
+                Check.Equal(lost, jobs.Count, "one job for each lost storage node");
+                foreach (StorageJob job in jobs)
+                {
+                    Check.Equal(StorageJobStateEnum.Completed, job.State, "state of the job: " + job.Error);
+                    Check.Equal(StorageJobReasonEnum.StorageNodeDown, job.Reason, "reason");
+                    Check.Equal(100.0, job.Progress, "progress");
+                    Check.Equal(job.TotalExtents, job.CompletedExtents, "extents");
+                    Check.Equal(job.TotalBytes, job.CompletedBytes, "bytes");
+                }
+                Check.True(jobs.Sum(job => job.TotalExtents) > 0, "extents were repaired");
+                Check.True(cluster.Maintenance.BytesWritten > 0, "bytes were counted");
+                StorageHealthExtents health = await cluster.Db.StorageAudit!.CountExtentsAsync(cluster.Cluster.Topology.Volumes.Values.Where(volume => !volume.IsReadable).Select(volume => volume.Id).ToList(), ct).ConfigureAwait(false);
+                Check.Equal(30L, health.Total, "extents");
+                Check.Equal(30L, health.FullyProtected, "fully protected");
+            }
+        }
+
+        private static async Task ReturnedAsync(CancellationToken ct)
+        {
+            await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("Http", 5, ct, Copies(3), settings => settings.RepairConcurrency = 4).ConfigureAwait(false))
+            {
+                Dictionary<string, byte[]> extents = await FillAsync(cluster, 30, ct).ConfigureAwait(false);
+                StorageNodeHarness node = cluster.Nodes[0];
+                await cluster.LoseAsync(node, ct).ConfigureAwait(false);
+                await cluster.ExpireRepairDelayAsync(ct).ConfigureAwait(false);
+                await cluster.Maintenance.PlanOnceAsync(ct).ConfigureAwait(false);
+                await node.StartAsync(ct).ConfigureAwait(false);
+                await cluster.Cluster.ProbeAsync(ct).ConfigureAwait(false);
+                Check.Equal("Healthy", cluster.Cluster.Topology.StorageNodes[node.Service.StorageNodeId].Row.Health, "it is back");
+                await cluster.SettleAsync(ct).ConfigureAwait(false);
+
+                foreach (KeyValuePair<string, byte[]> extent in extents) await cluster.CheckWholeAsync(extent.Key, extent.Value, 3, ct).ConfigureAwait(false);
+                Check.Equal(StorageJobStateEnum.Completed, (await JobAsync(cluster, ct).ConfigureAwait(false)).State, "state of the job");
+                Check.Equal(0L, cluster.Maintenance.BytesWritten, "nothing had to be written");
+            }
+        }
+
+        private static async Task DegradedAsync(CancellationToken ct)
+        {
+            await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("Http", 3, ct, Copies(3)).ConfigureAwait(false))
+            {
+                cluster.Nodes[1].Stop();
+                Dictionary<string, byte[]> extents = await FillAsync(cluster, 10, ct).ConfigureAwait(false);
+                Check.Equal(2, (await cluster.ShardsAsync(extents.Keys.First(), ct).ConfigureAwait(false)).Count(shard => shard.State == ShardStateEnum.Durable), "two copies were enough");
+                await cluster.Nodes[1].StartAsync(ct).ConfigureAwait(false);
+                await cluster.Cluster.ProbeAsync(ct).ConfigureAwait(false);
+                await cluster.SettleAsync(ct).ConfigureAwait(false);
+                foreach (KeyValuePair<string, byte[]> extent in extents) await cluster.CheckWholeAsync(extent.Key, extent.Value, 3, ct).ConfigureAwait(false);
+                StorageJob job = await JobAsync(cluster, ct).ConfigureAwait(false);
+                Check.Equal(StorageJobReasonEnum.DegradedWrite, job.Reason, "reason");
+                Check.Equal(10L, job.CompletedExtents, "extents");
+            }
+        }
+
+        private static async Task CorruptAsync(CancellationToken ct)
+        {
+            await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("Http", 4, ct, Copies(3)).ConfigureAwait(false))
+            {
+                byte[] body = RandomNumberGenerator.GetBytes(3 * _Chunk);
+                string location = await cluster.WriteAsync(body, ct).ConfigureAwait(false);
+                ExtentShard shard = (await cluster.ShardsAsync(location, ct).ConfigureAwait(false))[1];
+                StorageNodeHarness node = cluster.NodeOf(shard);
+                ShardId id = new ShardId(shard.ExtentId, shard.ShardIndex, shard.Generation);
+                Damage(node.FileOf(id)!);
+
+                // What a scrub tells reaches the row with the next look at the storage node.
+                await node.Service.ScrubAsync(ct).ConfigureAwait(false);
+                await cluster.Cluster.ProbeAsync(ct).ConfigureAwait(false);
+                Check.Equal(ShardStateEnum.Corrupt, (await cluster.ShardsAsync(location, ct).ConfigureAwait(false)).Single(row => row.ShardIndex == 1).State, "state after the scrub");
+                Check.Equal(0, (await node.Client.GetStatusAsync(ct).ConfigureAwait(false)).Findings.Count, "the finding is acknowledged");
+                await cluster.SettleAsync(ct).ConfigureAwait(false);
+                await cluster.CheckWholeAsync(location, body, 3, ct).ConfigureAwait(false);
+                Check.Equal(2, (await cluster.ShardsAsync(location, ct).ConfigureAwait(false)).Single(row => row.ShardIndex == 1).Generation, "generation");
+                Check.Equal(null, node.FileOf(id), "the bad file");
+                Check.Equal(StorageJobReasonEnum.CorruptShard, (await JobAsync(cluster, ct).ConfigureAwait(false)).Reason, "reason");
+            }
+        }
+
+        private static void Damage(string path)
+        {
+            using (FileStream file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+            {
+                file.Position = file.Length / 2;
+                int value = file.ReadByte();
+                file.Position--;
+                file.WriteByte((byte)(value ^ 0xFF));
+            }
+        }
+
+        private static async Task PausedAsync(CancellationToken ct)
+        {
+            await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("Http", 5, ct, Copies(3)).ConfigureAwait(false))
+            {
+                Dictionary<string, byte[]> extents = await FillAsync(cluster, 10, ct).ConfigureAwait(false);
+                for (int i = 0; i < 3; i++) await cluster.LoseAsync(cluster.Nodes[i], ct).ConfigureAwait(false);
+                await cluster.ExpireRepairDelayAsync(ct).ConfigureAwait(false);
+                await cluster.Maintenance.PlanOnceAsync(ct).ConfigureAwait(false);
+                Check.True(cluster.Maintenance.PausedReason != null && cluster.Maintenance.PausedReason.Contains("3 of 5", StringComparison.Ordinal), "reason: " + cluster.Maintenance.PausedReason);
+                Check.Equal(0, await cluster.Maintenance.WorkOnceAsync(ct).ConfigureAwait(false), "nothing is repaired");
+                Check.Equal(0, (await cluster.Db.StorageJobs!.ListOpenAsync(ct).ConfigureAwait(false)).Count, "no job");
+
+                await cluster.Nodes[0].StartAsync(ct).ConfigureAwait(false);
+                await cluster.Nodes[1].StartAsync(ct).ConfigureAwait(false);
+                await cluster.Cluster.ProbeAsync(ct).ConfigureAwait(false);
+                Check.Equal(null, cluster.Maintenance.PausedReason, "reason with one storage node down");
+                await cluster.SettleAsync(ct).ConfigureAwait(false);
+                foreach (KeyValuePair<string, byte[]> extent in extents) await cluster.CheckWholeAsync(extent.Key, extent.Value, 3, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task BlockedAsync(CancellationToken ct)
+        {
+            await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("Http", 3, ct, Copies(3)).ConfigureAwait(false))
+            {
+                Dictionary<string, byte[]> extents = await FillAsync(cluster, 5, ct).ConfigureAwait(false);
+                await cluster.LoseAsync(cluster.Nodes[0], ct).ConfigureAwait(false);
+                await cluster.ExpireRepairDelayAsync(ct).ConfigureAwait(false);
+                await cluster.Maintenance.PlanOnceAsync(ct).ConfigureAwait(false);
+                Check.Equal(5, await cluster.Maintenance.WorkOnceAsync(ct).ConfigureAwait(false), "extents tried");
+                StorageHealthRepair repair = await cluster.Db.StorageAudit!.ReadRepairAsync(ct).ConfigureAwait(false);
+                Check.Equal(5L, repair.ExtentsRemaining, "extents left");
+                Check.True(repair.BlockedReason != null && repair.BlockedReason.Contains("Add 1 storage node(s) on other hosts", StringComparison.Ordinal), "reason: " + repair.BlockedReason);
+
+                StorageNodeHarness added = await cluster.AddNodeAsync("Http", ct).ConfigureAwait(false);
+                await DurableTestHelper.ExecAsync(cluster.Db, "UPDATE storage_jobs SET next_attempt_utc = now() WHERE extent_id IS NOT NULL;", ct).ConfigureAwait(false);
+                await cluster.SettleAsync(ct).ConfigureAwait(false);
+                foreach (KeyValuePair<string, byte[]> extent in extents) await cluster.CheckWholeAsync(extent.Key, extent.Value, 3, ct).ConfigureAwait(false);
+                StorageJob job = await JobAsync(cluster, ct).ConfigureAwait(false);
+                Check.Equal(StorageJobStateEnum.Completed, job.State, "state of the job");
+                Check.Equal(null, job.Error, "a job that succeeded in the end shows no error");
+                Check.Equal(5L, (await added.Client.GetStatusAsync(ct).ConfigureAwait(false)).Volumes.Sum(volume => volume.ShardCount), "shards on the new storage node");
+            }
+        }
+
+        private static async Task ReaderAsync(CancellationToken ct)
+        {
+            await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("Http", 4, ct, StorageClusterHarness.ErasureCoding(2, 1)).ConfigureAwait(false))
+            {
+                byte[] body = RandomNumberGenerator.GetBytes(150 * _Chunk + 5);
+                string location = await cluster.WriteAsync(body, ct).ConfigureAwait(false);
+                using (MemoryStream copy = new MemoryStream())
+                using (Stream reader = await cluster.Driver.OpenReadAsync(location, false, ct).ConfigureAwait(false))
+                {
+                    byte[] start = new byte[_Chunk];
+                    await reader.ReadExactlyAsync(start, ct).ConfigureAwait(false);
+                    copy.Write(start);
+                    ExtentShard shard = (await cluster.ShardsAsync(location, ct).ConfigureAwait(false))[0];
+                    await cluster.LoseAsync(cluster.NodeOf(shard), ct).ConfigureAwait(false);
+                    await cluster.ExpireRepairDelayAsync(ct).ConfigureAwait(false);
+                    await cluster.SettleAsync(ct).ConfigureAwait(false);
+                    await reader.CopyToAsync(copy, ct).ConfigureAwait(false);
+                    Check.True(body.AsSpan().SequenceEqual(copy.ToArray()), "bytes of the open reader");
+                }
+                await cluster.CheckWholeAsync(location, body, 3, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task DeletedAsync(CancellationToken ct)
+        {
+            await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("Http", 4, ct, Copies(3)).ConfigureAwait(false))
+            {
+                Dictionary<string, byte[]> extents = await FillAsync(cluster, 8, ct).ConfigureAwait(false);
+                await cluster.LoseAsync(cluster.Nodes[0], ct).ConfigureAwait(false);
+                await cluster.ExpireRepairDelayAsync(ct).ConfigureAwait(false);
+                await cluster.Maintenance.PlanOnceAsync(ct).ConfigureAwait(false);
+                foreach (string location in extents.Keys) await cluster.Driver.DeleteAsync(location, ct).ConfigureAwait(false);
+                await cluster.SettleAsync(ct).ConfigureAwait(false);
+                Check.Equal(StorageJobStateEnum.Completed, (await JobAsync(cluster, ct).ConfigureAwait(false)).State, "state of the job");
+                foreach (StorageNodeHarness node in cluster.Nodes.Skip(1))
+                    Check.Equal(0, Directory.GetFiles(node.Root, "*" + PepperX.StorageNode.Core.StorageNodeConstants.ShardExtension, SearchOption.AllDirectories).Length, "files on " + node.Service.StorageNodeId);
+            }
+        }
+    }
+}

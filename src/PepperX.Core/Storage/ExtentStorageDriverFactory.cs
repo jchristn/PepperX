@@ -3,11 +3,14 @@ namespace PepperX.Core.Storage
     using System;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Database;
     using PepperX.Core.Enums;
     using PepperX.Core.Memory;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage.Disk;
+    using PepperX.Core.Storage.Distributed;
     using PepperX.Core.Storage.Memory;
+    using SyslogLogging;
 
     /// <summary>
     /// Composition root for the extent storage layer: builds the driver <c>Storage.Driver</c> names.
@@ -49,21 +52,40 @@ namespace PepperX.Core.Storage
                 case StorageDriverTypeEnum.Memory:
                     return new MemoryExtentStorageDriver(store ?? new MemoryStore(settings.Memory));
                 default:
-                    throw new ArgumentException("Unsupported storage driver: " + settings.Driver);
+                    throw new ArgumentException("The storage driver " + settings.Driver + " needs a database.");
             }
         }
 
         /// <summary>
-        /// Create and initialize a driver.
+        /// Build and start the storage of a Durable node: shards on storage nodes, which its database keeps track of. When no separate
+        /// storage node is configured, this process hosts one.
         /// </summary>
         /// <param name="settings">Storage settings.</param>
+        /// <param name="db">Database.</param>
+        /// <param name="nodeId">Identifier of this node.</param>
+        /// <param name="logging">Logging. May be null.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>An initialized storage driver.</returns>
-        public static async Task<IExtentStorageDriver> CreateAndInitializeAsync(StorageSettings settings, CancellationToken token = default)
+        /// <returns>Initialized driver. The caller disposes it.</returns>
+        /// <exception cref="InvalidOperationException">The database and the settings do not fit together. The message says what to do.</exception>
+        public static async Task<DistributedExtentStorageDriver> CreateDistributedAsync(StorageSettings settings, IMetadataDatabaseDriver db, string nodeId, LoggingModule? logging, CancellationToken token = default)
         {
-            IExtentStorageDriver driver = Create(settings);
-            await driver.InitializeAsync(token).ConfigureAwait(false);
-            return driver;
+            ArgumentNullException.ThrowIfNull(settings);
+            ArgumentNullException.ThrowIfNull(db);
+            if (db.Shards == null || db.StorageCluster == null) throw new InvalidOperationException("The database does not keep storage nodes. Durable mode needs PostgreSQL.");
+            long legacy = await db.StorageCluster.CountExtentsAsync(StorageDriverTypeEnum.Disk, token).ConfigureAwait(false);
+            if (legacy > 0) throw new InvalidOperationException("The database holds " + legacy + " extents in the old .pxe format. Stop every controller and run \"dotnet PepperX.Server.dll convert-storage\". Nothing was changed.");
+
+            DistributedExtentStorageDriver driver = new DistributedExtentStorageDriver(new StorageCluster(db, settings.Distributed, nodeId, logging), db.Shards, logging);
+            try
+            {
+                await driver.InitializeAsync(token).ConfigureAwait(false);
+                return driver;
+            }
+            catch (Exception)
+            {
+                await driver.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
         }
 
         #endregion

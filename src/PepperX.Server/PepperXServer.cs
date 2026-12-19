@@ -19,6 +19,7 @@ namespace PepperX.Server
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
+    using PepperX.Core.Storage.Distributed;
     using PepperX.Core.Telemetry;
     using PepperX.Server.Analytics;
     using PepperX.Server.Api;
@@ -242,6 +243,7 @@ namespace PepperX.Server
         private ContainerCacheManager? _Cache;
         private NodeHeartbeatService? _Heartbeat;
         private JanitorService? _Janitor;
+        private StorageMaintenance? _Maintenance;
         private StructuredSnapshotWriter? _Snapshots;
         private ExpirySweeperService? _Sweeper;
         private VersionRetentionService? _Retention;
@@ -311,7 +313,7 @@ namespace PepperX.Server
             else
             {
                 _Db = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _Logging, token).ConfigureAwait(false);
-                _Storage = new ExtentStorageDriverRegistry(await ExtentStorageDriverFactory.CreateAndInitializeAsync(_Settings.Storage, token).ConfigureAwait(false));
+                _Storage = await ExtentStorageDriverFactory.CreateDistributedAsync(_Settings.Storage, _Db, _NodeId, _Logging, token).ConfigureAwait(false);
             }
 
             _LocalLocks = new LocalLockRegistry();
@@ -342,6 +344,13 @@ namespace PepperX.Server
 
             _Janitor = new JanitorService(_Db, _Storage, deletes, _Settings, _Logging);
             _Janitor.Start();
+
+            if (_Storage is DistributedExtentStorageDriver distributed)
+            {
+                // Repair, drains, rebalancing, and deletes of shards. One controller plans, and all of them work.
+                _Maintenance = new StorageMaintenance(distributed, _Db, _Settings.Storage, _Settings.Cluster, _Logging);
+                _Maintenance.Start();
+            }
 
             // Object version retention (V4) runs in both modes; in Durable mode one node runs each pass.
             _Retention = new VersionRetentionService(_Db, deletes, _Settings, _Logging);
@@ -530,6 +539,11 @@ namespace PepperX.Server
             _Sweeper?.Dispose();
             _Retention?.Dispose();
             _Janitor?.Dispose();
+            if (_Maintenance != null)
+            {
+                await _Maintenance.DisposeAsync().ConfigureAwait(false);
+                _Maintenance = null;
+            }
             TelemetryMonitor?.Dispose();
             UnregisterTelemetry();
 
@@ -563,6 +577,7 @@ namespace PepperX.Server
             _Events?.Dispose();
             _Cache?.Dispose();
             _LocalLocks?.Dispose();
+            if (_Storage is IAsyncDisposable storage) await storage.DisposeAsync().ConfigureAwait(false);
 
             if (_MemoryStore != null)
             {

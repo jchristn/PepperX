@@ -229,12 +229,14 @@ namespace Test.Shared.Suites
                     Check.True(json.Contains("\"volatile-lru\"", StringComparison.Ordinal), "Redis name in JSON");
                 }),
 
-                Case("T-SET-19", "Disk storage with a PostgreSQL database is Durable mode", () =>
+                Case("T-SET-19", "Distributed storage with a PostgreSQL database is Durable mode, and Disk is refused naming the conversion", () =>
                 {
-                    PepperXSettings s = Pair(StorageDriverTypeEnum.Disk, DatabaseTypeEnum.Postgresql);
+                    PepperXSettings s = Pair(StorageDriverTypeEnum.Distributed, DatabaseTypeEnum.Postgresql);
                     string? error;
                     Check.True(s.ValidateMode(out error), "valid");
                     Check.Equal(ServerModeEnum.Durable, s.GetMode(), "Durable");
+                    Check.False(Pair(StorageDriverTypeEnum.Disk, DatabaseTypeEnum.Postgresql).ValidateMode(out error), "Disk");
+                    Check.True(error!.Contains("convert-storage", StringComparison.Ordinal), "names the conversion: " + error);
                 }),
 
                 Case("T-SET-20", "Memory storage with a Memory database is Memory mode", () =>
@@ -253,9 +255,9 @@ namespace Test.Shared.Suites
                     Check.True(error != null && !error.Contains('\n') && error.Contains("PEPPERX_MODE", StringComparison.Ordinal), "one line naming the fix: " + error);
                 }),
 
-                Case("T-SET-22", "Disk storage with a Memory database is refused", () =>
+                Case("T-SET-22", "Distributed storage with a Memory database is refused", () =>
                 {
-                    PepperXSettings s = Pair(StorageDriverTypeEnum.Disk, DatabaseTypeEnum.Memory);
+                    PepperXSettings s = Pair(StorageDriverTypeEnum.Distributed, DatabaseTypeEnum.Memory);
                     string? error;
                     Check.False(s.Validate(out error), "invalid");
                     Check.True(error != null && error.Contains("Database.Type is Memory", StringComparison.Ordinal), "names both fields: " + error);
@@ -279,7 +281,7 @@ namespace Test.Shared.Suites
                     {
                         PepperXSettings s = Pair(StorageDriverTypeEnum.Memory, DatabaseTypeEnum.Memory);
                         SettingsManager.ApplyEnvironmentOverrides(s);
-                        Check.Equal(StorageDriverTypeEnum.Disk, s.Storage.Driver, "driver");
+                        Check.Equal(StorageDriverTypeEnum.Distributed, s.Storage.Driver, "driver");
                         Check.Equal(DatabaseTypeEnum.Postgresql, s.Database.Type, "database");
                     });
                 }),
@@ -380,13 +382,15 @@ namespace Test.Shared.Suites
                     }
                 }),
 
-                Case("T-SET-33", "A v0.1.4 settings file loads as Durable mode with every new setting at its default", () =>
+                Case("T-SET-33", "A v0.1.4 settings file loads as Durable mode with every new setting at its default, and starts once its driver is Distributed", () =>
                 {
                     string path = TempFile("{ \"Database\": { \"Type\": \"Postgresql\", \"Hostname\": \"db\" }, \"Storage\": { \"Driver\": \"Disk\", \"Disk\": { \"RootDirectory\": \"./data/extents\" }, \"MaxObjectBytes\": 5368709120 }, \"Resp\": { \"Port\": 6379, \"CasRetryCount\": 8 } }");
                     try
                     {
                         PepperXSettings s = SettingsManager.Load(path);
                         string? error;
+                        Check.False(s.Validate(out error), "Disk is refused");
+                        s.Storage.Driver = StorageDriverTypeEnum.Distributed;
                         Check.True(s.Validate(out error), "valid: " + error);
                         Check.Equal(ServerModeEnum.Durable, s.GetMode(), "Durable");
                         Check.Equal(5, s.Storage.StructuredSnapshotDelaySeconds, "snapshot default");

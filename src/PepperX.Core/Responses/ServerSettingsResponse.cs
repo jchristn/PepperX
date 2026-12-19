@@ -34,7 +34,7 @@ namespace PepperX.Core.Responses
         public string StorageDriver { get; set; } = String.Empty;
 
         /// <summary>
-        /// Root directory for disk storage, when the disk driver is in use.
+        /// Path of the first volume, when this controller hosts its storage node in-process. Null otherwise.
         /// </summary>
         public string? StorageDirectory { get; set; } = null;
 
@@ -301,7 +301,7 @@ namespace PepperX.Core.Responses
             ServerSettingsResponse ret = new ServerSettingsResponse
             {
                 StorageDriver = settings.Storage.Driver.ToString(),
-                StorageDirectory = settings.Storage.Disk.RootDirectory,
+                StorageDirectory = settings.GetMode() == PepperX.Core.Enums.ServerModeEnum.Durable && settings.Storage.Distributed.Seeds.Count == 0 && settings.Storage.Distributed.InProcessStorageNode.Volumes.Count > 0 ? settings.Storage.Distributed.InProcessStorageNode.Volumes[0].Path : null,
                 VerifyChecksumOnRead = settings.Storage.VerifyChecksumOnRead,
                 MaxKeyBytes = settings.Storage.MaxKeyBytes,
                 DatabaseType = settings.Database.Type.ToString(),

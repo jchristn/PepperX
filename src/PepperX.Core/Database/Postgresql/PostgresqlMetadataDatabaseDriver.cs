@@ -122,6 +122,21 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         public IBackupMethods? Backups => _Backups;
 
+        /// <inheritdoc />
+        public IExtentShardMethods? Shards => _Shards;
+
+        /// <inheritdoc />
+        public IStorageClusterMethods? StorageCluster => _StorageCluster;
+
+        /// <inheritdoc />
+        public IStorageJobMethods? StorageJobs => _StorageJobs;
+
+        /// <inheritdoc />
+        public IRebalanceMethods? Rebalance => _Rebalance;
+
+        /// <inheritdoc />
+        public IStorageAuditMethods? StorageAudit => _StorageAudit;
+
         #endregion
 
         #region Private-Members
@@ -146,6 +161,13 @@ namespace PepperX.Core.Database.Postgresql
         private IFunctionMethods? _Functions;
         private PostgresqlStructuredValueMethods? _Structured;
         private PostgresqlBackupMethods? _Backups;
+        private NpgsqlDataSource? _ShardSource;
+        private NpgsqlDataSource? _ShardChangeSource;
+        private PostgresqlExtentShardMethods? _Shards;
+        private PostgresqlStorageClusterMethods? _StorageCluster;
+        private PostgresqlStorageJobMethods? _StorageJobs;
+        private PostgresqlRebalanceMethods? _Rebalance;
+        private PostgresqlStorageAuditMethods? _StorageAudit;
         private bool _Disposed;
 
         #endregion
@@ -198,6 +220,22 @@ namespace PepperX.Core.Database.Postgresql
             _Structured = new PostgresqlStructuredValueMethods(_DataSource, Hashes, Lists, Sets, SortedSets, Streams);
             _Backups = new PostgresqlBackupMethods(_DataSource, _Structured);
 
+
+            // Shard rows have pools of their own for the same reason: an expiry record, for one, is written while the main pool waits for it.
+            // Most of their commits do not wait for the disk, because that of the extent does.
+            NpgsqlConnectionStringBuilder shardChange = new NpgsqlConnectionStringBuilder(intent.ConnectionString);
+            shardChange.ApplicationName = intent.ApplicationName!.Substring(0, intent.ApplicationName.Length - "-intents".Length) + "-shard-changes";
+            _ShardChangeSource = NpgsqlDataSource.Create(shardChange.ConnectionString);
+            NpgsqlConnectionStringBuilder shard = new NpgsqlConnectionStringBuilder(intent.ConnectionString);
+            shard.ApplicationName = intent.ApplicationName!.Substring(0, intent.ApplicationName.Length - "-intents".Length) + "-shards";
+            shard.Options = (String.IsNullOrEmpty(shard.Options) ? String.Empty : shard.Options + " ") + "-c synchronous_commit=off";
+            _ShardSource = NpgsqlDataSource.Create(shard.ConnectionString);
+            _Shards = new PostgresqlExtentShardMethods(_ShardChangeSource, _ShardSource);
+            _StorageCluster = new PostgresqlStorageClusterMethods(_DataSource);
+            _StorageJobs = new PostgresqlStorageJobMethods(_DataSource, _ShardSource);
+            _Rebalance = new PostgresqlRebalanceMethods(_DataSource, _ShardSource);
+            _StorageAudit = new PostgresqlStorageAuditMethods(_DataSource, _ShardSource);
+
             _Logging?.Info(_Header + "initialized");
         }
 
@@ -233,6 +271,16 @@ namespace PepperX.Core.Database.Postgresql
                 await _IntentSource.DisposeAsync().ConfigureAwait(false);
                 _IntentSource = null;
             }
+            if (_ShardSource != null)
+            {
+                await _ShardSource.DisposeAsync().ConfigureAwait(false);
+                _ShardSource = null;
+            }
+            if (_ShardChangeSource != null)
+            {
+                await _ShardChangeSource.DisposeAsync().ConfigureAwait(false);
+                _ShardChangeSource = null;
+            }
         }
 
         /// <summary>
@@ -245,6 +293,10 @@ namespace PepperX.Core.Database.Postgresql
             _DataSource = null;
             _IntentSource?.Dispose();
             _IntentSource = null;
+            _ShardSource?.Dispose();
+            _ShardSource = null;
+            _ShardChangeSource?.Dispose();
+            _ShardChangeSource = null;
             _Disposed = true;
         }
 
@@ -259,6 +311,10 @@ namespace PepperX.Core.Database.Postgresql
             _DataSource = null;
             if (_IntentSource != null) await _IntentSource.DisposeAsync().ConfigureAwait(false);
             _IntentSource = null;
+            if (_ShardSource != null) await _ShardSource.DisposeAsync().ConfigureAwait(false);
+            _ShardSource = null;
+            if (_ShardChangeSource != null) await _ShardChangeSource.DisposeAsync().ConfigureAwait(false);
+            _ShardChangeSource = null;
             _Disposed = true;
         }
 

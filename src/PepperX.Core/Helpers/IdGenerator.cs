@@ -63,6 +63,42 @@ namespace PepperX.Core.Helpers
         }
 
         /// <summary>
+        /// Generate the identifier of a protection policy. K-sortable.
+        /// </summary>
+        /// <returns>Identifier.</returns>
+        public static string GenerateProtectionPolicyId()
+        {
+            return _Generator.GenerateKSortable(Constants.ProtectionPolicyIdPrefix, Constants.IdLength);
+        }
+
+        /// <summary>
+        /// Generate the identifier of a storage job. K-sortable.
+        /// </summary>
+        /// <returns>Identifier.</returns>
+        public static string GenerateStorageJobId()
+        {
+            return _Generator.GenerateKSortable(Constants.StorageJobIdPrefix, Constants.IdLength);
+        }
+
+        /// <summary>
+        /// Generate the identifier of a rebalance plan. K-sortable.
+        /// </summary>
+        /// <returns>Identifier.</returns>
+        public static string GenerateRebalancePlanId()
+        {
+            return _Generator.GenerateKSortable(Constants.RebalancePlanIdPrefix, Constants.IdLength);
+        }
+
+        /// <summary>
+        /// Generate the identifier of a move of a rebalance plan. K-sortable.
+        /// </summary>
+        /// <returns>Identifier.</returns>
+        public static string GenerateRebalanceMoveId()
+        {
+            return _Generator.GenerateKSortable(Constants.RebalanceMoveIdPrefix, Constants.IdLength);
+        }
+
+        /// <summary>
         /// Generate a node identifier (prefix <c>nod_</c>).
         /// </summary>
         /// <returns>Node identifier.</returns>

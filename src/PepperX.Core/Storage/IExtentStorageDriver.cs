@@ -28,6 +28,13 @@ namespace PepperX.Core.Storage
         /// </summary>
         string Name { get; }
 
+        /// <summary>
+        /// Whether what is stored for an extent is given up with its row, in the same transaction. Nothing is then deleted before the
+        /// transaction commits, and <see cref="ExtentsDeleted"/> says that there is something to remove. The default is false: the
+        /// payload is deleted with <see cref="DeleteAsync"/>, before the row.
+        /// </summary>
+        bool DeletesWithRow => false;
+
         #endregion
 
         #region Public-Methods
@@ -110,6 +117,13 @@ namespace PepperX.Core.Storage
         /// <param name="token">Cancellation token.</param>
         /// <returns>True if a file was deleted; false if it did not exist. Any expiry sidecar is deleted too.</returns>
         Task<bool> DeleteAsync(string location, CancellationToken token = default);
+
+        /// <summary>
+        /// Rows of extents were deleted, and the transaction committed. Only a hint to a driver that removes payloads afterwards.
+        /// </summary>
+        void ExtentsDeleted()
+        {
+        }
 
         /// <summary>
         /// Persist the current expiry of an extent in a sidecar next to it, atomically replacing any earlier

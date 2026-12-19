@@ -211,13 +211,271 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     "UPDATE extents e SET snapshot_utc = NULL FROM extents s WHERE s.source_extent_id = e.id AND s.state = 'Snapshot' AND s.version <> e.version " +
                     "AND e.state = 'Active' AND e.value_type <> 0 AND e.snapshot_utc >= e.last_update_utc;"
-                })
+                }),
+
+                new SchemaMigration(18, "Storage nodes, protection policies, and shards", StorageNodes())
             };
         }
 
         #endregion
 
         #region Private-Methods
+
+        // STORAGE_BACKEND_PLAN.md ST3 to ST12. A pure addition: no existing row changes, and nothing in these tables is needed to read
+        // what an earlier version wrote.
+        private static List<string> StorageNodes()
+        {
+            return new List<string>
+            {
+                // What the storage node says about itself, what the controllers agree on (health), and what an operator wants (admin_state).
+                @"CREATE TABLE storage_nodes (
+                    id varchar(64) PRIMARY KEY,
+                    hostname text NOT NULL,
+                    address text NOT NULL,
+                    host_header text,
+                    is_in_process boolean NOT NULL DEFAULT false,
+                    backend varchar(16) NOT NULL,
+                    version varchar(64) NOT NULL DEFAULT '',
+                    protocol_version varchar(16) NOT NULL DEFAULT '',
+                    boot_id varchar(64) NOT NULL DEFAULT '',
+                    checked_boot_id varchar(64) NOT NULL DEFAULT '',
+                    checked_utc timestamptz,
+                    zone varchar(64) NOT NULL,
+                    rack varchar(64) NOT NULL,
+                    host varchar(255) NOT NULL,
+                    admin_state varchar(16) NOT NULL DEFAULT 'Active',
+                    health varchar(16) NOT NULL DEFAULT 'Healthy',
+                    down_since_utc timestamptz,
+                    repair_started_utc timestamptz,
+                    cluster_key_match varchar(16) NOT NULL DEFAULT 'Current',
+                    last_error text,
+                    drain_job_id varchar(64),
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    last_update_utc timestamptz NOT NULL DEFAULT now()
+                );",
+
+                // Each controller writes down what it sees, and nobody else's row.
+                @"CREATE TABLE storage_node_observations (
+                    storage_node_id varchar(64) NOT NULL REFERENCES storage_nodes(id) ON DELETE CASCADE,
+                    controller_id varchar(64) NOT NULL,
+                    last_success_utc timestamptz,
+                    last_error text,
+                    first_observed_utc timestamptz NOT NULL DEFAULT now(),
+                    observed_utc timestamptz NOT NULL DEFAULT now(),
+                    PRIMARY KEY (storage_node_id, controller_id)
+                );",
+
+                @"CREATE TABLE storage_volumes (
+                    id varchar(64) PRIMARY KEY,
+                    storage_node_id varchar(64) NOT NULL REFERENCES storage_nodes(id),
+                    path text NOT NULL DEFAULT '',
+                    state varchar(16) NOT NULL DEFAULT 'Active',
+                    drained_by_errors boolean NOT NULL DEFAULT false,
+                    health varchar(16) NOT NULL DEFAULT 'Healthy',
+                    last_error text,
+                    failed_since_utc timestamptz,
+                    drain_job_id varchar(64),
+                    shard_count bigint NOT NULL DEFAULT 0,
+                    total_bytes bigint NOT NULL DEFAULT 0,
+                    used_bytes bigint NOT NULL DEFAULT 0,
+                    free_bytes bigint NOT NULL DEFAULT 0,
+                    reserved_bytes bigint NOT NULL DEFAULT 0,
+                    error_count bigint NOT NULL DEFAULT 0,
+                    last_scrub_completed_utc timestamptz,
+                    scrub_started_utc timestamptz,
+                    scrub_bytes_verified bigint NOT NULL DEFAULT 0,
+                    scrub_bytes_total bigint NOT NULL DEFAULT 0,
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    last_update_utc timestamptz NOT NULL DEFAULT now()
+                );",
+                @"CREATE INDEX ix_storage_volumes_node ON storage_volumes (storage_node_id);",
+
+                @"CREATE TABLE protection_policies (
+                    id varchar(64) PRIMARY KEY,
+                    name varchar(64) NOT NULL UNIQUE,
+                    scheme varchar(16) NOT NULL,
+                    copies integer,
+                    data_shards integer,
+                    parity_shards integer,
+                    min_write_shards integer NOT NULL,
+                    domain_level varchar(8) NOT NULL,
+                    chunk_bytes integer NOT NULL,
+                    small_object_replication_below_bytes bigint,
+                    is_default boolean NOT NULL DEFAULT false,
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    last_update_utc timestamptz NOT NULL DEFAULT now()
+                );",
+                @"CREATE UNIQUE INDEX ux_protection_policies_default ON protection_policies (is_default) WHERE is_default;",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS policy_id varchar(64) REFERENCES protection_policies(id);",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS volatile_storage boolean NOT NULL DEFAULT false;",
+
+                // One row for each shard and generation. The layout repeats on every row: one row is then enough to read a small extent.
+                // No foreign key to extents: the row outlives the extent until its storage node has removed the shard.
+                @"CREATE TABLE extent_shards (
+                    extent_id varchar(64) NOT NULL,
+                    shard_index integer NOT NULL,
+                    generation integer NOT NULL,
+                    state varchar(16) NOT NULL DEFAULT 'Pending',
+                    storage_node_id varchar(64),
+                    volume_id varchar(64),
+                    policy_id varchar(64) NOT NULL,
+                    scheme varchar(16) NOT NULL,
+                    layout_version integer NOT NULL DEFAULT 1,
+                    shard_count integer NOT NULL,
+                    data_shards integer NOT NULL DEFAULT 0,
+                    parity_shards integer NOT NULL DEFAULT 0,
+                    min_write_shards integer NOT NULL,
+                    chunk_bytes integer NOT NULL,
+                    extent_size_bytes bigint NOT NULL DEFAULT 0,
+                    extent_sha256 bytea,
+                    size_bytes bigint NOT NULL DEFAULT 0,
+                    body_sha256 bytea,
+                    attempts integer NOT NULL DEFAULT 0,
+                    next_attempt_utc timestamptz,
+                    last_error text,
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    last_update_utc timestamptz NOT NULL DEFAULT now(),
+                    PRIMARY KEY (extent_id, shard_index, generation)
+                );",
+                @"CREATE INDEX ix_extent_shards_node ON extent_shards (storage_node_id, extent_id varchar_pattern_ops, shard_index, generation);",
+                @"CREATE INDEX ix_extent_shards_unsettled ON extent_shards (state, next_attempt_utc, last_update_utc) WHERE state <> 'Durable';",
+                // Rows change state once or twice in their life, at random places: keep room for that on every page.
+                @"ALTER TABLE extent_shards SET (fillfactor = 85, autovacuum_vacuum_scale_factor = 0.05);",
+
+                // Extents that no client wrote: parts, exports, manifests, expiry records. The highest active version of a name is current.
+                @"CREATE SEQUENCE system_extents_version_seq AS bigint;",
+                @"CREATE TABLE system_extents (
+                    id varchar(64) PRIMARY KEY,
+                    kind varchar(24) NOT NULL,
+                    scope varchar(255) NOT NULL,
+                    name varchar(255) NOT NULL DEFAULT '',
+                    version bigint NOT NULL DEFAULT nextval('system_extents_version_seq'),
+                    state varchar(16) NOT NULL DEFAULT 'Pending',
+                    size_bytes bigint NOT NULL DEFAULT 0,
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    last_update_utc timestamptz NOT NULL DEFAULT now()
+                );",
+                @"CREATE INDEX ix_system_extents_name ON system_extents (kind, scope, name, version DESC);",
+                @"CREATE INDEX ix_system_extents_pending ON system_extents (last_update_utc) WHERE state = 'Pending';",
+
+                @"CREATE OR REPLACE FUNCTION pepperx_release_shards(ids varchar[]) RETURNS void LANGUAGE sql AS $$
+                    UPDATE extent_shards SET state = 'Deleting', attempts = 0, next_attempt_utc = now(), last_update_utc = now() WHERE extent_id = ANY(ids) AND state <> 'Deleting';
+                $$;",
+
+                // The transaction that deletes an extent gives up its shards, whichever statement deletes it. An intent row is left out:
+                // the write that consumes it inserts the live row next, with the same shards. What abandons an intent says so itself.
+                @"CREATE OR REPLACE FUNCTION pepperx_extents_gone() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    UPDATE extent_shards s SET state = 'Deleting', attempts = 0, next_attempt_utc = now(), last_update_utc = now()
+                        FROM gone g WHERE s.extent_id = g.id AND g.state <> 'Pending' AND s.state <> 'Deleting';
+                    DELETE FROM system_extents x USING gone g WHERE x.kind = 'ExpiryRecord' AND x.scope = g.id AND g.state <> 'Pending';
+                    RETURN NULL;
+                END;
+                $$;",
+                @"CREATE TRIGGER trg_extents_gone AFTER DELETE ON extents REFERENCING OLD TABLE AS gone FOR EACH STATEMENT EXECUTE FUNCTION pepperx_extents_gone();",
+                @"CREATE OR REPLACE FUNCTION pepperx_system_extents_gone() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    UPDATE extent_shards s SET state = 'Deleting', attempts = 0, next_attempt_utc = now(), last_update_utc = now()
+                        FROM gone g WHERE s.extent_id = g.id AND s.state <> 'Deleting';
+                    RETURN NULL;
+                END;
+                $$;",
+                @"CREATE TRIGGER trg_system_extents_gone AFTER DELETE ON system_extents REFERENCING OLD TABLE AS gone FOR EACH STATEMENT EXECUTE FUNCTION pepperx_system_extents_gone();",
+
+                @"CREATE TABLE storage_jobs (
+                    id varchar(64) PRIMARY KEY,
+                    parent_job_id varchar(64) REFERENCES storage_jobs(id) ON DELETE CASCADE,
+                    kind varchar(16) NOT NULL,
+                    reason varchar(24) NOT NULL,
+                    state varchar(16) NOT NULL DEFAULT 'Queued',
+                    priority integer NOT NULL DEFAULT 100,
+                    storage_node_id varchar(64),
+                    volume_id varchar(64),
+                    container_id varchar(64),
+                    container_name varchar(255),
+                    policy_id varchar(64),
+                    rebalance_plan_id varchar(64),
+                    extent_id varchar(64),
+                    older_than_utc timestamptz,
+                    plan_after varchar(64),
+                    node_id varchar(64),
+                    claimed_until_utc timestamptz,
+                    total_extents bigint NOT NULL DEFAULT 0,
+                    completed_extents bigint NOT NULL DEFAULT 0,
+                    failed_extents bigint NOT NULL DEFAULT 0,
+                    total_bytes bigint NOT NULL DEFAULT 0,
+                    completed_bytes bigint NOT NULL DEFAULT 0,
+                    planned boolean NOT NULL DEFAULT false,
+                    attempts integer NOT NULL DEFAULT 0,
+                    error text,
+                    next_attempt_utc timestamptz NOT NULL DEFAULT now(),
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    started_utc timestamptz,
+                    completed_utc timestamptz,
+                    last_update_utc timestamptz NOT NULL DEFAULT now()
+                );",
+                // One extent is worked on by one job at a time, whatever the reasons.
+                @"CREATE UNIQUE INDEX ux_storage_jobs_extent ON storage_jobs (extent_id) WHERE extent_id IS NOT NULL AND state IN ('Queued', 'Running');",
+                // One open job for each purpose: asking again gives the one that is there.
+                @"CREATE UNIQUE INDEX ux_storage_jobs_purpose ON storage_jobs (kind, reason, COALESCE(storage_node_id, ''), COALESCE(volume_id, ''), COALESCE(container_id, ''), COALESCE(policy_id, ''), COALESCE(rebalance_plan_id, ''))
+                    WHERE parent_job_id IS NULL AND state IN ('Queued', 'Running');",
+                @"CREATE INDEX ix_storage_jobs_work ON storage_jobs (priority, created_utc) WHERE extent_id IS NOT NULL AND state IN ('Queued', 'Running');",
+                @"CREATE INDEX ix_storage_jobs_parent ON storage_jobs (parent_job_id, state);",
+                @"CREATE INDEX ix_storage_jobs_created ON storage_jobs (created_utc DESC, id DESC) WHERE parent_job_id IS NULL;",
+
+                @"CREATE TABLE rebalance_plans (
+                    id varchar(64) PRIMARY KEY,
+                    state varchar(16) NOT NULL DEFAULT 'Planning',
+                    tolerance_percent integer NOT NULL,
+                    fill_before_min double precision NOT NULL DEFAULT 0,
+                    fill_before_max double precision NOT NULL DEFAULT 0,
+                    fill_after_min double precision NOT NULL DEFAULT 0,
+                    fill_after_max double precision NOT NULL DEFAULT 0,
+                    total_moves bigint NOT NULL DEFAULT 0,
+                    completed_moves bigint NOT NULL DEFAULT 0,
+                    failed_moves bigint NOT NULL DEFAULT 0,
+                    total_bytes bigint NOT NULL DEFAULT 0,
+                    completed_bytes bigint NOT NULL DEFAULT 0,
+                    job_id varchar(64),
+                    error text,
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    started_utc timestamptz,
+                    completed_utc timestamptz,
+                    last_update_utc timestamptz NOT NULL DEFAULT now()
+                );",
+                @"CREATE UNIQUE INDEX ux_rebalance_plans_active ON rebalance_plans ((true)) WHERE state IN ('Running', 'Paused');",
+                @"CREATE TABLE rebalance_moves (
+                    id varchar(64) PRIMARY KEY,
+                    plan_id varchar(64) NOT NULL REFERENCES rebalance_plans(id) ON DELETE CASCADE,
+                    extent_id varchar(64) NOT NULL,
+                    shard_index integer NOT NULL,
+                    generation integer NOT NULL,
+                    source_volume_id varchar(64) NOT NULL,
+                    destination_volume_id varchar(64) NOT NULL,
+                    size_bytes bigint NOT NULL,
+                    state varchar(16) NOT NULL DEFAULT 'Pending',
+                    node_id varchar(64),
+                    claimed_until_utc timestamptz,
+                    error text,
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    last_update_utc timestamptz NOT NULL DEFAULT now()
+                );",
+                @"CREATE INDEX ix_rebalance_moves_plan ON rebalance_moves (plan_id, state, id);",
+
+                // Files without a row, as the last comparison with each inventory found them.
+                @"CREATE TABLE orphan_shards (
+                    storage_node_id varchar(64) NOT NULL REFERENCES storage_nodes(id) ON DELETE CASCADE,
+                    volume_id varchar(64) NOT NULL,
+                    extent_id varchar(64) NOT NULL,
+                    shard_index integer NOT NULL,
+                    generation integer NOT NULL,
+                    size_bytes bigint NOT NULL,
+                    last_write_utc timestamptz NOT NULL,
+                    found_utc timestamptz NOT NULL DEFAULT now(),
+                    PRIMARY KEY (storage_node_id, extent_id, shard_index, generation)
+                );"
+            };
+        }
 
         private static List<string> ObjectAttributes()
         {

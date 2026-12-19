@@ -302,14 +302,14 @@ namespace PepperX.Core.Settings
             }
             else
             {
-                _Storage.Driver = StorageDriverTypeEnum.Disk;
+                _Storage.Driver = StorageDriverTypeEnum.Distributed;
                 _Database.Type = DatabaseTypeEnum.Postgresql;
             }
         }
 
         /// <summary>
         /// Check that <c>Storage.Driver</c> and <c>Database.Type</c> form a valid pair: Memory with Memory
-        /// (Memory mode) or Disk with Postgresql (Durable mode). A mixed pair is refused so a durable node
+        /// (Memory mode) or Distributed with Postgresql (Durable mode). A mixed pair is refused so a durable node
         /// can never be switched to memory by editing one field.
         /// </summary>
         /// <param name="error">One-line reason naming the fix, when the result is false.</param>
@@ -318,6 +318,11 @@ namespace PepperX.Core.Settings
         {
             bool memoryStorage = _Storage.Driver == StorageDriverTypeEnum.Memory;
             bool memoryDatabase = _Database.Type == DatabaseTypeEnum.Memory;
+            if (_Storage.Driver == StorageDriverTypeEnum.Disk)
+            {
+                error = "Storage.Driver is Disk, which this version no longer runs. Stop every controller, run \"dotnet PepperX.Server.dll convert-storage\", then set Storage.Driver to Distributed.";
+                return false;
+            }
             if (memoryStorage == memoryDatabase)
             {
                 error = null;
@@ -325,7 +330,7 @@ namespace PepperX.Core.Settings
             }
 
             error = "Storage.Driver is " + _Storage.Driver + " but Database.Type is " + _Database.Type
-                + ": set both to Memory for Memory mode, or Storage.Driver to Disk and Database.Type to Postgresql for Durable mode (or set PEPPERX_MODE to Memory or Durable).";
+                + ": set both to Memory for Memory mode, or Storage.Driver to Distributed and Database.Type to Postgresql for Durable mode (or set PEPPERX_MODE to Memory or Durable).";
             return false;
         }
 
@@ -338,6 +343,7 @@ namespace PepperX.Core.Settings
         {
             if (!ValidateMode(out error)) return false;
             if (!_Storage.Memory.Validate(_Storage.MaxObjectBytes, out error)) return false;
+            if (_Storage.Driver == StorageDriverTypeEnum.Distributed && !_Storage.Distributed.Validate(out error)) return false;
             if (!_Rest.Validate(out error)) return false;
             if (!_S3.Validate(out error)) return false;
             if (!_Websocket.Validate(out error)) return false;

@@ -1031,9 +1031,7 @@ namespace Test.Shared.Suites
         private static List<string> ExtentFiles(DurableNodePair n)
         {
             List<string> ids = new List<string>();
-            string directory = Path.Combine(n.Root, n.Container.Id);
-            if (!Directory.Exists(directory)) return ids;
-            foreach (string path in Directory.GetFiles(directory, "*.pxe", SearchOption.AllDirectories)) ids.Add(Path.GetFileNameWithoutExtension(path));
+            foreach (string path in TestStorage.FilesOf(n.Root)) ids.Add(Path.GetFileName(path).Split('.')[0]);
             return ids;
         }
 
@@ -1298,7 +1296,7 @@ namespace Test.Shared.Suites
 
         private static List<string> Files(string root)
         {
-            List<string> files = new List<string>(Directory.GetFiles(root, "*", SearchOption.AllDirectories));
+            List<string> files = new List<string>(TestStorage.FilesOf(root));
             files.Sort(StringComparer.Ordinal);
             return files;
         }

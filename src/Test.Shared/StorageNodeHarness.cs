@@ -37,7 +37,8 @@ namespace Test.Shared
 
         public bool IsHttp { get; }
 
-        private readonly HttpClient _Http = HttpStorageNodeClient.CreateHttpClient();
+        private readonly List<Socket> _Sockets = new List<Socket>();
+        private readonly HttpClient _Http;
         private readonly LoggingModule _Logging = new LoggingModule();
         private StorageNodeServer? _Server = null;
 
@@ -46,6 +47,7 @@ namespace Test.Shared
             Settings = settings;
             Root = root;
             IsHttp = isHttp;
+            _Http = HttpStorageNodeClient.CreateHttpClient(new SocketsHttpHandler { ConnectCallback = ConnectAsync });
             _Logging.Settings.EnableConsole = false;
         }
 
@@ -85,7 +87,16 @@ namespace Test.Shared
 
         public void Stop()
         {
-            if (_Server != null) _Server.Dispose();
+            if (_Server != null)
+            {
+                _Server.Dispose();
+                // The server goes on with connections that are open, and a process that ended does not.
+                lock (_Sockets)
+                {
+                    foreach (Socket socket in _Sockets) socket.Dispose();
+                    _Sockets.Clear();
+                }
+            }
             else Service.Dispose();
             _Server = null;
         }
@@ -148,6 +159,22 @@ namespace Test.Shared
             _Http.Dispose();
             _Logging.Dispose();
             StorageTestHelper.Cleanup(Root);
+        }
+
+        private async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken token)
+        {
+            Socket socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(context.DnsEndPoint, token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                socket.Dispose();
+                throw;
+            }
+            lock (_Sockets) _Sockets.Add(socket);
+            return new NetworkStream(socket, true);
         }
     }
 }

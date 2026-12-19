@@ -24,6 +24,8 @@ namespace PepperX.StorageNode.Core.Clients
         private readonly byte[] _HeadFrame;
         private readonly CancellationTokenSource _Stop;
         private readonly byte[] _Prefix = new byte[ShardFrame.PrefixLength];
+        // A full chunk may have others after it, and the caller wants to know at once when it does not arrive.
+        private readonly int _ChunkBytes;
         private byte[]? _Held = null;
         private ShardPushContent? _Content = null;
         private Task<HttpResponseMessage>? _Response = null;
@@ -33,6 +35,7 @@ namespace PepperX.StorageNode.Core.Clients
         {
             _Client = client;
             _Id = head.ToId();
+            _ChunkBytes = head.ChunkBytes;
             _Query = StorageRequestSigner.EncodeQuery(new KeyValuePair<string, string?>[]
             {
                 new KeyValuePair<string, string?>("deferFlush", deferFlush ? "true" : null),
@@ -45,7 +48,7 @@ namespace PepperX.StorageNode.Core.Clients
         public async Task WriteChunkAsync(ReadOnlyMemory<byte> chunk, uint crc32c, CancellationToken token = default)
         {
             if (chunk.Length == 0) return;
-            if (_Content == null && _Held == null && chunk.Length <= _SmallChunkBytes)
+            if (_Content == null && _Held == null && chunk.Length <= _SmallChunkBytes && chunk.Length < _ChunkBytes)
             {
                 _Held = new byte[ShardFrame.PrefixLength + chunk.Length];
                 ShardFrame.WritePrefix(_Held, ShardFrameTypeEnum.Data, chunk.Length, crc32c);

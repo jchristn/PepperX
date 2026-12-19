@@ -545,7 +545,7 @@ namespace Test.Shared.Suites
                 {
                     PepperXSettings settings = new PepperXSettings();
                     settings.Database = TestEnvironment.SettingsFor(dbName);
-                    settings.Storage.Disk.RootDirectory = rig.Root;
+                    TestStorage.HostInProcess(settings, rig.Root);
                     settings.Logging.FileLogging = false;
                     settings.Logging.ConsoleLogging = false;
                     int code = await RunCliAsync(settings, new string[] { "rehydrate", "--from-backup", backup.Id }, ct);
@@ -1419,7 +1419,7 @@ namespace Test.Shared.Suites
 
         private static List<string> ExtentFiles(string root)
         {
-            return Directory.EnumerateFiles(root, "*.pxe", SearchOption.AllDirectories).ToList();
+            return TestStorage.FilesOf(root).ToList();
         }
 
         private static StreamEnvelope Stream(int n)

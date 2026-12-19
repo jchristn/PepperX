@@ -97,6 +97,7 @@ namespace Test.Shared
         /// <param name="root">Root directory.</param>
         public static void Cleanup(string root)
         {
+            TestStorage.Release(root);
             try
             {
                 if (Directory.Exists(root)) Directory.Delete(root, true);

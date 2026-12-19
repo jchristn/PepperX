@@ -1,0 +1,108 @@
+namespace PepperX.Core.Storage.Distributed
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Linq;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Models;
+
+    /// <summary>
+    /// One view of the storage nodes, volumes, and protection policies. It never changes: a newer one takes its place.
+    /// </summary>
+    public sealed class StorageTopology
+    {
+        /// <summary>
+        /// Storage nodes by identifier, the retired ones included.
+        /// </summary>
+        public IReadOnlyDictionary<string, TopologyNode> StorageNodes { get; }
+
+        /// <summary>
+        /// Volumes by identifier, the retired ones included.
+        /// </summary>
+        public IReadOnlyDictionary<string, TopologyVolume> Volumes { get; }
+
+        /// <summary>
+        /// Volumes that take new shards.
+        /// </summary>
+        public IReadOnlyList<TopologyVolume> Writable { get; }
+
+        /// <summary>
+        /// Protection policies by identifier.
+        /// </summary>
+        public IReadOnlyDictionary<string, ProtectionPolicy> Policies { get; }
+
+        /// <summary>
+        /// The policy of containers without one of their own.
+        /// </summary>
+        public ProtectionPolicy DefaultPolicy { get; }
+
+        private readonly Dictionary<string, ContainerProtectionRow> _Containers;
+
+        /// <summary>
+        /// Instantiate a view.
+        /// </summary>
+        /// <param name="state">What the database says.</param>
+        /// <param name="links">How this controller reaches storage nodes.</param>
+        public StorageTopology(StorageClusterState state, IReadOnlyDictionary<string, StorageNodeLink> links)
+        {
+            ArgumentNullException.ThrowIfNull(state);
+            ArgumentNullException.ThrowIfNull(links);
+            Dictionary<string, TopologyNode> nodes = new Dictionary<string, TopologyNode>(StringComparer.Ordinal);
+            foreach (StorageNodeRow row in state.StorageNodes) nodes[row.Record.Id] = new TopologyNode(row, links.GetValueOrDefault(row.Record.Id));
+            Dictionary<string, TopologyVolume> volumes = new Dictionary<string, TopologyVolume>(StringComparer.Ordinal);
+            foreach (StorageVolumeRecord record in state.Volumes)
+            {
+                if (!nodes.TryGetValue(record.StorageNodeId, out TopologyNode? node)) continue;
+                TopologyVolume volume = new TopologyVolume(record, node);
+                node.Volumes.Add(volume);
+                volumes[record.Id] = volume;
+            }
+            StorageNodes = nodes;
+            Volumes = volumes;
+            Writable = volumes.Values.Where(volume => volume.IsWritable).ToList();
+            Policies = state.Policies.ToDictionary(policy => policy.Id, StringComparer.Ordinal);
+            DefaultPolicy = state.Policies.Find(policy => policy.IsDefault) ?? new ProtectionPolicy { Id = Constants.DefaultProtectionPolicyId, Name = "default", Copies = 1, IsDefault = true };
+            _Containers = state.Containers.ToDictionary(container => container.ContainerId, StringComparer.Ordinal);
+        }
+
+        /// <summary>
+        /// The policy that new extents of a container follow.
+        /// </summary>
+        /// <param name="containerId">Container.</param>
+        /// <returns>Policy.</returns>
+        public ProtectionPolicy PolicyOf(string containerId)
+        {
+            if (_Containers.TryGetValue(containerId, out ContainerProtectionRow? row) && row.PolicyId != null && Policies.TryGetValue(row.PolicyId, out ProtectionPolicy? policy)) return policy;
+            return DefaultPolicy;
+        }
+
+        /// <summary>
+        /// What a container asks of its storage, or null when it simply uses the default.
+        /// </summary>
+        /// <param name="containerId">Container.</param>
+        /// <returns>Row, or null.</returns>
+        public ContainerProtectionRow? ProtectionOf(string containerId)
+        {
+            return _Containers.GetValueOrDefault(containerId);
+        }
+
+        /// <summary>
+        /// Count the failure domains that take new shards.
+        /// </summary>
+        /// <param name="level">Level.</param>
+        /// <param name="without">Leaves out this storage node or volume. Null: none.</param>
+        /// <param name="diskOnly">Leaves out storage nodes that keep shards in RAM.</param>
+        /// <returns>Failure domains.</returns>
+        public int CountDomains(FailureDomainLevelEnum level, string? without = null, bool diskOnly = false)
+        {
+            HashSet<string> domains = new HashSet<string>(StringComparer.Ordinal);
+            foreach (TopologyVolume volume in Writable)
+            {
+                if (volume.Id == without || volume.Node.Id == without) continue;
+                if (diskOnly && volume.Node.Row.Record.Backend != PepperX.StorageNode.Core.Enums.StorageBackendEnum.Disk) continue;
+                domains.Add(volume.Node.DomainOf(level));
+            }
+            return domains.Count;
+        }
+    }
+}

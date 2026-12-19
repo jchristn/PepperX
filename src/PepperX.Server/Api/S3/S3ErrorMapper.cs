@@ -141,6 +141,8 @@ namespace PepperX.Server.Api.S3
                     ApiErrorEnum.BadRequest => ErrorCode.InvalidArgument,
                     ApiErrorEnum.TooLarge => ErrorCode.EntityTooLarge,
                     ApiErrorEnum.InsufficientStorage => ErrorCode.SlowDown,
+                    ApiErrorEnum.StorageUnavailable => ErrorCode.ServiceUnavailable,
+                    ApiErrorEnum.PolicyUnsatisfiable => ErrorCode.InvalidArgument,
                     ApiErrorEnum.InvalidValueEnvelope => ErrorCode.InvalidArgument,
                     ApiErrorEnum.CommandError => ErrorCode.InvalidArgument,
                     _ => ErrorCode.InternalError
