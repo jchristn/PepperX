@@ -16,8 +16,10 @@ namespace Test.Shared.Suites
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Models;
     using PepperX.Core.Scripting;
     using PepperX.Core.Scripting.Host;
+    using PepperX.Core.Storage;
     using Touchstone.Core;
 
     /// <summary>
@@ -47,6 +49,10 @@ namespace Test.Shared.Suites
             AddErrors(cases);
             AddVisibility(cases);
             AddCost(cases);
+            AddSpeed(cases);
+            AddSweeps(cases);
+            AddTrips(cases);
+            AddPrepared(cases);
             AddDatabases(cases);
             AddMulti(cases);
             return new TestSuiteDescriptor(suiteId: SuiteId, displayName: "Durable: scripts (E5)", cases: cases);
@@ -787,6 +793,261 @@ namespace Test.Shared.Suites
                 Check.Equal(2L, held, "declared keys locked while eight scripts waited");
                 Check.Equal(2, most, "most scripts at once");
             }));
+        }
+
+        #endregion
+
+        #region Private-Methods-Speed
+
+        private static void AddSpeed(List<TestCaseDescriptor> cases)
+        {
+            cases.Add(DurableNodePair.Case(SuiteId, "E13-ExpiryRecords", "A script that changes the expiry of several values records each beside its file, and an undone one none", async (n, ct) =>
+            {
+                const int count = 6;
+                List<string> keys = new List<string>();
+                for (int i = 0; i < count; i++)
+                {
+                    keys.Add("e" + i.ToString(CultureInfo.InvariantCulture));
+                    Ok(await n.RunAsync(0, ct, "SET", keys[i], "v"));
+                }
+                DateTime before = DateTime.UtcNow;
+                await RunAsync(n, 0, ct, async (s, t) =>
+                {
+                    foreach (string key in keys) await s.ExecuteAsync(Parse("PEXPIRE", key, "600000"), t);
+                    return CommandReply.Ok;
+                });
+                List<Extent> rows = new List<Extent>();
+                foreach (string key in keys)
+                {
+                    Extent? row = await n.Stack1.Db.Extents.ReadActiveAsync(n.Container.Id, key, ct);
+                    Check.NotNull(row, "row of " + key);
+                    rows.Add(row!);
+                    ExtentExpiryRecord? record = await n.Stack1.Storage.ReadExpiryRecordAsync(row!.StorageLocation, ct);
+                    Check.NotNull(record, "the expiry of " + key + " is beside its file");
+                    Check.Equal(row.Id, record!.ExtentId, "the record names its value");
+                    Check.True(record.ExpiresUtc.HasValue && Math.Abs((record.ExpiresUtc.Value - before.AddMinutes(10)).TotalSeconds) < 60, "the record of " + key + " holds the new expiry");
+                }
+
+                try
+                {
+                    await RunAsync(n, 0, ct, async (s, t) =>
+                    {
+                        foreach (string key in keys) await s.ExecuteAsync(Parse("PERSIST", key), t);
+                        await s.ExecuteAsync(Failing(() => new IOException("injected")), t);
+                        return CommandReply.Ok;
+                    });
+                }
+                catch (Exception)
+                {
+                    // Undone, as expected.
+                }
+                foreach (Extent row in rows)
+                {
+                    ExtentExpiryRecord? record = await n.Stack1.Storage.ReadExpiryRecordAsync(row.StorageLocation, ct);
+                    Check.True(record != null && record.ExpiresUtc.HasValue, "an undone script leaves the record of " + row.Key);
+                }
+                Check.Equal(":1\r\n", await n.RunAsync(1, ct, "EXISTS", keys[0]), "the keys stay");
+            }));
+
+            cases.Add(DurableNodePair.Case(SuiteId, "E13-EarlyFiles", "A script's string is on disk before the script ends; one it replaces, and an undone script's, leave nothing", async (n, ct) =>
+            {
+                int before = ExtentFiles(n).Count;
+                bool early = false;
+                await RunAsync(n, 0, ct, async (s, t) =>
+                {
+                    await s.ExecuteAsync(Parse("SET", "early", "x"), t);
+                    Stopwatch waited = Stopwatch.StartNew();
+                    while (!early && waited.Elapsed < TimeSpan.FromSeconds(15))
+                    {
+                        early = ExtentFiles(n).Count > before;
+                        if (!early) await Task.Delay(10, t);
+                    }
+                    await s.ExecuteAsync(Parse("SET", "a", "1"), t);
+                    await s.ExecuteAsync(Parse("SET", "a", "2"), t);
+                    await s.ExecuteAsync(Parse("SET", "b", "3"), t);
+                    return CommandReply.Ok;
+                });
+                Check.True(early, "the file was written while the script went on");
+                Check.Equal("x", await n.GetAsync(1, 0, "early", ct), "early");
+                Check.Equal("2", await n.GetAsync(1, 0, "a", ct), "a");
+                Check.Equal("3", await n.GetAsync(1, 0, "b", ct), "b");
+                await UntilAsync(async () => await RowsAsync(n, "state = 'Deleting'", ct) == 0, "the replaced value of a is purged with the commit", ct);
+
+                try
+                {
+                    await RunAsync(n, 0, ct, async (s, t) =>
+                    {
+                        await s.ExecuteAsync(Parse("SET", "r1", "x"), t);
+                        await s.ExecuteAsync(Parse("SET", "r2", "y"), t);
+                        await s.ExecuteAsync(Failing(() => new IOException("injected")), t);
+                        return CommandReply.Ok;
+                    });
+                }
+                catch (Exception)
+                {
+                    // Undone, as expected.
+                }
+                Check.Equal("(missing)", await ObjectAsync(n.Stack2, n, "r1", ct), "r1 undone");
+                Check.Equal(0L, await RowsAsync(n, "state = 'Pending'", ct), "no intent stays");
+                HashSet<string> rows = await RowIdsAsync(n, ct);
+                foreach (string file in ExtentFiles(n)) Check.True(rows.Contains(file), "the file " + file + " has a row");
+                Check.Equal(3, ExtentFiles(n).Count - before, "one file for each of early, a, and b");
+            }));
+        }
+
+        private static void AddTrips(List<TestCaseDescriptor> cases)
+        {
+            cases.Add(DurableNodePair.Case(SuiteId, "E13-RoundTrips", "Commands that BullMQ's scripts use take few round trips", async (n, ct) =>
+            {
+                Ok(await n.RunAsync(0, ct, "SET", "counter", "41"));
+                Ok(await n.RunAsync(0, ct, "SET", "text", "a"));
+                Ok(await n.RunAsync(0, ct, "XADD", "events", "*", "f", "v"));
+                string[] lines = new string[] { "INCR counter", "APPEND text b", "XADD events * event waiting" };
+                StringBuilder trips = new StringBuilder();
+                await RunAsync(n, 0, ct, async (s, t) =>
+                {
+                    await s.ExecuteAsync(Parse("SET", "first", "x"), t);
+                    foreach (string line in lines)
+                    {
+                        using (StatementCounter counter = new StatementCounter())
+                        {
+                            await s.ExecuteAsync(Parse(line.Split(' ')), t);
+                            trips.Append(line).Append('=').Append(counter.Count).Append("; ");
+                        }
+                    }
+                    return CommandReply.Ok;
+                });
+                // Before 0.4.0's changes for BullMQ: INCR and APPEND 8 each (the old row's labels, tags, user metadata, and parts took
+                // a round trip each), XADD 5 (the entry and the stream's counters took one each).
+                Check.Equal("INCR counter=5; APPEND text b=5; XADD events * event waiting=4; ", trips.ToString(), "round trips");
+                Check.Equal("42", await n.GetAsync(1, 0, "counter", ct), "counter");
+                Check.Equal("ab", await n.GetAsync(1, 0, "text", ct), "text");
+            }));
+
+            cases.Add(DurableNodePair.Case(SuiteId, "E13-IntentBesideRetire", "A string write records its intent while the old value is retired, on another connection", async (n, ct) =>
+            {
+                Ok(await n.RunAsync(0, ct, "SET", "k", "0"));
+                int overlapped = 0;
+                await RunAsync(n, 0, ct, async (s, t) =>
+                {
+                    for (int i = 1; i <= 8; i++)
+                    {
+                        using (StatementCounter counter = new StatementCounter())
+                        {
+                            await s.ExecuteAsync(Parse("SET", "k", i.ToString(CultureInfo.InvariantCulture)), t);
+                            if (counter.MaxInFlight >= 2) overlapped++;
+                        }
+                    }
+                    return CommandReply.Ok;
+                });
+                Check.True(overlapped > 0, "the two round trips overlapped in " + overlapped + " of 8 writes");
+                Check.Equal("8", await n.GetAsync(1, 0, "k", ct), "the last write");
+                Check.Equal(0L, await RowsAsync(n, "state = 'Pending'", ct), "no intent stays");
+            }));
+        }
+
+        private static void AddPrepared(List<TestCaseDescriptor> cases)
+        {
+            cases.Add(new TestCaseDescriptor(SuiteId, "E13-PreparedSettings", "Database.MaxAutoPrepare is 256 by default, clamped, and 0 prepares nothing", _ =>
+            {
+                PepperX.Core.Settings.DatabaseSettings settings = new PepperX.Core.Settings.DatabaseSettings();
+                Check.Equal(256, settings.MaxAutoPrepare, "default");
+                Check.True(settings.BuildConnectionString().Contains("Max Auto Prepare=256;", StringComparison.Ordinal), "in the connection string");
+                Check.True(settings.BuildConnectionString().Contains("GSS Encryption Mode=Disable", StringComparison.Ordinal), "GSS stays off");
+                settings.MaxAutoPrepare = 5000;
+                Check.Equal(1000, settings.MaxAutoPrepare, "clamped above");
+                settings.MaxAutoPrepare = -1;
+                Check.Equal(0, settings.MaxAutoPrepare, "clamped below");
+                Check.False(settings.BuildConnectionString().Contains("Auto Prepare", StringComparison.Ordinal), "0 prepares nothing");
+                return Task.CompletedTask;
+            }));
+
+            cases.Add(DurableNodePair.Case(SuiteId, "E13-Prepared", "A statement used again on a node's connection is prepared there, so PostgreSQL does not plan it each time", async (n, ct) =>
+            {
+                Ok(await n.RunAsync(0, ct, "SET", "k", "v"));
+                await using (NpgsqlConnection connection = await DurableTestHelper.Pg(n.Stack1.Db).DataSource.OpenConnectionAsync(ct))
+                {
+                    Check.Equal(1L, await PreparedAfterThreeAsync(connection, n.Container.Id, ct), "prepared on the node's connections");
+                }
+                PepperX.Core.Settings.DatabaseSettings none = TestEnvironment.SettingsFor(TestEnvironment.BaseDatabase);
+                none.MaxAutoPrepare = 0;
+                await using (NpgsqlConnection connection = new NpgsqlConnection(none.BuildConnectionString()))
+                {
+                    await connection.OpenAsync(ct);
+                    Check.Equal(0L, await PreparedAfterThreeAsync(connection, n.Container.Id, ct), "nothing prepared with MaxAutoPrepare 0");
+                }
+            }));
+        }
+
+        private static async Task<long> PreparedAfterThreeAsync(NpgsqlConnection connection, string marker, CancellationToken token)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                await using (NpgsqlCommand read = new NpgsqlCommand("SELECT @m::text AS e13_prepared_probe;", connection))
+                {
+                    read.Parameters.AddWithValue("m", marker);
+                    await read.ExecuteScalarAsync(token);
+                }
+            }
+            await using (NpgsqlCommand count = new NpgsqlCommand("SELECT count(*) FROM pg_prepared_statements WHERE statement LIKE '%e13_prepared_probe%' AND statement NOT LIKE '%pg_prepared_statements%';", connection))
+            {
+                return Convert.ToInt64(await count.ExecuteScalarAsync(token), CultureInfo.InvariantCulture);
+            }
+        }
+
+        private static void AddSweeps(List<TestCaseDescriptor> cases)
+        {
+            cases.Add(DurableNodePair.Case(SuiteId, "E13-DeletedAfterReply", "A script's reply does not wait until the values that it deleted are destroyed", async (n, ct) =>
+            {
+                Ok(await n.RunAsync(0, ct, "HSET", "h", "f", "v"));
+                Ok(await n.RunAsync(0, ct, "SET", "s", "v"));
+                Extent? hash = await n.Stack1.Db.Extents.ReadActiveAsync(n.Container.Id, "h", ct);
+                Check.NotNull(hash, "the hash");
+                Task<ScriptExecutionResult> script;
+                // Destroying the row waits for this lock; marking it deleted does not.
+                await using (NpgsqlConnection holder = await DurableTestHelper.Pg(n.Stack1.Db).DataSource.OpenConnectionAsync(ct))
+                await using (NpgsqlTransaction tx = await holder.BeginTransactionAsync(ct))
+                {
+                    await using (NpgsqlCommand share = new NpgsqlCommand("SELECT 1 FROM extents WHERE id = @id FOR KEY SHARE;", holder, tx))
+                    {
+                        share.Parameters.AddWithValue("id", hash!.Id);
+                        await share.ExecuteScalarAsync(ct);
+                    }
+                    script = RunAsync(n, 0, ct, async (s, t) =>
+                    {
+                        await s.ExecuteAsync(Parse("DEL", "h"), t);
+                        return await s.ExecuteAsync(Parse("DEL", "s"), t);
+                    }, "h", "s");
+                    Task first = await Task.WhenAny(script, Task.Delay(TimeSpan.FromSeconds(15), ct));
+                    Check.True(ReferenceEquals(first, script), "the reply came while the deleted hash could not be destroyed");
+                    await tx.RollbackAsync(ct);
+                }
+                Check.Equal(1L, (await script).Reply.Integer, "the reply");
+                Check.Equal(":0\r\n", await n.RunAsync(1, ct, "EXISTS", "h", "s"), "both are gone");
+                await UntilAsync(async () => await RowsAsync(n, "state = 'Deleting'", ct) == 0, "the node destroys them afterwards", ct);
+            }));
+        }
+
+        private static List<string> ExtentFiles(DurableNodePair n)
+        {
+            List<string> ids = new List<string>();
+            string directory = Path.Combine(n.Root, n.Container.Id);
+            if (!Directory.Exists(directory)) return ids;
+            foreach (string path in Directory.GetFiles(directory, "*.pxe", SearchOption.AllDirectories)) ids.Add(Path.GetFileNameWithoutExtension(path));
+            return ids;
+        }
+
+        private static async Task<long> RowsAsync(DurableNodePair n, string condition, CancellationToken token)
+        {
+            return Convert.ToInt64(await DurableTestHelper.ScalarAsync(n.Stack1.Db, "SELECT count(*) FROM extents WHERE container_id = @p0 AND " + condition + ";", token, n.Container.Id), CultureInfo.InvariantCulture);
+        }
+
+        private static async Task<HashSet<string>> RowIdsAsync(DurableNodePair n, CancellationToken token)
+        {
+            object? ids = await DurableTestHelper.ScalarAsync(n.Stack1.Db, "SELECT string_agg(id, ',') FROM extents WHERE container_id = @p0;", token, n.Container.Id);
+            HashSet<string> set = new HashSet<string>(StringComparer.Ordinal);
+            if (ids is string text) foreach (string id in text.Split(',')) set.Add(id);
+            return set;
         }
 
         #endregion

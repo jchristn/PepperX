@@ -53,10 +53,9 @@ namespace PepperX.Core.Database.Postgresql
                 StreamId id = NextStreamId(meta.LastId, request, s.NowMs);
 
                 await s.PrepareChangeAsync(context.Container, extent, token).ConfigureAwait(false);
-                long bytes = await Pg.Streams.AddEntryAsync(s.Connection, s.Transaction, extent.Id, new StreamEntry(id, request.Fields.ToArray()), token).ConfigureAwait(false);
                 meta.LastId = id;
                 meta.EntriesAdded++;
-                await WriteStreamMetaAsync(s, extent, meta, token).ConfigureAwait(false);
+                long bytes = await Pg.Streams.AddEntryWithMetaAsync(s.Connection, s.Transaction, extent.Id, new StreamEntry(id, request.Fields.ToArray()), meta, token).ConfigureAwait(false);
                 s.Changed(context.Container, extent, 1, bytes, "xadd");
                 if (request.Trim != null) await TrimStreamAsync(s, context.Container, extent, request.Trim, request.Policy, "xadd", token).ConfigureAwait(false);
                 return new StreamAddResult { Id = id };

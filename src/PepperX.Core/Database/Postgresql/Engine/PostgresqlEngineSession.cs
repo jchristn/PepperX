@@ -104,11 +104,20 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         internal TransactionVectorGraphs VectorGraphs { get; }
 
+        /// <summary>
+        /// True when the values that this transaction deleted are destroyed in the background after its commit, by the node's
+        /// sweeper, so that the caller does not wait for them: a transaction with scripts. Otherwise up to 64 are destroyed before
+        /// the caller gets its reply.
+        /// </summary>
+        internal bool SweepsDeleted { get; set; } = false;
+
         #endregion
 
         #region Private-Members
 
         private const int _FileParallelism = 16;
+        // Files of a script's strings that are written while the script goes on, at most, rather than all at its end.
+        private const int _MostEarlyFiles = 16;
         // Deleted rows that this session destroys itself after the commit, before the caller gets its reply. With more, the node
         // destroys them all in the background.
         private const int _MostTombs = 64;
@@ -158,6 +167,7 @@ namespace PepperX.Core.Database.Postgresql
         private readonly LinkedList<StagedObjectWrite> _Unspilled = new LinkedList<StagedObjectWrite>();
         private long _UnspilledBytes = 0;
         private int _ReadBacks = 0;
+        private int _EarlyFiles = 0;
         private bool _IsPublished = false;
         private readonly List<StagedObjectWrite> _Staged = new List<StagedObjectWrite>();
         private readonly Dictionary<string, StagedObjectWrite> _StagedById = new Dictionary<string, StagedObjectWrite>(StringComparer.Ordinal);
@@ -369,7 +379,9 @@ namespace PepperX.Core.Database.Postgresql
             }
             await ExecuteAsync(EngineQueries.UndoSavepoint, token).ConfigureAwait(false);
             _SavepointOpen = false;
-            return DiscardCommand();
+            List<StagedObjectWrite> abandoned = DiscardCommand();
+            await WaitForFilesAsync(abandoned).ConfigureAwait(false);
+            return abandoned;
         }
 
         private void Count(long more)
@@ -764,10 +776,7 @@ namespace PepperX.Core.Database.Postgresql
             }
             await FlushCountersAsync(token).ConfigureAwait(false);
             // Last, because these sit beside files that stay when the transaction is undone: only the commit can still fail.
-            foreach (KeyValuePair<string, ExtentExpiryRecord> kv in _ExpiryRecords)
-            {
-                await Engine.Storage.WriteExpiryRecordAsync(kv.Key, kv.Value, token).ConfigureAwait(false);
-            }
+            await WriteExpiryRecordsAsync(token).ConfigureAwait(false);
         }
 
         #endregion
@@ -775,21 +784,58 @@ namespace PepperX.Core.Database.Postgresql
         #region Private-Methods-Settle
 
         /// <summary>
+        /// Write the expiry records of the transaction next to their files, all at once: each is flushed to disk twice, and a
+        /// script that changes the expiry of several values (BullMQ's relay publishes to four inboxes) waited for them one by one.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        private async Task WriteExpiryRecordsAsync(CancellationToken token)
+        {
+            if (_ExpiryRecords.Count == 0) return;
+            if (_ExpiryRecords.Count == 1)
+            {
+                foreach (KeyValuePair<string, ExtentExpiryRecord> kv in _ExpiryRecords)
+                {
+                    await Engine.Storage.WriteExpiryRecordAsync(kv.Key, kv.Value, token).ConfigureAwait(false);
+                }
+                return;
+            }
+            ParallelOptions options = new ParallelOptions { MaxDegreeOfParallelism = _FileParallelism, CancellationToken = token };
+            await Parallel.ForEachAsync(_ExpiryRecords, options, async (kv, ct) => await Engine.Storage.WriteExpiryRecordAsync(kv.Key, kv.Value, ct).ConfigureAwait(false)).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Wait for flushes still running, whatever their outcome (a rollback is about to remove the files).
         /// </summary>
         /// <returns>Task.</returns>
         internal async Task QuiesceAsync()
         {
-            foreach (Task flush in _Flushes.Values)
+            foreach (Task flush in _Flushes.Values) await QuietlyAsync(flush).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Wait until the files of some staged writes that are being written are there, whatever the outcome, so that they can be
+        /// removed: the writes of a command that is undone.
+        /// </summary>
+        /// <param name="staged">Staged writes.</param>
+        /// <returns>Task.</returns>
+        internal async Task WaitForFilesAsync(List<StagedObjectWrite> staged)
+        {
+            foreach (StagedObjectWrite s in staged)
             {
-                try
-                {
-                    await flush.ConfigureAwait(false);
-                }
-                catch (Exception)
-                {
-                    // The write is being abandoned.
-                }
+                if (_Flushes.Remove(s.Extent.Id, out Task? flush)) await QuietlyAsync(flush).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task QuietlyAsync(Task flush)
+        {
+            try
+            {
+                await flush.ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // The write is being abandoned.
             }
         }
 
@@ -809,16 +855,19 @@ namespace PepperX.Core.Database.Postgresql
             foreach (StagedObjectWrite staged in _Staged)
             {
                 if (String.IsNullOrEmpty(staged.Extent.StorageLocation)) continue;
-                if (_Flushes.TryGetValue(staged.Extent.Id, out Task? started))
-                {
-                    await started.ConfigureAwait(false);
-                    continue;
-                }
+                bool isStarted = _Flushes.TryGetValue(staged.Extent.Id, out Task? started);
                 if (_Superseded.Contains(staged.Extent.Id))
                 {
-                    // Usually never written. A file goes before its row, as everywhere (D37).
-                    if (staged.MayHaveFile) await Engine.Storage.DeleteAsync(staged.Extent.StorageLocation, token).ConfigureAwait(false);
+                    // Usually never written; a script's may be on its way (WriteStringAsync), and is removed once it is there. A
+                    // file goes before its row, as everywhere (D37).
+                    if (isStarted) await QuietlyAsync(started!).ConfigureAwait(false);
+                    if (isStarted || staged.MayHaveFile) await Engine.Storage.DeleteAsync(staged.Extent.StorageLocation, token).ConfigureAwait(false);
                     superseded.Add(staged.Extent.Id);
+                    continue;
+                }
+                if (isStarted)
+                {
+                    await started!.ConfigureAwait(false);
                     continue;
                 }
                 if (staged.WriteFile != null) unwritten.Add(staged);
@@ -901,16 +950,17 @@ namespace PepperX.Core.Database.Postgresql
         /// <summary>
         /// After commit, command by command: publish its events, then run its deferred work (snapshot notifications, tombstone
         /// destruction, staged-write completion). A deleted value that somebody still reads is destroyed in the background, when the
-        /// last reader is done. Failures of deferred work are logged, never thrown: the command has committed.
+        /// last reader is done, and so are all that a transaction with scripts deleted (<see cref="SweepsDeleted"/>). Failures of
+        /// deferred work are logged, never thrown: the command has committed.
         /// </summary>
         /// <returns>Task.</returns>
         internal async Task AfterCommitAsync()
         {
             await PublishAsync().ConfigureAwait(false);
-            if (_Sweeps.Count > 0)
+            if (_Sweeps.Count > 0 || SweepsDeleted)
             {
-                // These include the rows below, and no connection is needed for each.
-                foreach (Extent tomb in _Tombs) _Sweeps.Add(tomb.ContainerId);
+                // No connection is needed for each row.
+                Engine.Deletes.FinishInBackground(_Tombs);
                 foreach (string container in _Sweeps) Engine.Deletes.Sweeper.Start(container);
                 return;
             }
@@ -921,7 +971,7 @@ namespace PepperX.Core.Database.Postgresql
             for (int i = 0; i < destroyed.Length; i++)
             {
                 // Two values of one key were in each other's way, or somebody reads it.
-                if (!destroyed[i] && !await TryDestroyAsync(_Tombs[i]).ConfigureAwait(false)) Engine.DestroyLater(_Tombs[i]);
+                if (!destroyed[i] && !await TryDestroyAsync(_Tombs[i]).ConfigureAwait(false)) Engine.Deletes.FinishLater(_Tombs[i]);
             }
         }
 
@@ -1622,7 +1672,8 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Labels and tags of a row (strings carry them through in-place rewrites).
+        /// Labels and tags of a row (strings carry them through in-place rewrites), with its user metadata and part layout, in one
+        /// round trip.
         /// </summary>
         /// <param name="extent">Row; its lists are filled.</param>
         /// <param name="token">Cancellation token.</param>
@@ -1631,27 +1682,27 @@ namespace PepperX.Core.Database.Postgresql
         {
             extent.Labels.Clear();
             extent.Tags.Clear();
-            await using (NpgsqlCommand cmd = Command(StructuredValueQueries.Labels))
-            {
-                cmd.Parameters.AddWithValue("id", extent.Id);
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) extent.Labels.Add(reader.GetString(0));
-                }
-            }
-            await using (NpgsqlCommand cmd = Command(StructuredValueQueries.Tags))
-            {
-                cmd.Parameters.AddWithValue("id", extent.Id);
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) extent.Tags[reader.GetString(0)] = reader.GetString(1);
-                }
-            }
-
             // User metadata and the part layout (S06), which a rewrite of the same bytes carries too.
             Dictionary<string, Extent> byId = new Dictionary<string, Extent>(StringComparer.Ordinal);
             byId[extent.Id] = extent;
-            await PostgresqlObjectAttributes.HydrateAsync(Command, byId, true, token).ConfigureAwait(false);
+            await using (NpgsqlBatch batch = new NpgsqlBatch(Connection, Transaction))
+            {
+                NpgsqlBatchCommand labels = new NpgsqlBatchCommand(StructuredValueQueries.Labels);
+                labels.Parameters.AddWithValue("id", extent.Id);
+                batch.BatchCommands.Add(labels);
+                NpgsqlBatchCommand tags = new NpgsqlBatchCommand(StructuredValueQueries.Tags);
+                tags.Parameters.AddWithValue("id", extent.Id);
+                batch.BatchCommands.Add(tags);
+                PostgresqlObjectAttributes.AddHydrate(batch, byId);
+                await using (NpgsqlDataReader reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) extent.Labels.Add(reader.GetString(0));
+                    await reader.NextResultAsync(token).ConfigureAwait(false);
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) extent.Tags[reader.GetString(0)] = reader.GetString(1);
+                    await reader.NextResultAsync(token).ConfigureAwait(false);
+                    await PostgresqlObjectAttributes.ReadHydratedAsync(reader, byId, token).ConfigureAwait(false);
+                }
+            }
         }
 
         /// <summary>
@@ -1875,10 +1926,28 @@ namespace PepperX.Core.Database.Postgresql
                 }
             }
 
+            // The intent row is written on a connection of its own: in a container without versions, the key's old rows are
+            // retired on this one meanwhile, which takes one round trip less. A versioned key's rows are retired after it, as
+            // they always were.
+            Task<StagedObjectWrite> staging = Engine.Writes.StageWithoutFileAsync(info, key, value, contentType, labels, tags, metadataObject, expiresUtc, attributes, etag, token);
+            List<Extent>? retired = null;
+            if (!PostgresqlVersioning.IsVersioned(info.VersioningState))
+            {
+                try
+                {
+                    retired = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    await AbandonUnusedAsync(staging).ConfigureAwait(false);
+                    throw;
+                }
+            }
+
             StagedObjectWrite staged;
             try
             {
-                staged = await Engine.Writes.StageWithoutFileAsync(info, key, value, contentType, labels, tags, metadataObject, expiresUtc, attributes, etag, token).ConfigureAwait(false);
+                staged = await staging.ConfigureAwait(false);
             }
             catch (ObjectTooLargeException)
             {
@@ -1894,8 +1963,16 @@ namespace PepperX.Core.Database.Postgresql
             _StagedById[staged.Extent.Id] = staged;
             HoldValue(staged);
             if (IsTransaction && !staged.IsHeld) await LimitUnspilledAsync(staged, token).ConfigureAwait(false);
+            if (IsTransaction && staged.IsHeld && _EarlyFiles < _MostEarlyFiles)
+            {
+                // A script's string stays in memory until the commit, so its file can be written and flushed while the script
+                // goes on, instead of at the commit, where the script would wait for it. One that the script replaces again is
+                // removed before the commit (FlushStagedAsync).
+                _EarlyFiles++;
+                StartFile(staged);
+            }
 
-            List<Extent> prior2 = await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
+            List<Extent> prior2 = retired ?? await TombstoneKeyAsync(container, key, token).ConfigureAwait(false);
             staged.Created = prior2.Count == 0;
             long priorVersion = -1;
             foreach (Extent p in prior2)
@@ -1939,6 +2016,22 @@ namespace PepperX.Core.Database.Postgresql
         #endregion
 
         #region Private-Methods
+
+        /// <summary>
+        /// Remove the intent of a write that a failed command did not get to use, once it is recorded.
+        /// </summary>
+        private async Task AbandonUnusedAsync(Task<StagedObjectWrite> staging)
+        {
+            try
+            {
+                StagedObjectWrite unused = await staging.ConfigureAwait(false);
+                await Engine.Writes.AbandonStagedAsync(unused).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Nothing was staged, or the janitor removes the intent.
+            }
+        }
 
         /// <summary>
         /// Whether a value is byte for byte the payload of a string row (its length and SHA-256 match).

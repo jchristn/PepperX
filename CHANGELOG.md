@@ -70,6 +70,25 @@ with `deadlock detected` while such a node writes, and such a node removes chang
 ### Changed
 
 - Fewer round trips to PostgreSQL inside `MULTI`/`EXEC` in Durable mode.
+- **Durable mode: scripts take less time.** With BullMQ 6.7.15, which spends most of its time in scripts, and the old and the new build
+  side by side on one busy machine (7 rounds), an add took 38% less time and a remove 29% less (medians 117 to 75 ms and 91 to 76 ms;
+  about 30 and 40 ms before on a less busy one). 100 relay publishes took 25% less. What changed:
+  - A transaction that changes the expiry of several values writes their expiry records beside the files at once, not one after
+    another. Each takes two flushes to disk. BullMQ's relay publish, which sets the expiry of four inboxes, waited 19 ms for them.
+  - The file of a string that a script writes is written and flushed while the script goes on, not at its commit. A BullMQ add
+    waited 6 to 8 ms at the end for the file of its job counter. Up to 16 files per script start early; a string that the script
+    replaces again is removed before the commit, as before.
+  - The values that a script deletes are destroyed by the node's sweeper after the reply. The reply used to wait for up to 64 of
+    them; a BullMQ remove waited 4.6 ms for its job hash. They are gone for every reader at the commit, as before.
+  - `INCR`, `APPEND`, and the other commands that change a string in place read the labels, tags, user metadata, and parts of the
+    old value in one round trip instead of four: 5 round trips instead of 8, also outside scripts.
+  - `XADD` writes the entry and the stream's counters in one round trip: 4 instead of 5. A BullMQ add has two of them.
+  - A string write records its intent on its own connection while the old value is retired on the transaction's, instead of
+    after it: one round trip less of waiting for each `SET`, `INCR`, and the like, in scripts and outside, except in containers
+    that keep versions.
+  - Each PostgreSQL connection keeps the statements it uses again prepared (up to 256), so PostgreSQL no longer parses and plans
+    every statement on every use. A setting, `Database.MaxAutoPrepare`, changes the number; 0 turns it off for a pooler that cannot
+    keep prepared statements (PgBouncer in transaction mode before 1.21).
 - A write to a large hash with a search index indexes only what changed, in both modes.
 - Memory mode: when all keys that could be evicted are in use, commands and scripts that add data wait for up to a second, without
   holding locks, before they answer `OOM`. A transaction waits for up to a second in all. Scripts that only read or delete do not wait.

@@ -1461,6 +1461,45 @@ Log:
   is known. Counted: `FCALL` costs one round trip more than `EVALSHA` (4 against 3 for a compare-and-delete that does not match);
   `EVALSHA` looks up no script; 5 `INCR` cost about 62 round trips as a script and as `MULTI`. E13.2 needs a quiet machine for about 4.5
   hours, at most 9.
+- 2026-12-18 (`wt/durable-speed`), profile of BullMQ 6.7.15 in Durable mode on one node, before any change: an add (`addStandardJob`,
+  8 `redis.call`) is one transaction of 36 round trips: `INCR` 9 (4 of them read labels, tags, user metadata, and parts of the
+  counter to carry them over), `HMSET` 5, `XADD` 5 each, `LPUSH` 4, `HGET`, `HMGET`, and `ZADD` 2 each, plus lock, counters, and
+  commit. Time: 75% in those round trips (about 0.5 ms each on a quiet machine, 1 to 4 ms at load 30), 15% waiting for the counter's
+  file and its flush at the commit, the rest lock and commit. Admission, Lua, notifications, and the reply take under 0.2 ms; the
+  `pg_notify` of events runs after the reply. A remove (`removeJob`, 19 calls, 43 round trips) waited 4.6 ms after its commit for the
+  deleted hash to be destroyed. The relay publish (`relayPublish`, 26 calls, 58 round trips) waited 19 ms for the expiry records of
+  four inboxes, one after another, and longer for the locks of the inbox readers. Every statement is parsed and planned each time.
+  - The expiry records of a transaction are written at once (`DurableScript.E13-ExpiryRecords`).
+  - The file of a string that a script writes starts at once and is flushed while the script goes on; the add no longer waits for
+    its counter's file at the commit (6 to 8 ms). Replaced and undone ones are removed (`DurableScript.E13-EarlyFiles`, which fails
+    without the change).
+  - A transaction with scripts leaves the values that it deleted to the sweeper, which destroys them in batches after the reply (a
+    remove waited 4.6 ms, two round trips on other connections). `DurableScript.E13-DeletedAfterReply` holds a lock that the
+    destruction needs: the reply comes at once, and timed out before the change.
+    The sweep leaves out what somebody reads. The first version left that to the janitor, which `RespScriptRace.T-SRAC-19` caught;
+    the sweeper now follows each such row to its last reader, as the reply's path did.
+  - A string changed in place (`INCR`, `APPEND`) reads what it carries over in one batch: 8 round trips to 5
+    (`DurableScript.E13-RoundTrips`, which counts them).
+  - `XADD` sends the entry and the stream's counters in one batch: 5 round trips to 4 (same test).
+  - A string write's intent row (separate pool) and the retire of the key's old rows run at the same time; one round trip less to
+    wait for per string write, outside versioned containers (`DurableScript.E13-IntentBesideRetire` sees them in flight together;
+    never before the change). BullMQ's lock renewal writes four strings.
+  - Npgsql's automatic preparation is on (`Database.MaxAutoPrepare`, default 256, statements used twice): `pg_stat_statements`
+    showed parse and plan of each statement on every call, up to about 1 ms each at load. `DurableScript.E13-Prepared` checks
+    `pg_prepared_statements` on a node's connection, and that 0 prepares nothing.
+  - Round trips counted at PostgreSQL by the proxy, background work included, before and after: five `INCR` in one `EVALSHA` 65 to 50, a
+    BullMQ add 49 to 44, a remove 60 to 55, `SET` alone and the token bucket unchanged (14 and 13).
+  - Time, old (`13cbec7f`) against new build at the same moment, each with its own node and database on one PostgreSQL, sides swapped
+    each round, load 47 to 132, 7 rounds, ratio with 95% interval: add 0.62 [0.54, 0.71], remove 0.71 [0.58, 0.88], 100 relay publishes
+    0.75 [0.59, 0.94]. Not decided: one relay publish 0.77 [0.58, 1.01], lock renewal of four jobs 0.67 [0.36, 1.24]. Runs one after the
+    other scattered too much to decide the add. The full pass of `bench/scripts.sh` still needs a quiet machine.
+  - `kill -9` of one of two nodes while 12 clients run a script of eight writes on both, four times: every acknowledged write there
+    exactly once, every other one complete or absent, every value readable on both nodes. The intents and files of the killed node's
+    scripts went with the janitor.
+  - BullMQ's own suite (1,136 tests), both builds at the same moment at load 35 to 130: 120 failures before, 114 after, 99 of them the
+    same; most are timeouts. The count follows the load (76 on the old build at about 35, 52 in an earlier run), so only runs side by
+    side compare. 41 or so come from one test, "removes 4000 jobs in time range of 4000ms": it runs out of time, and the tests after it
+    time out too. The tests that had failed only on the new build were repeated on both, and failed there no more often than before.
 
 ### E14. REST, WebSockets, MCP, SDKs, dashboards, Postman
 

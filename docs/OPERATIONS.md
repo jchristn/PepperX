@@ -125,6 +125,7 @@ Invalid settings stop the node at startup with a line naming the field and the f
 | `Websocket.MaxConcurrentRequests` | 32 | Requests of one WebSocket connection in progress at once, until their responses are sent. Beyond that the node stops reading from the connection until one is finished. 1 to 10,000 |
 | `Mcp.MaxInlineBytes` | 8 MiB | Largest object an MCP tool returns inline |
 | `Database.MaxPoolSize` | 100 | PostgreSQL connections per node, plus a quarter as many again in a separate pool for write intents (125 in all by default). Nodes × that total must fit within PostgreSQL's `max_connections` |
+| `Database.MaxAutoPrepare` | 256 | Statements each PostgreSQL connection keeps prepared once used twice, so PostgreSQL parses and plans them once. 0 to 1000; set 0 behind a pooler that cannot keep prepared statements, such as PgBouncer in transaction mode before 1.21 |
 
 ---
 

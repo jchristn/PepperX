@@ -187,6 +187,12 @@ only about 700 to 1,000 keys a second: with more than about 20,000 keys, send it
 If one key is changed all the time, for example one counter for all users, Durable mode changes it one script after
 another, each with its own commit. Spread such keys, or use Memory mode.
 
+What a script costs in Durable mode is mostly round trips to PostgreSQL, each about 0.5 ms on a quiet machine and more on a
+busy one. A read takes one or two. A write takes four to six, and the script one each for its locks, its counters, and its
+commit. Counted at PostgreSQL, with the work after the reply, `INCR` on five keys in one script takes about 50 round trips, a
+BullMQ add about 45, and a remove about 55. The files of the strings that a script writes are flushed to disk while it goes
+on, and values that it deletes are destroyed after the reply, so neither adds much to the time a caller waits.
+
 ## Job queues on PepperX
 
 BullMQ, asynq, Sidekiq, and Redisson need only a new address. Some things to know, with BullMQ as the example:
