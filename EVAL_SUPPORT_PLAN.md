@@ -1474,6 +1474,19 @@ Log:
   - Npgsql's automatic preparation is on (`Database.MaxAutoPrepare`, default 256, statements used twice): `pg_stat_statements`
     showed parse and plan of each statement on every call, up to about 1 ms each at load. `DurableScript.E13-Prepared` checks
     `pg_prepared_statements` on a node's connection, and that 0 prepares nothing.
+  - Round trips counted at PostgreSQL by the proxy, background work included, before and after: five `INCR` in one `EVALSHA` 65 to 50, a
+    BullMQ add 49 to 44, a remove 60 to 55, `SET` alone and the token bucket unchanged (14 and 13).
+  - Time, old (`13cbec7f`) against new build at the same moment, each with its own node and database on one PostgreSQL, sides swapped
+    each round, load 47 to 132, 7 rounds, ratio with 95% interval: add 0.62 [0.54, 0.71], remove 0.71 [0.58, 0.88], 100 relay publishes
+    0.75 [0.59, 0.94]. Not decided: one relay publish 0.77 [0.58, 1.01], lock renewal of four jobs 0.67 [0.36, 1.24]. Runs one after the
+    other scattered too much to decide the add. The full pass of `bench/scripts.sh` still needs a quiet machine.
+  - `kill -9` of one of two nodes while 12 clients run a script of eight writes on both, four times: every acknowledged write there
+    exactly once, every other one complete or absent, every value readable on both nodes. The intents and files of the killed node's
+    scripts went with the janitor.
+  - BullMQ's own suite (1,136 tests), both builds at the same moment at load 35 to 130: 120 failures before, 114 after, 99 of them the
+    same; most are timeouts. The count follows the load (76 on the old build at about 35, 52 in an earlier run), so only runs side by
+    side compare. 41 or so come from one test, "removes 4000 jobs in time range of 4000ms": it runs out of time, and the tests after it
+    time out too. The tests that had failed only on the new build were repeated on both, and failed there no more often than before.
 
 ### E14. REST, WebSockets, MCP, SDKs, dashboards, Postman
 

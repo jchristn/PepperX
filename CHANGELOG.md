@@ -66,7 +66,9 @@ filled in as each item lands.
 ### Changed
 
 - Fewer round trips to PostgreSQL inside `MULTI`/`EXEC` in Durable mode.
-- **Durable mode: scripts take less time.** Measured with BullMQ 6.7.15, which spends most of its time in scripts:
+- **Durable mode: scripts take less time.** With BullMQ 6.7.15, which spends most of its time in scripts, and the old and the new build
+  side by side on one busy machine (7 rounds), an add took 38% less time and a remove 29% less (medians 117 to 75 ms and 91 to 76 ms;
+  about 30 and 40 ms before on a less busy one). 100 relay publishes took 25% less. What changed:
   - A transaction that changes the expiry of several values writes their expiry records beside the files at once, not one after
     another. Each takes two flushes to disk. BullMQ's relay publish, which sets the expiry of four inboxes, waited 19 ms for them.
   - The file of a string that a script writes is written and flushed while the script goes on, not at its commit. A BullMQ add
