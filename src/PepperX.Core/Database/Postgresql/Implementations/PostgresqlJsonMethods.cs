@@ -59,7 +59,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = ids });
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) documents[reader.GetString(0)] = (byte[])reader.GetValue(1);
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) documents[reader.GetString(0)] = reader.GetHeldBytes(1);
                 }
             }
             return documents;

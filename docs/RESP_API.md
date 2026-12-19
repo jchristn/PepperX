@@ -780,6 +780,12 @@ the same distance may come back in a different order when `COUNT` cuts the resul
 
 - JSONPath and legacy paths, and `JSON.GET`'s `INDENT`, `NEWLINE`, and `SPACE`, behave as in RedisJSON.
 - A document is capped at `Storage.MaxJsonDocumentBytes` (64 MiB by default).
+- A regular expression in a path has a second for each text, and a text that takes longer does not match. A pattern that tries every
+  way to match, such as `^(a+)+$`, changes to an engine that does not, and then finds what Redis finds. That engine does not know
+  back references and lookarounds, with which Redis finds nothing.
+- **Durable mode, in a script:** JSON text counts toward `MaxMemoryBytes` with the memory that it takes once it is parsed, about
+  90 bytes for a number, so one command can handle an array of about 700,000 numbers. In Memory mode parsed JSON is
+  not counted: a script can send the JSON that a client can, and a stored document counts in `used_memory`, as with any client.
 - **Durable mode:** a document is stored as canonical text and rewritten under the key lock on each
   change, so a write costs the document's size.
 - **Memory mode:** a large write may briefly overcommit memory while the document settles to its final

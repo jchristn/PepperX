@@ -82,7 +82,7 @@ namespace PepperX.Core.Memory.Engine
                     {
                         result = operation(store);
                     }
-                    catch (CommandException)
+                    catch (Exception)
                     {
                         KeepPartial(target, store, reserved);
                         throw;

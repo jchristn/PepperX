@@ -245,7 +245,9 @@ full before it is checked. What counts is the memory in the process: an item of 
 three times that while the reply becomes a Lua table. With the default of 64 MiB a script can read a list of about 200,000 short
 strings at once. Read a larger key in pages, with `LRANGE`, `HSCAN`, or `XRANGE ... COUNT`. When the script drops a reply, the memory
 can be used again. In Durable mode a command that loads a whole value, such as `GET`, `BITOP`, or a command on a sketch, counts that
-value too.
+value too, and JSON with the memory that it takes once it is parsed: about 90 bytes for a number, so one command can handle an
+array of about 700,000 numbers. In Memory mode parsed JSON is not counted: a script can send the JSON that a client can,
+and a stored document counts in the memory of the store.
 
 ## Errors and what to do
 

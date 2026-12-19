@@ -4,7 +4,7 @@ namespace PepperX.Core.DataTypes.Json
     using System.Collections.Generic;
     using System.Globalization;
     using System.Text;
-    using System.Text.RegularExpressions;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// Evaluates a compiled JSONPath parse tree over a document, ported from RedisJSON's <c>PathCalculator</c>:
@@ -17,8 +17,15 @@ namespace PepperX.Core.DataTypes.Json
     {
         #region Private-Members
 
+        private const int _NodeWork = 8;
+        // A match with its place in the list, and the array of its path.
+        private const int _MatchSize = 80;
+
+        private const int _MostSlowPatterns = 3;
+
         private readonly JsonValue _Root;
-        private readonly Dictionary<string, Regex?> _RegexCache = new Dictionary<string, Regex?>(StringComparer.Ordinal);
+        private readonly Dictionary<string, JsonPathRegex?> _RegexCache = new Dictionary<string, JsonPathRegex?>(StringComparer.Ordinal);
+        private int _SlowPatterns = 0;
 
         #endregion
 
@@ -36,8 +43,11 @@ namespace PepperX.Core.DataTypes.Json
         public void Calc(List<JsonPathPair> pairs, int index, JsonValue json, List<string> path, List<JsonPathMatch> results, int limit)
         {
             if (limit > 0 && results.Count >= limit) return;
+            // Several recursive steps visit the same nodes again and again.
+            CommandBudget.Work(_NodeWork);
             if (index >= pairs.Count)
             {
+                CommandBudget.Hold(_MatchSize + (path.Count * (long)IntPtr.Size));
                 results.Add(new JsonPathMatch(json, path.ToArray()));
                 return;
             }
@@ -1025,12 +1035,12 @@ namespace PepperX.Core.DataTypes.Json
         private bool RegexMatches(string pattern, bool full, string s)
         {
             string key = (full ? "F:" : "S:") + pattern;
-            Regex? re;
+            JsonPathRegex? re;
             if (!_RegexCache.TryGetValue(key, out re))
             {
                 try
                 {
-                    re = new Regex(full ? "^(?:" + pattern + ")$" : pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+                    re = new JsonPathRegex(full ? "^(?:" + pattern + ")$" : pattern);
                 }
                 catch (ArgumentException)
                 {
@@ -1038,15 +1048,10 @@ namespace PepperX.Core.DataTypes.Json
                 }
                 if (_RegexCache.Count < 64) _RegexCache[key] = re;
             }
-            if (re == null) return false;
-            try
-            {
-                return re.IsMatch(s);
-            }
-            catch (RegexMatchTimeoutException)
-            {
-                return false;
-            }
+            if (re == null || re.IsSlow) return re != null && re.IsMatch(s, false);
+            bool isMatch = re.IsMatch(s, _SlowPatterns < _MostSlowPatterns);
+            if (re.IsSlow) _SlowPatterns++;
+            return isMatch;
         }
 
         private static long? F64ToI64(double v)

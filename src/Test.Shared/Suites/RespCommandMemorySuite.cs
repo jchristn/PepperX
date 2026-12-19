@@ -53,6 +53,8 @@ namespace Test.Shared.Suites
             Stops(cases, "T-CMEM-09", "TS.MRANGE with millions of empty buckets", Samples, p => Args("TS.MRANGE", "-", "+", "AGGREGATION", "sum", "100000", "EMPTY", "FILTER", "label=" + p));
             Stops(cases, "T-CMEM-10", "TS.MRANGE GROUPBY with millions of empty buckets", Samples, p => Args("TS.MRANGE", "-", "+", "AGGREGATION", "sum", "100000", "EMPTY", "FILTER", "label=" + p, "GROUPBY", "label", "REDUCE", "sum"));
             Stops(cases, "T-CMEM-11", "SORT with many GET patterns", p => new string[][] { Args("SET", p + "w1", Text(MiB)), Args("RPUSH", p + "l", Repeat("1", 1000)) }, p => Args("SORT", p + "l", "GET", p + "w*"));
+            Stops(cases, "T-CMEM-12", "JSON.MGET of one large key many times", p => new string[][] { Args("JSON.SET", p + "j", "$", "\"" + Text(200000) + "\"") }, p => Args("JSON.MGET", Repeat(p + "j", 5000), "$"));
+            Stops(cases, "T-CMEM-13", "JSON.GET with a long indent", p => new string[][] { Args("JSON.SET", p + "j", "$", "[" + String.Join(",", Repeat("1", 1000)) + "]") }, p => Args("JSON.GET", p + "j", "INDENT", Text(900000), "$"));
             Stops(cases, "T-CMEM-14", "RESTORE of a compressed list", p => Array.Empty<string[]>(), null, p => Restore(p, RdbObjectTypeEnum.List));
             Stops(cases, "T-CMEM-15", "RESTORE of a compressed string", p => Array.Empty<string[]>(), null, p => Restore(p, RdbObjectTypeEnum.String));
             Stops(cases, "T-CMEM-16", "LCS of two long strings", p => new string[][] { Args("SET", p + "a", Text(11000)), Args("SET", p + "b", Text(11000)) }, p => Args("LCS", p + "a", p + "b"));
@@ -84,16 +86,26 @@ namespace Test.Shared.Suites
 
 
             Add(cases, "T-CMEM-46", "SORT by long numbers does not keep them", SortWeightsAsync);
+            Stops(cases, "T-CMEM-47", "JSON.SET of millions of numbers: stopped in Durable mode, stored in Memory mode", p => Array.Empty<string[]>(), p => Args("JSON.SET", p + "j", "$", "[" + String.Join(",", Repeat("0", 3000000)) + "]"), storesInMemory: true);
+            Stops(cases, "T-CMEM-48", "JSON.ARRAPPEND of millions of numbers", p => new string[][] { Args("JSON.SET", p + "j", "$", "[]") }, p => Args("JSON.ARRAPPEND", p + "j", "$", "[" + String.Join(",", Repeat("0", 3000000)) + "]"), storesInMemory: true);
+            Stops(cases, "T-CMEM-49", "JSON.MSET of many objects", p => Array.Empty<string[]>(), p => Args("JSON.MSET", p + "j", "$", "[" + String.Join(",", Repeat("{\"a\":{}}", 400000)) + "]"), storesInMemory: true);
             Stops(cases, "T-CMEM-50", "RESTORE of a compressed time series", p => Array.Empty<string[]>(), null, RestoreSeries);
+            Add(cases, "T-CMEM-51", "Patterns in a JSON path that backtrack", PathPatternsAsync);
+            Add(cases, "T-CMEM-52", "FT.SEARCH over large JSON documents answers or is stopped, never with a part of them", JsonDocumentsAsync);
             Add(cases, "T-CMEM-53", "Time series writes in a script stop at its time limit and leave nothing written; no sort or trim per chunk", SeriesTimeAsync);
+            Add(cases, "T-CMEM-54", "A script stores a JSON array of 800,000 numbers in Memory mode, as a client does", JsonArrayAsync);
+            Add(cases, "T-CMEM-55", "Patterns that change to the engine without backtracking count what they use", LinearPatternsAsync);
             Add(cases, "T-CMEM-56", "A document whose filter needs too much memory is an indexing failure that FT.INFO shows", FilterLimitAsync);
             Add(cases, "T-CMEM-57", "FT.ALTER and FT.SYNUPDATE in a script stop at the time limit and change nothing", AlterTimeAsync);
             Add(cases, "T-CMEM-62", "Durable mode: FT.ALTER and FT.SYNUPDATE in a script that stops leave the index as it was", DurableAlterAsync);
             Add(cases, "T-CMEM-67", "Durable mode: FT commands whose change cannot be undone are refused in a script or MULTI, on both nodes", DurableCatalogAsync);
             Add(cases, "T-CMEM-68", "Memory mode: FT.ALTER in a script builds its index beside the old one only within maxmemory", AlterWithinMemoryAsync);
+            Add(cases, "T-CMEM-69", "Memory mode: a script may parse a large JSON tree that it does not store, as a client may, and nothing of it is left counted", JsonUnstoredAsync);
+            Add(cases, "T-CMEM-71", "Memory mode: a script changes a large stored JSON document as a client does; copies of stored data do not count", JsonStoredAsync);
             Add(cases, "T-CMEM-72", "A time series undoes its writes exactly, its encoder included", SeriesUndoAsync);
             Add(cases, "T-CMEM-73", "Memory mode: TS.ADD in a script does not copy the chunk that it writes to", SeriesAppendTimeAsync);
             Add(cases, "T-CMEM-74", "Memory mode: SCRIPT KILL stops a time series write in progress, which goes back, unless the script has written before", SeriesKillAsync);
+            Add(cases, "T-CMEM-76", "Memory mode: JSON that a script parses and does not store takes no keys of others", JsonPressureAsync);
             Add(cases, "T-CMEM-77", "A client that does not read the long reply of its script keeps no memory of scripts", SlowReaderAsync);
 
             return new TestSuiteDescriptor(SuiteId, "Memory and time of single commands (RESP)", cases);
@@ -521,6 +533,88 @@ namespace Test.Shared.Suites
             Check.Equal("+PONG\r\n", await client.CommandAsync("PING").ConfigureAwait(false), "the server answers");
         }
 
+        private static async Task JsonUnstoredAsync(RestTestServer shared, string p, CancellationToken token)
+        {
+            if (TestTarget.Current != TestTargetEnum.Memory) return;
+            await using RestTestServer server = await MemoryRespServer.StartAsync(64L * MiB, "noeviction", token).ConfigureAwait(false);
+            MemoryStore store = MemoryRespServer.Store(server);
+            using RawResp client = await MemoryRespServer.ConnectAsync(server, token).ConfigureAwait(false);
+            Check.Equal("+OK\r\n", await client.CommandAsync("JSON.SET", "j", "$", "{\"a\":1}").ConfigureAwait(false), "existing document");
+            // 3.3 million nodes. A client is not refused for the tree that it parses, so neither is a script.
+            long before = store.Accountant.UsedBytes;
+            Check.Equal("$-1\r\n", await client.CommandAsync("EVAL", "return redis.call('JSON.SET', KEYS[1], '$', '[' .. string.rep('[0,0,0,0,0,0,0,0,0,0],', 300000) .. '0]', 'NX')", "1", "j").ConfigureAwait(false), "a large tree");
+            Check.Equal(before, store.Accountant.UsedBytes, "nothing is left counted");
+            Check.Equal("$-1\r\n", await client.CommandAsync("EVAL", "return redis.call('JSON.SET', KEYS[1], '$', '[' .. string.rep('[0,0,0,0,0,0,0,0,0,0],', 100000) .. '0]', 'NX')", "1", "j").ConfigureAwait(false), "a tree that fits");
+            Check.Equal(before, store.Accountant.UsedBytes, "nothing is left counted after it");
+            Check.Equal("$7\r\n{\"a\":1}\r\n", await client.CommandAsync("JSON.GET", "j").ConfigureAwait(false), "the document is as it was");
+            // A small one does not count once the command is over, and a script stores what fits, as a client does.
+            Check.Equal(":40\r\n", await client.CommandAsync("EVAL", "local n = 0 for i = 1, 40 do if not redis.call('JSON.SET', KEYS[1], '$', '{\"b\":[1,2,3]}', 'NX') then n = n + 1 end end return n", "1", "j").ConfigureAwait(false), "small trees");
+            Check.Equal(before, store.Accountant.UsedBytes, "nothing is left counted after small trees");
+            Check.Equal("+OK\r\n", await client.CommandAsync("EVAL", "return redis.call('JSON.SET', KEYS[1], '$', '[' .. string.rep('1,', 99999) .. '1]')", "1", "k").ConfigureAwait(false), "a script stores an array of 100,000 numbers");
+            Check.Equal(":100000\r\n", await client.CommandAsync("JSON.ARRLEN", "k").ConfigureAwait(false), "stored");
+        }
+
+        private static async Task JsonStoredAsync(RestTestServer shared, string p, CancellationToken token)
+        {
+            if (TestTarget.Current != TestTargetEnum.Memory) return;
+            await using RestTestServer server = await MemoryRespServer.StartAsync(128L * MiB, "noeviction", token).ConfigureAwait(false);
+            MemoryStore store = MemoryRespServer.Store(server);
+            using RawResp client = await MemoryRespServer.ConnectAsync(server, token).ConfigureAwait(false);
+            string document = "[" + String.Join(",", Enumerable.Range(0, 2600000).Select(i => (i % 10).ToString(CultureInfo.InvariantCulture))) + "]";
+            Check.Equal("+OK\r\n", await client.CommandAsync("JSON.SET", "big", "$", document).ConfigureAwait(false), "stored");
+            string used = (store.Accountant.UsedBytes / MiB).ToString(CultureInfo.InvariantCulture) + " MiB used";
+
+            // A stored document of 2.6 million nodes, 93.6 MB, at 70% of maxmemory: what a client may do, a script may do.
+            string[][] commands = new string[][]
+            {
+                new string[] { "JSON.SET", "big", "$[0]", "5" },
+                new string[] { "JSON.NUMINCRBY", "big", "$[1]", "1" },
+                new string[] { "JSON.ARRAPPEND", "big", "$", "7" },
+                new string[] { "JSON.DEL", "big", "$[2]" },
+                new string[] { "JSON.SET", "big", "$", "1" }
+            };
+            foreach (string[] command in commands)
+            {
+                string reply = await client.CommandAsync(Args("EVAL", "return redis.call(unpack(ARGV))", "0", command)).ConfigureAwait(false);
+                Check.False(reply.StartsWith('-'), command[0] + " " + command[2] + " in a script, " + used + ": " + reply.Trim());
+            }
+
+            // Replacing a document of 57.6 MB at 43% of maxmemory with one of the same size.
+            string half = "[" + String.Join(",", Enumerable.Range(0, 1600000).Select(i => (i % 10).ToString(CultureInfo.InvariantCulture))) + "]";
+            Check.Equal("+OK\r\n", await client.CommandAsync("JSON.SET", "big", "$", half).ConfigureAwait(false), "a client stores it");
+            Check.Equal("+OK\r\n", await client.CommandAsync("JSON.SET", "big", "$", half).ConfigureAwait(false), "a client replaces it");
+            Check.Equal("+OK\r\n", await client.CommandAsync("EVAL", "return redis.call('JSON.SET', KEYS[1], '$', ARGV[1])", "1", "big", half).ConfigureAwait(false), "a script replaces it");
+        }
+
+        private static async Task JsonPressureAsync(RestTestServer shared, string p, CancellationToken token)
+        {
+            if (TestTarget.Current != TestTargetEnum.Memory) return;
+            await using RestTestServer server = await MemoryRespServer.StartAsync(64L * MiB, "allkeys-lru", token).ConfigureAwait(false);
+            using RawResp victim = await MemoryRespServer.ConnectAsync(server, token).ConfigureAwait(false);
+            string value = Text(50000);
+            for (int i = 0; i < 600; i++) Check.Equal("+OK\r\n", await victim.CommandAsync("SET", "k" + i.ToString(CultureInfo.InvariantCulture), value).ConfigureAwait(false), "stored");
+            Check.Equal(":600\r\n", await victim.CommandAsync("DBSIZE").ConfigureAwait(false), "keys before");
+
+            // Another database: trees of 3.3 million nodes for a key that exists, so nothing is stored.
+            using RawResp attacker = await MemoryRespServer.ConnectAsync(server, token).ConfigureAwait(false);
+            Check.Equal("+OK\r\n", await attacker.CommandAsync("SELECT", "5").ConfigureAwait(false), "select");
+            Check.Equal("+OK\r\n", await attacker.CommandAsync("JSON.SET", "j", "$", "1").ConfigureAwait(false), "existing document");
+            Task attack = Task.Run(async () =>
+            {
+                for (int i = 0; i < 8; i++)
+                {
+                    Check.Equal("$-1\r\n", await attacker.CommandAsync("EVAL", "return redis.call('JSON.SET', KEYS[1], '$', '[' .. string.rep('[0,0,0,0,0,0,0,0,0,0],', 300000) .. '0]', 'NX')", "1", "j").ConfigureAwait(false), "not stored");
+                }
+            }, token);
+            for (int i = 0; !attack.IsCompleted; i = (i + 1) % 600)
+            {
+                Check.Equal("+OK\r\n", await victim.CommandAsync("SET", "k" + i.ToString(CultureInfo.InvariantCulture), value).ConfigureAwait(false), "the other client writes");
+                await Task.Delay(1, token).ConfigureAwait(false);
+            }
+            await attack.ConfigureAwait(false);
+            Check.Equal(":600\r\n", await victim.CommandAsync("DBSIZE").ConfigureAwait(false), "keys after");
+        }
+
         private static async Task SlowReaderAsync(RestTestServer server, string p, CancellationToken token)
         {
             using RespPushClient client = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
@@ -747,6 +841,30 @@ namespace Test.Shared.Suites
             await client.CommandAsync("FT.DROPINDEX", p + "ix", "DD").ConfigureAwait(false);
         }
 
+        private static async Task LinearPatternsAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            using RespPushClient client = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            await client.CommandAsync("JSON.SET", p + "j", "$", "[\"" + new string('a', 30) + "b\",\"aa\"]").ConfigureAwait(false);
+            List<string> command = new List<string> { "JSON.GET", p + "j" };
+            foreach (string end in new string[] { "", "c", "d", "e", "f" }) command.Add("$[?(@=~\"^(a+)+" + end + "$\")]");
+            string reply = await client.CommandAsync(Args("EVAL", Caught, "0", command.ToArray())).ConfigureAwait(false);
+            Check.False(reply.StartsWith("-", StringComparison.Ordinal), "five patterns in a script: " + reply);
+            await CheckPoolAsync(client).ConfigureAwait(false);
+        }
+
+        private static async Task JsonArrayAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            using RespPushClient client = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            string array = "[" + String.Join(",", Repeat("0", 800000)) + "]";
+            Check.Equal("+OK\r\n", await client.CommandAsync("JSON.SET", p + "a", "$", array).ConfigureAwait(false), "sent directly");
+            string reply = await client.CommandAsync("EVAL", "return redis.call('JSON.SET', KEYS[1], '$', ARGV[1])", "1", p + "b", array).ConfigureAwait(false);
+            // Durable mode holds the tree in memory while the command runs, which is more than the limit.
+            if (TestTarget.Current == TestTargetEnum.Memory) Check.Equal("+OK\r\n", reply, "in a script");
+            else Check.True(reply.StartsWith(Stopped, StringComparison.Ordinal), "in a script: " + reply);
+            await CheckPoolAsync(client).ConfigureAwait(false);
+            await DeleteAsync(client, p).ConfigureAwait(false);
+        }
+
         private static async Task SeriesTimeAsync(RestTestServer shared, string p, CancellationToken token)
         {
             // Durable mode undoes a command that its script stops.
@@ -826,6 +944,42 @@ namespace Test.Shared.Suites
             if (at < 0) return info;
             int start = at + "totalSamples\r\n".Length;
             return info.Substring(start, info.IndexOf("\r\n", start, StringComparison.Ordinal) + 2 - start);
+        }
+
+        private static async Task JsonDocumentsAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            using RespPushClient client = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            await client.CommandAsync("SELECT", "0").ConfigureAwait(false);
+            Check.Equal("+OK\r\n", await client.CommandAsync("FT.CREATE", p + "ix", "ON", "JSON", "PREFIX", "1", p, "SCHEMA", "$.n", "AS", "n", "NUMERIC").ConfigureAwait(false), "create");
+            string document = "{\"n\":1,\"a\":[" + String.Join(",", Repeat("0", 60000)) + "]}";
+            for (int i = 0; i < 20; i++) Check.Equal("+OK\r\n", await client.CommandAsync("JSON.SET", p + i.ToString(CultureInfo.InvariantCulture), "$", document).ConfigureAwait(false), "document " + i.ToString(CultureInfo.InvariantCulture));
+            string[] search = Args("FT.SEARCH", p + "ix", "*", "RETURN", "1", "$.a[0]", "LIMIT", "0", "20");
+            string direct = await client.CommandAsync(search).ConfigureAwait(false);
+            Check.Equal(20, direct.Split("$6\r\n$.a[0]\r\n").Length - 1, "sent directly");
+            const string script = "local r = redis.pcall(unpack(ARGV)) if r.err then return r.err end local n = 0 for i = 3, #r, 2 do if r[i][1] == '$.a[0]' then n = n + 1 end end return n";
+            string reply = await client.CommandAsync(Args("EVAL", script, "0", search)).ConfigureAwait(false);
+            Check.True(reply == ":20\r\n" || reply.StartsWith(Stopped, StringComparison.Ordinal), "in a script: " + reply);
+            await CheckPoolAsync(client).ConfigureAwait(false);
+        }
+
+        private static async Task PathPatternsAsync(RestTestServer shared, string p, CancellationToken token)
+        {
+            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, s => s.Resp.Scripting.MaxDurationMs = 2000, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            string document = "[" + String.Join(",", Repeat("\"" + new string('a', 40) + "b\"", 30)) + ",\"aa\"]";
+            await client.CommandAsync("JSON.SET", p + "j", "$", document).ConfigureAwait(false);
+
+            // The other engine of .NET knows this pattern. It finds what Redis finds.
+            Stopwatch watch = Stopwatch.StartNew();
+            Check.Equal("$6\r\n[\"aa\"]\r\n", await client.CommandAsync("JSON.GET", p + "j", "$[?(@=~\"^(a+)+$\")]").ConfigureAwait(false), "sent directly");
+            Check.True(watch.Elapsed < TimeSpan.FromSeconds(5), "sent directly, took " + watch.Elapsed);
+
+            // It does not know a reference back, so each match takes its second, and the script ends at its limit.
+            watch.Restart();
+            string reply = await client.CommandAsync("EVAL", Caught, "0", "JSON.GET", p + "j", "$[?(@=~\"^(a+)+(c)\\\\2$\")]").ConfigureAwait(false);
+            Check.True(reply.StartsWith("-ERR Script", StringComparison.Ordinal), "in a script: " + reply);
+            Check.True(watch.Elapsed < TimeSpan.FromSeconds(6), "in a script, took " + watch.Elapsed);
+            await CheckPoolAsync(client).ConfigureAwait(false);
         }
 
         private static async Task FindsAsync(RespPushClient client, string p, string query, bool expected)
