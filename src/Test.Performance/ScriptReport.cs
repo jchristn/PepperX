@@ -12,7 +12,7 @@ namespace Test.Performance
 
     /// <summary>
     /// Turns the rounds of the script benchmark into one JSON document and one Markdown summary, and judges the
-    /// performance targets of EVAL_SUPPORT_PLAN.md. A target counts as met or missed only when the whole 95% interval
+    /// performance targets of archive/EVAL_SUPPORT_PLAN.md. A target counts as met or missed only when the whole 95% interval
     /// is on that side of the limit; otherwise it is not decided.
     /// </summary>
     public static class ScriptReport

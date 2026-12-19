@@ -5,6 +5,7 @@ namespace Test.Shared.Suites
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.Globalization;
+    using System.Linq;
     using System.Text;
     using System.Text.RegularExpressions;
     using System.Threading;
@@ -19,6 +20,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
+    using PepperX.Core.Services;
     using Test.Shared.Suites.EngineContract;
     using Touchstone.Core;
 
@@ -661,6 +663,81 @@ namespace Test.Shared.Suites
                 Check.Equal(1, destroyed, "and its file removed");
             }));
 
+            cases.Add(TwoNode("T-DEN-AbandonLater", "A failed write whose intent a crash of PostgreSQL lost has its file removed once PostgreSQL answers", async (n, ct) =>
+            {
+                PostgresqlDataTypeEngine engine = (PostgresqlDataTypeEngine)n.Engine(0);
+                string database = (string)(await DurableTestHelper.ScalarAsync(n.Stack1.Db, "SELECT current_database()::text;", ct))!;
+                Check.True(database.StartsWith("pepperx_test_", StringComparison.Ordinal), "a database of this test");
+                string? file = null;
+                await using (NpgsqlConnection admin = new NpgsqlConnection(TestEnvironment.AdminConnectionString()))
+                {
+                    await admin.OpenAsync(ct);
+                    engine.BeforeCommitHook = async (conn, token) =>
+                    {
+                        // As a crash in the middle of the write: the transaction and its intent are lost, and PostgreSQL takes no connections for a while.
+                        await RunAsync(admin, "SELECT pg_terminate_backend(" + conn.ProcessID.ToString(CultureInfo.InvariantCulture) + ", 10000);", token);
+                        file = (string?)await DurableTestHelper.ScalarAsync(n.Stack1.Db, "DELETE FROM extents WHERE container_id = @p0 AND state = 'Pending' RETURNING storage_location;", token, n.Container.Id);
+                        await RunAsync(admin, "ALTER DATABASE " + database + " WITH ALLOW_CONNECTIONS false;", token);
+                        await RunAsync(admin, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '" + database + "';", token);
+                    };
+                    try
+                    {
+                        await ExpectFailureAsync(engine, n.Context, ct, "SET", "s", "never committed");
+                        Check.True(file != null && await n.Stack1.Storage.ExistsAsync(file, ct), "the file is there while PostgreSQL is down");
+                    }
+                    finally
+                    {
+                        engine.BeforeCommitHook = null;
+                        await RunAsync(admin, "ALTER DATABASE " + database + " WITH ALLOW_CONNECTIONS true;", CancellationToken.None);
+                    }
+                }
+                Check.True(await TestWait.UntilAsync(async () => !await n.Stack1.Storage.ExistsAsync(file!, ct), ct), "the file goes");
+                Ok(await n.Run(0, ct, "SET", "s", "v"));
+                Check.Equal("v", Bulk(await n.Run(1, ct, "GET", "s")), "writes go on");
+            }, true));
+
+            cases.Add(TwoNode("T-DEN-LateChange", "A change that began before the last snapshot was recorded still reaches a file", async (n, ct) =>
+            {
+                string[][] changes = new string[][]
+                {
+                    new string[] { "RPUSH", "l", "b" }, new string[] { "EXPIRE", "e", "1000" }, new string[] { "RENAME", "r", "r2" }
+                };
+                using (StructuredSnapshotWriter writer = DurableTestHelper.Writer(n.Stack1, 0))
+                {
+                    foreach (string[] change in changes)
+                    {
+                        string key = change[1];
+                        Ok(await n.Run(0, ct, "RPUSH", key, "a"));
+                        Extent live = (await n.Stack1.Db.Extents.ReadActiveAsync(n.Container.Id, key, ct))!;
+                        await using (NpgsqlConnection holder = await DurableTestHelper.Pg(n.Stack1.Db).DataSource.OpenConnectionAsync(ct))
+                        {
+                            string id = KeyLockOrder.LockId(n.Container.Id, key).ToString(CultureInfo.InvariantCulture);
+                            await RunAsync(holder, "SELECT pg_advisory_lock(" + id + ");", ct);
+                            Task<string> command = n.Run(0, ct, change);
+                            Check.True(await TestWait.UntilAsync(async () => Convert.ToInt64(await DurableTestHelper.ScalarAsync(n.Stack1.Db, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND ((classid::bigint << 32) | objid::bigint) = @p0;", ct, KeyLockOrder.LockId(n.Container.Id, key)), CultureInfo.InvariantCulture) > 0, ct), change[0] + " waits");
+                            await DurableTestHelper.ExecAsync(n.Stack1.Db, "UPDATE extents SET snapshot_utc = NULL WHERE id = @p0;", ct, live.Id);
+                            Check.True(await writer.WriteSnapshotAsync(live.Id, ct), "a snapshot while " + change[0] + " waits");
+                            await RunAsync(holder, "SELECT pg_advisory_unlock(" + id + ");", ct);
+                            Ok(await command);
+                        }
+
+                        Extent changed = (await n.Stack1.Db.Extents.ReadByIdAsync(live.Id, ct))!;
+                        Check.True(changed.Version > live.Version && changed.SnapshotUtc < changed.LastUpdateUtc, change[0] + " leaves the snapshot stale: " + changed.SnapshotUtc?.ToString("O") + " and " + changed.LastUpdateUtc.ToString("O"));
+                        Check.True(await writer.WriteSnapshotAsync(live.Id, ct), change[0] + " is written");
+                        changed = (await n.Stack1.Db.Extents.ReadByIdAsync(live.Id, ct))!;
+                        Check.Equal(changed.Version, (await n.Stack1.Storage.ReadHeaderAsync(changed.StorageLocation!, ct)).Version, change[0] + " is in the file");
+                    }
+                }
+
+                // Values that missed their snapshot before this was fixed are found once, by a migration.
+                Extent missed = (await n.Stack1.Db.Extents.ReadActiveAsync(n.Container.Id, "l", ct))!;
+                Extent whole = (await n.Stack1.Db.Extents.ReadActiveAsync(n.Container.Id, "e", ct))!;
+                await DurableTestHelper.ExecAsync(n.Stack1.Db, "UPDATE extents SET version = version + 1, last_update_utc = snapshot_utc - interval '1 second' WHERE id = @p0;", ct, missed.Id);
+                foreach (string statement in PostgresqlMigrations.All().First(m => m.Version == 17).Statements) await DurableTestHelper.ExecAsync(n.Stack1.Db, statement, ct);
+                Check.True((await n.Stack1.Db.Extents.ReadByIdAsync(missed.Id, ct))!.SnapshotUtc == null, "the one that missed it is stale");
+                Check.Equal(whole.SnapshotUtc, (await n.Stack1.Db.Extents.ReadByIdAsync(whole.Id, ct))!.SnapshotUtc, "the others are not written again");
+            }, true));
+
             cases.Add(TwoNode("T-DEN-SharedKeyLock", "A whole-value write waits for a command that holds the key", async (n, ct) =>
             {
                 Ok(await n.Run(0, ct, "SET", "k", "a"));
@@ -930,31 +1007,38 @@ namespace Test.Shared.Suites
 
         #region Private-Methods-Harness
 
-        private static TestCaseDescriptor TwoNode(string caseId, string displayName, Func<Nodes, CancellationToken, Task> body)
+        private static async Task RunAsync(NpgsqlConnection connection, string sql, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(sql, connection)) await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+        }
+
+        private static TestCaseDescriptor TwoNode(string caseId, string displayName, Func<Nodes, CancellationToken, Task> body, bool ownDatabase = false)
         {
             if (!PostgresTestFixture.IsAvailable())
             {
                 return new TestCaseDescriptor(SuiteId, caseId, displayName, _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable");
             }
-            return new TestCaseDescriptor(SuiteId, caseId, displayName, async ct =>
+            if (ownDatabase) return new TestCaseDescriptor(SuiteId, caseId, displayName, ct => DurableTestHelper.WithFreshDriverAsync(driver => OnNodesAsync(driver, body, ct), ct));
+            return new TestCaseDescriptor(SuiteId, caseId, displayName, async ct => await OnNodesAsync(await PostgresTestFixture.GetSharedAsync(ct).ConfigureAwait(false), body, ct).ConfigureAwait(false));
+        }
+
+        private static async Task OnNodesAsync(IMetadataDatabaseDriver driver, Func<Nodes, CancellationToken, Task> body, CancellationToken ct)
+        {
+            string root = StorageTestHelper.NewRoot();
+            try
             {
-                IMetadataDatabaseDriver driver = await PostgresTestFixture.GetSharedAsync(ct).ConfigureAwait(false);
-                string root = StorageTestHelper.NewRoot();
-                try
+                using (ServiceStack node1 = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, "node1", ct).ConfigureAwait(false))
+                using (ServiceStack node2 = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, "node2", ct).ConfigureAwait(false))
                 {
-                    using (ServiceStack node1 = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, "node1", ct).ConfigureAwait(false))
-                    using (ServiceStack node2 = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, "node2", ct).ConfigureAwait(false))
-                    {
-                        ContainerResponse c = await DurableTestHelper.NewContainerAsync(node1, ct).ConfigureAwait(false);
-                        Nodes nodes = new Nodes(node1, node2, c);
-                        await body(nodes, ct).ConfigureAwait(false);
-                    }
+                    ContainerResponse c = await DurableTestHelper.NewContainerAsync(node1, ct).ConfigureAwait(false);
+                    Nodes nodes = new Nodes(node1, node2, c);
+                    await body(nodes, ct).ConfigureAwait(false);
                 }
-                finally
-                {
-                    StorageTestHelper.Cleanup(root);
-                }
-            });
+            }
+            finally
+            {
+                StorageTestHelper.Cleanup(root);
+            }
         }
 
         private static async Task Parallel(int count, Func<int, Task> body)

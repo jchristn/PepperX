@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs the real client libraries that use Lua scripts against any number of targets (EVAL_SUPPORT_PLAN.md E12.2).
+"""Runs the real client libraries that use Lua scripts against any number of targets (archive/EVAL_SUPPORT_PLAN.md E12.2).
 
     tests/ScriptClientMatrix.sh --target redis=127.0.0.1:6391 --target memory=127.0.0.1:6381 \\
                                 --target durable=127.0.0.1:6379,127.0.0.1:6380

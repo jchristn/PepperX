@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 #
-# The benchmark of Lua scripts (EVAL_SUPPORT_PLAN.md E13): one unattended pass that measures every performance target of
+# The full pass takes hours and is not part of normal work or of a release: tests show that scripts work. See bench/README.md.
+#
+# The benchmark of Lua scripts (archive/EVAL_SUPPORT_PLAN.md E13): one unattended pass that measures every performance target of
 # the plan and writes one JSON file and one Markdown summary to bench/results/. The method is in bench/README.md.
 #
 #   bench/scripts.sh                    # the full pass, on a quiet machine

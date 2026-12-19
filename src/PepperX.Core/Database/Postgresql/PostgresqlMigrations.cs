@@ -203,7 +203,15 @@ namespace PepperX.Core.Database.Postgresql
 
                 new SchemaMigration(15, "Search changes: indexing writes, any isolation, flushes", SearchIndexingWrites()),
                 // After a dump and restore into another cluster, transaction ids start again and say nothing about the marks of before.
-                new SchemaMigration(16, "Search changes: marks that survive a move to another cluster", SearchVersionMarks())
+                new SchemaMigration(16, "Search changes: marks that survive a move to another cluster", SearchVersionMarks()),
+
+                // A change whose transaction began before the last snapshot was recorded looked older than it, and never reached a file.
+                // The snapshot row has the version it was made from.
+                new SchemaMigration(17, "Values whose last change missed their snapshot", new List<string>
+                {
+                    "UPDATE extents e SET snapshot_utc = NULL FROM extents s WHERE s.source_extent_id = e.id AND s.state = 'Snapshot' AND s.version <> e.version " +
+                    "AND e.state = 'Active' AND e.value_type <> 0 AND e.snapshot_utc >= e.last_update_utc;"
+                })
             };
         }
 

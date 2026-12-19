@@ -139,7 +139,7 @@ namespace Test.Shared.Suites
             ScriptCatalogRun run = new ScriptCatalogRun(catalog, _Left, endpoint);
             Check.True(PepperXSuites.All.Count > 0, "building the suites creates their parity scripts");
             HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
-            List<RedisScript> scripts = RedisScript.Created.ToList();
+            List<RedisScript> scripts = RedisScript.Created.Where(s => s.Name != RespKeyspaceSuite.FixtureScript).ToList();
             foreach (string part in Encoding.UTF8.GetString(ScriptFixtures.Read("catalog.txt")).ReplaceLineEndings("\n").Split("\n\n"))
             {
                 RedisScript script = RedisScript.Parse("catalog.txt", part);

@@ -64,7 +64,7 @@ namespace PepperX.Core.Services
             _Cache = cache ?? throw new ArgumentNullException(nameof(cache));
             _Logging = logging;
             _Reclaimer = new ExtentReclaimer(db, storage, logging);
-            Sweeper = new TombstoneSweeper(db.Backups, _Reclaimer, _Cluster, _LocalLocks, logging, FinishLater);
+            Sweeper = new TombstoneSweeper(db.Backups, _Reclaimer, _Cluster, _LocalLocks, db.Extents.ReadExistingIdsAsync, logging, FinishLater);
         }
 
         #endregion

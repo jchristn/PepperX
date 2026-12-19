@@ -1,7 +1,7 @@
 namespace Test.Performance
 {
     /// <summary>
-    /// The Lua scripts of the script workloads (EVAL_SUPPORT_PLAN.md E13). They are written for this benchmark after
+    /// The Lua scripts of the script workloads (archive/EVAL_SUPPORT_PLAN.md E13). They are written for this benchmark after
     /// the patterns that libraries use, not copied from one.
     /// </summary>
     public static class BenchScripts

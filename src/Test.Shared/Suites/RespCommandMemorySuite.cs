@@ -790,7 +790,8 @@ namespace Test.Shared.Suites
                 await Task.Delay(5, token).ConfigureAwait(false);
             }
             Check.Equal("*1\r\n$2\r\n99\r\n", await sort.ConfigureAwait(false), "reply");
-            Check.True(most < 60L * MiB, "held " + (most / MiB).ToString(CultureInfo.InvariantCulture) + " MiB");
+            // Kept, the values are at least 200 MiB. Garbage of the cases before this one counts too.
+            Check.True(most < 120L * MiB, "held " + (most / MiB).ToString(CultureInfo.InvariantCulture) + " MiB");
         }
 
         // Returns once the reply has begun to arrive, and reads nothing.

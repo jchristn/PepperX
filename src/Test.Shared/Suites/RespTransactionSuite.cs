@@ -789,15 +789,12 @@ a MGET {p}a {p}b {p}c
                 }
             }));
 
-            cases.Add(new TestCaseDescriptor(SuiteId, "T-TXN-57", "T-TXN-57: FLUSHDB or FLUSHALL and then search catalog commands in one EXEC do not wait for each other", FlushThenCreateAsync,
-                skipReason: TestTarget.Current == TestTargetEnum.Memory || PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"));
-            cases.Add(new TestCaseDescriptor(SuiteId, "T-TXN-58", "T-TXN-58: Transactions that flush and create an index at once all finish, beside writers", FlushThenCreateAtOnceAsync,
-                skipReason: TestTarget.Current == TestTargetEnum.Memory || PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"));
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-TXN-57", "T-TXN-57: FLUSHDB or FLUSHALL and then search catalog commands in one EXEC do not wait for each other", ct => InMemoryAsync(FlushThenCreateAsync, ct)));
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-TXN-58", "T-TXN-58: Transactions that flush and create an index at once all finish, beside writers", ct => InMemoryAsync(FlushThenCreateAtOnceAsync, ct)));
             cases.Add(new TestCaseDescriptor(SuiteId, "T-TXN-59", "T-TXN-59: RENAME, RENAMENX, MOVE, COPY, and RESTORE onto a key that has expired but was not removed yet", ExpiredDestinationAsync,
                 skipReason: TestTarget.Current == TestTargetEnum.Memory || PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"));
 
-            cases.Add(new TestCaseDescriptor(SuiteId, "T-TXN-60", "T-TXN-60: An index whose FT.CREATE in EXEC is the server's first search command follows later writes and flushes", FirstIndexInTransactionAsync,
-                skipReason: PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"));
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-TXN-60", "T-TXN-60: An index whose FT.CREATE in EXEC is the server's first search command follows later writes and flushes", ct => InMemoryAsync(FirstIndexInTransactionAsync, ct)));
 
             return new TestSuiteDescriptor(SuiteId, "RESP transactions (T-TXN)", cases);
         }
@@ -805,6 +802,12 @@ a MGET {p}a {p}b {p}c
         #endregion
 
         #region Private-Methods
+
+        // Durable mode refuses commands that change an index in MULTI and in scripts (T-CMEM-67).
+        private static Task InMemoryAsync(Func<CancellationToken, Task> body, CancellationToken token)
+        {
+            return TestTarget.Current == TestTargetEnum.Memory ? body(token) : Task.CompletedTask;
+        }
 
         private static async Task FlushThenCreateAsync(CancellationToken token)
         {

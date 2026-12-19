@@ -23,6 +23,15 @@ namespace Test.Shared.Suites
     /// </summary>
     public static class RespKeyspaceSuite
     {
+        #region Internal-Members
+
+        /// <summary>
+        /// Name of the scripts made of the event fixture. Their keys have no prefix of their own, so other suites cannot run them.
+        /// </summary>
+        internal const string FixtureScript = "ksn";
+
+        #endregion
+
         #region Public-Members
 
         /// <summary>
@@ -372,7 +381,7 @@ namespace Test.Shared.Suites
                 Check.True(fixture.Count > 200, "fixture loaded: " + fixture.Count);
                 foreach (KeyValuePair<string, List<string>> step in fixture)
                 {
-                    RedisScript parsed = RedisScript.Parse("ksn", step.Key);
+                    RedisScript parsed = RedisScript.Parse(FixtureScript, step.Key);
                     byte[][] args = parsed.Steps[0].Resolve(String.Empty);
                     List<string> actual = await p.RunAsync(args).ConfigureAwait(false);
                     Check.Equal(String.Join(" | ", step.Value), String.Join(" | ", actual), step.Key);

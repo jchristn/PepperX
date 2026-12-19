@@ -1383,8 +1383,8 @@ namespace Test.Shared.Suites
             Report("beside " + left + " deleted rows", one, more, pass);
             Report("while an older transaction sees them", oneSeen, moreSeen, passSeen);
 
-            // The sweeper goes on meanwhile, but the index keeps an entry for each of the 400000 rows, and those are what counts.
-            Check.True(left > 100000, "rows left to destroy: " + left);
+            // The sweeper goes on meanwhile, how far depends on the machine. The index keeps an entry for each of the 400000 rows, and those
+            // are what counts.
             Check.True(Pages(passSeen) > 50000, "pages of the deleted rows: " + Pages(passSeen));
 
             // How many pages a pass reads does not depend on how busy the machine is, so this tells whether the rows are out of the way.

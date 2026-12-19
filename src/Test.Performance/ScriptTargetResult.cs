@@ -3,7 +3,7 @@ namespace Test.Performance
     using System;
 
     /// <summary>
-    /// One performance target of EVAL_SUPPORT_PLAN.md and what the benchmark found.
+    /// One performance target of archive/EVAL_SUPPORT_PLAN.md and what the benchmark found.
     /// </summary>
     public sealed class ScriptTargetResult
     {

@@ -12,7 +12,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-MCG: the container gate of Memory mode (EVAL_SUPPORT_PLAN.md E4): exclusion, waits that give up, and the
+    /// T-MCG: the container gate of Memory mode (archive/EVAL_SUPPORT_PLAN.md E4): exclusion, waits that give up, and the
     /// debug check against entering twice.
     /// </summary>
     public static class MemoryContainerGateSuite

@@ -63,6 +63,8 @@ namespace PepperX.Core.Services
         private readonly ObjectEventBus? _Events;
         private readonly S3Settings _S3Settings;
         private readonly string _Header = "[ObjectWriteService] ";
+        // Writes that could not be abandoned because PostgreSQL did not answer.
+        private readonly AbandonedWrites _Abandoned;
 
         #endregion
 
@@ -92,6 +94,7 @@ namespace PepperX.Core.Services
             _DeleteService = deleteService ?? throw new ArgumentNullException(nameof(deleteService));
             _Cache = cache ?? throw new ArgumentNullException(nameof(cache));
             _Logging = logging;
+            _Abandoned = new AbandonedWrites(AbandonPendingAsync, logging);
         }
 
         #endregion
@@ -1153,19 +1156,26 @@ namespace PepperX.Core.Services
 
             // A write that failed while committing may have committed: the connection can drop after PostgreSQL made the
             // row live and before it said so. Only the intent row tells, so the file is removed under its lock, and never
-            // when the row is gone. If the database cannot be asked, file and intent stay for the janitor.
+            // when the row is gone. If the database cannot be asked, this is tried again later: when PostgreSQL itself went down, it may
+            // have lost the intent row (which does not wait for the disk), and then no janitor knows of the file.
             try
             {
-                bool abandoned = await _Db.Extents.AbandonPendingAsync(extentId, async ct =>
-                {
-                    if (!String.IsNullOrEmpty(location)) await _Storage.DeleteAsync(location, ct).ConfigureAwait(false);
-                }, CancellationToken.None).ConfigureAwait(false);
-                if (!abandoned) _Logging?.Warn(_Header + "write of extent " + extentId + " reported a failure but had committed; its file is kept");
+                await AbandonPendingAsync(extentId, location).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                _Logging?.Debug(_Header + "could not abandon extent " + extentId + ", the janitor will: " + ex.Message);
+                _Logging?.Debug(_Header + "could not abandon extent " + extentId + ", trying again later: " + ex.Message);
+                _Abandoned.Add(extentId, location);
             }
+        }
+
+        private async Task AbandonPendingAsync(string extentId, string? location)
+        {
+            bool abandoned = await _Db.Extents.AbandonPendingAsync(extentId, async ct =>
+            {
+                if (!String.IsNullOrEmpty(location)) await _Storage.DeleteAsync(location, ct).ConfigureAwait(false);
+            }, CancellationToken.None).ConfigureAwait(false);
+            if (!abandoned) _Logging?.Warn(_Header + "write of extent " + extentId + " reported a failure but had committed; its file is kept");
         }
 
         private async Task SafeDeleteAsync(string location)

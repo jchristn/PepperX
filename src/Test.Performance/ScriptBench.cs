@@ -9,7 +9,7 @@ namespace Test.Performance
     using PepperX.Core.Serialization;
 
     /// <summary>
-    /// One round of the script benchmark (EVAL_SUPPORT_PLAN.md E13): every workload on every arm of a group, on servers
+    /// One round of the script benchmark (archive/EVAL_SUPPORT_PLAN.md E13): every workload on every arm of a group, on servers
     /// that were just started. <c>bench/scripts.sh</c> starts the servers anew for each round, because a part of the
     /// difference between two runs belongs to the launch and not to the build. The arms of one workload run directly
     /// after each other, and their order and that of the workloads change with the round, so drift of the host and

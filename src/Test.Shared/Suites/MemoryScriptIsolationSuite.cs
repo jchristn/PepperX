@@ -21,7 +21,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-MSI: Memory mode isolation for scripts (EVAL_SUPPORT_PLAN.md E4). A holder of a container's write gate has the
+    /// T-MSI: Memory mode isolation for scripts (archive/EVAL_SUPPORT_PLAN.md E4). A holder of a container's write gate has the
     /// container to itself over every protocol.
     /// </summary>
     public static class MemoryScriptIsolationSuite

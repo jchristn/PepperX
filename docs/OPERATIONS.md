@@ -125,7 +125,7 @@ Invalid settings stop the node at startup with a line naming the field and the f
 | `Websocket.MaxConcurrentRequests` | 32 | Requests of one WebSocket connection in progress at once, until their responses are sent. Beyond that the node stops reading from the connection until one is finished. 1 to 10,000 |
 | `Mcp.MaxInlineBytes` | 8 MiB | Largest object an MCP tool returns inline |
 | `Database.MaxPoolSize` | 100 | PostgreSQL connections per node, plus a quarter as many again in a separate pool for write intents (125 in all by default). Nodes × that total must fit within PostgreSQL's `max_connections` |
-| `Database.MaxAutoPrepare` | 256 | Statements each PostgreSQL connection keeps prepared once used twice, so PostgreSQL parses and plans them once. 0 to 1000; set 0 behind a pooler that cannot keep prepared statements, such as PgBouncer in transaction mode before 1.21 |
+| `Database.MaxAutoPrepare` | 256 | Statements each PostgreSQL connection keeps prepared once used twice, so PostgreSQL parses and plans them once. 0 to 1000. Connect nodes to PostgreSQL directly or through a pooler in session mode: PepperX uses `LISTEN` and session locks, which PgBouncer in transaction mode breaks whatever this is set to |
 
 ---
 
@@ -322,11 +322,11 @@ older node does not know the newer data, and would serve it incorrectly.
 
 ### Upgrading to 0.4.0
 
-0.4.0 brings Lua scripts and six schema migrations: 11 ("Lua scripts"), 12 ("Function libraries"), 13 ("Function
-library sizes"), 14 ("Search changes logged at commit"), 15 ("Search changes: indexing writes, any isolation, flushes"), and 16 ("Search
-changes: marks that survive a move to another cluster"). They run when the first 0.4.0 node starts. 11 to 13 only add tables; 14 to 16 change columns of the search catalog and change log and
+0.4.0 brings Lua scripts and seven schema migrations: 11 ("Lua scripts"), 12 ("Function libraries"), 13 ("Function
+library sizes"), 14 ("Search changes logged at commit"), 15 ("Search changes: indexing writes, any isolation, flushes"), 16 ("Search
+changes: marks that survive a move to another cluster"), and 17 ("Values whose last change missed their snapshot"). They run when the first 0.4.0 node starts. 11 to 13 only add tables; 14 to 16 change columns of the search catalog and change log and
 replace the change-log triggers. A database that the 0.3.0 images of 2026-12-18 have opened already has 14 to 16, so only 11 to 13
-run. Follow the steps above.
+and 17 run. 17 marks structured values whose file on disk lacks the last change (see the changelog); the nodes then write those files again. Follow the steps above.
 
 **Stop every node of a 0.3.0 image from before 2026-12-18 before the first newer node starts.** Two things go wrong otherwise:
 

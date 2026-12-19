@@ -145,6 +145,8 @@ Run the same checks against your own nodes with `tests/ScriptClientMatrix.sh`. D
 tests/ScriptClientMatrix.sh --target memory=127.0.0.1:6381 --target durable=127.0.0.1:6379
 ```
 
+They also pass through PepperX.Warden.
+
 Other libraries should work when they use only commands that PepperX has. Their own test suites can fail on commands it does
 not have, such as `MONITOR`, `CLIENT KILL`, and `WAIT` ([Not supported](RESP_API.md#not-supported)).
 
@@ -216,12 +218,25 @@ BullMQ, asynq, Sidekiq, and Redisson need only a new address. Some things to kno
   await again(() => queue.add('receipt', { order: 17 }, { jobId: 'receipt-17' }));
   ```
 
+- Give the shutdown of a worker a time limit. When the server answered a reconnect with an error, which Redis does while it loads
+  and Warden while no node is available, `worker.close()` of BullMQ 6.7.15 may never return. The jobs are not affected.
+
+  ```js
+  process.on('SIGTERM', async () => {
+    await Promise.race([worker.close(), new Promise((r) => setTimeout(r, 30000))]);
+    process.exit(0);
+  });
+  ```
+
 - Make job handlers safe to run twice. This is BullMQ's own rule. A worker that cannot renew its lock loses the job to
   another worker once the lock has expired (30 seconds by default).
 - Expect a pause for some jobs after a failover. A job that was being handed to a worker when the node stopped waits until its
   lock expires, and BullMQ starts it again within about a minute. A repeated job pauses for that long.
 - `Missing lock for job ...` in a worker's log after a failover usually means that the client sent a finished call a
   second time. The job has been dealt with.
+
+Through PepperX.Warden, put an access key and its secret in the address, `redis://<access key>:<secret key>@host:6379`. An administrator
+turns scripts on with `scripting.enabled`. Tenants can use the same queue names.
 
 To move a queue that has jobs in it, stop the producers, let the workers empty it, and then change the address. Copying the
 keys with `DUMP` and `RESTORE` also works while nobody uses the queue

@@ -1,6 +1,6 @@
 # PepperX Lua Scripting and Functions Plan
 
-Status: **In progress on `feature/v0.4.0`** (drafted 2026-12-16). The maintainer answered H1 to H11 on 2026-12-16; see
+Status: **Finished on `feature/v0.4.0`, 2026-12-18** (drafted 2026-12-16). Items are "Done on branch" until 0.4.0 is merged to `main`. The maintainer answered H1 to H11 on 2026-12-16; see
 [Decisions](#decisions).
 
 This plan adds `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `SCRIPT *`, `FUNCTION *`, `FCALL`, and `FCALL_RO` to PepperX
@@ -57,18 +57,18 @@ relative (S, M, L, XL) and are not time estimates.
 | E1 | Interpreter: vendored managed Lua with the 5.1 dialect | E0 | XL | Done on branch, upstream pull request 401 open |
 | E2 | Runtime libraries: cjson, cmsgpack, struct, bit | E1 | L | Done on branch |
 | E3 | Script host: `redis` API, conversions, sandbox, errors | E1 | L | Done on branch |
-| E4 | Memory mode isolation | E0 | L | Done on branch, 2% target open (E13) |
+| E4 | Memory mode isolation | E0 | L | Done on branch, 2% target not measured (E13) |
 | E5 | Durable mode isolation | E0 | L | Done on branch |
 | E6 | `EVAL` family and the script cache | E3, E4, E5 | L | Done on branch |
 | E7 | Limits, `SCRIPT KILL`, and busy replies | E6 | M | Done on branch |
 | E8 | Functions: libraries, persistence, backup | E6, E7 | L | Done on branch |
 | E9 | Transactions, events, analytics, telemetry | E6 | M | Done on branch |
-| E10 | Warden | E7, E8, E9 | XL | In progress |
+| E10 | Warden | E7, E8, E9 | XL | Done on branch |
 | E11 | Shared path for scripts proven to use declared keys only | E6, E9 | M | Done on branch |
-| E12 | Differential, client, and fuzz tests | E6 to E11 | L | In progress |
-| E13 | Benchmarks | E11 | M | In progress |
+| E12 | Differential, client, and fuzz tests | E6 to E11 | L | Done on branch |
+| E13 | Benchmarks | E11 | M | Closed: workloads done, long pass dropped |
 | E14 | REST, WebSockets, MCP, SDKs, dashboards, Postman | E10 | L | Done on branch |
-| E15 | Documentation and rollout | all others | M | In progress |
+| E15 | Documentation and rollout | all others | M | Done on branch |
 
 E1, E4, and E5 are independent after E0. E4 and E5 need no interpreter: their tests drive the isolation layer from C#.
 
@@ -921,7 +921,8 @@ run those and record failures.
 ## Performance targets
 
 Measure with `bench/`, rebuilding images for each pass. Compare with Redis in Memory mode only. Targets marked (P) are
-proposals. E0 confirmed the two that depend mostly on the interpreter; the others depend on engine commands and wait for E13.
+proposals. E0 confirmed the two that depend mostly on the interpreter; the others depend on engine commands and
+were not measured (E13).
 
 | Scenario | Target |
 |---|---|
@@ -1136,7 +1137,7 @@ Log:
 
 ### E4. Memory mode isolation
 
-Status: Done on branch, 2% target open (E13) · Depends on: E0 (H3) · Size: L
+Status: Done on branch, 2% target not measured (E13) · Depends on: E0 (H3) · Size: L
 
 - [x] E4.1 Write the failing test first: a REST write racing a holder of the container write gate.
 - [x] E4.2 Gate entry on every stripe-only path; audit for nested entry; add the debug assertion.
@@ -1300,7 +1301,7 @@ Log:
 
 ### E10. Warden
 
-Status: In progress · Depends on: E7, E8, E9 · Size: XL
+Status: Done on branch · Depends on: E7, E8, E9 · Size: XL
 
 - [x] E10.1 Node: `PEPPERX.SCRIPTCONTEXT` and `PEPPERX.SCRIPTDENIALS`, allowed inside `MULTI`, in the extension table.
 - [x] E10.2 Scope map entries, the `Script` resource type, and built-in role changes with a migration in all four
@@ -1442,10 +1443,10 @@ Log:
 
 ### E12. Differential, client, and fuzz tests
 
-Status: In progress · Depends on: E6 to E11 · Size: L
+Status: Done on branch · Depends on: E6 to E11 · Size: L
 
 - [x] E12.1 Finish the suites in [Tests](#tests) that no earlier item delivered.
-- [ ] E12.2 Client matrix on three targets.
+- [x] E12.2 Client matrix on three targets: Memory, Durable, and Warden.
 - [x] E12.3 An extended fuzz run with every mismatch fixed or documented.
 
 Acceptance: the parity and client runs pass, and every known difference is in the documented list.
@@ -1493,17 +1494,24 @@ Log:
     not bounded (4.1 GB against a claimed 1.7 GB), and many small scopes cut off an honest slow client. Replies behave as before: a script's
     reply counts until it is in the output buffer, or on the socket when it is one long string, and the unread part after that has no
     limit of its own.
-  - Not run yet, because Docker was down: Durable mode, and the comparison with Redis.
+  - ~~Not run yet, because Docker was down: Durable mode, and the comparison with Redis.~~ Run on 2026-12-18, see E15.
 
 ### E13. Benchmarks
 
-Status: In progress · Depends on: E11 · Size: M
+Status: Closed · Depends on: E11 · Size: M
 
 - [x] E13.1 Script workloads in `bench/` and `WorkloadCatalog`: compare-and-delete, token bucket, a BullMQ-like mix, and
       a compute-heavy script.
-- [ ] E13.2 Run them, profile misses, and publish the results with the method.
+- [x] E13.2 ~~Run them, profile misses, and publish the results with the method.~~ Dropped on 2026-12-18 by the maintainer, who
+      does not want long benchmarks on this project. Targeted tests and good coverage show that it works. Do not run the pass
+      of `bench/scripts.sh` to close this item.
 
-Acceptance: every target is met, or the maintainer accepts the miss and the docs state the number.
+Acceptance: ~~every target is met, or the maintainer accepts the miss and the docs state the number~~ the workloads exist and run,
+and the docs claim no speed that was not measured.
+
+**Not measured**, therefore: throughput against Redis on either path, the 2% target for ordinary commands, BullMQ jobs per second,
+and the cost through Warden. Counted or compared side by side, in the log: round trips, no lookup for `EVALSHA`, and Durable scripts
+before and after the work on their speed.
 
 Log:
 - 2026-12-16 (E13.1). `bench/scripts.sh` runs the whole pass: it builds the images, compares in paired rounds of fresh launches, judges each
@@ -1542,7 +1550,7 @@ Log:
   - Time, old (`13cbec7f`) against new build at the same moment, each with its own node and database on one PostgreSQL, sides swapped
     each round, load 47 to 132, 7 rounds, ratio with 95% interval: add 0.62 [0.54, 0.71], remove 0.71 [0.58, 0.88], 100 relay publishes
     0.75 [0.59, 0.94]. Not decided: one relay publish 0.77 [0.58, 1.01], lock renewal of four jobs 0.67 [0.36, 1.24]. Runs one after the
-    other scattered too much to decide the add. The full pass of `bench/scripts.sh` still needs a quiet machine.
+    other scattered too much to decide the add.
   - `kill -9` of one of two nodes while 12 clients run a script of eight writes on both, four times: every acknowledged write there
     exactly once, every other one complete or absent, every value readable on both nodes. The intents and files of the killed node's
     scripts went with the janitor.
@@ -1591,14 +1599,14 @@ Log:
 
 ### E15. Documentation and rollout
 
-Status: In progress · Depends on: all others · Size: M
+Status: Done on branch · Depends on: all others · Size: M
 
 - [x] E15.1 `docs/SCRIPTING.md`: what works, differences, isolation by mode, limits, retries, security, and advice on
       writing scripts that use declared keys.
-- [ ] E15.2 Update every document in [Current state](#current-state), plus `OPERATIONS.md`, `HIGH_AVAILABILITY.md`,
+- [x] E15.2 Update every document in [Current state](#current-state), plus `OPERATIONS.md`, `HIGH_AVAILABILITY.md`,
       `BACKUPS.md`, `TELEMETRY.md`, `ANALYTICS.md`, `WARDEN.md`, both `DOCKERHUB_README.md` files, and the CHANGELOG.
 - [x] E15.3 Close G-C1 and PF15.1.
-- [ ] E15.4 Simulated user test in `user-testing/`: move a BullMQ application from Redis to PepperX using only the docs.
+- [x] E15.4 Simulated user test in `user-testing/`: move a BullMQ application from Redis to PepperX using only the docs.
 
 Acceptance: a search for "scripting is not supported" and "no Lua" finds nothing stale, and the user test passes.
 
@@ -1664,13 +1672,30 @@ Log:
     one `MULTI` or script waited for itself, `RENAME` and `MOVE` failed onto an expired key, and in Memory mode an index first created in
     `MULTI` missed later writes. Tests T-FTS-E37 to E40, T-TXN-57 to 60. Open: `FLUSHDB` beside writers can answer `40P01`.
 
-  - Open: `WARDEN.md`, the trial through Warden, its report in `user-testing/`, and the version in the README and Docker Hub pages.
+  - 2026-12-18, finished. What was still open in this plan:
+    - Search speed, skipped scans, Durable script speed, command limits, and the fifth review round of Warden are on one branch.
+      Review of the last Warden fixes: anyone who knew an access key could lock its owner out by sending wrong secrets (older than
+      scripting). Failures with an access key count per address now. An `email:` can still be locked out that way, because passwords can be guessed.
+    - Review of the Durable speed work: live data was right. Two older faults in what a rebuild from files finds, both fixed: the last change of
+      a value could miss its snapshot file for good (`DurableEngine.T-DEN-LateChange`, migration 17), and a crash of PostgreSQL in the middle of
+      writes could leave files that were never committed (`T-DEN-AbandonLater`). The fixes themselves have had no independent review.
+    - Client matrix through Warden (E12.2): StackExchange.Redis and Redisson each found a fault of Warden; both fixed, then all six groups
+      passed, 55 of 55 checks.
+    - The trial through Warden (E15.4): `user-testing/2026-12-18-scripting.md`.
+    - Test runs on the merged branch: Memory mode 95 suites, 3,501 passed, 4 failed; Durable mode 80 suites, 2,534 passed, 7 failed; Warden
+      all 46 suites, 393 of 397 (the 4 ran outside the repository and pass inside). Each failure was run down: the tests expected an index change in
+      a Durable `MULTI`, which is refused now (T-TXN-57, 58, 60, T-SCAT-03); two runs shared one Redis (T-TXN-54); bounds that depended on
+      the machine (T-CMEM-46, T-SRAC-20, a language probe for stack depth). T-SFZ-10, a fuzz case with a random seed, missed its
+      minimum of scripts on the shared path once (133 of 1,240) and passed when repeated. All pass now, as do the 19 suites around the two
+      recovery fixes (380 cases, 2 skipped).
+    - Not done, on purpose: long benchmarks (E13.2) and limits on replies that clients have not read (E12). Known and open: Warden
+      waits without limit for a node that does not answer `AUTH`; upstream pull request 401 is not merged.
 
 ## Rollout
 
 1. **On by default from the first release (H9)**, which ships M1, and M2 if ready. There is no preview period to find
    problems, so these are conditions for that release: the client matrix passes for M1, no known atomicity or crash bug
-   is open, the 2% regression target holds, and the E1 and E3 reviews are done. The release notes say that scripting is
+   is open, ~~the 2% regression target holds~~ (not measured, E13.2), and the E1 and E3 reviews are done. The release notes say that scripting is
    now on and how to turn it off.
 2. **Warden opt-in**, after E10 and its review. A Warden administrator enables it for the deployment.
 3. **Command interface opt-in**, with E14.

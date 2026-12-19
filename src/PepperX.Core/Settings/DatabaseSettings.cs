@@ -110,8 +110,7 @@ namespace PepperX.Core.Settings
 
         /// <summary>
         /// Statements that each PostgreSQL connection keeps prepared, the ones used most, so that PostgreSQL parses and plans
-        /// them once instead of for every use. Clamped to the range 0 to 1000; 0 prepares nothing, which a connection pooler
-        /// such as PgBouncer in transaction mode before version 1.21 needs. Default 256.
+        /// them once instead of for every use. Clamped to the range 0 to 1000; 0 prepares nothing. Default 256.
         /// </summary>
         public int MaxAutoPrepare
         {

@@ -20,7 +20,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-MSE: <c>ScriptExecuteAsync</c> in Memory mode (EVAL_SUPPORT_PLAN.md E4), with C# delegates in the interpreter's
+    /// T-MSE: <c>ScriptExecuteAsync</c> in Memory mode (archive/EVAL_SUPPORT_PLAN.md E4), with C# delegates in the interpreter's
     /// place.
     /// </summary>
     public static class MemoryScriptEngineSuite

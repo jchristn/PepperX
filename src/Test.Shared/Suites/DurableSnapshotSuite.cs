@@ -428,7 +428,8 @@ namespace Test.Shared.Suites
                     Check.True(pending >= TimeSpan.FromMilliseconds(250) && pending <= sinceChange.Elapsed, "pending lag grows with time: " + pending);
 
                     writer.Start();
-                    Check.True(await TestWait.UntilAsync(() => writer.SnapshotsWritten == 1, ct), "written by the background writer");
+                    // The writer counts the file just before it takes the mark away and records the lag.
+                    Check.True(await TestWait.UntilAsync(() => writer.SnapshotsWritten == 1 && writer.PendingCount == 0 && writer.LastSnapshotLag > TimeSpan.Zero, ct), "written by the background writer");
                     TimeSpan upperBound = sinceChange.Elapsed;
                     Check.Equal(TimeSpan.Zero, writer.SnapshotLag, "no lag once written");
                     Check.True(writer.LastSnapshotLag >= TimeSpan.FromSeconds(1), "written no sooner than the delay: " + writer.LastSnapshotLag);

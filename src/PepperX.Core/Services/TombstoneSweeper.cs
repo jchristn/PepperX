@@ -37,6 +37,7 @@ namespace PepperX.Core.Services
         // Rows to destroy when their last reader is done, if a sweep leaves them out, by container. Guarded by _Waiting.
         private readonly Dictionary<string, List<Extent>> _Followed = new Dictionary<string, List<Extent>>(StringComparer.Ordinal);
         private readonly Action<Extent>? _FinishLater;
+        private readonly Func<IReadOnlyCollection<string>, CancellationToken, Task<HashSet<string>>> _Existing;
         private int _FollowedCount = 0;
         private bool _Running = false;
         private Task _Work = Task.CompletedTask;
@@ -52,16 +53,18 @@ namespace PepperX.Core.Services
         /// <param name="reclaimer">Reclaimer.</param>
         /// <param name="cluster">Cluster settings.</param>
         /// <param name="localLocks">Local lock registry (used only in Local coordination mode).</param>
+        /// <param name="existing">Of the given extents, those that have a row still.</param>
         /// <param name="logging">Optional logging module.</param>
         /// <param name="finishLater">Destroys a deleted extent in the background once its last reader is done. Without it the
         /// janitor does.</param>
-        internal TombstoneSweeper(IBackupMethods? backups, ExtentReclaimer reclaimer, ClusterSettings cluster, LocalLockRegistry localLocks, LoggingModule? logging, Action<Extent>? finishLater = null)
+        internal TombstoneSweeper(IBackupMethods? backups, ExtentReclaimer reclaimer, ClusterSettings cluster, LocalLockRegistry localLocks, Func<IReadOnlyCollection<string>, CancellationToken, Task<HashSet<string>>> existing, LoggingModule? logging, Action<Extent>? finishLater = null)
         {
             _FinishLater = finishLater;
             _Backups = backups;
             _Reclaimer = reclaimer ?? throw new ArgumentNullException(nameof(reclaimer));
             _Cluster = cluster ?? throw new ArgumentNullException(nameof(cluster));
             _LocalLocks = localLocks ?? throw new ArgumentNullException(nameof(localLocks));
+            _Existing = existing ?? throw new ArgumentNullException(nameof(existing));
             _Logging = logging;
         }
 
@@ -196,13 +199,16 @@ namespace PepperX.Core.Services
                 }
                 try
                 {
-                    // What the sweep did not take, somebody reads.
+                    // What the sweep did not take is gone already, or somebody reads it.
                     HashSet<string>? taken = followed == null ? null : new HashSet<string>(StringComparer.Ordinal);
                     await SweepAsync(container, TimeSpan.MaxValue, taken, _Stopping.Token).ConfigureAwait(false);
                     if (followed == null || _FinishLater == null) continue;
+                    followed.RemoveAll(row => taken!.Contains(row.Id));
+                    if (followed.Count == 0) continue;
+                    HashSet<string> left = await _Existing(followed.ConvertAll(row => row.Id), _Stopping.Token).ConfigureAwait(false);
                     foreach (Extent row in followed)
                     {
-                        if (!taken!.Contains(row.Id)) _FinishLater(row);
+                        if (left.Contains(row.Id)) _FinishLater(row);
                     }
                 }
                 catch (Exception ex)

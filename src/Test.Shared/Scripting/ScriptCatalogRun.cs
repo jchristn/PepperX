@@ -170,6 +170,16 @@ namespace Test.Shared.Scripting
                     string[] reference = await redis.ConfigureAwait(false);
                     if (!comparable) continue;
 
+                    // Durable mode refuses commands that change an index in a script, because a script that stops could not undo them.
+                    // The command runs on its own instead, so that the lines after it find the index.
+                    if (TestTarget.Current != TestTargetEnum.Memory && scriptReply.Contains(" is not allowed in a script or MULTI in Durable mode", StringComparison.Ordinal))
+                    {
+                        Check.True(name!.StartsWith("ft.", StringComparison.Ordinal), name + " refused in a script");
+                        await pepperxScripted.CommandAsync(step.Resolve(scripted)).ConfigureAwait(false);
+                        Succeeded.Add(name!);
+                        continue;
+                    }
+
                     string where = script.Name + " RESP" + protocol + " [" + step.Line + "]: ";
                     if (!directReply.StartsWith("-ERR wrong number of arguments", StringComparison.Ordinal))
                     {

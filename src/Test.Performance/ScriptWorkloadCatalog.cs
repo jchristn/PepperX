@@ -7,7 +7,7 @@ namespace Test.Performance
     using System.Threading.Tasks;
 
     /// <summary>
-    /// The Lua script workloads of EVAL_SUPPORT_PLAN.md E13. They are part of <see cref="WorkloadCatalog.All"/> and run
+    /// The Lua script workloads of archive/EVAL_SUPPORT_PLAN.md E13. They are part of <see cref="WorkloadCatalog.All"/> and run
     /// unchanged on PepperX and on Redis; <c>bench/scripts.sh</c> runs them against the targets of the plan.
     /// </summary>
     public static class ScriptWorkloadCatalog

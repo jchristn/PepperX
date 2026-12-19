@@ -8,7 +8,7 @@ Benchmark scripts. Results, with the commit, images, and host they ran on, go to
 | `memtier.sh` | The same comparison with `memtier_benchmark` as an independent client |
 | `warden.sh` | `archive/WARDEN_PLAN.md` W19: what Warden costs, on the running Warden stack (`docker/compose.warden.yaml`) |
 | `s3.sh` | `S3_IMPROVEMENTS_PLAN.md` S27: the S3 endpoint before and after the S3 plan, direct to a node and through Warden |
-| `scripts.sh` | `EVAL_SUPPORT_PLAN.md` E13: Lua scripts against Redis, and what scripting costs everybody else. One command for the whole pass |
+| `scripts.sh` | `archive/EVAL_SUPPORT_PLAN.md` E13: Lua scripts against Redis, and what scripting costs everybody else. One command for the whole pass |
 
 ## Warden (W19)
 
@@ -209,7 +209,12 @@ build failed. It did not in round 1, and the cause was not traced further.
 
 ## Scripts (E13)
 
-`scripts.sh` measures every performance target of `EVAL_SUPPORT_PLAN.md` in one unattended pass and writes
+> **Do not run the full pass as part of normal work.** It takes hours, needs a machine that does nothing else, and says nothing
+> about whether PepperX works. The suites do that (`RespScript*`, `DurableScript`, `WardenScript`). The maintainer dropped it as a
+> condition of 0.4.0, so it has never run in full, and no document states script throughput. To look at one workload, use
+> `--groups` or `bench/run.sh s1 -- --workload script-bullmq`.
+
+`scripts.sh` measures every performance target of `archive/EVAL_SUPPORT_PLAN.md` in one unattended pass and writes
 `results/scripts-<commit>-<stamp>.json` (every measurement, every comparison, the targets, the machine, the commits, and the
 image digests) and a Markdown summary beside it.
 

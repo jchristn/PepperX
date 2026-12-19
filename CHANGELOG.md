@@ -7,8 +7,7 @@ All notable changes to PepperX are documented here. The format follows
 ## [0.4.0] - Unreleased
 
 PepperX 0.4.0 adds **Lua scripting and functions** (`EVAL`, `EVALSHA`, `SCRIPT`, `FCALL`, `FUNCTION`) over RESP, in
-Memory and Durable mode. The design, the progress, and the evidence are in `EVAL_SUPPORT_PLAN.md`. This section is
-filled in as each item lands.
+Memory and Durable mode. The design, the progress, and the evidence are in `archive/EVAL_SUPPORT_PLAN.md`.
 
 **Upgrading:** stop every Durable node of a 0.3.0 image from before 2026-12-18 before the first 0.4.0 node starts. Migration 14 can fail
 with `deadlock detected` while such a node writes, and such a node removes change-log rows that search in the newer nodes needs, so
@@ -100,8 +99,7 @@ with `deadlock detected` while such a node writes, and such a node removes chang
     after it: one round trip less of waiting for each `SET`, `INCR`, and the like, in scripts and outside, except in containers
     that keep versions.
   - Each PostgreSQL connection keeps the statements it uses again prepared (up to 256), so PostgreSQL no longer parses and plans
-    every statement on every use. A setting, `Database.MaxAutoPrepare`, changes the number; 0 turns it off for a pooler that cannot
-    keep prepared statements (PgBouncer in transaction mode before 1.21).
+    every statement on every use. A setting, `Database.MaxAutoPrepare`, changes the number; 0 turns it off.
 - A write to a large hash with a search index indexes only what changed, in both modes.
 - Memory mode: when all keys that could be evicted are in use, commands and scripts that add data wait for up to a second, without
   holding locks, before they answer `OOM`. A transaction waits for up to a second in all. Scripts that only read or delete do not wait.
@@ -113,7 +111,6 @@ with `deadlock detected` while such a node writes, and such a node removes chang
   longer. Containers with versions manage 700 to 1,000 keys a second.
 - Durable mode: after a large flush, the background removal no longer reads all deleted rows again for every batch. `docs/OPERATIONS.md`
   explains why some commands can be slower for a few seconds after such a flush.
-- Durable: `FT.CREATE` after `FLUSHDB` or `FLUSHALL` in one `MULTI` or script no longer waits for itself until it times out.
 - Durable: `RENAME`, `RENAMENX`, and `MOVE` onto a key that has expired but was not removed yet no longer fail with `23505`.
 - Memory mode: an index whose `FT.CREATE` ran inside `MULTI` before any other search command now follows later writes and flushes.
 - Durable search: `SKIPINITIALSCAN` indexes keep their keys when the database is dumped and restored into another PostgreSQL cluster.
@@ -158,6 +155,13 @@ with `deadlock detected` while such a node writes, and such a node removes chang
 
 ### Fixed
 
+- **Durable mode: the last change of a list, hash, set, sorted set, or stream could miss its file on disk for good.** That happened when
+  the change began before the previous snapshot of the value was recorded, for example after waiting for a lock or at the end of a long
+  script. The database was right, but rebuilding it from the files lost that change. Every change is seen now, and migration 17 finds
+  the values that missed one, so that their files are written again. Since 0.2.0.
+- **Durable mode: a crash of PostgreSQL in the middle of writes could leave files that were never committed**, and a rebuild from files
+  took them for values. The node now removes them as soon as PostgreSQL answers again. When the node goes down together with PostgreSQL,
+  such files can still remain.
 - **One command of a script could use far more memory or time than the limits of the script**, such as `SRANDMEMBER key -50000000`,
   `MGET` with one large key many times, `TS.RANGE ... EMPTY`, `RESTORE` of a compressed value, or a search. Such a command is stopped
   now while it builds its result. In Memory mode it has then changed nothing, or finishes; a time series write goes back.
@@ -912,7 +916,7 @@ release is alpha.
 - Tests: `docker/smoke/durability.py` kills a node, PostgreSQL, and then everything (`SIGKILL`) under write load on
   its own two-node stack, and checks that every acknowledged write is served by both nodes, that the counters match,
   that no client stays stuck, and that a database rebuilt from the extent files alone holds the same values.
-- `EVAL_SUPPORT_PLAN.md`: what Lua scripting (`EVAL`, `EVALSHA`, functions) would take, end to end. Nothing is built.
+- `EVAL_SUPPORT_PLAN.md` (now `archive/EVAL_SUPPORT_PLAN.md`): what Lua scripting (`EVAL`, `EVALSHA`, functions) would take, end to end. Nothing is built.
 - Postman: the S3 behavior of this release in both collections, each request with test scripts. The node
   collection's S3 folder (now 142 requests) adds user metadata and content headers, `response-*` overrides,
   conditional writes, `Content-MD5` and flexible checksums, a two-part upload read back by part, `ListBuckets` paging
