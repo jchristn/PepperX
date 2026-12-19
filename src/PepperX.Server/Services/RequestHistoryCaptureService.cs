@@ -201,7 +201,8 @@ namespace PepperX.Server.Services
         {
             try
             {
-                return context.Response.DataAsString;
+                string? body = context.Response.DataAsString;
+                return String.IsNullOrEmpty(body) && context.Metadata is byte[] sent ? Encoding.UTF8.GetString(sent) : body;
             }
             catch (Exception)
             {

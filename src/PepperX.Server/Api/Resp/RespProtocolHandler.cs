@@ -1685,7 +1685,8 @@ namespace PepperX.Server.Api.Resp
                         activity?.SetTag("pepperx.operation", command);
                     }
 
-                    if (output.WrittenCount > 0 && WritesOutOfBand(command, state)) Flush(state, output);
+                    // A script must not run, or hold its reply, while earlier replies wait for the client.
+                    if (output.WrittenCount > 0 && (WritesOutOfBand(command, state) || RunsScripts(command, state))) Flush(state, output);
 
                     // Analytics (M25.2): start is the command's arrival; the spec is set by ExecuteAsync.
                     RespAnalyticsState? analytics = _Analytics != null && _Analytics.Recorder.Enabled ? (state.Analytics ??= new RespAnalyticsState()) : null;
@@ -1855,6 +1856,22 @@ namespace PepperX.Server.Api.Resp
             if (output.WrittenCount <= state.Outbound.LimitBytes) return;
             Flush(state, output);
             throw new OperationCanceledException();
+        }
+
+        private static bool RunsScripts(string command, RespConnectionState state)
+        {
+            if (!state.Transaction.InMulti) return IsScript(command);
+            if (command != "EXEC") return false;
+            foreach (IReadOnlyList<byte[]> queued in state.Queued)
+            {
+                if (IsScript(RespCommandNames.Upper(queued[0]))) return true;
+            }
+            return false;
+        }
+
+        private static bool IsScript(string command)
+        {
+            return command.StartsWith("EVAL", StringComparison.Ordinal) || command.StartsWith("FCALL", StringComparison.Ordinal) || command == "FUNCTION";
         }
 
         private void EndDrain(Guid clientGuid, RespCommandQueue queue)

@@ -26,6 +26,9 @@ namespace PepperX.Server.Api.Rest
         /// <inheritdoc />
         public bool ReportsProgress => true;
 
+        /// <inheritdoc />
+        public long MessageBytes => 0;
+
         #endregion
 
         #region Private-Members

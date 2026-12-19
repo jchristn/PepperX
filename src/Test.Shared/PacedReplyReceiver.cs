@@ -23,6 +23,9 @@ namespace Test.Shared
         /// <inheritdoc />
         public bool ReportsProgress { get; }
 
+        /// <inheritdoc />
+        public long MessageBytes { get; set; } = 0;
+
         #endregion
 
         #region Internal-Members

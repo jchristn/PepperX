@@ -84,6 +84,7 @@ namespace PepperX.Server.Api.Websockets
         private WatsonWsServer? _Server;
         // Requests that a connection may still start, for each connection.
         private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _Places = new ConcurrentDictionary<Guid, SemaphoreSlim>();
+        private readonly ConcurrentDictionary<Guid, WsConnectionSender> _Senders = new ConcurrentDictionary<Guid, WsConnectionSender>();
         private readonly CancellationTokenSource _Stopping = new CancellationTokenSource();
 
         #endregion
@@ -176,6 +177,7 @@ namespace PepperX.Server.Api.Websockets
                 // Behind a trusted proxy (Websocket.TrustedProxies) the upgrade request's X-Forwarded-For names the
                 // client; the connection keeps that address for its lifetime.
                 RememberForwardedClient(args);
+                _Senders[args.Client.Guid] = new WsConnectionSender(_Server!, args.Client.Guid);
                 PepperXTelemetry.WsConnectionOpened();
                 _Analytics?.Recorder.ConnectionOpened(AnalyticsProtocolEnum.Websocket);
             };
@@ -186,6 +188,7 @@ namespace PepperX.Server.Api.Websockets
                 EndSubscriptions(args.Client.Guid);
                 _ForwardedClients.TryRemove(args.Client.Guid, out string? removed);
                 _Places.TryRemove(args.Client.Guid, out SemaphoreSlim? places);
+                _Senders.TryRemove(args.Client.Guid, out WsConnectionSender? sender);
             };
             _Server.Start();
         }
@@ -273,20 +276,20 @@ namespace PepperX.Server.Api.Websockets
                 try
                 {
                     response = await HandleAsync(clientGuid, data).ConfigureAwait(false);
-                    string json = _Serializer.SerializeJson(response, false) ?? "{}";
-                    // The replies of scripts count until the client has taken the message: as text of two bytes a character, as the
-                    // UTF-8 that is sent, and as the result.
-                    WatsonWsServer? server = _Server;
-                    if (response.Replies != null && server != null) response.Replies.BeginSend(new WsReplyReceiver(server, clientGuid), json.Length * 3L + response.Replies.Json.Length);
+                    byte[] json = Encoding.UTF8.GetBytes(_Serializer.SerializeJson(response, false) ?? "{}");
+                    // The replies of scripts count until the client has taken the message: as the message
+                    // and as the result.
+                    WsConnectionSender? sender = Sender(clientGuid);
+                    if (sender != null) response.Replies?.BeginSend(sender, (long)json.Length + response.Replies.Json.Length);
                     // Analytics (M25.2): first byte when the response is serialized and the send begins; total when
                     // the send returns.
                     long firstTs = Stopwatch.GetTimestamp();
-                    if (_Server != null) await _Server.SendAsync(clientGuid, json, WebSocketMessageType.Text, CancellationToken.None).ConfigureAwait(false);
+                    if (sender != null) await sender.SendAsync(json).ConfigureAwait(false);
                     AnalyticsHost? analytics = _Analytics;
                     if (analytics != null && analytics.Recorder.Enabled && !String.Equals(response.AnalyticsOperation, "Analytics", StringComparison.Ordinal))
                     {
                         analytics.RecordRequest(AnalyticsProtocolEnum.Websocket, response.AnalyticsOperation ?? AnalyticsRecorder.UnknownOperation, response.StatusCode,
-                            receivedTs, firstTs, Stopwatch.GetTimestamp(), data.Length, Encoding.UTF8.GetByteCount(json), response.AnalyticsContainer, response.AnalyticsKey, clientIp);
+                            receivedTs, firstTs, Stopwatch.GetTimestamp(), data.Length, json.Length, response.AnalyticsContainer, response.AnalyticsKey, clientIp);
                     }
                 }
                 catch (Exception ex)
@@ -794,14 +797,21 @@ namespace PepperX.Server.Api.Websockets
             }
         }
 
+        // A connection that has gone gets one of its own, whose sends fail.
+        private WsConnectionSender? Sender(Guid clientGuid)
+        {
+            if (_Senders.TryGetValue(clientGuid, out WsConnectionSender? sender)) return sender;
+            WatsonWsServer? server = _Server;
+            return server == null ? null : new WsConnectionSender(server, clientGuid);
+        }
+
         private async Task<bool> SendNotificationAsync(Guid clientGuid, WsNotificationEnvelope envelope)
         {
-            WatsonWsServer? server = _Server;
-            if (server == null) return false;
+            WsConnectionSender? sender = Sender(clientGuid);
+            if (sender == null) return false;
             try
             {
-                string json = _Serializer.SerializeJson(envelope, false) ?? "{}";
-                return await server.SendAsync(clientGuid, json, WebSocketMessageType.Text, CancellationToken.None).ConfigureAwait(false);
+                return await sender.SendAsync(Encoding.UTF8.GetBytes(_Serializer.SerializeJson(envelope, false) ?? "{}")).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

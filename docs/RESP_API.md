@@ -1233,7 +1233,9 @@ All replies of 16 KiB or more that clients have not read yet, over RESP, REST, a
 `MaxTotalMemoryBytes`. Under that limit nobody is closed, however slowly they read. A reply that takes them over it closes connections
 until they fit, as `maxmemory-clients` does in Redis:
 
-1. first clients that take nothing for 10 seconds, or less than 64 KiB a second on average over at least 10 seconds, the slowest first;
+1. first clients that take nothing for 10 seconds, or less than 64 KiB a second on average over at least 10 seconds, the slowest first.
+   Over WebSockets the node sees only when a whole message has been taken, so there it is a client that has not taken its current message
+   after 10 seconds and one more for each 256 KiB;
 2. then the slowest of the tenant, or of the whole node without PepperX.Warden, that holds the most.
 
 The script has run by then, so a client that is closed must not assume that nothing was written. Each is logged as a warning.

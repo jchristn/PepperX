@@ -58,6 +58,9 @@ namespace PepperX.Server.Api.Resp
         /// <inheritdoc />
         public bool ReportsProgress => true;
 
+        /// <inheritdoc />
+        public long MessageBytes => 0;
+
         /// <summary>
         /// Largest write the queued writer makes when it joins queued frames. Clamped to 1 KiB to 4 MiB. Default 64 KiB.
         /// </summary>
@@ -329,7 +332,8 @@ namespace PepperX.Server.Api.Resp
                     await _WriteGate.WaitAsync().ConfigureAwait(false);
                     try
                     {
-                        while (_Tracks && data.Length > _TrackedBytes)
+                        // Always in parts: a reply can begin to be followed while a long message is on its way.
+                        while (data.Length > _TrackedBytes)
                         {
                             await stream.WriteAsync(data.Slice(0, _TrackedBytes)).ConfigureAwait(false);
                             Wrote(_TrackedBytes);

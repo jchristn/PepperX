@@ -39,6 +39,9 @@ namespace Test.Shared.Suites
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
             cases.Add(new TestCaseDescriptor(SuiteId, "T-UNREAD-01", "T-UNREAD-01: Nobody is closed while the replies are under the limit, however slowly they are read", UnderAsync));
             cases.Add(new TestCaseDescriptor(SuiteId, "T-UNREAD-02", "T-UNREAD-02: Over the limit slow clients go first, then the slowest of the scope that holds the most", OrderAsync));
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-UNREAD-07", "T-UNREAD-07: A message that waits behind another one does not make its client slow, and all replies of a closed connection end together", MessagesAsync));
+            Add(cases, "T-UNREAD-08", "RESP: scripts behind replies that nobody reads hold no memory of scripts", PipelineAsync);
+            Add(cases, "T-UNREAD-09", "REST: the request history has the body of a long reply", HistoryAsync);
             Add(cases, "T-UNREAD-03", "RESP: clients that read nothing never take more than the limit, keep no script from running, and cost no reader its reply", RespAsync);
             Add(cases, "T-UNREAD-04", "RESP: the reply to a subscriber counts until the client has read it", SubscriberAsync);
             Add(cases, "T-UNREAD-05", "REST: the same, and a response that was cut ends its connection", RestAsync);
@@ -113,6 +116,84 @@ namespace Test.Shared.Suites
             Check.False(largeFaster.Closed || honest.Closed || next.Closed || more.Closed, "the others stay");
             Check.Equal(990L, replies.TotalBytes, "what is left");
             Check.Equal(3L, replies.Closed, "closed connections");
+        }
+
+        private static async Task MessagesAsync(CancellationToken token)
+        {
+            UnreadReplies replies = new UnreadReplies(() => 1000) { Patience = TimeSpan.FromMilliseconds(100) };
+            PacedReplyReceiver reading = new PacedReplyReceiver(false) { MessageBytes = 100 * MiB, SinceProgress = TimeSpan.FromSeconds(20) };
+            PacedReplyReceiver large = new PacedReplyReceiver();
+            replies.Add(reading, "reading", 300);
+            replies.Add(reading, "reading", 10);
+            replies.Add(large, "large", 500);
+            await Task.Delay(200, token).ConfigureAwait(false);
+            large.Take(100 * MiB);
+            replies.Add(new PacedReplyReceiver(), "next", 400);
+            Check.False(reading.Closed, "a client that can still be reading its long message");
+            Check.True(large.Closed, "the scope that holds the most");
+
+            PacedReplyReceiver other = new PacedReplyReceiver();
+            replies.Add(other, "other", 280);
+            reading.SinceProgress = TimeSpan.FromHours(1);
+            replies.Add(new PacedReplyReceiver(), "last", 300);
+            Check.True(reading.Closed, "a client that has not taken its message for long");
+            Check.False(other.Closed, "nobody else");
+            Check.Equal(980L, replies.TotalBytes, "both replies of the closed connection are gone");
+        }
+
+        private static async Task PipelineAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await StartAsync(false, token).ConfigureAwait(false);
+            using RespPushClient other = await ConnectAsync(server, token).ConfigureAwait(false);
+            string key = "unread" + Guid.NewGuid().ToString("N").Substring(0, 8);
+            await other.CommandAsync("SET", key, new string('x', 60000)).ConfigureAwait(false);
+            // The GETs fill the buffers of the sockets at some point, and each of them is followed by a script.
+            string script = "EVAL \"local s = string.rep('x', 1000000) local t = {} for i = 1, 20 do t[i] = s .. i end return t\" 0\r\n";
+            List<TcpClient> clients = new List<TcpClient>();
+            try
+            {
+                for (int i = 0; i < 12; i++)
+                {
+                    TcpClient client = new TcpClient();
+                    clients.Add(client);
+                    client.ReceiveBufferSize = 4096;
+                    await client.ConnectAsync("127.0.0.1", server.RespPort, token).ConfigureAwait(false);
+                    for (int j = 0; j < i; j++)
+                    {
+                        await client.GetStream().WriteAsync(Encoding.UTF8.GetBytes("GET " + key + "\r\n"), token).ConfigureAwait(false);
+                        await Task.Delay(20, token).ConfigureAwait(false);
+                    }
+                    string last = i % 2 == 0 ? script : "MULTI\r\n" + script + "EXEC\r\n";
+                    await client.GetStream().WriteAsync(Encoding.UTF8.GetBytes("GET " + key + "\r\n" + last), token).ConfigureAwait(false);
+                }
+                await Task.Delay(1500, token).ConfigureAwait(false);
+                Check.Equal(0L, await FieldAsync(other, "used_memory_vm_eval").ConfigureAwait(false), "memory of scripts while none runs");
+                Check.Equal(":20000000\r\n", await other.CommandAsync("EVAL", "return #string.rep('x', 20000000)", "0").ConfigureAwait(false), "a script that needs memory");
+                await CheckMemoryAsync(other).ConfigureAwait(false);
+            }
+            finally
+            {
+                foreach (TcpClient client in clients) client.Dispose();
+            }
+            await CheckFreeAsync(other, token).ConfigureAwait(false);
+        }
+
+        private static async Task HistoryAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await StartAsync(false, token).ConfigureAwait(false);
+            string container = await ContainerAsync(server, token).ConfigureAwait(false);
+            using (StringContent body = new StringContent("{\"Command\":\"EVAL\",\"Arguments\":[\"return string.rep('x', 20000)\",\"0\"]}", Encoding.UTF8, "application/json"))
+            using (HttpResponseMessage reply = await server.Client.PostAsync("/v1.0/containers/" + container + "/command", body, token).ConfigureAwait(false))
+            {
+                Check.True((await reply.Content.ReadAsStringAsync(token).ConfigureAwait(false)).Length > 20000, "the reply");
+            }
+            string history = String.Empty;
+            bool found = await TestWait.UntilAsync(async () =>
+            {
+                history = await server.Client.GetStringAsync("/v1.0/api/request-history", token).ConfigureAwait(false);
+                return history.Contains("\"ResponseBodyBytes\":200", StringComparison.Ordinal);
+            }, token).ConfigureAwait(false);
+            Check.True(found, "the history has the size of the body: " + history.Substring(0, Math.Min(600, history.Length)));
         }
 
         private static async Task RespAsync(CancellationToken token)

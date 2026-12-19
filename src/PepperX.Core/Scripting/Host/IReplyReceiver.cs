@@ -23,10 +23,15 @@ namespace PepperX.Core.Scripting.Host
         long SentBytes { get; }
 
         /// <summary>
-        /// Whether <see cref="SinceProgress"/> and <see cref="SentBytes"/> follow the parts that the client takes. When false, they
-        /// only tell when the whole reply has been taken.
+        /// Whether <see cref="SinceProgress"/> and <see cref="SentBytes"/> follow the parts that the client takes. When false, only the
+        /// end of a message is seen, and <see cref="SinceProgress"/> is the time that the current one takes.
         /// </summary>
         bool ReportsProgress { get; }
+
+        /// <summary>
+        /// Size of the message that is being sent, when not <see cref="ReportsProgress"/>; otherwise 0.
+        /// </summary>
+        long MessageBytes { get; }
 
         /// <summary>
         /// Start the time of <see cref="SinceProgress"/> now, as the reply is about to be sent.

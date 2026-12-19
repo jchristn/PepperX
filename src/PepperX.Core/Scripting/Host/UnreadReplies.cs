@@ -31,6 +31,12 @@ namespace PepperX.Core.Scripting.Host
         internal const long SlowBytesPerSecond = 64 * 1024;
 
         /// <summary>
+        /// The same for a connection that only shows when a message has been taken whole (WebSocket). A client that reads nothing looks
+        /// the same there as one that reads, so it is told apart sooner.
+        /// </summary>
+        internal const long SlowMessageBytesPerSecond = 256 * 1024;
+
+        /// <summary>
         /// How long a client has before it can be slow. Default: 10 seconds.
         /// </summary>
         internal TimeSpan Patience { get; set; } = TimeSpan.FromSeconds(10);
@@ -108,8 +114,13 @@ namespace PepperX.Core.Scripting.Host
                 while (_TotalBytes > limit && _Replies.Count > 1)
                 {
                     UnreadReply victim = Slowest(null) ?? Slowest(LargestScope())!;
-                    _Replies.Remove(victim);
-                    Count(victim.Scope, -victim.Bytes);
+                    // All replies of the connection end with it.
+                    _Replies.RemoveWhere(other =>
+                    {
+                        if (!ReferenceEquals(other.Receiver, victim.Receiver)) return false;
+                        Count(other.Scope, -other.Bytes);
+                        return true;
+                    });
                     (closing ??= new List<UnreadReply>()).Add(victim);
                 }
             }
@@ -183,10 +194,10 @@ namespace PepperX.Core.Scripting.Host
 
         private bool IsSlow(UnreadReply reply)
         {
-            TimeSpan age = reply.Age;
-            if (age < Patience) return false;
-            // Where only the end is seen, a client that is not slow has taken all by then.
-            if (!reply.Receiver.ReportsProgress) return age >= Patience + TimeSpan.FromSeconds((double)reply.Bytes / SlowBytesPerSecond);
+            if (reply.Age < Patience) return false;
+            // Where only the end is seen, a client that is not slow has taken the message by then. A message that waits behind it says
+            // nothing about the client.
+            if (!reply.Receiver.ReportsProgress) return reply.Receiver.SinceProgress >= Patience + TimeSpan.FromSeconds((double)reply.Receiver.MessageBytes / SlowMessageBytesPerSecond);
             return reply.Receiver.SinceProgress >= Patience || reply.Rate < SlowBytesPerSecond;
         }
 

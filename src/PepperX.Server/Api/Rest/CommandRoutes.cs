@@ -173,6 +173,8 @@ namespace PepperX.Server.Api.Rest
                     await request.Http.Response.Send(body.Json, request.CancellationToken).ConfigureAwait(false);
                     return null!;
                 }
+                // A response that is sent as a stream keeps no body for the request history.
+                request.Http.Metadata = body.Json;
                 // Without this the server keeps the connection of a response that was cut, and the client waits for the rest.
                 request.Http.Response.Headers["Connection"] = "close";
                 await request.Http.Response.Send(body.Json.Length, stream, stop.Token).ConfigureAwait(false);
