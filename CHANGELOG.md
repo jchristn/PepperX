@@ -96,6 +96,20 @@ filled in as each item lands.
 
 ### Fixed
 
+- **One command of a script could use far more memory or time than the limits of the script**, such as `SRANDMEMBER key -50000000`,
+  `MGET` with one large key many times, `TS.RANGE ... EMPTY`, `RESTORE` of a compressed value, or a search. Such a command is stopped
+  now while it builds its result. In Memory mode it has then changed nothing, or finishes; a time series write goes back.
+- `TS.RANGE` and its relatives with `EMPTY` make at most 67,108,864 empty rows for one series, and random-member commands refuse a count
+  below -1,073,741,823, also outside scripts. Such commands could use all memory of the node.
+- The `FILTER` of an index has a memory limit for each document: 64 MiB plus 16 times the size of the fields that it reads. A document
+  that needs more is an indexing failure in `FT.INFO`.
+- Durable mode refuses the `FT` commands that change indexes, aliases, dictionaries, or settings in a script or `MULTI`, because a script
+  that stops could not undo them.
+- Memory mode keeps the chunks of a time series as RedisTimeSeries does, so series with late writes and deletes answer like Redis.
+- A pattern in a JSON path that backtracks for too long no longer keeps a thread busy.
+- **A WebSocket client that sent requests and did not read the responses could use all memory of the node.** The node now works on at
+  most `Websocket.MaxConcurrentRequests` (32) requests of a connection at once, and reads no more from it until one is finished.
+  Earlier releases have the fault.
 - Durable mode: a connection to PostgreSQL that failed to close after a commit cost the reply, and could run a command such as `INCR` twice.
 - **Strings that were restored from a backup were missing after `rehydrate --mode Rebuild`.** 0.3.0 has this fault. Strings that were
   restored with 0.3.0 become safe when they are restored again.

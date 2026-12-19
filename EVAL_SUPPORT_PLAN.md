@@ -464,6 +464,12 @@ Document these in `docs/RESP_API.md`; add to the list only with the maintainer's
 9. In Durable mode, what a script writes counts toward its memory limit until the commit: about 50 MiB of strings at the default 64 MiB.
 10. What one command returns to a script counts toward the same limit: about 225,000 items of 100 bytes at the default.
 11. Extreme requests are refused: more than 67,108,864 empty time-series rows per series, and random-member counts below -1,073,741,823.
+12. The `FILTER` of an index may use 64 MiB plus 16 times the size of the fields it reads, for each document. A document that needs
+    more is not indexed and shows as an indexing failure in `FT.INFO`. (Accepted by the maintainer, 2026-12-18.)
+13. In Durable mode, `FT.CREATE`, `FT.DROPINDEX`, `FT.ALTER`, `FT.ALIASADD`, `FT.ALIASUPDATE`, `FT.ALIASDEL`, `FT.SYNUPDATE`,
+    `FT.DICTADD`, `FT.DICTDEL`, and `FT.CONFIG SET` are refused in a script or `MULTI`. Redis 8.12.1 runs them. They change PostgreSQL
+    in a transaction of their own, or the node's settings, so a stopped script could not undo them. (Accepted by the maintainer,
+    2026-12-18.)
 
 Numbers 7 to 11 were accepted by the maintainer on 2026-12-17.
 
@@ -1431,6 +1437,13 @@ Log:
   - Through Warden, the new two-connection check showed an older fault: of several connections that selected a new database together, some got
     `NOPERM`. Fixed (`WardenResp`, "SelectTogether"). On the merge, 3,030 of 3,062 cases passed and 31 were skipped; this was the only failure.
   - Durable mode changes one contended key about 30 to 120 times per second, with scripts as with plain `INCR`.
+- 2026-12-18, limits for single commands (branch `wt/command-limits`): a command that a script calls is stopped while it builds its
+  result, a time series write of a script goes back when it is stopped, and a WebSocket connection has at most 32 requests in progress.
+  - Left out: limits on the replies of scripts that clients have not read yet. The design that was reviewed did not hold. The total was
+    not bounded (4.1 GB against a claimed 1.7 GB), and many small scopes cut off an honest slow client. Replies behave as before: a script's
+    reply counts until it is in the output buffer, or on the socket when it is one long string, and the unread part after that has no
+    limit of its own.
+  - Not run yet, because Docker was down: Durable mode, and the comparison with Redis.
 
 ### E13. Benchmarks
 
