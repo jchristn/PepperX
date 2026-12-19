@@ -1,7 +1,7 @@
 # PepperX Distributed Storage Backend Plan
 
-Status: **Not started** (drafted 2026-12-18). Nothing in [Decisions](#decisions) has been answered yet; the
-recommendations there are the draft's, and every item that depends on an open question waits for it.
+Status: **In progress** (drafted 2026-12-18). The maintainer answered every question in [Decisions](#decisions) by
+2026-12-19. No code is written yet.
 
 This plan gives Durable mode a storage backend of its own: extent payloads spread over a set of storage nodes, protected
 by replication or Reed-Solomon erasure coding, placed across failure domains, repaired after a node is lost, scrubbed,
@@ -95,7 +95,7 @@ Version numbers are not changed by any item. A release item proposes a version a
 
 | ID | Item | Depends on | Size | Status |
 |---|---|---|---|---|
-| ST0 | Decisions and design review | | S | Not started |
+| ST0 | Decisions and design review | | S | In progress |
 | ST1 | Driver registry: dispatch by `extents.storage_driver` | ST0 | M | Not started |
 | ST2 | Storage node service and image | ST0, ST26 | XL | Not started |
 | ST3 | Topology: storage nodes, volumes, failure domains, health | ST2 | L | Not started |
@@ -109,7 +109,7 @@ Version numbers are not changed by any item. A release item proposes a version a
 | ST11 | Drain, rebalance, and backfill | ST9 | L | Not started |
 | ST12 | Manifests, sidecars, exports, and multipart parts | ST6 | L | Not started |
 | ST13 | Rebuilding metadata from storage nodes | ST12 | M | Not started |
-| ST14 | Online migration from the legacy Disk driver | ST1, ST6, ST12 | L | Not started |
+| ST14 | Offline conversion from the legacy Disk driver | ST1, ST6, ST12 | M | Not started |
 | ST15 | Telemetry and Grafana | ST6 to ST11 | M | Not started |
 | ST16 | Admin REST API, OpenAPI, Postman, SDKs, MCP | ST3, ST4, ST9, ST11, ST26 | L | Not started |
 | ST17 | Node dashboard | ST16, ST25 | L | Not started |
@@ -129,12 +129,8 @@ Version numbers are not changed by any item. A release item proposes a version a
 ST1 is useful on its own and should land first: it removes the hard-coded `Disk` from eleven writers and makes the
 `storage_driver` column mean something. ST2 can proceed in parallel with ST1.
 
-**Milestones.** M1 is ST0 to ST6 plus ST8 and ST19: replicated storage that survives a node loss for reads, with no
-automatic repair yet, behind an explicit opt-in. M2 adds ST9 to ST13 (repair, scrub, drain, rebuild) and is the first
-release a production user should consider. ST22 belongs to M2 as well, so that every shape in
-[Deployment shapes](#deployment-shapes) works when M2 ships. M3 adds ST7 (erasure coding) and ST23 (retiring the legacy
-Disk driver, after existing deployments have had a release to migrate). M4 is the rest. Each milestone ships alone. The
-legacy Disk driver stays the default until M2; from M2 on, new deployments get storage nodes.
+**No milestones (D12).** The plan has no release stages, preview labels, or opt-in gates. Items are done in the order
+their dependencies allow, and the maintainer says when it is ready to release. Until then the work stays on its branch.
 
 ## Product checklist
 
@@ -157,7 +153,7 @@ the merged code.
 | Tests | Suites in [Tests](#tests); enumeration tests; dashboard Playwright; SDK tests; Docker smoke with a storage node stopped | per item, ST20 |
 | Postman | Node collection admin folder with paging requests and test scripts; Warden collection folder; storage node internal API folder with an HMAC pre-request script | ST16, ST18, ST19 |
 | Docs | `docs/ARCHITECTURE.md` with a block diagram per deployment mode, linked and discussed in `README.md` (ST29); `docs/STORAGE.md`, `docs/STORAGE_NODE_API.md`, `REST_API.md`, `MCP_API.md`, `TELEMETRY.md`, `HIGH_AVAILABILITY.md`, `OPERATIONS.md`, `BACKUPS.md`, `WARDEN.md`, `docker/README.md`, `README.md`, both `DOCKERHUB_README.md` files, the storage image's Docker Hub page | ST21, ST29 |
-| CHANGELOG | One entry per milestone under the unreleased version, in Added, Changed, or Fixed | ST21 |
+| CHANGELOG | One entry per item under the unreleased version, in Added, Changed, or Fixed | ST21 |
 
 ## Current state
 
@@ -205,8 +201,8 @@ What already exists and is reused:
    forgotten.
 7. Operators can see and steer everything: topology, capacity, health, repair progress, drains, and rebalances, through
    REST, the dashboard, Grafana, and Warden's management plane.
-8. Existing deployments keep working until they migrate, and migrate online from the legacy Disk driver to storage
-   nodes (ST14) with clients running.
+8. Existing deployments convert from the legacy Disk driver to storage nodes once, offline, with a tool that can be stopped
+   and started again (ST14).
 9. One storage code path in every mode and shape: Memory and Durable, single node and scale-out.
 
 **Non-goals**
@@ -225,23 +221,22 @@ What already exists and is reused:
 
 ## Decisions
 
-Open. Each needs a maintainer answer before the items that depend on it start. The draft's recommendation is listed
-first.
+All answered by the maintainer: D1 and the first part of D9 on 2026-12-18, the rest on 2026-12-19.
 
-| # | Question | Recommendation | Affects |
+| # | Question | Decision | Affects |
 |---|---|---|---|
-| D1 | How are storage nodes built and hosted? | **Settled by the maintainer, 2026-12-18.** One component, `PepperX.StorageNode.Core`, hosted two ways: in-process inside a single-node controller, or as its own process (`PepperX.StorageNode.Server`, image `jchristn77/pepperx-storage`). Scale-out storage requires separate storage nodes. Separate storage nodes are small, hold no metadata credentials, and scale and fail independently of controllers. | ST2, ST21, ST22 |
+| D1 | How are storage nodes built and hosted? | **One component, `PepperX.StorageNode.Core`, hosted two ways**: in-process inside a single-node controller, or as its own process (`PepperX.StorageNode.Server`, image `jchristn77/pepperx-storage`). Scale-out storage requires separate storage nodes. Separate storage nodes are small, hold no metadata credentials, and scale and fail independently of controllers. | ST2, ST21, ST22 |
 | D2 | Do storage nodes talk to PostgreSQL? | **No.** Controllers probe storage nodes and record their state; storage nodes hold only shards and a local inventory. A compromised storage node then cannot read or alter metadata. | ST3, ST19 |
 | D3 | Default protection policy? | **Depends on the shape.** One storage node: 1 copy (the same protection as today's Disk driver). Scale-out: **replication, 3 copies, host-level failure domain**, write quorum 2 (degraded writes allowed, then repaired). Adding storage nodes and raising the policy re-protects existing data through the ST4.4 job. Erasure coding is opt-in per container. | ST4, ST6 |
 | D4 | Allow degraded writes when fewer healthy domains exist than the policy wants? | **Yes, down to the policy's `MinWriteShards`**, with the extent marked degraded and queued for repair at once. Below that, refuse with 503 and a clear reason. | ST6, ST9 |
-| D5 | Transport between controllers and storage nodes? | **HTTP/1.1 keep-alive on Watson 8**, a dedicated port (8010), streamed bodies, HMAC-signed requests (ST19), optional TLS. Move to a binary protocol only if ST20 shows HTTP is the bottleneck. Not WebSocket tunnels (Hydra's base64 store-and-forward tunnel is the counter-example). | ST2, ST6, ST19 |
-| D6 | Erasure coding implementation? | **In-house GF(256) Reed-Solomon (Cauchy matrix, systematic), vectorized with `Vector128`/`Vector256` split-nibble tables**, checked against a scalar reference and published test vectors. No native dependency. | ST7 |
+| D5 | Transport between controllers and storage nodes? | **HTTP/1.1 keep-alive on Watson 8**, a dedicated port (8010), streamed bodies, HMAC-signed requests (ST19), optional TLS. Move to a binary protocol only if ST20's short checks show HTTP is the bottleneck. Not WebSocket tunnels (Hydra's base64 store-and-forward tunnel is the counter-example). | ST2, ST6, ST19 |
+| D6 | Erasure coding implementation? | **The NuGet package [ParityKit](https://github.com/jchristn/ParityKit) 1.0.0**, written for this and owned by the maintainer: systematic Reed-Solomon with a Cauchy matrix over GF(256), vectorized, no native code. Its parity matches Intel ISA-L. PepperX holds no codec of its own. | ST7 |
 | D7 | Small objects in an erasure-coded container? | **Replicate below `SmallObjectReplicationBelowBytes` (1 MiB)** with `m + 1` copies, so they tolerate the same number of failures. | ST7 |
 | D8 | Inline tiny payloads in PostgreSQL? | **No.** `BACKEND_ARCHITECTURE.md` principle 5 forbids using the database as a blob store, and it would split payloads across two systems for repair and rebuild. | ST6 |
-| D9 | What happens to the legacy Disk driver? | **Settled by the maintainer, 2026-12-18: retired.** Every deployment has a storage node. The legacy driver stays readable for one release after M2 so ST14 can migrate existing data, then ST23 removes it. Shared-volume clusters are no longer a supported shape. | ST14, ST23 |
+| D9 | What happens to the legacy Disk driver? | **Removed in the same work.** Every deployment has a storage node. No release carries both drivers: existing deployments convert their data with an offline tool (ST14), or export and import it, when they upgrade. Shared-volume clusters are no longer a supported shape. | ST14, ST23 |
 | D10 | Failure-domain levels? | **Three: zone, rack, host**, each a free-form string on the storage node; a policy names the level it spreads across. | ST3, ST5 |
 | D11 | Who runs background work (repair, scrub coordination, rebalance)? | **Any controller, claiming jobs with `FOR UPDATE SKIP LOCKED`**, the pattern the janitor already relies on. No leader election. Operators who want repair traffic kept off client-facing controllers can run job-only controllers (client protocols off) and set `Storage.Distributed.RunBackgroundJobs: false` on the others. | ST9, ST11 |
-| D12 | Release gate for M1 | **Opt-in only** (`Storage.Driver: Distributed`), labelled preview in docs, until M2's repair is done. | ST21 |
+| D12 | Release stages? | **None.** No milestones, preview labels, or opt-in gates. The maintainer releases it when it is ready. | ST21 |
 | D13 | Storage node backends | **Disk and Memory.** A Memory backend keeps shards in RAM and loses them on restart. In Durable mode a policy whose copies could all land on Memory-backed storage nodes is refused unless the container is marked `Volatile`, so a restart can never silently lose data Durable mode promised to keep. | ST4, ST22 |
 | D14 | Memory mode | **One controller with one in-process storage node using the Memory backend.** Only string payloads go to it; structured values stay in `MemoryStore`. No PostgreSQL, so the topology is fixed in memory. Separate storage nodes are not offered in Memory mode: they would add a network hop to every string read and need topology tracking without a database. | ST22 |
 
@@ -266,7 +261,7 @@ In-process hosting changes only the transport. The controller's driver talks to 
 the in-process one. Shard format, fsync rules, inventory, scrub, capacity reporting, telemetry, and rebuild are the same
 code in every shape.
 
-Shipped compose files from M2 on:
+Shipped compose files:
 
 | File | Shape |
 |---|---|
@@ -309,7 +304,7 @@ capacity. It has no database connection (D2).
 before the bytes move, and every byte that exists is either named by a committed shard row, named by a pending one, or
 an orphan that the sweeper will remove.
 
-In-process storage nodes (single node and Memory mode) are covered in [Deployment shapes](#deployment-shapes) and ST22. The legacy Disk driver gets ST1's changes, stays readable during migration, and is removed by ST23.
+In-process storage nodes (single node and Memory mode) are covered in [Deployment shapes](#deployment-shapes) and ST22. The legacy Disk driver is removed by ST23.
 
 ## Shard format
 
@@ -405,14 +400,9 @@ Policies may choose Reed-Solomon `k + m` with `k` from 2 to 16 and `m` from 1 to
 least `k + m` domains at the policy's level, or the policy is refused). Stripes are `k` chunks of `ChunkBytes` (default
 1 MiB) plus `m` parity chunks; shard `i` holds chunk `i` of every stripe, so each shard is one sequential file.
 
-The codec is in `PepperX.StorageNode.Core/Coding/` (shared by controllers for encode and decode and by storage nodes for nothing
-else). It uses a Cauchy generator matrix over GF(2^8) with polynomial 0x11D, encodes with split-nibble lookup tables in
-`Vector256` where available and `Vector128` otherwise, and falls back to a scalar loop. Decoding inverts the `k x k`
-submatrix of the surviving rows once per distinct erasure pattern and caches the inverse.
-
-Hydra's `ReedSolomonEncoder` and `ReedSolomonDecoder` (`~/Code/Hydra/src/Hydra.Controller/Encoding/`) are a useful
-scalar reference for test vectors, but they multiply byte by byte, and Hydra never repairs EC data; neither weakness is
-carried over.
+The codec is ParityKit (D6). `ErasureCoder.Encode` computes the parity chunks of a stripe, and `ErasureCoder.Recover`
+computes the missing chunks from any `k` others, for any byte range, with the decode matrix of each loss pattern cached.
+ParityKit does not notice a wrong chunk, so a chunk whose CRC32C fails is treated as missing before it is decoded.
 
 Small objects in an EC container are replicated (D7). The policy records the threshold, so the choice is visible in the
 shard rows and in the dashboard.
@@ -503,11 +493,12 @@ snapshot is unchanged.
 
 ## Migration between drivers
 
-ST1 makes the driver a per-extent property, so a cluster can hold Disk and Distributed extents at once. A migration job
-copies extents one at a time: read from the source driver, write through the target driver as a new location, then in one
-transaction under the row lock swap `storage_driver` and `storage_location` and queue the old location for deletion.
-Reads in flight keep their lease on the extent row and are unaffected. The job is resumable, throttled, reports
-progress, and can run in either direction. New writes go to the driver in `Storage.Driver`.
+The legacy Disk driver is gone from the first release that has storage nodes (D9), so conversion happens once, offline, with
+every controller stopped. A command-line tool (ST14) reads each extent through a reader for the old `.pxe` format, writes it
+as shards to the storage nodes, checks the SHA-256, and then updates the extent row in one transaction. It can be stopped and
+started again, reports progress, and deletes old files only when told to, after every extent is converted and verified. A
+controller refuses to start on a database that still has legacy extents and names the tool. Exporting from the old version
+and importing into the new one works too, and is the way back if an operator changes their mind before deleting the old files.
 
 ## Security
 
@@ -561,9 +552,8 @@ New admin routes on controllers, all under `/v1.0/admin/storage/`, each collecti
 | `GET/POST/PUT/DELETE /policies` | Protection policies; delete refused while any container or extent uses one |
 | `PUT /v1.0/containers/{name}/policy` | Assign a policy to a container (new writes; optional re-protect job) |
 | `GET /health` | Summary: degraded extents and bytes, unavailable extents, repair queue, scrub progress |
-| `GET /jobs`, `GET /jobs/{id}`, `POST /jobs/{id}/retry`, `DELETE /jobs/{id}` | Repair, drain, migration, re-protect, scrub coordination |
+| `GET /jobs`, `GET /jobs/{id}`, `POST /jobs/{id}/retry`, `DELETE /jobs/{id}` | Repair, drain, re-protect, scrub coordination |
 | `POST /rebalance/plans` (dry run), `GET /rebalance/plans`, `POST /rebalance/plans/{id}/execute`, `.../pause`, `.../cancel` | Rebalancing |
-| `POST /migrations` | Disk to Distributed or back, with throttle |
 
 The node dashboard gains a **Storage** area (topology map by domain, nodes, volumes, policies, health, jobs, rebalance,
 migration). The SDKs get admin helpers. MCP gets read-only tools (`storage_health`, `storage_nodes_list`) so an agent can
@@ -579,7 +569,7 @@ On the `PepperX` meter (controllers) and a new `PepperX.StorageNode` meter (stor
   `commit`; outcome counters; degraded-write counter.
 - Read path: `select`, `shard_read`, `decode`, `failover`, `hedge` histograms and counters.
 - Gauges: degraded extents and bytes, unavailable extents, repair queue depth by priority, rebalance bytes remaining,
-  migration progress, storage nodes by state, volume fill.
+  storage nodes by state, volume fill.
 - Job counters and durations by kind and outcome; orphan files and bytes removed; scrub bytes, errors, and progress.
 - Storage node: request duration by operation, fsync duration, bytes in and out, disk free, inventory size.
 - Labels stay low-cardinality: operation, outcome, kind, scheme, state. No extent IDs, keys, container names, or node
@@ -645,11 +635,11 @@ not build it. There are two kinds of review, each done twice.
 |---|---|---|---|
 | UX design | Before any dashboard, Grafana, or flow item starts | The journeys below, the route inventory, the existing dashboards | `design/storage/UX.md`: journeys, page and route inventory, wireframes for every new page and dialog, states (empty, loading, error, partial, forbidden), copy for every message, i18n notes, accessibility notes |
 | DX design | Before any API, SDK, settings, or file-format item starts | The API surface and settings sections of this plan | `design/storage/DX.md`: request and response examples for every route, the same task written with each SDK (C#, JavaScript, Python), settings and environment variables with names checked against existing ones, every error code and message, MCP tool schemas, naming review against the existing API |
-| UX validation | After the items a milestone ships are Done on branch, and again for every later milestone | The running product, built from the branch, with the same journeys | `user-testing/{date}-storage-ux.md`: each journey walked end to end in both dashboards, in all six languages for copy and layout, on a narrow and a wide screen, with keyboard only; findings table |
+| UX validation | After the items that change what users see are Done on branch, and again for what later items change | The running product, built from the branch, with the same journeys | `user-testing/{date}-storage-ux.md`: each journey walked end to end in both dashboards, in all six languages for copy and layout, on a narrow and a wide screen, with keyboard only; findings table |
 | DX validation | Same timing as UX validation | The running product, the published SDK packages from the branch, the docs as written | `user-testing/{date}-storage-dx.md`: each DX task done from the docs alone in all three SDKs, with Postman, and with curl; errors provoked on purpose and judged on whether they say what to do; findings table |
 
 Each validation report has a findings table: ID, severity (Blocker, Major, Minor), surface, finding, decision (Fix, or
-Defer with a reason), and the item the fix lands in. Blockers and Majors are fixed before the milestone ships and the
+Defer with a reason), and the item the fix lands in. Blockers and Majors are fixed before the item closes and the
 validation is run again for what they touched; Minors are fixed or deferred with a reason. A validation pass is Done
 when no Blocker or Major is open. Design-pass findings that change this plan's text are made here, with the old text
 struck out. Validation runs alongside, not instead of, the simulated user session in `SIMULATED_USER_TESTING.md`.
@@ -661,7 +651,7 @@ struck out. Validation runs alongside, not instead of, the simulated user sessio
 3. A storage node stops: the alert fires, the dashboard shows data at risk, repair runs, and it ends healthy.
 4. Drain and retire a storage node; add capacity and run a rebalance from dry run to done.
 5. Choose a protection policy for a container, as a node operator and as a Warden tenant administrator.
-6. Migrate a legacy Disk deployment to storage nodes with clients running.
+6. Convert a legacy Disk deployment to storage nodes with the offline tool.
 7. Find, in Grafana, which storage node made writes slow, and follow one write's trace end to end.
 
 **DX tasks**
@@ -676,10 +666,10 @@ struck out. Validation runs alongside, not instead of, the simulated user sessio
 
 ### ST0. Decisions and design review
 
-Status: Not started · Depends on: none · Size: S
+Status: In progress · Depends on: none · Size: S
 
-- [ ] ST0.1 [HUMAN] Answer the open decisions (D1 and D9 are settled; D2 to D8 and D10 to D14 are open).
-- [ ] ST0.2 Rewrite any section the answers change, and strike out what they replace.
+- [x] ST0.1 [HUMAN] Answer the open decisions (maintainer, 2026-12-19).
+- [x] ST0.2 Rewrite any section the answers change (2026-12-19; the replaced text is in the git history).
 - [ ] ST0.3 Review the shard format and the write path with someone who did not write them; record the review in the
       Log.
 - [ ] ST0.4 Confirm the CRC32C type and throughput in .NET 10 with a throwaway benchmark; record numbers.
@@ -688,7 +678,9 @@ Acceptance: every decision has an answer in the table, and the plan's text agree
 
 Log:
 
-- (none yet)
+- 2026-12-19: the maintainer answered all decisions. Different from the draft: D6 (ParityKit instead of code in PepperX), D9
+  (legacy driver removed in the same work, offline conversion), D12 (no release stages). ParityKit 1.0.0 was written,
+  compared with Intel ISA-L, and published. ST0.3 and ST0.4 are open.
 
 ### ST1. Driver registry: dispatch by `extents.storage_driver`
 
@@ -814,8 +806,9 @@ Log:
 
 Status: Not started · Depends on: ST6, ST0 (D6, D7) · Size: XL
 
-- [ ] ST7.1 Scalar GF(256) and Cauchy matrix; test vectors.
-- [ ] ST7.2 `Vector128` and `Vector256` split-nibble encode and decode; agreement tests with the scalar path.
+- [x] ST7.1 Codec with test vectors: ParityKit 1.0.0 (2026-12-19).
+- [ ] ST7.2 Reference ParityKit from controllers; a test that pins the parity bytes of a known stripe, because they are part of
+      the stored format.
 - [ ] ST7.3 Streaming stripe encoder in the write path; stripe buffers from `ArrayPool`.
 - [ ] ST7.4 Systematic reads without decoding; range-to-stripe mapping; degraded decode of affected stripes only.
 - [ ] ST7.5 Small-object replication per D7.
@@ -926,16 +919,17 @@ Log:
 
 - (none yet)
 
-### ST14. Online migration from the legacy Disk driver
+### ST14. Offline conversion from the legacy Disk driver
 
-Status: Not started · Depends on: ST1, ST6, ST12 · Size: L
+Status: Not started · Depends on: ST1, ST6, ST12 · Size: M
 
-- [ ] ST14.1 Migration job from the legacy Disk driver to storage nodes, with throttle, progress, pause, and resume.
-- [ ] ST14.2 Swap under row lock; old location queued for deletion.
-- [ ] ST14.3 `DriverMigrationSuite`, with reads and writes running.
+- [ ] ST14.1 Reader for the old `.pxe` format, used only by the tool.
+- [ ] ST14.2 Command-line tool: convert, verify, resume, report progress; delete old files only with an explicit flag.
+- [ ] ST14.3 `DriverConversionSuite`: stopped at any point and started again, damaged and missing source files, all value types
+      and noncurrent versions.
 
-Acceptance: a 100 GiB legacy Disk cluster moves to storage nodes with clients running and no failed request attributable to the
-move.
+Acceptance: a legacy Disk deployment converts, every object reads back with the same bytes and metadata, and stopping the tool
+at any point loses nothing.
 
 Log:
 
@@ -1041,17 +1035,17 @@ Log:
 
 Status: Not started · Depends on: all others · Size: M
 
-- [ ] ST21.1 Compose files per [Deployment shapes](#deployment-shapes): `compose.yaml` becomes the scale-out shape at
-      M2, `compose.single.yaml` is added, `compose.memory.yaml` changes only inside the image; healthchecks and
+- [ ] ST21.1 Compose files per [Deployment shapes](#deployment-shapes): `compose.yaml` becomes the scale-out shape,
+      `compose.single.yaml` is added, `compose.memory.yaml` changes only inside the image; healthchecks and
       `depends_on` per the repository requirements; `update.*` and `factory/reset.*` take the new stacks.
 - [ ] ST21.6 Terminology: "controller" and "storage node" across `README.md`, `docs/`, dashboards (all six languages),
       and Docker Hub pages; code identifiers and the `nodes` table keep their names.
 - [ ] ST21.2 `docs/STORAGE.md` (architecture, policies, operations, failure handling, sizing); updates to
       `HIGH_AVAILABILITY.md`, `OPERATIONS.md`, `BACKUPS.md`, `README.md`, both `DOCKERHUB_README.md` files, storage image
       Docker Hub page.
-- [ ] ST21.3 CHANGELOG entries for each milestone; upgrade notes.
-- [ ] ST21.4 [HUMAN] Version proposal for the release that ships M1 and M2.
-- [ ] ST21.5 Simulated user session per `SIMULATED_USER_TESTING.md` on the Distributed stack before M2 ships.
+- [ ] ST21.3 CHANGELOG entries; upgrade notes, with the offline conversion.
+- [ ] ST21.4 [HUMAN] The maintainer says when to release, and as which version.
+- [ ] ST21.5 Simulated user session per `SIMULATED_USER_TESTING.md` on the Distributed stack.
 
 Acceptance: a new operator can stand up the Distributed stack from the docs alone and survive stopping any one storage
 node.
@@ -1087,8 +1081,8 @@ Log:
 
 Status: Not started · Depends on: ST14, ST22 · Size: M
 
-- [ ] ST23.1 [HUMAN] Confirm the release after which the legacy Disk driver is removed.
-- [ ] ST23.2 Startup refuses a database that still holds legacy Disk extents, naming the ST14 migration.
+- [x] ST23.1 [HUMAN] Confirm when the legacy Disk driver is removed: in the same work (maintainer, 2026-12-19).
+- [ ] ST23.2 Startup refuses a database that still holds legacy Disk extents, naming the ST14 tool.
 - [ ] ST23.3 Remove `DiskExtentStorageDriver`, the `StorageDriverTypeEnum.Disk` writers, the shared `extent-data`
       volume, and the shared-volume sections of `HIGH_AVAILABILITY.md`.
 
@@ -1168,9 +1162,9 @@ Status: Not started · Depends on: ST17, ST18, ST21.1, ST24 · Size: M
 
 - [ ] ST27.1 Walk every journey on the running product; write `user-testing/{date}-storage-ux.md`.
 - [ ] ST27.2 File every Blocker and Major as a task in the item it belongs to; fix; re-run the affected journeys.
-- [ ] ST27.3 Repeat for each milestone that ships new UI.
+- [ ] ST27.3 Repeat for what later items change.
 
-Acceptance: a report exists for each milestone, and no Blocker or Major is open.
+Acceptance: a report exists, and no Blocker or Major is open.
 
 Log:
 
@@ -1182,9 +1176,9 @@ Status: Not started · Depends on: ST2, ST16, ST22, ST24 · Size: M
 
 - [ ] ST28.1 Do every DX task from the docs alone in all three SDKs, Postman, and curl; write `user-testing/{date}-storage-dx.md`.
 - [ ] ST28.2 Provoke every documented error and judge its message; fix what does not say what to do.
-- [ ] ST28.3 File, fix, and re-run as for UX; repeat for each milestone that ships new API.
+- [ ] ST28.3 File, fix, and re-run as for UX; repeat for what later items change.
 
-Acceptance: a report exists for each milestone, and no Blocker or Major is open.
+Acceptance: a report exists, and no Blocker or Major is open.
 
 Log:
 
@@ -1199,7 +1193,7 @@ mode. Diagrams are Mermaid blocks in the document, so they render on GitHub and 
 of the three plans starts first creates the document; the others update it. Every diagram is kept true to the code:
 target diagrams live in the design folder until the code they describe ships.
 
-Deployment modes this plan draws or changes: Memory (controller with in-process Memory storage node); Durable single node (controller with in-process Disk storage node, PostgreSQL); Durable scale-out (controllers, separate storage nodes by failure domain, PostgreSQL, Switchboard); each behind Warden; and, while ST14 and ST23 are open, the legacy shared-volume layout marked as being retired.
+Deployment modes this plan draws or changes: Memory (controller with in-process Memory storage node); Durable single node (controller with in-process Disk storage node, PostgreSQL); Durable scale-out (controllers, separate storage nodes by failure domain, PostgreSQL, Switchboard); each behind Warden; and, until ST23 is done, the legacy shared-volume layout.
 
 - [ ] ST29.1 If `docs/ARCHITECTURE.md` does not exist, create it from the product as it is today: components
       (controllers, PostgreSQL, extent storage, Switchboard, Warden, dashboards, telemetry), the protocols each exposes,
@@ -1208,7 +1202,7 @@ Deployment modes this plan draws or changes: Memory (controller with in-process 
 - [ ] ST29.2 Draw the target block diagrams for every mode this plan changes in `design/storage/ARCHITECTURE.md`, before
       the UX and DX design passes close, so both reviews work from them.
 - [ ] ST29.3 Add flow diagrams for a replicated write, an erasure-coded write, a degraded read, repair after a storage node is lost, and moving from single node to scale-out; and a table of every component, which mode runs it, and how it scales.
-- [ ] ST29.4 At each milestone, move what shipped from the target diagrams into `docs/ARCHITECTURE.md`, redraw every
+- [ ] ST29.4 When an item lands, move what it built from the target diagrams into `docs/ARCHITECTURE.md`, redraw every
       mode it changed, and remove what no longer exists. The document never describes something that is not built.
 - [ ] ST29.5 `README.md` has an Architecture section that explains the deployment modes in a few paragraphs, shows the
       default mode's diagram, and links to `docs/ARCHITECTURE.md`; `docs/README.md` lists it; both
@@ -1225,16 +1219,13 @@ Log:
 
 ## Rollout
 
-1. **M1 preview**: opt-in, documented as preview, no automatic repair. Recommended only for evaluation.
-2. **M2**: repair, scrub, drain, rebuild. Distributed is supported for production with replication.
-3. **M3**: erasure coding.
-4. **Mixed versions**: the new tables are additive. A node older than ST1 must not run beside Distributed extents, since
-   it would read them through the Disk driver; the release notes say to upgrade every node before setting
-   `Storage.Driver` to Distributed. Storage nodes and controllers publish a protocol version in `/v1/health` and refuse a
-   mismatch older than one minor release.
-5. **Existing deployments**: from M2, upgrade notes walk through ST14 (legacy Disk driver to an in-process storage node
-   for a single node, or to separate storage nodes for scale-out). During the migration release, stopping the migration
-   job leaves unmigrated extents on the legacy driver and readable. After ST23 there is no way back to the legacy driver.
+1. **Release**: when the maintainer says so (D12).
+2. **Mixed versions**: none. Every controller is stopped for the conversion, and older controllers cannot read storage nodes.
+   Storage nodes and controllers publish a protocol version in `/v1/health` and refuse a mismatch older than one minor
+   release.
+3. **Existing deployments**: upgrade notes walk through ST14, to an in-process storage node for a single node or to separate
+   storage nodes for scale-out. The old files stay in place until the operator has them deleted, so the previous version can be
+   started again on a backup of the database until then.
 
 ## Risks
 
@@ -1244,7 +1235,7 @@ Log:
 | Repair storm after a rack failure | Medium | Saturated network, slow clients | `RepairDelaySeconds`, priority, per-node bandwidth caps |
 | Placement imbalance after joins | Medium | Hot volumes | Rendezvous hashing, rebalance with tolerance |
 | Split views of topology across controllers | Medium | Writes to a node others think is down | Writes check storage node answers, not the cache; the topology is advisory, shard rows are authoritative |
-| EC codec bug | Low | Silent corruption | Scalar reference, vectors, body SHA-256 after every decode and repair |
+| EC codec bug | Low | Silent corruption | ParityKit's tests against ISA-L and every loss pattern up to 16 + 4, pinned parity bytes in ST7.2, body SHA-256 after every decode and repair |
 | Storage node disk lies about fsync | Low | Lost acknowledged writes | Quorum on distinct domains; documentation on disk cache settings |
 | Scope growth (tiering, geo, dedup) | Medium | Delay | Non-goals list |
 | PostgreSQL remains a single point of failure | Certain | Outage, not data loss of payloads | Documented; rebuild from storage nodes (ST13) |
