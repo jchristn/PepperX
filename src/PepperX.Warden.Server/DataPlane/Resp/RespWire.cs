@@ -3,9 +3,11 @@ namespace PepperX.Warden.Server.DataPlane.Resp
     using System;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.IO;
     using System.Text;
     using PepperX.Core.DataTypes;
     using PepperX.Core.Enums;
+    using PepperX.Core.Resp;
 
     /// <summary>
     /// Writes the RESP frames Warden produces itself: replies it rebuilds after a rewrite (pub/sub pushes and
@@ -133,6 +135,45 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         }
 
         /// <summary>
+        /// Whether a request has the form that <see cref="Command"/> writes. Any other form, such as an inline command, is written
+        /// anew before it goes to the node, so that the node cannot read it as a command other than the one that was authorized.
+        /// </summary>
+        /// <param name="raw">The request, as <see cref="RespRequestParser"/> accepted it.</param>
+        /// <param name="args">What the parser read. At least one argument.</param>
+        /// <returns>True when the bytes may be forwarded as they are.</returns>
+        public static bool IsPlainCommand(ReadOnlySpan<byte> raw, IReadOnlyList<byte[]> args)
+        {
+            ArgumentNullException.ThrowIfNull(args);
+            if (raw.Length == 0 || raw[0] != (byte)'*') return false;
+
+            // The parser takes only digits and CRLF in the headers, so one with the same value and the same length is the same.
+            long length = 3 + Digits(args.Count);
+            for (int i = 0; i < args.Count; i++) length += 5 + Digits(args[i].Length) + args[i].Length;
+            return length == raw.Length;
+        }
+
+        /// <summary>
+        /// Render a command as an array of bulk strings.
+        /// </summary>
+        /// <param name="args">Command and arguments.</param>
+        /// <returns>Wire bytes.</returns>
+        public static byte[] Command(IReadOnlyList<byte[]> args)
+        {
+            ArgumentNullException.ThrowIfNull(args);
+            using (MemoryStream output = new MemoryStream())
+            {
+                output.Write(Encoding.ASCII.GetBytes("*" + args.Count.ToString(CultureInfo.InvariantCulture) + "\r\n"));
+                foreach (byte[] arg in args)
+                {
+                    output.Write(Encoding.ASCII.GetBytes("$" + arg.Length.ToString(CultureInfo.InvariantCulture) + "\r\n"));
+                    output.Write(arg);
+                    output.Write("\r\n"u8);
+                }
+                return output.ToArray();
+            }
+        }
+
+        /// <summary>
         /// Render one error line (<c>-text\r\n</c>) to a new array, CR and LF replaced by spaces.
         /// </summary>
         /// <param name="text">Error text including its code, such as <c>NOPERM ...</c>.</param>
@@ -142,6 +183,17 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             RespOutputBuffer buffer = new RespOutputBuffer();
             buffer.AppendLine((byte)'-', text);
             return buffer.Memory.ToArray();
+        }
+
+        private static int Digits(int value)
+        {
+            int digits = 1;
+            while (value >= 10)
+            {
+                value /= 10;
+                digits++;
+            }
+            return digits;
         }
     }
 }

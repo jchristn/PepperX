@@ -50,49 +50,58 @@ namespace Test.Shared.Suites.Warden
                                 TaskCompletionSource<bool> started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                                 server.Started += (s, e) => started.TrySetResult(true);
                                 Task run = server.RunAsync(cts.Token);
-                                await Task.WhenAny(started.Task, Task.Delay(10000)).ConfigureAwait(false);
-                                Check.True(started.Task.IsCompleted, "server started");
-
-                                using (HttpResponseMessage health = await http.GetAsync(baseUrl + "/v1.0/api/health").ConfigureAwait(false))
+                                // A server that still runs would disturb the measurements of other cases.
+                                try
                                 {
-                                    Check.Equal(200, (int)health.StatusCode, "health status");
-                                    string body = await health.Content.ReadAsStringAsync().ConfigureAwait(false);
-                                    Check.True(body.Contains("\"status\":\"Healthy\""), "health body camelCase");
-                                }
+                                    await Task.WhenAny(started.Task, Task.Delay(10000)).ConfigureAwait(false);
+                                    Check.True(started.Task.IsCompleted, "server started");
 
-                                using (HttpResponseMessage ready = await http.GetAsync(baseUrl + "/v1.0/api/ready").ConfigureAwait(false))
+                                    using (HttpResponseMessage health = await http.GetAsync(baseUrl + "/v1.0/api/health").ConfigureAwait(false))
+                                    {
+                                        Check.Equal(200, (int)health.StatusCode, "health status");
+                                        string body = await health.Content.ReadAsStringAsync().ConfigureAwait(false);
+                                        Check.True(body.Contains("\"status\":\"Healthy\""), "health body camelCase");
+                                    }
+
+                                    using (HttpResponseMessage ready = await http.GetAsync(baseUrl + "/v1.0/api/ready").ConfigureAwait(false))
+                                    {
+                                        Check.Equal(200, (int)ready.StatusCode, "ready with node");
+                                        string body = await ready.Content.ReadAsStringAsync().ConfigureAwait(false);
+                                        Check.True(body.Contains("\"name\":\"database\"") && body.Contains("schema version 2"), "database check reported");
+                                    }
+
+                                    Check.NotNull(server.Database, "database opened");
+
+                                    using (HttpResponseMessage missing = await http.GetAsync(baseUrl + "/v1.0/nothing").ConfigureAwait(false))
+                                    {
+                                        Check.Equal(404, (int)missing.StatusCode, "unknown route");
+                                        string body = await missing.Content.ReadAsStringAsync().ConfigureAwait(false);
+                                        Check.True(body.Contains("\"error\":\"NotFound\""), "error body");
+                                    }
+
+                                    node.Dispose();
+                                    using (HttpResponseMessage notReady = await http.GetAsync(baseUrl + "/v1.0/api/ready").ConfigureAwait(false))
+                                    {
+                                        Check.Equal(503, (int)notReady.StatusCode, "not ready without node");
+                                    }
+
+                                    cts.Cancel();
+                                    await Task.Delay(300).ConfigureAwait(false);
+                                    using (HttpResponseMessage draining = await http.GetAsync(baseUrl + "/v1.0/api/ready").ConfigureAwait(false))
+                                    {
+                                        Check.Equal(503, (int)draining.StatusCode, "draining is not ready");
+                                        string body = await draining.Content.ReadAsStringAsync().ConfigureAwait(false);
+                                        Check.True(body.Contains("\"draining\":true"), "draining reported");
+                                    }
+
+                                    await Task.WhenAny(run, Task.Delay(10000)).ConfigureAwait(false);
+                                    Check.True(run.IsCompleted, "server stopped after the grace period");
+                                }
+                                finally
                                 {
-                                    Check.Equal(200, (int)ready.StatusCode, "ready with node");
-                                    string body = await ready.Content.ReadAsStringAsync().ConfigureAwait(false);
-                                    Check.True(body.Contains("\"name\":\"database\"") && body.Contains("schema version 2"), "database check reported");
+                                    cts.Cancel();
+                                    await Task.WhenAny(run, Task.Delay(10000)).ConfigureAwait(false);
                                 }
-
-                                Check.NotNull(server.Database, "database opened");
-
-                                using (HttpResponseMessage missing = await http.GetAsync(baseUrl + "/v1.0/nothing").ConfigureAwait(false))
-                                {
-                                    Check.Equal(404, (int)missing.StatusCode, "unknown route");
-                                    string body = await missing.Content.ReadAsStringAsync().ConfigureAwait(false);
-                                    Check.True(body.Contains("\"error\":\"NotFound\""), "error body");
-                                }
-
-                                node.Dispose();
-                                using (HttpResponseMessage notReady = await http.GetAsync(baseUrl + "/v1.0/api/ready").ConfigureAwait(false))
-                                {
-                                    Check.Equal(503, (int)notReady.StatusCode, "not ready without node");
-                                }
-
-                                cts.Cancel();
-                                await Task.Delay(300).ConfigureAwait(false);
-                                using (HttpResponseMessage draining = await http.GetAsync(baseUrl + "/v1.0/api/ready").ConfigureAwait(false))
-                                {
-                                    Check.Equal(503, (int)draining.StatusCode, "draining is not ready");
-                                    string body = await draining.Content.ReadAsStringAsync().ConfigureAwait(false);
-                                    Check.True(body.Contains("\"draining\":true"), "draining reported");
-                                }
-
-                                await Task.WhenAny(run, Task.Delay(10000)).ConfigureAwait(false);
-                                Check.True(run.IsCompleted, "server stopped after the grace period");
                             }
                         }
                     }),
@@ -150,22 +159,30 @@ namespace Test.Shared.Suites.Warden
                                 TaskCompletionSource<bool> started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                                 server.Started += (s, e) => started.TrySetResult(true);
                                 Task run = server.RunAsync(cts.Token);
-                                await Task.WhenAny(started.Task, run, Task.Delay(10000)).ConfigureAwait(false);
-                                Check.True(started.Task.IsCompleted, "server started");
+                                try
+                                {
+                                    await Task.WhenAny(started.Task, run, Task.Delay(10000)).ConfigureAwait(false);
+                                    Check.True(started.Task.IsCompleted, "server started");
 
-                                AuditFilter filter = new AuditFilter();
-                                filter.EventTypes = new List<AuditEventTypeEnum> { AuditEventTypeEnum.ConfigurationWarning };
-                                EnumerationResult<AuditRecord> page = await server.Audit!.EnumerateSystemAsync(filter, null).ConfigureAwait(false);
-                                List<string> descriptions = page.Objects.ConvertAll(r => r.StatusDescription ?? String.Empty);
-                                string all = String.Join(" | ", descriptions);
-                                Check.Equal(3, page.Objects.Count, "three warnings audited: " + all);
-                                Check.True(descriptions.Contains("Security.AllowInsecureDefaultKeys is true: do not use this configuration in production."), "bootstrapper warning audited: " + all);
-                                Check.True(descriptions.Exists(d => d.StartsWith("Security.AllowSecretsWithoutTls is true", StringComparison.Ordinal)), "secrets without TLS audited: " + all);
-                                Check.True(descriptions.Exists(d => d.StartsWith("Auth.AdminApiKeys is set", StringComparison.Ordinal)), "API keys without TLS audited: " + all);
-                                foreach (AuditRecord record in page.Objects) Check.True(record.TenantId == null, "platform record");
+                                    AuditFilter filter = new AuditFilter();
+                                    filter.EventTypes = new List<AuditEventTypeEnum> { AuditEventTypeEnum.ConfigurationWarning };
+                                    EnumerationResult<AuditRecord> page = await server.Audit!.EnumerateSystemAsync(filter, null).ConfigureAwait(false);
+                                    List<string> descriptions = page.Objects.ConvertAll(r => r.StatusDescription ?? String.Empty);
+                                    string all = String.Join(" | ", descriptions);
+                                    Check.Equal(3, page.Objects.Count, "three warnings audited: " + all);
+                                    Check.True(descriptions.Contains("Security.AllowInsecureDefaultKeys is true: do not use this configuration in production."), "bootstrapper warning audited: " + all);
+                                    Check.True(descriptions.Exists(d => d.StartsWith("Security.AllowSecretsWithoutTls is true", StringComparison.Ordinal)), "secrets without TLS audited: " + all);
+                                    Check.True(descriptions.Exists(d => d.StartsWith("Auth.AdminApiKeys is set", StringComparison.Ordinal)), "API keys without TLS audited: " + all);
+                                    foreach (AuditRecord record in page.Objects) Check.True(record.TenantId == null, "platform record");
 
-                                cts.Cancel();
-                                await Task.WhenAny(run, Task.Delay(20000)).ConfigureAwait(false);
+                                    cts.Cancel();
+                                    await Task.WhenAny(run, Task.Delay(20000)).ConfigureAwait(false);
+                                }
+                                finally
+                                {
+                                    cts.Cancel();
+                                    await Task.WhenAny(run, Task.Delay(10000)).ConfigureAwait(false);
+                                }
                             }
                         }
                     })

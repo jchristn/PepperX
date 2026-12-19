@@ -339,7 +339,14 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         public GatewayDecision Denied(RestRequestState state, RequestContext context, OperationScope scope, AuthorizationDecision decision)
         {
             ErrorResponse error = AuthorizationFailure.Build(context, scope, decision);
-            return Answer(state, context, AuthorizationFailure.StatusCode(context, decision), _Serializer.SerializeJson(error), null);
+            NameValueCollection? headers = null;
+            if (decision.RetryAfterSeconds != null)
+            {
+                headers = new NameValueCollection();
+                headers.Add("Retry-After", decision.RetryAfterSeconds.Value.ToString(CultureInfo.InvariantCulture));
+            }
+
+            return Answer(state, context, AuthorizationFailure.StatusCode(context, decision), _Serializer.SerializeJson(error), headers);
         }
 
         /// <summary>
@@ -382,7 +389,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             if (statusCode != null && (statusCode.Value < 200 || statusCode.Value >= 300)) return;
             state.VersionDeleteContext = null;
             AuditRecord record = VersionDeleteAudit.Record(context, context.TenantId, state.Target?.Id, statusCode);
-            _ = Task.Run(() => audit.RecordAsync(record));
+            audit.Post(record);
         }
 
         /// <summary>

@@ -339,6 +339,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 FrontendContainer? into = await _Surface.Namespace.ResolveAsync(context.TenantId!, target, token).ConfigureAwait(false);
                 if (into == null)
                 {
+                    await state.TakeSlotAsync(token).ConfigureAwait(false);
                     ContainerOperationResult created = await _Surface.Provisioning.CreateAsync(context, target, null, null, token).ConfigureAwait(false);
                     if (!created.IsSuccess || created.Container == null) return _Containers.Failure(state, context, created, ContainerProvisioningService.CreateScope);
                     into = created.Container;

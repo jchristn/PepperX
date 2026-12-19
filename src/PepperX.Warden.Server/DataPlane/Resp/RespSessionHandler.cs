@@ -29,6 +29,13 @@ namespace PepperX.Warden.Server.DataPlane.Resp
     /// recheck the session and close it with an error when it is no longer valid (W12.7). Script commands are forwarded
     /// only after the node confirmed the principal's rules for the commands inside them.
     /// <para>
+    /// What Warden knows about the node connection (container, <c>MULTI</c>, subscriptions, RESP version) decides what it
+    /// allows, so it changes only when the node has answered the command that changes it, and nothing else is forwarded
+    /// before that answer. An answer that leaves the state in doubt closes the connection. A tenant's node connection is
+    /// never on a container of the node itself: until one of the tenant's containers is selected it is on a name that no
+    /// container has.
+    /// </para>
+    /// <para>
     /// Two tasks run per connection: the client loop (reads, decides, writes to the node) and the node loop (reads
     /// replies, writes to the client). The reply order queue and the client output buffer are shared under one lock;
     /// client writes are serialized by a gate. Created per connection by <see cref="RespSessionHandlerFactory"/>.
@@ -51,6 +58,12 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private const int _Channels = 0;
         private const int _Patterns = 1;
         private const int _Shards = 2;
+        private const int _MaxAnswerLength = 128;
+        private const int _ReadAheadAfterMs = 1000;
+        private const string _Accepted = "+OK";
+
+        // Scripts of one connection that the node may hold at a time, because it runs them even when a rule changed since.
+        private const int _MaxScripts = 8;
         private const int _DenialsWaitMs = 2000;
         private const string _NotConfirmed = "the node did not confirm the rules for commands inside scripts";
 
@@ -67,6 +80,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private static readonly byte[] _SetNameOption = Encoding.ASCII.GetBytes("SETNAME");
         private static readonly byte[] _PubSubCommand = Encoding.ASCII.GetBytes("PUBSUB");
         private static readonly byte[] _Star = Encoding.ASCII.GetBytes("*");
+        private static readonly byte[] _DiscardCommand = Encoding.ASCII.GetBytes("*1\r\n$7\r\nDISCARD\r\n");
         private static readonly byte[] _MultiName = Encoding.ASCII.GetBytes("MULTI");
         private static readonly OperationScope _TransactionScope = new OperationScope("Resp:MULTI", ResourceTypeEnum.Object, OperationTypeEnum.Update, OperationGateEnum.Authorized, false, false, "container", true);
 
@@ -75,14 +89,16 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private Stream _Client;
         private SslStream? _Tls = null;
         private readonly string _ConnectionTag;
+        private readonly string? _ClientAddress;
         private readonly object _Lock = new object();
         private readonly RespReplyQueue _Replies = new RespReplyQueue();
         private readonly SemaphoreSlim _ClientWriteGate = new SemaphoreSlim(1, 1);
         private readonly RespOutputBuffer _BackendOut = new RespOutputBuffer();
         private readonly HashSet<OperationScope> _Permits = new HashSet<OperationScope>(ReferenceEqualityComparer.Instance);
-        private readonly HashSet<string>[] _Projected = new HashSet<string>[] { new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal) };
+        private readonly RespSubscriptions _Subscriptions = new RespSubscriptions();
         private readonly Dictionary<OperationScope, byte[]> _QueuedScripts = new Dictionary<OperationScope, byte[]>(ReferenceEqualityComparer.Instance);
-        private readonly List<RespScriptRecord> _QueuedRecords = new List<RespScriptRecord>();
+        private readonly Dictionary<OperationScope, byte[]> _QueuedScopes = new Dictionary<OperationScope, byte[]>(ReferenceEqualityComparer.Instance);
+        private readonly Queue<RespScriptRecord> _QueuedRecords = new Queue<RespScriptRecord>();
         private readonly DateTime _ConnectedUtc = DateTime.UtcNow;
 
         private RespOutputBuffer _Out = new RespOutputBuffer();
@@ -92,6 +108,19 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private TcpOriginConnection? _Origin = null;
         private Task? _BackendTask = null;
         private TaskCompletionSource? _IdleWaiter = null;
+        private TaskCompletionSource<string>? _StateWaiter = null;
+
+        // Commands that were read are not all forwarded or answered yet, so a drain must not end the connection.
+        private volatile bool _Handling = false;
+        private TaskCompletionSource<string>? _SettledWaiter = null;
+        private int _Unconfirmed = 0;
+        private TaskCompletionSource<string>? _ScriptWaiter = null;
+        private int _Scripts = 0;
+        private volatile bool _Unfit = false;
+        private Task<int>? _ReadAhead = null;
+        private byte[] _Ahead = Array.Empty<byte>();
+        private Task<int>? _Pending = null;
+        private byte[] _PendingBuffer = Array.Empty<byte>();
         private TaskCompletionSource<bool>? _ContextWaiter = null;
         private TaskCompletionSource? _DenialsWaiter = null;
         private RespScriptPolicy? _ConfirmedPolicy = null;
@@ -116,8 +145,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private bool _InMulti = false;
         private bool _MultiDirty = false;
         private bool _Denied = false;
-        private long _ChannelSubscriptions = 0;
-        private long _ShardSubscriptions = 0;
+        private bool _Throttled = false;
         private long _BackendClientId = 0;
         private long _CommandCount = 0;
         private DateTime _LastCommandUtc = DateTime.UtcNow;
@@ -131,6 +159,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             _Owner = owner;
             _Session = session;
             _ConnectionTag = "resp-" + session.ConnectionId.ToString("N");
+            _ClientAddress = session.ClientEndPoint?.Address.ToString();
 
             // With TLS, nothing reaches the client until the handshake is done.
             _Client = owner.Options.Certificate != null ? Stream.Null : session.ClientStream;
@@ -171,6 +200,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             }
             finally
             {
+                await ForgetQueuedScriptsAsync("in MULTI; the connection ended first", CancellationToken.None).ConfigureAwait(false);
                 await CollectLastDenialsAsync().ConfigureAwait(false);
                 drain.Dispose();
                 _Owner.Untrack(this);
@@ -235,12 +265,36 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                     buffer = grown;
                 }
 
-                int read = await _Client.ReadAsync(buffer.AsMemory(filled, buffer.Length - filled), token).ConfigureAwait(false);
+                int read;
+                Task<int>? ahead = _ReadAhead;
+                Task<int>? pending = _Pending;
+                if (ahead != null)
+                {
+                    read = await ahead.ConfigureAwait(false);
+                    _ReadAhead = null;
+                    if (read < 0) return;
+                    if (filled + read > buffer.Length) Array.Resize(ref buffer, filled + read);
+                    Buffer.BlockCopy(_Ahead, 0, buffer, filled, read);
+                    if (read == 0) continue;
+                }
+                else if (pending != null)
+                {
+                    read = await pending.ConfigureAwait(false);
+                    _Pending = null;
+                    if (filled + read > buffer.Length) Array.Resize(ref buffer, filled + read);
+                    Buffer.BlockCopy(_PendingBuffer, 0, buffer, filled, read);
+                }
+                else
+                {
+                    read = await _Client.ReadAsync(buffer.AsMemory(filled, buffer.Length - filled), token).ConfigureAwait(false);
+                }
+
                 if (read == 0) return;
                 filled += read;
                 needed = 0;
                 int offset = 0;
                 bool keep = true;
+                _Handling = true;
                 while (offset < filled)
                 {
                     List<byte[]> args;
@@ -263,6 +317,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
                     ReadOnlyMemory<byte> raw = new ReadOnlyMemory<byte>(buffer, offset, consumed);
                     offset += consumed;
+                    if (!RespWire.IsPlainCommand(raw.Span, args)) raw = RespWire.Command(args);
                     if (args.Count == 0) continue;
                     keep = await HandleAsync(args, raw, token).ConfigureAwait(false);
                     if (!keep) break;
@@ -284,6 +339,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 }
 
                 await FlushClientAsync(token).ConfigureAwait(false);
+                _Handling = false;
                 CheckDrain();
             }
         }
@@ -298,6 +354,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 ? await UnauthenticatedAsync(args, token).ConfigureAwait(false)
                 : await AuthenticatedAsync(args, raw, token).ConfigureAwait(false);
             _History.CountCommand(_Denied);
+            await WaitForAuditAsync(_Context, token).ConfigureAwait(false);
             return keep;
         }
 
@@ -322,6 +379,12 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
             if (RespAscii.Is(name, "reset"))
             {
+                if (args.Count != 1)
+                {
+                    EnqueueLocal(WrongArity("reset"));
+                    return true;
+                }
+
                 _ClientResp3 = false;
                 _Resp3 = false;
                 EnqueueLocal(_ResetReply);
@@ -337,6 +400,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private async ValueTask<bool> AuthenticatedAsync(List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
         {
             byte[] name = args[0];
+            if (!GoesAhead(args)) await SettleAsync(token).ConfigureAwait(false);
             if (RespAscii.Is(name, "quit"))
             {
                 EnqueueLocal(_Ok);
@@ -345,6 +409,13 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
             if (RespAscii.Is(name, "reset"))
             {
+                if (args.Count != 1)
+                {
+                    if (_InMulti) _MultiDirty = true;
+                    EnqueueLocal(WrongArity("reset"));
+                    return true;
+                }
+
                 await ResetAsync(token).ConfigureAwait(false);
                 return true;
             }
@@ -358,21 +429,14 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
             if (RespAscii.Is(name, "auth")) return await AuthCommandAsync(args, token).ConfigureAwait(false);
             if (RespAscii.Is(name, "hello")) return await HelloAsync(args, token).ConfigureAwait(false);
-            if (RespAscii.Is(name, "multi")) return await MultiAsync(raw, token).ConfigureAwait(false);
-            if (RespAscii.Is(name, "exec")) return await ExecAsync(raw, token).ConfigureAwait(false);
-            if (RespAscii.Is(name, "discard"))
-            {
-                _InMulti = false;
-                _MultiDirty = false;
-                ForgetQueuedScripts();
-                Forward(raw, RespReplyActionEnum.Relay, 1);
-                return true;
-            }
+            if (RespAscii.Is(name, "multi")) return await MultiAsync(args, raw, token).ConfigureAwait(false);
+            if (RespAscii.Is(name, "exec")) return await ExecAsync(args, raw, token).ConfigureAwait(false);
+            if (RespAscii.Is(name, "discard")) return await DiscardAsync(args, raw, token).ConfigureAwait(false);
 
             int kind = SubscribeKind(name);
             if (kind >= 0) return await SubscribeAsync(kind, args, raw, token).ConfigureAwait(false);
             kind = UnsubscribeKind(name);
-            if (kind >= 0) return Unsubscribe(kind, args, raw);
+            if (kind >= 0) return await UnsubscribeAsync(kind, args, raw, token).ConfigureAwait(false);
 
             if (RespCommandClassifier.IsScript(name)) return await ScriptAsync(args, raw, token).ConfigureAwait(false);
 
@@ -439,6 +503,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 RespContainerTarget? target = _Target;
                 if (target == null)
                 {
+                    await SettleAsync(token).ConfigureAwait(false);
                     DenyLocal(scope, args[0], "no container selected", null);
                     return true;
                 }
@@ -448,10 +513,12 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
             if (!await AuthorizeAsync(scope, resourceId, args[0], true, token).ConfigureAwait(false))
             {
+                await SettleAsync(token).ConfigureAwait(false);
                 Denied(scope, args[0]);
                 return true;
             }
 
+            if (_InMulti) _QueuedScopes[scope] = args[0];
             Forward(raw, RespReplyActionEnum.Relay, 1);
             return true;
         }
@@ -546,18 +613,22 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 return true;
             }
 
+            // In the protocol that the script was sent in.
+            AppendDenials();
             List<byte[]> parts = new List<byte[]> { _HelloCommand };
             if (protocol != 0) parts.Add(args[1]);
             if (setName != null)
             {
                 parts.Add(_SetNameOption);
                 parts.Add(setName);
-                _ClientName = RespAscii.Text(setName);
             }
 
-            if (protocol != 0) _ClientResp3 = protocol == 3;
-            Enqueue(RespReplyActionEnum.Hello, 1, protocol);
             RespWire.WriteCommand(_BackendOut, parts);
+            string answer = await StateAsync(RespReplyActionEnum.Hello, 1, protocol, token).ConfigureAwait(false);
+            if (IsError(answer)) return true;
+            if (!answer.StartsWith('%') && !answer.StartsWith('*')) return Doubt("HELLO", answer);
+            if (protocol != 0) _ClientResp3 = protocol == 3;
+            if (setName != null) _ClientName = RespAscii.Text(setName);
             return true;
         }
 
@@ -567,7 +638,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             request.Protocol = ProtocolEnum.Resp;
             request.Method = "AUTH";
             request.Path = "/resp";
-            request.SourceIp = _Session.ClientEndPoint?.Address.ToString();
+            request.SourceIp = _ClientAddress;
             request.IsTls = _Owner.Options.IsTls;
             Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (user == null || String.Equals(user, "default", StringComparison.Ordinal))
@@ -586,6 +657,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             if (!outcome.Continue || !context.IsAuthenticated)
             {
                 WardenTelemetry.RecordRequest(ProtocolEnum.Resp, RequestOutcomeEnum.Unauthenticated);
+                if (outcome.StatusCode == 429 && outcome.Message == AuthenticationService.ThrottledMessage) return RespWire.Error("ERR too many refused requests; try again in " + outcome.RetryAfterSeconds + " seconds");
                 if (outcome.StatusCode == 429) return RespWire.Error("WRONGPASS too many failed authentication attempts; try again later");
                 if (outcome.StatusCode == 400) return RespWire.Error("ERR " + (outcome.Message ?? "Invalid authentication request."));
                 return _WrongPass;
@@ -634,9 +706,18 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             _BackendTask = Task.Run(() => BackendLoopAsync(origin, token));
             if (_Prefix != null)
             {
+                // A new node connection is on the node's own database 0. Without a container for the tenant it must not stay
+                // there, so it goes to a name of its own that no container has, and nothing is forwarded before the answer.
                 RespContainerTarget? target = await ResolveAsync(0, null, token).ConfigureAwait(false);
+                WriteSelect(target != null ? target.BackendName : "wdn-none-" + Guid.NewGuid().ToString("N"));
+                string answer = await StateAsync(RespReplyActionEnum.StateQuiet, 1, 0, token).ConfigureAwait(false);
+                if (answer != _Accepted)
+                {
+                    EnqueueLocal(RespWire.Error("ERR the PepperX node did not select a container; try again later"));
+                    return Doubt("the first PEPPERX.SELECT", answer);
+                }
+
                 SetTarget(target, 0);
-                if (target != null) SendSelect(target, RespReplyActionEnum.Swallow);
             }
 
             Enqueue(RespReplyActionEnum.ClientId, 1, 0);
@@ -656,7 +737,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                     CancellationTokenSource? closing = _Closing;
                     if (request == null || current == null || closing == null) return;
                     RequestContext context = NewContext("AUTH");
-                    AuthenticationOutcome outcome = await _Owner.Authentication.AuthenticateAsync(request, context, closing.Token).ConfigureAwait(false);
+                    AuthenticationOutcome outcome = await _Owner.Authentication.RecheckAsync(request, context, closing.Token).ConfigureAwait(false);
                     if (!outcome.Continue || !context.IsAuthenticated || !String.Equals(context.TenantId, current.TenantId, StringComparison.Ordinal))
                     {
                         if (ReferenceEquals(_AuthRequest, request)) await CloseWithErrorAsync("ERR Warden closed the connection: its session or credential is no longer valid").ConfigureAwait(false);
@@ -702,15 +783,18 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             _SelectedIndex = 0;
             _InMulti = false;
             _MultiDirty = false;
+            _QueuedScopes.Clear();
             _ClientResp3 = false;
             _Resp3 = false;
             _ClientName = String.Empty;
-            foreach (HashSet<string> set in _Projected) set.Clear();
-            Interlocked.Exchange(ref _ChannelSubscriptions, 0);
-            Interlocked.Exchange(ref _ShardSubscriptions, 0);
+            lock (_Lock)
+            {
+                _Subscriptions.Clear();
+            }
+
             _Permits.Clear();
             _ConfirmedPolicy = null;
-            ForgetQueuedScripts();
+            await ForgetQueuedScriptsAsync("in MULTI; discarded", token).ConfigureAwait(false);
             EnqueueLocal(_ResetReply);
         }
 
@@ -727,9 +811,11 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 _PermitEpoch = epoch;
             }
 
-            if (cache && _Permits.Contains(scope)) return true;
+            // While a caller is throttled, nothing it sends runs on an earlier permit.
+            if (cache && _Permits.Contains(scope) && _Owner.Audit?.IsThrottling != true) return true;
             RequestContext check = CheckContext(name);
             AuthorizationDecision decision = await _Owner.Authorization.AuthorizeAsync(check, scope, resourceId, token).ConfigureAwait(false);
+            _Throttled = decision.IsThrottled;
             if (!decision.IsPermitted) return false;
             if (cache && epoch == Volatile.Read(ref _AuthzEpoch)) _Permits.Add(scope);
             return true;
@@ -741,6 +827,13 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             if (_InMulti) _MultiDirty = true;
             WardenTelemetry.RecordRequest(ProtocolEnum.Resp, RequestOutcomeEnum.Denied);
             string display = RespAscii.Display(name);
+            if (_Throttled)
+            {
+                _Throttled = false;
+                EnqueueLocal(RespWire.Error("ERR too many refused requests; try again later"));
+                return;
+            }
+
             string message = scope.IsMapped
                 ? "NOPERM this principal has no permission to run '" + display + "' (" + scope.RequestType + " needs " + scope.RequiredPermission() + ")"
                 : "NOPERM '" + display + "' is not available through Warden";
@@ -756,7 +849,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             context.Authorization.ResourceId = _Target?.ResourceId;
             context.Authorization.Result = AuthorizationResultEnum.DeniedImplicit;
             AuditService? audit = _Owner.Audit;
-            if (audit != null) _ = Task.Run(() => audit.RecordDenialAsync(context, reason, 403));
+            if (audit != null) audit.PostDenial(context, reason, 403);
         }
 
         private void DenyLocal(OperationScope scope, byte[] name, string reason, string? message)
@@ -775,7 +868,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             context.Method = method;
             context.RawUrl = "/resp";
             context.CorrelationId = _ConnectionTag;
-            context.SourceIp = _Session.ClientEndPoint?.Address.ToString();
+            context.SourceIp = _ClientAddress;
             return context;
         }
 
@@ -832,9 +925,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 return true;
             }
 
-            SetTarget(target, (int)index);
-            SendSelect(target, RespReplyActionEnum.Relay);
-            return true;
+            return await SelectTargetAsync(target, (int)index, token).ConfigureAwait(false);
         }
 
         private async ValueTask<bool> SelectNameAsync(List<byte[]> args, CancellationToken token)
@@ -859,9 +950,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 return true;
             }
 
-            SetTarget(target, -1);
-            SendSelect(target, RespReplyActionEnum.Relay);
-            return true;
+            return await SelectTargetAsync(target, -1, token).ConfigureAwait(false);
         }
 
         private async Task<RespContainerTarget?> ResolveAsync(int index, string? name, CancellationToken token)
@@ -891,64 +980,206 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             _Permits.Clear();
         }
 
-        private void SendSelect(RespContainerTarget target, RespReplyActionEnum action)
+        private async ValueTask<bool> SelectTargetAsync(RespContainerTarget target, int index, CancellationToken token)
         {
-            Enqueue(action, 1, 0);
+            WriteSelect(target.BackendName);
+            string answer = await StateAsync(RespReplyActionEnum.State, 1, 0, token).ConfigureAwait(false);
+            if (IsError(answer)) return true;
+            if (answer != _Accepted) return Doubt("PEPPERX.SELECT", answer);
+            SetTarget(target, index);
+            return true;
+        }
+
+        private void WriteSelect(string backendName)
+        {
             _BackendOut.Append("*2\r\n$14\r\nPEPPERX.SELECT\r\n"u8);
-            _BackendOut.AppendBulk(target.BackendName);
+            _BackendOut.AppendBulk(backendName);
         }
 
         #endregion
 
         #region Transactions
 
-        private async ValueTask<bool> MultiAsync(ReadOnlyMemory<byte> raw, CancellationToken token)
+        // Warden's view runs ahead of the node only by well-formed MULTI, EXEC and DISCARD commands, each with a single
+        // outcome that Warden accepts, and none of them changes the container. Until the node has answered them all, only
+        // commands that GoesAhead names are forwarded: their authorization depends on the container alone, so it holds
+        // whatever the answer is. Everything else, a refusal included, first waits in SettleAsync. The node loop compares
+        // each answer before it reaches the client. One that does not fit closes the connection, with every reply behind it.
+        private bool GoesAhead(List<byte[]> args)
         {
-            if (!_InMulti)
+            byte[] name = args[0];
+            if (RespAscii.Is(name, "multi")) return args.Count == 1 && !_InMulti;
+            if (RespAscii.Is(name, "exec") || RespAscii.Is(name, "discard")) return EndsAsExpected(args);
+
+            // COPY and MOVE may name another database. Scripts are not mapped here.
+            if (RespAscii.Is(name, "copy") || RespAscii.Is(name, "move")) return false;
+            OperationScope scope = RespCommandClassifier.Classify(args);
+            return scope.IsMapped && scope.ResourceParameter != null && (scope.ResourceType == ResourceTypeEnum.Object || scope.ResourceType == ResourceTypeEnum.SearchIndex);
+        }
+
+        private bool EndsAsExpected(List<byte[]> args)
+        {
+            return args.Count == 1 && _InMulti && !_MultiDirty && _QueuedScripts.Count == 0;
+        }
+
+        private void GoAhead(ReadOnlyMemory<byte> raw, RespReplyActionEnum action, bool inMulti)
+        {
+            lock (_Lock)
             {
-                _InMulti = true;
-                _MultiDirty = false;
+                _Replies.Enqueue(new RespPendingReply { Action = action, Remaining = 1 });
+                _Unconfirmed++;
+                _InMulti = inMulti;
+            }
+
+            _MultiDirty = false;
+            _QueuedScopes.Clear();
+            _BackendOut.Append(raw.Span);
+        }
+
+        private async Task SettleAsync(CancellationToken token)
+        {
+            TaskCompletionSource<string> waiter;
+            lock (_Lock)
+            {
+                if (_Unconfirmed == 0) return;
+                waiter = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _SettledWaiter = waiter;
+            }
+
+            await FlushBackendAsync(token).ConfigureAwait(false);
+            await AnswerAsync(waiter.Task, token).ConfigureAwait(false);
+        }
+
+        private bool Settle(RespReplyActionEnum action, ReadOnlySpan<byte> raw)
+        {
+            bool fits = action == RespReplyActionEnum.TransactionOk ? raw.SequenceEqual(_Ok) : raw[0] == (byte)'*' || raw[0] == (byte)'_' || raw.StartsWith("-EXECABORT "u8);
+            if (!fits)
+            {
+                _Unfit = true;
+                return Doubt(action == RespReplyActionEnum.TransactionOk ? "MULTI or DISCARD" : "EXEC", FirstLine(raw));
+            }
+
+            _Out.Append(raw);
+            _Unconfirmed--;
+            if (_Unconfirmed > 0) return true;
+            _SettledWaiter?.TrySetResult(String.Empty);
+            _SettledWaiter = null;
+            return true;
+        }
+
+        private async ValueTask<bool> MultiAsync(List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
+        {
+            bool permitted = true;
+            if (!_InMulti && args.Count == 1)
+            {
                 if (_Prefix != null && _Target == null)
                 {
-                    _MultiDirty = true;
+                    permitted = false;
                 }
                 else if (!await AuthorizeAsync(_TransactionScope, _Prefix != null ? _Target?.ResourceId : null, _MultiName, true, token).ConfigureAwait(false))
                 {
                     _Denied = true;
-                    _MultiDirty = true;
+                    permitted = false;
                     WardenTelemetry.RecordRequest(ProtocolEnum.Resp, RequestOutcomeEnum.Denied);
                 }
             }
 
-            Forward(raw, RespReplyActionEnum.Relay, 1);
-            return true;
-        }
-
-        private async ValueTask<bool> ExecAsync(ReadOnlyMemory<byte> raw, CancellationToken token)
-        {
-            if (!_InMulti)
+            // A RESP2 connection with subscriptions gets an error, and that is an answer to pass on.
+            bool subscribed;
+            lock (_Lock)
             {
-                Forward(raw, RespReplyActionEnum.Relay, 1);
+                subscribed = _Subscriptions.Total > 0;
+            }
+
+            if (permitted && !subscribed && GoesAhead(args))
+            {
+                GoAhead(raw, RespReplyActionEnum.TransactionOk, true);
                 return true;
             }
 
-            if (!_MultiDirty && _QueuedScripts.Count > 0 && !await ConfirmQueuedScriptsAsync(token).ConfigureAwait(false)) _MultiDirty = true;
-            _InMulti = false;
+            await SettleAsync(token).ConfigureAwait(false);
+            string answer = await StateAsync(raw, token).ConfigureAwait(false);
+            if (IsError(answer)) return true;
+            if (answer != _Accepted || _InMulti || args.Count != 1) return Doubt("MULTI", answer);
+            _InMulti = true;
+            _MultiDirty = !permitted;
+            return true;
+        }
+
+        private async ValueTask<bool> DiscardAsync(List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
+        {
+            if (EndsAsExpected(args))
+            {
+                GoAhead(raw, RespReplyActionEnum.TransactionOk, false);
+                return true;
+            }
+
+            string answer = await StateAsync(raw, token).ConfigureAwait(false);
+            if (IsError(answer))
+            {
+                // A malformed DISCARD leaves the transaction open. A correct one cannot fail inside a transaction.
+                return !_InMulti || args.Count != 1 || Doubt("DISCARD", answer);
+            }
+
+            if (answer != _Accepted || !_InMulti) return Doubt("DISCARD", answer);
+            await EndMultiAsync("in MULTI; discarded", token).ConfigureAwait(false);
+            return true;
+        }
+
+        private async ValueTask<bool> ExecAsync(List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
+        {
+            if (args.Count == 1 && _InMulti && !_MultiDirty && !await ConfirmQueuedCommandsAsync(token).ConfigureAwait(false))
+            {
+                await SettleAsync(token).ConfigureAwait(false);
+                _MultiDirty = true;
+            }
+
+            if (EndsAsExpected(args))
+            {
+                GoAhead(raw, RespReplyActionEnum.TransactionResult, false);
+                return true;
+            }
+
+            string answer;
+            if (!_InMulti)
+            {
+                answer = await StateAsync(raw, token).ConfigureAwait(false);
+                return IsError(answer) || Doubt("EXEC", answer);
+            }
+
+            if (args.Count == 1 && !_MultiDirty && _QueuedScripts.Count > 0 && !await ConfirmQueuedScriptsAsync(token).ConfigureAwait(false)) _MultiDirty = true;
             if (_MultiDirty)
             {
-                _MultiDirty = false;
-                ForgetQueuedScripts();
-                Enqueue(RespReplyActionEnum.Swallow, 1, 0);
-                _BackendOut.Append("*1\r\n$7\r\nDISCARD\r\n"u8);
+                _BackendOut.Append(_DiscardCommand);
+                answer = await StateAsync(RespReplyActionEnum.StateQuiet, 1, 0, token).ConfigureAwait(false);
+                if (answer != _Accepted) return Doubt("DISCARD", answer);
+                await EndMultiAsync("in MULTI; not run, EXEC was refused", token).ConfigureAwait(false);
                 EnqueueLocal(_ExecAbort);
                 return true;
             }
 
-            Forward(raw, RespReplyActionEnum.Relay, 1);
-            if (_DenialsAfterExec != null && _ConfirmedPolicy != null && _ConfirmedPolicy.Refuses) _DenialsDue = _DenialsAfterExec;
-            foreach (RespScriptRecord record in _QueuedRecords) AuditManaged(record, record.Description + " (in MULTI; the outcome is in the reply to EXEC)", null);
-            ForgetQueuedScripts();
+            if (args.Count == 1)
+            {
+                // Before the answer, because the client may hang up while the node still runs the transaction.
+                if (_DenialsAfterExec != null && _ConfirmedPolicy != null && _ConfirmedPolicy.Refuses) _DenialsDue = _DenialsAfterExec;
+                await ForgetQueuedScriptsAsync("in MULTI; the outcome is in the reply to EXEC", token).ConfigureAwait(false);
+            }
+
+            answer = await StateAsync(raw, token).ConfigureAwait(false);
+
+            // A list of replies, no list because a watched key changed, or an abort: the transaction is over. After any
+            // other answer it may still be open on the node.
+            if (!answer.StartsWith('*') && !answer.StartsWith('_') && !answer.StartsWith("-EXECABORT ", StringComparison.Ordinal)) return Doubt("EXEC", answer);
+            await EndMultiAsync("in MULTI; not run, EXEC was refused", token).ConfigureAwait(false);
             return true;
+        }
+
+        private Task EndMultiAsync(string outcome, CancellationToken token)
+        {
+            _InMulti = false;
+            _MultiDirty = false;
+            _QueuedScopes.Clear();
+            return ForgetQueuedScriptsAsync(outcome, token);
         }
 
         private bool RefusedInMulti(List<byte[]> args)
@@ -990,6 +1221,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
             byte[] name = args[0];
             bool runs = !RespAscii.Is(name, "script") && !RespAscii.Is(name, "function");
+            if (runs && !_InMulti) await ScriptRoomAsync(token).ConfigureAwait(false);
             if (runs && _Prefix != null && _Target == null)
             {
                 DenyLocal(scope, name, "no container selected", null);
@@ -1023,7 +1255,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 RespScriptRecord record = new RespScriptRecord(ScriptContext(scope, name), description, settings.AuditFunctionSource ? RespScriptRecord.SourceOf(args) : null);
                 if (_InMulti)
                 {
-                    _QueuedRecords.Add(record);
+                    _QueuedRecords.Enqueue(record);
                 }
                 else
                 {
@@ -1033,9 +1265,52 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 }
             }
 
-            Forward(raw, RespReplyActionEnum.Relay, 1);
+            if (runs && !_InMulti)
+            {
+                lock (_Lock)
+                {
+                    _Scripts++;
+                    _Replies.Enqueue(new RespPendingReply { Action = RespReplyActionEnum.Relay, Remaining = 1, IsScript = true });
+                }
+
+                _BackendOut.Append(raw.Span);
+            }
+            else
+            {
+                Forward(raw, RespReplyActionEnum.Relay, 1);
+            }
+
             if (runs && _InMulti) _DenialsAfterExec = new RespScriptRecord(ScriptContext(scope, name), null, null);
             else if (runs && policy.Refuses) _DenialsDue = new RespScriptRecord(ScriptContext(scope, name), null, null);
+
+            return true;
+        }
+
+        private async Task ScriptRoomAsync(CancellationToken token)
+        {
+            TaskCompletionSource<string> waiter;
+            lock (_Lock)
+            {
+                if (_Scripts < _MaxScripts) return;
+                waiter = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _ScriptWaiter = waiter;
+            }
+
+            await FlushBackendAsync(token).ConfigureAwait(false);
+            await AnswerAsync(waiter.Task, token).ConfigureAwait(false);
+        }
+
+        private async Task<bool> ConfirmQueuedCommandsAsync(CancellationToken token)
+        {
+            // They were permitted when they were queued, and the node runs them now. Costs nothing while no rule changed.
+            foreach (KeyValuePair<OperationScope, byte[]> entry in _QueuedScopes)
+            {
+                string? resourceId = _Prefix != null && entry.Key.ResourceParameter != null ? _Target?.ResourceId : null;
+                if (await AuthorizeAsync(entry.Key, resourceId, entry.Value, true, token).ConfigureAwait(false)) continue;
+                _Denied = true;
+                WardenTelemetry.RecordRequest(ProtocolEnum.Resp, RequestOutcomeEnum.Denied);
+                return false;
+            }
 
             return true;
         }
@@ -1139,11 +1414,22 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             _BackendOut.Append("*1\r\n$21\r\nPEPPERX.SCRIPTDENIALS\r\n"u8);
         }
 
-        private void ForgetQueuedScripts()
+        private async Task ForgetQueuedScriptsAsync(string outcome, CancellationToken token)
         {
             _DenialsAfterExec = null;
             _QueuedScripts.Clear();
-            _QueuedRecords.Clear();
+            while (_QueuedRecords.Count > 0)
+            {
+                // Each with its own record, however many there are.
+                RespScriptRecord record = _QueuedRecords.Dequeue();
+                ScriptAudit.Managed(_Owner.Audit, record.Context, record.Description + " (" + outcome + ")", null, record.Source);
+                await WaitForAuditAsync(record.Context, token).ConfigureAwait(false);
+            }
+        }
+
+        private ValueTask WaitForAuditAsync(RequestContext? context, CancellationToken token)
+        {
+            return _Owner.Audit == null || context == null ? ValueTask.CompletedTask : _Owner.Audit.WaitAsync(context, token);
         }
 
         private async Task CollectLastDenialsAsync()
@@ -1192,7 +1478,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 }
             }
 
-            foreach (RespScriptRecord record in missed) AuditMissed(record);
+            foreach (RespScriptRecord record in missed) ScriptAudit.Unknown(_Owner.Audit, record.Context, ScriptAudit.ConnectionEnded);
         }
 
         private void ReadDenials(CommandReply reply, RespScriptRecord? record)
@@ -1207,64 +1493,17 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             if (record == null) return;
             if (reply.IsError || reply.Items == null)
             {
-                AuditMissed(record);
+                string answer = reply.Bytes == null ? reply.Kind.ToString() : RespAscii.Text(reply.Bytes).Replace('\0', ' ');
+                ScriptAudit.Unknown(_Owner.Audit, record.Context, "the node did not report which commands it refused inside scripts: " + answer);
                 return;
             }
 
-            AuditService? audit = _Owner.Audit;
             foreach (CommandReply item in reply.Items)
             {
-                if (audit == null || item.Items == null || item.Items.Count < 3 || item.Items[0].Bytes == null) continue;
-                string name = RespAscii.Display(item.Items[0].Bytes!);
-                string sha = item.Items[1].Bytes == null ? "unknown" : RespAscii.Printable(item.Items[1].Bytes!, 64);
-                long count = item.Items[2].Integer;
-                int bar = name.IndexOf('|', StringComparison.Ordinal);
-                OperationScope scope = bar < 0 ? OperationScopeMap.ClassifyResp(name, null) : OperationScopeMap.ClassifyResp(name.Substring(0, bar), name.Substring(bar + 1));
-                RequestContext context = Copy(record.Context);
-                context.Method = name;
-                context.RequestType = scope.IsMapped ? scope.RequestType : "Resp:" + name.ToUpperInvariant();
-                context.Authorization.ResourceType = scope.ResourceType;
-                context.Authorization.OperationType = scope.OperationType;
-                context.Authorization.Result = AuthorizationResultEnum.DeniedImplicit;
-                string reason = "refused inside script " + sha + ", " + count + (count == 1 ? " time" : " times");
-                _ = Task.Run(() => audit.RecordDenialAsync(context, reason, 403));
+                if (item.Items == null || item.Items.Count < 3 || item.Items[0].Bytes == null) continue;
+                string script = item.Items[1].Bytes == null ? "unknown" : RespAscii.Printable(item.Items[1].Bytes!, 64);
+                ScriptAudit.Refused(_Owner.Audit, record.Context, RespAscii.Display(item.Items[0].Bytes!), script, item.Items[2].Integer);
             }
-        }
-
-        private void AuditMissed(RespScriptRecord record)
-        {
-            AuditService? audit = _Owner.Audit;
-            if (audit == null) return;
-            RequestContext context = Copy(record.Context);
-            context.Authorization.ResourceType = record.Context.Authorization.ResourceType;
-            context.Authorization.OperationType = record.Context.Authorization.OperationType;
-            context.Authorization.Result = AuthorizationResultEnum.DeniedImplicit;
-            _ = Task.Run(() => audit.RecordDenialAsync(context, "the connection ended before the node reported which commands it refused inside scripts", 403));
-        }
-
-        private void AuditManaged(RespScriptRecord record, string description, int? status)
-        {
-            AuditService? audit = _Owner.Audit;
-            if (audit == null) return;
-            AuditRecord stored = AuditRecordFactory.FromContext(AuditEventTypeEnum.ScriptManaged, record.Context);
-            stored.StatusDescription = description;
-            stored.StatusCode = status;
-            stored.Details = record.Source;
-            _ = Task.Run(() => audit.RecordAsync(stored));
-        }
-
-        private static RequestContext Copy(RequestContext from)
-        {
-            RequestContext context = new RequestContext();
-            context.Protocol = from.Protocol;
-            context.Method = from.Method;
-            context.RawUrl = from.RawUrl;
-            context.RequestType = from.RequestType;
-            context.CorrelationId = from.CorrelationId;
-            context.SourceIp = from.SourceIp;
-            context.TenantId = from.TenantId;
-            context.Authentication = from.Authentication;
-            return context;
         }
 
         #endregion
@@ -1310,46 +1549,43 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 return true;
             }
 
-            HashSet<string> set = _Projected[kind];
-            for (int i = 1; i < args.Count; i++) set.Add(RespAscii.Text(args[i]));
-            Enqueue(RespReplyActionEnum.PubSubConfirm, args.Count - 1, 0);
-            if (prefix == null)
-            {
-                _BackendOut.Append(raw.Span);
-                return true;
-            }
-
-            byte[] namePrefix = kind == _Patterns ? prefix.Pattern : prefix.Channel;
-            _BackendOut.AppendHeader((byte)'*', args.Count);
-            _BackendOut.AppendBulk(args[0]);
-            for (int i = 1; i < args.Count; i++) _BackendOut.AppendBulk(namePrefix, args[i]);
-            return true;
+            WriteChannels(kind, args, raw);
+            return await ConfirmAsync(kind, true, args, token).ConfigureAwait(false);
         }
 
-        private bool Unsubscribe(int kind, List<byte[]> args, ReadOnlyMemory<byte> raw)
+        private async ValueTask<bool> UnsubscribeAsync(int kind, List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
         {
-            HashSet<string> set = _Projected[kind];
-            RespChannelPrefix? prefix = _Prefix;
-            if (args.Count < 2)
-            {
-                int expected = Math.Max(1, set.Count);
-                set.Clear();
-                Forward(raw, RespReplyActionEnum.PubSubConfirm, expected);
-                return true;
-            }
+            WriteChannels(kind, args, raw);
+            return await ConfirmAsync(kind, false, args, token).ConfigureAwait(false);
+        }
 
-            for (int i = 1; i < args.Count; i++) set.Remove(RespAscii.Text(args[i]));
-            Enqueue(RespReplyActionEnum.PubSubConfirm, args.Count - 1, 0);
-            if (prefix == null)
+        private void WriteChannels(int kind, List<byte[]> args, ReadOnlyMemory<byte> raw)
+        {
+            // The node does not answer the question on a connection that is subscribed.
+            AppendDenials();
+            RespChannelPrefix? prefix = _Prefix;
+            if (prefix == null || args.Count == 1)
             {
                 _BackendOut.Append(raw.Span);
-                return true;
+                return;
             }
 
             byte[] namePrefix = kind == _Patterns ? prefix.Pattern : prefix.Channel;
             _BackendOut.AppendHeader((byte)'*', args.Count);
             _BackendOut.AppendBulk(args[0]);
             for (int i = 1; i < args.Count; i++) _BackendOut.AppendBulk(namePrefix, args[i]);
+        }
+
+        private async ValueTask<bool> ConfirmAsync(int kind, bool subscribe, List<byte[]> args, CancellationToken token)
+        {
+            int expected;
+            lock (_Lock)
+            {
+                expected = _Subscriptions.Expect(kind, subscribe, args.GetRange(1, args.Count - 1));
+            }
+
+            // The node loop follows each confirmation and ends the connection at the first one that does not fit.
+            await StateAsync(RespReplyActionEnum.PubSubConfirm, expected, 0, token).ConfigureAwait(false);
             return true;
         }
 
@@ -1364,6 +1600,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 return true;
             }
 
+            if (_InMulti) _QueuedScopes[scope] = args[0];
             Enqueue(RespReplyActionEnum.Relay, 1, 0);
             _BackendOut.Append("*3\r\n"u8);
             _BackendOut.AppendBulk(args[0]);
@@ -1488,9 +1725,9 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             facts.LastCommandUtc = _LastCommandUtc;
             facts.Database = _SelectedIndex;
             facts.Container = _SelectedIndex < 0 ? _Target?.FrontendName : null;
-            facts.Subscriptions = _Projected[_Channels].Count;
-            facts.PatternSubscriptions = _Projected[_Patterns].Count;
-            facts.ShardSubscriptions = _Projected[_Shards].Count;
+            facts.Subscriptions = _Subscriptions.CountOf(_Channels);
+            facts.PatternSubscriptions = _Subscriptions.CountOf(_Patterns);
+            facts.ShardSubscriptions = _Subscriptions.CountOf(_Shards);
             facts.InMulti = _InMulti;
             facts.Protocol = _ClientResp3 ? 3 : 2;
             facts.LibraryName = _LibraryName;
@@ -1541,6 +1778,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                     await FlushRepliesAsync(token).ConfigureAwait(false);
                     if (!ok) break;
                     CheckDrain();
+                    await WaitForAuditAsync(_Context, token).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException)
@@ -1575,7 +1813,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 ReadOnlySpan<byte> span = new ReadOnlySpan<byte>(buffer, offset, filled - offset);
                 bool hasHead = _Replies.Count > 0;
                 RespReplyActionEnum action = hasHead ? _Replies.Head().Action : RespReplyActionEnum.Relay;
-                bool subscribed = Interlocked.Read(ref _ChannelSubscriptions) + Interlocked.Read(ref _ShardSubscriptions) > 0;
+                bool subscribed = _Subscriptions.Total > 0;
                 bool parse = span[0] == (byte)'>' || (span[0] == (byte)'*' && subscribed && !_Resp3) || (hasHead && action != RespReplyActionEnum.Relay);
                 if (parse)
                 {
@@ -1616,7 +1854,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                         return false;
                     }
 
-                    Complete(reply, raw);
+                    if (!Complete(reply, raw)) return false;
                 }
                 else
                 {
@@ -1644,29 +1882,42 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                     }
 
                     _Out.Append(span.Slice(0, length));
-                    Advance(false);
+                    Advance();
                 }
             }
 
             return true;
         }
 
-        private void Complete(CommandReply reply, ReadOnlySpan<byte> raw)
+        private bool Complete(CommandReply reply, ReadOnlySpan<byte> raw)
         {
             ref RespPendingReply head = ref _Replies.Head();
             switch (head.Action)
             {
-                case RespReplyActionEnum.Swallow:
-                    break;
                 case RespReplyActionEnum.ClientId:
                     if (reply.Kind == CommandReplyKindEnum.Integer) Interlocked.Exchange(ref _BackendClientId, reply.Integer);
                     break;
                 case RespReplyActionEnum.Hello:
                     if (!reply.IsError && head.Protocol != 0) _Resp3 = head.Protocol == 3;
                     _Out.Append(raw);
+                    Answered(raw);
+                    break;
+                case RespReplyActionEnum.State:
+                    _Out.Append(raw);
+                    Answered(raw);
+                    break;
+                case RespReplyActionEnum.StateQuiet:
+                    Answered(raw);
+                    break;
+                case RespReplyActionEnum.TransactionOk:
+                case RespReplyActionEnum.TransactionResult:
+                    if (!Settle(head.Action, raw)) return false;
                     break;
                 case RespReplyActionEnum.PubSubConfirm:
-                    Confirmation(reply, raw);
+                    if (!Confirmation(reply, raw)) return false;
+
+                    // One error answers the whole command, unless it refused one name of several.
+                    if (head.Remaining == 1) Answered(raw);
                     break;
                 case RespReplyActionEnum.PubSubChannels:
                     Channels(reply, raw);
@@ -1684,7 +1935,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                     ReadDenials(reply, head.Record);
                     break;
                 case RespReplyActionEnum.ScriptManaged:
-                    if (head.Record != null) AuditManaged(head.Record, reply.IsError ? "refused by the node: " + head.Record.Description : head.Record.Description ?? String.Empty, reply.IsError ? 400 : 200);
+                    if (head.Record != null) ScriptAudit.Managed(_Owner.Audit, head.Record.Context, reply.IsError ? "refused by the node: " + head.Record.Description : head.Record.Description ?? String.Empty, reply.IsError ? 400 : 200, head.Record.Source);
                     _Out.Append(raw);
                     break;
                 default:
@@ -1692,14 +1943,34 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                     break;
             }
 
-            Advance(reply.IsError);
+            Advance();
+            return true;
         }
 
-        private void Advance(bool error)
+        private void Answered(ReadOnlySpan<byte> raw)
+        {
+            _StateWaiter?.TrySetResult(FirstLine(raw));
+            _StateWaiter = null;
+        }
+
+        private static string FirstLine(ReadOnlySpan<byte> raw)
+        {
+            int end = raw.IndexOf((byte)'\r');
+            return Encoding.Latin1.GetString(raw.Slice(0, Math.Min(end < 0 ? raw.Length : end, _MaxAnswerLength)));
+        }
+
+        private void Advance()
         {
             ref RespPendingReply head = ref _Replies.Head();
-            head.Remaining = error ? 0 : head.Remaining - 1;
+            head.Remaining--;
             if (head.Remaining > 0) return;
+            if (head.IsScript)
+            {
+                _Scripts--;
+                _ScriptWaiter?.TrySetResult(String.Empty);
+                _ScriptWaiter = null;
+            }
+
             _Replies.Dequeue();
             DrainLocals();
         }
@@ -1768,44 +2039,34 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             RespWire.Write(_Out, reply.Kind == CommandReplyKindEnum.Push ? CommandReply.PushOf(rebuilt) : CommandReply.Arr(rebuilt), _Resp3);
         }
 
-        private void Confirmation(CommandReply reply, ReadOnlySpan<byte> raw)
+        private bool Confirmation(CommandReply reply, ReadOnlySpan<byte> raw)
         {
-            IReadOnlyList<CommandReply>? items = reply.Items;
-            if (reply.IsError || items == null || items.Count < 3 || items[0].Bytes == null)
-            {
-                _Out.Append(raw);
-                return;
-            }
-
-            byte[] kind = items[0].Bytes!;
-            bool shard = RespAscii.Is(kind, "ssubscribe") || RespAscii.Is(kind, "sunsubscribe");
-            if (items[2].Kind == CommandReplyKindEnum.Integer)
-            {
-                if (shard) Interlocked.Exchange(ref _ShardSubscriptions, items[2].Integer);
-                else Interlocked.Exchange(ref _ChannelSubscriptions, items[2].Integer);
-            }
-
             RespChannelPrefix? prefix = _Prefix;
-            if (prefix == null || items[1].IsNull)
+            byte[]? named = reply.Items != null && reply.Items.Count == 3 ? reply.Items[1].Bytes : null;
+            byte[]? name = named;
+            if (named != null && prefix != null)
             {
-                _Out.Append(raw);
-                return;
+                byte[] stripped;
+                bool own = _Subscriptions.Kind == _Patterns ? prefix.TryStripPattern(named, out stripped) : prefix.TryStripChannel(named, out stripped);
+                name = own ? stripped : null;
             }
 
-            bool pattern = RespAscii.Is(kind, "psubscribe") || RespAscii.Is(kind, "punsubscribe");
-            byte[] name;
-            bool stripped = pattern ? prefix.TryStripPattern(items[1].Bytes, out name) : prefix.TryStripChannel(items[1].Bytes, out name);
-            if (!stripped)
+            if (!_Subscriptions.Confirm(reply, name) || (named != null && name == null))
             {
                 WardenTelemetry.RecordRewriteError(ProtocolEnum.Resp);
-                name = Array.Empty<byte>();
+                _Owner.Logging?.Warn(_Header + _ConnectionTag + " closing: the node did not confirm a subscription as expected");
+                return false;
             }
 
-            List<CommandReply> rebuilt = new List<CommandReply>(items.Count);
-            rebuilt.Add(items[0]);
-            rebuilt.Add(CommandReply.Bulk(name));
-            for (int i = 2; i < items.Count; i++) rebuilt.Add(items[i]);
+            if (prefix == null || reply.IsError || name == null)
+            {
+                _Out.Append(raw);
+                return true;
+            }
+
+            List<CommandReply> rebuilt = new List<CommandReply> { reply.Items![0], CommandReply.Bulk(name), reply.Items[2] };
             RespWire.Write(_Out, reply.Kind == CommandReplyKindEnum.Push ? CommandReply.PushOf(rebuilt) : CommandReply.Arr(rebuilt), _Resp3);
+            return true;
         }
 
         private void Channels(CommandReply reply, ReadOnlySpan<byte> raw)
@@ -1894,11 +2155,111 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             _BackendOut.Append(raw.Span);
         }
 
+        private Task<string> StateAsync(ReadOnlyMemory<byte> raw, CancellationToken token)
+        {
+            _BackendOut.Append(raw.Span);
+            return StateAsync(RespReplyActionEnum.State, 1, 0, token);
+        }
+
+        private async Task<string> StateAsync(RespReplyActionEnum action, int remaining, int protocol, CancellationToken token)
+        {
+            // The command that may change the state of the node connection is the last one in the output. Returns the first
+            // line of the node's answer. When the node connection ends instead, the token is cancelled.
+            TaskCompletionSource<string> waiter = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_Lock)
+            {
+                _StateWaiter = waiter;
+                _Replies.Enqueue(new RespPendingReply { Action = action, Remaining = remaining, Protocol = protocol });
+            }
+
+            await FlushBackendAsync(token).ConfigureAwait(false);
+            return await AnswerAsync(waiter.Task, token).ConfigureAwait(false);
+        }
+
+        private async Task<string> AnswerAsync(Task<string> answer, CancellationToken token)
+        {
+            try
+            {
+                return await answer.WaitAsync(TimeSpan.FromMilliseconds(_ReadAheadAfterMs), token).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+            }
+
+            // A blocking command before this one can hold the answer back for ever, so notice when the client leaves, also
+            // after it sent more. A pipeline can wait more than once: the reading of an earlier wait ended with its answer, and
+            // goes on from what it read.
+            int filled = _ReadAhead == null ? 0 : await _ReadAhead.ConfigureAwait(false);
+            if (filled >= 0) _ReadAhead = ReadAheadAsync(filled, answer, token);
+            return await answer.WaitAsync(token).ConfigureAwait(false);
+        }
+
+        private async Task<int> ReadAheadAsync(int filled, Task answer, CancellationToken token)
+        {
+            // Reads until the answer has come. A client that leaves, or sends more than one request may hold, ends the
+            // connection, so nothing that it sent behind the wait runs. Returns how much _Ahead holds, filled bytes of which
+            // were there before, or -1 when the connection ends. A read still under way when the answer comes stays for the
+            // next wait or the client loop.
+            try
+            {
+                while (true)
+                {
+                    if (_Pending == null)
+                    {
+                        if (_PendingBuffer.Length == 0) _PendingBuffer = new byte[16384];
+                        _Pending = _Client.ReadAsync(_PendingBuffer.AsMemory(), token).AsTask();
+                    }
+
+                    Task<int> pending = _Pending;
+                    if (await Task.WhenAny(pending, answer).ConfigureAwait(false) != pending) return filled;
+                    int read = await pending.ConfigureAwait(false);
+                    _Pending = null;
+                    if (read == 0)
+                    {
+                        Cancel();
+                        return -1;
+                    }
+
+                    if (filled + read > _Ahead.Length)
+                    {
+                        long size = Math.Max(Math.Max(16384L, (long)_Ahead.Length * 2), filled + read);
+                        if (size > _Owner.Options.MaxRequestBytes || size > Array.MaxLength)
+                        {
+                            _Owner.Logging?.Warn(_Header + _ConnectionTag + " closing: more input behind a waiting command than a request may hold");
+                            Cancel();
+                            return -1;
+                        }
+
+                        Array.Resize(ref _Ahead, (int)size);
+                    }
+
+                    Buffer.BlockCopy(_PendingBuffer, 0, _Ahead, filled, read);
+                    filled += read;
+                }
+            }
+            catch (Exception e) when (e is IOException || e is ObjectDisposedException || e is OperationCanceledException)
+            {
+                Cancel();
+                return -1;
+            }
+        }
+
+        private bool Doubt(string command, string answer)
+        {
+            _Owner.Logging?.Warn(_Header + _ConnectionTag + " closing: the node answered " + command + " with " + RespAscii.Display(Encoding.Latin1.GetBytes(answer)));
+            return false;
+        }
+
+        private static bool IsError(string answer)
+        {
+            return answer.StartsWith('-') || answer.StartsWith('!');
+        }
+
         private async Task FlushBackendAsync(CancellationToken token)
         {
             TcpOriginConnection? origin = _Origin;
             if (_BackendOut.Count == 0) return;
-            if (origin == null)
+            if (origin == null || _Unfit)
             {
                 _BackendOut.Reset();
                 return;
@@ -2016,13 +2377,22 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 }
             }
 
+            List<RespScriptRecord> unanswered;
             lock (_Lock)
             {
+                unanswered = _Replies.Records(RespReplyActionEnum.ScriptManaged);
                 _Replies.Clear();
+                _Unconfirmed = 0;
+                _Scripts = 0;
                 _DenialsOutstanding = 0;
             }
 
             _Detaching = false;
+            foreach (RespScriptRecord record in unanswered)
+            {
+                ScriptAudit.Managed(_Owner.Audit, record.Context, record.Description + " (the connection ended before the node answered)", null, record.Source);
+                await WaitForAuditAsync(record.Context, CancellationToken.None).ConfigureAwait(false);
+            }
         }
 
         private void OnDrain()
@@ -2037,7 +2407,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             bool idle;
             lock (_Lock)
             {
-                idle = _Replies.Count == 0 && !_InMulti && Interlocked.Read(ref _ChannelSubscriptions) + Interlocked.Read(ref _ShardSubscriptions) == 0;
+                idle = _Replies.Count == 0 && !_InMulti && !_Handling && _Subscriptions.Total == 0;
             }
 
             if (idle) Cancel();

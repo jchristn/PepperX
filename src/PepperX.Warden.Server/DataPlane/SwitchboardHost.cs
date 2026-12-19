@@ -14,6 +14,7 @@ namespace PepperX.Warden.Server.DataPlane
     using Switchboard.Core;
     using Switchboard.Core.Models;
     using Switchboard.Core.Models.Analytics;
+    using Switchboard.Core.Services;
     using Switchboard.Core.Settings;
     using Switchboard.Core.SharedState;
     using Switchboard.Core.Tcp;
@@ -89,8 +90,11 @@ namespace PepperX.Warden.Server.DataPlane
         public Action<string>? ConfigurationWarning { get; set; } = null;
 
         private const string _Header = "[SwitchboardHost] ";
+        private const int _CompletionQueueCapacity = 100000;
         private WardenSettings _Settings;
+        private static readonly TimeSpan _CollectDropped = TimeSpan.FromSeconds(10);
         private SwitchboardDaemon? _Daemon = null;
+        private DroppedReportWatch? _Dropped = null;
         private readonly LoggingModule _Logging;
         private readonly ConcurrentDictionary<string, ITcpSessionHandlerFactory> _TcpHandlers = new ConcurrentDictionary<string, ITcpSessionHandlerFactory>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, IWebSocketInterceptorFactory> _Interceptors = new ConcurrentDictionary<string, IWebSocketInterceptorFactory>(StringComparer.Ordinal);
@@ -107,6 +111,8 @@ namespace PepperX.Warden.Server.DataPlane
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Logging = logging ?? throw new ArgumentNullException(nameof(logging));
             Gate = gate ?? throw new ArgumentNullException(nameof(gate));
+            Gate.InFlight = InFlight;
+            Gate.DroppedReports = () => _Dropped?.Total ?? 0;
             _TcpHandlers[DataPlaneIds.RespHandler] = new ClosedTcpHandlerFactory();
             _TcpHandlers[DataPlaneIds.McpTcpHandler] = new ClosedTcpHandlerFactory();
             _Interceptors[DataPlaneIds.WebsocketHandler] = new ClosedInterceptorFactory();
@@ -156,6 +162,7 @@ namespace PepperX.Warden.Server.DataPlane
             options.PersistGeneratedSecrets = false;
             options.SettingsFilePath = null;
             options.LearnedAffinityStore = AffinityStore;
+            DroppedReportWatch dropped = new DroppedReportWatch(line => _Logging.Warn(line), _CollectDropped);
             SwitchboardDaemon daemon = new SwitchboardDaemon(SwitchboardSettingsBuilder.Settings(_Settings, Certificates), options);
             try
             {
@@ -177,11 +184,14 @@ namespace PepperX.Warden.Server.DataPlane
                     ConfigurationWarning?.Invoke(warning.Code + ": " + warning.Message);
                 }
 
+                _Dropped = dropped;
                 await daemon.StartAsync(token).ConfigureAwait(false);
                 _Daemon = daemon;
             }
             catch
             {
+                _Dropped = null;
+                dropped.Dispose();
                 daemon.Dispose();
                 throw;
             }
@@ -261,6 +271,7 @@ namespace PepperX.Warden.Server.DataPlane
         public async Task StopAsync()
         {
             SwitchboardDaemon? daemon = Interlocked.Exchange(ref _Daemon, null);
+            Interlocked.Exchange(ref _Dropped, null)?.Dispose();
             if (daemon == null) return;
             try
             {
@@ -331,6 +342,7 @@ namespace PepperX.Warden.Server.DataPlane
         public void Dispose()
         {
             SwitchboardDaemon? daemon = Interlocked.Exchange(ref _Daemon, null);
+            Interlocked.Exchange(ref _Dropped, null)?.Dispose();
             daemon?.Dispose();
         }
 
@@ -378,12 +390,31 @@ namespace PepperX.Warden.Server.DataPlane
             foreach (KeyValuePair<string, IWebSocketInterceptorFactory> kv in _Interceptors) callbacks.WebSocketInterceptors[kv.Key] = kv.Value;
             foreach (KeyValuePair<string, ITcpSessionHandlerFactory> kv in _TcpHandlers) callbacks.TcpSessionHandlers[kv.Key] = kv.Value;
             callbacks.RequestCompleted = OnRequestCompleted;
+
+            // A report that finds the queue full is lost, and a tenant's slot with it, at least until its listener serves
+            // nothing else (TenantSlots.EndLost), so the queue holds far more than the callbacks, which only queue, ever
+            // leave in it.
+            callbacks.CompletionQueueCapacity = _CompletionQueueCapacity;
             callbacks.TcpSessionCompleted = OnTcpSessionCompleted;
             return callbacks;
         }
 
+        private int InFlight(string listenerId)
+        {
+            SwitchboardDaemon? daemon = _Daemon;
+            if (daemon == null) return Int32.MaxValue;
+            foreach (GatewayListener listener in daemon.Listeners)
+            {
+                if (String.Equals(listener.Id, listenerId, StringComparison.Ordinal)) return listener.InFlightRequests;
+            }
+
+            return Int32.MaxValue;
+        }
+
         private void OnRequestCompleted(GatewayRequestSummary summary)
         {
+            Gate.Completed(summary.RequestId);
+
             // The backend stage: time to the origin's first byte, for responses a node produced. It includes the
             // policy stages that ran before the request was forwarded; those are recorded on their own.
             if (summary.ResponseSource == ResponseSourceEnum.Origin && summary.TimeToFirstByteMs > 0)

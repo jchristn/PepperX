@@ -46,7 +46,7 @@ namespace Test.Shared.Suites.Warden
                     Case("RateLimit", p + ": repeated failures are limited per source and per key with Retry-After", RateLimitAsync),
                     Case("TlsRule", p + ": passwords and secret keys are refused without TLS unless allowed", TlsRuleAsync),
                     Case("Audit", p + ": failures, API key use, sign-in, and logout are audited", AuditAsync),
-                    Case("SessionExpiredAudit", p + ": an expired token or session writes SessionExpired in its tenant, not AuthFailure", SessionExpiredAuditAsync),
+                    Case("SessionExpiredAudit", p + ": an expired token or session writes SessionExpired, not AuthFailure, and only a session proves the tenant", SessionExpiredAuditAsync),
                     Case("CredentialUsedAudit", p + ": a credential's successful authentication writes CredentialUsed at most once per interval and touches last-used", CredentialUsedAuditAsync),
                     Case("FailedSignInTarget", p + ": a failed sign-in's audit record names the attempted email or access key, never the password, secret, token, or API key", FailedSignInTargetAsync),
                     Case("AdminApiKeys", p + ": administrator API keys work on the management port only", AdminApiKeysAsync)
@@ -545,11 +545,12 @@ namespace Test.Shared.Suites.Warden
             List<AuditRecord> records = await AuditedAsync(audit, AuditEventTypeEnum.SessionExpired, 1).ConfigureAwait(false);
             Check.Equal(1, records.Count, "one SessionExpired record");
             Check.Equal(issued.Issue.Session.Id, records[0].SessionId, "record names the session");
-            Check.Equal(tenant.Id, records[0].TenantId, "record is in the token's tenant");
+            Check.True(records[0].TenantId == null, "an expired token does not prove its tenant");
+            Check.Equal("claimed tenant: " + tenant.Id, records[0].Details, "the tenant is a claim");
             Check.Equal((AuthenticationResultEnum?)AuthenticationResultEnum.Inactive, records[0].AuthenticationResult, "result inactive");
             Check.Equal((int?)401, records[0].StatusCode, "status 401");
             AuditFilter expiredOnly = new AuditFilter { EventTypes = new List<AuditEventTypeEnum> { AuditEventTypeEnum.SessionExpired } };
-            Check.Equal(1L, (await audit.EnumerateAsync(tenant.Id, expiredOnly, null).ConfigureAwait(false)).TotalRecords, "tenant administrators see it");
+            Check.Equal(0L, (await audit.EnumerateAsync(tenant.Id, expiredOnly, null).ConfigureAwait(false)).TotalRecords, "nothing is written to the tenant");
 
             // A token whose own expiry is later than its session's: the session expiring is audited the same way.
             f.Now = start;
@@ -560,6 +561,7 @@ namespace Test.Shared.Suites.Warden
             await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Rest, "x-token", longLived.Token), new RequestContext()).ConfigureAwait(false);
             records = await AuditedAsync(audit, AuditEventTypeEnum.SessionExpired, 2).ConfigureAwait(false);
             Check.Equal(2, records.Count, "session expiry audited too");
+            Check.Equal(1L, (await audit.EnumerateAsync(tenant.Id, expiredOnly, null).ConfigureAwait(false)).TotalRecords, "an expired session is its tenant's, and administrators see it");
 
             await auth.AuthenticateAsync(WardenAuthFixture.Request(ProtocolEnum.Rest, "x-token", "not-a-token"), new RequestContext()).ConfigureAwait(false);
             List<AuditRecord> failures = await AuditedAsync(audit, AuditEventTypeEnum.AuthFailure, 1).ConfigureAwait(false);
@@ -660,7 +662,11 @@ namespace Test.Shared.Suites.Warden
             AuditRecord secret = Single(records, r => r.DenialReason == "secret mismatch", "wrong secret failure");
             Check.True(secret.StatusDescription!.Contains("attempted access key " + credential.Credential.AccessKey, StringComparison.Ordinal), "names the access key: " + secret.StatusDescription);
             Check.Equal(tenant.Id, secret.TenantId, "a known access key puts the failure in its credential's tenant");
-            Check.Equal(1L, (await audit.EnumerateAsync(tenant.Id, new AuditFilter { EventTypes = new List<AuditEventTypeEnum> { AuditEventTypeEnum.AuthFailure } }, null).ConfigureAwait(false)).TotalRecords, "the tenant sees the attempt on its credential, not the hinted user's");
+            Check.Equal(2L, (await audit.EnumerateAsync(tenant.Id, new AuditFilter { EventTypes = new List<AuditEventTypeEnum> { AuditEventTypeEnum.AuthFailure } }, null).ConfigureAwait(false)).TotalRecords, "the tenant sees the attempts on its credential and its user");
+            Check.Equal(credential.Credential.Id, secret.CredentialId, "names the credential");
+            Check.Equal(tenant.Id, user.TenantId, "an existing user puts the failure in its tenant");
+            Check.Equal(owner.Id, user.UserId, "names the user");
+            Check.True(user.PrincipalId == null && secret.PrincipalId == null, "nobody signed in");
 
             AuditRecord unknown = Single(records, r => r.DenialReason == "unknown access key", "unknown key failure");
             Check.True(unknown.StatusDescription!.Contains("attempted access key access_unknown0000000000000000000000", StringComparison.Ordinal), "names the unknown access key: " + unknown.StatusDescription);

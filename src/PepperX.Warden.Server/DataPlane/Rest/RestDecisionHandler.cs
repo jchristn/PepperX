@@ -50,6 +50,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
         private readonly RestContainerApi _Containers;
         private readonly RestCollectionRoutes _Collections;
+        private DataPlaneGate? _Gate = null;
 
         /// <summary>
         /// Instantiate.
@@ -71,6 +72,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         public void Register(DataPlaneGate gate)
         {
             ArgumentNullException.ThrowIfNull(gate);
+            _Gate = gate;
             gate.Register(DataPlaneIds.RestHandler, DecideAsync);
             gate.RegisterTransform(DataPlaneIds.RestHandler, TransformAsync);
         }
@@ -89,15 +91,12 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             RestRequestState state = new RestRequestState();
             state.FrontendPath = gateway.Path;
             state.Origin = gateway.Headers.Get("Origin");
+            if (_Gate != null) state.Slot = cancel => _Gate.TakeSlotAsync(gateway, context.TenantId ?? String.Empty, cancel);
             try
             {
                 return await DecideCoreAsync(gateway, context, state, token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException && ex is not TenantShareException)
             {
                 Surface.Logging?.Warn(_Header + "request " + context.RequestId + " failed: " + ex.GetType().Name + ": " + ex.Message);
                 return Surface.Error(state, context, 500, "InternalError", "The request could not be processed.");
@@ -215,10 +214,12 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             if (route != null && scope.Gate == OperationGateEnum.Anonymous) return Anonymous(gateway, state, context, route, scope);
 
             AuthenticationOutcome outcome;
+            AuthenticationRequest authentication = GatewayRequestBuilder.Authentication(gateway, ProtocolEnum.Rest);
+            if (route != null) authentication.RequestType = scope.RequestType;
             Stopwatch authWatch = Stopwatch.StartNew();
             using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.Authenticate))
             {
-                outcome = await Surface.Authentication.AuthenticateAsync(GatewayRequestBuilder.Authentication(gateway, ProtocolEnum.Rest), context, token).ConfigureAwait(false);
+                outcome = await Surface.Authentication.AuthenticateAsync(authentication, context, token).ConfigureAwait(false);
             }
 
             WardenTelemetry.RecordStage(ProtocolEnum.Rest, RequestStageEnum.Authenticate, authWatch.Elapsed.TotalSeconds);
@@ -340,6 +341,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 if (scope.IsPayloadDependent && Writes(scopes) && ContainerNameRules.IsValidName(name))
                 {
                     // The command interface creates its container on the first write, as RESP does (W7.2).
+                    await state.TakeSlotAsync(token).ConfigureAwait(false);
                     ContainerOperationResult created = await Surface.Provisioning.CreateAsync(context, name, null, null, token).ConfigureAwait(false);
                     container = created.IsSuccess ? created.Container : null;
                     if (container == null && created.Outcome == ContainerOperationResultEnum.Conflict) container = await Surface.Namespace.ResolveAsync(tenantId, name, token).ConfigureAwait(false);
@@ -379,6 +381,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             byte[]? replacement = null;
             if (script != null)
             {
+                // A script call that is never forwarded must not be audited as one whose answer was lost.
+                await state.TakeSlotAsync(token).ConfigureAwait(false);
                 state.Script = await Surface.Scripts!.ApplyAsync(body!, scope.RequestType == "Transaction", context, container, script, scripting!, token).ConfigureAwait(false);
                 if (state.Script == null)
                 {

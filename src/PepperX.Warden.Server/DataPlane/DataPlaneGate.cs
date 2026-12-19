@@ -5,6 +5,7 @@ namespace PepperX.Warden.Server.DataPlane
     using System.Collections.Generic;
     using System.Collections.Specialized;
     using System.Globalization;
+    using System.Runtime.CompilerServices;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Enums;
@@ -24,6 +25,7 @@ namespace PepperX.Warden.Server.DataPlane
     /// </summary>
     public sealed class DataPlaneGate
     {
+        private readonly ConditionalWeakTable<GatewayDecisionContext, TenantSlotLease> _Requests = new ConditionalWeakTable<GatewayDecisionContext, TenantSlotLease>();
         private readonly ConcurrentDictionary<string, Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>> _Handlers = new ConcurrentDictionary<string, Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>>(StringComparer.Ordinal);
         private readonly object _AttachLock = new object();
         private SwitchboardCallbacks _Callbacks = new SwitchboardCallbacks();
@@ -47,6 +49,35 @@ namespace PepperX.Warden.Server.DataPlane
         /// <c>Management.CorsOrigins</c>), or null for none.
         /// </summary>
         public Func<IReadOnlyCollection<string>?>? CorsOrigins { get; set; } = null;
+
+        /// <summary>
+        /// Each tenant's share of the requests under way to the nodes over REST, S3, and MCP over HTTP. Null for no shares.
+        /// </summary>
+        internal TenantSlots? Slots { get; set; } = null;
+
+        /// <summary>
+        /// How long a request of a tenant that holds its share waits for one of its own to end, before it gets a 429.
+        /// </summary>
+        internal TimeSpan SlotWait { get; set; } = TimeSpan.FromSeconds(2);
+
+        /// <summary>
+        /// How many requests a listener serves now, by its ID, or null when that is not known.
+        /// </summary>
+        internal Func<string, int>? InFlight { get; set; } = null;
+
+        /// <summary>
+        /// How many reports of finished requests Switchboard has dropped, or null when that is not known.
+        /// </summary>
+        internal Func<long>? DroppedReports { get; set; } = null;
+
+        /// <summary>
+        /// Switchboard finished a request: the slot of its tenant is free again.
+        /// </summary>
+        /// <param name="requestId">Switchboard's request ID.</param>
+        public void Completed(string? requestId)
+        {
+            Slots?.Exit(requestId);
+        }
 
         /// <summary>
         /// Register or replace a surface's decision handler.
@@ -130,6 +161,12 @@ namespace PepperX.Warden.Server.DataPlane
         {
             ArgumentNullException.ThrowIfNull(context);
             string key = context.HandlerKey ?? String.Empty;
+            if (Slots != null && Shares(key))
+            {
+                _Requests.AddOrUpdate(context, Slots.Begin(context.RequestId, context.ListenerId ?? String.Empty, IsCounted(context.Method, context.Path)));
+                if (InFlight != null && DroppedReports != null) Slots.EndLost(context.RequestId, InFlight, DroppedReports, token);
+            }
+
             if (key == DataPlaneIds.RestHandler && _Health != null)
             {
                 HealthAnswer? probe = await _Health.AnswerAsync(context.Method, context.Path, token).ConfigureAwait(false);
@@ -156,9 +193,76 @@ namespace PepperX.Warden.Server.DataPlane
             }
 
             Func<GatewayDecisionContext, CancellationToken, Task<GatewayDecision>>? handler;
-            if (_Handlers.TryGetValue(key, out handler)) return await handler(context, token).ConfigureAwait(false);
+            if (_Handlers.TryGetValue(key, out handler))
+            {
+                try
+                {
+                    GatewayDecision decision = await handler(context, token).ConfigureAwait(false);
+                    return await ShareAsync(context, decision, token).ConfigureAwait(false);
+                }
+                catch (TenantShareException e)
+                {
+                    return OverShare(context, e.State);
+                }
+            }
+
             ErrorResponse error = new ErrorResponse("SurfaceUnavailable", "This surface is not available yet.", context.RequestId);
             return GatewayDecision.Respond(503, PepperX.Warden.Core.Constants.JsonContentType, _Serializer.SerializeJson(error));
+        }
+
+        /// <summary>
+        /// Take a slot of the tenant for a request that will be forwarded. A handler asks before it changes anything for
+        /// the request; the gate asks again for every forwarded request, which keeps the slot it has.
+        /// </summary>
+        /// <param name="context">Decision context.</param>
+        /// <param name="tenantId">Tenant, or the empty string for a principal without one.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>False when the tenant has as many requests under way as it may have.</returns>
+        internal async Task<bool> TakeSlotAsync(GatewayDecisionContext context, string tenantId, CancellationToken token)
+        {
+            TenantSlots? slots = Slots;
+            if (slots == null || !_Requests.TryGetValue(context, out TenantSlotLease? lease)) return true;
+            return await slots.EnterAsync(tenantId, lease, SlotWait, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Whether a Switchboard listener counts a request in <c>InFlightRequests</c>. Switchboard 7.6.1 gives <c>GET /</c>
+        /// and <c>HEAD /</c> to the endpoint from a static route of its own, past the counter; every other request that
+        /// reaches the decision hook is counted. Taking a counted request for one that is not is harmless, so the path is
+        /// compared loosely.
+        /// </summary>
+        /// <param name="method">Method.</param>
+        /// <param name="path">Path as Switchboard passes it to the hook, without the query.</param>
+        /// <returns>False when the listener does not count the request.</returns>
+        internal static bool IsCounted(string? method, string? path)
+        {
+            bool reads = method == null || method.Equals("GET", StringComparison.OrdinalIgnoreCase) || method.Equals("HEAD", StringComparison.OrdinalIgnoreCase);
+            return !reads || (path != null && path.Trim().Trim('/').Length > 0);
+        }
+
+        private static bool Shares(string key)
+        {
+            // WebSocket tunnels last as long as their connection and are not counted.
+            return key == DataPlaneIds.RestHandler || key == DataPlaneIds.S3Handler || key == DataPlaneIds.McpHttpHandler;
+        }
+
+        private async Task<GatewayDecision> ShareAsync(GatewayDecisionContext context, GatewayDecision decision, CancellationToken token)
+        {
+            if (decision.Kind != GatewayDecisionKindEnum.Continue || decision.Identity == null) return decision;
+            int slash = decision.Identity.IndexOf('/');
+            string tenantId = slash < 0 ? decision.Identity : decision.Identity.Substring(0, slash);
+            if (await TakeSlotAsync(context, tenantId, token).ConfigureAwait(false)) return decision;
+            return OverShare(context, decision.State);
+        }
+
+        private GatewayDecision OverShare(GatewayDecisionContext context, object? state)
+        {
+            ErrorResponse error = new ErrorResponse("TooManyRequests", "This tenant has as many requests under way as it may have at once; retry.", context.RequestId);
+            NameValueCollection headers = new NameValueCollection();
+            headers.Add("Retry-After", "1");
+            GatewayDecision refused = GatewayDecision.Respond(429, PepperX.Warden.Core.Constants.JsonContentType, _Serializer.SerializeJson(error), Cors(context, headers));
+            refused.State = state;
+            return refused;
         }
 
         private NameValueCollection? Cors(GatewayDecisionContext context, NameValueCollection? headers)

@@ -14,17 +14,6 @@ filled in as each item lands.
 with `deadlock detected` while such a node writes, and such a node removes change-log rows that search in the newer nodes needs, so
 `SKIPINITIALSCAN` indexes lose keys and `FT.INFO` `max_doc_id` becomes too low. See `docs/OPERATIONS.md`, "Upgrading to 0.4.0".
 
-### Security
-
-- **PepperX.Warden: a caller could run a command that Warden had not authorized.** A REST `/command` or `/transaction` body with two
-  property names that differ only in case, such as `"Command":"GET","command":"SET"`, was authorized as one command and run by the
-  node as the other. A Viewer could write, and an Editor could empty a container. Warden now refuses such JSON on REST, WebSocket, and
-  MCP. Names inside user data (tags, user metadata, object bodies, structured values) may still differ in case only. 0.3.0 is affected.
-- **PepperX.Warden: the MCP event stream (`GET /events`)** could be attached to the session of another principal whose session ID was
-  known, with a disguised name of the query parameter. Warden forwards only the session that it has checked.
-- **PepperX.Warden: WebSocket messages that Warden cannot read**, sent by a system administrator without a tenant, are refused. They used
-  to be forwarded. MCP messages with a repeated property get `-32600`; before, they gave an internal error or closed the connection.
-
 ### Added
 
 - **A Lua 5.1 interpreter** in `src/PepperX.Core/Scripting/Lua/`, vendored from
@@ -45,14 +34,16 @@ with `deadlock detected` while such a node writes, and such a node removes chang
   commands (100,000), source size, and how many run at once. `CONFIG` knows `busy-reply-threshold` and `lua-time-limit`.
   `Resp.Scripting.Enabled` false removes the commands.
 - **`PEPPERX.SCRIPTCONTEXT` and `PEPPERX.SCRIPTDENIALS`**, with which a proxy such as PepperX.Warden limits what the scripts of a
-  connection may do: containers, commands, channels, run time. See `docs/RESP_API.md`.
+  connection may do: containers, commands, channels, run time. The list of refusals ends with an entry `*` that counts those beyond
+  32 different ones. See `docs/RESP_API.md`.
 - **Scripts that use only their declared keys can run beside other commands** in Memory mode. This is off by default:
   `Resp.Scripting.SharedPathEnabled` turns it on. PepperX decides from the source whether a script is small and can touch nothing but
   `KEYS`; the lock scripts of redis-py and node-redlock qualify. Other scripts hold their container. See `docs/RESP_API.md`.
 - **Lua scripts and functions through PepperX.Warden**, over RESP and off by default (`scripting.enabled`). A script may run the commands
   that its caller may send directly, except the `PUBSUB` subcommands and `INFO`. Each tenant has its own scripts and libraries, which go
   when the tenant is deleted or nuked. New: the resource type `Script`, the audit event `ScriptManaged`, and the audit field `details`.
-  The built-in roles `Editor` and `Viewer` include `Script`.
+  The built-in roles `Editor` and `Viewer` include `Script`. At most 8 scripts of a connection are at the node at once, so few still run
+  after a permission is revoked.
 - **Lua scripts and functions over REST, WebSockets, and MCP**, off by default: `Resp.Scripting.AllowOnCommandInterface` and
   `Resp.Scripting.AllowOnMcp`. Such a script reaches only the container of its request. Through PepperX.Warden they run over REST and
   WebSockets when Warden's `scripting.enabled` is on too, with the caller's permissions inside the script; over MCP Warden refuses them.
@@ -69,6 +60,23 @@ with `deadlock detected` while such a node writes, and such a node removes chang
 
 ### Changed
 
+- **Warden stores data-plane audit events in the background, in batches.** Equal events become one record with their number. Different
+  ones are never merged: each has its own record, or, without room, is dropped and counted in a record of its type. The room is divided
+  between tenants, refused attempts on their keys and users, administrators, and requests without a valid credential, and then between
+  callers, so a flood cannot hide the records of another tenant or make it wait. Records wait in memory while the database does not take
+  them, within a bound that `docs/WARDEN.md` states.
+- **Warden throttles a caller that is refused too often.** After more than 100 refusals in 5 seconds (`audit.throttleRefusals`,
+  `audit.throttleWindowSeconds`), its requests get `429` with `Retry-After` for 5 seconds (`audit.throttleSeconds`), extended while it
+  goes on, without being evaluated or forwarded. They are counted in one `RateLimited` record per caller and throttle, never one by one;
+  every request that was evaluated keeps its own record. Other keys and users of the tenant, other tenants, and valid credentials from the
+  same address are not throttled.
+- Warden: a failed sign-in is recorded with the existing key, user, or administrator that was tried, in its tenant. A tenant that a
+  request only names is recorded as `claimed tenant` in `details`.
+- Warden: tokens that are not Warden's are limited per address and then get `429`. An expired or revoked token always gets `401`. The
+  sign-in limits count an IPv6 address with its /64 network.
+- Warden, RESP: commands that read or write keys no longer wait for the answer to the `MULTI`, `EXEC`, or `DISCARD` before them, so a
+  pipeline of transactions does not cost a round trip for each.
+- Warden, RESP: `EXEC` checks every queued command again. If one is no longer permitted, nothing runs and the answer is `-EXECABORT`.
 - Fewer round trips to PostgreSQL inside `MULTI`/`EXEC` in Durable mode.
 - **Durable mode: scripts take less time.** With BullMQ 6.7.15, which spends most of its time in scripts, and the old and the new build
   side by side on one busy machine (7 rounds), an add took 38% less time and a remove 29% less (medians 117 to 75 ms and 91 to 76 ms;
@@ -121,6 +129,28 @@ with `deadlock detected` while such a node writes, and such a node removes chang
 - Request history stores the SHA-1 and the size of a script instead of its source, keys, and arguments.
 - Command and transaction requests, and MCP tool arguments, that give a JSON property twice (also in another letter case) are refused.
 
+### Security
+
+- **PepperX.Warden: a caller could run a command that Warden had not authorized.** A REST `/command` or `/transaction` body with two
+  property names that differ only in case, such as `"Command":"GET","command":"SET"`, was authorized as one command and run by the
+  node as the other. A Viewer could write, and an Editor could empty a container. Warden now refuses such JSON on REST, WebSocket, and
+  MCP. Names inside user data (tags, user metadata, object bodies, structured values) may still differ in case only. 0.3.0 is affected.
+- **PepperX.Warden: the MCP event stream (`GET /events`)** could be attached to the session of another principal whose session ID was
+  known, with a disguised name of the query parameter. Warden forwards only the session that it has checked.
+- **PepperX.Warden: WebSocket messages that Warden cannot read**, sent by a system administrator without a tenant, are refused. They used
+  to be forwarded. MCP messages with a repeated property get `-32600`; before, they gave an internal error or closed the connection.
+- **PepperX.Warden, RESP: a client that sent more behind a blocking command and then hung up was not noticed.** What it had sent ran when
+  the wait ended, in the database it had selected, and its node connection stayed open. Warden now ends the session, and none of it runs,
+  also when the client leaves in a later wait of the same pipeline. 0.3.0 has this fault.
+- **PepperX.Warden: one tenant could take all of a node's parallel requests**, for example with downloads that its clients do not read, and
+  other tenants' requests timed out. A tenant may now have at most half of `backend.maxParallelRequests` under way over REST, S3, and MCP
+  over HTTP; a further request of it waits up to 2 seconds, then gets `429`, over S3 `503 SlowDown`. `backend.tenantShare` sets the share
+  as a fraction, a number of requests, or 0 for no limit. With the default, two tenants together can still use every request; a smaller
+  share, such as 0.25, prevents that. 0.3.0 has this fault.
+- **PepperX.Warden: one tenant could cut all tenants off from a node by aborting uploads.** After five such uploads in a row Warden sent
+  the node nothing for up to 5 minutes, on every surface, and answered `502`. Now only the health checks take a node out of rotation.
+  0.3.0 has this fault.
+
 ### Fixed
 
 - **One command of a script could use far more memory or time than the limits of the script**, such as `SRANDMEMBER key -50000000`,
@@ -142,10 +172,6 @@ with `deadlock detected` while such a node writes, and such a node removes chang
   restored with 0.3.0 become safe when they are restored again.
 - In a versioned container, a rebuild could make a newer version current instead of the restored one.
 - A rebuild from files no longer restores deleted hashes, lists, and other structured values that only a backup keeps.
-- **A node could stop answering when one object was read and overwritten many times at once**, over REST, S3, WebSocket, or MCP. The
-  clean-up after each overwrite blocked a thread until the reads in progress ended, and those reads needed a thread to end. Memory mode
-  is affected, and Durable mode with `Cluster.DeleteCoordinationMode` `Local`; earlier releases have the fault too. Waiting no longer
-  blocks threads.
 - **RESP connections that were open when their container was deleted kept using the deleted container**, through whichever protocol and on
   whichever node it was deleted: every write failed, and reads returned nil. They now use the new container, also in `MULTI` and scripts.
   Blocked commands go on waiting in the new container, and `EXEC` returns nil when the container of a watched key was deleted. Assigning
@@ -154,6 +180,9 @@ with `deadlock detected` while such a node writes, and such a node removes chang
   old ETag and size.
 - **Warden: when several connections selected a new database at the same moment, some got `NOPERM`** and stayed in the old one. They now wait
   until it is created.
+- **Warden: a drain closed RESP connections while commands that it had read were unanswered.** It answers them first.
+- Warden: a WebSocket reply whose data has keys that differ in letter case only is delivered. 0.3.0 refuses it.
+- Warden: a tenant delete that fails no longer enables a tenant that someone else disabled meanwhile.
 - `INCRBYFLOAT` and `HINCRBYFLOAT` add in decimal, keep 64-bit integers exact, and never store an exponent.
 - Memory mode: `SCAN`, `HSCAN`, `SSCAN`, and `ZSCAN` honor `COUNT` for small collections, and their cursors fit in 32 bits. `BZMOVE` from a key
   to itself returns at once.
@@ -215,7 +244,9 @@ The 0.3.0 images were first published on 2026-12-11 and republished on 2026-12-1
 migration 9; the version number did not change. The fixes of 2026-12-16 (S3Server 8.6.0, `S3.BehindWarden`, headers in
 presigned URLs, and the others that come with them) are part of 0.3.0 too, and the images were republished with them on
 that date. A second publication later the same day brought the durability work (schema migration 10) and the fix for
-Durable nodes that crashed under their first load (under Fixed). If you run earlier images, pull again and read the upgrade notes. The
+Durable nodes that crashed under their first load (under Fixed). The images were published again on 2026-12-17, twice, with security fixes for
+PepperX.Warden (first entries under Security) and a fix for nodes that could stop answering; they need no settings or schema change.
+Everyone who runs Warden should pull them. If you run earlier images, pull again and read the upgrade notes. The
 release is alpha.
 
 ### Upgrade notes
@@ -1169,6 +1200,11 @@ These changed during development, before any release; they matter to anyone who 
 
 #### PepperX server
 
+- **A node could stop answering when one object was read and overwritten many times at once**, over REST, S3, WebSocket, or MCP. The
+  clean-up after each overwrite blocked a thread until the reads in progress ended, and those reads needed a thread to end. Memory mode
+  is affected, and Durable mode with `Cluster.DeleteCoordinationMode` `Local`; earlier releases have the fault too.
+- **PepperX.Warden refused requests with `429` when more than 30 were under way to one node**, whoever sent them. Requests beyond
+  `MaxParallelRequests` now wait, and only beyond four times that number (at least 1,024) are they refused.
 - **A Durable node could crash as traffic arrived.** The PostgreSQL driver tried Kerberos (GSS) encryption on every new
   connection, and on the Alpine images the Kerberos library ended the process (`SIGSEGV`, exit code 139, nothing in the
   log) when several connections opened at once, most often in the first burst of requests after a start. GSS encryption
@@ -1423,6 +1459,23 @@ These changed during development, before any release; they matter to anyone who 
 
 ### Security
 
+The first five entries came with the images of 2026-12-17; earlier 0.3.0 images are affected.
+
+- **PepperX.Warden, RESP: a tenant could make Warden authorize commands against one container while the node ran them in another**,
+  including the node's own database 0, which tenants could then share. Warden now changes its view of a connection (container, `MULTI`,
+  subscriptions, RESP version) only after the node's answer, closes the connection when an answer leaves the state in doubt, and never
+  leaves a tenant's connection on a database of the node.
+  It also sends plain-text (inline) commands to the node in the standard form, because the two read some of them differently.
+- **PepperX.Warden: a caller could run a command that Warden had not authorized**, with a REST `/command` or `/transaction` body that has
+  two property names that differ only in case. Warden now refuses such JSON on REST, WebSocket, and MCP. Names inside user data (tags,
+  user metadata, object bodies, structured values) may still differ in case only.
+- **PepperX.Warden: the MCP event stream (`GET /events`)** could be attached to the session of another principal whose session ID was
+  known. Warden forwards only the session that it has checked.
+- **PepperX.Warden: WebSocket messages that Warden cannot read**, sent by a system administrator without a tenant, are refused. They used
+  to be forwarded. MCP messages with a repeated property get `-32600`; before, they gave an internal error or closed the connection.
+- **RESP: commands that a client sent behind a blocking command could run in database 0 when the client hung up.** Through PepperX.Warden, a
+  tenant could write and delete in the node's own database 0 this way. Such commands no longer run, as in Redis, and the connection no
+  longer stays in `CLIENT LIST`.
 - **Warden:** `Microsoft.Bcl.Cryptography` is pinned to 10.0.16, which clears the advisory NuGet reported (`NU1903`) for
   the version another package brought in.
 - **PepperX remains unauthenticated by design.** A bare node, or the stacks in `compose.yaml` and

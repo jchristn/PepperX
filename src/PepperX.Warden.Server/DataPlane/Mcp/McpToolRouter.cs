@@ -162,6 +162,8 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             if (tags != null) body["Tags"] = tags.DeepClone();
             JsonNode? ttl = RestPayload.Get(args, "defaultTtlSeconds");
             if (ttl != null) body["DefaultTtlSeconds"] = ttl.DeepClone();
+            // The rest of a batch may be forwarded.
+            if (state.IsBatch) await state.TakeSlotAsync(token).ConfigureAwait(false);
             ContainerOperationResult created = await _Surface.Provisioning.CreateAsync(context, name, RestPayload.ToText(body), scope, token).ConfigureAwait(false);
             if (!created.IsSuccess || created.Container == null) return Failure(message, state, context, created, scope);
             state.Touch(created.Container);
@@ -177,6 +179,8 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             bool force = forceValue != null && forceValue.GetValueKind() == JsonValueKind.True;
             FrontendContainer? existing = await _Surface.Namespace.ResolveAsync(context.TenantId!, name, token).ConfigureAwait(false);
             if (existing != null) state.Touch(existing);
+            // The rest of a batch may be forwarded.
+            if (state.IsBatch) await state.TakeSlotAsync(token).ConfigureAwait(false);
             ContainerOperationResult deleted = await _Surface.Provisioning.DeleteAsync(context, name, force, scope, token).ConfigureAwait(false);
             if (!deleted.IsSuccess) return Failure(message, state, context, deleted, scope);
             JsonObject result = new JsonObject();
@@ -384,6 +388,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                 FrontendContainer? into = await _Surface.Namespace.ResolveAsync(context.TenantId!, target, token).ConfigureAwait(false);
                 if (into == null)
                 {
+                    await state.TakeSlotAsync(token).ConfigureAwait(false);
                     ContainerOperationResult created = await _Surface.Provisioning.CreateAsync(context, target, null, null, token).ConfigureAwait(false);
                     if (!created.IsSuccess || created.Container == null) return Failure(message, state, context, created, ContainerProvisioningService.CreateScope);
                     into = created.Container;
@@ -434,6 +439,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                 if (scope.IsPayloadDependent && Writes(scopes) && ContainerNameRules.IsValidName(name))
                 {
                     // The command tools create their container on the first write, as PepperX and RESP do (W7.2).
+                    await state.TakeSlotAsync(token).ConfigureAwait(false);
                     ContainerOperationResult created = await _Surface.Provisioning.CreateAsync(context, name, null, null, token).ConfigureAwait(false);
                     container = created.IsSuccess ? created.Container : null;
                     if (container == null && created.Outcome == ContainerOperationResultEnum.Conflict) container = await _Surface.Namespace.ResolveAsync(tenantId, name, token).ConfigureAwait(false);
@@ -461,6 +467,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             {
                 // The tool's answer may arrive in a batch or an event stream; the permanent delete is audited when it is
                 // forwarded, without the node's status.
+                await state.TakeSlotAsync(token).ConfigureAwait(false);
                 state.VersionDeleteContext = context;
                 _Surface.AuditVersionDelete(state, null);
             }

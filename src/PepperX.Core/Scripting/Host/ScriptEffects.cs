@@ -36,6 +36,7 @@ namespace PepperX.Core.Scripting.Host
         private readonly List<ScriptMessage> _Messages = new List<ScriptMessage>();
         private readonly List<ScriptDenial> _Denials = new List<ScriptDenial>();
         private readonly List<ScriptRunRecord> _Runs = new List<ScriptRunRecord>();
+        private long _DenialsNotListed = 0;
         private int _Keys = 0;
         private IScriptServerCommands? _Server = null;
         private ScriptDenials? _DenialTarget = null;
@@ -109,8 +110,9 @@ namespace PepperX.Core.Scripting.Host
                 denial.Count++;
                 return;
             }
-            // The caller keeps no more either.
+            // The caller keeps no more either, and counts the others.
             if (_Denials.Count < ScriptDenials.Max) _Denials.Add(new ScriptDenial(command, label));
+            else _DenialsNotListed++;
         }
 
         /// <summary>
@@ -132,6 +134,7 @@ namespace PepperX.Core.Scripting.Host
             _Tallies.Clear();
             _Messages.Clear();
             _Denials.Clear();
+            _DenialsNotListed = 0;
             _Runs.Clear();
             _Keys = 0;
             HeldBytes = 0;
@@ -148,6 +151,7 @@ namespace PepperX.Core.Scripting.Host
             }
             foreach (ScriptMessage message in _Messages) _Server!.Log(message.Level, message.Label, message.Text);
             foreach (ScriptDenial denial in _Denials) _DenialTarget!.Add(denial.Command, denial.Script, denial.Count);
+            if (_DenialsNotListed > 0) _DenialTarget!.AddNotListed(_DenialsNotListed);
             foreach (ScriptRunRecord run in _Runs) ScriptTelemetry.RecordRun(run.Outcome, run.Elapsed, TimeSpan.Zero, run.Commands, 1);
             Clear();
         }

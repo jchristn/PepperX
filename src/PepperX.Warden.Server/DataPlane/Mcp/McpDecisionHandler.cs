@@ -48,6 +48,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         private readonly McpProtocolSettings _Options;
         private readonly McpMessageClassifier _Classifier;
         private readonly McpResponseRewriter _Replies;
+        private DataPlaneGate? _Gate = null;
 
         /// <summary>
         /// Instantiate.
@@ -74,6 +75,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         public void Register(DataPlaneGate gate)
         {
             ArgumentNullException.ThrowIfNull(gate);
+            _Gate = gate;
             gate.Register(DataPlaneIds.McpHttpHandler, DecideAsync);
             gate.RegisterTransform(DataPlaneIds.McpHttpHandler, TransformAsync);
             gate.RegisterEventTransform(DataPlaneIds.McpHttpHandler, TransformEventAsync);
@@ -93,15 +95,12 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             McpRequestState state = new McpRequestState();
             state.FrontendPath = gateway.Path;
             state.Origin = gateway.Headers.Get("Origin");
+            if (_Gate != null) state.Slot = cancel => _Gate.TakeSlotAsync(gateway, context.TenantId ?? String.Empty, cancel);
             try
             {
                 return await DecideCoreAsync(gateway, context, state, token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException && ex is not TenantShareException)
             {
                 Surface.Logging?.Warn(_Header + "request " + context.RequestId + " failed: " + ex.GetType().Name + ": " + ex.Message);
                 return Reply(state, context, 500, McpJsonRpc.Error(null, McpErrorCodes.InternalError, "The request could not be processed."), null);

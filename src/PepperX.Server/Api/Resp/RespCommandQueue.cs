@@ -19,7 +19,10 @@ namespace PepperX.Server.Api.Resp
         /// <summary>Replies rendered by the drainer, written to the socket once per burst.</summary>
         internal ArrayBufferWriter<byte> Output { get; set; } = new ArrayBufferWriter<byte>(4096);
 
-        /// <summary>True once the connection has closed; nothing more is run.</summary>
+        /// <summary>The connection whose requests these are. The requests left when it closes run on it too, never on another state.</summary>
+        internal RespConnectionState State { get; }
+
+        /// <summary>True once the connection has closed; no more requests arrive.</summary>
         internal bool Completed
         {
             get
@@ -44,6 +47,19 @@ namespace PepperX.Server.Api.Resp
         private readonly ConcurrentQueue<List<byte[]>> _Items = new ConcurrentQueue<List<byte[]>>();
         private int _Running = 0;
         private int _Completed = 0;
+        private int _Stopped = 0;
+        private int _Finished = 0;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>Instantiate.</summary>
+        /// <param name="state">Connection.</param>
+        internal RespCommandQueue(RespConnectionState state)
+        {
+            State = state;
+        }
 
         #endregion
 
@@ -68,19 +84,37 @@ namespace PepperX.Server.Api.Resp
         /// <returns>True when claimed.</returns>
         internal bool TryEnter()
         {
-            return !Completed && Interlocked.CompareExchange(ref _Running, 1, 0) == 0;
+            return Volatile.Read(ref _Stopped) == 0 && Interlocked.CompareExchange(ref _Running, 1, 0) == 0;
         }
 
         /// <summary>Release the right to drain.</summary>
         internal void Exit()
         {
-            Volatile.Write(ref _Running, 0);
+            Interlocked.Exchange(ref _Running, 0);
         }
 
         /// <summary>Mark the connection closed.</summary>
         internal void Complete()
         {
-            Volatile.Write(ref _Completed, 1);
+            Interlocked.Exchange(ref _Completed, 1);
+        }
+
+        /// <summary>Run nothing more: the requests that are left are dropped. Called by the drainer.</summary>
+        internal void Stop()
+        {
+            Volatile.Write(ref _Stopped, 1);
+        }
+
+        /// <summary>
+        /// Whether the connection's state can be released: it has closed, and its last request has run. True once, for the
+        /// drainer after <see cref="Exit"/> or for whoever completed the queue, whichever comes last.
+        /// </summary>
+        /// <returns>True when the caller has to release the state.</returns>
+        internal bool TryFinish()
+        {
+            if (!Completed || Volatile.Read(ref _Running) != 0) return false;
+            if (!IsEmpty && Volatile.Read(ref _Stopped) == 0) return false;
+            return Interlocked.Exchange(ref _Finished, 1) == 0;
         }
 
         #endregion

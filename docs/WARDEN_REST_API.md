@@ -383,7 +383,9 @@ curl -X POST http://127.0.0.1:8000/v1.0/token \
 
 Failures are `401 Authentication failed.` whatever went wrong, including an unknown `x-tenant-guid`. After
 `auth.loginRateLimitAttempts` failures (10) in `auth.loginRateLimitWindowSeconds` (300) from one address, email, or
-access key, further attempts get `429 TooManyRequests` with `Retry-After`.
+access key, further attempts get `429 TooManyRequests` with `Retry-After`. Tokens that are
+not Warden's are limited too, per address. A token that has expired or was revoked always gets `401`, and a valid one is
+never limited. An IPv6 address counts with its whole /64 network.
 
 ### `GET /v1.0/whoami`
 
@@ -531,9 +533,9 @@ containers left it answers `409`:
 The refusal is deliberate. A plain delete never touches PepperX data, so it cannot leave a tenant's containers
 orphaned on the nodes. Delete the containers through the data plane, release them, or use the nuke.
 
-With scripting enabled, the delete first removes the tenant's scripts and function libraries from every node. If a node
-cannot do that, the answer is `503 TenantScriptsRemain` and the tenant stays; send the request again when the node is
-back.
+With scripting enabled, the delete first disables the tenant, waits about two seconds until every Warden replica must have
+noticed, and removes the tenant's scripts and function libraries from every node. If a node cannot do that, the answer is
+`503 TenantScriptsRemain`, and the tenant stays and is enabled again if it was; send the request again when the node is back.
 
 ### Nuking a tenant
 
@@ -1043,7 +1045,8 @@ There is no event type for a successful object read or write: on every protocol 
 S3, `PutObject`, `CopyObject`, `DeleteObject`, `DeleteObjects`, `CompleteMultipartUpload`, and POST uploads
 included) a successful data-plane request is recorded in request history, not in audit. A denied one is audited as
 `AuthorizationDenied` with its `requestType` (for example `ObjectWrite`), so filtering audit by `requestType` finds
-denials only. Container lifecycle (`ContainerProvisioned`, `ContainerDeleted`) and permanent version deletes
+denials only. A denied request without credentials is recorded without a tenant, with the one it named in `details`
+(`claimed tenant: ten_...`). Container lifecycle (`ContainerProvisioned`, `ContainerDeleted`) and permanent version deletes
 (`ObjectVersionDeleted`) are the data-plane successes that are audited, with changes to scripts and function
 libraries (`ScriptManaged`: `statusDescription` names the SHA-1 or the library, and `details` holds the source of a
 loaded library when `scripting.auditFunctionSource` is on). See [WARDEN.md](WARDEN.md#accounting).
@@ -1052,10 +1055,10 @@ Events written by authentication and at startup, rather than by a management rou
 
 | Event | Written when | Notes |
 |---|---|---|
-| `AuthFailure` | Authentication fails for any reason not listed below | `denialReason` says why (never which part of a secret was wrong). `statusDescription` names the target: `user password; attempted email ana@acme.example` or `secret mismatch; attempted access key access_...`, cut to 128 characters with control characters replaced. The password, secret key, signature, token, or API key is never recorded. A failure on an access key that exists is recorded in its credential's tenant, so that tenant's administrators see attempts on their keys; other failures have no tenant |
-| `RateLimited` | A request is refused with `429` (or S3 `SlowDown`) after too many failures | Names the attempted access key or email like `AuthFailure` |
+| `AuthFailure` | Authentication fails for any reason not listed below | `denialReason` says why (never which part of a secret was wrong). `statusDescription` names the target: `user password; attempted email ana@acme.example` or `secret mismatch; attempted access key access_...`, cut to 128 characters with control characters replaced. The password, secret key, signature, token, or API key is never recorded. A failure on an access key, user, or session that exists is recorded in its tenant with `credentialId` and `userId`, so that tenant's administrators see attempts on them. These name the target, not the caller, whose `principalId` is empty. A failed sign-in as an existing administrator has the administrator as `resourceId`, with the `resourceType` `Administrator`. Other failures have no tenant |
+| `RateLimited` | A request is refused with `429` (or S3 `SlowDown`) after too many failures | Names the attempted access key or email like `AuthFailure`, and the key or user when an attempt on it failed shortly before. The key is not looked up for this, so an attempt without an earlier failure has no tenant. A caller throttled after too many refusals ([WARDEN.md](WARDEN.md#accounting)) has one record per throttle instead of one per request, with `denialReason` `throttled` and `N requests refused unevaluated while throttled`, the first and last time, and the request types in `statusDescription` |
 | `TenantConflict` | The request names a tenant other than the caller's | |
-| `SessionExpired` | A session token is presented after the token or its session expired | Written instead of `AuthFailure`, with `sessionId` and the token's tenant, so tenant administrators see it; `authenticationResult` is `inactive` and `statusCode` 401 |
+| `SessionExpired` | A session token is presented after the token or its session expired | Written instead of `AuthFailure`, with `sessionId`. When the session row is found and has expired, the record is in its tenant. When the token itself has expired, the record has no tenant and `details` is `claimed tenant: ten_...`; `authenticationResult` is `inactive` and `statusCode` 401 |
 | `CredentialUsed` | A credential authenticates (access key and secret, signature, SigV4, or a session token it was exchanged for) | At most one per credential per `audit.credentialUsedIntervalSeconds` (300; 0 turns it off) on each replica, so a busy credential does not write a row per request. Every request is in request history. The credential's `lastUsedUtc` is updated at most once a minute |
 | `AdminApiKeyUsed` | An administrator API key authenticates | Every use |
 | `ConfigurationWarning` | At startup, once per settings warning: insecure keys allowed, `allowSecretsWithoutTls` with listeners that have no TLS, administrator API keys on a management port without TLS, `requireTenantHeaderForAdmins` off, certificate settings on a listener whose `ssl` is false; once per tenant name that several tenants share (ignoring case), naming them; and each warning the embedded Switchboard returns when configuration is applied | No tenant; `statusDescription` is the warning. Each replica writes its own on every start |

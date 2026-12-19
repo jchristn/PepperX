@@ -16,6 +16,12 @@ namespace PepperX.Warden.Core.Services
     public static class AuditRecordFactory
     {
         /// <summary>
+        /// <see cref="AuditRecord.ResourceType"/> of a failed sign-in as an existing administrator, whose ID is the
+        /// <see cref="AuditRecord.ResourceId"/>.
+        /// </summary>
+        public const string AdministratorResource = "Administrator";
+
+        /// <summary>
         /// Build a record of a request event. The status description names the version IDs of a permanent version
         /// delete (<see cref="RequestContext.VersionIds"/>), and is null otherwise.
         /// </summary>
@@ -37,12 +43,17 @@ namespace PepperX.Warden.Core.Services
             record.Protocol = context.Protocol;
             record.AuthScheme = authn.Scheme;
             record.PrincipalType = authn.PrincipalType;
-            record.PrincipalId = authn.PrincipalId ?? PrincipalIdOf(authn);
+            record.PrincipalId = PrincipalIdOf(authn);
             record.SessionId = authn.SessionId;
-            record.TenantId = context.TenantId ?? authn.Tenant?.Id ?? authn.User?.TenantId ?? authn.Credential?.TenantId ?? authn.FailedTenantId;
+
+            // Without authentication, the tenant that a request names is only a claim.
+            string? proven = authn.Tenant?.Id ?? authn.User?.TenantId ?? authn.Credential?.TenantId ?? authn.Failed?.TenantId;
+            record.TenantId = context.IsAuthenticated ? context.TenantId ?? proven : proven;
+            string? claimed = context.TenantId ?? authn.ClaimedTenantId;
+            if (record.TenantId == null && !context.IsAuthenticated && !String.IsNullOrEmpty(claimed)) record.Details = "claimed tenant: " + claimed;
             record.ResourceId = authz.ResourceId;
-            record.UserId = context.UserId;
-            record.CredentialId = authn.Credential?.Id;
+            record.UserId = context.UserId ?? authn.Failed?.UserId;
+            record.CredentialId = authn.Credential?.Id ?? authn.Failed?.CredentialId;
             record.RequestType = context.RequestType;
             record.HttpMethod = String.IsNullOrEmpty(context.Method) ? null : context.Method;
             record.UrlPath = PathOf(context);
@@ -56,6 +67,12 @@ namespace PepperX.Warden.Core.Services
                 ? EnumText.Permission(authz.ResourceType.Value, authz.OperationType.Value)
                 : EnumText.OfNullable(authz.OperationType);
             record.ResourceType = EnumText.OfNullable(authz.ResourceType);
+            if (authn.Failed?.AdministratorId != null)
+            {
+                record.ResourceType = AdministratorResource;
+                record.ResourceId = authn.Failed.AdministratorId;
+            }
+
             record.StatusDescription = VersionDeleteAudit.Describe(context.VersionIds);
             record.CreatedUtc = DateTime.UtcNow;
             record.LastUpdateUtc = record.CreatedUtc;
@@ -81,8 +98,9 @@ namespace PepperX.Warden.Core.Services
             return record;
         }
 
-        private static string? PrincipalIdOf(AuthenticationContext authn)
+        internal static string? PrincipalIdOf(AuthenticationContext authn)
         {
+            if (authn.PrincipalId != null) return authn.PrincipalId;
             if (authn.PrincipalType == PrincipalTypeEnum.Administrator) return authn.Administrator?.Id;
             if (authn.PrincipalType == PrincipalTypeEnum.Credential) return authn.Credential?.Id;
             if (authn.PrincipalType == PrincipalTypeEnum.User) return authn.User?.Id;

@@ -1,14 +1,15 @@
 namespace PepperX.Warden.Core.Services
 {
     using System;
+    using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Telemetry;
 
     /// <summary>
-    /// Sends authorization denials and bypasses (W5) to the audit store (W6.2) and the denial metric. Audit writes run
-    /// in the background: the evaluator's caller is not delayed, and <see cref="AuditService"/> never throws.
+    /// Sends authorization denials and bypasses (W5) to the audit store (W6.2) and the denial metric. They are
+    /// queued, so the caller is delayed only when its tenant has too many that are not stored yet.
     /// </summary>
     public sealed class AuditAuthorizationSink : IAuthorizationAuditSink
     {
@@ -26,14 +27,14 @@ namespace PepperX.Warden.Core.Services
         /// <inheritdoc />
         public void Bypassed(RequestContext context, OperationScope scope, AuthorizationDecision decision)
         {
-            _ = Task.Run(() => _Audit.RecordBypassAsync(context));
+            _Audit.PostBypass(context);
         }
 
         /// <inheritdoc />
         public void Denied(RequestContext context, OperationScope scope, AuthorizationDecision decision)
         {
             WardenTelemetry.RecordDenial(context.Authorization.Result.ToString(), scope.ResourceType + ":" + scope.OperationType, scope.ResourceType.ToString());
-            _ = Task.Run(() => _Audit.RecordDenialAsync(context, decision.Reason, context.IsAuthenticated ? 403 : 401));
+            _Audit.PostDenial(context, decision.Reason, context.IsAuthenticated ? 403 : 401);
         }
 
         /// <inheritdoc />
@@ -49,7 +50,21 @@ namespace PepperX.Warden.Core.Services
             }
 
             context.Authorization.Result = AuthorizationResultEnum.NotFound;
-            _ = Task.Run(() => _Audit.RecordDenialAsync(context, reason, statusCode));
+            _Audit.PostDenial(context, reason, statusCode);
+        }
+
+        /// <inheritdoc />
+        public int? Throttled(RequestContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            return _Audit.IsThrottling ? _Audit.Throttled(context) : null;
+        }
+
+        /// <inheritdoc />
+        public ValueTask WaitAsync(RequestContext context, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            return _Audit.WaitAsync(context, token);
         }
     }
 }

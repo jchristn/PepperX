@@ -17,6 +17,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Test.Shared" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\PepperX.Warden.Core\PepperX.Warden.Core.csproj" />
   </ItemGroup>
 

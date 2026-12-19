@@ -120,8 +120,9 @@ namespace Test.Shared.Suites.Warden
         /// <param name="useNamespace">Leave Warden's container resolver unset, so it uses the container namespace (W7)
         /// against the node, instead of <see cref="FakeRespContainerResolver"/>.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="configure">Changes to Warden's settings, or null.</param>
         /// <returns>The fixture.</returns>
-        public static async Task<WardenRespFixture> StartAsync(bool useNamespace = false, CancellationToken token = default)
+        public static async Task<WardenRespFixture> StartAsync(bool useNamespace = false, CancellationToken token = default, Action<WardenSettings>? configure = null)
         {
             FakeRespContainerResolver resolver = new FakeRespContainerResolver();
             WardenHarnessOptions options = new WardenHarnessOptions();
@@ -131,6 +132,7 @@ namespace Test.Shared.Suites.Warden
             options.Websockets = false;
             options.McpHttp = false;
             options.McpTcp = false;
+            options.Configure = configure;
             options.BeforeStart = w =>
             {
                 if (!useNamespace) w.RespContainerResolver = resolver;

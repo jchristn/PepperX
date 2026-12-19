@@ -31,5 +31,10 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         /// to audit, else null.
         /// </summary>
         public RespScriptRecord? Record { get; set; }
+
+        /// <summary>
+        /// True for a command that runs a script outside a transaction. The node holds a limited number of them.
+        /// </summary>
+        public bool IsScript { get; set; }
     }
 }

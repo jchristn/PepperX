@@ -497,7 +497,7 @@ The permissions are the same on every port:
 a connection, Warden sends the node a list of the commands the caller may run in each of its containers
 ([`PEPPERX.SCRIPTCONTEXT`](RESP_API.md#rules-for-the-scripts-of-a-connection-pepperxscriptcontext)), worked out by the
 same evaluator that decides direct commands. Over RESP, Warden sends a new list when the caller's permissions change, and checks
-again before `EXEC` for scripts queued in `MULTI`. If the node does not accept the list, Warden denies the script.
+again before `EXEC` for scripts and commands queued in `MULTI`. If the node does not accept the list, Warden denies the script.
 [REST and WebSockets](#scripts-over-rest-and-websockets) send it with each request.
 
 A command is allowed inside a script exactly when the caller may send it directly, with these exceptions for tenant
@@ -515,8 +515,10 @@ without a tenant use the node's own databases, scripts, and limits.
 
 A script can hide a refused command from its caller with `pcall`, but not from the audit: Warden asks the node after the
 script and records each refused command as `AuthorizationDenied` with the script's SHA-1 or the function's name, and how
-often it was refused. Keys and arguments are not recorded. The node reports at most 32 different refusals at a time.
-Loading, removing, restoring, and killing is recorded as `ScriptManaged`.
+often it was refused. Keys and arguments are not recorded. The node lists at most 32 different refusals at a time; one more
+record then says how many others there were.
+Loading, removing, restoring, and killing is recorded as `ScriptManaged`,
+also when the transaction it was queued in is discarded or the connection ends before the node answers; the record says so.
 
 #### Scripts over REST and WebSockets
 
@@ -541,7 +543,8 @@ Warden refuses scripts over MCP, whatever the node allows, because a tool result
 of refused commands.
 
 Nuking or deleting a tenant also removes its scripts and libraries from every node, if the RESP port is enabled. While
-scripting is enabled, a node that cannot be reached leaves the tenant in place (`503`), so that you can run it again.
+scripting is enabled, a node that cannot be reached leaves the tenant in place (`503`), so that you can run it again. With scripting enabled, both take about two seconds longer:
+the tenant is disabled first, and Warden waits until every replica must have noticed before it removes the scripts.
 
 ### How a request is decided
 
@@ -734,9 +737,12 @@ a client has 10 seconds to complete it. Clients connect with `rediss://` (RESP) 
 
 Failed authentication is counted per client address, per email, and per access key. After
 `Auth.LoginRateLimitAttempts` failures (10) in `Auth.LoginRateLimitWindowSeconds` (300), further attempts get a `429`
-with `Retry-After` and an audit record, even with the right secret. Only failures count; requests that carry a token
-are never counted. The counters live in the shared state container, so all replicas share one budget; when that
-container is unreachable, each replica counts on its own.
+with `Retry-After` and an audit record, even with the right secret. Only failures count. Tokens
+that are not Warden's are counted apart, per address, and get a `429` after the same number. A token that has expired or was
+revoked always gets a `401`, on which clients end their session, and a valid token is never refused because of others. An
+IPv6 address counts with its whole /64 network. The counters live in the shared state container, so all replicas share one budget; when that
+container is unreachable, each replica counts on its own. Apart from these limits, a caller with more than 100 refusals of
+any kind in five seconds is [throttled](#accounting) for a few seconds.
 
 Every failure is written to the shared counter at once. Reading the counters is what a successful request pays for,
 so with the [access key cache](#access-key-cache) on, a replica reuses a key's count for up to one second instead of
@@ -779,12 +785,56 @@ so audit volume does not grow with traffic: a REST, WebSocket, RESP, or MCP obje
 upload, each writes no audit record when it succeeds. Each such HTTP request is in request history (with its
 request type, tenant, principal, and status), and each is counted in the metrics. A failed sign-in's record names its target, the access key
 or email that was tried, in `statusDescription`, and never the password, secret, token, or API key; a failure on an
-existing access key lands in that credential's tenant. Email addresses are personal data, so audit retention and
+existing access key or user lands in its tenant, with `credentialId` and `userId`. Email addresses are personal data, so audit retention and
 purges apply to them. An expired session token writes `SessionExpired` (in place of `AuthFailure`). A credential that authenticates writes `CredentialUsed`, at most once per credential every
 `Audit.CredentialUsedIntervalSeconds` (300) on each replica, so a credential on a hot path does not write a row per
 request. Each settings warning at startup (and each tenant name several tenants share, and each warning the embedded Switchboard returns) writes
-`ConfigurationWarning`. Writes happen in the background, and a
-failed write is logged and counted (`warden_audit_write_errors_total`), never thrown back at the caller. Records are
+`ConfigurationWarning`. Data-plane events are stored in the background. Equal events of one caller within five seconds
+become one record whose reason or description ends in a count, such as `(250 times, last at 2026-12-16T20:15:04Z)`. Events
+that differ are never merged: each target that a caller was refused has a record of its own. A caller's denials and its other
+events have separate room, so denials do not displace them.
+
+A caller that is refused too often is throttled instead. More than `audit.throttleRefusals` refusals (100) within
+`audit.throttleWindowSeconds` (5) throttle it for `audit.throttleSeconds` (5), and each request it makes meanwhile starts
+that time again. Refusals are denials, failed sign-ins, tenant conflicts, expired sessions, and rate-limited attempts. A
+throttled caller's requests are neither evaluated nor forwarded: an HTTP request gets `429 TooManyRequests` with
+`Retry-After` (on S3, `503 SlowDown`), a command on an open RESP connection gets `-ERR too many refused requests`, and a
+message on an open WebSocket or MCP connection is refused with the error code `TooManyRequests`. These requests are not recorded
+one by one: one `RateLimited` record per caller and throttle, with `denialReason` `throttled` and the caller's principal,
+key, or address, says `N requests refused unevaluated while throttled`, with the first and last time and the request
+types, written when the throttle ends and once a minute while it lasts. Every request that was evaluated keeps its record,
+so a target cannot be hidden among evaluated ones: it is either recorded by itself or counted in a throttle record. The
+caller is the same one the audit queue uses (below): the principal, the key or user that was tried, or, without a valid
+credential, the client address. Another key or user of the same tenant, another tenant, and a valid credential from the
+same address are not throttled. A connection's periodic credential recheck is never throttled. Each replica counts on its own
+(at most 100,000 callers at once; beyond them a caller is not counted), and `audit.throttleRefusals` 0 turns the throttle
+off. With the defaults, a caller that keeps being refused writes about 100 records every five seconds at most, and a
+caller throttled without pause one record a minute.
+
+The room for waiting records is divided first into shares: each tenant has one for its principals and one for refused
+attempts on its keys and users, administrators with their API keys have one, and so do all requests without a valid
+credential together. Inside a share it is divided between the callers: the principal, the key or user that was tried, or the
+client address (an IPv6 /64 network). Only the events of a share can shorten its
+records, unless more than 20,000 wait in all shares together: each is sure of 100 then. A caller keeps up to 500 records
+of denials and 500 of other events waiting, and a share 1,000; beyond that, callers with fewer than 20 still get theirs. The
+rest are dropped, and only counted: the record `events that were too many to store one by one` has their number. Such a
+record always has one event type and one tenant, and the caller too unless a share has 2,000 of them, or 100 while the
+queue is full. `ScriptManaged` and `ObjectVersionDeleted` have the same room again: a principal, or an administrator API key, that
+causes more of them than its part faster than the database stores them waits for it, for up to five seconds at a time.
+Nobody else waits.
+
+What waits is bounded in units, a record of up to 1,024 characters each, with these summaries counted too: 20,000 units, and
+beyond them, for each share, 100 units of events, 100 of `ScriptManaged` and `ObjectVersionDeleted`, and 100 summaries, and
+one summary for each event type and tenant. Each tenant has two shares, so the bound grows with the number of tenants whose
+events flood at once.
+
+While the database does not take records, also when it can still be read, they wait in memory, within the same limits. A
+record loses its details only when the database refuses that record and takes others.
+Warden stores what it still has when it stops, for up to five seconds. Characters that a database cannot store (NUL and
+half of a surrogate pair) are replaced with U+FFFD, and text is cut to its column. A failed write is logged and counted
+(`warden_audit_write_errors_total`), never thrown back at the caller. A tenant that a request only names, in
+`x-tenant-guid`, a host name, or an expired token, is not recorded as its tenant: the record has no tenant, and
+`details` says `claimed tenant: ten_...`. Records are
 kept `Audit.RetentionDays` (365). They are read and deleted through `/v1.0/tenants/{tenantGuid}/audit` and, for
 system administrators, `/v1.0/audit` ([WARDEN_REST_API.md](WARDEN_REST_API.md#audit)).
 
@@ -1108,8 +1158,8 @@ JSON property names are camelCase. A file generated by this version (keys shorte
   "backend": {
     "nodes": [], "nodeHostname": "node", "restPort": 8000, "s3Port": 8001, "websocketsPort": 8002, "mcpHttpPort": 8003,
     "mcpTcpPort": 8004, "respPort": 6379, "dnsRefreshSeconds": 10, "healthCheckIntervalMs": 2000,
-    "healthCheckTimeoutMs": 1500, "proxyProtocol": true, "maxParallelRequests": 256, "maxTcpConnections": 10000,
-    "requestTimeoutMs": 300000, "connectTimeoutMs": 2000, "retries": 1
+    "healthCheckTimeoutMs": 1500, "proxyProtocol": true, "maxParallelRequests": 256, "tenantShare": 0.5,
+    "maxTcpConnections": 10000, "requestTimeoutMs": 300000, "connectTimeoutMs": 2000, "retries": 1
   },
   "database": {
     "type": "sqlite", "filename": "data/warden.db", "hostname": "127.0.0.1", "port": 0, "databaseName": "warden",
@@ -1134,7 +1184,10 @@ JSON property names are camelCase. A file generated by this version (keys shorte
   "scripting": {
     "enabled": false, "maxConcurrentPerTenant": 4, "maxDurationMs": 5000, "auditFunctionSource": false, "allowLog": false
   },
-  "audit": { "retentionDays": 365, "credentialUsedIntervalSeconds": 300 },
+  "audit": {
+    "retentionDays": 365, "credentialUsedIntervalSeconds": 300, "throttleRefusals": 100, "throttleWindowSeconds": 5,
+    "throttleSeconds": 5
+  },
   "logging": {
     "consoleLogging": true, "fileLogging": true, "logDirectory": "logs", "logFilename": "warden.log",
     "minimumSeverity": "Info", "syslogServers": []
@@ -1164,7 +1217,7 @@ variables.
 |---|---|---|
 | `management` | The management API listener (port 9000), its TLS certificate ([Listener TLS](#listener-tls)), and `corsOrigins`, the origins allowed by CORS. The same list governs the REST, S3, and MCP over HTTP data ports: Warden answers their preflights itself and replaces a node's CORS headers with its own (S3 preflights follow S3's rules, as on a node with `S3.CorsOrigins`) | `corsOrigins` changes apply live through `PUT /v1.0/settings` |
 | `dataPlane` | One listener per surface, on PepperX's own ports so clients only add credentials, each with its own TLS certificate settings ([Listener TLS](#listener-tls)). `acceptProxyProtocol` and `trustedProxies` take the client address from the edge: PROXY v2 on RESP and MCP over TCP, `X-Forwarded-For` on the HTTP surfaces. `hookTimeoutMs` bounds each Switchboard hook call. `hookBufferBudgetBytes` (default 1 GiB, 0 for no limit) bounds the memory every surface holds at once for bodies, replies, events, and WebSocket messages being inspected; when it is spent, a REST or MCP body is `503` with `Retry-After: 1` and a WebSocket closes with `1013`. The inspection limits of `restProtocol`, `mcpProtocol`, and `websocketProtocol` go up to 128 MiB, PepperX's largest message | Changing a listener, `hookTimeoutMs`, or `hookBufferBudgetBytes` needs a restart |
-| `backend` | The PepperX nodes: hostname (resolved to every address it has) or a static list of nodes (`nodes`, see [A static node list](#a-static-node-list)), ports, DNS refresh, health checks (`healthCheckIntervalMs`, default 2000, from 250 to 60000; the embedded Switchboard's probe timeout is capped at the interval), PROXY v2 toward the nodes, per-node concurrency, request timeout, and retries | `PUT /v1.0/settings` saves changes and its answer says which apply live and which need a restart |
+| `backend` | The PepperX nodes: hostname (resolved to every address it has) or a static list of nodes (`nodes`, see [A static node list](#a-static-node-list)), ports, DNS refresh, health checks (`healthCheckIntervalMs`, default 2000, from 250 to 60000; the embedded Switchboard's probe timeout is capped at the interval; two failed checks in a row take a node out of rotation and two passed ones bring it back, and failed requests never do, because a client can cause them), PROXY v2 toward the nodes, per-node concurrency, request timeout, and retries. `maxParallelRequests` (default 256) is the most HTTP requests Warden sends to one node at once; further ones wait, and beyond four times that number (at least 1,024) they get `429`. `tenantShare` is how many of them one tenant may have under way over REST, S3, and MCP over HTTP, on all nodes together for each replica: a fraction below 1 of `maxParallelRequests` (at least 1 request), a whole number of requests from 1 to 65536, or 0 for no limit, for a deployment with one tenant. The default, 0.5, is half, so **two tenants together can still use every request and make the others wait**. To prevent that, set a smaller share, such as 0.25, with which it takes four tenants, or 0.1, with which it takes ten; each tenant then also has fewer requests at once when the node is idle. A request counts until its response is sent in full, so slow downloads of one tenant leave the rest to others; a further request of that tenant waits up to 2 seconds (at most half of `dataPlane.hookTimeoutMs`) for one of its own to end, and then gets `429` with `Retry-After: 1`, over S3 `503 SlowDown`, with nothing changed. A request keeps its place for as long as it runs; there is no time limit. Should the embedded Switchboard ever drop the report that a request ended (its queue holds 100,000), Warden logs a warning, and the place comes back once a request other than `GET /` or `HEAD /` arrives while its listener serves nothing else. On a listener that is never that quiet, and for a lost `GET /` or `HEAD /` (over S3, `ListBuckets`), it stays taken until Warden restarts. WebSocket connections are not counted | `PUT /v1.0/settings` saves changes and its answer says which apply live and which need a restart |
 | `database` | Warden's own database: `sqlite`, `mysql`, `postgresql`, or `sqlServer`. Port 0 means the provider's default. `maxPoolSize` (default 100, from 1 to 1000) caps the connections each replica opens to a database server; replicas × `maxPoolSize`, plus every other client of the same server, must fit within its connection limit (PostgreSQL's `max_connections`) | Migrations run at start, under a cross-process lock |
 | `auth` | Token and secret keys, previous token keys for rotation, administrator API keys, token and session lifetimes, signed-request clock skew, failed-login limits, and `keyCacheSeconds`, the longest a replica keeps an authenticated access key ([Access key cache](#access-key-cache); default 30, 0 to 300, 0 turns it off) | Administrator tokens are capped at 900 seconds whatever `accessTokenLifetimeSeconds` says. `keyCacheSeconds` needs a restart |
 | `dataPlane.s3Protocol` | S3 data plane: accepted regions and service, clock skew, longest presigned expiry, buffer limits for list and error bodies Warden rewrites and for `DeleteObjects` bodies and [browser form uploads](S3_API.md#browser-based-post-uploads) it inspects (64 KiB to 64 MiB; a larger form is `400 EntityTooLarge`, and form uploads also need the node to list Warden in `S3.TrustedProxies`), `baseDomains`, host names shared by every tenant under which a request is [virtual-hosted style](S3_API.md#virtual-hosted-style-addressing) (a tenant's own `s3BaseDomain` works too), `postObjectEnabled` (default `true`; `false` refuses browser form uploads with `403 AccessDenied`), and `verifyChunkSignatures` (default `true`: the chunk and trailer signatures of a signed streaming upload are [verified as Warden forwards it](S3_API.md#through-warden), each chunk held until it verifies; `false` checks only the seed signature). Every field here applies at once when changed through `PUT /v1.0/settings` | |
@@ -1175,7 +1228,7 @@ variables.
 | `sharedState` | Whether the `wx-system-state` container is used, its name, the authorization channel, and the container-name invalidation channel. It also holds learned MCP session routes (`MCP-Session-Id` to node), so every replica sends a session to the node that issued it | When `enabled` is false, each replica keeps its rate limits and MCP session routes in memory |
 | `requestHistory` | Recording, body capture and size cap, retention (`retentionDays`, default 30, from 1 to 3650), sampling of data-plane requests, queue size, prune interval, and `captureHealthChecks` (default false: health and readiness probes on the management port and the REST data port are not recorded) | The Docker stack keeps 60 days. `retentionDays` applies live through `PUT /v1.0/settings` |
 | `scripting` | [Scripts and functions](#scripts-and-functions) over RESP, REST, and WebSockets: `enabled` (default false); `maxConcurrentPerTenant` (default 4, 0 to 1024) and `maxDurationMs` (default 5000, 0 to 600000), where 0 means the node's limit; `auditFunctionSource` (default false) keeps the source of each loaded library, up to 64 KiB, in the audit record's `details`; `allowLog` (default false) lets `redis.log` write to the node's log | Applies live |
-| `audit` | Retention in days, and `credentialUsedIntervalSeconds`, the shortest gap between two `CredentialUsed` records for one credential (0 turns them off) | |
+| `audit` | Retention in days; `credentialUsedIntervalSeconds`, the shortest gap between two `CredentialUsed` records for one credential (0 turns them off); and the [throttle of callers refused too often](#accounting): `throttleRefusals` (default 100, 0 to 1,000,000, 0 turns it off), `throttleWindowSeconds` (default 5, 1 to 3600), and `throttleSeconds` (default 5, 1 to 3600) | The throttle settings need a restart |
 | `logging` | Console and file logging, minimum severity, syslog servers as `host:port` | A syslog server that does not resolve at start is skipped with a warning |
 | `telemetry` | OTLP export of metrics (`enableMetrics`), traces (`enableTracing`), and log lines (`enableLogs`) to `otlpEndpoint` | Nothing is exported until `otlpEndpoint` is set |
 | `shutdown` | `readinessGraceMs`, the wait for the edge to notice a stopping replica, and `drainTimeoutMs`, the one drain deadline: how long a drained node keeps its WebSockets, TCP sessions, and MCP session pins, and how long a stopping replica waits for work in flight before closing its WebSockets with `1001` | A changed `drainTimeoutMs` applies to the next node drain at once and to shutdown after a restart |

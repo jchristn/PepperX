@@ -24,6 +24,11 @@ namespace PepperX.Warden.Core.Services
     /// </summary>
     public class AuthenticationService
     {
+        /// <summary>
+        /// Message of the answer to a caller throttled after too many refusals.
+        /// </summary>
+        public const string ThrottledMessage = "Too many refused requests; try again later.";
+
         private const string _Unauthorized = "Authentication failed.";
         private static readonly TimeSpan _TenantCacheTtl = TimeSpan.FromSeconds(30);
         private readonly DatabaseDriverBase _Database;
@@ -34,7 +39,11 @@ namespace PepperX.Warden.Core.Services
         private readonly AuthenticationOptions _Options;
         private readonly IRateLimiter _Limiter;
         private readonly Func<DateTime> _Clock;
+        private const string _Unreadable = "token does not decrypt";
+        private const int _FailedTargetsMax = 10000;
+        private static readonly TimeSpan _TargetCheck = TimeSpan.FromSeconds(5);
         private readonly AuditService? _Audit;
+        private readonly ConcurrentDictionary<string, FailedTarget> _FailedTargets = new ConcurrentDictionary<string, FailedTarget>(StringComparer.Ordinal);
         private readonly AccessKeyCache? _KeyCache;
         private readonly ConcurrentDictionary<string, CachedTenantHost> _HostTenants = new ConcurrentDictionary<string, CachedTenantHost>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, DateTime> _CredentialUseAudited = new ConcurrentDictionary<string, DateTime>(StringComparer.Ordinal);
@@ -97,7 +106,26 @@ namespace PepperX.Warden.Core.Services
         /// <param name="context">Context to fill.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The outcome. Never null.</returns>
-        public async Task<AuthenticationOutcome> AuthenticateAsync(AuthenticationRequest request, RequestContext context, CancellationToken token = default)
+        public Task<AuthenticationOutcome> AuthenticateAsync(AuthenticationRequest request, RequestContext context, CancellationToken token = default)
+        {
+            return AuthenticateAsync(request, context, true, token);
+        }
+
+        /// <summary>
+        /// Authenticate the credentials of an open connection again, as
+        /// <see cref="AuthenticateAsync(AuthenticationRequest, RequestContext, CancellationToken)"/> does, but without the
+        /// throttle of callers refused too often: a recheck is not a request of the caller.
+        /// </summary>
+        /// <param name="request">Request the connection was authenticated with.</param>
+        /// <param name="context">Context to fill.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The outcome. Never null.</returns>
+        public Task<AuthenticationOutcome> RecheckAsync(AuthenticationRequest request, RequestContext context, CancellationToken token = default)
+        {
+            return AuthenticateAsync(request, context, false, token);
+        }
+
+        private async Task<AuthenticationOutcome> AuthenticateAsync(AuthenticationRequest request, RequestContext context, bool throttle, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(request);
             ArgumentNullException.ThrowIfNull(context);
@@ -110,15 +138,17 @@ namespace PepperX.Warden.Core.Services
                     : outcome.Result == AuthenticationResultEnum.Conflict ? AuditEventTypeEnum.TenantConflict
                     : auth.SessionExpired ? AuditEventTypeEnum.SessionExpired
                     : AuditEventTypeEnum.AuthFailure;
+                await FindTargetAsync(auth, request, token).ConfigureAwait(false);
+                AuthenticationOutcome? throttled = throttle ? Throttle(context, request, false) : null;
+                if (throttled != null) return throttled;
                 Audit(kind, context, FailureDescription(auth), outcome.StatusCode);
-            }
-            else if (auth.Scheme == AuthSchemeEnum.AdminApiKey)
-            {
-                Audit(AuditEventTypeEnum.AdminApiKeyUsed, context, null, null);
             }
             else
             {
-                AuditCredentialUse(context);
+                AuthenticationOutcome? throttled = throttle ? Throttle(context, request, false) : null;
+                if (throttled != null) return throttled;
+                if (auth.Scheme == AuthSchemeEnum.AdminApiKey) Audit(AuditEventTypeEnum.AdminApiKeyUsed, context, null, null);
+                else AuditCredentialUse(context);
             }
 
             return outcome;
@@ -152,7 +182,7 @@ namespace PepperX.Warden.Core.Services
             List<string> limitKeys = new List<string>();
             if (presented.Scheme == AuthSchemeEnum.PasswordHeaders || presented.Scheme == AuthSchemeEnum.AccessKeySecret || presented.Scheme == AuthSchemeEnum.AccessKeySignature || presented.Scheme == AuthSchemeEnum.AdminApiKey)
             {
-                if (!String.IsNullOrEmpty(request.SourceIp)) limitKeys.Add("ip:" + request.SourceIp);
+                if (!String.IsNullOrEmpty(request.SourceIp)) limitKeys.Add("ip:" + AddressGroup.Of(request.SourceIp));
                 if (presented.Email != null) limitKeys.Add("email:" + presented.Email.ToLowerInvariant());
                 if (presented.AccessKey != null) limitKeys.Add("key:" + presented.AccessKey);
                 // The checks are independent round trips to the shared state store, so they run together.
@@ -164,9 +194,7 @@ namespace PepperX.Warden.Core.Services
                     TimeSpan? retry = await check.ConfigureAwait(false);
                     if (retry != null)
                     {
-                        AuthenticationOutcome limited = Fail(auth, 429, AuthenticationResultEnum.Invalid, "Too many failed attempts; try again later.", "rate limited");
-                        limited.RetryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retry.Value.TotalSeconds));
-                        return limited;
+                        return Limited(auth, retry.Value);
                     }
                 }
             }
@@ -177,6 +205,7 @@ namespace PepperX.Warden.Core.Services
                 case AuthSchemeEnum.BearerToken:
                 case AuthSchemeEnum.XToken:
                     outcome = await TokenAsync(presented.Token!, auth, token).ConfigureAwait(false);
+                    if (auth.FailureReason == _Unreadable) outcome = await LimitTokenAsync(outcome, request.SourceIp, auth, token).ConfigureAwait(false);
                     break;
                 case AuthSchemeEnum.PasswordHeaders:
                     outcome = await PasswordAsync(request, presented, auth, token).ConfigureAwait(false);
@@ -248,10 +277,15 @@ namespace PepperX.Warden.Core.Services
             if (!outcome.Continue)
             {
                 AuditEventTypeEnum kind = outcome.ErrorCode == S3ErrorCodes.SlowDown ? AuditEventTypeEnum.RateLimited : outcome.Result == AuthenticationResultEnum.Conflict ? AuditEventTypeEnum.TenantConflict : AuditEventTypeEnum.AuthFailure;
+                await FindTargetAsync(auth, request, token).ConfigureAwait(false);
+                AuthenticationOutcome? throttled = Throttle(context, request, true);
+                if (throttled != null) return throttled;
                 Audit(kind, context, FailureDescription(auth), outcome.StatusCode);
             }
             else
             {
+                AuthenticationOutcome? throttled = Throttle(context, request, true);
+                if (throttled != null) return throttled;
                 AuditCredentialUse(context);
             }
 
@@ -287,10 +321,15 @@ namespace PepperX.Warden.Core.Services
             if (!outcome.Continue)
             {
                 AuditEventTypeEnum kind = outcome.ErrorCode == S3ErrorCodes.SlowDown ? AuditEventTypeEnum.RateLimited : outcome.Result == AuthenticationResultEnum.Conflict ? AuditEventTypeEnum.TenantConflict : AuditEventTypeEnum.AuthFailure;
+                await FindTargetAsync(auth, request, token).ConfigureAwait(false);
+                AuthenticationOutcome? throttled = Throttle(context, request, true);
+                if (throttled != null) return throttled;
                 Audit(kind, context, FailureDescription(auth), outcome.StatusCode);
             }
             else
             {
+                AuthenticationOutcome? throttled = Throttle(context, request, true);
+                if (throttled != null) return throttled;
                 AuditCredentialUse(context);
             }
 
@@ -329,7 +368,7 @@ namespace PepperX.Warden.Core.Services
             string accessKey = scope[0];
             auth.AttemptedIdentity = Attempted("access key", accessKey);
             List<string> limitKeys = new List<string>();
-            if (!String.IsNullOrEmpty(request.SourceIp)) limitKeys.Add("ip:" + request.SourceIp);
+            if (!String.IsNullOrEmpty(request.SourceIp)) limitKeys.Add("ip:" + AddressGroup.Of(request.SourceIp));
             limitKeys.Add("key:" + accessKey);
             foreach (string key in limitKeys)
             {
@@ -399,7 +438,7 @@ namespace PepperX.Warden.Core.Services
             string malformed = sig.IsPresigned ? S3ErrorCodes.AuthorizationQueryParametersError : S3ErrorCodes.AuthorizationHeaderMalformed;
 
             List<string> limitKeys = new List<string>();
-            if (!String.IsNullOrEmpty(request.SourceIp)) limitKeys.Add("ip:" + request.SourceIp);
+            if (!String.IsNullOrEmpty(request.SourceIp)) limitKeys.Add("ip:" + AddressGroup.Of(request.SourceIp));
             limitKeys.Add("key:" + sig.AccessKey);
             foreach (string key in limitKeys)
             {
@@ -499,7 +538,7 @@ namespace PepperX.Warden.Core.Services
                 return S3Fail(auth, 403, AuthenticationResultEnum.NotFound, S3ErrorCodes.AccessDenied, _Unauthorized, "unknown access key");
             }
 
-            auth.FailedTenantId = credential.TenantId;
+            auth.Failed = new FailedTarget { TenantId = credential.TenantId, CredentialId = credential.Id, UserId = credential.UserId };
 
             if (credential.AuthMode != AuthModeEnum.SignedRequest && credential.AuthMode != AuthModeEnum.Hybrid)
             {
@@ -653,11 +692,12 @@ namespace PepperX.Warden.Core.Services
         private async Task<AuthenticationOutcome> TokenAsync(string tokenText, AuthenticationContext auth, CancellationToken token)
         {
             TokenPayload? payload;
-            if (!_Tokens.TryDecode(tokenText, out payload) || payload == null) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "token does not decrypt");
+            if (!_Tokens.TryDecode(tokenText, out payload) || payload == null) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, _Unreadable);
             DateTime now = _Clock();
             if (payload.ExpiresUtc <= now) return Expired(auth, payload, "token expired");
             AuthSession? session = await _Database.Sessions.ReadAsync(payload.SessionId, token).ConfigureAwait(false);
             if (session == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "session not found");
+            auth.Failed = new FailedTarget { TenantId = session.TenantId, CredentialId = session.CredentialId, UserId = session.UserId, AdministratorId = session.AdministratorId };
             if (!FixedEquals(session.TokenId, payload.Nonce)) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "token superseded");
             if (session.RevokedUtc != null || !session.Active) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "session revoked");
             if (session.ExpiresUtc <= now) return Expired(auth, payload, "session expired");
@@ -700,12 +740,24 @@ namespace PepperX.Warden.Core.Services
             if (hints.TenantId == null)
             {
                 Administrator? admin = await _Administrators.VerifyPasswordAsync(presented.Email, presented.Password, token).ConfigureAwait(false);
-                if (admin == null) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "administrator password");
+                if (admin == null)
+                {
+                    Administrator? tried = String.IsNullOrWhiteSpace(presented.Email) ? null : await _Database.Administrators.ReadByEmailAsync(presented.Email.Trim().ToLowerInvariant(), token).ConfigureAwait(false);
+                    if (tried != null) auth.Failed = new FailedTarget { AdministratorId = tried.Id };
+                    return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "administrator password");
+                }
+
                 return await AdministratorPrincipalAsync(admin, auth, token).ConfigureAwait(false);
             }
 
             User? user = await _Users.VerifyPasswordAsync(hints.TenantId, presented.Email, presented.Password, token).ConfigureAwait(false);
-            if (user == null) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "user password");
+            if (user == null)
+            {
+                User? tried = String.IsNullOrWhiteSpace(presented.Email) ? null : await _Database.Users.ReadByEmailAsync(hints.TenantId, presented.Email.Trim().ToLowerInvariant(), token).ConfigureAwait(false);
+                if (tried != null) auth.Failed = new FailedTarget { TenantId = tried.TenantId, UserId = tried.Id };
+                return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "user password");
+            }
+
             return await UserPrincipalAsync(user, auth, token).ConfigureAwait(false);
         }
 
@@ -719,7 +771,7 @@ namespace PepperX.Warden.Core.Services
                 return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "unknown access key");
             }
 
-            auth.FailedTenantId = credential.TenantId;
+            auth.Failed = new FailedTarget { TenantId = credential.TenantId, CredentialId = credential.Id, UserId = credential.UserId };
             if (!_Credentials.VerifySecret(credential, presented.SecretKey)) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "secret mismatch");
             if (!request.IsTokenIssue && credential.AuthMode != AuthModeEnum.DirectHeader && credential.AuthMode != AuthModeEnum.Hybrid)
             {
@@ -753,7 +805,7 @@ namespace PepperX.Warden.Core.Services
             CachedAccessKey? cached = _KeyCache?.Get(presented.AccessKey);
             Credential? credential = cached != null ? cached.Credential : await _Database.Credentials.ReadByAccessKeyAsync(presented.AccessKey!, token).ConfigureAwait(false);
             if (credential == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "unknown access key");
-            auth.FailedTenantId = credential.TenantId;
+            auth.Failed = new FailedTarget { TenantId = credential.TenantId, CredentialId = credential.Id, UserId = credential.UserId };
             if (credential.AuthMode != AuthModeEnum.SignedRequest && credential.AuthMode != AuthModeEnum.Hybrid) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "credential mode does not allow signatures");
             if (!String.Equals(credential.TenantId, tenantId, StringComparison.Ordinal)) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "signed for another tenant");
             string? secret = _Credentials.RevealSecret(credential);
@@ -1017,7 +1069,7 @@ namespace PepperX.Warden.Core.Services
         {
             AuditService? audit = _Audit;
             if (audit == null) return;
-            _ = Task.Run(() => audit.RecordAsync(kind, context, description, statusCode));
+            audit.Post(kind, context, description, statusCode);
         }
 
         /// <summary>
@@ -1082,11 +1134,88 @@ namespace PepperX.Warden.Core.Services
             return kind + " " + clean.ToString();
         }
 
+        /// <summary>
+        /// Count a token that is not one of Warden's, per address. After too many of them the answer is 429. A token that
+        /// decrypts is never counted: its answer stays 401 when it has expired or was revoked, because clients end their
+        /// session on that.
+        /// </summary>
+        private async Task<AuthenticationOutcome> LimitTokenAsync(AuthenticationOutcome refused, string? address, AuthenticationContext auth, CancellationToken token)
+        {
+            string key = "tokens-of:" + AddressGroup.Of(address);
+            TimeSpan? retry = await _Limiter.CheckAsync(key, token).ConfigureAwait(false);
+            if (retry != null) return Limited(auth, retry.Value);
+            await _Limiter.RecordFailureAsync(key, token).ConfigureAwait(false);
+            return refused;
+        }
+
+        /// <summary>
+        /// An attempt over the rate limit is refused before its key or user is looked up, so the targets of earlier failures
+        /// are remembered. An access key is unique, an email only with the tenant that the request names.
+        /// </summary>
+        private async Task FindTargetAsync(AuthenticationContext auth, AuthenticationRequest request, CancellationToken token)
+        {
+            if (auth.AttemptedIdentity == null) return;
+            string key = auth.AttemptedIdentity;
+            if (key.StartsWith("email ", StringComparison.Ordinal)) key = key.ToLowerInvariant() + "|" + request.Header("x-tenant-guid") + "|" + request.RouteTenantId + "|" + request.Host;
+            DateTime now = _Clock();
+            FailedTarget? target = auth.Failed;
+            if (target != null)
+            {
+                if (_FailedTargets.Count >= _FailedTargetsMax) _FailedTargets.Clear();
+                target.CheckedUtc = now;
+                _FailedTargets[key] = target;
+                return;
+            }
+
+            if (!_FailedTargets.TryGetValue(key, out target)) return;
+            if (target.TenantId != null && now - target.CheckedUtc > _TargetCheck)
+            {
+                // Nothing is stored for a tenant that is gone.
+                if (await _Database.Tenants.ReadAsync(target.TenantId, token).ConfigureAwait(false) == null)
+                {
+                    _FailedTargets.TryRemove(key, out _);
+                    return;
+                }
+
+                target.CheckedUtc = now;
+            }
+
+            auth.Failed = target;
+        }
+
+        /// <summary>
+        /// Refuse the request of a caller that is throttled after too many refusals (<see cref="AuditService.Throttled"/>):
+        /// <c>429</c>, or <c>503 SlowDown</c> on S3, with <c>Retry-After</c>. It is counted in the caller's throttle record
+        /// and not audited by itself. Null when the caller is not throttled.
+        /// </summary>
+        private AuthenticationOutcome? Throttle(RequestContext context, AuthenticationRequest request, bool s3)
+        {
+            AuditService? audit = _Audit;
+            if (audit == null || !audit.IsThrottling) return null;
+            string? type = !String.IsNullOrEmpty(context.RequestType) ? null : request.RequestType ?? request.Protocol + " " + request.Method;
+            int? retry = audit.Throttled(context, type);
+            if (retry == null) return null;
+            AuthenticationOutcome outcome = new AuthenticationOutcome();
+            outcome.StatusCode = s3 ? 503 : 429;
+            outcome.Result = AuthenticationResultEnum.Invalid;
+            outcome.Message = s3 ? "Please reduce your request rate." : ThrottledMessage;
+            outcome.RetryAfterSeconds = retry;
+            if (s3) outcome.ErrorCode = S3ErrorCodes.SlowDown;
+            return outcome;
+        }
+
+        private static AuthenticationOutcome Limited(AuthenticationContext auth, TimeSpan retry)
+        {
+            AuthenticationOutcome limited = Fail(auth, 429, AuthenticationResultEnum.Invalid, "Too many failed attempts; try again later.", "rate limited");
+            limited.RetryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retry.TotalSeconds));
+            return limited;
+        }
+
         private static AuthenticationOutcome Expired(AuthenticationContext auth, TokenPayload payload, string reason)
         {
             auth.SessionExpired = true;
             auth.SessionId = payload.SessionId;
-            auth.FailedTenantId = payload.TenantId;
+            auth.ClaimedTenantId = payload.TenantId;
             return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, reason);
         }
 

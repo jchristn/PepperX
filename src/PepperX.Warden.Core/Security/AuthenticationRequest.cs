@@ -86,6 +86,11 @@ namespace PepperX.Warden.Core.Security
         public bool IsTokenIssue { get; set; } = false;
 
         /// <summary>
+        /// The request type when the surface knows it before authentication, for the record of a throttled caller, or null.
+        /// </summary>
+        public string? RequestType { get; set; } = null;
+
+        /// <summary>
         /// Lowercase hex SHA-256 of the body when Warden buffered it, or null when the body streams (signed requests then
         /// must use <c>UNSIGNED-PAYLOAD</c> or have their hash trusted as declared).
         /// </summary>

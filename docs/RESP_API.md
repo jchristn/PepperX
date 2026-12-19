@@ -218,7 +218,7 @@ WebSockets, the same document goes [with each request](REST_API.md#rules-from-a-
 | `AllowCrossDatabase` | Allows `MOVE` and `COPY ... DB`. The command must also be allowed in the target |
 | `ChannelPrefix` | Put before the channel of `PUBLISH` and `SPUBLISH` in a script |
 | `AllowLog` | Lets `redis.log` write to the node's log |
-| `MaxDurationMs`, `MaxConcurrent` | Lower the node's limits for this scope. They cannot raise them. 0 means the node's limit |
+| `MaxDurationMs`, `MaxConcurrent` | Lower the node's limits for this scope. They cannot raise them. 0 means the node's limit. A scope never gets the last slot of a node that has more than one, so that another scope can run a script |
 
 - It answers `OK`, runs at once inside `MULTI`, and replaces the context before it. `RESET` removes the context.
 - A document with an error or an unknown property is refused, and the context before it stays.
@@ -227,7 +227,8 @@ WebSockets, the same document goes [with each request](REST_API.md#rules-from-a-
 - `FLUSHALL` in a script empties the containers that have a `Database`, and needs permission in each of them.
 
 `PEPPERX.SCRIPTDENIALS` returns the commands that were refused since the last call, as
-`[command, script SHA-1 or function name, count]`, at most 32 of them. A script can hide a refusal from its caller with
+`[command, script SHA-1 or function name, count]`, at most 32 of them. If there were more, one last entry has the command `*`, an
+empty name, and the number of the others. A script can hide a refusal from its caller with
 `pcall`; it cannot hide it from this command. Both commands are refused inside scripts.
 
 Keys written over RESP carry no labels, tags, or metadata object until another protocol sets them,
@@ -393,6 +394,17 @@ Selecting an index or a name the tenant has no container for creates one at once
 `SELECT` instead (`this principal cannot use database <n>`, or `this principal cannot use that container` for
 `PEPPERX.SELECT`). The name always resolves inside the caller's tenant: naming another tenant's container gives you
 a new, empty container of your own, never theirs.
+
+Warden waits for the node's answer to a command that changes the state of the connection before it looks at the next one:
+`SELECT`, `PEPPERX.SELECT`, `HELLO`, and the subscribe and unsubscribe commands. You may still pipeline them; each costs one
+more round trip between Warden and the node. `MULTI`, `EXEC`, and `DISCARD` do not change the container, so the commands that
+read or write keys, and the next `MULTI`, do not wait for their answers. Any other command behind them does (`PING`,
+`COPY`, a script, a command that Warden refuses), as does an `EXEC` or `DISCARD` of a transaction with a script or a refused
+command. At most 8 scripts of a connection are on their way to the node at once, outside `MULTI`; the next one is checked when
+one of them has answered, so that a pipeline of scripts stops soon after a permission is revoked. At `EXEC`, Warden checks
+every queued command again; if one is no longer permitted, nothing runs and the answer is `-EXECABORT`.
+If a node's answer leaves the state in doubt, Warden closes the connection. While no container is selected, the node
+connection is on a name that no container has, never on a database of the node itself, and commands that need a container answer `-NOPERM no container is selected ...`.
 
 ### Permissions
 

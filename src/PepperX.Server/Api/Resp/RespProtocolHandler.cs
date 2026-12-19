@@ -155,6 +155,7 @@ namespace PepperX.Server.Api.Resp
         private readonly RespSettings _RespSettings;
         private readonly IDataTypeEngine _Engine;
         private readonly MemoryStore? _Store;
+        private int _ScopeLimitWarned = 0;
         private readonly LoggingModule? _Logging;
         private readonly string _NodeId;
         private readonly RespCommandTable _Table;
@@ -986,6 +987,7 @@ namespace PepperX.Server.Api.Resp
                 case BlockingOutcomeEnum.UnblockedError:
                     return CommandReply.Error("UNBLOCKED client unblocked via CLIENT UNBLOCK");
                 case BlockingOutcomeEnum.Cancelled:
+                    state.LeftWhileBlocked = state.Closing.IsCancellationRequested;
                     return NoReply;
                 default:
                     if (command.Name == "TS.READ")
@@ -1126,6 +1128,12 @@ namespace PepperX.Server.Api.Resp
             if (!_ScriptContexts.TryGetValue(hash, out ScriptContext? context))
             {
                 context = ScriptContext.Parse(json);
+                int slots = _Scripts!.Service.Admission.MaxConcurrent;
+                if (slots > 1 && (context.MaxConcurrent == 0 || context.MaxConcurrent >= slots) && Interlocked.Exchange(ref _ScopeLimitWarned, 1) == 0)
+                {
+                    _Logging?.Warn("[RespProtocolHandler] a proxy lets one scope run " + (context.MaxConcurrent == 0 ? "any number of" : context.MaxConcurrent.ToString(CultureInfo.InvariantCulture)) + " scripts at once, and this node runs " + slots + " in all (Resp.Scripting.MaxConcurrent). One scope gets at most " + (slots - 1) + ", so that another can run one. Lower the proxy's limit or raise the node's");
+                }
+
                 if (_ScriptContexts.Count >= _MaxScriptContexts) _ScriptContexts.Clear();
                 _ScriptContexts[hash] = context;
             }
@@ -1452,9 +1460,14 @@ namespace PepperX.Server.Api.Resp
         {
             try { state.Closing.Cancel(); } catch (ObjectDisposedException) { }
             _PubSub.UnsubscribeAll(state);
-            state.Transaction.Reset();
-            state.Queued.Clear();
             state.Outbound?.Close();
+            state.ScriptReplies?.Release();
+        }
+
+        private void ReleaseConnection(RespConnectionState state)
+        {
+            // Its last command has run, and that may have been a SUBSCRIBE or a WATCH.
+            ResetConnection(state);
             state.ScriptReplies?.Release();
         }
 
@@ -1533,14 +1546,14 @@ namespace PepperX.Server.Api.Resp
             return new ByteArrayMemoryList(args);
         }
 
-        private RespCommandQueue StartQueue(Guid clientGuid)
-        {
-            return _Queues.GetOrAdd(clientGuid, _ => new RespCommandQueue());
-        }
-
         private void Drain(Guid clientGuid)
         {
-            if (!_Queues.TryGetValue(clientGuid, out RespCommandQueue? queue) || queue.IsEmpty || !queue.TryEnter()) return;
+            if (_Queues.TryGetValue(clientGuid, out RespCommandQueue? queue)) Drain(clientGuid, queue);
+        }
+
+        private void Drain(Guid clientGuid, RespCommandQueue queue)
+        {
+            if (queue.IsEmpty || !queue.TryEnter()) return;
             // Runs on the read loop's thread until a command waits; the read loop then goes back to reading.
             Task drain = DrainAsync(clientGuid, queue);
             if (!drain.IsCompleted) _ = drain.ContinueWith(t => _Logging?.Warn("[RespProtocolHandler] drain failed: " + t.Exception?.GetBaseException().Message), TaskContinuationOptions.OnlyOnFaulted);
@@ -1558,15 +1571,22 @@ namespace PepperX.Server.Api.Resp
             AttachOutbound(state);
             _States[e.GUID] = state;
             _Statistics.RecordConnection();
-            StartQueue(e.GUID);
+            _Queues[e.GUID] = new RespCommandQueue(state);
             PepperXTelemetry.RespConnectionOpened();
             _Analytics?.Recorder.ConnectionOpened(AnalyticsProtocolEnum.Resp);
         }
 
         private void OnClientDisconnected(object? sender, ClientDisconnectedEventArgs e)
         {
-            if (_States.TryRemove(e.GUID, out RespConnectionState? closed)) CloseConnection(closed);
+            // The queue first: closing the connection wakes a blocked command, and then its drainer has to know. Commands that
+            // were received and do not wait still run, on this connection's state, and the last drainer releases it.
             if (_Queues.TryRemove(e.GUID, out RespCommandQueue? queue)) queue.Complete();
+            if (_States.TryRemove(e.GUID, out RespConnectionState? closed)) CloseConnection(closed);
+            if (queue != null && queue.TryFinish()) ReleaseConnection(queue.State);
+
+            // The listener raises this after the connection's last requests, but should a command be added after the queue
+            // left the list, no read would start its drainer: either this or Enqueue starts it.
+            if (queue != null) Drain(e.GUID, queue);
             PepperXTelemetry.RespConnectionClosed();
             _Analytics?.Recorder.ConnectionClosed(AnalyticsProtocolEnum.Resp);
         }
@@ -1601,8 +1621,9 @@ namespace PepperX.Server.Api.Resp
             // Queued behind the connection's earlier commands, so their replies leave first; the drain writes the
             // error and closes the connection.
             e.Handled = true;
-            if (_States.TryGetValue(e.ClientGUID, out RespConnectionState? errored)) errored.ProtocolError = e.Message;
-            StartQueue(e.ClientGUID).Add(ProtocolErrorMarker);
+            if (!_Queues.TryGetValue(e.ClientGUID, out RespCommandQueue? queue)) return;
+            queue.State.ProtocolError = e.Message;
+            queue.Add(ProtocolErrorMarker);
             Drain(e.ClientGUID);
         }
 
@@ -1610,17 +1631,16 @@ namespace PepperX.Server.Api.Resp
         {
             if (args.Count == 0) return;
             _Statistics.RecordBytes(size, 0);
-            RespConnectionState? state;
-            if (_States.TryGetValue(clientGuid, out state))
-            {
-                state.BytesIn += size;
-                if (_Analytics != null && _Analytics.Recorder.Enabled) (state.Analytics ??= new RespAnalyticsState()).Arrived(args, Stopwatch.GetTimestamp(), size);
-            }
+            if (!_Queues.TryGetValue(clientGuid, out RespCommandQueue? queue)) return;
+            RespConnectionState state = queue.State;
+            state.BytesIn += size;
+            if (_Analytics != null && _Analytics.Recorder.Enabled) (state.Analytics ??= new RespAnalyticsState()).Arrived(args, Stopwatch.GetTimestamp(), size);
 
             // Commands are queued and run by one drainer per connection (RespCommandQueue), started by the read
             // loop once the read's requests are parsed: replies leave in the order the commands arrived, as the
             // protocol requires, and a command that waits never stops the connection from being read.
-            StartQueue(clientGuid).Add(args);
+            queue.Add(args);
+            if (queue.Completed) Drain(clientGuid, queue);
         }
 
         private async Task DrainAsync(Guid clientGuid, RespCommandQueue queue)
@@ -1631,7 +1651,7 @@ namespace PepperX.Server.Api.Resp
             // complete synchronously (so no reply waits behind a slow or blocking command), and before commands
             // that write to the connection themselves (subscribe confirmations, queued pub/sub output).
             ArrayBufferWriter<byte> output = queue.Output;
-            RespConnectionState? state = null;
+            RespConnectionState state = queue.State;
             while (true)
             {
                 while (queue.TryTake(out List<byte[]> args))
@@ -1642,7 +1662,6 @@ namespace PepperX.Server.Api.Resp
                         output = new ArrayBufferWriter<byte>(4096);
                         queue.Output = output;
                     }
-                    state = _States.GetOrAdd(clientGuid, _ => new RespConnectionState { Id = Interlocked.Increment(ref _NextClientId), ClientGuid = clientGuid });
 
                     if (ReferenceEquals(args, ProtocolErrorMarker))
                     {
@@ -1650,7 +1669,7 @@ namespace PepperX.Server.Api.Resp
                         RespReplyWriter.Write(output, CommandReply.Error("ERR " + (state.ProtocolError ?? "Protocol error")), state.Resp3);
                         Flush(state, output);
                         if (state.Outbound != null) await state.Outbound.DrainAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-                        try { _Listener?.DisconnectClientByGuid(clientGuid); } catch (Exception) { }
+                        EndDrain(clientGuid, queue);
                         return;
                     }
 
@@ -1739,8 +1758,13 @@ namespace PepperX.Server.Api.Resp
                     {
                         // The client is gone, or the reply cannot be finished. The client may have a part of it, so nothing can follow.
                         output.ResetWrittenCount();
-                        queue.Complete();
-                        try { _Listener?.DisconnectClientByGuid(clientGuid); } catch (Exception) { }
+                        EndDrain(clientGuid, queue);
+                        return;
+                    }
+
+                    if (state.LeftWhileBlocked)
+                    {
+                        EndDrain(clientGuid, queue);
                         return;
                     }
 
@@ -1756,16 +1780,17 @@ namespace PepperX.Server.Api.Resp
                     if (state.CloseRequested)
                     {
                         if (state.Outbound != null) await state.Outbound.DrainAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-                        try { _Listener?.DisconnectClientByGuid(clientGuid); } catch (Exception) { }
+                        EndDrain(clientGuid, queue);
                         return;
                     }
                 }
 
-                if (state != null && (output.WrittenCount > 0 || (state.Analytics != null && state.Analytics.Count > 0))) Flush(state, output);
+                if (output.WrittenCount > 0 || (state.Analytics != null && state.Analytics.Count > 0)) Flush(state, output);
 
                 // Release, then look again: a request queued after the last TryTake but before the release would
                 // otherwise wait for the next read.
                 queue.Exit();
+                if (queue.TryFinish()) ReleaseConnection(state);
                 if (queue.IsEmpty || !queue.TryEnter()) return;
             }
         }
@@ -1815,6 +1840,14 @@ namespace PepperX.Server.Api.Resp
             if (output.WrittenCount <= state.Outbound.LimitBytes) return;
             Flush(state, output);
             throw new OperationCanceledException();
+        }
+
+        private void EndDrain(Guid clientGuid, RespCommandQueue queue)
+        {
+            queue.Stop();
+            try { _Listener?.DisconnectClientByGuid(clientGuid); } catch (Exception) { }
+            queue.Exit();
+            if (queue.TryFinish()) ReleaseConnection(queue.State);
         }
 
         private void Flush(RespConnectionState state, ArrayBufferWriter<byte> output)

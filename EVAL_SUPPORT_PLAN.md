@@ -792,7 +792,7 @@ Add one node command, `PEPPERX.SCRIPTCONTEXT <json>`, in the style of `PEPPERX.S
 
 Audit each management command, and each denied script. A script can hide a denial with `pcall`, so Warden cannot rely on
 the reply. The node counts denials on the connection. After a script run with a context that excludes any command, Warden
-sends a pipelined `PEPPERX.SCRIPTDENIALS` and reads up to 32 distinct command names since the last call. Warden audits
+sends a pipelined `PEPPERX.SCRIPTDENIALS` and reads up to 32 distinct command names since the last call, and the number of other refusals as `*`. Warden audits
 them with the script's SHA. It skips this call for principals allowed every command, which is the common case.
 
 Record the SHA and size of scripts, never `ARGV` values. Store the source of `FUNCTION LOAD` only if a Warden setting asks
@@ -1309,7 +1309,7 @@ Status: In progress · Depends on: E7, E8, E9 · Size: XL
 - [x] E10.4 `RespSessionHandler`: lazy context, swallowed replies, refresh, and fail closed.
 - [x] E10.5 Channel prefix, scopes, error text, audit, settings, and per-tenant limits.
 - [x] E10.6 Tenant deletion removes the tenant's scripts and libraries.
-- [ ] E10.7 A review by someone who did not write it.
+- [x] E10.7 A review by someone who did not write it.
 
 Acceptance: the generated "inside equals direct" test passes for every command and role; the breach suite finds no
 cross-tenant access; BullMQ runs for two tenants at once with the same queue name.
@@ -1340,6 +1340,56 @@ Log:
   - Not tested: clean-up of a deleted tenant on several nodes, the 503 answers when that clean-up fails, the cost in speed.
   - Older than this work: a tenant without a database 0 must send `SELECT` before its first command. ioredis and BullMQ do not.
 - With scripts off by default, the affected suites gave 367 passed, 0 failed, 9 skipped (at `35e0665d`; the default was changed back).
+- 2026-12-16 to 18, four independent reviews (E10.7). Every finding is fixed, each with a test that failed before, except where noted.
+  The fixes of the fourth round have not been reviewed again.
+  - Older than scripting, and published in 0.3.0: Warden's view of a connection follows the node's answers; JSON and inline commands that
+    the node could read differently; commands behind the wait of a client that left ran in database 0 of the node; `429` from 30 requests on.
+  - First review (`bc8ff405`, `5a3a0f27`): audit events in batches; script changes in a `MULTI` are recorded whatever becomes of it;
+    `PEPPERX.SCRIPTDENIALS` ends with `*`; one scope leaves a slot for others; a deleted tenant is disabled first, and its scripts go last.
+  - Speed (`b6b49c26`): commands behind `MULTI`, `EXEC`, and `DISCARD` do not wait. 20 transactions per write: 9,575 per second before,
+    173,410 after; 181,715 before the state fix.
+  - Second review (`80acea19`): audit limits are charged to the caller, never to a tenant that was only named; `EXEC` checks queued commands
+    again; at most 8 scripts run ahead of a permission change; WebSocket replies with keys that differ in case; a failed delete does not
+    enable a tenant again.
+  - Third review (`233d9ce9`, `9d9e8f88`, `031887d1`): the audit queue is divided by tenant and then by caller (60 of 60 denials keep their
+    details in another tenant's flood, 24 before), with a model test (2,000 random runs); failures name the key or user; records wait
+    while the database takes no writes (0 of 5 kept before, 5 after); `401` for expired and revoked tokens; a drain answers what was read.
+  - Fourth review, of `08ec3be2` (2026-12-18): fit to merge with conditions. It held: about 1,050 random pipelines, none in database 0 of
+    the node, another tenant, or a refused database; no event forged into another audit share; `*` reaches the audit. Fixed:
+    - A client that sent more behind a wait and then hung up was not noticed, and what it sent ran (3 of 3; 50 such clients left 50 node
+      connections). Warden reads on until the answer comes (`WardenRespState.LeftAfterMore`). 0.3.0 has it.
+    - After 100 different denials of a caller in 5 s, further ones were merged and kept the first one's path, so a Viewer's refused delete
+      of `payroll` was nowhere. Different events are no longer merged; without room they are counted (`WardenAuditShares.Distinct`).
+    - One tenant's unread downloads held all of a node's `maxParallelRequests` (another tenant's `GET` timed out after 20 s, 3 of 3). A
+      tenant now holds at most half, on all nodes of a replica together (`WardenRestEndToEnd.TenantShare`). 0.3.0 has it.
+    - Summaries did not count toward the audit queue's bound (7,501 units against a bound of 1,125 in `WardenAuditShares.Summaries`).
+    - A command queued after its connection closed would never be drained. The listener raises both events on one loop, so no test can
+      fail first; `T-BLK-13D` guards the outcome.
+    - A `DBSIZE` beside a 60-script `EXEC` waits for the `EXEC`, which holds its container and ends at the shared `MaxDurationMs` (5 s
+      through Warden; 25 scripts ran, 35 were stopped). Other tenants answered in 0 to 5 ms. Expected, as documented.
+    - Then, by decision: one Viewer's flood of different refused targets wrote a row each (100,867 in 30 s in `WardenAuditCallers`).
+      A caller with more than 100 refusals in 5 s is now throttled: `429` unevaluated, counted in one record per throttle
+      (`WardenAuditShares.Throttle` and `.Throttled`, `audit.throttle*`). In the reviewer's hide scenario noise-0 to noise-100 are
+      recorded one by one, and noise-101 to 109, the decoy, and `payroll` get `429` and one record that counts 11. The tenant share is a
+      setting, `backend.tenantShare` (`WardenRestEndToEnd.TenantShareSetting`).
+    - The review of `75abb8e0` found the share and the RESP wait at fault. Fixed: a client that leaves in a later wait of one pipeline
+      (`WardenRespState.LeftInLaterWait`), a slot that stayed taken when the request ended before it was taken, slots that expired under
+      running downloads, and requests refused over the share after they had changed something (`WardenTenantShares`).
+    - The second review found that a `GET /` freed the slots of running requests, because Switchboard's listeners do not count it. Fixed:
+      slots without a report are freed only after Switchboard dropped a report, never by or for a request that is not counted, and a
+      request that had its slot is not refused later (`WardenTenantShares.RootRequests`, `ListBucketsLoop`, `ListBucketsFlood`, `Counted`).
+    - A tenant that aborted uploads cut every tenant off from the node: Switchboard 7.6.1 can count an upload whose client left as a
+      failure of the node, and ejects it after five in a row. Warden now turns that ejection off (`WardenTenantShares.AbortedUploads`). A
+      node that passes its health check but fails its requests therefore stays in rotation. To use the ejection, Warden would need
+      Switchboard to not count a failed read of the client's body, nor 5xx answers.
+  - Open: an attempt over the rate limit on a key without a recent failure has no tenant in its record; a flood on one key can merge the
+    attempts of another address on it; callers of a tenant with 20 or more script changes waiting wait when their tenant's share is full;
+    the audit queue's bound grows by 300 units for each share that floods at once, two shares per tenant; the throttle counts on each
+    replica, so a caller spread over replicas has its 100 refusals on each; a caller that keeps being refused below the threshold still
+    writes up to 100 records every 5 s; a tenant's default share is half of one node's limit whatever the number of nodes, and a slot whose
+    completion report Switchboard dropped comes back only when its listener serves no other request, and that of a `GET /` or `HEAD /` only
+    with a restart, because Switchboard's listeners do not count those two (Switchboard has no other signal that a request without a report
+    ended); `EnableAsync` of a tenant is not atomic; one early hang of `WardenRespState` is unexplained.
 
 ### E11. Shared path
 

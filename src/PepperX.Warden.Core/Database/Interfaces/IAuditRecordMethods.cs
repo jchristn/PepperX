@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Core.Database.Interfaces
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Models;
@@ -23,6 +24,15 @@ namespace PepperX.Warden.Core.Database.Interfaces
         /// <returns>The stored record. Never null.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="record"/> is null.</exception>
         Task<AuditRecord> CreateAsync(AuditRecord record, CancellationToken token = default);
+
+        /// <summary>
+        /// Insert several records in one transaction: all of them, or none.
+        /// </summary>
+        /// <param name="records">Records.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="records"/> is null.</exception>
+        Task CreateManyAsync(IReadOnlyList<AuditRecord> records, CancellationToken token = default);
 
         /// <summary>
         /// Read a record by ID within a tenant.

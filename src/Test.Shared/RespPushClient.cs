@@ -150,7 +150,17 @@ namespace Test.Shared
                 ms.Write(a, 0, a.Length);
                 WriteAscii(ms, "\r\n");
             }
-            byte[] frame = ms.ToArray();
+            await SendRawAsync(ms.ToArray()).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Send bytes as they are, for example an inline command.
+        /// </summary>
+        /// <param name="frame">Bytes.</param>
+        /// <returns>Task.</returns>
+        public async Task SendRawAsync(byte[] frame)
+        {
+            if (frame == null) throw new ArgumentNullException(nameof(frame));
             await _WriteGate.WaitAsync().ConfigureAwait(false);
             try
             {

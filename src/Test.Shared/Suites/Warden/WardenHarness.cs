@@ -273,7 +273,7 @@ namespace Test.Shared.Suites.Warden
             {
                 for (int i = 0; i < o.NodeCount; i++)
                 {
-                    RestTestServer node = await RestTestServer.StartAsync(TestTargetEnum.Memory, true, true, true, true, s =>
+                    RestTestServer node = await RestTestServer.StartAsync(o.NodeTarget, true, true, true, true, s =>
                     {
                         s.S3.BehindWarden = true;
                         s.Resp.ProxyProtocol.Enabled = true;

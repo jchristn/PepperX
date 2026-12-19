@@ -21,6 +21,8 @@ namespace PepperX.Warden.Server.DataPlane
     {
         private static readonly string[] _Methods = new string[] { "GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS" };
 
+        private const int _MinRequestsThreshold = 1024;
+
         /// <summary>
         /// Build the settings: listeners, an in-memory store, and everything Warden does itself switched off
         /// (management API, request and TCP history, management history, analytics).
@@ -260,8 +262,17 @@ namespace PepperX.Warden.Server.DataPlane
                 origin.HealthCheckRules.TimeoutMs = Math.Min(origin.HealthCheckRules.TimeoutMs, backend.HealthCheckIntervalMs);
             }
 
+            // Only the health checks take a node out of rotation. Switchboard would also do so after 5 failed requests in a row,
+            // for 30 seconds to 5 minutes, and a tenant can cause those: an upload whose client leaves can count as a failure
+            // of the node, and so does a 5xx answer. Every surface follows the REST origin, so all tenants lost the node.
+            origin.MaxFailures = 0;
+
             // For a TCP origin the limit counts open connections (Switchboard's default is 10 per node).
             origin.MaxParallelRequests = type == OriginTypeEnum.Http ? backend.MaxParallelRequests : backend.MaxTcpConnections;
+
+            // Requests beyond the limit wait; only beyond this many, running and waiting together, are they refused with 429.
+            // Switchboard's default is 30, less than MaxParallelRequests, so that nothing ever waited.
+            origin.RateLimitRequestsThreshold = (int)Math.Min(Int32.MaxValue, Math.Max(_MinRequestsThreshold, origin.MaxParallelRequests * 4L));
             return origin;
         }
 
