@@ -59,6 +59,11 @@ namespace PepperX.Server.Api.Websockets
         internal string? AnalyticsOperation { get; set; } = null;
 
         /// <summary>
+        /// The body that <see cref="Result"/> was read from, whose scripts count until the response is sent; never serialized.
+        /// </summary>
+        internal PepperX.Core.Services.CommandJson? Replies { get; set; } = null;
+
+        /// <summary>
         /// Container of the request, for analytics; never serialized.
         /// </summary>
         internal string? AnalyticsContainer { get; set; } = null;

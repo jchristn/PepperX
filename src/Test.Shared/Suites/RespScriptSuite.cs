@@ -702,7 +702,7 @@ a CONFIG SET notify-keyspace-events """"
             ScriptAdmission admission = new ScriptAdmission(4, 1000);
             ScriptReplyMemory replies = new ScriptReplyMemory();
             ScriptSlot slot = await admission.EnterAsync("a", 0, 100, TimeSpan.Zero, token).ConfigureAwait(false);
-            replies.Add(admission, 950);
+            replies.Add(admission, "a", 950);
             slot.Dispose();
             Task<ScriptSlot> next = admission.EnterAsync("a", 0, 100, TimeSpan.Zero, token);
             await Task.Delay(50, token).ConfigureAwait(false);

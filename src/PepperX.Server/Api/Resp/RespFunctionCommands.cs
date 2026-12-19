@@ -76,7 +76,7 @@ namespace PepperX.Server.Api.Resp
                         return await ListAsync(access, args, limits, MemoryOf(state), token).ConfigureAwait(false);
                     case "function|dump":
                         byte[] payload = FunctionPayload.Encode((await service.Functions.CurrentAsync(access.Scope, token).ConfigureAwait(false)).Libraries.Values);
-                        MemoryOf(state).Add(service.Admission, payload.Length);
+                        MemoryOf(state).Add(service.Admission, access.Scope, payload.Length);
                         return CommandReply.Bulk(payload);
                     default:
                         FunctionCatalog current = await service.Functions.CurrentAsync(access.Scope, token).ConfigureAwait(false);
@@ -165,7 +165,7 @@ namespace PepperX.Server.Api.Resp
                         else if (Is(args[3], "replace")) policy = FunctionRestorePolicyEnum.Replace;
                         else if (!Is(args[3], "append")) throw new CommandException("ERR Wrong restore policy given, value should be either FLUSH, APPEND or REPLACE.");
                     }
-                    List<FunctionLibrary> restored = await service.Functions.DecodeAsync(args[2], limits, memory, service.Admission, token).ConfigureAwait(false);
+                    List<FunctionLibrary> restored = await service.Functions.DecodeAsync(args[2], limits, memory, service.Admission, access.Scope, token).ConfigureAwait(false);
                     return new FunctionEdit(CommandReply.Ok, catalog => FunctionService.Restored(catalog, restored, policy));
                 default:
                     throw new ArgumentOutOfRangeException(nameof(name));
@@ -216,7 +216,7 @@ namespace PepperX.Server.Api.Resp
                 {
                     foreach (string name in library.FunctionNames) functions.Add(Map("name", CommandReply.Bulk(name), "description", CommandReply.Nil, "flags", CommandReply.SetOf(new List<CommandReply>())));
                 }
-                memory.Add(access.Service.Admission, library.Size);
+                memory.Add(access.Service.Admission, access.Scope, library.Size);
                 foreach (ScriptDefinition script in library.Functions.Values)
                 {
                     FunctionDefinition function = script.Function!;

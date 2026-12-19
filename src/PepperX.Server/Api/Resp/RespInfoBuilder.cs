@@ -275,6 +275,8 @@ namespace PepperX.Server.Api.Resp
             Line(sb, "used_memory_functions", functions.Bytes.ToString(CultureInfo.InvariantCulture));
             Line(sb, "used_memory_scripts", cached.ToString(CultureInfo.InvariantCulture));
             Line(sb, "used_memory_scripts_human", Human(cached));
+            Line(sb, "script_unread_reply_bytes", (scripts != null ? scripts.Admission.Unread.TotalBytes : 0).ToString(CultureInfo.InvariantCulture));
+            Line(sb, "script_unread_replies_closed", (scripts != null ? scripts.Admission.Unread.Closed : 0).ToString(CultureInfo.InvariantCulture));
             Line(sb, "maxmemory", max.ToString(CultureInfo.InvariantCulture));
             Line(sb, "maxmemory_human", Human(max));
             Line(sb, "maxmemory_policy", policy);

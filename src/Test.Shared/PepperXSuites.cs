@@ -256,6 +256,7 @@ namespace Test.Shared
                     RespFlushSuite.Build(),
                     TestTarget.Retarget(RespTransactionSuite.Build(), TestTargetEnum.Memory, RespTransactionSuite.MemorySkips),
                     RespScriptSuite.Build(),
+                    RespUnreadReplySuite.Build(),
                     TestTarget.Retarget(RespScriptSuite.Build(), TestTargetEnum.Memory, RespScriptSuite.MemorySkips),
                     RespScriptContextSuite.Build(),
                     TestTarget.Retarget(RespScriptContextSuite.Build(), TestTargetEnum.Memory, RespScriptContextSuite.MemorySkips),

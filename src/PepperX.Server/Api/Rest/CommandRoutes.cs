@@ -3,6 +3,7 @@ namespace PepperX.Server.Api.Rest
     using System;
     using System.Collections.Generic;
     using System.Text.Json;
+    using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core;
     using PepperX.Core.DataTypes;
@@ -105,7 +106,7 @@ namespace PepperX.Server.Api.Rest
                 }
                 using (reply)
                 {
-                    return await SendJsonAsync(request, reply.Json).ConfigureAwait(false);
+                    return await SendJsonAsync(request, reply).ConfigureAwait(false);
                 }
             });
         }
@@ -129,7 +130,7 @@ namespace PepperX.Server.Api.Rest
                 }
                 using (result)
                 {
-                    return await SendJsonAsync(request, result.Json).ConfigureAwait(false);
+                    return await SendJsonAsync(request, result).ConfigureAwait(false);
                 }
             });
         }
@@ -160,11 +161,22 @@ namespace PepperX.Server.Api.Rest
             if (denials != null) request.Http.Response.Headers.Add(ScriptDenialEntry.Header, ScriptDenialEntry.TakeJson(denials));
         }
 
-        private static async Task<object> SendJsonAsync(ApiRequest request, byte[] json)
+        private static async Task<object> SendJsonAsync(ApiRequest request, CommandJson body)
         {
             request.Http.Response.StatusCode = 200;
             request.Http.Response.ContentType = Constants.JsonContentType;
-            await request.Http.Response.Send(json, request.CancellationToken).ConfigureAwait(false);
+            using (CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(request.CancellationToken))
+            using (ReplyStream stream = new ReplyStream(body.Json, "REST client " + request.Http.Request.Source.IpAddress + ":" + request.Http.Request.Source.Port, stop))
+            {
+                if (!body.BeginSend(stream, body.Json.Length))
+                {
+                    await request.Http.Response.Send(body.Json, request.CancellationToken).ConfigureAwait(false);
+                    return null!;
+                }
+                // Without this the server keeps the connection of a response that was cut, and the client waits for the rest.
+                request.Http.Response.Headers["Connection"] = "close";
+                await request.Http.Response.Send(body.Json.Length, stream, stop.Token).ConfigureAwait(false);
+            }
             return null!;
         }
 

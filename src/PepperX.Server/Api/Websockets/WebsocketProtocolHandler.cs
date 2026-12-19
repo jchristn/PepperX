@@ -274,6 +274,10 @@ namespace PepperX.Server.Api.Websockets
                 {
                     response = await HandleAsync(clientGuid, data).ConfigureAwait(false);
                     string json = _Serializer.SerializeJson(response, false) ?? "{}";
+                    // The replies of scripts count until the client has taken the message: as text of two bytes a character, as the
+                    // UTF-8 that is sent, and as the result.
+                    WatsonWsServer? server = _Server;
+                    if (response.Replies != null && server != null) response.Replies.BeginSend(new WsReplyReceiver(server, clientGuid), json.Length * 3L + response.Replies.Json.Length);
                     // Analytics (M25.2): first byte when the response is serialized and the send begins; total when
                     // the send returns.
                     long firstTs = Stopwatch.GetTimestamp();
@@ -291,6 +295,7 @@ namespace PepperX.Server.Api.Websockets
                 }
                 finally
                 {
+                    response?.Replies?.Dispose();
                     // A subscription's notifications start only after its Subscribe reply has been sent, so a
                     // client always learns the SubscriptionId before the first event that carries it.
                     if (response?.Result is WsSubscriptionResponse started && _PendingStarts.TryRemove(started.SubscriptionId, out TaskCompletionSource<bool>? gate))
@@ -493,10 +498,7 @@ namespace PepperX.Server.Api.Websockets
                     command.KeyBase64 = null;
                     try
                     {
-                        using (CommandJson reply = await RequireDataTypes().ExecuteJsonAsync(RequireContainer(request), command, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false))
-                        {
-                            return Ok(request, DataTypeService.ToElement(reply.Json));
-                        }
+                        return Keep(request, await RequireDataTypes().ExecuteJsonAsync(RequireContainer(request), command, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false));
                     }
                     finally
                     {
@@ -509,10 +511,7 @@ namespace PepperX.Server.Api.Websockets
                     TransactionRequest transaction = BindCommand<TransactionRequest>(request.Body) ?? new TransactionRequest();
                     try
                     {
-                        using (CommandJson result = await RequireDataTypes().TransactionJsonAsync(RequireContainer(request), transaction, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false))
-                        {
-                            return Ok(request, DataTypeService.ToElement(result.Json));
-                        }
+                        return Keep(request, await RequireDataTypes().TransactionJsonAsync(RequireContainer(request), transaction, CommandSourceEnum.WebSocket, ct).ConfigureAwait(false));
                     }
                     finally
                     {
@@ -910,6 +909,22 @@ namespace PepperX.Server.Api.Websockets
         {
             if (String.IsNullOrEmpty(request.Key)) throw new ArgumentException("Key (the backup id) is required.");
             return request.Key;
+        }
+
+        // The reply of a command or transaction. The replies of scripts in it count until it has been sent.
+        private static WsResponseEnvelope Keep(WsRequestEnvelope request, CommandJson replies)
+        {
+            try
+            {
+                WsResponseEnvelope response = Ok(request, DataTypeService.ToElement(replies.Json));
+                response.Replies = replies;
+                return response;
+            }
+            catch (Exception)
+            {
+                replies.Dispose();
+                throw;
+            }
         }
 
         private static WsResponseEnvelope Ok(WsRequestEnvelope request, object? result, int statusCode = 200)

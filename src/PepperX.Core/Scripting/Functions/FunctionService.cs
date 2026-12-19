@@ -210,10 +210,11 @@ namespace PepperX.Core.Scripting.Functions
         /// <param name="limits">Limits.</param>
         /// <param name="memory">Counts the libraries until the command has ended.</param>
         /// <param name="owner">Owner of that memory.</param>
+        /// <param name="scope">Scope of the caller.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Libraries, which have different names and functions.</returns>
         /// <exception cref="CommandException">The payload or a library is not valid.</exception>
-        internal async Task<List<FunctionLibrary>> DecodeAsync(byte[] payload, ScriptLimits limits, ScriptReplyMemory memory, ScriptAdmission owner, CancellationToken token)
+        internal async Task<List<FunctionLibrary>> DecodeAsync(byte[] payload, ScriptLimits limits, ScriptReplyMemory memory, ScriptAdmission owner, string scope, CancellationToken token)
         {
             List<FunctionLibrary> libraries = new List<FunctionLibrary>();
             HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
@@ -230,7 +231,7 @@ namespace PepperX.Core.Scripting.Functions
                 bytes += library.Size;
                 if (bytes > _Settings.MaxCacheBytes) throw NoRoom();
                 if (library.Size > owner.Memory.Capacity - owner.Memory.ReservedBytes) throw new CommandException("ERR the scripts of this node use too much memory to restore the libraries now; try again");
-                memory.Add(owner, library.Size);
+                memory.Add(owner, scope, library.Size);
                 libraries.Add(library);
             }
             FunctionCatalog together = new FunctionCatalog(0, Array.Empty<FunctionLibrary>(), libraries);

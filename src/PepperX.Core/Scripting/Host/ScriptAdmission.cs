@@ -42,6 +42,9 @@ namespace PepperX.Core.Scripting.Host
         /// <summary>Memory of all scripts.</summary>
         internal LuaMemoryPool Memory { get; }
 
+        /// <summary>Replies that are being sent. They do not count toward <see cref="Memory"/>, and may take as much again.</summary>
+        internal UnreadReplies Unread { get; }
+
         #endregion
 
         #region Private-Members
@@ -67,6 +70,7 @@ namespace PepperX.Core.Scripting.Host
         {
             MaxConcurrent = maxConcurrent;
             Memory = new LuaMemoryPool(memoryBytes);
+            Unread = new UnreadReplies(() => memoryBytes);
         }
 
         #endregion

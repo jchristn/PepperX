@@ -257,6 +257,7 @@ namespace PepperX.Server.Api.Resp
             int states = Math.Max(Environment.ProcessorCount, _RespSettings.Scripting.MaxConcurrent);
             ScriptHost host = new ScriptHost(_Table, new RespScriptServer(this, _Server, _PubSub, logging), RespInfoBuilder.RedisVersion, states);
             _Scripts = new ScriptAccess(new ScriptService(host, _RespSettings.Scripting, db.Scripts, _ScriptCluster, db.Functions, storage));
+            _Scripts.Service.Admission.Unread.Log = (string message) => logging?.Warn("[RespProtocolHandler] " + message);
             // A script keeps its thread while it computes. With this many more threads at once, scripts cannot hold up the
             // commands of other clients, and the operating system divides the processors between them.
             ThreadPool.GetMinThreads(out int workers, out int completions);
@@ -1451,6 +1452,7 @@ namespace PepperX.Server.Api.Resp
                     CloseConnection(state);
                     try { _Listener?.DisconnectClientByGuid(guid); } catch (Exception) { }
                 },
+                "client " + state.Id + " (" + state.RemoteAddress + ")",
                 (string message) => _Logging?.Debug("[RespProtocolHandler] client " + state.Id + ": " + message));
             outbound.LimitBytes = _RespSettings.PubSubOutputBufferBytes;
             state.Outbound = outbound;
@@ -1732,6 +1734,14 @@ namespace PepperX.Server.Api.Resp
                         PepperXTelemetry.RecordResp(command, Stopwatch.GetElapsedTime(startTs).TotalSeconds, ok);
                     }
 
+                    // Sending can take as long as the client likes, and other scripts need the memory now.
+                    bool isUnread = false;
+                    if (state.ScriptReplies != null)
+                    {
+                        if (state.Outbound == null) AttachOutbound(state);
+                        isUnread = state.ScriptReplies.BeginSend(state.Outbound!, reply.Items == null && reply.Entries == null ? reply.Bytes?.Length ?? 0 : null);
+                    }
+
                     if (ReferenceEquals(reply, NoReply))
                     {
                         byte[]? raw = state.RawReply;
@@ -1768,9 +1778,15 @@ namespace PepperX.Server.Api.Resp
                         return;
                     }
 
-                    // The reply is in the output buffer, which has its own limit.
-                    state.ScriptReplies?.Release();
                     if (analytics != null) AnalyticsReplied(state, analytics, args, reply, unexpected, analyticsStart, analyticsBytesIn, directBytes + output.WrittenCount - analyticsWritten);
+
+                    if (isUnread)
+                    {
+                        // What is left of it can wait for the client as well.
+                        Flush(state, output);
+                        await state.Outbound!.EndTrackingAsync().ConfigureAwait(false);
+                        state.ScriptReplies!.Release();
+                    }
 
                     // QUIT releases subscriptions before its reply, so a later PUBSUB NUMSUB from another connection
                     // no longer counts this one (Redis frees the client right after writing the reply).
@@ -1795,11 +1811,10 @@ namespace PepperX.Server.Api.Resp
             }
         }
 
-        // Sends a long reply while it is rendered: its encoded form can be many times the limit of an array. The reply of a script is
-        // rendered whole: it counts toward the memory of all scripts until then, so it must not wait for its client.
+        // Sends a long reply while it is rendered: its encoded form can be many times the limit of an array.
         private bool TryRender(RespConnectionState state, ArrayBufferWriter<byte> output, CommandReply reply, ref int sent, ref int analyticsWritten)
         {
-            if ((reply.Items == null && reply.Entries == null) || (state.ScriptReplies != null && state.ScriptReplies.IsCounted))
+            if (reply.Items == null && reply.Entries == null)
             {
                 RespReplyWriter.Write(output, reply, state.Resp3);
                 return true;

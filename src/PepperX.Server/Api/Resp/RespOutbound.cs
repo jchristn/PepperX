@@ -2,10 +2,12 @@ namespace PepperX.Server.Api.Resp
 {
     using System;
     using System.Collections.Concurrent;
+    using System.Diagnostics;
     using System.IO;
     using System.Net.Sockets;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Scripting.Host;
     using PepperX.Core.Telemetry;
 
     /// <summary>
@@ -15,7 +17,7 @@ namespace PepperX.Server.Api.Resp
     /// frames never interleave. Queued bytes are bounded like Redis's pub/sub output buffer limit: a connection
     /// over <see cref="LimitBytes"/> is disconnected.
     /// </summary>
-    internal sealed class RespOutbound
+    internal sealed class RespOutbound : IReplyReceiver
     {
         #region Internal-Members
 
@@ -43,6 +45,18 @@ namespace PepperX.Server.Api.Resp
         /// Whether the connection was closed for exceeding the limit.
         /// </summary>
         internal bool Overflowed => Volatile.Read(ref _Overflowed) != 0;
+
+        /// <inheritdoc />
+        public string Label { get; }
+
+        /// <inheritdoc />
+        public TimeSpan SinceProgress => Stopwatch.GetElapsedTime(Volatile.Read(ref _Progress));
+
+        /// <inheritdoc />
+        public long SentBytes => Interlocked.Read(ref _Written) - Interlocked.Read(ref _TrackedFrom);
+
+        /// <inheritdoc />
+        public bool ReportsProgress => true;
 
         /// <summary>
         /// Largest write the queued writer makes when it joins queued frames. Clamped to 1 KiB to 4 MiB. Default 64 KiB.
@@ -76,6 +90,14 @@ namespace PepperX.Server.Api.Resp
         private int _Overflowed;
         private int _Closed;
         private int _CoalesceBytes = 65536;
+        // While a script's reply is sent, each part of this size shows that the client reads.
+        private const int _TrackedBytes = 65536;
+        private volatile bool _Tracks = false;
+        private long _Progress = 0;
+        private long _TrackedFrom = 0;
+        private long _Written = 0;
+        private long _Enqueued = 0;
+        private long _Dequeued = 0;
 
         #endregion
 
@@ -86,9 +108,11 @@ namespace PepperX.Server.Api.Resp
         /// </summary>
         /// <param name="resolve">Returns the connection's socket.</param>
         /// <param name="disconnect">Closes the connection.</param>
+        /// <param name="label">Name of the connection for the log.</param>
         /// <param name="log">Optional debug log.</param>
-        internal RespOutbound(Func<TcpClient?> resolve, Action disconnect, Action<string>? log)
+        internal RespOutbound(Func<TcpClient?> resolve, Action disconnect, string label, Action<string>? log)
         {
+            Label = label ?? throw new ArgumentNullException(nameof(label));
             _Resolve = resolve ?? throw new ArgumentNullException(nameof(resolve));
             _Disconnect = disconnect ?? throw new ArgumentNullException(nameof(disconnect));
             _Log = log;
@@ -160,9 +184,35 @@ namespace PepperX.Server.Api.Resp
                 }
                 return false;
             }
+            Interlocked.Add(ref _Enqueued, bytes.Length);
             _Queue.Enqueue(bytes);
             _Signal.Release();
             return true;
+        }
+
+        /// <inheritdoc />
+        public void StartTracking()
+        {
+            Interlocked.Exchange(ref _TrackedFrom, Interlocked.Read(ref _Written));
+            Volatile.Write(ref _Progress, Stopwatch.GetTimestamp());
+            _Tracks = true;
+        }
+
+        /// <inheritdoc />
+        public void Disconnect()
+        {
+            _ = Task.Run(_Disconnect);
+        }
+
+        /// <summary>
+        /// Wait until everything queued so far is written or the connection closes, and stop following what the client takes.
+        /// </summary>
+        /// <returns>Task.</returns>
+        internal async Task EndTrackingAsync()
+        {
+            long last = Interlocked.Read(ref _Enqueued);
+            while (Interlocked.Read(ref _Dequeued) < last && Volatile.Read(ref _Closed) == 0 && !Overflowed) await Task.Delay(5).ConfigureAwait(false);
+            _Tracks = false;
         }
 
         /// <summary>
@@ -207,7 +257,14 @@ namespace PepperX.Server.Api.Resp
                 _WriteGate.Wait();
                 try
                 {
+                    while (_Tracks && bytes.Length > _TrackedBytes)
+                    {
+                        stream.Write(bytes.Slice(0, _TrackedBytes));
+                        Wrote(_TrackedBytes);
+                        bytes = bytes.Slice(_TrackedBytes);
+                    }
                     stream.Write(bytes);
+                    Wrote(bytes.Length);
                 }
                 finally
                 {
@@ -218,6 +275,18 @@ namespace PepperX.Server.Api.Resp
             {
                 _Log?.Invoke("send failed: " + ex.Message);
             }
+        }
+
+        private void Wrote(int bytes)
+        {
+            Interlocked.Add(ref _Written, bytes);
+            if (_Tracks) Volatile.Write(ref _Progress, Stopwatch.GetTimestamp());
+        }
+
+        private void Dequeued(int bytes)
+        {
+            Interlocked.Add(ref _PendingBytes, -bytes);
+            Interlocked.Add(ref _Dequeued, bytes);
         }
 
         private async Task WriterLoopAsync()
@@ -252,7 +321,7 @@ namespace PepperX.Server.Api.Resp
                     TcpClient? client = _Client ??= _Resolve();
                     if (client == null || !client.Connected)
                     {
-                        Interlocked.Add(ref _PendingBytes, -taken);
+                        Dequeued(taken);
                         continue;
                     }
                     if (!client.NoDelay) client.NoDelay = true;
@@ -260,7 +329,14 @@ namespace PepperX.Server.Api.Resp
                     await _WriteGate.WaitAsync().ConfigureAwait(false);
                     try
                     {
+                        while (_Tracks && data.Length > _TrackedBytes)
+                        {
+                            await stream.WriteAsync(data.Slice(0, _TrackedBytes)).ConfigureAwait(false);
+                            Wrote(_TrackedBytes);
+                            data = data.Slice(_TrackedBytes);
+                        }
                         await stream.WriteAsync(data).ConfigureAwait(false);
+                        Wrote(data.Length);
                     }
                     finally
                     {
@@ -271,7 +347,7 @@ namespace PepperX.Server.Api.Resp
                 {
                     _Log?.Invoke("send failed: " + ex.Message);
                 }
-                Interlocked.Add(ref _PendingBytes, -taken);
+                Dequeued(taken);
             }
         }
 

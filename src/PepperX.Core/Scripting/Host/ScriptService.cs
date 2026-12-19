@@ -538,7 +538,7 @@ namespace PepperX.Core.Scripting.Host
                 }
                 outcome = OutcomeName(result.Outcome, control);
                 if (command.Batch != null && result.Outcome == ScriptOutcomeEnum.Killed && !control.IsDisconnected) command.Batch.IsKilled = true;
-                context.ScriptReplies?.Add(Admission, result.ReplyBytes);
+                context.ScriptReplies?.Add(Admission, context.Scripts!.Scope, result.ReplyBytes);
                 return result.Reply;
             }
             catch (ScriptLimitException e)
