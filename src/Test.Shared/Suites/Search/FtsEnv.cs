@@ -27,6 +27,9 @@ namespace Test.Shared.Suites.Search
         /// <summary>Durable engines.</summary>
         internal bool Durable { get; }
 
+        /// <summary>The services of node 1 (Durable), or null (Memory).</summary>
+        internal ServiceStack? Node { get; set; } = null;
+
         /// <summary>Container id.</summary>
         internal string ContainerId { get; set; } = "c-fts";
 
