@@ -14,11 +14,13 @@ WORKDIR /build
 # Project files first: restore is the slow step and only needs to rerun when dependencies change.
 COPY src/Directory.Build.props ./src/
 COPY src/PepperX.Core/PepperX.Core.csproj ./src/PepperX.Core/
+COPY src/PepperX.StorageNode.Core/PepperX.StorageNode.Core.csproj ./src/PepperX.StorageNode.Core/
 COPY src/PepperX.Server/PepperX.Server.csproj ./src/PepperX.Server/
 
 RUN dotnet restore src/PepperX.Server/PepperX.Server.csproj
 
 COPY src/PepperX.Core/ ./src/PepperX.Core/
+COPY src/PepperX.StorageNode.Core/ ./src/PepperX.StorageNode.Core/
 COPY src/PepperX.Server/ ./src/PepperX.Server/
 
 RUN dotnet publish src/PepperX.Server/PepperX.Server.csproj \

@@ -98,7 +98,7 @@ Version numbers are not changed by any item. A release item proposes a version a
 |---|---|---|---|---|
 | ST0 | Decisions and design review | | S | In progress |
 | ST1 | Driver registry: dispatch by `extents.storage_driver` | ST0 | M | Done on branch |
-| ST2 | Storage node service and image | ST0, ST26 | XL | Not started |
+| ST2 | Storage node service and image | ST0, ST26 | XL | Done on branch |
 | ST3 | Topology: storage nodes, volumes, failure domains, health | ST2 | L | Not started |
 | ST4 | Protection policies and container assignment | ST3 | M | Not started |
 | ST5 | Placement | ST3, ST4 | M | Not started |
@@ -716,7 +716,7 @@ Status: In progress · Depends on: none · Size: S
 - [x] ST0.2 Rewrite any section the answers change (2026-12-19; the replaced text is in the git history).
 - [x] ST0.3 Review the shard format and the write path with someone who did not write them; record the review in the
       Log.
-- [ ] ST0.4 Confirm the CRC32C type and throughput in .NET 10 with a throwaway benchmark; record numbers.
+- [x] ST0.4 Confirm the CRC32C type and throughput in .NET 10 with a throwaway benchmark; record numbers.
 
 Acceptance: every decision has an answer in the table, and the plan's text agrees with it.
 
@@ -728,6 +728,8 @@ Log:
 - 2026-12-19: the maintainer chose agents for the UX and DX reviews (ST25.1, ST26.1) and asked that building does not wait for a review of
   their documents (ST25.4). ST0.3: an agent that did not write the plan reviewed it in `design/storage/REVIEW.md` (8 Blockers, 13 Majors, 6
   Minors). What was done about each finding is in [Answers to the design review](#answers-to-the-design-review).
+- 2026-12-19 (Claude): ST0.4: `System.Numerics.BitOperations.Crc32C` uses the processor's instruction. On an Apple M5 Max one core does 8.6 GiB/s
+  over 1 MiB chunks, against 2.6 GiB/s for SHA-256, so SHA-256 is what costs.
 
 ### ST1. Driver registry: dispatch by `extents.storage_driver`
 
@@ -755,30 +757,34 @@ Log:
 
 ### ST2. Storage node service and image
 
-Status: Not started · Depends on: ST0 (D1, D2, D5), ST26 · Size: XL
+Status: Done on branch · Depends on: ST0 (D1, D2, D5), ST26 · Size: XL
 
-- [ ] ST2.1 Projects `src/PepperX.StorageNode.Core` and `src/PepperX.StorageNode.Server` in the solution; `Program.cs` thin, an
+- [x] ST2.1 Projects `src/PepperX.StorageNode.Core` and `src/PepperX.StorageNode.Server` in the solution; `Program.cs` thin, an
       instance-based `StorageNodeServer` host; Watson 8.
-- [ ] ST2.2 Shard writer: temp file per volume, streamed body, chunk CRC32C, footer, fsync, rename, directory fsync
+- [x] ST2.2 Shard writer: temp file per volume, streamed body, chunk CRC32C, footer, fsync, rename, directory fsync
       (reuse `DirectorySync` by moving it to a shared assembly or duplicating it with a note).
-- [ ] ST2.3 Routes: `PUT /v1/shards/{extentId}/{index}/{generation}` (streamed), `GET` with `Range`, `HEAD`, `DELETE`,
+- [x] ST2.3 Routes: `PUT /v1/shards/{extentId}/{index}/{generation}` (streamed), `GET` with `Range`, `HEAD`, `DELETE`,
       `POST /v1/flush` (batched fsync), `GET /v1/inventory` (paged, `EnumerationResult<T>`), `POST /v1/verify`,
       `GET /v1/health`, `GET /v1/capacity`.
-- [ ] ST2.4 Local inventory: an in-memory index rebuilt from volume scans at start, kept current on every write and
+- [x] ST2.4 Local inventory: an in-memory index rebuilt from volume scans at start, kept current on every write and
       delete; volume label files with `StorageNodeId`.
-- [ ] ST2.5 Volume selection within the node when placement names the node, not the volume; reserved space; read-only
+- [x] ST2.5 Volume selection within the node when placement names the node, not the volume; reserved space; read-only
       volume on I/O errors.
-- [ ] ST2.6 Settings, environment overrides, validation, logging without secrets.
-- [ ] ST2.7 `docker/storage/Dockerfile` with curl, healthcheck per `REPOSITORY_REQUIREMENTS.md` 11; `build-storage.sh` and
+- [x] ST2.6 Settings, environment overrides, validation, logging without secrets.
+- [x] ST2.7 `docker/storage/Dockerfile` with curl, healthcheck per `REPOSITORY_REQUIREMENTS.md` 11; `build-storage.sh` and
       `.bat`; added to `build-all.*`.
-- [ ] ST2.8 `StorageNodeSuite`, `ShardFormatSuite`.
+- [x] ST2.8 `StorageNodeSuite`, `ShardFormatSuite`.
 
 Acceptance: a storage node survives `kill -9` between rename and directory fsync without serving a torn shard (verified by
 the footer), serves ranges, rejects unsigned requests, and reports its inventory.
 
 Log:
 
-- (none yet)
+- 2026-12-19 (Claude): `PepperX.StorageNode.Core` (format, volumes, service, signing, clients) and `PepperX.StorageNode.Server` (Watson host,
+  settings, telemetry). Routes, settings, and errors follow `design/storage/DX.md`, so the prefix is `/v1.0` and capacity is part of `/v1.0/status`.
+  `DirectorySync` and `FlushThreads` moved here. Suite StorageNode: 29 cases, most of them against a disk, a memory, and an HTTP storage node. The
+  curl and Python walkthrough of DX.md was run against the Docker image. There is no separate ShardFormatSuite: torn, cut, holed, and flipped files
+  are cases of the same suite. Dashboard, SDKs: no change.
 
 ### ST3. Topology: storage nodes, volumes, failure domains, health
 

@@ -3,6 +3,7 @@ namespace PepperX.Core.Storage.Disk
     using System;
     using System.IO;
     using System.Text;
+    using PepperX.StorageNode.Core.Volumes;
 
     /// <summary>
     /// Replaces small files so that a crash or power loss leaves either the old content or the new content, never a

@@ -28,6 +28,12 @@ if errorlevel 1 (
     exit /b %errorlevel%
 )
 
+call "%~dp0build-storage.bat" "%VERSION_TAG%"
+if errorlevel 1 (
+    popd
+    exit /b %errorlevel%
+)
+
 call "%~dp0build-warden.bat" "%VERSION_TAG%"
 if errorlevel 1 (
     popd

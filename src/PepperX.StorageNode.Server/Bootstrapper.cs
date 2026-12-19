@@ -1,0 +1,101 @@
+namespace PepperX.StorageNode.Server
+{
+    using System;
+    using System.IO;
+    using System.Runtime.InteropServices;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.StorageNode.Core.Settings;
+    using PepperX.StorageNode.Server.Services;
+    using PepperX.StorageNode.Server.Settings;
+    using SyslogLogging;
+
+    /// <summary>
+    /// Loads the settings, creates the logging, and runs the server until SIGINT or SIGTERM.
+    /// </summary>
+    public static class Bootstrapper
+    {
+        private const string _Header = "[Bootstrapper] ";
+
+        /// <summary>
+        /// Run a storage node.
+        /// </summary>
+        /// <returns>0 after a clean stop, 1 after a fatal error, 2 when the settings are invalid.</returns>
+        public static async Task<int> RunAsync()
+        {
+            StorageNodeSettings settings;
+            try
+            {
+                settings = StorageNodeSettingsManager.Load(null, Environment.GetEnvironmentVariable);
+            }
+            catch (Exception e) when (e is InvalidDataException || e is IOException || e is UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine("PepperX storage node cannot start: " + e.Message);
+                return 2;
+            }
+
+            using (LoggingModule logging = CreateLogging(settings.Logging))
+            using (CancellationTokenSource stop = new CancellationTokenSource())
+            using (PosixSignalRegistration.Create(PosixSignal.SIGINT, context => Stop(context, stop)))
+            using (PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => Stop(context, stop)))
+            {
+                if (String.IsNullOrWhiteSpace(settings.FailureDomain.Host) && File.Exists("/.dockerenv"))
+                    logging.Warn(_Header + "FailureDomain.Host is not set. The host name of a container is its own, so two storage nodes on one machine count as two hosts. Set PEPPERX_STORAGE_NODE_HOST to the name of the machine.");
+                try
+                {
+                    using (StorageNodeServer server = new StorageNodeServer(settings, logging))
+                    using (TelemetryExporter.Start(settings.Telemetry, server.Service.StorageNodeId, logging))
+                    {
+                        server.Start();
+                        logging.Info(_Header + "storage node " + server.Service.StorageNodeId + " listens on " + (settings.Rest.Ssl ? "https://" : "http://") + settings.Rest.Hostname + ":" + settings.Rest.Port);
+                        try
+                        {
+                            await Task.Delay(Timeout.Infinite, stop.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            logging.Info(_Header + "stopping");
+                        }
+                    }
+                    return 0;
+                }
+                catch (InvalidOperationException e)
+                {
+                    logging.Alert(_Header + "cannot start: " + e.Message);
+                    Console.Error.WriteLine("PepperX storage node cannot start: " + e.Message);
+                    return 2;
+                }
+                catch (Exception e)
+                {
+                    logging.Alert(_Header + "fatal error: " + e);
+                    return 1;
+                }
+            }
+        }
+
+        private static void Stop(PosixSignalContext context, CancellationTokenSource stop)
+        {
+            context.Cancel = true;
+            stop.Cancel();
+        }
+
+        private static LoggingModule CreateLogging(StorageNodeLoggingSettings settings)
+        {
+            LoggingModule logging;
+            if (settings.FileLogging)
+            {
+                Directory.CreateDirectory(settings.LogDirectory);
+                logging = new LoggingModule(Path.Combine(settings.LogDirectory, settings.LogFilename), FileLoggingMode.SingleLogFile, settings.ConsoleLogging);
+            }
+            else
+            {
+                logging = new LoggingModule();
+            }
+            // The probe for a terminal fails in a container, and docker logs would show nothing.
+            logging.Settings.DetectConsole = false;
+            logging.Settings.EnableConsole = settings.ConsoleLogging;
+            if (Enum.TryParse(settings.MinimumSeverity, true, out Severity minimum) && Enum.IsDefined(minimum)) logging.Settings.MinimumSeverity = minimum;
+            return logging;
+        }
+    }
+}

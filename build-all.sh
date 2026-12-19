@@ -14,6 +14,7 @@ echo "Using Docker Build Cloud builder cloud-jchristn77-jchristn77."
 
 "${SCRIPT_DIR}/build-dashboard.sh" "${VERSION_TAG}"
 "${SCRIPT_DIR}/build-server.sh" "${VERSION_TAG}"
+"${SCRIPT_DIR}/build-storage.sh" "${VERSION_TAG}"
 "${SCRIPT_DIR}/build-warden.sh" "${VERSION_TAG}"
 "${SCRIPT_DIR}/build-warden-dashboard.sh" "${VERSION_TAG}"
 

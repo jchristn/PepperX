@@ -19,6 +19,7 @@ namespace PepperX.Core.Storage.Disk
     using PepperX.Core.Settings;
     using PepperX.Core.Storage.Format;
     using PepperX.Core.Telemetry;
+    using PepperX.StorageNode.Core.Volumes;
 
     /// <summary>
     /// Local filesystem extent storage driver. Writes go to a temp file that is moved into place, so a partially

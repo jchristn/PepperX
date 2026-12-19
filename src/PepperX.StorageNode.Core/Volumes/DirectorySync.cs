@@ -1,4 +1,4 @@
-namespace PepperX.Core.Storage.Disk
+namespace PepperX.StorageNode.Core.Volumes
 {
     using System;
     using System.IO;
