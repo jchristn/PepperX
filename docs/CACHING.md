@@ -41,8 +41,9 @@ The next read on the first node sees that the active extent is now `B`, treats i
 miss, evicts it, and reads `B` from storage. A deleted object has no active extent, so it is never
 served from any node's cache.
 
-That lookup is the reason a hit is cheap but not free. It saves the payload read, the read lease, and
-the extent file, and it keeps the indexed metadata query. No cache-invalidation traffic passes between
+That lookup is the reason a hit is cheap but not free. It saves the payload read and the extent file
+(and, for a value larger than `Cluster.LeaseFreeReadMaxBytes`, the read lease), and it keeps the
+indexed metadata query. No cache-invalidation traffic passes between
 nodes, so nodes can join and leave a cluster with nothing to configure.
 
 ## Settings

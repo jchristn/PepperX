@@ -54,7 +54,7 @@ namespace PepperX.Core.Telemetry
         private const string TagTransport = "pepperx.transport";  // mcp: "http" | "tcp"
         private const string TagStep = "pepperx.step";            // janitor step name
         private const string TagScope = "pepperx.scope";          // search: "container" | "all"
-        private const string TagOutcome = "pepperx.outcome";      // expiry change: "applied" | "not_applied" | "not_found"
+        private const string TagOutcome = "pepperx.outcome";      // expiry change: "applied" | "not_applied" | "not_found"; read lease: "taken" | "skipped"
         private const string TagReason = "pepperx.reason";        // event drop reason
         private const string TagVersioning = "pepperx.versioning"; // container versioning: "enabled" | "suspended" | "unversioned"
 
@@ -132,6 +132,8 @@ namespace PepperX.Core.Telemetry
             "pepperx.object.cache.hits", "{hit}", "Object read cache hits.");
         private static readonly Counter<long> _ObjectCacheMisses = Meter.CreateCounter<long>(
             "pepperx.object.cache.misses", "{miss}", "Object read cache misses.");
+        private static readonly Counter<long> _ObjectReadLeases = Meter.CreateCounter<long>(
+            "pepperx.object.read.leases", "{read}", "Cluster-mode object reads from storage, by whether they took a read lease (pepperx.outcome: taken, skipped).");
 
         // Container application-layer paths.
         private static readonly Histogram<double> _ContainerDuration = Meter.CreateHistogram<double>(
@@ -415,6 +417,13 @@ namespace PepperX.Core.Telemetry
         public static void ObjectCacheMiss()
         {
             _ObjectCacheMisses.Add(1);
+        }
+
+        /// <summary>Count a cluster-mode object read from storage, with or without a read lease.</summary>
+        /// <param name="leased">True when the read took a read lease; false when it was served without one.</param>
+        public static void ObjectReadLease(bool leased)
+        {
+            _ObjectReadLeases.Add(1, new TagList { { TagOutcome, leased ? "taken" : "skipped" } });
         }
 
         /// <summary>Record a completed container operation.</summary>

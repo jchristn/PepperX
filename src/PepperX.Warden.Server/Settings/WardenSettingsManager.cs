@@ -5,6 +5,7 @@ namespace PepperX.Warden.Server.Settings
     using System.Globalization;
     using System.IO;
     using System.Text.Json;
+    using PepperX.Core.Storage.Disk;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Server.Serialization;
@@ -76,9 +77,9 @@ namespace PepperX.Warden.Server.Settings
         {
             ArgumentNullException.ThrowIfNull(settings);
             if (String.IsNullOrWhiteSpace(path)) throw new ArgumentNullException(nameof(path));
-            string? directory = Path.GetDirectoryName(Path.GetFullPath(path));
-            if (!String.IsNullOrEmpty(directory) && !Directory.Exists(directory)) Directory.CreateDirectory(directory);
-            File.WriteAllText(path, _Serializer.SerializeJson(settings, true));
+            // Written durably: the file holds the generated token and secret encryption keys, and a crash mid-save
+            // must leave the old file or the new one, never a truncated file and keys that cannot be recovered.
+            DurableFile.WriteAllText(path, _Serializer.SerializeJson(settings, true));
         }
 
         /// <summary>

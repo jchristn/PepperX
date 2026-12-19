@@ -254,6 +254,7 @@ was stored; a refused header family tells you which client setting to change.
 | `pepperx_object_operation_duration` / `pepperx_object_operations` | histogram / counter | `pepperx_operation` (`write`,`read`,`read_metadata`,`update_metadata`,`delete`,`exists`,`bulk_delete`), `pepperx_status` |
 | `pepperx_object_bytes_written` / `pepperx_object_bytes_read` | counter (bytes) | none |
 | `pepperx_object_cache_hits` / `pepperx_object_cache_misses` | counter | none |
+| `pepperx_object_read_leases` | counter | `pepperx_outcome` (`taken`: the read streams from its file under a read lease; `skipped`: the read fit in `Cluster.LeaseFreeReadMaxBytes` and wrote nothing to PostgreSQL). Durable mode only |
 | `pepperx_container_operation_duration` / `pepperx_container_operations` | histogram / counter | `pepperx_operation`, `pepperx_status` |
 | `pepperx_multipart_operation_duration` / `pepperx_multipart_operations` | histogram / counter | `pepperx_operation`, `pepperx_status` |
 | `pepperx_multipart_bytes` | counter (bytes) | none |

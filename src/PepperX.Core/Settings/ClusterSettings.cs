@@ -37,6 +37,28 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Largest read, in bytes, that a node in <see cref="DeleteCoordinationModeEnum.Cluster"/> mode serves without a
+        /// read lease. Such a read copies the whole payload (or the requested range) into memory before it returns, so a
+        /// delete has nothing to wait for: if the delete destroys the file first, the read finds the file gone and looks
+        /// the key up again, exactly as it does when a replace races it. The read then costs one indexed lookup and no
+        /// writes to PostgreSQL. A larger read streams from the file under a lease, as before. Structured values never
+        /// read their extent file, so they never take a lease. Each concurrent lease-free read holds up to this many
+        /// bytes in memory. 0 makes every string read take a lease. Clamped to the range 0 to 67108864 (64 MiB).
+        /// Default 262144 (256 KiB).
+        /// </summary>
+        public int LeaseFreeReadMaxBytes
+        {
+            get
+            {
+                return _LeaseFreeReadMaxBytes;
+            }
+            set
+            {
+                _LeaseFreeReadMaxBytes = Math.Clamp(value, 0, 67108864);
+            }
+        }
+
+        /// <summary>
         /// Interval in seconds between node heartbeats. Clamped to the range 1 to 300. Default 5.
         /// </summary>
         public int HeartbeatIntervalSeconds
@@ -120,6 +142,7 @@ namespace PepperX.Core.Settings
         #region Private-Members
 
         private int _ReadLeaseTtlSeconds = 30;
+        private int _LeaseFreeReadMaxBytes = 262144;
         private int _HeartbeatIntervalSeconds = 5;
         private int _NodeDeadAfterSeconds = 60;
         private int _DeleteDrainPollMs = 50;

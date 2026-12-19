@@ -7,6 +7,7 @@ namespace PepperX.Core.Settings
     using System.Linq;
     using PepperX.Core.Enums;
     using PepperX.Core.Serialization;
+    using PepperX.Core.Storage.Disk;
 
     /// <summary>
     /// Loads, persists, and environment-overrides <see cref="PepperXSettings"/>. Loading order is: JSON file
@@ -63,11 +64,9 @@ namespace PepperX.Core.Settings
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             if (String.IsNullOrWhiteSpace(path)) throw new ArgumentNullException(nameof(path));
 
-            string? directory = Path.GetDirectoryName(Path.GetFullPath(path));
-            if (!String.IsNullOrEmpty(directory) && !Directory.Exists(directory)) Directory.CreateDirectory(directory);
-
+            // Written durably: a crash mid-save leaves the old settings or the new ones, never a truncated file.
             string json = _Serializer.SerializeJson(settings, true) ?? "{}";
-            File.WriteAllText(path, json);
+            DurableFile.WriteAllText(path, json);
         }
 
         /// <summary>

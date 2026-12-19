@@ -1,0 +1,1309 @@
+# PepperX Distributed Storage Backend Plan
+
+Status: **Not started** (drafted 2026-12-18). Nothing in [Decisions](#decisions) has been answered yet; the
+recommendations there are the draft's, and every item that depends on an open question waits for it.
+
+This plan gives Durable mode a storage backend of its own: extent payloads spread over a set of storage nodes, protected
+by replication or Reed-Solomon erasure coding, placed across failure domains, repaired after a node is lost, scrubbed,
+drained, and rebalanced. Today a Durable cluster keeps every payload on one shared filesystem, and
+`docs/HIGH_AVAILABILITY.md` says it plainly: "Losing the extent store loses the data." After this plan, losing a disk, a
+host, or (with the right policy) a whole zone loses nothing, and the shared filesystem is no longer required.
+
+Two rules, set by the maintainer on 2026-12-18, govern everything below:
+
+- **Every deployment has at least one storage node.** Payload bytes are only ever held by storage nodes, whether the
+  deployment is in Memory or Durable mode and whether it has one machine or fifty.
+- **Storage nodes must be separate processes for scale-out storage, and can run in-process on a single node.** A
+  single-node deployment hosts its one storage node inside the controller. Anything with more than one controller, or
+  more than one storage node, runs storage nodes as their own containers. See [Deployment shapes](#deployment-shapes).
+
+Terms used throughout: a **controller** is the `pepperx-server` process. It serves every client protocol, holds or
+reaches the metadata, plans placement, and runs background work. Code, tables, and existing docs call it a "node"; the
+`nodes` table and `PepperX.Server` keep their names, and the documentation adopts "controller" in ST21. A **storage
+node** holds payload bytes and nothing else. The **legacy Disk driver** is today's `DiskExtentStorageDriver`, where the
+controller writes `.pxe` files itself; this plan retires it (D9).
+
+PostgreSQL stays the metadata store and the coordinator. This plan does not replace it, and it does not add a consensus
+protocol. PostgreSQL high availability remains the operator's job (managed PostgreSQL, Patroni, or similar), and
+[Non-goals](#goals-and-non-goals) says so.
+
+The design borrows ideas, not code, from `~/Code/Hydra`, which has the right layering (access, controller, pool) but
+fails in ways this plan is built to avoid. Hydra acknowledges a write before any fsync, routes every byte through its
+controller, buffers whole objects in memory, never reclaims space after an overwrite, never repairs after a node is
+lost, and never repairs erasure-coded data at all. Each of those has an item and a test here.
+
+Governing documents: this plan; `archive/WARDEN_PLAN.md` "Conventions for every item", which apply unchanged; the
+product checklist in `archive/S3_IMPROVEMENTS_PLAN.md`; and `~/Code/Agents/requirements` (see
+[Requirements compliance and divergences](#requirements-compliance-and-divergences)).
+
+Code is cited by file and symbol. `src/PepperX.Core` changes while this is written, so re-check each symbol before
+relying on it.
+
+## Contents
+
+- [How to use this plan](#how-to-use-this-plan)
+- [Status board](#status-board)
+- [Product checklist](#product-checklist)
+- [Current state](#current-state)
+- [Goals and non-goals](#goals-and-non-goals)
+- [Decisions](#decisions)
+- [Deployment shapes](#deployment-shapes)
+- [Architecture](#architecture)
+- [Shard format](#shard-format)
+- [Placement](#placement)
+- [Write path](#write-path)
+- [Read path](#read-path)
+- [Erasure coding](#erasure-coding)
+- [Deletes, orphans, and garbage](#deletes-orphans-and-garbage)
+- [Failure detection and repair](#failure-detection-and-repair)
+- [Scrub](#scrub)
+- [Drain, rebalance, and backfill](#drain-rebalance-and-backfill)
+- [Everything else the driver stores](#everything-else-the-driver-stores)
+- [Rebuilding metadata from storage nodes](#rebuilding-metadata-from-storage-nodes)
+- [Migration between drivers](#migration-between-drivers)
+- [Security](#security)
+- [Settings](#settings)
+- [Admin API, dashboard, SDKs, MCP, and Warden](#admin-api-dashboard-sdks-mcp-and-warden)
+- [Telemetry](#telemetry)
+- [Tests](#tests)
+- [Performance targets](#performance-targets)
+- [Design reviews](#design-reviews)
+- [Work items](#work-items)
+- [Rollout](#rollout)
+- [Risks](#risks)
+- [Relationship to the other plans](#relationship-to-the-other-plans)
+- [Requirements compliance and divergences](#requirements-compliance-and-divergences)
+- [Evidence and unverified claims](#evidence-and-unverified-claims)
+
+## How to use this plan
+
+Work happens on a feature branch cut from the current release branch, one commit per finished item. Record progress by
+changing the status on the board and in the item, ticking tasks with a name and date (`- [x] ST6.3 (name, 2027-01-04)`),
+and adding notes under the item's **Log**. Strike out (`~~text~~`) planned text that proves wrong and say why. An item is
+**Done** only when its tasks, acceptance criteria, tests, docs, and CHANGELOG entry are merged; until then a finished
+item is **Done on branch**. Run only the affected test suites, never the full suite. Sizes are relative (S, M, L, XL)
+and are not time estimates.
+
+Tasks marked **[HUMAN]** need a maintainer decision. Do not proceed past them on a guess.
+
+Status values: `Not started`, `In progress`, `Blocked (reason)`, `Done on branch`, `Done`, `Deferred`, `Dropped (reason)`.
+
+Version numbers are not changed by any item. A release item proposes a version and waits for approval
+(`~/Code/Agents/requirements/VERSIONING.md`).
+
+## Status board
+
+| ID | Item | Depends on | Size | Status |
+|---|---|---|---|---|
+| ST0 | Decisions and design review | | S | Not started |
+| ST1 | Driver registry: dispatch by `extents.storage_driver` | ST0 | M | Not started |
+| ST2 | Storage node service and image | ST0, ST26 | XL | Not started |
+| ST3 | Topology: storage nodes, volumes, failure domains, health | ST2 | L | Not started |
+| ST4 | Protection policies and container assignment | ST3 | M | Not started |
+| ST5 | Placement | ST3, ST4 | M | Not started |
+| ST6 | Replicated write and read path | ST1, ST2, ST5 | XL | Not started |
+| ST7 | Erasure coding | ST6 | XL | Not started |
+| ST8 | Deletes, orphan sweeping, and pending shards | ST6 | L | Not started |
+| ST9 | Failure detection and repair | ST6, ST8 | XL | Not started |
+| ST10 | Scrub | ST9 | M | Not started |
+| ST11 | Drain, rebalance, and backfill | ST9 | L | Not started |
+| ST12 | Manifests, sidecars, exports, and multipart parts | ST6 | L | Not started |
+| ST13 | Rebuilding metadata from storage nodes | ST12 | M | Not started |
+| ST14 | Online migration from the legacy Disk driver | ST1, ST6, ST12 | L | Not started |
+| ST15 | Telemetry and Grafana | ST6 to ST11 | M | Not started |
+| ST16 | Admin REST API, OpenAPI, Postman, SDKs, MCP | ST3, ST4, ST9, ST11, ST26 | L | Not started |
+| ST17 | Node dashboard | ST16, ST25 | L | Not started |
+| ST18 | Warden | ST16, ST25 | M | Not started |
+| ST19 | Security: transport, cluster key, TLS | ST2 | M | Not started |
+| ST20 | Benchmarks | ST6, ST7, ST9 | L | Not started |
+| ST21 | Compose, documentation, and rollout | all others | M | Not started |
+| ST22 | In-process storage node and the Memory backend | ST2, ST6, ST26 | L | Not started |
+| ST23 | Retire the legacy Disk driver | ST14, ST22 | M | Not started |
+| ST24 | Managing and observing two node types | ST3, ST15, ST16, ST25, ST26 | L | Not started |
+| ST25 | UX design pass | ST0 | M | Not started |
+| ST26 | DX design pass | ST0 | M | Not started |
+| ST27 | UX validation against the implementation | ST17, ST18, ST21.1, ST24 | M | Not started |
+| ST28 | DX validation against the implementation | ST2, ST16, ST22, ST24 | M | Not started |
+| ST29 | Architecture document and block diagrams | ST0 | M | Not started |
+
+ST1 is useful on its own and should land first: it removes the hard-coded `Disk` from eleven writers and makes the
+`storage_driver` column mean something. ST2 can proceed in parallel with ST1.
+
+**Milestones.** M1 is ST0 to ST6 plus ST8 and ST19: replicated storage that survives a node loss for reads, with no
+automatic repair yet, behind an explicit opt-in. M2 adds ST9 to ST13 (repair, scrub, drain, rebuild) and is the first
+release a production user should consider. ST22 belongs to M2 as well, so that every shape in
+[Deployment shapes](#deployment-shapes) works when M2 ships. M3 adds ST7 (erasure coding) and ST23 (retiring the legacy
+Disk driver, after existing deployments have had a release to migrate). M4 is the rest. Each milestone ships alone. The
+legacy Disk driver stays the default until M2; from M2 on, new deployments get storage nodes.
+
+## Product checklist
+
+Every item that changes something a user, operator, or developer can see works through this list, and an item that
+does not touch a surface says so in its Log ("Dashboard: no change"). Before ST21 closes, each row is checked against
+the merged code.
+
+| Surface | What this plan changes | Items |
+|---|---|---|
+| Controller (`PepperX.Server`, `PepperX.Core`) | Driver registry, Distributed driver, in-process storage node, workers, settings with validation and environment overrides, settings API live or restart metadata | ST1, ST6 to ST14, ST22 |
+| Storage node (`PepperX.StorageNode.*`) | New server, image, Dockerfile, build scripts (`.sh` and `.bat`), `build-all.*`, settings, health endpoint | ST2, ST19 |
+| Warden (`PepperX.Warden.*`) | Scope map rows for every new route, tenant policy selection, audit, storage-node visibility for system administrators | ST18, ST24 |
+| PostgreSQL | Migrations for topology, policies, shards, jobs, rebalance plans | ST3, ST4, ST6, ST9, ST11 |
+| REST, WebSockets, MCP | Admin routes with OpenAPI; matching WebSocket operations; read-only MCP tools | ST16 |
+| Node dashboard (`dashboard/src`) | Cluster page (controllers and storage nodes), Storage pages, Settings page entries, container policy selector, six languages | ST17, ST24 |
+| Warden dashboard (`dashboard/warden/src`, `ROUTES.md`) | `system/proxy` shows both node types; new system Storage page; tenant policy choice; six languages | ST18, ST24 |
+| SDKs (`sdk/csharp`, `sdk/js`, `sdk/python`) | Admin models and methods, errors, fixtures, examples, READMEs, tests; `sdk/README.md` | ST16 |
+| Analytics and telemetry | Metrics, spans, logs from both node types with a role attribute; trace propagation controller to storage node; analytics capacity figures | ST12.4, ST15, ST24 |
+| Grafana | Cluster overview by node type, storage-node dashboard, extended storage dashboard, provisioned alert rules | ST15, ST24 |
+| Tests | Suites in [Tests](#tests); enumeration tests; dashboard Playwright; SDK tests; Docker smoke with a storage node stopped | per item, ST20 |
+| Postman | Node collection admin folder with paging requests and test scripts; Warden collection folder; storage node internal API folder with an HMAC pre-request script | ST16, ST18, ST19 |
+| Docs | `docs/ARCHITECTURE.md` with a block diagram per deployment mode, linked and discussed in `README.md` (ST29); `docs/STORAGE.md`, `docs/STORAGE_NODE_API.md`, `REST_API.md`, `MCP_API.md`, `TELEMETRY.md`, `HIGH_AVAILABILITY.md`, `OPERATIONS.md`, `BACKUPS.md`, `WARDEN.md`, `docker/README.md`, `README.md`, both `DOCKERHUB_README.md` files, the storage image's Docker Hub page | ST21, ST29 |
+| CHANGELOG | One entry per milestone under the unreleased version, in Added, Changed, or Fixed | ST21 |
+
+## Current state
+
+Verified on 2026-12-18 against `feature/v0.4.0`.
+
+| Area | Today |
+|---|---|
+| Driver seam | `IExtentStorageDriver` (`src/PepperX.Core/Storage/IExtentStorageDriver.cs`) with two implementations: `DiskExtentStorageDriver` and `MemoryExtentStorageDriver`. `StorageDriverTypeEnum` has `Disk` and `Memory`. |
+| Selection | `ExtentStorageDriverFactory.Create` switches on `StorageSettings.Driver`; `PepperXServer.StartAsync` keeps one `_Storage` and injects it everywhere. `PepperXSettings.ValidateMode` allows only Memory with Memory, or Disk with PostgreSQL. One driver per process. |
+| `storage_driver` column | Exists on `extents` since migration 1, but nothing dispatches on it. Eleven writers hard-code `StorageDriverTypeEnum.Disk`: `ObjectWriteService` (`RecordIntentAsync` and one more), `StructuredSnapshotWriter`, `RehydrationService` (two), `BackupService` (four), `PostgresqlEngineSession`. |
+| Location shape | Locations are path-shaped (`{containerId}/{fanout}/{extentId}.pxe`). `ExtentReclaimer.OwnsFile` and `JanitorService.ExtentIdOf` parse the file name; the `HasExtentFilesAsync` default scans by `containerId/` prefix. |
+| Durability | Disk driver: temp file, fsync, rename, fsync of the directory (`DirectorySync`), then the PostgreSQL commit (intent row protocol). The settings files gained the same treatment on 2026-12-18 (`DurableFile`). |
+| Redundancy | None inside PepperX. Every node mounts one named volume (`docker/compose.yaml`, `extent-data`). |
+| Extent states | `Active`, `Deleting`, `Pending`, `Retained`, `Snapshot`, `Noncurrent`, `DeleteMarker` (`ExtentStateEnum`, persisted by name). |
+| References | Computed by `ExtentReferenceQueries.Referenced()`: a `backup_extents` row or another row's `file_extent_id`. Referenced extents become `Retained` instead of being destroyed. |
+| Janitor | Runs on every node on `Cluster.JanitorIntervalSeconds`, no leader; finishes `Deleting` rows, purges leases and dead nodes, cleans temp files and multipart parts, reclaims stale `Pending` rows (`Storage.PendingExtentTimeoutSeconds`, 3600), reports unreferenced files hourly without deleting them. |
+| Nodes | `nodes(id, hostname, started_utc, last_heartbeat_utc, created_utc)`; heartbeats every 5 s; dead after 60 s. No zone, rack, failure domain, or capacity. |
+| Multipart | Parts are staged by `WritePartAsync`; complete wraps the parts in a `ConcatReadStream` and rewrites the whole object. Parts must be readable from any node. |
+| Capacity | `DiskExtentStorageDriver.GetCapacityAsync` reads `DriveInfo` of the root; surfaced in statistics, analytics, and the `pepperx.storage.capacity.*` gauges. |
+| Migrations | `PostgresqlMigrations.All()`; latest is 15. |
+| Telemetry | `pepperx.storage.operation.duration` and `pepperx.storage.operations` by operation, no node or device tag; `docker/grafana/dashboards/pepperx/pepperx-storage.json`. |
+
+What already exists and is reused:
+
+- **The intent-row protocol.** A `Pending` row names the payload before it exists, the commit promotes it, and the
+  janitor reclaims anything left `Pending`. Shards follow the same rule, which is what makes orphan sweeping safe.
+- **Read leases and delete draining.** They are driver-agnostic and keep working unchanged. As of 2026-12-18 a read of
+  at most `Cluster.LeaseFreeReadMaxBytes` (256 KiB) copies its bytes and takes no lease.
+- **Self-describing extents.** Every extent carries its container, key, metadata, and digests, so the database can be
+  rebuilt from storage. Shards keep that property (see [Shard format](#shard-format)).
+- **`Retained` and references.** Backups, restores, and (later) snapshots and clones hold payloads through references
+  computed in SQL. The distributed driver destroys a payload only when the reclaimer says so, exactly as Disk does.
+
+## Goals and non-goals
+
+**Goals**
+
+1. A Durable cluster survives the loss of any one storage node (and, by policy, any one rack or zone) with no data loss and
+   no interruption to reads or writes.
+2. Data that loses redundancy regains it automatically, starting with the extents that have the least redundancy left.
+3. A write is acknowledged only after enough shards are fsynced, file and directory, on distinct failure domains.
+4. No component buffers a whole object. Memory per request is bounded by a stripe, whatever the object size.
+5. No single process sits in the data path the way Hydra's controller does. Controllers talk to storage nodes directly.
+6. Nothing leaks: overwritten, deleted, and abandoned shards are reclaimed, and a failed delete is retried, never
+   forgotten.
+7. Operators can see and steer everything: topology, capacity, health, repair progress, drains, and rebalances, through
+   REST, the dashboard, Grafana, and Warden's management plane.
+8. Existing deployments keep working until they migrate, and migrate online from the legacy Disk driver to storage
+   nodes (ST14) with clients running.
+9. One storage code path in every mode and shape: Memory and Durable, single node and scale-out.
+
+**Non-goals**
+
+- Replacing PostgreSQL or making it highly available. It remains the single source of metadata truth.
+- Geo-replication between clusters, cross-region asynchronous copies, or tiering to S3, Azure Blob, or GCS. Each is a
+  candidate for a later plan; the per-extent driver column from ST1 is what would make them possible.
+- Deduplication and compression. They interact with erasure coding and repair in ways that deserve their own design.
+- Scale-out Memory mode. Memory mode stays one controller with one in-process storage node (D14).
+- An in-process storage node in a deployment with more than one controller or more than one storage node. Scale-out
+  storage means separate storage nodes.
+- Redis `WAIT` and replica semantics. PepperX's replication is below the data model, not Redis-style primary/replica.
+- A process-level crash-injection program for the existing code paths (dropped by the maintainer on 2026-12-18). The
+  storage-node loss, corruption, and slowness scenarios in [Tests](#tests) are functional tests of this feature, not that
+  program.
+
+## Decisions
+
+Open. Each needs a maintainer answer before the items that depend on it start. The draft's recommendation is listed
+first.
+
+| # | Question | Recommendation | Affects |
+|---|---|---|---|
+| D1 | How are storage nodes built and hosted? | **Settled by the maintainer, 2026-12-18.** One component, `PepperX.StorageNode.Core`, hosted two ways: in-process inside a single-node controller, or as its own process (`PepperX.StorageNode.Server`, image `jchristn77/pepperx-storage`). Scale-out storage requires separate storage nodes. Separate storage nodes are small, hold no metadata credentials, and scale and fail independently of controllers. | ST2, ST21, ST22 |
+| D2 | Do storage nodes talk to PostgreSQL? | **No.** Controllers probe storage nodes and record their state; storage nodes hold only shards and a local inventory. A compromised storage node then cannot read or alter metadata. | ST3, ST19 |
+| D3 | Default protection policy? | **Depends on the shape.** One storage node: 1 copy (the same protection as today's Disk driver). Scale-out: **replication, 3 copies, host-level failure domain**, write quorum 2 (degraded writes allowed, then repaired). Adding storage nodes and raising the policy re-protects existing data through the ST4.4 job. Erasure coding is opt-in per container. | ST4, ST6 |
+| D4 | Allow degraded writes when fewer healthy domains exist than the policy wants? | **Yes, down to the policy's `MinWriteShards`**, with the extent marked degraded and queued for repair at once. Below that, refuse with 503 and a clear reason. | ST6, ST9 |
+| D5 | Transport between controllers and storage nodes? | **HTTP/1.1 keep-alive on Watson 8**, a dedicated port (8010), streamed bodies, HMAC-signed requests (ST19), optional TLS. Move to a binary protocol only if ST20 shows HTTP is the bottleneck. Not WebSocket tunnels (Hydra's base64 store-and-forward tunnel is the counter-example). | ST2, ST6, ST19 |
+| D6 | Erasure coding implementation? | **In-house GF(256) Reed-Solomon (Cauchy matrix, systematic), vectorized with `Vector128`/`Vector256` split-nibble tables**, checked against a scalar reference and published test vectors. No native dependency. | ST7 |
+| D7 | Small objects in an erasure-coded container? | **Replicate below `SmallObjectReplicationBelowBytes` (1 MiB)** with `m + 1` copies, so they tolerate the same number of failures. | ST7 |
+| D8 | Inline tiny payloads in PostgreSQL? | **No.** `BACKEND_ARCHITECTURE.md` principle 5 forbids using the database as a blob store, and it would split payloads across two systems for repair and rebuild. | ST6 |
+| D9 | What happens to the legacy Disk driver? | **Settled by the maintainer, 2026-12-18: retired.** Every deployment has a storage node. The legacy driver stays readable for one release after M2 so ST14 can migrate existing data, then ST23 removes it. Shared-volume clusters are no longer a supported shape. | ST14, ST23 |
+| D10 | Failure-domain levels? | **Three: zone, rack, host**, each a free-form string on the storage node; a policy names the level it spreads across. | ST3, ST5 |
+| D11 | Who runs background work (repair, scrub coordination, rebalance)? | **Any controller, claiming jobs with `FOR UPDATE SKIP LOCKED`**, the pattern the janitor already relies on. No leader election. Operators who want repair traffic kept off client-facing controllers can run job-only controllers (client protocols off) and set `Storage.Distributed.RunBackgroundJobs: false` on the others. | ST9, ST11 |
+| D12 | Release gate for M1 | **Opt-in only** (`Storage.Driver: Distributed`), labelled preview in docs, until M2's repair is done. | ST21 |
+| D13 | Storage node backends | **Disk and Memory.** A Memory backend keeps shards in RAM and loses them on restart. In Durable mode a policy whose copies could all land on Memory-backed storage nodes is refused unless the container is marked `Volatile`, so a restart can never silently lose data Durable mode promised to keep. | ST4, ST22 |
+| D14 | Memory mode | **One controller with one in-process storage node using the Memory backend.** Only string payloads go to it; structured values stay in `MemoryStore`. No PostgreSQL, so the topology is fixed in memory. Separate storage nodes are not offered in Memory mode: they would add a network hop to every string read and need topology tracking without a database. | ST22 |
+
+## Deployment shapes
+
+There are exactly three shapes. Each has at least one storage node, and every storage node runs the same component.
+
+| Shape | Controllers | Storage nodes | Backend | Metadata |
+|---|---|---|---|---|
+| Memory | 1 | 1, in-process (required) | Memory | In the controller's memory |
+| Durable, single node | 1 | 1, in-process by default; a separate container is allowed | Disk | PostgreSQL |
+| Durable, scale-out | 1 or more | 1 or more, **separate containers (required)** | Disk (Memory for `Volatile` containers) | PostgreSQL |
+
+The rule that decides the shape: an in-process storage node is allowed only when it is the deployment's only storage
+node and there is one controller. Adding a second controller or a second storage node means running storage nodes as
+separate containers. The in-process storage node's volume uses the same shard format and label file as a separate one,
+so a single-node deployment becomes scale-out by starting a `pepperx-storage` container on that volume and pointing the
+controller at it (ST22.4); no data is copied.
+
+In-process hosting changes only the transport. The controller's driver talks to storage nodes through an
+`IStorageNodeClient` with two implementations: HTTP (signed, streamed) for separate storage nodes and direct calls for
+the in-process one. Shard format, fsync rules, inventory, scrub, capacity reporting, telemetry, and rebuild are the same
+code in every shape.
+
+Shipped compose files from M2 on:
+
+| File | Shape |
+|---|---|
+| `docker/compose.yaml` | Durable, scale-out: 3 controllers, 6 storage nodes in 3 zones, PostgreSQL, Switchboard, dashboards, telemetry |
+| `docker/compose.single.yaml` | Durable, single node: 1 controller with its in-process storage node, PostgreSQL, dashboards, telemetry |
+| `docker/compose.memory.yaml` | Memory: 1 controller with its in-process storage node |
+
+## Architecture
+
+```text
+ clients (REST, S3, RESP, WebSockets, MCP, Warden)
+                     |
+          +----------+----------+
+          |   PepperX controllers |   stateless, any number; run the DistributedExtentStorageDriver
+          +----+-----------+----+
+               |           |  HTTP 8010, HMAC-signed, streamed shards
+        +------+--+     +--+------+     +---------+
+        | storage-1 |     | storage-2 | ... | storage-N |   each: 1..n volumes (disks), local shard inventory
+        | zone a  |     | zone b  |     | zone c  |
+        +---------+     +---------+     +---------+
+               \           |           /
+                PostgreSQL: extents, shards, topology, policies, jobs
+```
+
+There are three moving parts.
+
+**Controllers** are today's PepperX nodes (the `pepperx-server` process). They gain `DistributedExtentStorageDriver`, an implementation of
+`IExtentStorageDriver` that plans placement, streams shards to storage nodes, waits for the write quorum, and records
+shards in PostgreSQL inside the same commit that promotes the extent. They also run the background workers: topology
+monitor, repair, scrub coordination, orphan sweeping, drain and rebalance. Work is claimed through the database, so any
+node can run any job and none is special.
+
+**Storage nodes** are a new, deliberately small service. A storage node knows nothing about containers, keys, tenants, or
+policies beyond what is written in each shard's header. It stores shards on its volumes, fsyncs them, serves byte
+ranges, deletes on request, verifies checksums when asked or on its scrub schedule, and reports its inventory and
+capacity. It has no database connection (D2).
+
+**PostgreSQL** holds the extent rows it holds today, plus new tables: `storage_nodes`, `storage_volumes`,
+`protection_policies`, `extent_shards`, `storage_jobs`, and `rebalance_plans`. Every placement decision is written down
+before the bytes move, and every byte that exists is either named by a committed shard row, named by a pending one, or
+an orphan that the sweeper will remove.
+
+In-process storage nodes (single node and Memory mode) are covered in [Deployment shapes](#deployment-shapes) and ST22. The legacy Disk driver gets ST1's changes, stays readable during migration, and is removed by ST23.
+
+## Shard format
+
+A shard file is self-describing, so a storage node's disks alone are enough to rebuild metadata (ST13) and to answer an
+inventory request without a database.
+
+```text
+magic "PXSH" | format version | header length
+header (JSON): extentId, containerId, key (base64 when binary), shardIndex, shardCount, policyId, scheme
+               (Replica | Data | Parity), dataShards k, parityShards m, chunkBytes, extentSizeBytes, extentSha256,
+               createdUtc, writerNodeId, generation;
+               shard 0 of a replicated extent and every data shard 0 of an EC extent also carry the ExtentHeader
+               (labels, tags, user metadata, content headers, attributes) so a rebuild can restore them
+body: chunk 0 | chunk 1 | ... (chunkBytes each, the last may be short)
+footer: CRC32C per chunk, SHA-256 of the body, magic "HSXP"
+```
+
+Chunks carry a CRC32C each so a range read verifies only what it reads, and scrub can name the bad chunk. CRC32C is
+hardware-accelerated on current CPUs; ST0.4 confirms which .NET 10 type provides it and at what speed. The SHA-256 of the whole body lets repair confirm a rebuilt shard is identical to
+the one it replaces.
+
+Files live at `{volume}/shards/{fanout}/{extentId}.{shardIndex}.{generation}.pxs`. The generation increases each time a
+shard is rewritten by repair or rebalance, so an old copy and a new one never share a name and a stale delete can never
+remove the new copy.
+
+## Placement
+
+Placement chooses, for each extent, which volumes receive its shards. It must spread shards across the failure-domain
+level the policy names, favour volumes with free space, avoid volumes that are draining or down, and be cheap enough to
+run per write without a round trip.
+
+The algorithm is weighted rendezvous hashing (highest random weight) over the healthy volumes in the cached topology,
+keyed by extent ID, with the weight scaled by free capacity, then filtered greedily so no two shards share a failure
+domain at the policy's level (and, where there are more shards than domains, the fewest possible per domain). It needs
+no central allocator and gives stable, well-spread choices. The result is written into `extent_shards` before any byte
+moves, which makes it authoritative; the hash is only how it is chosen. Hydra's `RoundRobinFailureDomainStrategy`
+(`~/Code/Hydra/src/Hydra.Controller/Placement/`) is the reference for the domain filter; its round-robin counter is not
+reused, because it concentrates writes after a node joins.
+
+Placement refuses when it cannot meet `MinWriteShards` on distinct domains, and the error says which policy, how many
+domains were needed, and how many were healthy.
+
+## Write path
+
+The write path is the existing intent-row protocol, extended to shards.
+
+1. `ObjectWriteService.RecordIntentAsync` inserts the `Pending` extent row as today, now with
+   `storage_driver = 'Distributed'` (ST1), and the driver inserts one `Pending` row per planned shard in
+   `extent_shards` in the same statement batch.
+2. The driver opens one streamed HTTP request per shard target and pumps the payload: for replication, the same bytes to
+   every replica as they arrive; for erasure coding, stripe by stripe (ST7). Memory is one stripe of buffers per write,
+   at most `k x ChunkBytes` for EC and `ChunkBytes` for replication, never the object.
+3. Each storage node writes to a temp file on the chosen volume, fsyncs the file, renames it into place, fsyncs the
+   directory, and only then answers with the body SHA-256 and chunk count.
+4. The driver waits for `WriteQuorum` successful answers (all shards when everything is healthy, never fewer than the
+   policy's `MinWriteShards`). A shard that fails or exceeds `WriteTimeoutMs` is retried once on the next placement
+   candidate in another domain; if the quorum still cannot be met, the write fails and every shard that did land stays
+   `Pending` for the sweeper (ST8). The client sees 503 with a reason, never a partial object.
+5. The commit that promotes the extent also marks the successful shards `Durable` and any missing ones `Missing`, and
+   bumps the extent's `degraded` flag when fewer than all shards landed. A degraded extent is queued for repair in the
+   same transaction (ST9).
+6. The old extent of an overwrite goes through the normal tombstone, drain, and reclaim sequence; reclaim deletes its
+   shards (ST8).
+
+The acknowledgement therefore means: the metadata is committed in PostgreSQL, and at least `MinWriteShards` shards are
+on disk on distinct failure domains, file and directory fsynced.
+
+Deferred flushes (`WriteAsync(..., deferFlush: true)` plus `FlushAsync`) are honoured by asking storage nodes to skip the
+per-shard fsync and later sending one batched flush request per storage node; the quorum then counts flush answers, not
+write answers.
+
+## Read path
+
+**Replicated extents.** The driver picks a replica by health, then same-zone affinity, then a latency moving average,
+and streams the requested range. On an error or a checksum mismatch it moves to the next replica and reports the bad
+shard for repair (it never trusts a shard that failed verification). A hedged read starts a second replica after
+`HedgeAfterMs` (off by default) for latency-sensitive deployments.
+
+**Erasure-coded extents.** The code is systematic, so when all data shards are healthy a read touches only the data
+shards that hold the requested range and does no decoding. A missing or bad data shard makes the driver fetch enough
+parity for the affected stripes only and decode those stripes. A range read of a few KiB in a 10 GiB object therefore
+costs a few chunk reads, not the object.
+
+**Verification.** Chunk CRCs are always checked on read (they are cheap); the whole-extent SHA-256 is checked when
+`Storage.VerifyChecksumOnRead` is on, as today.
+
+**Read leases** are unchanged. The lease-free path for small reads applies as it does on Disk, because the bytes are
+copied before the read returns.
+
+## Erasure coding
+
+Policies may choose Reed-Solomon `k + m` with `k` from 2 to 16 and `m` from 1 to 4 (validated against topology: at
+least `k + m` domains at the policy's level, or the policy is refused). Stripes are `k` chunks of `ChunkBytes` (default
+1 MiB) plus `m` parity chunks; shard `i` holds chunk `i` of every stripe, so each shard is one sequential file.
+
+The codec is in `PepperX.StorageNode.Core/Coding/` (shared by controllers for encode and decode and by storage nodes for nothing
+else). It uses a Cauchy generator matrix over GF(2^8) with polynomial 0x11D, encodes with split-nibble lookup tables in
+`Vector256` where available and `Vector128` otherwise, and falls back to a scalar loop. Decoding inverts the `k x k`
+submatrix of the surviving rows once per distinct erasure pattern and caches the inverse.
+
+Hydra's `ReedSolomonEncoder` and `ReedSolomonDecoder` (`~/Code/Hydra/src/Hydra.Controller/Encoding/`) are a useful
+scalar reference for test vectors, but they multiply byte by byte, and Hydra never repairs EC data; neither weakness is
+carried over.
+
+Small objects in an EC container are replicated (D7). The policy records the threshold, so the choice is visible in the
+shard rows and in the dashboard.
+
+## Deletes, orphans, and garbage
+
+Hydra deletes replica rows even when the pool-side delete fails and never collects the extents behind overwritten
+manifests. PepperX already reclaims overwritten extents; this plan makes sure the shards go with them.
+
+- **Reclaim.** `ExtentReclaimer.ReclaimAsync` destroys an unreferenced extent's shards through the driver. Each shard
+  row moves `Durable` to `Deleting`; a storage node's answer (deleted, or already absent) removes the row. A failure leaves
+  the row `Deleting` with an attempt count and next-attempt time, and the janitor retries with backoff. The extent row is
+  removed only when it has no shard rows left.
+- **Pending shards.** A shard row still `Pending` after `Storage.PendingExtentTimeoutSeconds` belongs to a write that
+  never committed; the janitor deletes its file and row, exactly as it reclaims stale `Pending` extents today.
+- **Orphans.** Each storage node keeps a local inventory (extent ID, shard index, generation, size, mtime). The orphan
+  sweeper pages through one storage node's inventory at a time and compares it with `extent_shards`. A file with no row
+  that is older than `OrphanGraceSeconds` (default 24 h, longer than any write or repair) is deleted, and counted. Unlike
+  today's Disk report, which only reports, the distributed sweeper deletes, because every legitimate shard is written
+  down before it is written.
+- **Down nodes.** Deletes aimed at a storage node that is down stay `Deleting` until it returns or is retired; retiring a
+  node removes its rows after its shards are no longer needed.
+
+## Failure detection and repair
+
+A topology monitor (one claimed job at a time, any controller) probes every storage node every
+`StorageNodeHealthIntervalSeconds` (5) and records the result. Three states matter:
+
+- **Suspect** after `StorageNodeSuspectAfterSeconds` (15) without a successful probe. Reads and writes avoid it; nothing is
+  moved yet.
+- **Down** after `StorageNodeDownAfterSeconds` (60). Placement excludes it. Its shards are counted as unavailable.
+- **Repairing** after `RepairDelaySeconds` (600) in `Down`. Every extent with a shard on it is queued for repair. The
+  delay keeps a reboot or a kernel upgrade from triggering a storm of copies.
+
+Repair jobs live in `storage_jobs` and are claimed with `FOR UPDATE SKIP LOCKED`. Priority is the remaining redundancy:
+an extent that can lose no more shards is repaired before one that can lose one more. A repair reads enough healthy
+shards (one replica, or `k` shards of an EC extent, stripe by stripe), writes the missing shards to new placements with a
+new generation, verifies their body SHA-256, then, in one transaction, marks the new rows `Durable` and the old ones
+`Superseded` for deletion. Bandwidth is capped by `RepairBytesPerSecond` per node and concurrency by `RepairConcurrency`.
+
+Repair also handles shards found bad by reads, by scrub, or missing from an inventory, and degraded writes from D4.
+
+When the lost node returns, its stale shards (older generations) are deleted by the sweeper; nothing on it is trusted
+just because it came back.
+
+## Scrub
+
+Each storage node verifies its shards' chunk CRCs and body SHA-256 on a schedule, `ScrubIntervalHours` (168), rate-limited
+by `ScrubBytesPerSecond`, and reports mismatches, unreadable files, and missing files to the API cluster, which marks
+the shards `Corrupt` and queues repair. A coordinator job spreads scrub start times so the cluster never scrubs all
+disks at once. Scrub results feed a per-volume error count; a volume past `VolumeErrorLimit` is drained automatically and
+flagged for the operator.
+
+## Drain, rebalance, and backfill
+
+- **Drain** a storage node or volume: state `Draining`. Placement stops choosing it; a drain job moves its shards
+  elsewhere, highest risk first. When nothing is left it becomes `Drained` and can be retired.
+- **Rebalance** after nodes join or capacity diverges: a planner computes moves that bring every volume within
+  `RebalanceTolerancePercent` of the mean fill, respecting domains. Plans can be dry-run (the plan is stored and shown,
+  nothing moves), approved, executed with throttles, paused, and cancelled. Moves use the repair machinery (copy,
+  verify, swap rows, delete old), so a move interrupted at any point leaves either the old shard or the new one valid.
+- **Backfill** a node that returns empty (a replaced disk): repair already covers it; no separate path.
+
+Hydra's rebalancing (planner, executor, dead letters, per-pool drain) is the reference for operator expectations
+(dry run, plan inspection, retry of failed moves).
+
+## Everything else the driver stores
+
+The driver stores more than extents. Each kind needs a home in Distributed mode.
+
+| Kind | Today (Disk) | Distributed |
+|---|---|---|
+| Extents (strings, structured snapshots) | `{container}/{fanout}/{id}.pxe` | Shards as above |
+| Expiry sidecars | `{id}.expiry` beside the extent | A small replicated object per extent, written with the extent's policy; or a header field if ST12.1 shows the sidecar can be retired |
+| Container manifests | `{container}/container.json` | Replicated system objects in a reserved `_system` namespace on storage nodes (3 copies, host domain) |
+| Function manifests | `.functions/{scope}.json` | Same as container manifests |
+| Backup exports | `.backups/{backupId}.json` | Replicated system objects, streamed |
+| Multipart parts | `.multipart/{uploadId}/{n}.part` | Each part is a distributed extent of its own. Complete writes a new extent today by concatenating parts; ST12.5 measures whether a composite extent (a list of part extents, no copy) is worth doing |
+| Temp files | `.tmp/` | None on controllers beyond stripe buffers; storage nodes keep their own temp area per volume |
+
+## Rebuilding metadata from storage nodes
+
+`RehydrationService` rebuilds the database from self-describing extents. In Distributed mode it asks every storage node for
+its inventory, groups shards by extent ID and generation, keeps the newest complete generation, reads the extent header
+from shard 0 (or reconstructs it from enough EC shards), and recreates the extent and shard rows. Container and function
+manifests come from the `_system` namespace. The existing rule that structured values come back as of their last
+snapshot is unchanged.
+
+## Migration between drivers
+
+ST1 makes the driver a per-extent property, so a cluster can hold Disk and Distributed extents at once. A migration job
+copies extents one at a time: read from the source driver, write through the target driver as a new location, then in one
+transaction under the row lock swap `storage_driver` and `storage_location` and queue the old location for deletion.
+Reads in flight keep their lease on the extent row and are unaffected. The job is resumable, throttled, reports
+progress, and can run in either direction. New writes go to the driver in `Storage.Driver`.
+
+## Security
+
+Storage nodes accept requests only from controllers. Every request carries an HMAC-SHA256 signature over method, path,
+selected headers, a timestamp within `ClockSkewSeconds` (300), and a nonce, keyed by `Storage.Distributed.ClusterKey`
+(environment override, never logged). Signatures are compared with `CryptographicOperations.FixedTimeEquals`. TLS on the
+storage node port is optional and recommended across untrusted networks; storage nodes never listen on a public address in the
+shipped compose file. Shard headers include container IDs and keys, so a storage node's disks are as sensitive as the
+extent volume is today; encryption at rest is the volume's job, as now, and is documented.
+
+## Settings
+
+controller (`pepperx.json`), new `Storage.Distributed` section. Each is a public property with a validating backing field,
+clamped, documented with default, minimum, and maximum, and listed in the settings API with live or restart-required.
+
+| Setting | Default | Range | Live? |
+|---|---|---|---|
+| `ClusterKey` | none (required) | 32 to 512 characters | Restart |
+| `Seeds` | `[]` | host names or addresses; a name resolving to several addresses adds each | Live |
+| `DefaultPolicyId` | `pol_default` (D3) | an existing policy | Live |
+| `ChunkBytes` | 1048576 | 65536 to 16777216 | Live (new extents) |
+| `WriteTimeoutMs` | 30000 | 1000 to 600000 | Live |
+| `HedgeAfterMs` | 0 (off) | 0 to 10000 | Live |
+| `StorageNodeHealthIntervalSeconds` | 5 | 1 to 60 | Live |
+| `StorageNodeSuspectAfterSeconds` | 15 | 5 to 600 | Live |
+| `StorageNodeDownAfterSeconds` | 60 | 10 to 3600 | Live |
+| `RepairDelaySeconds` | 600 | 0 to 86400 | Live |
+| `RepairConcurrency` | 4 | 1 to 256 | Live |
+| `RepairBytesPerSecond` | 104857600 | 1048576 to 10737418240 | Live |
+| `OrphanGraceSeconds` | 86400 | 3600 to 2592000 | Live |
+| `RebalanceTolerancePercent` | 10 | 1 to 50 | Live |
+| `ClockSkewSeconds` | 300 | 30 to 3600 | Live |
+| `RunBackgroundJobs` | true | | Live |
+| `InProcessStorageNode` | null; when set (volume paths, backend), the controller hosts its one storage node in-process and refuses to start if `Seeds` is also set | | Restart |
+
+Storage node (`pepperx-storage.json`): `StorageNodeId` (generated once and written to each volume's label file), `Hostname`,
+`Port` (8010), `Ssl`, `Backend` (Disk or Memory, D13), `MemoryMaxBytes`, `FailureDomain { Zone, Rack, Host }`,
+`Volumes [{ Path, ReservedBytes }]`, `ClusterKey`,
+`ScrubIntervalHours` (168), `ScrubBytesPerSecond` (52428800), `MaxConcurrentRequests` (256), logging, and telemetry.
+Environment overrides follow the `PEPPERX_STORAGE_NODE_*` pattern.
+
+## Admin API, dashboard, SDKs, MCP, and Warden
+
+New admin routes on controllers, all under `/v1.0/admin/storage/`, each collection paged with `EnumerationQuery` and
+`EnumerationResult<T>` in both `GET` and `POST .../enumerate` forms:
+
+| Route | Purpose |
+|---|---|
+| `GET /nodes`, `GET /nodes/{id}`, `PUT /nodes/{id}/state` (drain, undrain, retire) | Storage nodes with domain, state, capacity, health, error counts |
+| `GET /volumes`, `PUT /volumes/{id}/state` | Volumes |
+| `GET/POST/PUT/DELETE /policies` | Protection policies; delete refused while any container or extent uses one |
+| `PUT /v1.0/containers/{name}/policy` | Assign a policy to a container (new writes; optional re-protect job) |
+| `GET /health` | Summary: degraded extents and bytes, unavailable extents, repair queue, scrub progress |
+| `GET /jobs`, `GET /jobs/{id}`, `POST /jobs/{id}/retry`, `DELETE /jobs/{id}` | Repair, drain, migration, re-protect, scrub coordination |
+| `POST /rebalance/plans` (dry run), `GET /rebalance/plans`, `POST /rebalance/plans/{id}/execute`, `.../pause`, `.../cancel` | Rebalancing |
+| `POST /migrations` | Disk to Distributed or back, with throttle |
+
+The node dashboard gains a **Storage** area (topology map by domain, nodes, volumes, policies, health, jobs, rebalance,
+migration). The SDKs get admin helpers. MCP gets read-only tools (`storage_health`, `storage_nodes_list`) so an agent can
+answer "is my data safe" without being able to drain a node. Warden exposes the same admin surface to system
+administrators only, and lets a tenant administrator choose among policies a system administrator has published to that
+tenant.
+
+## Telemetry
+
+On the `PepperX` meter (controllers) and a new `PepperX.StorageNode` meter (storage nodes), following `TELEMETRY_REQUIREMENTS.md`:
+
+- Write path stage histograms: `plan`, `encode`, `shard_write` (per storage node is a span, not a label), `quorum_wait`,
+  `commit`; outcome counters; degraded-write counter.
+- Read path: `select`, `shard_read`, `decode`, `failover`, `hedge` histograms and counters.
+- Gauges: degraded extents and bytes, unavailable extents, repair queue depth by priority, rebalance bytes remaining,
+  migration progress, storage nodes by state, volume fill.
+- Job counters and durations by kind and outcome; orphan files and bytes removed; scrub bytes, errors, and progress.
+- Storage node: request duration by operation, fsync duration, bytes in and out, disk free, inventory size.
+- Labels stay low-cardinality: operation, outcome, kind, scheme, state. No extent IDs, keys, container names, or node
+  addresses on metrics; node identity lives on spans and in the dashboard.
+- Grafana: extend `pepperx-storage.json` and add `pepperx-storage-nodes.json` under the existing `PepperX` folder.
+
+## Tests
+
+All in `src/Test.Shared`, run by `Test.Automated`, `Test.Xunit`, and `Test.Nunit`. A test harness starts N in-process
+storage nodes on temp volumes and lets a case stop, slow, partition, or corrupt any of them; that is how node loss is
+simulated (functional tests of repair, not the dropped crash-injection program).
+
+| Suite | Covers |
+|---|---|
+| `StorageNodeSuite` | Shard put, get range, delete, inventory, fsync order (temp, fsync, rename, dir fsync), HMAC rejection, clock skew, nonce reuse |
+| `ShardFormatSuite` | Header round trip, binary keys, chunk CRC detection, footer verification, generation naming |
+| `PlacementSuite` | Domain spreading, capacity weighting, refusal messages, stability when a node joins (bounded movement) |
+| `DistributedWriteSuite` | Quorum, degraded writes, refusal below `MinWriteShards`, deferred flush, overwrite reclaim, no partial objects |
+| `DistributedReadSuite` | Failover, checksum failover, hedging, ranges across chunks and stripes, lease-free small reads |
+| `ErasureCodingSuite` | Codec against the scalar reference and published vectors for every `k + m` in range, decode for every erasure pattern up to `m`, SIMD and scalar agreement |
+| `ShardGarbageSuite` | Pending shard reclaim, delete retries, orphan sweep with grace, down-node deletes |
+| `RepairSuite` | Node loss to `Down` to repair; priority by remaining redundancy; EC repair; returned node's stale shards removed; throttling |
+| `ScrubSuite` | Corrupt chunk found, quarantined, repaired; volume error limit drains |
+| `RebalanceSuite` | Dry run, execute, pause, cancel, interrupted move safety |
+| `DriverRegistrySuite` | Mixed Disk and Distributed extents, per-extent dispatch, the eleven former hard-coded writers |
+| `DriverMigrationSuite` | Disk to Distributed and back with reads and writes running |
+| `DistributedRehydrationSuite` | Rebuild from storage node inventories, newest complete generation wins |
+| Existing Durable suites | Run with `Storage.Driver` Distributed as a target (`TestTarget`), selected suites only |
+
+External: the S3 client matrix (`tests/S3ConformanceMatrix.sh`) and the Redis parity runner against a Distributed
+stack, and the Docker smoke test with a storage node stopped mid-run.
+
+## Performance targets
+
+Targets are hypotheses for ST20 to confirm or correct, measured with `bench/` and `src/Test.Performance` on the
+reference profile, 3 controllers and 6 storage nodes in 3 domains.
+
+| Hypothesis | Target |
+|---|---|
+| H-P1: replicated 1 MiB PUT throughput vs Disk on a shared NFS volume | at least equal |
+| H-P2: replicated 1 KiB PUT p99 | within 1.5x of Disk on local SSD |
+| H-P3: EC 4+2 encode per core | at least 2 GB/s with `Vector256` |
+| H-P4: GET p99 with one storage node down (replicated) | within 1.2x of healthy |
+| H-P5: repair rate per controller at default throttle | at least 80% of `RepairBytesPerSecond` |
+| H-P6: controller memory during a 10 GiB PUT | under 64 MiB above baseline |
+| H-P7: single node with an in-process storage node vs the legacy Disk driver | within 5% on PUT and GET throughput and p99 |
+| H-P8: Memory mode with an in-process Memory storage node vs today's Memory driver | within 2% on the Redis parity benchmarks |
+
+## Design reviews
+
+Every surface this plan adds is designed before it is built and checked again after it is built, by people who did
+not build it. There are two kinds of review, each done twice.
+
+- **UX** covers everything a person looks at or clicks: both dashboards, Grafana dashboards and alerts, Connect pages,
+  first-run and upgrade flows, and the wording of errors and empty states. The reviewer is a **UX designer** (a person,
+  or an agent given this section, `DASHBOARD_STYLE_AND_USABILITY.md`, `FRONTEND_ARCHITECTURE.md`, and `I18N.md` as its
+  brief; the Log names which).
+- **DX** covers everything a developer or operator writes against: REST and WebSocket shapes, MCP tools, SDK methods,
+  settings and environment variables, configuration and compose files, error codes and messages, log lines, Postman,
+  and the docs that explain them. The reviewer is a developer who did not design the API, writing real code against it.
+
+| Pass | When | Input | Output |
+|---|---|---|---|
+| UX design | Before any dashboard, Grafana, or flow item starts | The journeys below, the route inventory, the existing dashboards | `design/storage/UX.md`: journeys, page and route inventory, wireframes for every new page and dialog, states (empty, loading, error, partial, forbidden), copy for every message, i18n notes, accessibility notes |
+| DX design | Before any API, SDK, settings, or file-format item starts | The API surface and settings sections of this plan | `design/storage/DX.md`: request and response examples for every route, the same task written with each SDK (C#, JavaScript, Python), settings and environment variables with names checked against existing ones, every error code and message, MCP tool schemas, naming review against the existing API |
+| UX validation | After the items a milestone ships are Done on branch, and again for every later milestone | The running product, built from the branch, with the same journeys | `user-testing/{date}-storage-ux.md`: each journey walked end to end in both dashboards, in all six languages for copy and layout, on a narrow and a wide screen, with keyboard only; findings table |
+| DX validation | Same timing as UX validation | The running product, the published SDK packages from the branch, the docs as written | `user-testing/{date}-storage-dx.md`: each DX task done from the docs alone in all three SDKs, with Postman, and with curl; errors provoked on purpose and judged on whether they say what to do; findings table |
+
+Each validation report has a findings table: ID, severity (Blocker, Major, Minor), surface, finding, decision (Fix, or
+Defer with a reason), and the item the fix lands in. Blockers and Majors are fixed before the milestone ships and the
+validation is run again for what they touched; Minors are fixed or deferred with a reason. A validation pass is Done
+when no Blocker or Major is open. Design-pass findings that change this plan's text are made here, with the old text
+struck out. Validation runs alongside, not instead of, the simulated user session in `SIMULATED_USER_TESTING.md`.
+
+**UX journeys**
+
+1. Start a single-node deployment and see its one in-process storage node in the Cluster page.
+2. Grow to scale-out: add storage nodes, raise the policy, watch re-protection finish.
+3. A storage node stops: the alert fires, the dashboard shows data at risk, repair runs, and it ends healthy.
+4. Drain and retire a storage node; add capacity and run a rebalance from dry run to done.
+5. Choose a protection policy for a container, as a node operator and as a Warden tenant administrator.
+6. Migrate a legacy Disk deployment to storage nodes with clients running.
+7. Find, in Grafana, which storage node made writes slow, and follow one write's trace end to end.
+
+**DX tasks**
+
+1. List controllers and storage nodes, drain one, and poll repair progress, in each SDK.
+2. Create a protection policy and assign it to a container; read the refusal when topology cannot satisfy it.
+3. Configure a storage node and a controller from the settings reference alone (files and environment variables).
+4. Answer "is my data safe" with the read-only MCP tools.
+5. Call the storage node API with the documented signing, from Postman and from curl.
+
+## Work items
+
+### ST0. Decisions and design review
+
+Status: Not started · Depends on: none · Size: S
+
+- [ ] ST0.1 [HUMAN] Answer the open decisions (D1 and D9 are settled; D2 to D8 and D10 to D14 are open).
+- [ ] ST0.2 Rewrite any section the answers change, and strike out what they replace.
+- [ ] ST0.3 Review the shard format and the write path with someone who did not write them; record the review in the
+      Log.
+- [ ] ST0.4 Confirm the CRC32C type and throughput in .NET 10 with a throwaway benchmark; record numbers.
+
+Acceptance: every decision has an answer in the table, and the plan's text agrees with it.
+
+Log:
+
+- (none yet)
+
+### ST1. Driver registry: dispatch by `extents.storage_driver`
+
+Status: Not started · Depends on: ST0 · Size: M
+
+- [ ] ST1.1 `ExtentStorageDriverRegistry` holding every configured driver by `StorageDriverTypeEnum`; the one named by
+      `Storage.Driver` is the write driver. Inject the registry where `_Storage` is injected today.
+- [ ] ST1.2 Every read, delete, header read, expiry, and existence call resolves the driver from the extent's
+      `StorageDriver`, not from settings.
+- [ ] ST1.3 Replace the eleven hard-coded `StorageDriverTypeEnum.Disk` writes with the write driver's type.
+- [ ] ST1.4 Move location parsing out of callers: `ExtentReclaimer.OwnsFile`, `JanitorService.ExtentIdOf`, and the
+      `HasExtentFilesAsync` default ask the driver.
+- [ ] ST1.5 `PepperXSettings.ValidateMode` accepts Distributed with PostgreSQL.
+- [ ] ST1.6 `DriverRegistrySuite`.
+
+Acceptance: with only Disk configured, behavior and all existing storage suites are unchanged; a test driver registered
+beside Disk serves its own extents.
+
+Log:
+
+- (none yet)
+
+### ST2. Storage node service and image
+
+Status: Not started · Depends on: ST0 (D1, D2, D5), ST26 · Size: XL
+
+- [ ] ST2.1 Projects `src/PepperX.StorageNode.Core` and `src/PepperX.StorageNode.Server` in the solution; `Program.cs` thin, an
+      instance-based `StorageNodeServer` host; Watson 8.
+- [ ] ST2.2 Shard writer: temp file per volume, streamed body, chunk CRC32C, footer, fsync, rename, directory fsync
+      (reuse `DirectorySync` by moving it to a shared assembly or duplicating it with a note).
+- [ ] ST2.3 Routes: `PUT /v1/shards/{extentId}/{index}/{generation}` (streamed), `GET` with `Range`, `HEAD`, `DELETE`,
+      `POST /v1/flush` (batched fsync), `GET /v1/inventory` (paged, `EnumerationResult<T>`), `POST /v1/verify`,
+      `GET /v1/health`, `GET /v1/capacity`.
+- [ ] ST2.4 Local inventory: an in-memory index rebuilt from volume scans at start, kept current on every write and
+      delete; volume label files with `StorageNodeId`.
+- [ ] ST2.5 Volume selection within the node when placement names the node, not the volume; reserved space; read-only
+      volume on I/O errors.
+- [ ] ST2.6 Settings, environment overrides, validation, logging without secrets.
+- [ ] ST2.7 `docker/storage/Dockerfile` with curl, healthcheck per `REPOSITORY_REQUIREMENTS.md` 11; `build-storage.sh` and
+      `.bat`; added to `build-all.*`.
+- [ ] ST2.8 `StorageNodeSuite`, `ShardFormatSuite`.
+
+Acceptance: a storage node survives `kill -9` between rename and directory fsync without serving a torn shard (verified by
+the footer), serves ranges, rejects unsigned requests, and reports its inventory.
+
+Log:
+
+- (none yet)
+
+### ST3. Topology: storage nodes, volumes, failure domains, health
+
+Status: Not started · Depends on: ST2 · Size: L
+
+- [ ] ST3.1 Migration: `storage_nodes` (id, address, port, zone, rack, host, state, capacity, used, last_seen_utc,
+      error_count, created/last_update), `storage_volumes` (id, storage_node_id, path label, capacity, used, state,
+      error_count).
+- [ ] ST3.2 Seeds and registration: controllers resolve `Seeds`, probe `/v1/health`, and upsert nodes by `StorageNodeId`.
+- [ ] ST3.3 Topology monitor job: probe, Suspect, Down, Repairing transitions with the settings above; NOTIFY on change.
+- [ ] ST3.4 Cached topology on every controller, refreshed on NOTIFY and every `StorageNodeHealthIntervalSeconds`.
+- [ ] ST3.5 State changes by operators (drain, undrain, retire) with audit log lines.
+
+Acceptance: stopping a storage node moves it through Suspect and Down within the configured times on every controller.
+
+Log:
+
+- (none yet)
+
+### ST4. Protection policies and container assignment
+
+Status: Not started · Depends on: ST3 · Size: M
+
+- [ ] ST4.1 Migration: `protection_policies` (id `pol_`, name, scheme, copies, data_shards, parity_shards,
+      min_write_shards, domain_level, chunk_bytes, small_object_replication_below_bytes, created/last_update, active);
+      `containers.policy_id` nullable (null means default).
+- [ ] ST4.2 Validation against topology, with messages naming the shortfall.
+- [ ] ST4.3 Seed `pol_default` per D3 on first boot of a Distributed cluster.
+- [ ] ST4.4 Re-protect job for existing extents after a policy change (optional per request).
+
+Acceptance: a container's new writes follow its policy; an impossible policy is refused with a clear reason.
+
+Log:
+
+- (none yet)
+
+### ST5. Placement
+
+Status: Not started · Depends on: ST3, ST4 · Size: M
+
+- [ ] ST5.1 Weighted rendezvous hashing with the domain filter and capacity weighting.
+- [ ] ST5.2 Candidate list for retries (next best outside used domains).
+- [ ] ST5.3 `PlacementSuite`, including a distribution test over 100,000 extents and a join test bounding movement.
+
+Acceptance: fill across volumes stays within 5% of the mean in the distribution test; no two shards of a policy share a
+domain when enough domains exist.
+
+Log:
+
+- (none yet)
+
+### ST6. Replicated write and read path
+
+Status: Not started · Depends on: ST1, ST2, ST5 · Size: XL
+
+- [ ] ST6.1 Migration: `extent_shards` (extent_id, shard_index, generation, storage_node_id, volume_id, state, size,
+      body_sha256, attempts, next_attempt_utc, created/last_update), indexes for repair and per-node scans.
+- [ ] ST6.2 `DistributedExtentStorageDriver.WriteAsync`: pending shard rows, streamed fan-out, quorum, retry on next
+      candidate, commit hooks that promote shard rows with the extent.
+- [ ] ST6.3 `OpenReadAsync` and `OpenReadRangeAsync`: replica choice, failover, checksum failover, bad-shard report.
+- [ ] ST6.4 Hedged reads behind `HedgeAfterMs`.
+- [ ] ST6.5 Deferred flush and batched `FlushAsync`.
+- [ ] ST6.6 Connection pooling and back-pressure (`MaxConcurrentRequests` honoured, 503 from a busy storage node triggers the
+      next candidate).
+- [ ] ST6.7 `DistributedWriteSuite`, `DistributedReadSuite`; existing object and S3 suites against the Distributed target.
+
+Acceptance: with one of three storage nodes stopped, PUT and GET succeed and the extent is marked degraded; with two
+stopped, PUT is refused with 503 and a reason; no object is ever readable before its commit.
+
+Log:
+
+- (none yet)
+
+### ST7. Erasure coding
+
+Status: Not started · Depends on: ST6, ST0 (D6, D7) · Size: XL
+
+- [ ] ST7.1 Scalar GF(256) and Cauchy matrix; test vectors.
+- [ ] ST7.2 `Vector128` and `Vector256` split-nibble encode and decode; agreement tests with the scalar path.
+- [ ] ST7.3 Streaming stripe encoder in the write path; stripe buffers from `ArrayPool`.
+- [ ] ST7.4 Systematic reads without decoding; range-to-stripe mapping; degraded decode of affected stripes only.
+- [ ] ST7.5 Small-object replication per D7.
+- [ ] ST7.6 `ErasureCodingSuite`; EC targets for the write and read suites.
+
+Acceptance: every erasure pattern up to `m` decodes correctly for every `k + m` in range; H-P3 measured.
+
+Log:
+
+- (none yet)
+
+### ST8. Deletes, orphan sweeping, and pending shards
+
+Status: Not started · Depends on: ST6 · Size: L
+
+- [ ] ST8.1 Shard deletion through the reclaimer with `Deleting` rows, retries, and backoff; the extent row goes last.
+- [ ] ST8.2 Stale `Pending` shard reclaim in the janitor.
+- [ ] ST8.3 Orphan sweeper job per storage node with `OrphanGraceSeconds`; counters.
+- [ ] ST8.4 `ShardGarbageSuite`.
+
+Acceptance: after 10,000 overwrites and 10,000 deletes with a storage node flapping, every storage node's inventory matches
+`extent_shards` exactly once the grace period passes.
+
+Log:
+
+- (none yet)
+
+### ST9. Failure detection and repair
+
+Status: Not started · Depends on: ST6, ST8 · Size: XL
+
+- [ ] ST9.1 Migration: `storage_jobs` (id, kind, priority, state, payload columns typed per kind, attempts,
+      claimed_by, claimed_utc, next_attempt_utc, created/last_update); no catch-all JSON column.
+- [ ] ST9.2 Queueing on Down after `RepairDelaySeconds`, on bad-shard reports, on degraded commits.
+- [ ] ST9.3 Repair worker: claim, read, write new generation, verify, swap rows, delete superseded.
+- [ ] ST9.4 EC repair (rebuild only the missing shards, stripe by stripe).
+- [ ] ST9.5 Throttles and priority.
+- [ ] ST9.6 `RepairSuite`.
+
+Acceptance: stopping one storage node in a 6-node, 3-copy cluster with 1 million extents returns every extent to full
+redundancy after `RepairDelaySeconds`, with progress visible in `/admin/storage/health`; the same for EC 4+2.
+
+Log:
+
+- (none yet)
+
+### ST10. Scrub
+
+Status: Not started · Depends on: ST9 · Size: M
+
+- [ ] ST10.1 Storage-node-side scrub loop with rate limit and progress.
+- [ ] ST10.2 Coordinator job spreading start times; reports into repair.
+- [ ] ST10.3 Volume error limit and automatic drain.
+- [ ] ST10.4 `ScrubSuite`.
+
+Acceptance: a flipped byte in a shard is found within one scrub interval and repaired.
+
+Log:
+
+- (none yet)
+
+### ST11. Drain, rebalance, and backfill
+
+Status: Not started · Depends on: ST9 · Size: L
+
+- [ ] ST11.1 Drain job; states `Draining`, `Drained`, `Retired`.
+- [ ] ST11.2 Migration: `rebalance_plans` and `rebalance_moves` (typed columns).
+- [ ] ST11.3 Planner (dry run), executor, pause, cancel, failed-move retry.
+- [ ] ST11.4 `RebalanceSuite`.
+
+Acceptance: draining a node under load loses no reads or writes and leaves the node empty; a rebalance after adding two
+nodes ends within tolerance.
+
+Log:
+
+- (none yet)
+
+### ST12. Manifests, sidecars, exports, and multipart parts
+
+Status: Not started · Depends on: ST6 · Size: L
+
+- [ ] ST12.1 Decide whether expiry sidecars can become a header field; if not, small replicated objects.
+- [ ] ST12.2 `_system` namespace for container manifests, function manifests, and backup exports.
+- [ ] ST12.3 Multipart parts as distributed extents; part cleanup through the reclaimer.
+- [ ] ST12.4 `GetCapacityAsync` returns the cluster's usable capacity (raw capacity divided by the default policy's
+      overhead) and the raw figures; statistics and analytics show both.
+- [ ] ST12.5 Measure multipart complete; propose composite extents if the copy dominates.
+
+Acceptance: backups, restores, multipart uploads, function libraries, and expiry all work on a Distributed stack with the
+existing suites.
+
+Log:
+
+- (none yet)
+
+### ST13. Rebuilding metadata from storage nodes
+
+Status: Not started · Depends on: ST12 · Size: M
+
+- [ ] ST13.1 `RehydrationService` reads storage node inventories and shard headers.
+- [ ] ST13.2 Newest complete generation wins; incomplete generations are reported.
+- [ ] ST13.3 `DistributedRehydrationSuite`.
+
+Acceptance: dropping the database and rebuilding restores every string and structured snapshot that the Disk rebuild
+would restore.
+
+Log:
+
+- (none yet)
+
+### ST14. Online migration from the legacy Disk driver
+
+Status: Not started · Depends on: ST1, ST6, ST12 · Size: L
+
+- [ ] ST14.1 Migration job from the legacy Disk driver to storage nodes, with throttle, progress, pause, and resume.
+- [ ] ST14.2 Swap under row lock; old location queued for deletion.
+- [ ] ST14.3 `DriverMigrationSuite`, with reads and writes running.
+
+Acceptance: a 100 GiB legacy Disk cluster moves to storage nodes with clients running and no failed request attributable to the
+move.
+
+Log:
+
+- (none yet)
+
+### ST15. Telemetry and Grafana
+
+Status: Not started · Depends on: ST6 to ST11 · Size: M
+
+- [ ] ST15.1 Metrics and spans listed in [Telemetry](#telemetry).
+- [ ] ST15.2 Grafana dashboards; `docs/TELEMETRY.md` rows.
+
+Acceptance: an on-call engineer can tell from Grafana alone which storage node made a write slow and how far repair has to
+go.
+
+Log:
+
+- (none yet)
+
+### ST16. Admin REST API, OpenAPI, Postman, SDKs, MCP
+
+Status: Not started · Depends on: ST3, ST4, ST9, ST11, ST26 · Size: L
+
+- [ ] ST16.1 Routes in [Admin API](#admin-api-dashboard-sdks-mcp-and-warden), route registrar class, typed models,
+      OpenAPI.
+- [ ] ST16.2 Enumeration tests for every collection (clamp at 1000, three pages by skip and token, equal timestamps,
+      `GET` equals `POST .../enumerate`, every ordering, empty page).
+- [ ] ST16.3 `docs/REST_API.md`, Postman folder with paging requests.
+- [ ] ST16.4 SDK helpers in C#, JavaScript, Python with tests and README sections.
+- [ ] ST16.5 MCP read-only tools with `maxResults`, `skip`, `continuationToken`; `docs/MCP_API.md`.
+- [ ] ST16.6 WebSocket operations for every admin route, in `WsOperationEnum`, with tests.
+- [ ] ST16.7 Warden Postman collection folder for the routes Warden exposes; storage node internal API folder with an
+      HMAC-signing pre-request script; `docs/STORAGE_NODE_API.md`.
+
+Acceptance: product checklist complete for these surfaces.
+
+Log:
+
+- (none yet)
+
+### ST17. Node dashboard
+
+Status: Not started · Depends on: ST16, ST25 · Size: L
+
+- [ ] ST17.1 Route inventory per `DASHBOARD_STYLE_AND_USABILITY.md` before building.
+- [ ] ST17.2 Storage overview (topology by domain, health, capacity), Nodes, Volumes, Policies, Jobs, Rebalance,
+      Migration pages; container policy selector.
+- [ ] ST17.3 Strings in all six languages; responsive and accessibility checks; empty, loading, and error states.
+- [ ] ST17.4 Playwright coverage matching the existing dashboard tests.
+
+Acceptance: every admin action in ST16 can be done from the dashboard with confirmation for destructive ones.
+
+Log:
+
+- (none yet)
+
+### ST18. Warden
+
+Status: Not started · Depends on: ST16, ST25 · Size: M
+
+- [ ] ST18.1 Map every new route in the operation scope map (system administrator only, except policy listing and
+      container policy assignment, which take a new tenant permission).
+- [ ] ST18.2 Publish policies to tenants; tenant policy selection; audit records for assignments.
+- [ ] ST18.3 Warden dashboard pages for system administrators; i18n.
+- [ ] ST18.4 Coverage suite updated so an unmapped route fails the build; breach-suite rows.
+
+Acceptance: a tenant administrator can choose only published policies and cannot see storage nodes.
+
+Log:
+
+- (none yet)
+
+### ST19. Security: transport, cluster key, TLS
+
+Status: Not started · Depends on: ST2 · Size: M
+
+- [ ] ST19.1 HMAC signing and verification with timestamp and nonce cache.
+- [ ] ST19.2 Optional TLS on storage nodes; certificate settings; documented rotation of `ClusterKey` with two keys
+      accepted during rotation.
+- [ ] ST19.3 Threat model section added to `docs/STORAGE.md`.
+
+Acceptance: requests with a wrong key, a stale timestamp, or a reused nonce are refused and counted.
+
+Log:
+
+- (none yet)
+
+### ST20. Benchmarks
+
+Status: Not started · Depends on: ST6, ST7, ST9 · Size: L
+
+- [ ] ST20.1 Arms in `bench/` for Disk on local SSD, Disk on NFS, Distributed replicated, Distributed EC 4+2.
+- [ ] ST20.2 Scenarios for H-P1 to H-P6, paired runs, confidence intervals, provenance; images rebuilt every pass.
+- [ ] ST20.3 Results and analysis in `docs/STORAGE.md`; hypotheses confirmed or corrected.
+
+Acceptance: each hypothesis has a measured answer.
+
+Log:
+
+- (none yet)
+
+### ST21. Compose, documentation, and rollout
+
+Status: Not started · Depends on: all others · Size: M
+
+- [ ] ST21.1 Compose files per [Deployment shapes](#deployment-shapes): `compose.yaml` becomes the scale-out shape at
+      M2, `compose.single.yaml` is added, `compose.memory.yaml` changes only inside the image; healthchecks and
+      `depends_on` per the repository requirements; `update.*` and `factory/reset.*` take the new stacks.
+- [ ] ST21.6 Terminology: "controller" and "storage node" across `README.md`, `docs/`, dashboards (all six languages),
+      and Docker Hub pages; code identifiers and the `nodes` table keep their names.
+- [ ] ST21.2 `docs/STORAGE.md` (architecture, policies, operations, failure handling, sizing); updates to
+      `HIGH_AVAILABILITY.md`, `OPERATIONS.md`, `BACKUPS.md`, `README.md`, both `DOCKERHUB_README.md` files, storage image
+      Docker Hub page.
+- [ ] ST21.3 CHANGELOG entries for each milestone; upgrade notes.
+- [ ] ST21.4 [HUMAN] Version proposal for the release that ships M1 and M2.
+- [ ] ST21.5 Simulated user session per `SIMULATED_USER_TESTING.md` on the Distributed stack before M2 ships.
+
+Acceptance: a new operator can stand up the Distributed stack from the docs alone and survive stopping any one storage
+node.
+
+Log:
+
+- (none yet)
+
+### ST22. In-process storage node and the Memory backend
+
+Status: Not started · Depends on: ST2, ST6, ST26 · Size: L
+
+- [ ] ST22.1 `IStorageNodeClient` with HTTP and in-process implementations; the driver uses only the interface.
+- [ ] ST22.2 `InProcessStorageNode` setting; the controller hosts `PepperX.StorageNode.Core` and registers it in the
+      topology (PostgreSQL in Durable mode, a fixed in-memory topology in Memory mode).
+- [ ] ST22.3 Memory backend for storage nodes (D13), with `MemoryMaxBytes` accounting; Memory mode replaces
+      `MemoryExtentStorageDriver` with the in-process Memory storage node (D14). Readers that hold a payload after a
+      delete keep working: today's Memory driver relies on garbage collection for that, so the storage node must hold
+      the bytes until the last reader closes.
+- [ ] ST22.4 Single node to scale-out: start a `pepperx-storage` container on the in-process volume with the same
+      `StorageNodeId`, switch the controller from `InProcessStorageNode` to `Seeds`; documented and tested.
+- [ ] ST22.5 `Volatile` containers and the policy guard (D13).
+- [ ] ST22.6 The storage, object, and RESP suites against both in-process shapes; H-P7 and H-P8 measured.
+
+Acceptance: a single-node Durable deployment and a Memory deployment both run on an in-process storage node within the
+H-P7 and H-P8 targets, and a single-node deployment becomes scale-out without copying data.
+
+Log:
+
+- (none yet)
+
+### ST23. Retire the legacy Disk driver
+
+Status: Not started · Depends on: ST14, ST22 · Size: M
+
+- [ ] ST23.1 [HUMAN] Confirm the release after which the legacy Disk driver is removed.
+- [ ] ST23.2 Startup refuses a database that still holds legacy Disk extents, naming the ST14 migration.
+- [ ] ST23.3 Remove `DiskExtentStorageDriver`, the `StorageDriverTypeEnum.Disk` writers, the shared `extent-data`
+      volume, and the shared-volume sections of `HIGH_AVAILABILITY.md`.
+
+Acceptance: no code path writes `.pxe` files from a controller.
+
+Log:
+
+- (none yet)
+
+### ST24. Managing and observing two node types
+
+Status: Not started · Depends on: ST3, ST15, ST16, ST25, ST26 · Size: L
+
+Controllers and storage nodes fail, scale, and are drained differently, so each surface shows them side by side and
+says which is which.
+
+- [ ] ST24.1 `GET /v1.0/admin/cluster`: controllers (ID, host, version, protocols enabled, background jobs on or off,
+      heartbeat, in-process storage node if any) and storage nodes (ID, address, domain, backend, state, capacity, error
+      counts); paged; WebSockets, MCP, SDKs, Postman.
+- [ ] ST24.2 Node dashboard **Cluster** page: both node types, state badges, drain and retire for storage nodes with
+      confirmation, links into Storage pages and Grafana; Home shows degraded-data and down-node banners.
+- [ ] ST24.3 Warden dashboard: `system/proxy` gains a node-type column and shows storage nodes (read-only; Switchboard
+      never routes to them); a system **Storage** page mirrors ST17 for global administrators; `ROUTES.md` and
+      `PARITY.md` updated.
+- [ ] ST24.4 Telemetry identity: resource attributes `service.name` (`pepperx-server` or `pepperx-storage`),
+      `pepperx.node.role` (`controller` or `storage`), `pepperx.node.id`; W3C trace context from controller to storage
+      node so one trace covers a write end to end; Loki labels by role.
+- [ ] ST24.5 Grafana: `pepperx-cluster.json` (node counts and health by role, data at risk, repair backlog, capacity by
+      domain), `pepperx-storage-nodes.json` (per storage node and volume: throughput, fsync latency, errors, scrub),
+      role and node variables on the existing PepperX dashboards.
+- [ ] ST24.6 Provisioned Grafana alert rules (`docker/grafana/provisioning/alerting/`): storage node Down, data with no
+      redundancy left, repair backlog growing for 30 minutes, volume above 85% full, fsync p99 above 100 ms, orphan
+      sweeper failing, controller and storage node protocol version mismatch. Documented in `TELEMETRY.md`.
+- [ ] ST24.7 Playwright coverage for the Cluster and Storage pages in both dashboards; i18n in all six languages.
+
+Acceptance: from the dashboard alone an operator can tell how many controllers and storage nodes are healthy and which
+data is at risk; from Grafana alone, which node made a write slow; and an alert fires within five minutes of a storage
+node stopping.
+
+Log:
+
+- (none yet)
+
+### ST25. UX design pass
+
+Status: Not started · Depends on: ST0 · Size: M
+
+- [ ] ST25.1 [HUMAN] Assign the UX designer; record who in the Log.
+- [ ] ST25.2 Walk the journeys in [Design reviews](#design-reviews) against the current product and the plan.
+- [ ] ST25.3 Write `design/storage/UX.md` with the contents listed in [Design reviews](#design-reviews).
+- [ ] ST25.4 Review with the maintainer; fold changes into this plan, striking out what they replace.
+
+Acceptance: every journey has a design, every new page and dialog has a wireframe and all its states, and the plan agrees with the design.
+
+Log:
+
+- (none yet)
+
+### ST26. DX design pass
+
+Status: Not started · Depends on: ST0 · Size: M
+
+- [ ] ST26.1 [HUMAN] Assign the DX reviewer; record who in the Log.
+- [ ] ST26.2 Write `design/storage/DX.md` with the contents listed in [Design reviews](#design-reviews).
+- [ ] ST26.3 The reviewer writes each DX task against the design in all three SDKs and with curl, and records friction.
+- [ ] ST26.4 Fold changes into this plan, striking out what they replace.
+
+Acceptance: every route, tool, setting, and error has an example and an agreed name, and the DX tasks read naturally in all three SDKs.
+
+Log:
+
+- (none yet)
+
+### ST27. UX validation against the implementation
+
+Status: Not started · Depends on: ST17, ST18, ST21.1, ST24 · Size: M
+
+- [ ] ST27.1 Walk every journey on the running product; write `user-testing/{date}-storage-ux.md`.
+- [ ] ST27.2 File every Blocker and Major as a task in the item it belongs to; fix; re-run the affected journeys.
+- [ ] ST27.3 Repeat for each milestone that ships new UI.
+
+Acceptance: a report exists for each milestone, and no Blocker or Major is open.
+
+Log:
+
+- (none yet)
+
+### ST28. DX validation against the implementation
+
+Status: Not started · Depends on: ST2, ST16, ST22, ST24 · Size: M
+
+- [ ] ST28.1 Do every DX task from the docs alone in all three SDKs, Postman, and curl; write `user-testing/{date}-storage-dx.md`.
+- [ ] ST28.2 Provoke every documented error and judge its message; fix what does not say what to do.
+- [ ] ST28.3 File, fix, and re-run as for UX; repeat for each milestone that ships new API.
+
+Acceptance: a report exists for each milestone, and no Blocker or Major is open.
+
+Log:
+
+- (none yet)
+
+### ST29. Architecture document and block diagrams
+
+Status: Not started · Depends on: ST0 · Size: M
+
+`docs/ARCHITECTURE.md` is the one place that shows how PepperX fits together, with a block diagram for every deployment
+mode. Diagrams are Mermaid blocks in the document, so they render on GitHub and change in reviewable diffs. Whichever
+of the three plans starts first creates the document; the others update it. Every diagram is kept true to the code:
+target diagrams live in the design folder until the code they describe ships.
+
+Deployment modes this plan draws or changes: Memory (controller with in-process Memory storage node); Durable single node (controller with in-process Disk storage node, PostgreSQL); Durable scale-out (controllers, separate storage nodes by failure domain, PostgreSQL, Switchboard); each behind Warden; and, while ST14 and ST23 are open, the legacy shared-volume layout marked as being retired.
+
+- [ ] ST29.1 If `docs/ARCHITECTURE.md` does not exist, create it from the product as it is today: components
+      (controllers, PostgreSQL, extent storage, Switchboard, Warden, dashboards, telemetry), the protocols each exposes,
+      where metadata and payloads live, the write and read paths, and one block diagram per deployment mode in use
+      today (Memory; Durable with the shared extent volume; either one behind Warden).
+- [ ] ST29.2 Draw the target block diagrams for every mode this plan changes in `design/storage/ARCHITECTURE.md`, before
+      the UX and DX design passes close, so both reviews work from them.
+- [ ] ST29.3 Add flow diagrams for a replicated write, an erasure-coded write, a degraded read, repair after a storage node is lost, and moving from single node to scale-out; and a table of every component, which mode runs it, and how it scales.
+- [ ] ST29.4 At each milestone, move what shipped from the target diagrams into `docs/ARCHITECTURE.md`, redraw every
+      mode it changed, and remove what no longer exists. The document never describes something that is not built.
+- [ ] ST29.5 `README.md` has an Architecture section that explains the deployment modes in a few paragraphs, shows the
+      default mode's diagram, and links to `docs/ARCHITECTURE.md`; `docs/README.md` lists it; both
+      `DOCKERHUB_README.md` files link to it by its GitHub URL. Updated whenever ST29.4 changes a mode.
+- [ ] ST29.6 The DX validation reviewer checks each diagram against the shipped compose files and settings: every
+      service, port, and volume in a compose file appears in its mode's diagram, and nothing appears that is not there.
+
+Acceptance: `docs/ARCHITECTURE.md` has a current block diagram for every deployment mode, matches what is built, and is
+introduced and linked from the README.
+
+Log:
+
+- (none yet)
+
+## Rollout
+
+1. **M1 preview**: opt-in, documented as preview, no automatic repair. Recommended only for evaluation.
+2. **M2**: repair, scrub, drain, rebuild. Distributed is supported for production with replication.
+3. **M3**: erasure coding.
+4. **Mixed versions**: the new tables are additive. A node older than ST1 must not run beside Distributed extents, since
+   it would read them through the Disk driver; the release notes say to upgrade every node before setting
+   `Storage.Driver` to Distributed. Storage nodes and controllers publish a protocol version in `/v1/health` and refuse a
+   mismatch older than one minor release.
+5. **Existing deployments**: from M2, upgrade notes walk through ST14 (legacy Disk driver to an in-process storage node
+   for a single node, or to separate storage nodes for scale-out). During the migration release, stopping the migration
+   job leaves unmigrated extents on the legacy driver and readable. After ST23 there is no way back to the legacy driver.
+
+## Risks
+
+| Risk | Likelihood | Effect | Response |
+|---|---|---|---|
+| PostgreSQL write load from shard rows | High | Slower writes | Batch shard rows with the extent insert; one row per shard, not per chunk; measure in ST20 |
+| Repair storm after a rack failure | Medium | Saturated network, slow clients | `RepairDelaySeconds`, priority, per-node bandwidth caps |
+| Placement imbalance after joins | Medium | Hot volumes | Rendezvous hashing, rebalance with tolerance |
+| Split views of topology across controllers | Medium | Writes to a node others think is down | Writes check storage node answers, not the cache; the topology is advisory, shard rows are authoritative |
+| EC codec bug | Low | Silent corruption | Scalar reference, vectors, body SHA-256 after every decode and repair |
+| Storage node disk lies about fsync | Low | Lost acknowledged writes | Quorum on distinct domains; documentation on disk cache settings |
+| Scope growth (tiering, geo, dedup) | Medium | Delay | Non-goals list |
+| PostgreSQL remains a single point of failure | Certain | Outage, not data loss of payloads | Documented; rebuild from storage nodes (ST13) |
+
+## Relationship to the other plans
+
+`SNAPSHOTS_AND_CLONES_PLAN.md` shares payloads between containers through references; the distributed driver must never
+destroy a shard while any reference holds its extent, which the reclaimer already guarantees. `FILE_PROTOCOLS_PLAN.md`
+stores file content as chunk extents; those chunks are ordinary extents to this driver, and small random writes there
+make the lease-free read path and `ChunkBytes` choices here matter.
+
+Three points from the other plans land here and are tracked as follows:
+
+- **Payload lifetime in Memory mode.** Snapshots and clones (SN9) share string payloads between keys. Once Memory mode's
+  payloads move into the in-process storage node (ST22.3), lifetime is explicit, not garbage collected, so the Memory
+  storage node needs the same reference rule Durable mode uses: a payload is deleted only when no key, snapshot, or open
+  reader holds it. ST22.3 must provide that before SN9 starts.
+- **Metadata per small write.** A file chunk (FP2) costs an extent row, one `extent_shards` row per copy, and an
+  `fs_chunks` row. ST20 measures this with a file-chunk workload; if PostgreSQL write load dominates, `extent_shards`
+  moves to a compact placement column on `extents`, with rows only for shards that are not `Durable`.
+- **Rebuild of non-object metadata.** Storage nodes rebuild what shard headers describe. Snapshot entries and sharing
+  rows (SN8) and filesystem inodes and directory entries (FP1) exist only in PostgreSQL, so each plan writes its own
+  manifests into the `_system` namespace (ST12.2) for ST13 to read.
+
+## Requirements compliance and divergences
+
+`~/Code/Agents/requirements` says to meet the stricter requirement or name the conflict. These are named:
+
+| Requirement | This plan's position | Why |
+|---|---|---|
+| Four database providers (`BACKEND_ARCHITECTURE.md`) | PostgreSQL only for the new tables | PepperX Durable mode is PostgreSQL-only today (`ValidateMode`); the coordination relies on `SKIP LOCKED`, advisory locks, and `LISTEN`/`NOTIFY`. |
+| Watson 7 | Watson 8 on API and storage nodes | One HTTP stack version per repository; PepperX already uses 8. |
+| `Test.Xunit3`, Touchstone 1.0.0 | Existing `Test.Xunit`, `Test.Nunit`, Touchstone 1.1.0 | Repository precedent. |
+| GitHub Actions on every push | Local runs of affected suites only | The maintainer removed hosted test runs on 2026-12-16. |
+| `benchmarks/` and `src/Test.Benchmark` | `bench/` and `src/Test.Performance` | Repository precedent (`archive/WARDEN_PLAN.md`). |
+| Postman under `assets/postman/` | `postman/` | Repository precedent. |
+| Multi-tenancy columns on every table | Storage tables are global (no tenant column) | Storage nodes, volumes, policies, shards, and jobs are cluster infrastructure; tenant scoping is applied in Warden, which maps tenant containers to backend containers. Justified as global tables per `BACKEND_ARCHITECTURE.md` rule 3. |
+| AOT (`REPOSITORY_REQUIREMENTS.md` 15) | Storage node server not AOT for now | Watson and the JSON serialization rely on reflection; recorded under `AOT support` in the README. |
+| Request history on by default | On for the storage node's management routes; shard traffic is counted in metrics, not history | One history row per shard request would make the history table the bottleneck. |
+
+Everything else in `CODE_STYLE.md`, `BACKEND_ARCHITECTURE.md` (enumeration, typed models, PrettyId prefixes `pol_`,
+`stn_`, `vol_`, `job_`, `rbp_`), `TELEMETRY_REQUIREMENTS.md`, `REPOSITORY_REQUIREMENTS.md` (Dockerfile, healthchecks,
+`.sh` and `.bat` pairs), `DASHBOARD_STYLE_AND_USABILITY.md`, `I18N.md`, `VERSIONING.md`, and `WRITING_DOCUMENTS.md`
+applies as written.
+
+## Evidence and unverified claims
+
+**Read from the code on 2026-12-18:** the driver interface and its two implementations, the factory and settings
+validation, the eleven hard-coded `Disk` writers, migrations up to 15, the janitor's steps, the reclaimer and reference
+query, the nodes table, multipart completion, capacity reporting, telemetry names, and the compose volume.
+
+**Read from `~/Code/Hydra` on 2026-12-13 and 2026-12-18:** placement strategy, Reed-Solomon encoder and decoder, the
+re-replication worker's skip of erasure-coded policies, the manifest GC that leaves extents behind, the scrub worker's
+handling of unreachable pools, the WebSocket tunnel's buffering.
+
+**Not verified:**
+
+- The CRC32C type name and throughput in .NET 10 (ST0.4).
+- Every performance target (ST20).
+- That HTTP/1.1 on Watson 8 sustains the shard throughput the targets need (D5 assumes it; ST20 checks).
+- PostgreSQL write amplification from shard rows at the target write rates.
+- That expiry sidecars can be folded into a header field (ST12.1).

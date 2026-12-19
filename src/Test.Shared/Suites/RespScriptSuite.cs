@@ -358,7 +358,7 @@ a CONFIG SET notify-keyspace-events """"
             await killer.CommandAsync("CONFIG", "SET", "busy-reply-threshold", "200").ConfigureAwait(false);
             try
             {
-                await runner.SendAsync("EVAL", "redis.call('set', KEYS[1], 'v') local t = redis.call('time')[1] for i = 1, 6e7 do end return 'end'", "1", p + "k").ConfigureAwait(false);
+                await runner.SendAsync("EVAL", "redis.call('set', KEYS[1], 'v') local t = redis.call('time')[1] for i = 1, 2e8 do end return 'end'", "1", p + "k").ConfigureAwait(false);
                 await Task.Delay(350, token).ConfigureAwait(false);
                 string reply = await killer.CommandAsync("SCRIPT", "KILL").ConfigureAwait(false);
                 string end = await runner.ReadAsync().ConfigureAwait(false);

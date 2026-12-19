@@ -129,6 +129,11 @@ with `deadlock detected` while such a node writes, and such a node removes chang
   a minute.
 - Request history stores the SHA-1 and the size of a script instead of its source, keys, and arguments.
 - Command and transaction requests, and MCP tool arguments, that give a JSON property twice (also in another letter case) are refused.
+- **Durable mode: most reads no longer write to PostgreSQL.** A read of at most `Cluster.LeaseFreeReadMaxBytes` (default 256 KiB), or a
+  range of that size, copies the bytes into memory and takes no read lease, so it costs one indexed lookup instead of a lookup, a lease
+  insert, and a lease delete. Reads of hashes, lists, and other structured values never take a lease. Larger reads stream under a lease
+  as before, so a delete still never destroys a file that a reader is streaming. Set the value to 0 for the old behavior. The new
+  `pepperx_object_read_leases` counter shows how many reads took a lease.
 
 ### Security
 
@@ -183,6 +188,11 @@ with `deadlock detected` while such a node writes, and such a node removes chang
   `script_unread_reply_bytes` and `script_unread_replies_closed`. A long reply over REST ends with `Connection: close`.
 - **Warden, RESP: `AUTH` waited for ever when the node took the connection and never answered.** After 15 seconds the client now gets an
   error. The 0.3.0 images of 2026-12-18 have this too.
+- **Settings files are saved durably.** The node's `pepperx.json` and Warden's `warden.json` were rewritten in place, so a crash during a
+  save could leave an empty or truncated file; Warden's holds the generated keys that encrypt its tokens and stored secrets. Both are now
+  written to a temporary file, flushed, renamed over the old one, and the directory is flushed. A file that is bind-mounted into a
+  container cannot be renamed over, so it is rewritten in place and flushed. Warden's generated administrator password file is written the
+  same way, owner-only from the start.
 - Durable mode: a connection to PostgreSQL that failed to close after a commit cost the reply, and could run a command such as `INCR` twice.
 - **Strings that were restored from a backup were missing after `rehydrate --mode Rebuild`.** 0.3.0 images from before 2026-12-18 have
   this fault. Strings that were restored with them become safe when they are restored again.

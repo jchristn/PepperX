@@ -74,7 +74,11 @@ These work the same whichever node a client reaches:
   libraries, that were loaded through another node. `SCRIPT KILL` and `FUNCTION KILL` reach scripts on every node.
 - **Object notifications** over WebSockets fan out across nodes (`Notifications.ClusterFanout`).
 - **Deletes** wait for reads in progress on every node before the payload is destroyed, through read
-  leases in the database (`Cluster.DeleteCoordinationMode` `Cluster`).
+  leases in the database (`Cluster.DeleteCoordinationMode` `Cluster`). Only reads that stream from the
+  file take a lease. A read of at most `Cluster.LeaseFreeReadMaxBytes` (256 KiB), or a range that size,
+  copies the bytes into memory before it answers and writes nothing to PostgreSQL. If a delete destroys
+  the file first, the read looks the key up again and finds the newer value or nothing, as it does when
+  a replace races it. Structured values never read their file, so they never take a lease.
 - **The object cache** is per node but never stale: a cached hit is checked against the database
   before it is served ([CACHING.md](CACHING.md)).
 - **Analytics** are recorded by each node into PostgreSQL and merged at query time, so the dashboard

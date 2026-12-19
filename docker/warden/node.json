@@ -35,6 +35,7 @@
     "NodeId": null,
     "DeleteCoordinationMode": "Cluster",
     "ReadLeaseTtlSeconds": 30,
+    "LeaseFreeReadMaxBytes": 262144,
     "HeartbeatIntervalSeconds": 5,
     "NodeDeadAfterSeconds": 60,
     "DeleteDrainPollMs": 50,

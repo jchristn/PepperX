@@ -722,6 +722,23 @@ namespace PepperX.Core.Services
 
         private async Task<ObjectReadHandle?> ReadClusterAsync(string containerId, string key, long? offset, long? count, CancellationToken token)
         {
+            if (_Cluster.LeaseFreeReadMaxBytes > 0)
+            {
+                // A read that fits in memory takes no lease: it holds every byte before it returns, so a delete has
+                // nothing to wait for. A delete that destroys the file first makes the copy below throw an IOException,
+                // and ReadUncachedAsync looks the key up again (the same recovery as a replace race).
+                Extent? row = await _Db.Extents.ReadActiveRowAsync(containerId, key, token).ConfigureAwait(false);
+                if (row == null) return null;
+                if (FitsWithoutLease(row, offset, count))
+                {
+                    ExtentPayloadStream buffered = await OpenBufferedAsync(row, offset, count, token).ConfigureAwait(false);
+                    TakeHeaderAttributes(row, buffered);
+                    PepperXTelemetry.ObjectReadLease(false);
+                    return new ObjectReadHandle(row, buffered, static () => ValueTask.CompletedTask);
+                }
+            }
+
+            PepperXTelemetry.ObjectReadLease(true);
             LeaseAcquisition? acquisition = await _Db.ReadLeases.AcquireForActiveExtentAsync(containerId, key, _NodeId, _Cluster.ReadLeaseTtlSeconds, token).ConfigureAwait(false);
             if (acquisition == null)
             {
@@ -781,6 +798,34 @@ namespace PepperX.Core.Services
             {
                 _LocalLocks.ExitRead(lockKey);
                 throw;
+            }
+        }
+
+        private bool FitsWithoutLease(Extent extent, long? offset, long? count)
+        {
+            // A structured value's handle carries an empty payload and never opens its extent file.
+            if (extent.ValueType != ValueTypeEnum.String) return true;
+            long window = extent.SizeBytes;
+            if (offset.HasValue) window = count ?? Math.Max(0, extent.SizeBytes - offset.Value);
+            return window >= 0 && window <= _Cluster.LeaseFreeReadMaxBytes;
+        }
+
+        private async Task<ExtentPayloadStream> OpenBufferedAsync(Extent extent, long? offset, long? count, CancellationToken token)
+        {
+            ExtentPayloadStream stored = await OpenPayloadAsync(extent, offset, count, token).ConfigureAwait(false);
+            if (extent.ValueType != ValueTypeEnum.String) return stored;
+
+            using (stored)
+            {
+                // Read to the end, not to the window length: a verifying stream checks its digest on the read that
+                // reports the end, so a corrupt file throws here, inside the retry, and not halfway through a response.
+                int capacity = (int)Math.Clamp(stored.Length, 0, _Cluster.LeaseFreeReadMaxBytes);
+                using (MemoryStream copy = new MemoryStream(capacity))
+                {
+                    await stored.CopyToAsync(copy, token).ConfigureAwait(false);
+                    byte[] bytes = copy.Length == copy.Capacity ? copy.GetBuffer() : copy.ToArray();
+                    return ExtentPayloadStream.FromMemory(bytes, stored.Header);
+                }
             }
         }
 

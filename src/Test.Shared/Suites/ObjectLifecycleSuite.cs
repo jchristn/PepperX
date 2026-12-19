@@ -100,7 +100,9 @@ namespace Test.Shared.Suites
                         // Caching is disabled here on purpose: the delete-waits-for-readers guarantee protects a
                         // read that is streaming from storage under a lease. A cache hit holds no lease (D2)
                         // because it already has the bytes in memory, so it does not (and need not) block a
-                        // delete. This case exercises the uncached streaming path.
+                        // delete. This case exercises the uncached streaming path. A small read in Cluster mode
+                        // also holds its bytes and takes no lease, so every read here is made to lease.
+                        stack.Settings.Cluster.LeaseFreeReadMaxBytes = 0;
                         string container = await NewDisabledCacheContainerAsync(stack, ct);
                         await WriteAsync(stack, container, "k", "content", null, null, null, false, ct);
 

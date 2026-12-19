@@ -34,7 +34,9 @@ namespace Test.Shared.Suites
                     {
                         // Caching disabled: the cross-node delete-waits-for-readers guarantee protects a read
                         // that streams from storage under a database lease. A cache hit holds no lease (D2), so
-                        // this case exercises the uncached path where the lease drain is observable.
+                        // this case exercises the uncached path where the lease drain is observable. The payload is
+                        // larger than node 1's lease-free limit, so the read streams under a lease.
+                        node1.Settings.Cluster.LeaseFreeReadMaxBytes = 4;
                         string container = DbTest.NewContainerName();
                         await node1.Containers.CreateAsync(new ContainerCreateRequest { Name = container, Cache = new UpdateCacheSettingsRequest { Enabled = false } }, ct);
                         await WriteAsync(node1, container, "k", "content", ct);
@@ -61,6 +63,76 @@ namespace Test.Shared.Suites
                         await reader!.DisposeAsync();
                         Check.True(await deleteTask, "delete completed after node1 read released");
                         Check.False(await node2.Reads.ExistsAsync(container, "k", ct), "object gone cluster-wide");
+                    }),
+
+                    TwoNodeCase("SmallReadTakesNoLease", "A read within the lease-free limit holds its bytes, takes no lease, and does not hold up a delete on another node", async (driver, node1, node2, ct) =>
+                    {
+                        string container = DbTest.NewContainerName();
+                        await node1.Containers.CreateAsync(new ContainerCreateRequest { Name = container, Cache = new UpdateCacheSettingsRequest { Enabled = false } }, ct);
+                        await WriteAsync(node1, container, "k", "content", ct);
+                        Container? c = await driver.Containers.ReadByNameAsync(container, ct);
+                        Extent? extent = await driver.Extents.ReadActiveAsync(c!.Id, "k", ct);
+
+                        ObjectReadHandle? reader = await node1.Reads.ReadAsync(container, "k", null, null, ct);
+                        Check.NotNull(reader, "node1 reader open");
+                        Check.Equal(0L, await driver.ReadLeases.CountActiveForExtentAsync(extent!.Id, ct), "no lease row for a small read");
+
+                        Task<bool> deleteTask = Task.Run(() => node2.Deletes.DeleteAsync(container, "k", ct), ct);
+                        Check.True(await Task.WhenAny(deleteTask, Task.Delay(TimeSpan.FromSeconds(10), ct)) == deleteTask, "node2 delete finishes while node1 still holds its handle");
+                        Check.True(await deleteTask, "delete reported the object");
+
+                        using (StreamReader sr = new StreamReader(reader!.Payload))
+                        {
+                            Check.Equal("content", await sr.ReadToEndAsync(ct), "the open read still returns every byte");
+                        }
+                        await reader.DisposeAsync();
+                        Check.False(await node2.Reads.ExistsAsync(container, "k", ct), "object gone cluster-wide");
+                    }),
+
+                    TwoNodeCase("RangeWithinLimitTakesNoLease", "A range read within the limit takes no lease even when the object is larger", async (driver, node1, node2, ct) =>
+                    {
+                        node1.Settings.Cluster.LeaseFreeReadMaxBytes = 16;
+                        string container = DbTest.NewContainerName();
+                        await node1.Containers.CreateAsync(new ContainerCreateRequest { Name = container, Cache = new UpdateCacheSettingsRequest { Enabled = false } }, ct);
+                        await WriteAsync(node1, container, "k", "0123456789abcdefghijklmnopqrstuvwxyz", ct);
+                        Container? c = await driver.Containers.ReadByNameAsync(container, ct);
+                        Extent? extent = await driver.Extents.ReadActiveAsync(c!.Id, "k", ct);
+
+                        ObjectReadHandle? range = await node1.Reads.ReadAsync(container, "k", 10, 6, ct);
+                        Check.NotNull(range, "range read open");
+                        Check.Equal(0L, await driver.ReadLeases.CountActiveForExtentAsync(extent!.Id, ct), "no lease for a 6-byte range");
+                        using (StreamReader sr = new StreamReader(range!.Payload))
+                        {
+                            Check.Equal("abcdef", await sr.ReadToEndAsync(ct), "range bytes");
+                        }
+                        await range.DisposeAsync();
+
+                        ObjectReadHandle? whole = await node1.Reads.ReadAsync(container, "k", null, null, ct);
+                        Check.NotNull(whole, "whole read open");
+                        Check.Equal(1L, await driver.ReadLeases.CountActiveForExtentAsync(extent.Id, ct), "a 36-byte read is over the limit and takes a lease");
+                        await whole!.DisposeAsync();
+                        Check.Equal(0L, await driver.ReadLeases.CountActiveForExtentAsync(extent.Id, ct), "the lease is released with the handle");
+                    }),
+
+                    TwoNodeCase("ReadAfterDeleteOnOtherNode", "A small read never returns a payload another node has deleted, and sees a replacement at once", async (driver, node1, node2, ct) =>
+                    {
+                        string container = DbTest.NewContainerName();
+                        await node1.Containers.CreateAsync(new ContainerCreateRequest { Name = container, Cache = new UpdateCacheSettingsRequest { Enabled = false } }, ct);
+                        for (int round = 0; round < 25; round++)
+                        {
+                            string value = "v" + round;
+                            await WriteAsync(node2, container, "k", value, ct);
+                            ObjectReadHandle? read = await node1.Reads.ReadAsync(container, "k", null, null, ct);
+                            Check.NotNull(read, "round " + round + ": read after write");
+                            using (StreamReader sr = new StreamReader(read!.Payload))
+                            {
+                                Check.Equal(value, await sr.ReadToEndAsync(ct), "round " + round + ": node1 reads node2's latest value");
+                            }
+                            await read.DisposeAsync();
+                        }
+
+                        Check.True(await node2.Deletes.DeleteAsync(container, "k", ct), "delete on node2");
+                        Check.True(await node1.Reads.ReadAsync(container, "k", null, null, ct) == null, "node1 finds nothing after the delete");
                     }),
 
                     TwoNodeCase("JanitorReclaimsDeadNodeLeases", "The janitor reclaims leases held by a dead node", async (driver, node1, node2, ct) =>

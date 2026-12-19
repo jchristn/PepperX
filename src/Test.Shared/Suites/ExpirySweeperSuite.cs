@@ -82,6 +82,9 @@ namespace Test.Shared.Suites
                     ExpiryTestHelper.IsolatedCase(SuiteId, "JanitorFinishesMany", "The janitor destroys all that a stopped node left deleted, but not what is being read", async (driver, stack, ct) =>
                     {
                         stack.Settings.Cluster.DeleteDrainTimeoutSeconds = 1;
+                        // Every read leases (a small read would otherwise hold its bytes and take no lease), so the
+                        // janitor has a reader to wait for.
+                        stack.Settings.Cluster.LeaseFreeReadMaxBytes = 0;
                         string root = stack.Settings.Storage.Disk.RootDirectory;
                         foreach (DeleteCoordinationModeEnum mode in new DeleteCoordinationModeEnum[] { DeleteCoordinationModeEnum.Cluster, DeleteCoordinationModeEnum.Local })
                         {
@@ -107,6 +110,8 @@ namespace Test.Shared.Suites
 
                     ExpiryTestHelper.IsolatedCase(SuiteId, "DefersToActiveReader", "A reader that opened the object before it expired keeps streaming; the janitor finishes later", async (driver, stack, ct) =>
                     {
+                        // Every read leases, so this reader streams from the file under a lease.
+                        stack.Settings.Cluster.LeaseFreeReadMaxBytes = 0;
                         string c = await ExpiryTestHelper.NewContainerAsync(stack, null, ct);
                         string root = stack.Settings.Storage.Disk.RootDirectory;
                         await ExpiryTestHelper.WriteAsync(stack, c, "k", "payload-under-read", null, ct);

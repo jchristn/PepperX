@@ -5,6 +5,7 @@ namespace PepperX.Warden.Server
     using System.IO;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Storage.Disk;
     using PepperX.Warden.Core;
     using PepperX.Warden.Core.Backend;
     using PepperX.Warden.Core.Database;
@@ -664,11 +665,10 @@ namespace PepperX.Warden.Server
                     string target = Path.GetFullPath(bootstrap.PasswordFile);
                     try
                     {
-                        string? directory = Path.GetDirectoryName(target);
-                        if (!String.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-                        File.WriteAllText(target, String.Empty);
-                        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                        File.WriteAllText(target, "email: " + options.AdministratorEmail + Environment.NewLine + "password: " + generated + Environment.NewLine);
+                        // Created owner-only before the password is written into it, and flushed with its directory entry,
+                        // so a crash right after the administrator is created cannot lose the only copy of the password.
+                        DurableFile.WriteAllText(target, "email: " + options.AdministratorEmail + Environment.NewLine + "password: " + generated + Environment.NewLine,
+                            UnixFileMode.UserRead | UnixFileMode.UserWrite);
                         options.AdministratorPassword = generated;
                         options.CreateAdministrator = true;
                         passwordFile = target;

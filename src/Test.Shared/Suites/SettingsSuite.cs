@@ -5,6 +5,7 @@ namespace Test.Shared.Suites
     using System.IO;
     using System.Threading.Tasks;
     using PepperX.Core.Settings;
+    using PepperX.Core.Storage.Disk;
     using Touchstone.Core;
 
     /// <summary>
@@ -58,6 +59,47 @@ namespace Test.Shared.Suites
                         finally
                         {
                             if (File.Exists(path)) File.Delete(path);
+                        }
+                        return Task.CompletedTask;
+                    }),
+
+                    new TestCaseDescriptor("Settings", "LeaseFreeReadClamp", "Cluster.LeaseFreeReadMaxBytes defaults to 256 KiB and clamps to 0 through 64 MiB", _ =>
+                    {
+                        ClusterSettings cluster = new ClusterSettings();
+                        Check.Equal(262144, cluster.LeaseFreeReadMaxBytes, "default");
+                        cluster.LeaseFreeReadMaxBytes = -5;
+                        Check.Equal(0, cluster.LeaseFreeReadMaxBytes, "clamp low (0 means every read leases)");
+                        cluster.LeaseFreeReadMaxBytes = Int32.MaxValue;
+                        Check.Equal(67108864, cluster.LeaseFreeReadMaxBytes, "clamp high");
+                        return Task.CompletedTask;
+                    }),
+
+                    new TestCaseDescriptor("Settings", "DurableSave", "A save replaces the file whole, creates missing directories, and leaves no temporary file", _ =>
+                    {
+                        string directory = Path.Combine(Path.GetTempPath(), "pepperx-durable-" + Guid.NewGuid().ToString("N"), "nested");
+                        string path = Path.Combine(directory, "pepperx.json");
+                        try
+                        {
+                            PepperXSettings first = new PepperXSettings();
+                            first.Rest.Port = 9101;
+                            SettingsManager.Save(first, path);
+                            PepperXSettings second = new PepperXSettings();
+                            second.Rest.Port = 9102;
+                            SettingsManager.Save(second, path);
+
+                            Check.Equal(9102, SettingsManager.Load(path).Rest.Port, "the second save replaced the first");
+                            Check.Equal(1, Directory.GetFiles(directory).Length, "no temporary file left beside the settings: " + String.Join(", ", Directory.GetFiles(directory)));
+
+                            string secret = Path.Combine(directory, "secret.txt");
+                            DurableFile.WriteAllText(secret, "password: x", UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                            Check.Equal("password: x", File.ReadAllText(secret), "content written");
+                            if (!OperatingSystem.IsWindows())
+                                Check.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(secret), "created owner-only");
+                        }
+                        finally
+                        {
+                            string root = Path.GetDirectoryName(directory)!;
+                            if (Directory.Exists(root)) Directory.Delete(root, true);
                         }
                         return Task.CompletedTask;
                     }),
