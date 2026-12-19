@@ -58,6 +58,24 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         }
 
         /// <summary>
+        /// Longest wait for the first answer of a node to a new connection, in milliseconds. A node that takes the connection
+        /// and stays silent for longer has the client answered with an error and disconnected. Default 15000, minimum 100,
+        /// maximum 600000.
+        /// </summary>
+        public int NodeAnswerTimeoutMs
+        {
+            get
+            {
+                return _NodeAnswerTimeoutMs;
+            }
+            set
+            {
+                if (value < 100 || value > 600000) throw new ArgumentOutOfRangeException(nameof(NodeAnswerTimeoutMs), "NodeAnswerTimeoutMs must be between 100 and 600000.");
+                _NodeAnswerTimeoutMs = value;
+            }
+        }
+
+        /// <summary>
         /// Warden's RESP listener port, reported as <c>tcp_port</c> in tenant <c>INFO</c>. Default 6379.
         /// </summary>
         public int ListenerPort { get; set; } = 6379;
@@ -102,5 +120,6 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private int _DatabasesPerTenant = 16;
         private long _MaxRequestBytes = 512L * 1024 * 1024 + 65536;
         private int _TlsHandshakeTimeoutMs = 10000;
+        private int _NodeAnswerTimeoutMs = 15000;
     }
 }

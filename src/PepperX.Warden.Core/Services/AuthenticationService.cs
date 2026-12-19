@@ -37,6 +37,13 @@ namespace PepperX.Warden.Core.Services
         private readonly UserService _Users;
         private readonly AdministratorService _Administrators;
         private readonly AuthenticationOptions _Options;
+        /// <summary>
+        /// How many times <see cref="AuthenticationOptions.RateLimitAttempts"/> failures one email may have from all addresses together
+        /// before attempts from addresses that did not sign in with it lately are refused.
+        /// </summary>
+        public const int EmailLimitFactor = 10;
+
+        private static readonly TimeSpan _KnownAddressLifetime = TimeSpan.FromDays(30);
         private readonly IRateLimiter _Limiter;
         private readonly Func<DateTime> _Clock;
         private const string _Unreadable = "token does not decrypt";
@@ -155,6 +162,25 @@ namespace PepperX.Warden.Core.Services
             return outcome;
         }
 
+        // Guesses at one email from many addresses have a limit of their own. It is wider than that of one address, and an address
+        // that the person signed in from lately is exempt, or anyone could shut a person out with wrong passwords. Null when the
+        // attempt may go on.
+        private async Task<TimeSpan?> CheckEmailAsync(string emailKey, AuthenticationRequest request, string email, CancellationToken token)
+        {
+            if (String.IsNullOrEmpty(request.SourceIp)) return await _Limiter.CheckAsync(emailKey, 1, token).ConfigureAwait(false);
+            TimeSpan? retry = await _Limiter.CheckAsync(emailKey, EmailLimitFactor, token).ConfigureAwait(false);
+            if (retry == null) return null;
+            TenantHints hints = await CollectHintsAsync(request, null, token).ConfigureAwait(false);
+            if (hints.Conflict) return retry;
+            return await _Limiter.IsRememberedAsync(KnownKey(hints.TenantId, email, request.SourceIp), token).ConfigureAwait(false) ? null : retry;
+        }
+
+        // With the tenant: a sign-in to the same email in another tenant, which anyone with a tenant can create, proves nothing.
+        private static string KnownKey(string? tenantId, string email, string sourceIp)
+        {
+            return "known:" + (tenantId ?? "admin") + ":" + AddressGroup.Of(sourceIp) + ":" + email.ToLowerInvariant();
+        }
+
         // Failures count per address. An access key is no secret (every presigned URL shows it), so failures from elsewhere must
         // not shut it out; its generated secret cannot be guessed. Without an address the key is all there is to count by.
         private static void AddLimitKeys(List<string> limitKeys, string? sourceIp, string? accessKey)
@@ -192,7 +218,6 @@ namespace PepperX.Warden.Core.Services
             if (limit && (presented.Scheme == AuthSchemeEnum.PasswordHeaders || presented.Scheme == AuthSchemeEnum.AccessKeySecret || presented.Scheme == AuthSchemeEnum.AccessKeySignature || presented.Scheme == AuthSchemeEnum.AdminApiKey))
             {
                 AddLimitKeys(limitKeys, request.SourceIp, presented.AccessKey);
-                if (presented.Email != null) limitKeys.Add("email:" + presented.Email.ToLowerInvariant());
                 // The checks are independent round trips to the shared state store, so they run together.
                 List<Task<TimeSpan?>> checks = new List<Task<TimeSpan?>>();
                 foreach (string key in limitKeys) checks.Add(_Limiter.CheckAsync(key, token));
@@ -204,6 +229,14 @@ namespace PepperX.Warden.Core.Services
                     {
                         return Limited(auth, retry.Value);
                     }
+                }
+
+                if (presented.Email != null)
+                {
+                    string emailKey = "email:" + presented.Email.ToLowerInvariant();
+                    TimeSpan? retry = await CheckEmailAsync(emailKey, request, presented.Email, token).ConfigureAwait(false);
+                    if (retry != null) return Limited(auth, retry.Value);
+                    limitKeys.Add(emailKey);
                 }
             }
 
@@ -240,6 +273,11 @@ namespace PepperX.Warden.Core.Services
                 }
 
                 return outcome;
+            }
+
+            if (limit && presented.Scheme == AuthSchemeEnum.PasswordHeaders && !String.IsNullOrEmpty(request.SourceIp))
+            {
+                await _Limiter.RememberAsync(KnownKey(auth.Tenant?.Id, presented.Email!, request.SourceIp), _KnownAddressLifetime, token).ConfigureAwait(false);
             }
 
             TenantHints hints = await CollectHintsAsync(request, auth.Tenant?.Id, token).ConfigureAwait(false);

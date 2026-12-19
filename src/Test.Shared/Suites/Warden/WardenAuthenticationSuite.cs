@@ -419,7 +419,31 @@ namespace Test.Shared.Suites.Warden
             Check.True(blocked.Outcome.RetryAfterSeconds != null && blocked.Outcome.RetryAfterSeconds.Value > 0 && blocked.Outcome.RetryAfterSeconds.Value <= 60, "Retry-After within the window");
 
             TokenResult otherIp = await limited.IssueTokenAsync(PasswordRequest("user@example.com", _Password, tenant.Id, "10.0.0.10"), new RequestContext()).ConfigureAwait(false);
-            Check.Equal(429, otherIp.Outcome.StatusCode, "the account key is limited from another address too");
+            Check.NotNull(otherIp.Issue, "the person signs in from another address");
+
+            // Guesses from many addresses: the email is limited for new addresses, not for the one that the person signed in from.
+            for (int i = 0; i < 3 * AuthenticationService.EmailLimitFactor; i++)
+            {
+                await limited.IssueTokenAsync(PasswordRequest("user@example.com", "wrong password!", tenant.Id, "10.9." + (i / 3) + ".1"), new RequestContext()).ConfigureAwait(false);
+            }
+
+            TokenResult elsewhere = await limited.IssueTokenAsync(PasswordRequest("user@example.com", _Password, tenant.Id, "10.0.0.11"), new RequestContext()).ConfigureAwait(false);
+            Check.Equal(429, elsewhere.Outcome.StatusCode, "an address that never signed in, while many addresses guess");
+            TokenResult known = await limited.IssueTokenAsync(PasswordRequest("USER@example.com", _Password, tenant.Id, "10.0.0.10"), new RequestContext()).ConfigureAwait(false);
+            Check.NotNull(known.Issue, "the address that the person signed in from");
+
+            // Whoever has a tenant can create the same email there. Signing in to it makes no address known for this one.
+            Tenant mallory = await f.Identity.TenantAsync("m").ConfigureAwait(false);
+            await f.Identity.UserAsync(mallory.Id, "late@example.com").ConfigureAwait(false);
+            await f.Identity.UserAsync(tenant.Id, "late@example.com").ConfigureAwait(false);
+            Check.NotNull((await limited.IssueTokenAsync(PasswordRequest("late@example.com", _Password, mallory.Id, "10.0.0.12"), new RequestContext()).ConfigureAwait(false)).Issue, "the other tenant's user signs in");
+            for (int i = 0; i < 3 * AuthenticationService.EmailLimitFactor; i++)
+            {
+                await limited.IssueTokenAsync(PasswordRequest("late@example.com", "wrong password!", tenant.Id, "10.8." + (i / 3) + ".1"), new RequestContext()).ConfigureAwait(false);
+            }
+
+            Check.Equal(429, (await limited.IssueTokenAsync(PasswordRequest("late@example.com", "wrong password!", tenant.Id, "10.0.0.12"), new RequestContext()).ConfigureAwait(false)).Outcome.StatusCode, "known in the other tenant only");
+            Check.NotNull((await limited.IssueTokenAsync(PasswordRequest("late@example.com", _Password, mallory.Id, "10.0.0.12"), new RequestContext()).ConfigureAwait(false)).Issue, "known in its own tenant");
 
             f.Now = f.Now.AddSeconds(61);
             TokenResult after = await limited.IssueTokenAsync(PasswordRequest("user@example.com", _Password, tenant.Id, "10.0.0.9"), new RequestContext()).ConfigureAwait(false);

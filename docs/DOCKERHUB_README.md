@@ -268,11 +268,15 @@ scripts and function libraries). Let applications use scripts only when every no
 
 Stop every Durable node, then start every node on `v0.3.0`; do not run different images against the same
 database. The first node to start applies schema migrations 8 (object versioning), 9 (object
-attributes: user metadata, content headers, checksums, part layout), and 10 (container counters). From 0.1.x the same steps apply, and the first
-node runs migrations 7 to 10 together. Copy the PostgreSQL and extent volumes first: there is no downgrade. See
+attributes: user metadata, content headers, checksums, part layout), 10 (container counters), and 14 to 17 (the change log of search, and values whose last change missed their file; 11 to 13 belong to 0.4.0). From 0.1.x the same steps apply, and the first
+node runs migration 7 as well. Copy the PostgreSQL and extent volumes first: there is no downgrade. See
 [Upgrading a Durable stack](https://github.com/jchristn/PepperX/blob/main/docker/README.md#upgrading-a-durable-stack-to-030).
 
-If you pulled `v0.3.0` before the publication of 2026-12-17, pull it again: it fixes security faults in PepperX.Warden, and nodes that
+If you pulled `v0.3.0` before the publication of 2026-12-18, pull it again and stop every Durable node before you start one on the new
+images. They fix rebuilds from files, large flushes, and search, and run migrations 14 to 17. Do not start an older image on the
+database afterwards.
+
+If you pulled it before the publication of 2026-12-17, pull it again: it fixes security faults in PepperX.Warden, and nodes that
 could stop answering. If your images are from 2026-12-16 or before, restart every Durable node together, because they may lack
 migration 10 and the fix for Durable nodes that crashed under their first load. Behind Warden, upgrade Warden before its nodes or together
 with them, and set `PEPPERX_S3_BEHIND_WARDEN=true` on every node. If you pulled it before 2026-12-13, restart every

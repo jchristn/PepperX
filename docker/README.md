@@ -635,10 +635,10 @@ rest. The last query should list versions 11 to 16. Let applications use scripts
 
 ### Upgrading a Durable stack to 0.3.0
 
-0.3.0 changes the database schema three times: migration 8 (object versioning), migration 9 (object attributes: each
-object's S3 user metadata, content headers, checksum, and multipart part layout), and migration 10 (container counter
-slots). All run on the first 0.3.0 node
-to start and only add columns and tables. Stop every node first and do not run older and 0.3.0 nodes against one
+0.3.0 changes the database schema six times: migration 8 (object versioning), migration 9 (object attributes: each
+object's S3 user metadata, content headers, checksum, and multipart part layout), migration 10 (container counter
+slots), and migrations 14 to 17 (the change log of search, and values whose last change missed their file). 11 to 13 belong to 0.4.0 and are missing on purpose. All run on the
+first 0.3.0 node to start. Stop every node first and do not run older and 0.3.0 nodes against one
 database at the same time. Copy both volumes first; there is no downgrade.
 
 ```bash
@@ -667,6 +667,10 @@ tag. The second publication adds migration 10 and fixes Durable nodes that crash
 node, pull, and recreate them all: an older node running beside the new ones reports wrong object counts. The check
 above should list version 10. In the Warden stack, upgrade Warden before its nodes or together with them, and
 make sure `warden/node.json` has `"BehindWarden": true` in its `S3` section.
+
+**If you installed 0.3.0 before 2026-12-18.** The images of 2026-12-18 add migrations 14 to 17 under the same tag. Run
+`docker compose down` before you start them: a new node that starts while an older one writes can exit with `deadlock
+detected`. Do not start an older image on the database afterwards. The check above should list versions 10 and 14 to 17.
 
 The Memory stack has no database and needs no migration; its node starts empty on the new image, as on every
 restart. [docs/OPERATIONS.md](../docs/OPERATIONS.md#upgrading-to-030) has the details.

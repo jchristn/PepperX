@@ -712,12 +712,14 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             WardenTelemetry.RecordBackendCall("resp", "connected");
             _ConfirmedPolicy = null;
             _Origin = origin;
-            _BackendTask = Task.Run(() => BackendLoopAsync(origin, token));
+            TaskCompletionSource answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _BackendTask = Task.Run(() => BackendLoopAsync(origin, answered, token));
             if (_Prefix != null)
             {
                 // A new node connection is on the node's own database 0. Without a container for the tenant it must not stay
                 // there, so it goes to a name of its own that no container has, and nothing is forwarded before the answer.
                 RespContainerTarget? target = await ResolveAsync(0, null, token).ConfigureAwait(false);
+                _ = WatchFirstAnswerAsync(origin, answered.Task, token);
                 WriteSelect(target != null ? target.BackendName : "wdn-none-" + Guid.NewGuid().ToString("N"));
                 string answer = await StateAsync(RespReplyActionEnum.StateQuiet, 1, 0, token).ConfigureAwait(false);
                 if (answer != _Accepted)
@@ -728,10 +730,35 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
                 SetTarget(target, 0);
             }
+            else
+            {
+                _ = WatchFirstAnswerAsync(origin, answered.Task, token);
+            }
 
             Enqueue(RespReplyActionEnum.ClientId, 1, 0);
             _BackendOut.Append("*2\r\n$6\r\nCLIENT\r\n$2\r\nID\r\n"u8);
             return true;
+        }
+
+        // A node can take the connection and then say nothing, for example when it does not expect the PROXY header or waits for
+        // one that Warden does not send. The client would wait for ever, and nothing would say why.
+        private async Task WatchFirstAnswerAsync(TcpOriginConnection origin, Task answered, CancellationToken token)
+        {
+            int limit = _Owner.Options.NodeAnswerTimeoutMs;
+            try
+            {
+                await answered.WaitAsync(TimeSpan.FromMilliseconds(limit), token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (TimeoutException)
+            {
+                if (!ReferenceEquals(_Origin, origin)) return;
+                WardenTelemetry.RecordBackendCall("resp", "unavailable");
+                _Owner.Logging?.Warn(_Header + _ConnectionTag + " closing: the node took the connection but did not answer within " + limit + " ms; check that backend.proxyProtocol matches the node's Resp.ProxyProtocol.Enabled");
+                await CloseWithErrorAsync("ERR the PepperX node did not answer; try again later").ConfigureAwait(false);
+            }
         }
 
         private async Task RecheckAsync()
@@ -1780,7 +1807,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
         #region Node-Loop
 
-        private async Task BackendLoopAsync(TcpOriginConnection origin, CancellationToken token)
+        private async Task BackendLoopAsync(TcpOriginConnection origin, TaskCompletionSource answered, CancellationToken token)
         {
             byte[] buffer = new byte[16384];
             int filled = 0;
@@ -1799,6 +1826,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
                     int read = await origin.Stream.ReadAsync(buffer.AsMemory(filled, buffer.Length - filled), token).ConfigureAwait(false);
                     if (read == 0) break;
+                    answered.TrySetResult();
                     filled += read;
                     int offset;
                     bool ok;

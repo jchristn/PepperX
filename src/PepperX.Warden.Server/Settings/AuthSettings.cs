@@ -103,7 +103,8 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
-        /// Failed logins allowed per principal and per client address in <see cref="LoginRateLimitWindowSeconds"/>.
+        /// Failed logins allowed per client address in <see cref="LoginRateLimitWindowSeconds"/>, and ten times as many for one email from all
+        /// addresses together.
         /// Default 10, minimum 1, maximum 10000.
         /// </summary>
         /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 to 10000.</exception>
