@@ -36,6 +36,11 @@ namespace PepperX.Core.Storage.Distributed
         internal bool IsReplacement { get; set; } = false;
 
         /// <summary>
+        /// Whether the extent may live in RAM alone.
+        /// </summary>
+        internal bool IsVolatile { get; set; } = false;
+
+        /// <summary>
         /// Shards that must be safe: as the layout says, and all of them when they replace others.
         /// </summary>
         internal int Needed => IsReplacement ? Layout.ShardCount : Layout.MinWriteShards;

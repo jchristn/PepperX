@@ -164,7 +164,19 @@ namespace PepperX.Core.Enumeration
         /// <exception cref="ArgumentException">A parameter value could not be parsed.</exception>
         public static EnumerationQuery FromQueryString(NameValueCollection? query)
         {
-            EnumerationQuery result = new EnumerationQuery();
+            return FromQueryString<EnumerationQuery>(query);
+        }
+
+        /// <summary>
+        /// Build a query with filters of its own from query-string parameters. The filters themselves are left alone.
+        /// </summary>
+        /// <typeparam name="T">Type of the query.</typeparam>
+        /// <param name="query">Query-string parameters.</param>
+        /// <returns>The query.</returns>
+        /// <exception cref="ArgumentException">A parameter is malformed.</exception>
+        public static T FromQueryString<T>(NameValueCollection? query) where T : EnumerationQuery, new()
+        {
+            T result = new T();
             if (query == null) return result;
 
             string? max = query["maxResults"] ?? query["max"] ?? query["limit"];

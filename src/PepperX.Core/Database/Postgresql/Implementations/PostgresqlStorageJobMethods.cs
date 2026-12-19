@@ -21,7 +21,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         private const string _Columns =
             "id, parent_job_id, kind, reason, state, priority, storage_node_id, volume_id, container_id, container_name, policy_id, rebalance_plan_id, extent_id, older_than_utc, plan_after, node_id, " +
-            "total_extents, completed_extents, failed_extents, total_bytes, completed_bytes, planned, attempts, error, next_attempt_utc, created_utc, started_utc, completed_utc, last_update_utc";
+            "total_extents, completed_extents, failed_extents, total_bytes, completed_bytes, planned, attempts, error, next_attempt_utc, created_utc, started_utc, completed_utc, last_update_utc, error_code, error_context";
         private const string _IsOpen = "state IN ('Queued', 'Running')";
         private const string _Current = "state IN ('Durable', 'Missing', 'Corrupt')";
         private readonly NpgsqlDataSource _DataSource;
@@ -58,8 +58,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             while (true)
             {
                 await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                    "INSERT INTO storage_jobs (id, kind, reason, state, priority, storage_node_id, volume_id, container_id, container_name, policy_id, rebalance_plan_id, older_than_utc, planned, started_utc) " +
-                    "VALUES (@id, @kind, @reason, 'Running', @priority, @node, @volume, @container, @containerName, @policy, @plan, @older, @planned, now()) ON CONFLICT DO NOTHING RETURNING " + _Columns + ";"))
+                    "INSERT INTO storage_jobs (id, kind, reason, state, priority, storage_node_id, volume_id, container_id, container_name, policy_id, rebalance_plan_id, older_than_utc, planned, total_extents, total_bytes, started_utc) " +
+                    "VALUES (@id, @kind, @reason, 'Running', @priority, @node, @volume, @container, @containerName, @policy, @plan, @older, @planned, @total, @totalBytes, now()) ON CONFLICT DO NOTHING RETURNING " + _Columns + ";"))
                 {
                     cmd.Parameters.AddWithValue("id", job.Id);
                     AddPurpose(cmd, row);
@@ -67,6 +67,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     cmd.Parameters.Add(PostgresqlExtentShardMethods.Text("containerName", job.ContainerName));
                     cmd.Parameters.Add(PostgresqlStorageClusterMethods.Time("older", row.OlderThanUtc));
                     cmd.Parameters.AddWithValue("planned", row.IsPlanned);
+                    cmd.Parameters.AddWithValue("total", job.TotalExtents);
+                    cmd.Parameters.AddWithValue("totalBytes", job.TotalBytes);
                     StorageJobRow? created = await ReadOneAsync(cmd, token).ConfigureAwait(false);
                     if (created != null) return created;
                 }
@@ -102,8 +104,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             Filter(conditions, parameters, "kind", query.Kind?.ToString());
             Filter(conditions, parameters, "state", query.State?.ToString());
             Filter(conditions, parameters, "storage_node_id", query.StorageNodeId);
-            Filter(conditions, parameters, "container_name", query.ContainerName);
-            return PostgresqlPage.ReadAsync(_DataSource, "storage_jobs", _Columns, conditions, parameters, query.Page, reader => ReadRow(reader).Job, job => job.Id, token);
+            Filter(conditions, parameters, "container_name", query.Container);
+            return PostgresqlPage.ReadAsync(_DataSource, "storage_jobs", _Columns, conditions, parameters, query, reader => ReadRow(reader).Job, job => job.Id, token);
         }
 
         /// <inheritdoc />
@@ -193,6 +195,19 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<List<string>> ListLeftOutAsync(string jobId, IReadOnlyCollection<string> extentIds, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(extentIds);
+            await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand(
+                "SELECT DISTINCT s.extent_id FROM extent_shards s WHERE s.extent_id = ANY(@extents) AND s." + _Current + " AND NOT EXISTS (SELECT 1 FROM storage_jobs j WHERE j.extent_id = s.extent_id AND j.parent_job_id = @job);"))
+            {
+                cmd.Parameters.AddWithValue("extents", extentIds.ToArray());
+                cmd.Parameters.AddWithValue("job", jobId);
+                return await ReadIdsAsync(cmd, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<List<StorageJobRow>> ClaimAsync(string controllerId, IReadOnlyCollection<StorageJobKindEnum> kinds, int limit, TimeSpan lease, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(kinds);
@@ -239,17 +254,19 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task FailAsync(string id, string controllerId, string error, int maxAttempts, CancellationToken token = default)
+        public async Task FailAsync(string id, string controllerId, StorageWorkError error, int maxAttempts, CancellationToken token = default)
         {
             await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand(
-                "WITH failed AS (UPDATE storage_jobs SET state = CASE WHEN @max > 0 AND attempts >= @max THEN 'Failed' ELSE 'Queued' END, error = @error, claimed_until_utc = NULL, last_update_utc = now(), " +
+                "WITH failed AS (UPDATE storage_jobs SET state = CASE WHEN @max > 0 AND attempts >= @max THEN 'Failed' ELSE 'Queued' END, error = @error, error_code = @code, error_context = @context, claimed_until_utc = NULL, last_update_utc = now(), " +
                 "completed_utc = CASE WHEN @max > 0 AND attempts >= @max THEN now() END, next_attempt_utc = now() + least(interval '1 hour', interval '5 seconds' * power(2, least(attempts, 12))) " +
                 "WHERE id = @id AND node_id = @controller AND state = 'Running' RETURNING parent_job_id, state) " +
-                "UPDATE storage_jobs p SET failed_extents = p.failed_extents + CASE WHEN f.state = 'Failed' THEN 1 ELSE 0 END, error = @error, last_update_utc = now() FROM failed f WHERE p.id = f.parent_job_id;"))
+                "UPDATE storage_jobs p SET failed_extents = p.failed_extents + CASE WHEN f.state = 'Failed' THEN 1 ELSE 0 END, error = @error, error_code = @code, error_context = @context, last_update_utc = now() FROM failed f WHERE p.id = f.parent_job_id;"))
             {
                 cmd.Parameters.AddWithValue("id", id);
                 cmd.Parameters.AddWithValue("controller", controllerId);
-                cmd.Parameters.AddWithValue("error", error);
+                cmd.Parameters.AddWithValue("error", error.Message);
+                cmd.Parameters.AddWithValue("code", error.Code);
+                cmd.Parameters.Add(PostgresqlExtentShardMethods.Text("context", error.ContextJson));
                 cmd.Parameters.AddWithValue("max", maxAttempts);
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
@@ -307,11 +324,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 {
                     // Extents that another job took meanwhile are left to it.
                     await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                        "WITH again AS (UPDATE storage_jobs SET state = 'Running', error = NULL, completed_utc = NULL, failed_extents = 0, last_update_utc = now(), " +
+                        "WITH again AS (UPDATE storage_jobs SET state = 'Running', error = NULL, error_code = NULL, error_context = NULL, completed_utc = NULL, failed_extents = 0, last_update_utc = now(), " +
                         "total_extents = CASE WHEN planned THEN total_extents ELSE completed_extents END, total_bytes = CASE WHEN planned THEN total_bytes ELSE completed_bytes END " +
                         "WHERE id = @id AND parent_job_id IS NULL AND state IN ('Failed', 'Cancelled') RETURNING id) SELECT count(*) FROM again; " +
                         "DELETE FROM storage_jobs c WHERE c.parent_job_id = @id AND c.state = 'Failed' AND EXISTS (SELECT 1 FROM storage_jobs o WHERE o.extent_id = c.extent_id AND o." + _IsOpen + "); " +
-                        "UPDATE storage_jobs SET state = 'Queued', attempts = 0, error = NULL, completed_utc = NULL, next_attempt_utc = now(), last_update_utc = now() WHERE parent_job_id = @id AND state = 'Failed';", connection, tx))
+                        "UPDATE storage_jobs SET state = 'Queued', attempts = 0, error = NULL, error_code = NULL, error_context = NULL, completed_utc = NULL, next_attempt_utc = now(), last_update_utc = now() WHERE parent_job_id = @id AND state = 'Failed';", connection, tx))
                     {
                         cmd.Parameters.AddWithValue("id", id);
                         if ((long)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))! == 0) return false;
@@ -426,7 +443,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 CreatedUtc = Converters.AsUtc(reader.GetDateTime(25)),
                 StartedUtc = PostgresqlStorageClusterMethods.TimeOf(reader, 26),
                 CompletedUtc = PostgresqlStorageClusterMethods.TimeOf(reader, 27),
-                LastUpdateUtc = Converters.AsUtc(reader.GetDateTime(28))
+                LastUpdateUtc = Converters.AsUtc(reader.GetDateTime(28)),
+                ErrorCode = PostgresqlStorageClusterMethods.TextOf(reader, 29),
+                ErrorContext = StorageWorkError.ParseContext(PostgresqlStorageClusterMethods.TextOf(reader, 30))
             };
             if (job.State == StorageJobStateEnum.Queued) job.NextAttemptUtc = Converters.AsUtc(reader.GetDateTime(24));
             job.Progress = job.State == StorageJobStateEnum.Completed ? 100 : job.TotalExtents == 0 ? 0 : Math.Round(100.0 * job.CompletedExtents / job.TotalExtents, 1);

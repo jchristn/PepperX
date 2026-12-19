@@ -102,6 +102,13 @@ namespace PepperX.Core.Database.Postgresql
                 LastUpdateUtc = reader.GetDateTime(reader.GetOrdinal("last_update_utc"))
             };
 
+            if (HasColumn(reader, "policy_id"))
+            {
+                int policyOrdinal = reader.GetOrdinal("policy_id");
+                container.ProtectionPolicyId = reader.IsDBNull(policyOrdinal) ? null : reader.GetString(policyOrdinal);
+                container.Volatile = reader.GetBoolean(reader.GetOrdinal("volatile_storage"));
+            }
+
             // RESP database index (migration v3); nullable. Guarded so a projection that omits it, or a
             // pre-migration read, leaves the model default (null) in place.
             if (HasColumn(reader, "resp_database_index"))
@@ -317,6 +324,7 @@ namespace PepperX.Core.Database.Postgresql
             if (reader == null) throw new ArgumentNullException(nameof(reader));
 
             int hostnameOrdinal = reader.GetOrdinal("hostname");
+            int storageOrdinal = reader.GetOrdinal("in_process_storage_node_id");
 
             return new NodeRecord
             {
@@ -324,7 +332,11 @@ namespace PepperX.Core.Database.Postgresql
                 Hostname = reader.IsDBNull(hostnameOrdinal) ? null : reader.GetString(hostnameOrdinal),
                 StartedUtc = reader.GetDateTime(reader.GetOrdinal("started_utc")),
                 LastHeartbeatUtc = reader.GetDateTime(reader.GetOrdinal("last_heartbeat_utc")),
-                CreatedUtc = reader.GetDateTime(reader.GetOrdinal("created_utc"))
+                CreatedUtc = reader.GetDateTime(reader.GetOrdinal("created_utc")),
+                Version = reader.GetString(reader.GetOrdinal("version")),
+                RunsBackgroundJobs = reader.GetBoolean(reader.GetOrdinal("runs_background_jobs")),
+                Protocols = new List<string>(reader.GetFieldValue<string[]>(reader.GetOrdinal("protocols"))),
+                InProcessStorageNodeId = reader.IsDBNull(storageOrdinal) ? null : reader.GetString(storageOrdinal)
             };
         }
 

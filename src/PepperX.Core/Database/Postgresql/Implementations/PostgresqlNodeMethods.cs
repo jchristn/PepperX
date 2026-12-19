@@ -15,7 +15,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     {
         #region Private-Members
 
-        private const string _Columns = "id, hostname, started_utc, last_heartbeat_utc, created_utc";
+        private const string _Columns = "id, hostname, started_utc, last_heartbeat_utc, created_utc, version, runs_background_jobs, protocols, in_process_storage_node_id";
         private readonly NpgsqlDataSource _DataSource;
 
         #endregion
@@ -42,14 +42,20 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (node == null) throw new ArgumentNullException(nameof(node));
 
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "INSERT INTO nodes (id, hostname, started_utc, last_heartbeat_utc, created_utc) VALUES (@id, @host, @start, @hb, @cu) " +
-                "ON CONFLICT (id) DO UPDATE SET hostname = EXCLUDED.hostname, last_heartbeat_utc = EXCLUDED.last_heartbeat_utc;"))
+                "INSERT INTO nodes (id, hostname, started_utc, last_heartbeat_utc, created_utc, version, runs_background_jobs, protocols, in_process_storage_node_id) " +
+                "VALUES (@id, @host, @start, @hb, @cu, @version, @jobs, @protocols, @storage) " +
+                "ON CONFLICT (id) DO UPDATE SET hostname = EXCLUDED.hostname, started_utc = EXCLUDED.started_utc, last_heartbeat_utc = EXCLUDED.last_heartbeat_utc, version = EXCLUDED.version, " +
+                "runs_background_jobs = EXCLUDED.runs_background_jobs, protocols = EXCLUDED.protocols, in_process_storage_node_id = EXCLUDED.in_process_storage_node_id;"))
             {
                 cmd.Parameters.AddWithValue("id", node.Id);
                 cmd.Parameters.AddWithValue("host", (object?)node.Hostname ?? DBNull.Value);
                 cmd.Parameters.AddWithValue("start", Converters.AsUtc(node.StartedUtc));
                 cmd.Parameters.AddWithValue("hb", Converters.AsUtc(node.LastHeartbeatUtc));
                 cmd.Parameters.AddWithValue("cu", Converters.AsUtc(node.CreatedUtc));
+                cmd.Parameters.AddWithValue("version", node.Version);
+                cmd.Parameters.AddWithValue("jobs", node.RunsBackgroundJobs);
+                cmd.Parameters.AddWithValue("protocols", node.Protocols.ToArray());
+                cmd.Parameters.Add(PostgresqlExtentShardMethods.Text("storage", node.InProcessStorageNodeId));
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }

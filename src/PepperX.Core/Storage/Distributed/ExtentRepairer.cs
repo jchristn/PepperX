@@ -41,13 +41,15 @@ namespace PepperX.Core.Storage.Distributed
         /// Put back every shard that is lost, and move every shard that is on a volume being drained.
         /// </summary>
         /// <exception cref="StorageUnavailableException">Not everything could be done now. What could be, is done.</exception>
-        internal async Task RestoreAsync(string extentId, ByteRateLimiter limiter, CancellationToken token)
+        internal async Task RestoreAsync(string extentId, ByteRateLimiter limiter, CancellationToken token, bool? isVolatile = null)
         {
             StoredExtent? extent = await _Reader.LoadAsync(extentId, true, token).ConfigureAwait(false);
             if (extent == null) return;
             StorageTopology topology = _Cluster.Topology;
             FailureDomainLevelEnum level = LevelOf(topology, extent.Layout);
 
+            // Only an extent that may live in RAM was ever put there.
+            bool mayUseRam = isVolatile ?? extent.Shards.Any(shard => shard != null && topology.Volumes.TryGetValue(shard.VolumeId ?? String.Empty, out TopologyVolume? place) && place.IsInRam);
             HashSet<string> used = new HashSet<string>(StringComparer.Ordinal);
             List<int> lost = new List<int>();
             List<int> leaving = new List<int>();
@@ -58,13 +60,13 @@ namespace PepperX.Core.Storage.Distributed
                 ExtentShard? shard = extent.Shards[i];
                 if (shard != null && shard.State == ShardStateEnum.Durable) topology.Volumes.TryGetValue(shard.VolumeId ?? String.Empty, out volume);
                 if (volume == null || IsLost(volume)) lost.Add(i);
-                else if (IsLeaving(volume)) leaving.Add(i);
+                else if (IsLeaving(volume) || (volume.IsInRam && !mayUseRam)) leaving.Add(i);
                 else if (!used.Add(volume.Node.DomainOf(level))) crowded.Add(i);
             }
             if (lost.Count + leaving.Count + crowded.Count == 0) return;
 
             long bytes = StripeMath.BodyLengthOf(extent.Layout, extent.SizeBytes, 0);
-            Queue<TopologyVolume> places = new Queue<TopologyVolume>(ShardPlacement.Rank(topology.Writable, extentId, level, bytes, used));
+            Queue<TopologyVolume> places = new Queue<TopologyVolume>(ShardPlacement.Rank(mayUseRam ? topology.Writable : topology.WritableOnDisk, extentId, level, bytes, used));
             int wanted = lost.Count + leaving.Count;
             int found = places.Count;
 
@@ -88,8 +90,11 @@ namespace PepperX.Core.Storage.Distributed
 
             if (found >= wanted) return;
             string name = topology.Policies.TryGetValue(extent.Layout.PolicyId, out ProtectionPolicy? policy) ? policy.Name : extent.Layout.PolicyId;
-            throw new StorageUnavailableException("Policy '" + name + "' keeps " + extent.Layout.ShardCount + " shards on different " + NameOf(level) + ", and " + (wanted - found) + " of them found no place. Add "
-                + (wanted - found) + " storage node(s) on other " + NameOf(level) + ", or free space.");
+            int available = topology.CountDomains(level, null, !mayUseRam);
+            if (available >= extent.Layout.ShardCount)
+                throw new InsufficientStorageException("Extent '" + extentId + "' needs " + bytes + " bytes on each of " + wanted + " more " + NameOf(level) + ", and only " + found + " have them free. Add storage nodes or free space.");
+            throw new PolicyUnsatisfiableException("Policy '" + name + "' keeps " + extent.Layout.ShardCount + " shards on different " + NameOf(level) + ", but only " + available + " are healthy and active. Add "
+                + (extent.Layout.ShardCount - available) + " storage node(s) on other " + NameOf(level) + ".", PolicyUnsatisfiableException.ContextOf(name, level, extent.Layout.ShardCount, available));
         }
 
         /// <summary>

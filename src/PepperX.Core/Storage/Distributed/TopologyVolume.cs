@@ -40,6 +40,11 @@ namespace PepperX.Core.Storage.Distributed
         internal ulong Hash { get; }
 
         /// <summary>
+        /// Whether a restart of its storage node loses what it holds.
+        /// </summary>
+        public bool IsInRam => Node.Row.Record.Backend == StorageBackendEnum.Memory;
+
+        /// <summary>
         /// Instantiate the volume.
         /// </summary>
         /// <param name="record">What the database says.</param>

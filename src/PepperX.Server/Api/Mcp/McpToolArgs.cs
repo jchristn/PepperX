@@ -145,6 +145,21 @@ namespace PepperX.Server.Api.Mcp
         public string? State { get; set; } = null;
 
         /// <summary>
+        /// Cluster members: only those with this role.
+        /// </summary>
+        public string? Role { get; set; } = null;
+
+        /// <summary>
+        /// Storage jobs: only those of this kind.
+        /// </summary>
+        public string? Kind { get; set; } = null;
+
+        /// <summary>
+        /// Storage lists: records to skip.
+        /// </summary>
+        public int? Skip { get; set; } = null;
+
+        /// <summary>
         /// Version listing delimiter.
         /// </summary>
         public string? Delimiter { get; set; } = null;

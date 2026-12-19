@@ -249,10 +249,17 @@ namespace PepperX.Core.Database.Postgresql
                     repair_started_utc timestamptz,
                     cluster_key_match varchar(16) NOT NULL DEFAULT 'Current',
                     last_error text,
+                    last_error_code varchar(32),
                     drain_job_id varchar(64),
                     created_utc timestamptz NOT NULL DEFAULT now(),
                     last_update_utc timestamptz NOT NULL DEFAULT now()
                 );",
+
+                // What a controller says about itself, for the list of the members of the cluster.
+                @"ALTER TABLE nodes ADD COLUMN IF NOT EXISTS version varchar(64) NOT NULL DEFAULT '';",
+                @"ALTER TABLE nodes ADD COLUMN IF NOT EXISTS runs_background_jobs boolean NOT NULL DEFAULT false;",
+                @"ALTER TABLE nodes ADD COLUMN IF NOT EXISTS protocols text[] NOT NULL DEFAULT '{}';",
+                @"ALTER TABLE nodes ADD COLUMN IF NOT EXISTS in_process_storage_node_id varchar(64);",
 
                 // Each controller writes down what it sees, and nobody else's row.
                 @"CREATE TABLE IF NOT EXISTS storage_node_observations (
@@ -260,6 +267,7 @@ namespace PepperX.Core.Database.Postgresql
                     controller_id varchar(64) NOT NULL,
                     last_success_utc timestamptz,
                     last_error text,
+                    last_error_code varchar(32),
                     first_observed_utc timestamptz NOT NULL DEFAULT now(),
                     observed_utc timestamptz NOT NULL DEFAULT now(),
                     PRIMARY KEY (storage_node_id, controller_id)
@@ -281,6 +289,7 @@ namespace PepperX.Core.Database.Postgresql
                     free_bytes bigint NOT NULL DEFAULT 0,
                     reserved_bytes bigint NOT NULL DEFAULT 0,
                     error_count bigint NOT NULL DEFAULT 0,
+                    accepted_errors bigint NOT NULL DEFAULT 0,
                     last_scrub_completed_utc timestamptz,
                     scrub_started_utc timestamptz,
                     scrub_bytes_verified bigint NOT NULL DEFAULT 0,
@@ -408,6 +417,8 @@ namespace PepperX.Core.Database.Postgresql
                     planned boolean NOT NULL DEFAULT false,
                     attempts integer NOT NULL DEFAULT 0,
                     error text,
+                    error_code varchar(32),
+                    error_context text,
                     next_attempt_utc timestamptz NOT NULL DEFAULT now(),
                     created_utc timestamptz NOT NULL DEFAULT now(),
                     started_utc timestamptz,
@@ -457,6 +468,8 @@ namespace PepperX.Core.Database.Postgresql
                     node_id varchar(64),
                     claimed_until_utc timestamptz,
                     error text,
+                    error_code varchar(32),
+                    error_context text,
                     created_utc timestamptz NOT NULL DEFAULT now(),
                     last_update_utc timestamptz NOT NULL DEFAULT now()
                 );",

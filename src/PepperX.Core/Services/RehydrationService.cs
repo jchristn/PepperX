@@ -106,6 +106,7 @@ namespace PepperX.Core.Services
                 {
                     await EnsureContainerAsync(manifest.Id, manifest.Name, manifest.Tags, manifest.Cache, manifest.RespDatabaseIndex, manifest.MultipartUploadExpiryDays, manifest.DefaultTtlSeconds, mutate, report, token).ConfigureAwait(false);
                     if (mutate) await RestoreVersioningAsync(manifest, token).ConfigureAwait(false);
+                    if (mutate) await ProtectionRestorer.RestoreAsync(_Db, manifest, report.Drift, token).ConfigureAwait(false);
                     if (!targetCount.ContainsKey(manifest.Id)) { targetCount[manifest.Id] = 0; targetBytes[manifest.Id] = 0; }
                 }
 

@@ -86,6 +86,15 @@ namespace PepperX.Core.Database.Interfaces
         Task<int> AddExtentsAsync(string jobId, IReadOnlyCollection<string> extentIds, IReadOnlyCollection<string>? badVolumeIds, string? planAfter, CancellationToken token = default);
 
         /// <summary>
+        /// List those extents that a job did not get, because another job has them.
+        /// </summary>
+        /// <param name="jobId">Job that wants them.</param>
+        /// <param name="extentIds">Extents.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Extents that are stored and that the job has no work for.</returns>
+        Task<List<string>> ListLeftOutAsync(string jobId, IReadOnlyCollection<string> extentIds, CancellationToken token = default);
+
+        /// <summary>
         /// Take single extents to work on, the most urgent first.
         /// </summary>
         /// <param name="controllerId">Controller that takes them.</param>
@@ -124,7 +133,7 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="maxAttempts">Attempts before it is given up. Zero: never.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
-        Task FailAsync(string id, string controllerId, string error, int maxAttempts, CancellationToken token = default);
+        Task FailAsync(string id, string controllerId, StorageWorkError error, int maxAttempts, CancellationToken token = default);
 
         /// <summary>
         /// Count the queued and running extents of a job.

@@ -67,7 +67,7 @@ namespace PepperX.Core.Storage.Distributed
             {
                 await first.FillAsync(request.Payload, token).ConfigureAwait(false);
                 long shardBytes = first.IsFull ? layout.ChunkBytes : first.Length / StripeMath.DataShardsOf(layout) + 1;
-                List<TopologyVolume> ranked = ShardPlacement.Rank(_Cluster.Topology.Writable, request.ExtentId, request.Level, shardBytes);
+                List<TopologyVolume> ranked = ShardPlacement.Rank(request.IsVolatile ? _Cluster.Topology.Writable : _Cluster.Topology.WritableOnDisk, request.ExtentId, request.Level, shardBytes);
                 if (ranked.Count < request.Needed) throw TooFew(request, ranked.Count, null);
                 Queue<TopologyVolume> candidates = new Queue<TopologyVolume>(ranked.Skip(layout.ShardCount));
 

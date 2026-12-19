@@ -59,5 +59,10 @@ namespace PepperX.Core.Models
         /// Shards that wait to be removed from their storage nodes.
         /// </summary>
         public long PendingShardDeletes { get; set; } = 0;
+
+        /// <summary>
+        /// Shards found damaged and not repaired yet.
+        /// </summary>
+        public long CorruptShards { get; set; } = 0;
     }
 }

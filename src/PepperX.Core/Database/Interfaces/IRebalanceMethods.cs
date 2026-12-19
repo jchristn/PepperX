@@ -105,7 +105,7 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="error">Reason, or null.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
-        Task FinishMoveAsync(string id, string controllerId, RebalanceMoveStateEnum state, string? error, CancellationToken token = default);
+        Task FinishMoveAsync(string id, string controllerId, RebalanceMoveStateEnum state, StorageWorkError? error, CancellationToken token = default);
 
         /// <summary>
         /// Queue the failed moves of a plan again.

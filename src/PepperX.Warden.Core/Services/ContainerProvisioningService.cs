@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Core.Services
 {
     using System;
+    using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Backend;
@@ -103,6 +104,8 @@ namespace PepperX.Warden.Core.Services
 
             AuthorizationDecision decision = await _Evaluator.AuthorizeAsync(context, scope ?? CreateScope, null, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Denied(decision, name);
+            if (!AdminFlagPolicy.IsSystemAdministrator(context) && SetsProtection(body))
+                return Fail(ContainerOperationResultEnum.Invalid, 403, "ProtectionNotAllowed", "Only a system administrator may set ProtectionPolicyId or Volatile. Create the container without them; it follows the default protection policy.", name, decision);
 
             return await ProvisionAsync(context, tenantId, name, body, context.Authentication.PrincipalId, decision, token).ConfigureAwait(false);
         }
@@ -431,6 +434,21 @@ namespace PepperX.Warden.Core.Services
                 : OperationScopeMap.ClassifyRest(method, path, out _);
             if (!scope.IsMapped) throw new InvalidOperationException("The operation scope map has no entry for " + method + " " + path + ".");
             return scope;
+        }
+
+        private static bool SetsProtection(string? body)
+        {
+            if (String.IsNullOrEmpty(body)) return false;
+            using (JsonDocument document = JsonDocument.Parse(body))
+            {
+                if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
+                foreach (JsonProperty property in document.RootElement.EnumerateObject())
+                {
+                    if (!String.Equals(property.Name, "ProtectionPolicyId", StringComparison.OrdinalIgnoreCase) && !String.Equals(property.Name, "Volatile", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (property.Value.ValueKind != JsonValueKind.Null && property.Value.ValueKind != JsonValueKind.False) return true;
+                }
+                return false;
+            }
         }
 
         private static ContainerOperationResult NoTenant()

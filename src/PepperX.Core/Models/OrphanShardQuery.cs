@@ -5,13 +5,8 @@ namespace PepperX.Core.Models
     /// <summary>
     /// Which files without a row to list. Null filters match everything.
     /// </summary>
-    public class OrphanShardQuery
+    public class OrphanShardQuery : EnumerationQuery
     {
-        /// <summary>
-        /// Page, order, and times. Both apply to the last write of the file.
-        /// </summary>
-        public EnumerationQuery Page { get; set; } = new EnumerationQuery();
-
         /// <summary>
         /// Storage node that has the file.
         /// </summary>

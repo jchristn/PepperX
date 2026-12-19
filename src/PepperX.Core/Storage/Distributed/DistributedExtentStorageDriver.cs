@@ -50,7 +50,7 @@ namespace PepperX.Core.Storage.Distributed
 
         #region Private-Members
 
-        private const int _MaxPeekBytes = 16777216;
+        private const int _MaxPeekBytes = Constants.MaxSmallObjectBytes;
         private const int _ListPage = 1000;
         private const int _ManifestParallelism = 16;
         private static readonly PepperXSerializer _Serializer = new PepperXSerializer();
@@ -120,7 +120,7 @@ namespace PepperX.Core.Storage.Distributed
             ArgumentNullException.ThrowIfNull(payload);
             return MeasureAsync("write", async () =>
             {
-                ShardWriteRequest request = new ShardWriteRequest { ExtentId = header.ExtentId, ContainerId = header.ContainerId, Header = header, DeferFlush = deferFlush };
+                ShardWriteRequest request = new ShardWriteRequest { ExtentId = header.ExtentId, ContainerId = header.ContainerId, Header = header, DeferFlush = deferFlush, IsVolatile = MayLiveInRam(header.ContainerId) };
                 ShardWriteOutcome outcome = await WriteShardsAsync(request, payload, Cluster.Topology.PolicyOf(header.ContainerId), false, token).ConfigureAwait(false);
                 string location = header.ContainerId + "/" + header.ExtentId;
                 if (deferFlush) _Unflushed[header.ExtentId] = new UnflushedExtent(outcome, request);
@@ -317,10 +317,16 @@ namespace PepperX.Core.Storage.Distributed
         }
 
         /// <inheritdoc />
-        public Task WriteContainerManifestAsync(ContainerManifest manifest, CancellationToken token = default)
+        public async Task WriteContainerManifestAsync(ContainerManifest manifest, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(manifest);
-            return WriteSystemJsonAsync(SystemExtentKindEnum.ContainerManifest, manifest.Id, manifest, token);
+            if (manifest.ProtectionPolicyId != null)
+            {
+                // Another controller may have made the policy a moment ago.
+                if (!Cluster.Topology.Policies.ContainsKey(manifest.ProtectionPolicyId)) await Cluster.RefreshAsync(token).ConfigureAwait(false);
+                manifest.ProtectionPolicy = Cluster.Topology.Policies.GetValueOrDefault(manifest.ProtectionPolicyId);
+            }
+            await WriteSystemJsonAsync(SystemExtentKindEnum.ContainerManifest, manifest.Id, manifest, token).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
@@ -555,6 +561,7 @@ namespace PepperX.Core.Storage.Distributed
             ShardHead head = description.Head;
             bool isSystem = !String.IsNullOrEmpty(head.SystemKind);
             SystemExtentKindEnum kind = isSystem ? Enum.Parse<SystemExtentKindEnum>(head.SystemKind!) : SystemExtentKindEnum.Part;
+            bool isVolatile = isSystem ? Cluster.Topology.IsAllInRam : MayLiveInRam(head.ContainerId);
             ProtectionPolicy policy = isSystem ? Cluster.Topology.DefaultPolicy : Cluster.Topology.PolicyOf(head.ContainerId);
             bool isCopied = policy.Scheme == ProtectionSchemeEnum.ErasureCoding
                 && (extent.SizeBytes < Math.Min(policy.SmallObjectReplicationBelowBytes ?? 0, _MaxPeekBytes) || (isSystem && kind != SystemExtentKindEnum.Part && kind != SystemExtentKindEnum.BackupExport));
@@ -563,7 +570,7 @@ namespace PepperX.Core.Storage.Distributed
             if (layout.Scheme == current.Scheme && layout.ShardCount == current.ShardCount && layout.DataShards == current.DataShards && layout.ChunkBytes == current.ChunkBytes)
             {
                 if (current.PolicyId != policy.Id || current.MinWriteShards != layout.MinWriteShards) await _Shards.SetPolicyAsync(extentId, policy.Id, layout.MinWriteShards, token).ConfigureAwait(false);
-                await _Repairer.RestoreAsync(extentId, limiter, token).ConfigureAwait(false);
+                await _Repairer.RestoreAsync(extentId, limiter, token, isVolatile).ConfigureAwait(false);
                 return;
             }
 
@@ -577,6 +584,7 @@ namespace PepperX.Core.Storage.Distributed
                 Level = policy.FailureDomainLevel,
                 PolicyName = policy.Name,
                 IsReplacement = true,
+                IsVolatile = isVolatile,
                 Limiter = limiter
             };
             request.Header.SizeBytes = extent.SizeBytes;
@@ -604,6 +612,11 @@ namespace PepperX.Core.Storage.Distributed
                     _Reader.Forget(extentId);
                 }
             }
+        }
+
+        private bool MayLiveInRam(string containerId)
+        {
+            return Cluster.Topology.ProtectionOf(containerId)?.Volatile ?? false;
         }
 
         private static ExtentHeader HeaderOf(ShardDescription description)
@@ -780,7 +793,7 @@ namespace PepperX.Core.Storage.Distributed
             try
             {
                 ExtentHeader header = new ExtentHeader { ExtentId = system.Id, ContainerId = ExtentShardWriter.SystemContainerId };
-                ShardWriteRequest request = new ShardWriteRequest { ExtentId = system.Id, ContainerId = header.ContainerId, Header = header, System = system };
+                ShardWriteRequest request = new ShardWriteRequest { ExtentId = system.Id, ContainerId = header.ContainerId, Header = header, System = system, IsVolatile = Cluster.Topology.IsAllInRam };
                 ShardWriteOutcome outcome = await WriteShardsAsync(request, payload, Cluster.Topology.DefaultPolicy, isCopied, token).ConfigureAwait(false);
                 await ConfirmAsync(outcome, token).ConfigureAwait(false);
                 system.SizeBytes = header.SizeBytes;

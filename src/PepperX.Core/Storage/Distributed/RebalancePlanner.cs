@@ -92,7 +92,7 @@ namespace PepperX.Core.Storage.Distributed
                     TopologyVolume? best = null;
                     foreach (TopologyVolume volume in volumes)
                     {
-                        if (volume.Id == source.Id || taken.Contains(volume.Node.DomainOf(level)) || volume.Record.TotalBytes - used[volume.Id] - volume.Record.ReservedBytes <= shard.SizeBytes) continue;
+                        if (volume.Id == source.Id || (volume.IsInRam && !source.IsInRam) || taken.Contains(volume.Node.DomainOf(level)) || volume.Record.TotalBytes - used[volume.Id] - volume.Record.ReservedBytes <= shard.SizeBytes) continue;
                         if (best == null || FillOf(volume, used) < FillOf(best, used)) best = volume;
                     }
                     if (best == null || FillOf(best, used) >= average) continue;

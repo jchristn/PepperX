@@ -1,6 +1,7 @@
 namespace PepperX.Core.Models
 {
     using System;
+    using System.Collections.Generic;
     using PepperX.Core.Helpers;
 
     /// <summary>
@@ -46,6 +47,26 @@ namespace PepperX.Core.Models
         /// UTC time the node record was created.
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+
+        /// <summary>
+        /// Software version, empty when it never said.
+        /// </summary>
+        public string Version { get; set; } = String.Empty;
+
+        /// <summary>
+        /// Whether it takes part in repair, drains, and rebalancing.
+        /// </summary>
+        public bool RunsBackgroundJobs { get; set; } = false;
+
+        /// <summary>
+        /// Protocols that it listens on.
+        /// </summary>
+        public List<string> Protocols { get; set; } = new List<string>();
+
+        /// <summary>
+        /// Storage node that it runs itself, or null.
+        /// </summary>
+        public string? InProcessStorageNodeId { get; set; } = null;
 
         #endregion
 

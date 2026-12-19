@@ -51,6 +51,16 @@ namespace PepperX.Core.Requests
         /// </summary>
         public long? DefaultTtlSeconds { get; set; } = null;
 
+        /// <summary>
+        /// Protection policy, or null to follow the default policy. Durable mode only.
+        /// </summary>
+        public string? ProtectionPolicyId { get; set; } = null;
+
+        /// <summary>
+        /// Accept policies whose copies may all be in RAM, where a restart loses them. Durable mode only.
+        /// </summary>
+        public bool Volatile { get; set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

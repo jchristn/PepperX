@@ -85,6 +85,16 @@ namespace PepperX.Core.Models
         public long ExtentCount { get; set; } = 0;
 
         /// <summary>
+        /// Bytes of those extents, before copies and parity.
+        /// </summary>
+        public long ExtentBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Extents that should follow this policy and are still stored another way. Re-protecting brings it to 0.
+        /// </summary>
+        public long OutdatedExtentCount { get; set; } = 0;
+
+        /// <summary>
         /// The job that rewrites existing extents with it.
         /// </summary>
         public string? ReprotectJobId { get; set; } = null;

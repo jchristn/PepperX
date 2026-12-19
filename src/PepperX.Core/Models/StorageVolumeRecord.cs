@@ -1,6 +1,7 @@
 namespace PepperX.Core.Models
 {
     using System;
+    using System.Text.Json.Serialization;
     using PepperX.Core.Enums;
     using PepperX.StorageNode.Core.Enums;
 
@@ -83,6 +84,12 @@ namespace PepperX.Core.Models
         /// Damaged and unreadable shards found on it.
         /// </summary>
         public long ErrorCount { get; set; } = 0;
+
+        /// <summary>
+        /// Errors that it had when an operator took it back into use. Only later ones drain it again.
+        /// </summary>
+        [JsonIgnore]
+        public long AcceptedErrors { get; set; } = 0;
 
         /// <summary>
         /// When all its shards were last read.

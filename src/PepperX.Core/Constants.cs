@@ -9,6 +9,11 @@ namespace PepperX.Core
         #region Identity
 
         /// <summary>
+        /// Objects of this size and more are never copied in place of being erasure coded, whatever the policy says, because a write has to hold them in memory to know their size.
+        /// </summary>
+        public const int MaxSmallObjectBytes = 16777216;
+
+        /// <summary>
         /// Product name.
         /// </summary>
         public const string ProductName = "PepperX";

@@ -1,6 +1,7 @@
 namespace PepperX.Core.Models
 {
     using System;
+    using System.Collections.Generic;
 
     /// <summary>
     /// What is being rebuilt.
@@ -18,9 +19,14 @@ namespace PepperX.Core.Models
         public string? PausedReason { get; set; } = null;
 
         /// <summary>
-        /// Why extents that miss a shard cannot be repaired now.
+        /// Why extents that miss a shard cannot be repaired now, as a code: PolicyUnsatisfiable, InsufficientStorage, SourceUnavailable, or the last error.
         /// </summary>
         public string? BlockedReason { get; set; } = null;
+
+        /// <summary>
+        /// Numbers that belong to PolicyUnsatisfiable: PolicyName, FailureDomainLevel, RequiredDomains, AvailableDomains.
+        /// </summary>
+        public Dictionary<string, object>? BlockedContext { get; set; } = null;
 
         /// <summary>
         /// Extents being repaired now.

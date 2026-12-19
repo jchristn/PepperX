@@ -75,14 +75,14 @@ namespace Test.Shared.Suites
                 Check.True(totals.Bytes > 3000, "their bytes");
                 HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
                 OrphanShardQuery query = new OrphanShardQuery();
-                query.Page.MaxResults = 4;
+                query.MaxResults = 4;
                 for (int page = 0; page < 2; page++)
                 {
                     PepperX.Core.Enumeration.EnumerationResult<OrphanShard> result = await cluster.Db.StorageAudit.EnumerateOrphansAsync(query, ct).ConfigureAwait(false);
                     Check.Equal(6L, result.TotalRecords, "records");
                     Check.Equal(page == 1, result.EndOfResults, "end of page " + page);
                     foreach (OrphanShard orphan in result.Objects) Check.True(seen.Add(orphan.StorageNodeId + orphan.ExtentId), "listed once");
-                    query.Page.ContinuationToken = result.ContinuationToken;
+                    query.ContinuationToken = result.ContinuationToken;
                 }
                 Check.Equal(6, seen.Count, "listed");
                 await cluster.SettleAsync(ct).ConfigureAwait(false);

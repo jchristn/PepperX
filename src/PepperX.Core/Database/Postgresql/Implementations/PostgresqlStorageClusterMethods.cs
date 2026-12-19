@@ -62,7 +62,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     "VALUES (@id, @hostname, @address, @header, @inprocess, @backend, @version, @protocol, @boot, @zone, @rack, @host, @match) ON CONFLICT (id) DO UPDATE SET " +
                     "hostname = EXCLUDED.hostname, address = EXCLUDED.address, host_header = EXCLUDED.host_header, is_in_process = EXCLUDED.is_in_process, backend = EXCLUDED.backend, " +
                     "version = EXCLUDED.version, protocol_version = EXCLUDED.protocol_version, boot_id = EXCLUDED.boot_id, zone = EXCLUDED.zone, rack = EXCLUDED.rack, host = EXCLUDED.host, " +
-                    "cluster_key_match = EXCLUDED.cluster_key_match, last_error = NULL, last_update_utc = now() WHERE storage_nodes.admin_state <> 'Retired' RETURNING id;", connection, tx))
+                    "cluster_key_match = EXCLUDED.cluster_key_match, last_error = NULL, last_error_code = NULL, last_update_utc = now() WHERE storage_nodes.admin_state <> 'Retired' RETURNING id;", connection, tx))
                 {
                     cmd.Parameters.AddWithValue("id", status.StorageNodeId);
                     cmd.Parameters.AddWithValue("hostname", status.Hostname);
@@ -84,7 +84,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 {
                     NpgsqlBatchCommand observation = new NpgsqlBatchCommand(
                         "INSERT INTO storage_node_observations (storage_node_id, controller_id, last_success_utc) VALUES (@id, @controller, now()) " +
-                        "ON CONFLICT (storage_node_id, controller_id) DO UPDATE SET last_success_utc = now(), last_error = NULL, observed_utc = now();");
+                        "ON CONFLICT (storage_node_id, controller_id) DO UPDATE SET last_success_utc = now(), last_error = NULL, last_error_code = NULL, observed_utc = now();");
                     observation.Parameters.AddWithValue("id", status.StorageNodeId);
                     observation.Parameters.AddWithValue("controller", report.ControllerId);
                     batch.BatchCommands.Add(observation);
@@ -132,15 +132,16 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task ReportFailureAsync(string storageNodeId, string controllerId, string error, CancellationToken token = default)
+        public async Task ReportFailureAsync(string storageNodeId, string controllerId, string error, StorageNodeErrorEnum code, CancellationToken token = default)
         {
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "INSERT INTO storage_node_observations (storage_node_id, controller_id, last_error) SELECT id, @controller, @error FROM storage_nodes WHERE id = @id " +
-                "ON CONFLICT (storage_node_id, controller_id) DO UPDATE SET last_error = EXCLUDED.last_error, observed_utc = now();"))
+                "INSERT INTO storage_node_observations (storage_node_id, controller_id, last_error, last_error_code) SELECT id, @controller, @error, @code FROM storage_nodes WHERE id = @id " +
+                "ON CONFLICT (storage_node_id, controller_id) DO UPDATE SET last_error = EXCLUDED.last_error, last_error_code = EXCLUDED.last_error_code, observed_utc = now();"))
             {
                 cmd.Parameters.AddWithValue("id", storageNodeId);
                 cmd.Parameters.AddWithValue("controller", controllerId);
                 cmd.Parameters.AddWithValue("error", error);
+                cmd.Parameters.AddWithValue("code", code.ToString());
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }
@@ -159,7 +160,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 "changed AS (SELECT * FROM (SELECT n.id, n.health AS old, CASE WHEN v.down * 2 > v.total THEN 'Down' WHEN v.bad * 2 > v.total THEN 'Suspect' ELSE 'Healthy' END AS health " +
                 "FROM storage_nodes n JOIN votes v ON v.storage_node_id = n.id) c WHERE c.old <> c.health) " +
                 "UPDATE storage_nodes n SET health = c.health, down_since_utc = CASE WHEN c.health = 'Down' THEN now() END, repair_started_utc = NULL, last_update_utc = now(), " +
-                "last_error = CASE WHEN c.health = 'Healthy' THEN NULL ELSE (SELECT o.last_error FROM storage_node_observations o WHERE o.storage_node_id = n.id AND o.last_error IS NOT NULL ORDER BY o.observed_utc DESC LIMIT 1) END " +
+                "last_error = CASE WHEN c.health = 'Healthy' THEN NULL ELSE (SELECT o.last_error FROM storage_node_observations o WHERE o.storage_node_id = n.id AND o.last_error IS NOT NULL ORDER BY o.observed_utc DESC LIMIT 1) END, " +
+                "last_error_code = CASE WHEN c.health = 'Healthy' THEN NULL ELSE (SELECT o.last_error_code FROM storage_node_observations o WHERE o.storage_node_id = n.id AND o.last_error IS NOT NULL ORDER BY o.observed_utc DESC LIMIT 1) END " +
                 "FROM changed c WHERE n.id = c.id AND n.health = c.old RETURNING n.id, n.hostname, c.old, n.health;"))
             {
                 cmd.Parameters.AddWithValue("suspect", suspectAfter);
@@ -183,9 +185,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
                 "SELECT n.id, n.hostname, n.address, n.host_header, n.is_in_process, n.backend, n.version, n.protocol_version, n.boot_id, n.checked_boot_id, n.checked_utc, n.zone, n.rack, n.host, n.admin_state, n.health, " +
                 "n.down_since_utc, n.repair_started_utc, n.cluster_key_match, n.last_error, n.drain_job_id, n.created_utc, n.last_update_utc, " +
-                "(SELECT max(o.last_success_utc) FROM storage_node_observations o WHERE o.storage_node_id = n.id) FROM storage_nodes n ORDER BY n.created_utc, n.id; " +
+                "(SELECT max(o.last_success_utc) FROM storage_node_observations o WHERE o.storage_node_id = n.id), n.last_error_code FROM storage_nodes n ORDER BY n.created_utc, n.id; " +
                 "SELECT id, storage_node_id, path, state, drained_by_errors, health, last_error, drain_job_id, shard_count, total_bytes, used_bytes, free_bytes, reserved_bytes, error_count, last_scrub_completed_utc, " +
-                "scrub_bytes_verified, scrub_bytes_total, created_utc, last_update_utc FROM storage_volumes ORDER BY created_utc, id; " +
+                "scrub_bytes_verified, scrub_bytes_total, created_utc, last_update_utc, accepted_errors FROM storage_volumes ORDER BY created_utc, id; " +
                 "SELECT " + _PolicyColumns + " FROM protection_policies ORDER BY created_utc, id; " +
                 "SELECT id, policy_id, volatile_storage FROM containers WHERE policy_id IS NOT NULL OR volatile_storage;"))
             await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
@@ -219,7 +221,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <inheritdoc />
         public async Task<bool> SetStorageNodeStateAsync(string id, string state, IReadOnlyCollection<string> from, string? drainJobId, CancellationToken token = default)
         {
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("UPDATE storage_nodes SET admin_state = @state, drain_job_id = @job, last_update_utc = now() WHERE id = @id AND admin_state = ANY(@from);"))
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("UPDATE storage_nodes SET admin_state = @state, drain_job_id = COALESCE(@job, CASE WHEN @state = 'Active' THEN NULL ELSE drain_job_id END), last_update_utc = now() WHERE id = @id AND admin_state = ANY(@from);"))
             {
                 cmd.Parameters.AddWithValue("id", id);
                 cmd.Parameters.AddWithValue("state", state);
@@ -232,7 +234,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <inheritdoc />
         public async Task<bool> SetVolumeStateAsync(string id, StorageVolumeStateEnum state, IReadOnlyCollection<StorageVolumeStateEnum> from, string? drainJobId, bool byErrors, CancellationToken token = default)
         {
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("UPDATE storage_volumes SET state = @state, drain_job_id = @job, drained_by_errors = @errors, last_update_utc = now() WHERE id = @id AND state = ANY(@from);"))
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("UPDATE storage_volumes SET state = @state, drain_job_id = COALESCE(@job, CASE WHEN @state = 'Active' THEN NULL ELSE drain_job_id END), drained_by_errors = @errors, accepted_errors = CASE WHEN @state = 'Active' THEN error_count ELSE accepted_errors END, last_update_utc = now() WHERE id = @id AND state = ANY(@from);"))
             {
                 cmd.Parameters.AddWithValue("id", id);
                 cmd.Parameters.AddWithValue("state", state.ToString());
@@ -421,7 +423,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 DrainJobId = TextOf(reader, 20),
                 CreatedUtc = reader.GetDateTime(21),
                 LastUpdateUtc = reader.GetDateTime(22),
-                LastSeenUtc = TimeOf(reader, 23)
+                LastSeenUtc = TimeOf(reader, 23),
+                LastErrorCode = TextOf(reader, 24)
             };
             row.Record.State = StateOf(row.AdminState, row.Health);
             return row;
@@ -458,7 +461,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 ScrubBytesVerified = reader.GetInt64(15),
                 ScrubBytesTotal = reader.GetInt64(16),
                 CreatedUtc = reader.GetDateTime(17),
-                LastUpdateUtc = reader.GetDateTime(18)
+                LastUpdateUtc = reader.GetDateTime(18),
+                AcceptedErrors = reader.GetInt64(19)
             };
             if (volume.TotalBytes > 0) volume.FillPercent = Math.Round(100.0 * volume.UsedBytes / volume.TotalBytes, 1);
             return volume;

@@ -41,6 +41,11 @@ namespace PepperX.Server.Api.Mcp
         public BackupService? Backups { get; set; } = null;
 
         /// <summary>
+        /// Storage administration, set by the host.
+        /// </summary>
+        public StorageAdminServices? Storage { get; set; } = null;
+
+        /// <summary>
         /// Memory surface for the memory tools (M14-03), set by the host before <c>Start</c>; null answers them with
         /// an error.
         /// </summary>
@@ -216,6 +221,7 @@ namespace PepperX.Server.Api.Mcp
 
             RegisterTools();
             RegisterBackupTools();
+            RegisterStorageTools();
             RegisterMemoryTools();
             if (_Analytics != null)
             {
@@ -556,6 +562,64 @@ namespace PepperX.Server.Api.Mcp
         {
             if (Memory == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "The memory surface is not available on this node.");
             return Memory;
+        }
+
+        private void RegisterStorageTools()
+        {
+            Reg("pepperx_storage_health", "Answer whether stored data is safe right now. Status is Healthy, Degraded (a copy is missing, but everything is readable and can lose another), AtRisk (some data has no spare copy left), or Unavailable (some data cannot be read). Summary explains it in a sentence; quote it. Also returns storage nodes by health, extents by protection, repair progress and when repair starts, scrub, OrphanShards (files without a database row; after a database restore they may be data, so never advise purging them before a rehydrate), and capacity. Extents.SingleCopy counts data kept as one copy by policy: it is lost if its disk is lost, even when Status is Healthy. In Memory mode all data is lost when the node stops.", SchemaNoArgs(), async (a, ct) =>
+                Ok(await RequireStorage().Health.ReadAsync(ct).ConfigureAwait(false)));
+
+            Reg("pepperx_cluster", "List the cluster's members: controllers (which serve clients) and storage nodes (which hold object bytes), with version, liveness, failure domain, state, capacity, and last error. Use it to find which storage node is down or draining.", Schema(new
+            {
+                role = EnumProp<NodeRoleEnum>("Only members with this role. Omit for both."),
+                maxResults = Prop("integer", "Maximum results to return (1-1000). Defaults to 100."),
+                skip = Prop("integer", "Records to skip. Not with continuationToken."),
+                continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
+            }), async (a, ct) =>
+                Ok(await RequireStorage().Topology.EnumerateMembersAsync(Page(a, new ClusterQuery { Role = ParseEnum<NodeRoleEnum>("role", a.Role) }), ct).ConfigureAwait(false)));
+
+            Reg("pepperx_storage_policy_list", "List protection policies: replication (Copies) or erasure coding (DataShards, ParityShards), the failure domain they spread over, whether the cluster can satisfy them, and how many containers use them. One has IsDefault true.", Schema(new
+            {
+                maxResults = Prop("integer", "Maximum results to return (1-1000). Defaults to 100."),
+                skip = Prop("integer", "Records to skip. Not with continuationToken."),
+                continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
+            }), async (a, ct) =>
+                Ok(await RequireStorage().Policies.EnumerateAsync(Page(a, new ProtectionPolicyQuery()), ct).ConfigureAwait(false)));
+
+            Reg("pepperx_storage_job_list", "List storage background jobs, newest first, with Progress from 0 to 100: repair, drain, re-protection, rebalance, and orphan purges. Use it after pepperx_storage_health reports Degraded or AtRisk to see whether repair is moving.", Schema(new
+            {
+                kind = EnumProp<StorageJobKindEnum>("Only jobs of this kind."),
+                state = EnumProp<StorageJobStateEnum>("Only jobs in this state."),
+                maxResults = Prop("integer", "Maximum results to return (1-1000). Defaults to 100."),
+                skip = Prop("integer", "Records to skip. Not with continuationToken."),
+                continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
+            }), async (a, ct) =>
+                Ok(await RequireStorage().Jobs.EnumerateAsync(Page(a, new StorageJobQuery { Kind = ParseEnum<StorageJobKindEnum>("kind", a.Kind), State = ParseEnum<StorageJobStateEnum>("state", a.State) }), ct).ConfigureAwait(false)));
+        }
+
+        private StorageAdminServices RequireStorage()
+        {
+            return Storage ?? throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Storage administration is not wired on this listener.");
+        }
+
+        private static T Page<T>(McpToolArgs args, T query) where T : EnumerationQuery
+        {
+            query.MaxResults = args.MaxResults ?? query.MaxResults;
+            query.Skip = args.Skip ?? 0;
+            query.ContinuationToken = args.ContinuationToken;
+            return query;
+        }
+
+        private static T? ParseEnum<T>(string name, string? value) where T : struct, Enum
+        {
+            if (String.IsNullOrEmpty(value)) return null;
+            if (!Char.IsLetter(value[0]) || !Enum.TryParse(value, true, out T parsed)) throw new ArgumentException(name + " must be one of " + String.Join(", ", Enum.GetNames<T>()) + ".");
+            return parsed;
+        }
+
+        private static object EnumProp<T>(string description) where T : struct, Enum
+        {
+            return new { type = "string", @enum = Enum.GetNames<T>(), description };
         }
 
         private void RegisterBackupTools()

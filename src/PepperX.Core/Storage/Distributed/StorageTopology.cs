@@ -5,6 +5,7 @@ namespace PepperX.Core.Storage.Distributed
     using System.Linq;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
+    using PepperX.StorageNode.Core.Enums;
 
     /// <summary>
     /// One view of the storage nodes, volumes, and protection policies. It never changes: a newer one takes its place.
@@ -25,6 +26,16 @@ namespace PepperX.Core.Storage.Distributed
         /// Volumes that take new shards.
         /// </summary>
         public IReadOnlyList<TopologyVolume> Writable { get; }
+
+        /// <summary>
+        /// Those of them that keep what they store on disk.
+        /// </summary>
+        public IReadOnlyList<TopologyVolume> WritableOnDisk { get; }
+
+        /// <summary>
+        /// Whether every storage node keeps its data in RAM.
+        /// </summary>
+        public bool IsAllInRam { get; }
 
         /// <summary>
         /// Protection policies by identifier.
@@ -60,6 +71,8 @@ namespace PepperX.Core.Storage.Distributed
             StorageNodes = nodes;
             Volumes = volumes;
             Writable = volumes.Values.Where(volume => volume.IsWritable).ToList();
+            WritableOnDisk = Writable.Where(volume => !volume.IsInRam).ToList();
+            IsAllInRam = nodes.Values.Any(node => node.Row.AdminState != "Retired") && nodes.Values.All(node => node.Row.AdminState == "Retired" || node.Row.Record.Backend == StorageBackendEnum.Memory);
             Policies = state.Policies.ToDictionary(policy => policy.Id, StringComparer.Ordinal);
             DefaultPolicy = state.Policies.Find(policy => policy.IsDefault) ?? new ProtectionPolicy { Id = Constants.DefaultProtectionPolicyId, Name = "default", Copies = 1, IsDefault = true };
             _Containers = state.Containers.ToDictionary(container => container.ContainerId, StringComparer.Ordinal);
@@ -74,6 +87,16 @@ namespace PepperX.Core.Storage.Distributed
         {
             if (_Containers.TryGetValue(containerId, out ContainerProtectionRow? row) && row.PolicyId != null && Policies.TryGetValue(row.PolicyId, out ProtectionPolicy? policy)) return policy;
             return DefaultPolicy;
+        }
+
+        /// <summary>
+        /// Count the containers that name a policy.
+        /// </summary>
+        /// <param name="policyId">Policy.</param>
+        /// <returns>Containers.</returns>
+        public int ContainersOf(string policyId)
+        {
+            return _Containers.Values.Count(container => container.PolicyId == policyId);
         }
 
         /// <summary>
@@ -99,7 +122,7 @@ namespace PepperX.Core.Storage.Distributed
             foreach (TopologyVolume volume in Writable)
             {
                 if (volume.Id == without || volume.Node.Id == without) continue;
-                if (diskOnly && volume.Node.Row.Record.Backend != PepperX.StorageNode.Core.Enums.StorageBackendEnum.Disk) continue;
+                if (diskOnly && volume.IsInRam) continue;
                 domains.Add(volume.Node.DomainOf(level));
             }
             return domains.Count;

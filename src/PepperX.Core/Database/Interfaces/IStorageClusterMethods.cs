@@ -6,6 +6,7 @@ namespace PepperX.Core.Database.Interfaces
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
+    using PepperX.StorageNode.Core.Enums;
 
     /// <summary>
     /// Storage nodes, their volumes, and protection policies.
@@ -26,9 +27,10 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="storageNodeId">Storage node.</param>
         /// <param name="controllerId">Controller.</param>
         /// <param name="error">Why.</param>
+        /// <param name="code">Why, as a code.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
-        Task ReportFailureAsync(string storageNodeId, string controllerId, string error, CancellationToken token = default);
+        Task ReportFailureAsync(string storageNodeId, string controllerId, string error, StorageNodeErrorEnum code, CancellationToken token = default);
 
         /// <summary>
         /// Work out what most controllers see, and record what changed.

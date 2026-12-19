@@ -207,7 +207,11 @@ namespace Test.Shared.Suites
                 Check.Equal(5, await cluster.Maintenance.WorkOnceAsync(ct).ConfigureAwait(false), "extents tried");
                 StorageHealthRepair repair = await cluster.Db.StorageAudit!.ReadRepairAsync(ct).ConfigureAwait(false);
                 Check.Equal(5L, repair.ExtentsRemaining, "extents left");
-                Check.True(repair.BlockedReason != null && repair.BlockedReason.Contains("Add 1 storage node(s) on other hosts", StringComparison.Ordinal), "reason: " + repair.BlockedReason);
+                Check.Equal("PolicyUnsatisfiable", repair.BlockedReason, "reason");
+                Check.Equal("3", repair.BlockedContext?["RequiredDomains"].ToString(), "hosts needed");
+                Check.Equal("2", repair.BlockedContext?["AvailableDomains"].ToString(), "hosts there");
+                string? error = (await JobAsync(cluster, ct).ConfigureAwait(false)).Error;
+                Check.True(error != null && error.Contains("Add 1 storage node(s) on other hosts", StringComparison.Ordinal), "error of the job: " + error);
 
                 StorageNodeHarness added = await cluster.AddNodeAsync("Http", ct).ConfigureAwait(false);
                 await DurableTestHelper.ExecAsync(cluster.Db, "UPDATE storage_jobs SET next_attempt_utc = now() WHERE extent_id IS NOT NULL;", ct).ConfigureAwait(false);

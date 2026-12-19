@@ -22,7 +22,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private const string _PlanColumns =
             "id, state, tolerance_percent, fill_before_min, fill_before_max, fill_after_min, fill_after_max, total_moves, completed_moves, failed_moves, total_bytes, completed_bytes, job_id, error, " +
             "created_utc, started_utc, completed_utc, last_update_utc";
-        private const string _MoveColumns = "id, plan_id, extent_id, shard_index, source_volume_id, destination_volume_id, size_bytes, state, error, created_utc, last_update_utc";
+        private const string _MoveColumns = "id, plan_id, extent_id, shard_index, source_volume_id, destination_volume_id, size_bytes, state, error, created_utc, last_update_utc, error_code, error_context";
         private readonly NpgsqlDataSource _DataSource;
         private readonly NpgsqlDataSource _AsyncSource;
 
@@ -196,18 +196,20 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task FinishMoveAsync(string id, string controllerId, RebalanceMoveStateEnum state, string? error, CancellationToken token = default)
+        public async Task FinishMoveAsync(string id, string controllerId, RebalanceMoveStateEnum state, StorageWorkError? error, CancellationToken token = default)
         {
             // A move that is no longer needed counts as done.
             await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand(
-                "WITH done AS (UPDATE rebalance_moves SET state = @state, error = @error, claimed_until_utc = NULL, last_update_utc = now() WHERE id = @id AND node_id = @controller AND state = 'Running' RETURNING plan_id, size_bytes) " +
+                "WITH done AS (UPDATE rebalance_moves SET state = @state, error = @error, error_code = @code, error_context = @context, claimed_until_utc = NULL, last_update_utc = now() WHERE id = @id AND node_id = @controller AND state = 'Running' RETURNING plan_id, size_bytes) " +
                 "UPDATE rebalance_plans p SET completed_moves = p.completed_moves + CASE WHEN @state = 'Failed' THEN 0 ELSE 1 END, failed_moves = p.failed_moves + CASE WHEN @state = 'Failed' THEN 1 ELSE 0 END, " +
                 "completed_bytes = p.completed_bytes + CASE WHEN @state = 'Failed' THEN 0 ELSE d.size_bytes END, last_update_utc = now() FROM done d WHERE p.id = d.plan_id;"))
             {
                 cmd.Parameters.AddWithValue("id", id);
                 cmd.Parameters.AddWithValue("controller", controllerId);
                 cmd.Parameters.AddWithValue("state", state.ToString());
-                cmd.Parameters.Add(PostgresqlExtentShardMethods.Text("error", error));
+                cmd.Parameters.Add(PostgresqlExtentShardMethods.Text("error", error?.Message));
+                cmd.Parameters.Add(PostgresqlExtentShardMethods.Text("code", error?.Code));
+                cmd.Parameters.Add(PostgresqlExtentShardMethods.Text("context", error?.ContextJson));
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }
@@ -216,7 +218,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task<int> RetryMovesAsync(string planId, CancellationToken token = default)
         {
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "WITH again AS (UPDATE rebalance_moves SET state = 'Pending', error = NULL, last_update_utc = now() WHERE plan_id = @plan AND state = 'Failed' RETURNING 1), " +
+                "WITH again AS (UPDATE rebalance_moves SET state = 'Pending', error = NULL, error_code = NULL, error_context = NULL, last_update_utc = now() WHERE plan_id = @plan AND state = 'Failed' RETURNING 1), " +
                 "plan AS (UPDATE rebalance_plans SET failed_moves = 0, last_update_utc = now() WHERE id = @plan) SELECT count(*)::int FROM again;"))
             {
                 cmd.Parameters.AddWithValue("plan", planId);
@@ -289,7 +291,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 State = Enum.Parse<RebalanceMoveStateEnum>(reader.GetString(7)),
                 Error = PostgresqlStorageClusterMethods.TextOf(reader, 8),
                 CreatedUtc = Converters.AsUtc(reader.GetDateTime(9)),
-                LastUpdateUtc = Converters.AsUtc(reader.GetDateTime(10))
+                LastUpdateUtc = Converters.AsUtc(reader.GetDateTime(10)),
+                ErrorCode = PostgresqlStorageClusterMethods.TextOf(reader, 11),
+                ErrorContext = StorageWorkError.ParseContext(PostgresqlStorageClusterMethods.TextOf(reader, 12))
             };
         }
 

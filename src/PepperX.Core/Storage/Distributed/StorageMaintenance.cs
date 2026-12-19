@@ -74,6 +74,7 @@ namespace PepperX.Core.Storage.Distributed
         private readonly List<Task> _Loops = new List<Task>();
         private readonly ConcurrentDictionary<string, Task> _Long = new ConcurrentDictionary<string, Task>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, bool> _Active = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, List<string>> _Busy = new ConcurrentDictionary<string, List<string>>(StringComparer.Ordinal);
         private readonly SemaphoreSlim _Wake = new SemaphoreSlim(0, 1);
         private DateTime _PrunedUtc = DateTime.MinValue;
         private bool _WasPaused = false;
@@ -268,7 +269,13 @@ namespace PepperX.Core.Storage.Distributed
             bool changed = false;
             foreach (TopologyNode node in _Cluster.Topology.StorageNodes.Values)
             {
-                if (node.Row.AdminState == "Retired" || node.Row.Health != "Down") continue;
+                if (node.Row.AdminState == "Retired")
+                {
+                    // It was given up before everything on it was rebuilt.
+                    await RepairVolumesAsync(node.Volumes.ConvertAll(volume => volume.Id), new StorageJob { StorageNodeId = node.Id }, token).ConfigureAwait(false);
+                    continue;
+                }
+                if (node.Row.Health != "Down") continue;
                 if (!node.Row.Record.RepairStartedUtc.HasValue)
                 {
                     if (!node.Row.Record.RepairStartsUtc.HasValue || node.Row.Record.RepairStartsUtc > DateTime.UtcNow) continue;
@@ -280,7 +287,7 @@ namespace PepperX.Core.Storage.Distributed
             }
             foreach (TopologyVolume volume in _Cluster.Topology.Volumes.Values)
             {
-                if (volume.Record.Health == VolumeHealthEnum.Failed && volume.Record.State != StorageVolumeStateEnum.Retired && volume.Node.Row.AdminState != "Retired" && volume.Node.Row.Health != "Down")
+                if ((volume.Record.Health == VolumeHealthEnum.Failed || volume.Record.State == StorageVolumeStateEnum.Retired) && volume.Node.Row.AdminState != "Retired" && volume.Node.Row.Health != "Down")
                     await RepairVolumesAsync(new List<string> { volume.Id }, new StorageJob { StorageNodeId = volume.Node.Id, VolumeId = volume.Id }, token).ConfigureAwait(false);
             }
             if (changed) await _Cluster.ChangedAsync(token).ConfigureAwait(false);
@@ -311,12 +318,18 @@ namespace PepperX.Core.Storage.Distributed
             if (limit <= 0) return;
             foreach (TopologyVolume volume in _Cluster.Topology.Volumes.Values)
             {
-                if (volume.Record.State != StorageVolumeStateEnum.Active || volume.Record.ErrorCount < limit || volume.Node.Row.AdminState != "Active" || volume.Record.Health == VolumeHealthEnum.Failed) continue;
+                if (volume.Record.State != StorageVolumeStateEnum.Active || ErrorsOf(volume) < limit || volume.Node.Row.AdminState != "Active" || volume.Record.Health == VolumeHealthEnum.Failed) continue;
                 StorageJobRow job = await _Jobs.CreateAsync(new StorageJobRow { Job = new StorageJob { Kind = StorageJobKindEnum.Drain, Reason = StorageJobReasonEnum.CorruptShard, Priority = 50, StorageNodeId = volume.Node.Id, VolumeId = volume.Id } }, token).ConfigureAwait(false);
                 if (!await _Db.StorageCluster!.SetVolumeStateAsync(volume.Id, StorageVolumeStateEnum.Draining, new StorageVolumeStateEnum[] { StorageVolumeStateEnum.Active }, job.Job.Id, true, token).ConfigureAwait(false)) continue;
                 _Logging?.Warn(_Header + "volume " + volume.Id + " (" + volume.Record.Path + ") of storage node " + volume.Node.Id + " had " + volume.Record.ErrorCount + " errors, which is the limit, and is drained");
                 await _Cluster.ChangedAsync(token).ConfigureAwait(false);
             }
+        }
+
+        // The count starts over when the storage node restarts.
+        private static long ErrorsOf(TopologyVolume volume)
+        {
+            return volume.Record.ErrorCount >= volume.Record.AcceptedErrors ? volume.Record.ErrorCount - volume.Record.AcceptedErrors : volume.Record.ErrorCount;
         }
 
         private List<string> VolumesOf(StorageJob job)
@@ -349,7 +362,8 @@ namespace PepperX.Core.Storage.Distributed
                     : await _Jobs.ListExtentsOnAsync(volumes, after, _PlanPage, token).ConfigureAwait(false);
                 row.IsPlanned = extents.Count < _PlanPage;
                 after = row.IsPlanned ? null : extents[extents.Count - 1];
-                await _Jobs.AddExtentsAsync(job.Id, extents, job.Kind == StorageJobKindEnum.Reprotect ? null : volumes, after, token).ConfigureAwait(false);
+                int added = await _Jobs.AddExtentsAsync(job.Id, extents, job.Kind == StorageJobKindEnum.Reprotect ? null : volumes, after, token).ConfigureAwait(false);
+                if (job.Kind == StorageJobKindEnum.Reprotect && added < extents.Count) _Busy.GetOrAdd(job.Id, id => new List<string>()).AddRange(await _Jobs.ListLeftOutAsync(job.Id, extents, token).ConfigureAwait(false));
             }
             if (!row.IsPlanned || await _Jobs.CountOpenAsync(job.Id, token).ConfigureAwait(false) > 0) return;
 
@@ -359,6 +373,14 @@ namespace PepperX.Core.Storage.Distributed
             {
                 await EndAsync(job, StorageJobStateEnum.Failed, now.Job.Error, token).ConfigureAwait(false);
                 return;
+            }
+            if (_Busy.TryRemove(job.Id, out List<string>? busy) && busy.Count > 0)
+            {
+                // Another job had them. They still need the new policy.
+                int added = await _Jobs.AddExtentsAsync(job.Id, busy, null, null, token).ConfigureAwait(false);
+                List<string> still = added < busy.Count ? await _Jobs.ListLeftOutAsync(job.Id, busy, token).ConfigureAwait(false) : new List<string>();
+                if (still.Count > 0) _Busy[job.Id] = still;
+                if (added > 0 || still.Count > 0) return;
             }
             // Extents that another job had, or that were written while this one was planned. A volume that is back needs nothing more.
             bool isNeeded = job.Kind == StorageJobKindEnum.Drain || (volumes.Count > 0 && volumes.Exists(IsGivenUp));
@@ -383,7 +405,7 @@ namespace PepperX.Core.Storage.Distributed
 
         private bool IsGivenUp(string volumeId)
         {
-            return _Cluster.Topology.Volumes.TryGetValue(volumeId, out TopologyVolume? volume) && (volume.Record.Health == VolumeHealthEnum.Failed || (volume.Node.Row.Health == "Down" && volume.Node.Row.Record.RepairStartedUtc.HasValue));
+            return _Cluster.Topology.Volumes.TryGetValue(volumeId, out TopologyVolume? volume) && (volume.Record.Health == VolumeHealthEnum.Failed || volume.Record.State == StorageVolumeStateEnum.Retired || volume.Node.Row.AdminState == "Retired" || (volume.Node.Row.Health == "Down" && volume.Node.Row.Record.RepairStartedUtc.HasValue));
         }
 
         private async Task EndAsync(StorageJob job, StorageJobStateEnum state, string? error, CancellationToken token)
@@ -438,9 +460,9 @@ namespace PepperX.Core.Storage.Distributed
             long failed = 0;
             string? error = null;
             OrphanShardQuery query = new OrphanShardQuery { StorageNodeId = job.StorageNodeId };
-            query.Page.MaxResults = 1000;
-            query.Page.Ordering = EnumerationOrderEnum.CreatedAscending;
-            query.Page.CreatedBeforeUtc = row.OlderThanUtc;
+            query.MaxResults = 1000;
+            query.Ordering = EnumerationOrderEnum.CreatedAscending;
+            query.CreatedBeforeUtc = row.OlderThanUtc;
             while (true)
             {
                 EnumerationResult<OrphanShard> page = await _Audit.EnumerateOrphansAsync(query, token).ConfigureAwait(false);
@@ -459,7 +481,7 @@ namespace PepperX.Core.Storage.Distributed
                 // Cancelled.
                 if (!await _Jobs.ReportAsync(job.Id, total, completed, failed, totalBytes, completedBytes, token).ConfigureAwait(false)) return;
                 if (page.EndOfResults) break;
-                query.Page.ContinuationToken = page.ContinuationToken;
+                query.ContinuationToken = page.ContinuationToken;
             }
             await EndAsync(job, failed > 0 ? StorageJobStateEnum.Failed : StorageJobStateEnum.Completed, error, token).ConfigureAwait(false);
         }
@@ -612,7 +634,7 @@ namespace PepperX.Core.Storage.Distributed
             {
                 _Logging?.Debug(_Header + job.Kind + " of extent " + job.ExtentId + " failed: " + ex.Message);
                 // What is lost is never given up: a storage node may come back, or a new one may join.
-                await _Jobs.FailAsync(job.Id, _Cluster.ControllerId, ex.Message, job.Kind == StorageJobKindEnum.Repair ? 0 : _MaxAttempts, token).ConfigureAwait(false);
+                await _Jobs.FailAsync(job.Id, _Cluster.ControllerId, StorageWorkError.Of(ex), job.Kind == StorageJobKindEnum.Repair ? 0 : _MaxAttempts, token).ConfigureAwait(false);
             }
         }
 
@@ -625,7 +647,7 @@ namespace PepperX.Core.Storage.Distributed
             }
             catch (Exception ex) when (!token.IsCancellationRequested)
             {
-                await _Db.Rebalance!.FinishMoveAsync(move.Id, _Cluster.ControllerId, RebalanceMoveStateEnum.Failed, ex.Message, token).ConfigureAwait(false);
+                await _Db.Rebalance!.FinishMoveAsync(move.Id, _Cluster.ControllerId, RebalanceMoveStateEnum.Failed, StorageWorkError.Of(ex), token).ConfigureAwait(false);
             }
         }
 

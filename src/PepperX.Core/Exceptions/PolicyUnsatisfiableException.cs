@@ -18,5 +18,18 @@ namespace PepperX.Core.Exceptions
         {
             Context = context;
         }
+
+        /// <summary>
+        /// The numbers of a policy that does not fit.
+        /// </summary>
+        /// <param name="policyName">Policy.</param>
+        /// <param name="level">What its shards must not share.</param>
+        /// <param name="required">Failure domains that it needs.</param>
+        /// <param name="available">Failure domains that there are.</param>
+        /// <returns>Context.</returns>
+        public static Dictionary<string, object> ContextOf(string policyName, FailureDomainLevelEnum level, int required, int available)
+        {
+            return new Dictionary<string, object> { ["PolicyName"] = policyName, ["FailureDomainLevel"] = level.ToString(), ["RequiredDomains"] = required, ["AvailableDomains"] = available };
+        }
     }
 }

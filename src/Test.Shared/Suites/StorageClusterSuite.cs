@@ -102,7 +102,7 @@ namespace Test.Shared.Suites
                 await using (DistributedExtentStorageDriver second = cluster.NewDriver("node2"))
                 {
                     await second.InitializeAsync(ct).ConfigureAwait(false);
-                    await cluster.Db.StorageCluster!.ReportFailureAsync(id, "node3", "no route to host", ct).ConfigureAwait(false);
+                    await cluster.Db.StorageCluster!.ReportFailureAsync(id, "node3", "no route to host", StorageNodeErrorEnum.Unavailable, ct).ConfigureAwait(false);
                     await DurableTestHelper.ExecAsync(cluster.Db, "UPDATE storage_node_observations SET last_success_utc = NULL, first_observed_utc = now() - interval '1 hour' WHERE storage_node_id = @p0 AND controller_id = 'node3';", ct, id).ConfigureAwait(false);
                     await cluster.Cluster.ProbeAsync(ct).ConfigureAwait(false);
                     Check.Equal("Healthy", cluster.Cluster.Topology.StorageNodes[id].Row.Health, "one of three does not decide");

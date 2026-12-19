@@ -1,6 +1,7 @@
 namespace PepperX.Core.Models
 {
     using System;
+    using System.Collections.Generic;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -52,6 +53,16 @@ namespace PepperX.Core.Models
         /// Why it failed.
         /// </summary>
         public string? Error { get; set; } = null;
+
+        /// <summary>
+        /// Why it failed, as a code: PolicyUnsatisfiable, InsufficientStorage, SourceUnavailable, ExtentCorrupt, InternalError, or the error that a storage node gave.
+        /// </summary>
+        public string? ErrorCode { get; set; } = null;
+
+        /// <summary>
+        /// Numbers that belong to the code: PolicyName, FailureDomainLevel, RequiredDomains, AvailableDomains.
+        /// </summary>
+        public Dictionary<string, object>? ErrorContext { get; set; } = null;
 
         /// <summary>
         /// When it was planned.

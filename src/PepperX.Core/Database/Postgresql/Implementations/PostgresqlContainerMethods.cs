@@ -30,7 +30,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private const string _Columns = "id, name, tags, created_utc, " + ContainerCounterQueries.LastUpdate + ", " +
             "cache_enabled, cache_policy, cache_max_objects, cache_max_memory_bytes, cache_evict_count, cache_max_object_bytes, " +
             "resp_database_index, multipart_upload_expiry_days, default_ttl_seconds, " +
-            "versioning_state, noncurrent_version_expiration_days, newer_noncurrent_versions, expired_object_delete_marker_cleanup, " +
+            "versioning_state, noncurrent_version_expiration_days, newer_noncurrent_versions, expired_object_delete_marker_cleanup, policy_id, volatile_storage, " +
             ContainerCounterQueries.Columns;
         private readonly NpgsqlDataSource _DataSource;
 
@@ -64,9 +64,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 "cache_enabled, cache_policy, cache_max_objects, cache_max_memory_bytes, cache_evict_count, cache_max_object_bytes, " +
                 "resp_database_index, multipart_upload_expiry_days, default_ttl_seconds, " +
                 "versioning_state, noncurrent_version_expiration_days, newer_noncurrent_versions, expired_object_delete_marker_cleanup, " +
-                "noncurrent_version_count, noncurrent_bytes, delete_marker_count) " +
+                "noncurrent_version_count, noncurrent_bytes, delete_marker_count, policy_id, volatile_storage) " +
                 "VALUES (@id, @name, @tags, @oc, @tb, @cu, @lu, @ce, @cp, @cmo, @cmm, @cec, @cmob, @rdi, @mued, @dttl, " +
-                "@vs, @nved, @nnv, @eodmc, @nvc, @nb, @dmc);"))
+                "@vs, @nved, @nnv, @eodmc, @nvc, @nb, @dmc, @policy, @volatile);"))
             {
                 cmd.Parameters.AddWithValue("id", container.Id);
                 cmd.Parameters.AddWithValue("name", container.Name);
@@ -91,6 +91,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("nvc", container.NoncurrentVersionCount);
                 cmd.Parameters.AddWithValue("nb", container.NoncurrentBytes);
                 cmd.Parameters.AddWithValue("dmc", container.DeleteMarkerCount);
+                cmd.Parameters.Add(PostgresqlExtentShardMethods.Text("policy", container.ProtectionPolicyId));
+                cmd.Parameters.AddWithValue("volatile", container.Volatile);
 
                 try
                 {

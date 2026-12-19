@@ -1,0 +1,510 @@
+namespace Test.Shared.Suites
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Linq;
+    using System.Net.Http;
+    using System.Net.WebSockets;
+    using System.Security.Cryptography;
+    using System.Text;
+    using System.Text.Json;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.Settings;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// Storage administration over REST, with a controller and storage nodes that talk HTTP (STORAGE_BACKEND_PLAN.md, ST4, ST8 to ST11, ST16).
+    /// </summary>
+    public static class StorageAdminSuite
+    {
+        private const string _Suite = "StorageAdmin";
+        private const string _Base = "/v1.0/admin/storage/";
+
+        /// <summary>
+        /// Build the suite.
+        /// </summary>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build()
+        {
+            string? skip = PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable";
+            return new TestSuiteDescriptor(_Suite, "Storage administration over REST (ST4, ST8 to ST11, ST16)", new List<TestCaseDescriptor>
+            {
+                Case("Lists", "Members, storage nodes, and volumes are listed, paged, and filtered, and what does not apply is refused", skip, 4, ListsAsync),
+                Case("Policies", "Policies are checked, changed field by field, and deleted only when unused", skip, 4, PoliciesAsync),
+                Case("Protection", "A container moves from copies to erasure coding and back, and its data stays", skip, 4, ProtectionAsync),
+                Case("Create", "A container is created with a policy, and only with one that exists and fits", skip, 3, CreateAsync),
+                Case("Drain", "A storage node is drained and retired, and not more of them than policies allow", skip, 4, DrainAsync),
+                Case("Undrain", "A drain can be stopped, and volumes drain like storage nodes", skip, 4, UndrainAsync),
+                Case("Retire", "A storage node that is down is retired only with a confirmation, and its data is rebuilt", skip, 4, RetireDownAsync),
+                Case("Rebalance", "A rebalance plan is worked out, executed once, and cannot be executed again", skip, 3, RebalanceAsync),
+                Case("Orphans", "Files without a row are purged only with an age and a confirmation", skip, 3, OrphansAsync),
+                new TestCaseDescriptor(_Suite, "Protocols", "WebSocket and MCP answer what REST answers", ProtocolsAsync, skipReason: skip),
+                new TestCaseDescriptor(_Suite, "Memory", "Memory mode shows one storage node, and refuses every change", MemoryAsync),
+                Case("OpenApi", "Every schema that the document refers to is in it", skip, 1, OpenApiAsync)
+            });
+        }
+
+        private static TestCaseDescriptor Case(string id, string name, string? skip, int nodes, Func<RestTestServer, List<StorageNodeHarness>, CancellationToken, Task> run)
+        {
+            return new TestCaseDescriptor(_Suite, id, name, async (CancellationToken ct) =>
+            {
+                List<StorageNodeHarness> storage = new List<StorageNodeHarness>();
+                try
+                {
+                    for (int i = 0; i < nodes; i++) storage.Add(await StorageNodeHarness.StartAsync("Http", ct, 1, "host" + i, "zone" + i % 2).ConfigureAwait(false));
+                    await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Durable, false, false, false, false, settings => Configure(settings, storage), ct).ConfigureAwait(false))
+                        await run(server, storage, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    foreach (StorageNodeHarness node in storage) node.Dispose();
+                }
+            }, skipReason: skip);
+        }
+
+        private static void Configure(PepperXSettings settings, List<StorageNodeHarness> storage)
+        {
+            DistributedStorageSettings distributed = settings.Storage.Distributed;
+            distributed.ClusterKey = StorageNodeHarness.ClusterKey;
+            distributed.Seeds = storage.Select(node => "http://127.0.0.1:" + node.Settings.Rest.Port).ToList();
+            distributed.StorageNodeHealthIntervalSeconds = 1;
+            distributed.StorageNodeSuspectAfterSeconds = 5;
+            distributed.StorageNodeDownAfterSeconds = 10;
+        }
+
+        private static async Task<JsonElement> SendAsync(RestTestServer server, string method, string path, object? body, int status, CancellationToken ct)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(new HttpMethod(method), path))
+            {
+                if (body != null) request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+                using (HttpResponseMessage response = await server.Client.SendAsync(request, ct).ConfigureAwait(false))
+                {
+                    string text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                    Check.Equal(status, (int)response.StatusCode, method + " " + path + " answered: " + text);
+                    if (text.Length == 0) return default;
+                    using (JsonDocument document = JsonDocument.Parse(text)) return document.RootElement.Clone();
+                }
+            }
+        }
+
+        private static Task<JsonElement> GetAsync(RestTestServer server, string path, CancellationToken ct)
+        {
+            return SendAsync(server, "GET", path, null, 200, ct);
+        }
+
+        private static async Task RefusedAsync(RestTestServer server, string method, string path, object? body, int status, string error, string message, CancellationToken ct)
+        {
+            JsonElement answer = await SendAsync(server, method, path, body, status, ct).ConfigureAwait(false);
+            Check.Equal(error, Text(answer, "Error"), "error of " + method + " " + path);
+            Check.True(Text(answer, "Message").Contains(message, StringComparison.Ordinal), "message of " + method + " " + path + ": " + Text(answer, "Message"));
+        }
+
+        private static string Text(JsonElement element, string name)
+        {
+            return element.TryGetProperty(name, out JsonElement value) ? value.ToString() : String.Empty;
+        }
+
+        private static List<string> Ids(JsonElement page)
+        {
+            return page.GetProperty("Objects").EnumerateArray().Select(item => Text(item, "Id")).ToList();
+        }
+
+        private static async Task<JsonElement> WaitAsync(RestTestServer server, string path, string property, string wanted, CancellationToken ct)
+        {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(60);
+            while (true)
+            {
+                JsonElement answer = await GetAsync(server, path, ct).ConfigureAwait(false);
+                if (Text(answer, property) == wanted) return answer;
+                Check.True(DateTime.UtcNow < deadline, path + " never had " + property + " " + wanted + ": " + answer);
+                await Task.Delay(200, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task<Dictionary<string, byte[]>> FillAsync(RestTestServer server, string container, int count, CancellationToken ct)
+        {
+            await SendAsync(server, "PUT", "/v1.0/containers", new { Name = container }, 201, ct).ConfigureAwait(false);
+            return await WriteAsync(server, container, count, ct).ConfigureAwait(false);
+        }
+
+        private static async Task<Dictionary<string, byte[]>> WriteAsync(RestTestServer server, string container, int count, CancellationToken ct)
+        {
+            Dictionary<string, byte[]> objects = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            for (int i = 0; i < count; i++)
+            {
+                byte[] body = RandomNumberGenerator.GetBytes(1 + i * 50000);
+                objects["k" + i] = body;
+                using (ByteArrayContent content = new ByteArrayContent(body))
+                using (HttpResponseMessage response = await server.Client.PutAsync("/v1.0/containers/" + container + "/object?key=k" + i, content, ct).ConfigureAwait(false))
+                    Check.Equal(201, (int)response.StatusCode, "write: " + await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            }
+            return objects;
+        }
+
+        private static async Task CheckAsync(RestTestServer server, string container, Dictionary<string, byte[]> objects, CancellationToken ct)
+        {
+            foreach (KeyValuePair<string, byte[]> item in objects)
+            {
+                byte[] read = await server.Client.GetByteArrayAsync("/v1.0/containers/" + container + "/object?key=" + item.Key, ct).ConfigureAwait(false);
+                Check.True(item.Value.AsSpan().SequenceEqual(read), "bytes of " + item.Key);
+            }
+        }
+
+        private static async Task ListsAsync(RestTestServer server, List<StorageNodeHarness> storage, CancellationToken ct)
+        {
+            JsonElement members = await GetAsync(server, "/v1.0/admin/cluster", ct).ConfigureAwait(false);
+            Check.Equal("5", Text(members, "TotalRecords"), "members");
+            JsonElement controllers = await GetAsync(server, "/v1.0/admin/cluster?role=Controller", ct).ConfigureAwait(false);
+            JsonElement controller = controllers.GetProperty("Objects")[0];
+            Check.Equal("True", Text(controller, "IsHealthy"), "the controller is healthy");
+            Check.Equal("[\"REST\"]", controller.GetProperty("Controller").GetProperty("Protocols").GetRawText().Replace(" ", String.Empty, StringComparison.Ordinal).Replace("\n", String.Empty, StringComparison.Ordinal), "protocols");
+            Check.Equal("True", Text(controller.GetProperty("Controller"), "RunBackgroundJobs"), "background jobs");
+
+            List<string> seen = new List<string>();
+            string path = _Base + "nodes?maxResults=3";
+            JsonElement page = await GetAsync(server, path, ct).ConfigureAwait(false);
+            seen.AddRange(Ids(page));
+            Check.Equal("1", Text(page, "RecordsRemaining"), "remaining after the first page");
+            page = await GetAsync(server, path + "&continuationToken=" + Text(page, "ContinuationToken"), ct).ConfigureAwait(false);
+            seen.AddRange(Ids(page));
+            Check.Equal("True", Text(page, "EndOfResults"), "end");
+            Check.Equal(String.Join(",", storage.Select(node => node.Service.StorageNodeId).Order(StringComparer.Ordinal)), String.Join(",", seen.Order(StringComparer.Ordinal)), "storage nodes over two pages");
+            Check.Equal("2", Text(await GetAsync(server, _Base + "nodes?zone=zone1", ct).ConfigureAwait(false), "TotalRecords"), "storage nodes of a zone");
+            Check.Equal("0", Text(await GetAsync(server, _Base + "nodes?state=Down", ct).ConfigureAwait(false), "TotalRecords"), "storage nodes that are down");
+            JsonElement posted = await SendAsync(server, "POST", _Base + "nodes/enumerate", new { Zone = "zone1", Ordering = "KeyAscending" }, 200, ct).ConfigureAwait(false);
+            Check.Equal("host1,host3", String.Join(",", posted.GetProperty("Objects").EnumerateArray().Select(node => Text(node.GetProperty("FailureDomain"), "Host"))), "a query in the body");
+
+            string id = storage[0].Service.StorageNodeId;
+            JsonElement volumes = await GetAsync(server, _Base + "volumes?storageNodeId=" + id, ct).ConfigureAwait(false);
+            Check.Equal("1", Text(volumes, "TotalRecords"), "volumes of a storage node");
+            Check.Equal("0", Text(await GetAsync(server, _Base + "volumes?minFillPercent=100", ct).ConfigureAwait(false), "TotalRecords"), "full volumes");
+            Check.Equal("4", Text(await GetAsync(server, _Base + "volumes?fullestFirst=true", ct).ConfigureAwait(false), "TotalRecords"), "fullest first");
+            Check.Equal(Ids(volumes)[0], Text(await GetAsync(server, _Base + "volumes/" + Ids(volumes)[0], ct).ConfigureAwait(false), "Id"), "volume by id");
+            Check.Equal("host0", Text((await GetAsync(server, _Base + "nodes/" + id, ct).ConfigureAwait(false)).GetProperty("FailureDomain"), "Host"), "storage node by id");
+
+            JsonElement health = await GetAsync(server, _Base + "health", ct).ConfigureAwait(false);
+            Check.Equal("Healthy", Text(health, "Status"), "status: " + health);
+            Check.Equal("All data is readable.", Text(health, "Summary"), "summary");
+            Check.Equal("4", Text(health.GetProperty("StorageNodes"), "Healthy"), "healthy storage nodes");
+
+            await RefusedAsync(server, "GET", _Base + "nodes/stn_none", null, 404, "NotFound", "GET /v1.0/admin/storage/nodes lists them", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "GET", _Base + "volumes/vol_none", null, 404, "NotFound", "GET /v1.0/admin/storage/volumes lists them", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "GET", _Base + "jobs/job_none", null, 404, "NotFound", "was not found", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "GET", _Base + "rebalance/plans/rbp_none/moves", null, 404, "NotFound", "was not found", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "GET", _Base + "nodes?state=Broken", null, 400, "BadRequest", "state must be one of", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "GET", _Base + "nodes?continuationToken=x", null, 400, "BadRequest", "ContinuationToken is not one", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "GET", _Base + "jobs?prefix=x", null, 400, "BadRequest", "Prefix does not apply to storage jobs; remove it.", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "GET", _Base + "jobs?ordering=KeyAscending", null, 400, "BadRequest", "use CreatedAscending or CreatedDescending", ct).ConfigureAwait(false);
+        }
+
+        private static async Task PoliciesAsync(RestTestServer server, List<StorageNodeHarness> storage, CancellationToken ct)
+        {
+            JsonElement first = (await GetAsync(server, _Base + "policies?isDefault=true", ct).ConfigureAwait(false)).GetProperty("Objects")[0];
+            Check.Equal("3", Text(first, "Copies"), "copies of the first policy");
+            string path = _Base + "policies";
+            await RefusedAsync(server, "POST", path, new { Copies = 2 }, 400, "BadRequest", "Name is required", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "POST", path, new { Name = "x", Copies = 9 }, 400, "BadRequest", "Copies: 9 is out of range; use 1 to 8.", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "POST", path, new { Name = "x", Scheme = "ErasureCoding" }, 400, "BadRequest", "DataShards and ParityShards are required", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "POST", path, new { Name = "x", DataShards = 2 }, 400, "BadRequest", "DataShards applies only to ErasureCoding policies", ct).ConfigureAwait(false);
+            JsonElement refused = await SendAsync(server, "POST", path, new { Name = "wide", Scheme = "ErasureCoding", DataShards = 4, ParityShards = 2 }, 409, ct).ConfigureAwait(false);
+            Check.Equal("PolicyUnsatisfiable", Text(refused, "Error"), "error");
+            Check.Equal("Policy 'wide' needs 6 hosts, but only 4 are healthy and active. Add 2 storage nodes on other hosts, or choose a policy that needs at most 4.", Text(refused, "Message"), "message");
+            Check.Equal("6", Text(refused.GetProperty("Context"), "RequiredDomains"), "hosts needed");
+            Check.Equal("4", Text(refused.GetProperty("Context"), "AvailableDomains"), "hosts there");
+            await RefusedAsync(server, "POST", path, new { Name = "zones", Copies = 3, FailureDomainLevel = "Zone" }, 409, "PolicyUnsatisfiable", "needs 3 zones, but only 2", ct).ConfigureAwait(false);
+
+            JsonElement coded = await SendAsync(server, "POST", path, new { Name = "coded", Scheme = "ErasureCoding", DataShards = 2, ParityShards = 2 }, 201, ct).ConfigureAwait(false);
+            Check.Equal("3", Text(coded, "MinWriteShards"), "shards that a write needs");
+            Check.Equal("2", Text(coded, "StorageOverhead"), "overhead");
+            Check.Equal("True", Text(coded, "IsSatisfiable"), "it fits");
+            string one = path + "/" + Text(coded, "Id");
+            await RefusedAsync(server, "POST", path, new { Name = "coded" }, 409, "Conflict", "already exists", ct).ConfigureAwait(false);
+            JsonElement changed = await SendAsync(server, "PUT", one, new { ParityShards = 1 }, 200, ct).ConfigureAwait(false);
+            Check.Equal("2+1 coded 3", Text(changed, "DataShards") + "+" + Text(changed, "ParityShards") + " " + Text(changed, "Name") + " " + Text(changed, "MinWriteShards"), "only the field that was given changes");
+            changed = await SendAsync(server, "PUT", one, new { Scheme = "Replication", Copies = 2 }, 200, ct).ConfigureAwait(false);
+            Check.Equal(String.Empty, Text(changed, "DataShards"), "fields of the other scheme go");
+            await RefusedAsync(server, "PUT", one, new { Name = "default" }, 409, "Conflict", "already exists", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "PUT", path + "/" + Text(first, "Id"), new { IsDefault = false }, 400, "BadRequest", "set it to true on another policy", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "DELETE", path + "/" + Text(first, "Id"), null, 409, "Conflict", "is the default", ct).ConfigureAwait(false);
+
+            changed = await SendAsync(server, "PUT", one, new { IsDefault = true }, 200, ct).ConfigureAwait(false);
+            Check.Equal("True", Text(changed, "IsDefault"), "new default");
+            Check.Equal("False", Text(await GetAsync(server, path + "/" + Text(first, "Id"), ct).ConfigureAwait(false), "IsDefault"), "old default");
+            await SendAsync(server, "DELETE", path + "/" + Text(first, "Id"), null, 204, ct).ConfigureAwait(false);
+            await RefusedAsync(server, "GET", path + "/" + Text(first, "Id"), null, 404, "NotFound", "lists them", ct).ConfigureAwait(false);
+        }
+
+        private static async Task ProtectionAsync(RestTestServer server, List<StorageNodeHarness> storage, CancellationToken ct)
+        {
+            Dictionary<string, byte[]> objects = await FillAsync(server, "data", 6, ct).ConfigureAwait(false);
+            string path = "/v1.0/containers/data/protection";
+            JsonElement before = await GetAsync(server, path, ct).ConfigureAwait(false);
+            Check.Equal("True", Text(before, "IsInherited"), "it follows the default");
+            Check.Equal("6", Text(before, "ExtentCount"), "extents");
+            string id = Text(await SendAsync(server, "POST", _Base + "policies", new { Name = "coded", Scheme = "ErasureCoding", DataShards = 2, ParityShards = 2, SmallObjectReplicationBelowBytes = 0 }, 201, ct).ConfigureAwait(false), "Id");
+
+            JsonElement set = await SendAsync(server, "PUT", path, new { PolicyId = id }, 200, ct).ConfigureAwait(false);
+            Check.Equal("6", Text(set, "OutdatedExtentCount"), "what is there keeps its copies");
+            Check.Equal(String.Empty, Text(set, "ReprotectJobId"), "no job");
+            set = await SendAsync(server, "PUT", path, new { PolicyId = id, Reprotect = true }, 200, ct).ConfigureAwait(false);
+            string job = Text(set, "ReprotectJobId");
+            if (job.Length > 0)
+            {
+                JsonElement done = await WaitAsync(server, _Base + "jobs/" + job, "State", "Completed", ct).ConfigureAwait(false);
+                Check.Equal("6", Text(done, "CompletedExtents"), "extents rewritten");
+            }
+            set = await WaitAsync(server, path, "OutdatedExtentCount", "0", ct).ConfigureAwait(false);
+            Check.Equal("coded", Text(set, "PolicyName"), "policy");
+            await CheckAsync(server, "data", objects, ct).ConfigureAwait(false);
+
+            await RefusedAsync(server, "DELETE", _Base + "policies/" + id, null, 409, "Conflict", "is used by 1 container(s) and 6 extent(s)", ct).ConfigureAwait(false);
+            await SendAsync(server, "PUT", path, new { PolicyId = (string?)null, Reprotect = true }, 200, ct).ConfigureAwait(false);
+            await WaitAsync(server, path, "OutdatedExtentCount", "0", ct).ConfigureAwait(false);
+            await WaitAsync(server, path, "ReprotectJobId", String.Empty, ct).ConfigureAwait(false);
+            await CheckAsync(server, "data", objects, ct).ConfigureAwait(false);
+            await SendAsync(server, "DELETE", _Base + "policies/" + id, null, 204, ct).ConfigureAwait(false);
+            await RefusedAsync(server, "PUT", path, new { PolicyId = id }, 404, "NotFound", "lists them", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "GET", "/v1.0/containers/none/protection", null, 404, "NotFound", "none", ct).ConfigureAwait(false);
+        }
+
+        private static async Task CreateAsync(RestTestServer server, List<StorageNodeHarness> storage, CancellationToken ct)
+        {
+            string id = Text(await SendAsync(server, "POST", _Base + "policies", new { Name = "two", Copies = 2 }, 201, ct).ConfigureAwait(false), "Id");
+            await SendAsync(server, "PUT", "/v1.0/containers", new { Name = "data", ProtectionPolicyId = id }, 201, ct).ConfigureAwait(false);
+            await WriteAsync(server, "data", 4, ct).ConfigureAwait(false);
+            JsonElement protection = await GetAsync(server, "/v1.0/containers/data/protection", ct).ConfigureAwait(false);
+            Check.Equal("two 4 0", Text(protection, "PolicyName") + " " + Text(protection, "ExtentCount") + " " + Text(protection, "OutdatedExtentCount"), "protection");
+            await RefusedAsync(server, "PUT", "/v1.0/containers", new { Name = "other", ProtectionPolicyId = "pol_none" }, 404, "NotFound", "lists them", ct).ConfigureAwait(false);
+            await SendAsync(server, "GET", "/v1.0/containers/other", null, 404, ct).ConfigureAwait(false);
+        }
+
+        private static async Task DrainAsync(RestTestServer server, List<StorageNodeHarness> storage, CancellationToken ct)
+        {
+            Dictionary<string, byte[]> objects = await FillAsync(server, "data", 12, ct).ConfigureAwait(false);
+            string first = _Base + "nodes/" + storage[0].Service.StorageNodeId;
+            string second = _Base + "nodes/" + storage[1].Service.StorageNodeId;
+            await RefusedAsync(server, "POST", first + "/retire", null, 409, "Conflict", "is Healthy. Drain it and wait for Drained", ct).ConfigureAwait(false);
+            JsonElement job = await SendAsync(server, "POST", first + "/drain", null, 202, ct).ConfigureAwait(false);
+            Check.Equal("Drain OperatorRequest", Text(job, "Kind") + " " + Text(job, "Reason"), "job");
+            Check.Equal(Text(job, "Id"), Text(await SendAsync(server, "POST", first + "/drain", null, 202, ct).ConfigureAwait(false), "Id"), "a second request gets the same job");
+            await RefusedAsync(server, "POST", second + "/drain", null, 409, "PolicyUnsatisfiable", "would leave 2 hosts, and policy 'default' needs 3", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "POST", _Base + "jobs/" + Text(job, "Id") + "/cancel", null, 409, "Conflict", "/undrain", ct).ConfigureAwait(false);
+
+            await WaitAsync(server, first, "State", "Drained", ct).ConfigureAwait(false);
+            job = await WaitAsync(server, _Base + "jobs/" + Text(job, "Id"), "State", "Completed", ct).ConfigureAwait(false);
+            Check.Equal("100", Text(job, "Progress"), "progress");
+            await RefusedAsync(server, "POST", _Base + "jobs/" + Text(job, "Id") + "/retry", null, 409, "Conflict", "is Completed; only a Failed or Cancelled job", ct).ConfigureAwait(false);
+            Check.Equal("Retired", Text(await SendAsync(server, "POST", first + "/retire", null, 200, ct).ConfigureAwait(false), "State"), "state");
+            await RefusedAsync(server, "POST", first + "/undrain", null, 409, "Conflict", "is Retired and cannot return", ct).ConfigureAwait(false);
+            Check.Equal("3", Text(await GetAsync(server, _Base + "nodes", ct).ConfigureAwait(false), "TotalRecords"), "storage nodes in the list");
+            Check.Equal("1", Text(await GetAsync(server, _Base + "nodes?state=Retired", ct).ConfigureAwait(false), "TotalRecords"), "retired storage nodes");
+            storage[0].Stop();
+            await CheckAsync(server, "data", objects, ct).ConfigureAwait(false);
+        }
+
+        private static async Task UndrainAsync(RestTestServer server, List<StorageNodeHarness> storage, CancellationToken ct)
+        {
+            Dictionary<string, byte[]> objects = await FillAsync(server, "data", 8, ct).ConfigureAwait(false);
+            string node = _Base + "nodes/" + storage[0].Service.StorageNodeId;
+            string job = Text(await SendAsync(server, "POST", node + "/drain", null, 202, ct).ConfigureAwait(false), "Id");
+            Check.Equal("Healthy", Text(await SendAsync(server, "POST", node + "/undrain", null, 200, ct).ConfigureAwait(false), "State"), "state");
+            string state = Text(await GetAsync(server, _Base + "jobs/" + job, ct).ConfigureAwait(false), "State");
+            Check.True(state == "Cancelled" || state == "Completed", "state of the drain: " + state);
+
+            string volume = _Base + "volumes/" + Ids(await GetAsync(server, _Base + "volumes?storageNodeId=" + storage[1].Service.StorageNodeId, ct).ConfigureAwait(false))[0];
+            await SendAsync(server, "POST", volume + "/drain", null, 202, ct).ConfigureAwait(false);
+            await WaitAsync(server, volume, "State", "Drained", ct).ConfigureAwait(false);
+            Check.Equal("Active", Text(await SendAsync(server, "POST", volume + "/undrain", null, 200, ct).ConfigureAwait(false), "State"), "state of the volume");
+            await CheckAsync(server, "data", objects, ct).ConfigureAwait(false);
+        }
+
+        private static async Task RetireDownAsync(RestTestServer server, List<StorageNodeHarness> storage, CancellationToken ct)
+        {
+            Dictionary<string, byte[]> objects = await FillAsync(server, "data", 12, ct).ConfigureAwait(false);
+            string node = _Base + "nodes/" + storage[0].Service.StorageNodeId;
+            long shards = (await storage[0].Client.GetStatusAsync(ct).ConfigureAwait(false)).Volumes.Sum(volume => volume.ShardCount);
+            storage[0].Stop();
+            await WaitAsync(server, node, "State", "Down", ct).ConfigureAwait(false);
+            await WaitAsync(server, _Base + "health", "Status", "Degraded", ct).ConfigureAwait(false);
+            await CheckAsync(server, "data", objects, ct).ConfigureAwait(false);
+
+            JsonElement refused = await SendAsync(server, "POST", node + "/retire", null, 409, ct).ConfigureAwait(false);
+            Check.Equal("DataLossConfirmationRequired", Text(refused, "Error"), "error");
+            Check.Equal(shards.ToString(), Text(refused.GetProperty("Context"), "UnrebuiltShards"), "shards");
+            Check.Equal("0", Text(refused.GetProperty("Context"), "LostExtents"), "every extent has other copies");
+            Check.Equal("Retired", Text(await SendAsync(server, "POST", node + "/retire?confirmDataLoss=true", null, 200, ct).ConfigureAwait(false), "State"), "state");
+            // Nobody waits for a retired storage node, so what it had is rebuilt at once.
+            JsonElement health = await WaitAsync(server, _Base + "health", "Status", "Healthy", ct).ConfigureAwait(false);
+            Check.Equal(Text(health.GetProperty("Extents"), "Total"), Text(health.GetProperty("Extents"), "FullyProtected"), "protected extents");
+            JsonElement jobs = await GetAsync(server, _Base + "jobs?kind=Repair", ct).ConfigureAwait(false);
+            Check.True(Ids(jobs).Count > 0, "a repair job");
+            await RefusedAsync(server, "POST", _Base + "jobs/" + Ids(jobs)[0] + "/cancel", null, 409, "Conflict", "is a repair and cannot be cancelled", ct).ConfigureAwait(false);
+            await CheckAsync(server, "data", objects, ct).ConfigureAwait(false);
+        }
+
+        private static async Task RebalanceAsync(RestTestServer server, List<StorageNodeHarness> storage, CancellationToken ct)
+        {
+            await FillAsync(server, "data", 4, ct).ConfigureAwait(false);
+            await RefusedAsync(server, "POST", _Base + "rebalance/plans", new { TolerancePercent = 51 }, 400, "BadRequest", "TolerancePercent: 51 is out of range; use 1 to 50.", ct).ConfigureAwait(false);
+            JsonElement plan = await SendAsync(server, "POST", _Base + "rebalance/plans", new { TolerancePercent = 5 }, 202, ct).ConfigureAwait(false);
+            string path = _Base + "rebalance/plans/" + Text(plan, "Id");
+            await WaitAsync(server, path, "State", "Ready", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "POST", path + "/pause", null, 409, "Conflict", "is Ready; pause needs it to be Running.", ct).ConfigureAwait(false);
+            string job = Text(await SendAsync(server, "POST", path + "/execute", null, 202, ct).ConfigureAwait(false), "JobId");
+            Check.True(job.StartsWith("job_", StringComparison.Ordinal), "job: " + job);
+            await WaitAsync(server, path, "State", "Completed", ct).ConfigureAwait(false);
+            await WaitAsync(server, _Base + "jobs/" + job, "State", "Completed", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "POST", path + "/execute", null, 409, "Conflict", "is Completed; execute needs it to be Ready.", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "POST", path + "/retry", null, 409, "Conflict", "has no failed moves", ct).ConfigureAwait(false);
+            await GetAsync(server, path + "/moves?state=Failed", ct).ConfigureAwait(false);
+
+            plan = await SendAsync(server, "POST", _Base + "rebalance/plans", new { }, 202, ct).ConfigureAwait(false);
+            Check.Equal("Cancelled", Text(await SendAsync(server, "POST", _Base + "rebalance/plans/" + Text(plan, "Id") + "/cancel", null, 200, ct).ConfigureAwait(false), "State"), "state");
+            Check.Equal("1", Text(await GetAsync(server, _Base + "rebalance/plans?state=Cancelled", ct).ConfigureAwait(false), "TotalRecords"), "cancelled plans");
+        }
+
+        private static async Task OrphansAsync(RestTestServer server, List<StorageNodeHarness> storage, CancellationToken ct)
+        {
+            string purge = _Base + "orphans/purge";
+            Check.Equal("0", Text(await GetAsync(server, _Base + "orphans", ct).ConfigureAwait(false), "TotalRecords"), "orphans");
+            await RefusedAsync(server, "POST", purge, new { Confirm = true }, 400, "BadRequest", "OlderThanHours is required", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "POST", purge, new { OlderThanHours = 0, Confirm = true }, 400, "BadRequest", "OlderThanHours: 0 is out of range", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "POST", purge, new { OlderThanHours = 48, StorageNodeId = "stn_none" }, 404, "NotFound", "stn_none", ct).ConfigureAwait(false);
+            JsonElement refused = await SendAsync(server, "POST", purge, new { OlderThanHours = 48 }, 409, ct).ConfigureAwait(false);
+            Check.Equal("DataLossConfirmationRequired 0", Text(refused, "Error") + " " + Text(refused.GetProperty("Context"), "Files"), "refusal");
+            string job = Text(await SendAsync(server, "POST", purge, new { OlderThanHours = 48, Confirm = true }, 202, ct).ConfigureAwait(false), "Id");
+            await WaitAsync(server, _Base + "jobs/" + job, "State", "Completed", ct).ConfigureAwait(false);
+        }
+
+        private static async Task ProtocolsAsync(CancellationToken ct)
+        {
+            List<StorageNodeHarness> storage = new List<StorageNodeHarness>();
+            try
+            {
+                for (int i = 0; i < 4; i++) storage.Add(await StorageNodeHarness.StartAsync("Http", ct, 1, "host" + i).ConfigureAwait(false));
+                await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Durable, false, false, true, true, settings => Configure(settings, storage), ct).ConfigureAwait(false))
+                {
+                    await FillAsync(server, "data", 3, ct).ConfigureAwait(false);
+                    string node = storage[0].Service.StorageNodeId;
+                    string volume = Ids(await GetAsync(server, _Base + "volumes?storageNodeId=" + storage[1].Service.StorageNodeId, ct).ConfigureAwait(false))[0];
+                    using (ClientWebSocket ws = await AnalyticsTestApi.WebsocketAsync(server, ct).ConfigureAwait(false))
+                    {
+                        Check.Equal("5", Text(await OperateAsync(ws, "AdminCluster", null, null, 200, ct).ConfigureAwait(false), "TotalRecords"), "members");
+                        Check.Equal("Healthy", Text(await OperateAsync(ws, "StorageHealth", null, null, 200, ct).ConfigureAwait(false), "Status"), "health");
+                        Check.Equal("4", Text(await OperateAsync(ws, "StorageNodeList", null, new { State = "Healthy" }, 200, ct).ConfigureAwait(false), "TotalRecords"), "storage nodes");
+                        Check.Equal(node, Text(await OperateAsync(ws, "StorageNodeRead", node, null, 200, ct).ConfigureAwait(false), "Id"), "storage node");
+                        string job = Text(await OperateAsync(ws, "StorageNodeDrain", node, null, 202, ct).ConfigureAwait(false), "Id");
+                        Check.Equal(job, Text(await OperateAsync(ws, "StorageJobRead", job, null, 200, ct).ConfigureAwait(false), "Id"), "job");
+                        Check.Equal("1", Text(await OperateAsync(ws, "StorageJobList", null, new { Kind = "Drain" }, 200, ct).ConfigureAwait(false), "TotalRecords"), "drains");
+                        await OperateAsync(ws, "StorageJobCancel", job, null, 409, ct).ConfigureAwait(false);
+                        await OperateAsync(ws, "StorageNodeUndrain", node, null, 200, ct).ConfigureAwait(false);
+                        await OperateAsync(ws, "StorageNodeRetire", node, new { ConfirmDataLoss = true }, 409, ct).ConfigureAwait(false);
+                        Check.Equal("4", Text(await OperateAsync(ws, "StorageVolumeList", null, null, 200, ct).ConfigureAwait(false), "TotalRecords"), "volumes");
+                        Check.Equal(volume, Text(await OperateAsync(ws, "StorageVolumeRead", volume, null, 200, ct).ConfigureAwait(false), "Id"), "volume");
+                        await OperateAsync(ws, "StorageVolumeDrain", volume, null, 202, ct).ConfigureAwait(false);
+                        await OperateAsync(ws, "StorageVolumeUndrain", volume, null, 200, ct).ConfigureAwait(false);
+                        await OperateAsync(ws, "StorageVolumeRetire", volume, null, 409, ct).ConfigureAwait(false);
+                        string policy = Text(await OperateAsync(ws, "ProtectionPolicyCreate", null, new { Name = "two", Copies = 2 }, 201, ct).ConfigureAwait(false), "Id");
+                        Check.Equal("two", Text(await OperateAsync(ws, "ProtectionPolicyRead", policy, null, 200, ct).ConfigureAwait(false), "Name"), "policy");
+                        Check.Equal("4", Text(await OperateAsync(ws, "ProtectionPolicyUpdate", policy, new { Copies = 4 }, 200, ct).ConfigureAwait(false), "Copies"), "copies");
+                        Check.Equal("2", Text(await OperateAsync(ws, "ProtectionPolicyList", null, null, 200, ct).ConfigureAwait(false), "TotalRecords"), "policies");
+                        Check.Equal("two", Text(await OperateAsync(ws, "ContainerProtectionUpdate", null, new { PolicyId = policy }, 200, ct).ConfigureAwait(false), "PolicyName"), "policy of the container");
+                        Check.Equal("False", Text(await OperateAsync(ws, "ContainerProtectionRead", null, null, 200, ct).ConfigureAwait(false), "IsInherited"), "inherited");
+                        await OperateAsync(ws, "ProtectionPolicyDelete", policy, null, 409, ct).ConfigureAwait(false);
+                        await OperateAsync(ws, "StorageJobRetry", "job_none", null, 404, ct).ConfigureAwait(false);
+                        Check.Equal("0", Text(await OperateAsync(ws, "OrphanShardList", null, null, 200, ct).ConfigureAwait(false), "TotalRecords"), "orphans");
+                        await OperateAsync(ws, "OrphanShardPurge", null, new { OlderThanHours = 48 }, 409, ct).ConfigureAwait(false);
+                        string plan = Text(await OperateAsync(ws, "RebalancePlanCreate", null, null, 202, ct).ConfigureAwait(false), "Id");
+                        await WaitAsync(server, _Base + "rebalance/plans/" + plan, "State", "Ready", ct).ConfigureAwait(false);
+                        Check.Equal("Ready", Text(await OperateAsync(ws, "RebalancePlanRead", plan, null, 200, ct).ConfigureAwait(false), "State"), "plan");
+                        Check.Equal("1", Text(await OperateAsync(ws, "RebalancePlanList", null, null, 200, ct).ConfigureAwait(false), "TotalRecords"), "plans");
+                        await OperateAsync(ws, "RebalanceMoveList", plan, null, 200, ct).ConfigureAwait(false);
+                        foreach (string refused in new string[] { "RebalancePlanPause", "RebalancePlanResume", "RebalancePlanRetry" }) await OperateAsync(ws, refused, plan, null, 409, ct).ConfigureAwait(false);
+                        await OperateAsync(ws, "RebalancePlanCancel", plan, null, 200, ct).ConfigureAwait(false);
+                        await OperateAsync(ws, "RebalancePlanExecute", plan, null, 409, ct).ConfigureAwait(false);
+                        await OperateAsync(ws, "StorageNodeRead", null, null, 400, ct).ConfigureAwait(false);
+                    }
+
+                    Check.Equal("Durable", Text(AnalyticsTestApi.McpResult(await AnalyticsTestApi.McpHttpAsync(server, "pepperx_storage_health", "{}", ct).ConfigureAwait(false)), "Mode"), "health over MCP");
+                    Check.Equal("4", Text(AnalyticsTestApi.McpResult(await AnalyticsTestApi.McpHttpAsync(server, "pepperx_cluster", "{\"role\":\"StorageNode\",\"maxResults\":2}", ct).ConfigureAwait(false)), "TotalRecords"), "cluster over MCP");
+                    Check.Equal("2", Text(AnalyticsTestApi.McpResult(await AnalyticsTestApi.McpTcpAsync(server, "pepperx_storage_policy_list", "{}", ct).ConfigureAwait(false)), "TotalRecords"), "policies over MCP");
+                    Check.Equal("2", Text(AnalyticsTestApi.McpResult(await AnalyticsTestApi.McpTcpAsync(server, "pepperx_storage_job_list", "{\"kind\":\"Drain\",\"skip\":1}", ct).ConfigureAwait(false)), "TotalRecords"), "jobs over MCP");
+                    string wrong = await AnalyticsTestApi.McpTcpAsync(server, "pepperx_storage_job_list", "{\"kind\":\"Scrub\"}", ct).ConfigureAwait(false);
+                    Check.True(wrong.Contains("kind must be one of", StringComparison.Ordinal), "a kind that does not exist: " + wrong);
+                }
+            }
+            finally
+            {
+                foreach (StorageNodeHarness node in storage) node.Dispose();
+            }
+        }
+
+        private static async Task<JsonElement> OperateAsync(ClientWebSocket ws, string operation, string? key, object? body, int status, CancellationToken ct)
+        {
+            JsonElement answer = await AnalyticsTestApi.WsCallAsync(ws, JsonSerializer.Serialize(new { RequestId = operation, Operation = operation, Container = "data", Key = key, Body = body }), ct).ConfigureAwait(false);
+            Check.Equal(status.ToString(), Text(answer, "StatusCode"), operation + " answered: " + answer);
+            return answer.TryGetProperty("Result", out JsonElement result) ? result : default;
+        }
+
+        private static async Task MemoryAsync(CancellationToken ct)
+        {
+            await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Memory, false, false, false, false, null, ct).ConfigureAwait(false))
+            {
+                await FillAsync(server, "data", 3, ct).ConfigureAwait(false);
+                Check.Equal("2", Text(await GetAsync(server, "/v1.0/admin/cluster", ct).ConfigureAwait(false), "TotalRecords"), "members");
+                JsonElement node = (await GetAsync(server, _Base + "nodes", ct).ConfigureAwait(false)).GetProperty("Objects")[0];
+                Check.Equal("Memory True Healthy", Text(node, "Backend") + " " + Text(node, "IsInProcess") + " " + Text(node, "State"), "storage node");
+                Check.True(node.GetProperty("UsedBytes").GetInt64() > 150000, "bytes used");
+                string volume = Ids(await GetAsync(server, _Base + "volumes", ct).ConfigureAwait(false))[0];
+                JsonElement health = await GetAsync(server, _Base + "health", ct).ConfigureAwait(false);
+                Check.Equal("Memory Healthy 3", Text(health, "Mode") + " " + Text(health, "Status") + " " + Text(health.GetProperty("Extents"), "Total"), "health");
+                string policy = Ids(await GetAsync(server, _Base + "policies", ct).ConfigureAwait(false))[0];
+                Check.Equal("3", Text(await GetAsync(server, "/v1.0/containers/data/protection", ct).ConfigureAwait(false), "ExtentCount"), "protection of a container");
+                foreach (string empty in new string[] { "jobs", "orphans", "rebalance/plans" }) Check.Equal("0", Text(await GetAsync(server, _Base + empty, ct).ConfigureAwait(false), "TotalRecords"), empty);
+
+                foreach (string path in new string[] { "nodes/" + Text(node, "Id") + "/drain", "nodes/" + Text(node, "Id") + "/undrain", "nodes/" + Text(node, "Id") + "/retire", "volumes/" + volume + "/drain", "volumes/" + volume + "/undrain", "volumes/" + volume + "/retire",
+                    "jobs/job_x/retry", "jobs/job_x/cancel", "rebalance/plans/rbp_x/execute", "rebalance/plans/rbp_x/pause", "rebalance/plans/rbp_x/resume", "rebalance/plans/rbp_x/cancel", "rebalance/plans/rbp_x/retry" })
+                    await RefusedAsync(server, "POST", _Base + path, null, 409, "NotSupportedInMode", "Changes need Durable mode", ct).ConfigureAwait(false);
+                await RefusedAsync(server, "POST", _Base + "policies", new { Name = "x" }, 409, "NotSupportedInMode", "Changes need Durable mode", ct).ConfigureAwait(false);
+                await RefusedAsync(server, "PUT", _Base + "policies/" + policy, new { Copies = 2 }, 409, "NotSupportedInMode", "Changes need Durable mode", ct).ConfigureAwait(false);
+                await RefusedAsync(server, "DELETE", _Base + "policies/" + policy, null, 409, "NotSupportedInMode", "Changes need Durable mode", ct).ConfigureAwait(false);
+                await RefusedAsync(server, "POST", _Base + "rebalance/plans", new { }, 409, "NotSupportedInMode", "Changes need Durable mode", ct).ConfigureAwait(false);
+                await RefusedAsync(server, "POST", _Base + "orphans/purge", new { OlderThanHours = 48, Confirm = true }, 409, "NotSupportedInMode", "Changes need Durable mode", ct).ConfigureAwait(false);
+                await RefusedAsync(server, "PUT", "/v1.0/containers/data/protection", new { PolicyId = policy }, 409, "NotSupportedInMode", "Changes need Durable mode", ct).ConfigureAwait(false);
+                await RefusedAsync(server, "PUT", "/v1.0/containers", new { Name = "other", ProtectionPolicyId = policy }, 409, "NotSupportedInMode", "Changes need Durable mode", ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task OpenApiAsync(RestTestServer server, List<StorageNodeHarness> storage, CancellationToken ct)
+        {
+            JsonElement document = await GetAsync(server, "/openapi.json", ct).ConfigureAwait(false);
+            HashSet<string> schemas = document.GetProperty("components").GetProperty("schemas").EnumerateObject().Select(schema => schema.Name).ToHashSet(StringComparer.Ordinal);
+            List<string> missing = new List<string>();
+            Collect(document, schemas, missing);
+            Check.Equal(String.Empty, String.Join(", ", missing.Distinct()), "schemas that are not there");
+            int routes = document.GetProperty("paths").EnumerateObject().Count(path => path.Name.StartsWith(_Base, StringComparison.Ordinal));
+            Check.Equal(34, routes, "storage paths");
+        }
+
+        private static void Collect(JsonElement element, HashSet<string> schemas, List<string> missing)
+        {
+            if (element.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement item in element.EnumerateArray()) Collect(item, schemas, missing);
+            }
+            else if (element.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty property in element.EnumerateObject())
+                {
+                    if (property.Name == "$ref" && property.Value.ValueKind == JsonValueKind.String)
+                    {
+                        string name = property.Value.GetString()!.Split('/').Last();
+                        if (!schemas.Contains(name)) missing.Add(name);
+                    }
+                    else Collect(property.Value, schemas, missing);
+                }
+            }
+        }
+    }
+}

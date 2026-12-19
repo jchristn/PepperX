@@ -103,6 +103,7 @@ namespace Test.Shared
                     policy.IsDefault = true;
                     await harness.Db.StorageCluster!.CreatePolicyAsync(policy, token).ConfigureAwait(false);
                 }
+                if (kind == "Memory") await DurableTestHelper.ExecAsync(harness.Db, "INSERT INTO containers (id, name, volatile_storage) VALUES (@p0, 'test', true);", token, ContainerId).ConfigureAwait(false);
                 harness.Driver = harness.NewDriver("node1");
                 await harness.Driver.InitializeAsync(token).ConfigureAwait(false);
                 harness.Maintenance = new StorageMaintenance(harness.Driver, harness.Db, harness.StorageSettings, harness.ClusterSettings);

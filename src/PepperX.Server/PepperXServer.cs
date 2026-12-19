@@ -173,6 +173,11 @@ namespace PepperX.Server
         public BackupService? Backups { get; private set; }
 
         /// <summary>
+        /// Storage administration, available after start.
+        /// </summary>
+        public StorageAdminServices? StorageAdmin { get; private set; } = null;
+
+        /// <summary>
         /// The pub/sub broker (D18), available after start when RESP is enabled: in-process in Memory mode,
         /// cluster-wide through PostgreSQL in Durable mode.
         /// </summary>
@@ -339,7 +344,7 @@ namespace PepperX.Server
             RehydrationService rehydration = new RehydrationService(_Db, _Storage, _Logging);
             MultipartUploadService multipart = new MultipartUploadService(_Db, _Storage, writes, reads, _Settings.S3, _Logging);
 
-            _Heartbeat = new NodeHeartbeatService(_Db, _Settings, _NodeId, Environment.MachineName, _Logging);
+            _Heartbeat = new NodeHeartbeatService(_Db, _Settings, _NodeId, Environment.MachineName, _Logging, (_Storage as DistributedExtentStorageDriver)?.Cluster.InProcessNode?.StorageNodeId);
             await _Heartbeat.StartAsync(token).ConfigureAwait(false);
 
             _Janitor = new JanitorService(_Db, _Storage, deletes, _Settings, _Logging);
@@ -351,6 +356,7 @@ namespace PepperX.Server
                 _Maintenance = new StorageMaintenance(distributed, _Db, _Settings.Storage, _Settings.Cluster, _Logging);
                 _Maintenance.Start();
             }
+            StorageAdmin = new StorageAdminServices(_Db, _Storage, _Settings, _NodeId, containers, _Maintenance, _MemoryStore, _Logging);
 
             // Object version retention (V4) runs in both modes; in Durable mode one node runs each pass.
             _Retention = new VersionRetentionService(_Db, deletes, _Settings, _Logging);
@@ -454,6 +460,7 @@ namespace PepperX.Server
             {
                 _WsHandler = new WebsocketProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Events, _Settings.Websocket, _Settings.Notifications, _Logging, dataTypeService);
                 _WsHandler.Backups = Backups;
+                _WsHandler.Storage = StorageAdmin;
                 _WsHandler.Memory = MemoryAdmin;
                 _WsHandler.Mode = _Mode;
                 _WsHandler.AttachAnalytics(analyticsHost);
@@ -466,6 +473,7 @@ namespace PepperX.Server
             {
                 _McpHandler = new McpProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Settings.Mcp, _Logging, dataTypeService);
                 _McpHandler.Backups = Backups;
+                _McpHandler.Storage = StorageAdmin;
                 _McpHandler.Memory = MemoryAdmin;
                 _McpHandler.AttachAnalytics(analyticsHost);
                 _AnalyticsGauges.Mcp = _McpHandler;
@@ -715,6 +723,7 @@ namespace PepperX.Server
             new IndexRoutes(dataTypes).Register(_RestServer);
             new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)) { Backups = Backups, SettingsUpdates = SettingsUpdates, MemoryAdmin = MemoryAdmin, DataTypes = dataTypes }.Register(_RestServer);
             if (Backups != null) new BackupRoutes(Backups).Register(_RestServer);
+            if (StorageAdmin != null) new StorageRoutes(StorageAdmin).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
             if (Analytics != null) new AnalyticsRoutes(Analytics).Register(_RestServer);
 

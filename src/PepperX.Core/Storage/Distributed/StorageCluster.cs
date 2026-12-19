@@ -160,11 +160,12 @@ namespace PepperX.Core.Storage.Distributed
 
             HashSet<string> answered = new HashSet<string>(StringComparer.Ordinal);
             Dictionary<string, string> errors = new Dictionary<string, string>(StringComparer.Ordinal);
+            Dictionary<string, StorageNodeErrorEnum> codes = new Dictionary<string, StorageNodeErrorEnum>(StringComparer.Ordinal);
             foreach (StorageProbeResult result in results)
             {
                 if (result.Status == null)
                 {
-                    if (result.Target.StorageNodeId != null) errors.TryAdd(result.Target.StorageNodeId, result.Error ?? "It does not answer.");
+                    if (result.Target.StorageNodeId != null && errors.TryAdd(result.Target.StorageNodeId, result.Error ?? "It does not answer.")) codes[result.Target.StorageNodeId] = result.Code;
                     if (_ProbeErrors.TryAdd(result.Target.Address, result.Error ?? String.Empty)) _Logging?.Warn(_Header + "no storage node at " + result.Target.Address + ": " + result.Error);
                     continue;
                 }
@@ -173,6 +174,7 @@ namespace PepperX.Core.Storage.Distributed
                 if (!CanSpeakWith(result.Status.ProtocolVersion))
                 {
                     answered.Remove(id);
+                    codes[id] = StorageNodeErrorEnum.ProtocolMismatch;
                     errors[id] = "It speaks protocol " + result.Status.ProtocolVersion + " and this controller " + StorageNodeConstants.ProtocolVersion + ". Upgrade the older one; they may differ by one minor version.";
                     if (!state.StorageNodes.Exists(row => row.Record.Id == id)) _Logging?.Warn(_Header + "storage node " + id + " at " + result.Target.Address + " is not used. " + errors[id]);
                     continue;
@@ -197,7 +199,7 @@ namespace PepperX.Core.Storage.Distributed
             foreach (StorageNodeRow row in state.StorageNodes)
             {
                 if (row.AdminState == "Retired" || answered.Contains(row.Record.Id)) continue;
-                await _Methods.ReportFailureAsync(row.Record.Id, ControllerId, errors.GetValueOrDefault(row.Record.Id) ?? "It ran inside a controller, and no longer does. Start pepperx-storage on its volumes, and add it to Seeds.", token).ConfigureAwait(false);
+                await _Methods.ReportFailureAsync(row.Record.Id, ControllerId, errors.GetValueOrDefault(row.Record.Id) ?? "It ran inside a controller, and no longer does. Start pepperx-storage on its volumes, and add it to Seeds.", codes.GetValueOrDefault(row.Record.Id, StorageNodeErrorEnum.Unavailable), token).ConfigureAwait(false);
             }
 
             List<StorageNodeTransition> transitions = await _Methods.AgreeAsync(TimeSpan.FromSeconds(Settings.StorageNodeSuspectAfterSeconds), TimeSpan.FromSeconds(Settings.StorageNodeDownAfterSeconds),
@@ -417,7 +419,7 @@ namespace PepperX.Core.Storage.Distributed
                 }
                 catch (Exception ex) when (ex is StorageNodeException || ex is ObjectDisposedException)
                 {
-                    return new StorageProbeResult(target, null, ex.Message);
+                    return new StorageProbeResult(target, null, ex.Message, ex is StorageNodeException error ? error.Error : StorageNodeErrorEnum.Unavailable);
                 }
             }
         }

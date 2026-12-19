@@ -5,6 +5,7 @@ namespace PepperX.Core.Services
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database;
+    using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
@@ -38,8 +39,9 @@ namespace PepperX.Core.Services
         /// <param name="nodeId">This node's identifier.</param>
         /// <param name="hostname">This node's host name.</param>
         /// <param name="logging">Optional logging module.</param>
+        /// <param name="inProcessStorageNodeId">Storage node that this controller runs itself, or null.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public NodeHeartbeatService(IMetadataDatabaseDriver db, PepperXSettings settings, string nodeId, string? hostname, LoggingModule? logging = null)
+        public NodeHeartbeatService(IMetadataDatabaseDriver db, PepperXSettings settings, string nodeId, string? hostname, LoggingModule? logging = null, string? inProcessStorageNodeId = null)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             _Db = db ?? throw new ArgumentNullException(nameof(db));
@@ -49,8 +51,16 @@ namespace PepperX.Core.Services
             {
                 Id = String.IsNullOrEmpty(nodeId) ? throw new ArgumentNullException(nameof(nodeId)) : nodeId,
                 Hostname = hostname,
-                StartedUtc = DateTime.UtcNow
+                StartedUtc = DateTime.UtcNow,
+                Version = Constants.ProductVersion,
+                RunsBackgroundJobs = settings.GetMode() == ServerModeEnum.Durable && settings.Storage.Distributed.RunBackgroundJobs,
+                InProcessStorageNodeId = inProcessStorageNodeId
             };
+            if (settings.Rest.Enabled) _Node.Protocols.Add("REST");
+            if (settings.S3.Enabled) _Node.Protocols.Add("S3");
+            if (settings.Resp.Enabled) _Node.Protocols.Add("RESP");
+            if (settings.Websocket.Enabled) _Node.Protocols.Add("WebSockets");
+            if (settings.Mcp.Enabled) _Node.Protocols.Add("MCP");
         }
 
         #endregion

@@ -81,6 +81,11 @@ namespace PepperX.Core.Models
         public string? LastError { get; set; } = null;
 
         /// <summary>
+        /// The same as a code, the error that a storage node gave or Unavailable.
+        /// </summary>
+        public string? LastErrorCode { get; set; } = null;
+
+        /// <summary>
         /// The job that empties it.
         /// </summary>
         public string? DrainJobId { get; set; } = null;

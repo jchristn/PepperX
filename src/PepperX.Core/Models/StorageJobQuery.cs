@@ -6,13 +6,8 @@ namespace PepperX.Core.Models
     /// <summary>
     /// Which storage jobs to list. Null filters match everything.
     /// </summary>
-    public class StorageJobQuery
+    public class StorageJobQuery : EnumerationQuery
     {
-        /// <summary>
-        /// Page, order, and creation times.
-        /// </summary>
-        public EnumerationQuery Page { get; set; } = new EnumerationQuery();
-
         /// <summary>
         /// Kind of the work.
         /// </summary>
@@ -31,7 +26,7 @@ namespace PepperX.Core.Models
         /// <summary>
         /// Name of the container that the work is about.
         /// </summary>
-        public string? ContainerName { get; set; } = null;
+        public string? Container { get; set; } = null;
 
         /// <summary>
         /// List the single extents of this job. Null: jobs that belong to no other job.

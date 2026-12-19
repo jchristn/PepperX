@@ -1042,6 +1042,7 @@ namespace PepperX.Core.Services
                 await _Db.Containers.CreateAsync(container, token).ConfigureAwait(false);
             }
             await ApplyVersioningAsync(manifest, token).ConfigureAwait(false);
+            await ProtectionRestorer.RestoreAsync(_Db, manifest, null, token).ConfigureAwait(false);
             Container created = await _Db.Containers.ReadByIdAsync(manifest.Id, token).ConfigureAwait(false) ?? throw new ContainerNotFoundException(manifest.Name);
             await _Storage.WriteContainerManifestAsync(ToManifest(created), token).ConfigureAwait(false);
             return created;
@@ -1072,6 +1073,8 @@ namespace PepperX.Core.Services
                 Name = container.Name,
                 Tags = new Dictionary<string, string>(container.Tags),
                 CreatedUtc = container.CreatedUtc,
+                ProtectionPolicyId = container.ProtectionPolicyId,
+                Volatile = container.Volatile,
                 RespDatabaseIndex = container.RespDatabaseIndex,
                 MultipartUploadExpiryDays = container.MultipartUploadExpiryDays,
                 DefaultTtlSeconds = container.DefaultTtlSeconds,

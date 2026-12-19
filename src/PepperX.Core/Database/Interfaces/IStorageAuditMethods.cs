@@ -101,6 +101,30 @@ namespace PepperX.Core.Database.Interfaces
         Task<StorageHealthExtents> CountExtentsAsync(IReadOnlyCollection<string> unreadableVolumeIds, CancellationToken token = default);
 
         /// <summary>
+        /// Count what is stored under each policy, and what should follow it and does not yet.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Counts by policy identifier.</returns>
+        Task<Dictionary<string, ProtectionCount>> CountProtectionAsync(CancellationToken token = default);
+
+        /// <summary>
+        /// Count the extents of one container, and those that do not follow its policy yet.
+        /// </summary>
+        /// <param name="containerId">Container.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Counts.</returns>
+        Task<ProtectionCount> CountProtectionAsync(string containerId, CancellationToken token = default);
+
+        /// <summary>
+        /// Count what would be lost if volumes were given up.
+        /// </summary>
+        /// <param name="volumeIds">Volumes to give up.</param>
+        /// <param name="unreadableVolumeIds">Other volumes that cannot be read now.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Loss.</returns>
+        Task<StorageLoss> CountLossAsync(IReadOnlyCollection<string> volumeIds, IReadOnlyCollection<string> unreadableVolumeIds, CancellationToken token = default);
+
+        /// <summary>
         /// Sum up the open repair work.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
