@@ -1202,7 +1202,7 @@ The limits are in `Resp.Scripting`:
 | `BusyReplyThresholdMs` | 5000 | See above. `CONFIG SET busy-reply-threshold` (or `lua-time-limit`) changes it until the restart |
 | `MaxConcurrent` | 0 | Scripts that run at once on the node; 0 for the number of processors. In Durable mode never more than a quarter of `Database.MaxPoolSize` |
 | `MaxMemoryBytes` | 64 MiB | Memory of one script. In Durable mode with what its transaction holds until the commit |
-| `MaxTotalMemoryBytes` | 512 MiB | Memory of all scripts on the node, counted in the same way, with their replies until they are in the output buffer |
+| `MaxTotalMemoryBytes` | 512 MiB | Memory of all scripts on the node, counted in the same way, with their replies until they begin to be sent. [Replies that clients have not read](#replies-that-clients-do-not-read) may take as much again |
 | `MaxCommandsPerScript` | 100000 | `redis.call` and `redis.pcall` in one script |
 | `MaxScriptBytes` | 1 MiB | Size of the source |
 | `MaxReplyDepth` | 128 | Nesting of the reply |
@@ -1225,6 +1225,19 @@ Other limits have no setting:
 - A script can log 50 messages with `redis.log`, and all scripts of a node 100 in a second. The log says how many were dropped.
 - `INFO errorstats` counts the error codes that scripts make up, such as `MYERR`, up to 128 different codes. Other codes, and first
   words that are no code (32 characters at most: capital letters, digits, and `_`), are counted as `OTHER`.
+
+#### Replies that clients do not read
+
+Once a script's reply begins to be sent, it no longer counts as script memory, so a slow client never keeps a script from running.
+All replies of 16 KiB or more that clients have not read yet, over RESP, REST, and WebSockets, may together take as much as
+`MaxTotalMemoryBytes`. Under that limit nobody is closed, however slowly they read. A reply that takes them over it closes connections
+until they fit, as `maxmemory-clients` does in Redis:
+
+1. first clients that take nothing for 10 seconds, or less than 64 KiB a second on average over at least 10 seconds, the slowest first;
+2. then the slowest of the tenant, or of the whole node without PepperX.Warden, that holds the most.
+
+The script has run by then, so a client that is closed must not assume that nothing was written. Each is logged as a warning.
+`INFO memory` shows `script_unread_reply_bytes` and `script_unread_replies_closed`. Replies over MCP are not counted.
 
 Each has an environment variable with the prefix `PEPPERX_RESP_SCRIPTING`: `_ENABLED`, `_SHARED_PATH_ENABLED`, `_MAX_DURATION_MS`,
 `_BUSY_REPLY_THRESHOLD_MS`, `_MAX_CONCURRENT`, `_MAX_MEMORY_BYTES`, `_MAX_TOTAL_MEMORY_BYTES`, `_MAX_COMMANDS` (for

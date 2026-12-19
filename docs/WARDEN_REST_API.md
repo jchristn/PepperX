@@ -382,8 +382,9 @@ curl -X POST http://127.0.0.1:8000/v1.0/token \
 ```
 
 Failures are `401 Authentication failed.` whatever went wrong, including an unknown `x-tenant-guid`. After
-`auth.loginRateLimitAttempts` failures (10) in `auth.loginRateLimitWindowSeconds` (300) from one address or
-for one email, further attempts get `429 TooManyRequests` with `Retry-After`. Tokens that are
+`auth.loginRateLimitAttempts` failures (10) in `auth.loginRateLimitWindowSeconds` (300) from one address, or ten
+times as many for one email from all addresses, further attempts get `429 TooManyRequests` with `Retry-After`
+(see [WARDEN.md](WARDEN.md#rate-limits)). Tokens that are
 not Warden's are limited too, per address. A token that has expired or was revoked always gets `401`, and a valid one is
 never limited. An IPv6 address counts with its whole /64 network.
 

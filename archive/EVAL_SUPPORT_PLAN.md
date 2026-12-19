@@ -1490,6 +1490,7 @@ Log:
   - Durable mode changes one contended key about 30 to 120 times per second, with scripts as with plain `INCR`.
 - 2026-12-18, limits for single commands (branch `wt/command-limits`): a command that a script calls is stopped while it builds its
   result, a time series write of a script goes back when it is stopped, and a WebSocket connection has at most 32 requests in progress.
+  - Added later the same day with another design: one limit for the node, see `UnreadReplies.cs` and the changelog. What stood here before:
   - Left out: limits on the replies of scripts that clients have not read yet. The design that was reviewed did not hold. The total was
     not bounded (4.1 GB against a claimed 1.7 GB), and many small scopes cut off an honest slow client. Replies behave as before: a script's
     reply counts until it is in the output buffer, or on the socket when it is one long string, and the unread part after that has no

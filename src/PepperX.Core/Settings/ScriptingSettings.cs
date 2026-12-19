@@ -65,7 +65,8 @@ namespace PepperX.Core.Settings
 
         /// <summary>
         /// Most memory the Lua values of all scripts on the node may use, in bytes. A script waits to start until a quarter of
-        /// <see cref="MaxMemoryBytes"/> is free. Range: 1 MiB to 1 TiB. Default: 512 MiB.
+        /// <see cref="MaxMemoryBytes"/> is free. The replies that clients have not read yet may take as much again; over that, the slowest clients are closed.
+        /// Range: 1 MiB to 1 TiB. Default: 512 MiB.
         /// </summary>
         public long MaxTotalMemoryBytes
         {

@@ -325,8 +325,8 @@ older node does not know the newer data, and would serve it incorrectly.
 0.4.0 brings Lua scripts and seven schema migrations: 11 ("Lua scripts"), 12 ("Function libraries"), 13 ("Function
 library sizes"), 14 ("Search changes logged at commit"), 15 ("Search changes: indexing writes, any isolation, flushes"), 16 ("Search
 changes: marks that survive a move to another cluster"), and 17 ("Values whose last change missed their snapshot"). They run when the first 0.4.0 node starts. 11 to 13 only add tables; 14 to 16 change columns of the search catalog and change log and
-replace the change-log triggers. A database that the 0.3.0 images of 2026-12-18 have opened already has 14 to 16, so only 11 to 13
-and 17 run. 17 marks structured values whose file on disk lacks the last change (see the changelog); the nodes then write those files again. Follow the steps above.
+replace the change-log triggers. A database that the 0.3.0 images of 2026-12-18 have opened already has 14 to 17, so only 11 to 13
+run. 17 marks structured values whose file on disk lacks the last change (see the changelog); the nodes then write those files again. Follow the steps above.
 
 **Stop every node of a 0.3.0 image from before 2026-12-18 before the first newer node starts.** Two things go wrong otherwise:
 

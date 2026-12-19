@@ -75,9 +75,8 @@ with `deadlock detected` while such a node writes, and such a node removes chang
   sign-in limits count an IPv6 address with its /64 network.
 - Warden, RESP: commands that read or write keys no longer wait for the answer to the `MULTI`, `EXEC`, or `DISCARD` before them, so a
   pipeline of transactions does not cost a round trip for each.
-- **Warden: failed sign-ins no longer lock an access key out everywhere.** Anyone who had seen an access key, for example in a presigned
-  URL, could shut it out on every replica with ten bad requests. Failures count per client address and per email now, and per access key
-  only when the address is unknown. Open connections are no longer closed because of the failures of others.
+- **Warden: failed sign-ins no longer lock an access key or an email out everywhere.** Failures count per client address, and an email has
+  a limit of its own that is ten times as high. The 0.3.0 images of 2026-12-18 have this too; see the entry there.
 - Warden, RESP: a `SELECT` of the database that the connection is on already is allowed inside `MULTI`. StackExchange.Redis sends one after
   each script of a transaction, which was refused. `INFO` has an `os` line, without which Redisson misread the events of its map caches.
 - Warden, RESP: `EXEC` checks every queued command again. If one is no longer permitted, nothing runs and the answer is `-EXECABORT`.
@@ -114,7 +113,7 @@ with `deadlock detected` while such a node writes, and such a node removes chang
 - Durable: `RENAME`, `RENAMENX`, and `MOVE` onto a key that has expired but was not removed yet no longer fail with `23505`.
 - Memory mode: an index whose `FT.CREATE` ran inside `MULTI` before any other search command now follows later writes and flushes.
 - Durable search: `SKIPINITIALSCAN` indexes keep their keys when the database is dumped and restored into another PostgreSQL cluster.
-- Durable search (fixed since 0.3.0): a write that began before `FT.CREATE` and committed after it is now found on every node. Before, it
+- Durable search (also in the 0.3.0 images of 2026-12-18): a write that began before `FT.CREATE` and committed after it is now found on every node. Before, it
   could stay at its old value in search until written again. The change log is written when a transaction commits, so `FT.CREATE` no
   longer waits for transactions of other containers or databases. Each change is applied once, also while transactions are open elsewhere
   on the PostgreSQL server, so `FT.INFO` `max_doc_id` is the same on every node and no longer grows by itself; `hash_indexing_failures`
@@ -136,7 +135,8 @@ with `deadlock detected` while such a node writes, and such a node removes chang
 - **PepperX.Warden: a caller could run a command that Warden had not authorized.** A REST `/command` or `/transaction` body with two
   property names that differ only in case, such as `"Command":"GET","command":"SET"`, was authorized as one command and run by the
   node as the other. A Viewer could write, and an Editor could empty a container. Warden now refuses such JSON on REST, WebSocket, and
-  MCP. Names inside user data (tags, user metadata, object bodies, structured values) may still differ in case only. 0.3.0 is affected.
+  MCP. Names inside user data (tags, user metadata, object bodies, structured values) may still differ in case only.
+  0.3.0 images from before 2026-12-17 are affected.
 - **PepperX.Warden: the MCP event stream (`GET /events`)** could be attached to the session of another principal whose session ID was
   known, with a disguised name of the query parameter. Warden forwards only the session that it has checked.
 - **PepperX.Warden: WebSocket messages that Warden cannot read**, sent by a system administrator without a tenant, are refused. They used
@@ -151,7 +151,7 @@ with `deadlock detected` while such a node writes, and such a node removes chang
   share, such as 0.25, prevents that. 0.3.0 has this fault.
 - **PepperX.Warden: one tenant could cut all tenants off from a node by aborting uploads.** After five such uploads in a row Warden sent
   the node nothing for up to 5 minutes, on every surface, and answered `502`. Now only the health checks take a node out of rotation.
-  0.3.0 has this fault.
+  0.3.0 images from before 2026-12-18 have this fault.
 
 ### Fixed
 
@@ -176,9 +176,16 @@ with `deadlock detected` while such a node writes, and such a node removes chang
 - **A WebSocket client that sent requests and did not read the responses could use all memory of the node.** The node now works on at
   most `Websocket.MaxConcurrentRequests` (32) requests of a connection at once, and reads no more from it until one is finished.
   Earlier releases have the fault.
+- **Clients that did not read the replies of their scripts could use all memory of the node.** A reply counted as script memory only until it
+  was in the connection's output buffer. Now the replies of 16 KiB or more that clients have not read yet may together take as much
+  as `Resp.Scripting.MaxTotalMemoryBytes`, apart from the memory of running scripts, over RESP, REST, and WebSockets. Nobody is closed
+  under that limit. Over it, the slowest clients are closed first, then the slowest of the tenant that holds the most. `INFO memory` shows
+  `script_unread_reply_bytes` and `script_unread_replies_closed`. A long reply over REST ends with `Connection: close`.
+- **Warden, RESP: `AUTH` waited for ever when the node took the connection and never answered.** After 15 seconds the client now gets an
+  error. The 0.3.0 images of 2026-12-18 have this too.
 - Durable mode: a connection to PostgreSQL that failed to close after a commit cost the reply, and could run a command such as `INCR` twice.
-- **Strings that were restored from a backup were missing after `rehydrate --mode Rebuild`.** 0.3.0 has this fault. Strings that were
-  restored with 0.3.0 become safe when they are restored again.
+- **Strings that were restored from a backup were missing after `rehydrate --mode Rebuild`.** 0.3.0 images from before 2026-12-18 have
+  this fault. Strings that were restored with them become safe when they are restored again.
 - In a versioned container, a rebuild could make a newer version current instead of the restored one.
 - A rebuild from files no longer restores deleted hashes, lists, and other structured values that only a backup keeps.
 - **RESP connections that were open when their container was deleted kept using the deleted container**, through whichever protocol and on

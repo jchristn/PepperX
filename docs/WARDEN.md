@@ -736,11 +736,20 @@ a client has 10 seconds to complete it. Clients connect with `rediss://` (RESP) 
 
 ### Rate limits
 
-Failed authentication is counted per client address and per email. An access key is counted only when the client address is
-unknown: access keys are not secret (every presigned URL shows one), so failures from one address do not shut a key out
-elsewhere. After
-`Auth.LoginRateLimitAttempts` failures (10) in `Auth.LoginRateLimitWindowSeconds` (300), further attempts get a `429`
-with `Retry-After` and an audit record, even with the right secret. Only failures count. Tokens
+Failed authentication is counted per client address. After
+`Auth.LoginRateLimitAttempts` failures (10) in `Auth.LoginRateLimitWindowSeconds` (300), further attempts from that address get a `429`
+with `Retry-After` and an audit record, even with the right secret. Behind a load balancer, set `trustedProxies`, or all clients have
+its address and share one limit.
+
+Failing on purpose does not lock others out of what they use:
+
+- An access key is counted only when the client address is unknown. Access keys are not secret (every presigned URL shows one).
+- An email has a limit of its own against guesses from many addresses, ten times as high (100 failures). An address from which that
+  user or administrator signed in with the password in the last 30 days is exempt from it, so while somebody guesses from many
+  addresses, the person still signs in from the usual ones. From a new address they get a `429` until the window ends.
+- Open connections are not closed because of failed sign-ins.
+
+Only failures count. Tokens
 that are not Warden's are counted apart, per address, and get a `429` after the same number. A token that has expired or was
 revoked always gets a `401`, on which clients end their session, and a valid token is never refused because of others. An
 IPv6 address counts with its whole /64 network. The counters live in the shared state container, so all replicas share one budget; when that
@@ -1304,7 +1313,7 @@ this machine behind one Warden, give each node its own ports and list them in
 address it resolves to gets the same ports.
 
 Second, the PROXY header. Warden sends one to the node's RESP and MCP over TCP ports, and a node does not expect it by
-default. `AUTH` then gets no answer at all, while REST and S3 work. Either set `backend.proxyProtocol` to `false`, or let
+default. `AUTH` then fails after 15 seconds with `ERR the PepperX node did not answer`, while REST and S3 work. Either set `backend.proxyProtocol` to `false`, or let
 the node accept the header, which also gives it the real client addresses
 ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol)):
 

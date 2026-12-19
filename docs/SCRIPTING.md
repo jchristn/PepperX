@@ -254,7 +254,7 @@ ones that applications meet; [RESP_API.md](RESP_API.md#settings-and-limits) has 
 | `BusyReplyThresholdMs` | 5000 | Memory mode: how long others wait before `BUSY`. Both modes: how long a script waits for a free place, all its waits together |
 | `MaxCommandsPerScript` | 100000 | Commands that one script calls |
 | `MaxMemoryBytes` | 64 MiB | Memory of one script. In Durable mode with the strings that it writes |
-| `MaxTotalMemoryBytes` | 512 MiB | Memory of all scripts on a node |
+| `MaxTotalMemoryBytes` | 512 MiB | Memory of all scripts on a node, and separately of their replies that clients have not read yet. Over the second limit the node closes the connections of the slowest clients, so read long replies without pauses |
 | `MaxConcurrent` | 0: the number of processors | Scripts that run at once on a node. In Durable mode at most a quarter of `Database.MaxPoolSize` |
 | `MaxScriptBytes` | 1 MiB | Size of the source |
 | `MaxCachedScripts` | 500 | Scripts kept from `EVAL`. Those from `SCRIPT LOAD` stay until `SCRIPT FLUSH` |
