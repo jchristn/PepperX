@@ -1,6 +1,7 @@
 namespace Test.Shared.Suites
 {
     using System;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.Globalization;
@@ -788,12 +789,188 @@ a MGET {p}a {p}b {p}c
                 }
             }));
 
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-TXN-57", "T-TXN-57: FLUSHDB or FLUSHALL and then search catalog commands in one EXEC do not wait for each other", FlushThenCreateAsync,
+                skipReason: TestTarget.Current == TestTargetEnum.Memory || PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"));
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-TXN-58", "T-TXN-58: Transactions that flush and create an index at once all finish, beside writers", FlushThenCreateAtOnceAsync,
+                skipReason: TestTarget.Current == TestTargetEnum.Memory || PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"));
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-TXN-59", "T-TXN-59: RENAME, RENAMENX, MOVE, COPY, and RESTORE onto a key that has expired but was not removed yet", ExpiredDestinationAsync,
+                skipReason: TestTarget.Current == TestTargetEnum.Memory || PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"));
+
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-TXN-60", "T-TXN-60: An index whose FT.CREATE in EXEC is the server's first search command follows later writes and flushes", FirstIndexInTransactionAsync,
+                skipReason: PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"));
+
             return new TestSuiteDescriptor(SuiteId, "RESP transactions (T-TXN)", cases);
         }
 
         #endregion
 
         #region Private-Methods
+
+        private static async Task FlushThenCreateAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, null, token).ConfigureAwait(false);
+            using RespPushClient a = await RespPushClient.ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            List<string> wrong = new List<string>();
+            string[] create = new string[] { "FT.CREATE", "i", "SCHEMA", "t", "TEXT" };
+            string[][] flushes = new string[][]
+            {
+                new string[] { "EVAL", "redis.call('FLUSHDB') return redis.call('FT.CREATE', 'i', 'SCHEMA', 't', 'TEXT')", "0" },
+                new string[] { "FLUSHDB" },
+                new string[] { "FLUSHALL" }
+            };
+            foreach (string[] flush in flushes)
+            {
+                foreach (string before in new string[] { "none", "i", "other" })
+                {
+                    string name = flush[0] + ", index before: " + before;
+                    await a.CommandAsync("FLUSHALL").ConfigureAwait(false);
+                    if (before != "none") await a.CommandAsync("FT.CREATE", before, "SCHEMA", "t", "TEXT").ConfigureAwait(false);
+                    await a.CommandAsync("HSET", "old", "t", "word").ConfigureAwait(false);
+                    Stopwatch sw = Stopwatch.StartNew();
+                    await a.CommandAsync("MULTI").ConfigureAwait(false);
+                    await a.CommandAsync(flush).ConfigureAwait(false);
+                    bool script = flush[0] == "EVAL";
+                    if (!script) await a.CommandAsync(create).ConfigureAwait(false);
+                    await a.CommandAsync("FT.ALIASADD", "alias", "i").ConfigureAwait(false);
+                    await a.CommandAsync("HSET", "new", "t", "word").ConfigureAwait(false);
+                    string reply = await a.CommandAsync("EXEC").ConfigureAwait(false);
+                    string expected = script ? "*3\r\n+OK\r\n+OK\r\n:1\r\n" : "*4\r\n+OK\r\n+OK\r\n+OK\r\n:1\r\n";
+                    if (reply != expected) wrong.Add(name + ": EXEC " + reply.Replace("\r\n", " "));
+                    if (sw.Elapsed > TimeSpan.FromSeconds(4)) wrong.Add(name + ": took " + sw.ElapsedMilliseconds + " ms");
+                    reply = await a.CommandAsync("FT._LIST").ConfigureAwait(false);
+                    if (!reply.StartsWith("*1\r\n", StringComparison.Ordinal) || !reply.EndsWith("\r\ni\r\n", StringComparison.Ordinal) && !reply.EndsWith("+i\r\n", StringComparison.Ordinal)) wrong.Add(name + ": FT._LIST " + reply.Replace("\r\n", " "));
+                    reply = await a.CommandAsync("FT.SEARCH", "alias", "word", "NOCONTENT").ConfigureAwait(false);
+                    if (reply != "*2\r\n:1\r\n$3\r\nnew\r\n") wrong.Add(name + ": FT.SEARCH " + reply.Replace("\r\n", " "));
+                }
+            }
+
+            // With no FT.* command after it, the flush drops the indexes at its commit.
+            await a.CommandAsync("MULTI").ConfigureAwait(false);
+            await a.CommandAsync("FLUSHDB").ConfigureAwait(false);
+            await a.CommandAsync("EXEC").ConfigureAwait(false);
+            string left = await a.CommandAsync("FT._LIST").ConfigureAwait(false);
+            if (left != "*0\r\n") wrong.Add("FT._LIST after a flush: " + left.Replace("\r\n", " "));
+            Check.Equal(String.Empty, String.Join("; ", wrong), "flush, then create");
+        }
+
+        private static async Task FlushThenCreateAtOnceAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, null, token).ConfigureAwait(false);
+            ConcurrentQueue<string> wrong = new ConcurrentQueue<string>();
+            List<Task> clients = new List<Task>();
+            for (int i = 0; i < 6; i++)
+            {
+                int client = i;
+                clients.Add(Task.Run(async () =>
+                {
+                    using RespPushClient c = await RespPushClient.ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+                    for (int round = 0; round < 10; round++)
+                    {
+                        Stopwatch sw = Stopwatch.StartNew();
+                        await c.CommandAsync("MULTI").ConfigureAwait(false);
+                        if (client < 4)
+                        {
+                            await c.CommandAsync(client % 2 == 0 ? "FLUSHDB" : "FLUSHALL").ConfigureAwait(false);
+                            await c.CommandAsync("FT.CREATE", "i" + client, "SCHEMA", "t", "TEXT").ConfigureAwait(false);
+                        }
+                        await c.CommandAsync("HSET", "h" + client, "t", "word").ConfigureAwait(false);
+                        string reply = await c.CommandAsync("EXEC").ConfigureAwait(false);
+                        if (!reply.StartsWith('*') || reply.Contains("\r\n-", StringComparison.Ordinal)) wrong.Enqueue("client " + client + ": " + reply.Replace("\r\n", " "));
+                        if (sw.Elapsed > TimeSpan.FromSeconds(20)) wrong.Enqueue("client " + client + " took " + sw.ElapsedMilliseconds + " ms");
+                    }
+                }, token));
+            }
+            await Task.WhenAll(clients).ConfigureAwait(false);
+            Check.Equal(String.Empty, String.Join("; ", wrong), "flushes and creations at once");
+        }
+
+        private static async Task ExpiredDestinationAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, s =>
+            {
+                s.Storage.Memory.ActiveExpiryIntervalMs = 10000;
+                s.Expiry.SweeperEnabled = false;
+            }, token).ConfigureAwait(false);
+            using RespPushClient a = await Db9Async(server, token).ConfigureAwait(false);
+            using RespPushClient b = await Db13Async(server, token).ConfigureAwait(false);
+            List<string> wrong = new List<string>();
+            string[] commands = new string[] { "RENAME", "RENAMENX", "MOVE", "COPY", "RESTORE" };
+            foreach (string command in commands)
+            foreach (string source in new string[] { "string", "hash" })
+            foreach (string destination in new string[] { "string", "hash" })
+            foreach (bool multi in new bool[] { false, true })
+            {
+                string name = command + " " + source + " onto " + destination + (multi ? " in MULTI" : String.Empty);
+                await a.CommandAsync("FLUSHALL").ConfigureAwait(false);
+                string from = command == "MOVE" ? "to" : "from";
+                RespPushClient target = command == "MOVE" ? b : a;
+                await WriteAsync(a, source, from, "new").ConfigureAwait(false);
+                await WriteAsync(target, destination, "to", "old").ConfigureAwait(false);
+                await target.CommandAsync("PEXPIRE", "to", "30").ConfigureAwait(false);
+                await Task.Delay(80, token).ConfigureAwait(false);
+
+                byte[][] line;
+                string expected = ":1\r\n";
+                if (command == "MOVE") line = Bytes("MOVE", "to", "13");
+                else if (command == "RESTORE")
+                {
+                    // Version 10 strings and hashes (listpack as a plain hash), no checksum.
+                    byte[] dump = source == "string"
+                        ? new byte[] { 0, 3, (byte)'n', (byte)'e', (byte)'w', 10, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+                        : new byte[] { 4, 1, 1, (byte)'f', 3, (byte)'n', (byte)'e', (byte)'w', 10, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+                    line = new byte[][] { Encoding.ASCII.GetBytes("RESTORE"), Encoding.ASCII.GetBytes("to"), Encoding.ASCII.GetBytes("0"), dump };
+                    expected = "+OK\r\n";
+                }
+                else line = Bytes(command, "from", "to");
+                if (command == "RENAME") expected = "+OK\r\n";
+
+                if (multi) await a.CommandAsync("MULTI").ConfigureAwait(false);
+                string reply = await a.CommandAsync(line).ConfigureAwait(false);
+                if (multi)
+                {
+                    await a.CommandAsync("SET", "beside", "x").ConfigureAwait(false);
+                    reply = await a.CommandAsync("EXEC").ConfigureAwait(false);
+                    expected = "*2\r\n" + expected + "+OK\r\n";
+                }
+                if (reply != expected) wrong.Add(name + ": " + reply.Replace("\r\n", " "));
+                string value = source == "string" ? await target.CommandAsync("GET", "to").ConfigureAwait(false) : await target.CommandAsync("HGET", "to", "f").ConfigureAwait(false);
+                if (value != "$3\r\nnew\r\n") wrong.Add(name + ": value " + value.Replace("\r\n", " "));
+                string ttl = await target.CommandAsync("PTTL", "to").ConfigureAwait(false);
+                if (ttl != ":-1\r\n") wrong.Add(name + ": PTTL " + ttl.Trim());
+                int keys = (command == "COPY" || command == "RESTORE" ? 2 : 1) + (multi && command != "MOVE" ? 1 : 0);
+                string size = await target.CommandAsync("DBSIZE").ConfigureAwait(false);
+                if (size != ":" + keys + "\r\n") wrong.Add(name + ": DBSIZE " + size.Trim() + " for " + keys);
+            }
+            Check.Equal(String.Empty, String.Join("; ", wrong), "an expired destination");
+        }
+
+        private static async Task WriteAsync(RespPushClient client, string type, string key, string value)
+        {
+            if (type == "string") await client.CommandAsync("SET", key, value).ConfigureAwait(false);
+            else await client.CommandAsync("HSET", key, "f", value).ConfigureAwait(false);
+        }
+
+        private static byte[][] Bytes(params string[] args)
+        {
+            return Array.ConvertAll(args, Encoding.UTF8.GetBytes);
+        }
+
+        private static async Task FirstIndexInTransactionAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, null, token).ConfigureAwait(false);
+            using RespPushClient a = await RespPushClient.ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            await a.CommandAsync("MULTI").ConfigureAwait(false);
+            await a.CommandAsync("FT.CREATE", "i", "SCHEMA", "t", "TEXT").ConfigureAwait(false);
+            await a.CommandAsync("HSET", "inside", "t", "word").ConfigureAwait(false);
+            Check.Equal("*2\r\n+OK\r\n:1\r\n", await a.CommandAsync("EXEC").ConfigureAwait(false), "EXEC");
+            await a.CommandAsync("HSET", "after", "t", "word").ConfigureAwait(false);
+
+            // No search command outside EXEC until here.
+            string found = await a.CommandAsync("FT.SEARCH", "i", "word", "NOCONTENT").ConfigureAwait(false);
+            Check.True(found.StartsWith("*3\r\n:2\r\n", StringComparison.Ordinal), "both writes are found: " + found.Replace("\r\n", " "));
+            await a.CommandAsync("FLUSHDB").ConfigureAwait(false);
+            Check.Equal("*0\r\n", await a.CommandAsync("FT._LIST").ConfigureAwait(false), "the flush drops the index");
+        }
 
         private static void Parity(List<TestCaseDescriptor> cases, string id, string name, string script)
         {

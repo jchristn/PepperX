@@ -85,8 +85,8 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// <summary>Durable: the database snapshot that the cache is synchronized to (text).</summary>
         internal string SyncedSnapshot { get; set; } = String.Empty;
 
-        /// <summary>Durable: the snapshot the index was created in (text), or empty when not known.</summary>
-        internal string CreatedSnapshot { get; set; } = String.Empty;
+        /// <summary>Durable: the catalog version that the creation of the index gave its container, or null when not known.</summary>
+        internal long? CreatedVersion { get; set; } = null;
 
         /// <summary>
         /// Durable: <c>max_doc_id</c> as every node counts it from the change log, or -1 to report the index's own.

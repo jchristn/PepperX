@@ -1551,6 +1551,17 @@ Log:
     was 1,039 ms), aliases written one at a time (P19 0 of 20 under parallel 8). After the merge 439 of 441, 2 skipped. Open: the
     `FT.CREATE` stall grows with covered documents; failed writes, renames and `HEXPIRE` of fields outside the schema still count toward
     `max_doc_id`; `hash_indexing_failures` counts documents failing now.
+  - 2026-12-18: migration 15 changed in place. The snapshot file of a value has its own row in `extents` with the key of the value, and the
+    trigger cleared `indexed_xid` for it, so in Durable mode a `SKIPINITIALSCAN` index lost each key a few seconds after the write. Hashes
+    restored from a backup and versions made current again were missing as well. T-FTS-E30 had passed because no snapshot writer runs in the
+    engine suites. Tests T-FTS-E34 to E36. No published image contains the old migration 15.
+  - 2026-12-18: an independent review found more faults; fixed on `wt/search-skip` and for 0.3.0. Migration 16 replaces the transaction ids
+    that marked the keys of a `SKIPINITIALSCAN` index with catalog versions, because the ids start again in another PostgreSQL cluster. It
+    converts the marks of either form of migration 15 and repairs a database that ran the first form; only marks that were already lost
+    need the index created again. A starting node renumbers change-log rows of another cluster. Also fixed: `FT.CREATE` after `FLUSHDB` in
+    one `MULTI` or script waited for itself, `RENAME` and `MOVE` failed onto an expired key, and in Memory mode an index first created in
+    `MULTI` missed later writes. Tests T-FTS-E37 to E40, T-TXN-57 to 60. Open: `FLUSHDB` beside writers can answer `40P01`.
+
   - Open: `WARDEN.md`, the trial through Warden, its report in `user-testing/`, and the version in the README and Docker Hub pages.
 
 ## Rollout

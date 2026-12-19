@@ -301,6 +301,9 @@ namespace Test.Shared.Suites.Search
             Check.Equal("sk:copy,sk:new,sk:new2", await KeysAsync(env, env.Engine, "sk", token).ConfigureAwait(false), "node 1");
             Check.Equal("num_docs=3 max_doc_id=3 hash_indexing_failures=0", await CountsAsync(env, env.Engine, "sk", token).ConfigureAwait(false), "node 1");
 
+            // A node writes the snapshot files of the values a few seconds later. Nothing else in this suite does.
+            Check.Equal(6, await SearchSkipScanCases.WriteSnapshotsAsync(env, token).ConfigureAwait(false), "snapshots written");
+
             // An hour later every change is older than the retention. Node 2 loads the index only now.
             await using (NpgsqlConnection conn = await Pg(env).DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {

@@ -129,6 +129,9 @@ namespace PepperX.Core.Memory
             _Streams = new MemoryStreamOperations(_Core);
             _Values = new MemoryValueOperations(_Core);
             _Transactions = new MemoryTransactionOperations(_Core, this);
+            // Now, not at the first FT.* command: that may run inside MULTI, whose view does not connect the indexes to the store, and
+            // writes and flushes would then pass them by.
+            if (!_Core.InTransaction) _SearchOperations = new MemorySearchOperations(_Core, false);
             _Scripts = new MemoryScriptOperations(_Core, this);
         }
 
