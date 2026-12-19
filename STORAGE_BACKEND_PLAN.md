@@ -1,7 +1,7 @@
 # PepperX Distributed Storage Backend Plan
 
 Status: **In progress** (drafted 2026-12-18). The maintainer answered every question in [Decisions](#decisions) by
-2026-12-19. No code is written yet.
+2026-12-19. Work is on `feature/storage-backend`.
 
 This plan gives Durable mode a storage backend of its own: extent payloads spread over a set of storage nodes, protected
 by replication or Reed-Solomon erasure coding, placed across failure domains, repaired after a node is lost, scrubbed,
@@ -50,6 +50,7 @@ relying on it.
 - [Deployment shapes](#deployment-shapes)
 - [Architecture](#architecture)
 - [Shard format](#shard-format)
+- [Answers to the design review](#answers-to-the-design-review)
 - [Placement](#placement)
 - [Write path](#write-path)
 - [Read path](#read-path)
@@ -96,7 +97,7 @@ Version numbers are not changed by any item. A release item proposes a version a
 | ID | Item | Depends on | Size | Status |
 |---|---|---|---|---|
 | ST0 | Decisions and design review | | S | In progress |
-| ST1 | Driver registry: dispatch by `extents.storage_driver` | ST0 | M | Not started |
+| ST1 | Driver registry: dispatch by `extents.storage_driver` | ST0 | M | Done on branch |
 | ST2 | Storage node service and image | ST0, ST26 | XL | Not started |
 | ST3 | Topology: storage nodes, volumes, failure domains, health | ST2 | L | Not started |
 | ST4 | Protection policies and container assignment | ST3 | M | Not started |
@@ -329,6 +330,49 @@ the one it replaces.
 Files live at `{volume}/shards/{fanout}/{extentId}.{shardIndex}.{generation}.pxs`. The generation increases each time a
 shard is rewritten by repair or rebalance, so an old copy and a new one never share a name and a stale delete can never
 remove the new copy.
+
+## Answers to the design review
+
+`design/storage/REVIEW.md` has the findings. Where this section and the rest of the plan differ, this section holds.
+
+| Finding | Answer |
+|---|---|
+| 1 | **No file is deleted because its row is missing.** Such files are counted and reported, and an operator can purge them. A file is deleted only when its row says `Deleting`. This replaces the sweeper that deletes after `OrphanGraceSeconds`, and keeps the rule of the product so far (D37). |
+| 2, 3 | A head before the body holds what is known at the start. A trailer after it holds sizes, digests, and the whole extent header, in every shard, parity included. |
+| 4 | There is nothing to promote. The driver sets its shard rows to `Durable` after the quorum and before the extent's commit, with `synchronous_commit` off: the extent's commit flushes them. It fails when a row is no longer `Pending`. The extent row alone says whether the write happened. The janitor never takes the shards of a first write without its `Pending` extent row. |
+| 5 | The key of `extent_shards` is extent, index, and generation. A generation is allocated by inserting its row. Storage nodes refuse to write a name that exists. A swap needs the new row still `Pending` and the old row still as it was. |
+| 6 | The transaction that deletes an extent row sets its shard rows to `Deleting`. The files go afterwards, outside every transaction, and a shard row goes when its storage node has confirmed. No state `Destroying` is needed, because the extent row is gone at once. |
+| 7 | A rebuild takes the newest valid generation of each shard index, within the highest `layout`. The layout number rises only when an extent is rewritten with another scheme. |
+| 8 | A storage node answers a flush for each shard. It refuses a shard that it did not write since it started, and drops one whose fsync failed. The quorum is counted for each extent. |
+| 9 | `MinWriteShards` is at least 2 for two or more copies and at least `k + 1` for erasure coding. |
+| 10 | A failed shard is sent to another storage node only while its first chunk is in memory. If the quorum is short at the end, the missing shards are rebuilt from those that landed. |
+| 11 | The set of shards is closed when the quorum is decided. Unanswered requests are cancelled, and their shards are `Missing` until repair replaces them. A storage node that gets a delete for a shard that it is still writing drops the write. |
+| 12 | `WriteTimeoutMs` limits the time without progress. Long writes and repairs refresh their rows. |
+| 13 | A replaced shard is `Superseded` and is kept until the extent has no read lease and a lease lifetime has passed. A reader that misses a shard loads the rows again first. |
+| 14 | `StorageUnavailableException`, 503 on every protocol. |
+| 15, 23 | The controller computes the SHA-256 of every shard body, compares it with the storage node's, and stores it on every row, also of a shard that did not land. |
+| 16 | Every volume has an ID, its label names the other volumes of the node, and the process locks it. An empty path in place of a labelled volume is refused unless its `Initialize` is set. |
+| 17 | Every controller records what it sees. A storage node is `Suspect` or `Down` when most live controllers say so. Automatic repair pauses while more than half of the storage nodes are down. (The review proposes to pause when two domains are down. That is when data most needs the repair.) |
+| 18, 20 | Parts, exports, manifests, and expiry records are extents of their own, with rows in `system_extents` and a version from PostgreSQL. |
+| 19 | Completion gives the upload back when the object could not be stored. |
+| 21 | Every shard records `minWriteShards`. A rebuild restores an extent by itself only when that many valid shards exist, and reports the others. |
+| 22 | In the last stripe the chunk length is that of its longest data chunk. Shorter chunks count as padded with zeros, and the padding is not stored. |
+| 24 | Shards whose rows a PostgreSQL crash lost are reported as files without a row. |
+| 25 | A location names the extent that owns the shards. Each controller caches the shard rows of extents, which are immutable apart from repair. |
+| 26 | Such a policy is refused, and two shards of an extent never share a domain. |
+| 27 | Migrations start at 18. ST21.1 covers the Warden stack. |
+
+**States of a shard row.** `Pending`: named, not confirmed. `Durable`: confirmed by its storage node and counted. `Missing`: never landed, or its
+storage node lost it. `Corrupt`: a checksum failed. `Superseded`: replaced, waiting for readers. `Deleting`: to be removed from the storage node.
+
+| From | To | When |
+|---|---|---|
+| (none) | `Pending` | A write or a repair names a shard |
+| `Pending` | `Durable`, `Missing` | The quorum is decided, or a repair swaps |
+| `Durable` | `Missing`, `Corrupt` | A read, a scrub, or an inventory finds it gone or damaged |
+| `Durable`, `Missing`, `Corrupt` | `Superseded` | A repair or a move swaps in a new generation |
+| any | `Deleting` | The extent row is deleted, a pending row is abandoned, or a superseded one has no readers left |
+| `Deleting` | (none) | The storage node confirms, or is retired |
 
 ## Placement
 
@@ -670,7 +714,7 @@ Status: In progress · Depends on: none · Size: S
 
 - [x] ST0.1 [HUMAN] Answer the open decisions (maintainer, 2026-12-19).
 - [x] ST0.2 Rewrite any section the answers change (2026-12-19; the replaced text is in the git history).
-- [ ] ST0.3 Review the shard format and the write path with someone who did not write them; record the review in the
+- [x] ST0.3 Review the shard format and the write path with someone who did not write them; record the review in the
       Log.
 - [ ] ST0.4 Confirm the CRC32C type and throughput in .NET 10 with a throwaway benchmark; record numbers.
 
@@ -681,27 +725,33 @@ Log:
 - 2026-12-19: the maintainer answered all decisions. Different from the draft: D6 (ParityKit instead of code in PepperX), D9
   (legacy driver removed in the same work, offline conversion), D12 (no release stages). ParityKit 1.0.0 was written,
   compared with Intel ISA-L, and published. ST0.3 and ST0.4 are open.
+- 2026-12-19: the maintainer chose agents for the UX and DX reviews (ST25.1, ST26.1) and asked that building does not wait for a review of
+  their documents (ST25.4). ST0.3: an agent that did not write the plan reviewed it in `design/storage/REVIEW.md` (8 Blockers, 13 Majors, 6
+  Minors). What was done about each finding is in [Answers to the design review](#answers-to-the-design-review).
 
 ### ST1. Driver registry: dispatch by `extents.storage_driver`
 
-Status: Not started · Depends on: ST0 · Size: M
+Status: Done on branch · Depends on: ST0 · Size: M
 
-- [ ] ST1.1 `ExtentStorageDriverRegistry` holding every configured driver by `StorageDriverTypeEnum`; the one named by
+- [x] ST1.1 `ExtentStorageDriverRegistry` holding every configured driver by `StorageDriverTypeEnum`; the one named by
       `Storage.Driver` is the write driver. Inject the registry where `_Storage` is injected today.
-- [ ] ST1.2 Every read, delete, header read, expiry, and existence call resolves the driver from the extent's
+- [x] ST1.2 Every read, delete, header read, expiry, and existence call resolves the driver from the extent's
       `StorageDriver`, not from settings.
-- [ ] ST1.3 Replace the eleven hard-coded `StorageDriverTypeEnum.Disk` writes with the write driver's type.
-- [ ] ST1.4 Move location parsing out of callers: `ExtentReclaimer.OwnsFile`, `JanitorService.ExtentIdOf`, and the
+- [x] ST1.3 Replace the eleven hard-coded `StorageDriverTypeEnum.Disk` writes with the write driver's type.
+- [x] ST1.4 Move location parsing out of callers: `ExtentReclaimer.OwnsFile`, `JanitorService.ExtentIdOf`, and the
       `HasExtentFilesAsync` default ask the driver.
-- [ ] ST1.5 `PepperXSettings.ValidateMode` accepts Distributed with PostgreSQL.
-- [ ] ST1.6 `DriverRegistrySuite`.
+- [ ] ST1.5 `PepperXSettings.ValidateMode` accepts Distributed with PostgreSQL. (Moves to ST6, where the driver type first exists.)
+- [x] ST1.6 `DriverRegistrySuite`.
 
 Acceptance: with only Disk configured, behavior and all existing storage suites are unchanged; a test driver registered
 beside Disk serves its own extents.
 
 Log:
 
-- (none yet)
+- 2026-12-19 (Claude): `ExtentStorageDriverRegistry` implements the driver interface itself, so nothing that takes a driver changed; calls on it
+  go to the write driver, and `storage.For(extent)` finds the driver that an extent's row names. A backup's object records now name
+  their driver too. Suites run: DriverRegistry, DiskStorageDriver, Backup, BackupRebuild, Rehydration, ExpiryRehydration, DurableSnapshot,
+  ObjectLifecycle, DurableEngine (174 cases, all passed). Dashboard, SDKs, API: no change.
 
 ### ST2. Storage node service and image
 

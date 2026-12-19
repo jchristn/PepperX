@@ -311,7 +311,7 @@ namespace PepperX.Server
             else
             {
                 _Db = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _Logging, token).ConfigureAwait(false);
-                _Storage = await ExtentStorageDriverFactory.CreateAndInitializeAsync(_Settings.Storage, token).ConfigureAwait(false);
+                _Storage = new ExtentStorageDriverRegistry(await ExtentStorageDriverFactory.CreateAndInitializeAsync(_Settings.Storage, token).ConfigureAwait(false));
             }
 
             _LocalLocks = new LocalLockRegistry();

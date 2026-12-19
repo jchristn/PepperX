@@ -176,6 +176,7 @@ namespace PepperX.Core.Database.Postgresql
         private readonly Dictionary<string, PreparedChange> _Prepared = new Dictionary<string, PreparedChange>(StringComparer.Ordinal);
         private readonly Dictionary<string, ExtentExpiryRecord> _CommandExpiryRecords = new Dictionary<string, ExtentExpiryRecord>(StringComparer.Ordinal);
         private readonly Dictionary<string, ExtentExpiryRecord> _ExpiryRecords = new Dictionary<string, ExtentExpiryRecord>(StringComparer.Ordinal);
+        private readonly Dictionary<string, StorageDriverTypeEnum> _ExpiryDrivers = new Dictionary<string, StorageDriverTypeEnum>(StringComparer.Ordinal);
         private readonly HashSet<string> _CommandCreated = new HashSet<string>(StringComparer.Ordinal);
 
         #endregion
@@ -796,12 +797,12 @@ namespace PepperX.Core.Database.Postgresql
             {
                 foreach (KeyValuePair<string, ExtentExpiryRecord> kv in _ExpiryRecords)
                 {
-                    await Engine.Storage.WriteExpiryRecordAsync(kv.Key, kv.Value, token).ConfigureAwait(false);
+                    await Engine.Storage.For(_ExpiryDrivers[kv.Key]).WriteExpiryRecordAsync(kv.Key, kv.Value, token).ConfigureAwait(false);
                 }
                 return;
             }
             ParallelOptions options = new ParallelOptions { MaxDegreeOfParallelism = _FileParallelism, CancellationToken = token };
-            await Parallel.ForEachAsync(_ExpiryRecords, options, async (kv, ct) => await Engine.Storage.WriteExpiryRecordAsync(kv.Key, kv.Value, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            await Parallel.ForEachAsync(_ExpiryRecords, options, async (kv, ct) => await Engine.Storage.For(_ExpiryDrivers[kv.Key]).WriteExpiryRecordAsync(kv.Key, kv.Value, ct).ConfigureAwait(false)).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1379,7 +1380,7 @@ namespace PepperX.Core.Database.Postgresql
                 ValueType = type,
                 State = ExtentStateEnum.Active,
                 Sha256 = String.Empty,
-                StorageDriver = StorageDriverTypeEnum.Disk,
+                StorageDriver = Engine.Storage.Type,
                 CreatedUtc = DateTime.UtcNow,
                 LastUpdateUtc = DateTime.UtcNow,
                 ExpiresUtc = expiresUtc ?? (useDefaultTtl ? DefaultExpiry(info) : null)
@@ -1618,11 +1619,12 @@ namespace PepperX.Core.Database.Postgresql
                     // commit, or an undone transaction would leave the expiry it did not keep.
                     if (!_ExpiryRecords.ContainsKey(extent.StorageLocation)) HoldMemory(_ExpiryRecordBytes);
                     _CommandExpiryRecords[extent.StorageLocation] = record;
+                    _ExpiryDrivers[extent.StorageLocation] = extent.StorageDriver;
                 }
                 else
                 {
                     await EnsureFileAsync(extent.Id, token).ConfigureAwait(false);
-                    await Engine.Storage.WriteExpiryRecordAsync(extent.StorageLocation, record, token).ConfigureAwait(false);
+                    await Engine.Storage.For(extent).WriteExpiryRecordAsync(extent.StorageLocation, record, token).ConfigureAwait(false);
                 }
             }
             if (extent.ValueType != ValueTypeEnum.String)
@@ -1826,7 +1828,7 @@ namespace PepperX.Core.Database.Postgresql
             }
 
             CommandBudget.Hold(extent.SizeBytes);
-            await using (ExtentPayloadStream payload = await Engine.Storage.OpenReadAsync(extent.StorageLocation, false, token).ConfigureAwait(false))
+            await using (ExtentPayloadStream payload = await Engine.Storage.For(extent).OpenReadAsync(extent.StorageLocation, false, token).ConfigureAwait(false))
             {
                 return await DrainAsync(payload, extent.SizeBytes, token).ConfigureAwait(false);
             }
@@ -1904,7 +1906,7 @@ namespace PepperX.Core.Database.Postgresql
                     tags = carryFrom.Tags;
                     if (carryFrom.HasMetadataObject && !String.IsNullOrEmpty(carryFrom.StorageLocation))
                     {
-                        ExtentHeader header = await Engine.Storage.ReadHeaderAsync(carryFrom.StorageLocation, token).ConfigureAwait(false);
+                        ExtentHeader header = await Engine.Storage.For(carryFrom).ReadHeaderAsync(carryFrom.StorageLocation, token).ConfigureAwait(false);
                         metadataObject = header.Object;
                     }
                 }

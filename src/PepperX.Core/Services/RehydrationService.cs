@@ -550,7 +550,7 @@ namespace PepperX.Core.Services
                         ContainerId = header.ContainerId,
                         Key = header.Key,
                         State = ExtentStateEnum.Pending,
-                        StorageDriver = StorageDriverTypeEnum.Disk,
+                        StorageDriver = _Storage.Type,
                         StorageLocation = location,
                         ValueType = header.ValueType,
                         Version = rebuilt.Version,
@@ -649,7 +649,7 @@ namespace PepperX.Core.Services
                         // A structured value lives in its member rows; a missing snapshot file is not data loss.
                         // Count it, and have the snapshot writer write it again.
                         if (counted.Add(extent.Id)) AddTarget(targetCount, targetBytes, extent.ContainerId, extent.SizeBytes);
-                        bool hasFile = !String.IsNullOrEmpty(extent.StorageLocation) && await _Storage.ExistsAsync(extent.StorageLocation, token).ConfigureAwait(false);
+                        bool hasFile = !String.IsNullOrEmpty(extent.StorageLocation) && await _Storage.For(extent).ExistsAsync(extent.StorageLocation, token).ConfigureAwait(false);
                         if (!hasFile)
                         {
                             report.Drift.Add("Structured value " + extent.Id + " (" + extent.Key + ") has no snapshot file" + (mutate ? "; marked for a new snapshot." : "."));
@@ -658,7 +658,7 @@ namespace PepperX.Core.Services
                         continue;
                     }
 
-                    bool exists = await _Storage.ExistsAsync(extent.StorageLocation, token).ConfigureAwait(false);
+                    bool exists = await _Storage.For(extent).ExistsAsync(extent.StorageLocation, token).ConfigureAwait(false);
                     if (exists)
                     {
                         // A restored object shares its file with the extent the backup kept (D37); the file's header
@@ -707,7 +707,7 @@ namespace PepperX.Core.Services
             }
         }
 
-        private static Extent BuildExtent(ExtentHeader header, string location)
+        private Extent BuildExtent(ExtentHeader header, string location)
         {
             return new Extent
             {
@@ -720,7 +720,7 @@ namespace PepperX.Core.Services
                 Md5 = header.Md5,
                 Etag = header.Etag,
                 ContentType = header.ContentType,
-                StorageDriver = StorageDriverTypeEnum.Disk,
+                StorageDriver = _Storage.Type,
                 StorageLocation = location,
                 HasMetadataObject = header.Object != null,
                 Labels = new List<string>(header.Labels),

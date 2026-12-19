@@ -406,7 +406,7 @@ namespace PepperX.Core.Services
                 {
                     try
                     {
-                        metadataObject = (await _Storage.ReadHeaderAsync(extent.StorageLocation, token).ConfigureAwait(false)).Object;
+                        metadataObject = (await _Storage.For(extent).ReadHeaderAsync(extent.StorageLocation, token).ConfigureAwait(false)).Object;
                     }
                     catch (Exception ex)
                     {
@@ -500,7 +500,7 @@ namespace PepperX.Core.Services
                 ContainerId = live.ContainerId,
                 Key = live.Key,
                 State = ExtentStateEnum.Pending,
-                StorageDriver = StorageDriverTypeEnum.Disk,
+                StorageDriver = _Storage.Type,
                 StorageLocation = location,
                 ValueType = live.ValueType,
                 Version = live.Version,

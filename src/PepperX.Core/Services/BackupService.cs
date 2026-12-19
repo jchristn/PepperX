@@ -704,7 +704,7 @@ namespace PepperX.Core.Services
             foreach (BackupObjectRecord obj in export.Objects)
             {
                 if (obj.IsDeleteMarker || String.IsNullOrEmpty(obj.FileExtentId) || extents.ContainsKey(obj.FileExtentId)) continue;
-                if (!await _Storage.ExistsAsync(obj.StorageLocation, token).ConfigureAwait(false))
+                if (!await DriverOf(obj).ExistsAsync(obj.StorageLocation, token).ConfigureAwait(false))
                 {
                     Warn(result.Warnings, "The file of key '" + RedisKeyCodec.Display(obj.Key) + "' (" + obj.StorageLocation + ") is missing from storage.");
                     continue;
@@ -723,7 +723,7 @@ namespace PepperX.Core.Services
                     Md5 = obj.ValueType == ValueTypeEnum.String ? obj.Md5 : null,
                     Etag = obj.Etag,
                     ContentType = obj.ContentType,
-                    StorageDriver = StorageDriverTypeEnum.Disk,
+                    StorageDriver = DriverOf(obj).Type,
                     StorageLocation = obj.StorageLocation,
                     HasMetadataObject = obj.HasMetadataObject,
                     CreatedUtc = obj.CreatedUtc,
@@ -736,6 +736,11 @@ namespace PepperX.Core.Services
 
             int inserted = await backups.RegisterAsync(record, new List<Extent>(extents.Values), token).ConfigureAwait(false);
             _Logging?.Info(_Header + "registered backup " + record.Id + " from its export (" + inserted + " extent row(s) added)");
+        }
+
+        private IExtentStorageDriver DriverOf(BackupObjectRecord obj)
+        {
+            return obj.StorageDriver.HasValue ? _Storage.For(obj.StorageDriver.Value) : _Storage;
         }
 
         private async Task RestoreStringAsync(IBackupMethods backups, BackupObjectRecord obj, Container target, CancellationToken token)
@@ -751,7 +756,7 @@ namespace PepperX.Core.Services
                 Md5 = obj.Md5,
                 Etag = obj.Etag,
                 ContentType = obj.ContentType,
-                StorageDriver = StorageDriverTypeEnum.Disk,
+                StorageDriver = DriverOf(obj).Type,
                 StorageLocation = obj.StorageLocation,
                 HasMetadataObject = obj.HasMetadataObject,
                 Labels = new List<string>(obj.Labels),
@@ -774,7 +779,7 @@ namespace PepperX.Core.Services
 
             // Sharing the file costs nothing, but a rebuild from storage alone finds in a file only the key and container that its
             // header names. Anywhere else, or behind a newer version, the object gets a file of its own.
-            ExtentHeader source = await _Storage.ReadHeaderAsync(obj.StorageLocation, token).ConfigureAwait(false);
+            ExtentHeader source = await DriverOf(obj).ReadHeaderAsync(obj.StorageLocation, token).ConfigureAwait(false);
             bool shares = String.Equals(source.ContainerId, target.Id, StringComparison.Ordinal) && String.Equals(source.Key, obj.Key, StringComparison.Ordinal)
                 && await backups.CanShareFileAsync(restored.FileExtentId, target.Id, obj.Key, target.IsVersioned, token).ConfigureAwait(false);
 
@@ -799,7 +804,7 @@ namespace PepperX.Core.Services
         private async Task<string?> ReplaceSharingAsync(Extent restored, ExtentHeader source, CancellationToken token)
         {
             string fileExtentId = restored.FileExtentId!;
-            ExtentExpiryRecord? record = await _Storage.ReadExpiryRecordAsync(restored.StorageLocation, token).ConfigureAwait(false);
+            ExtentExpiryRecord? record = await _Storage.For(restored).ReadExpiryRecordAsync(restored.StorageLocation, token).ConfigureAwait(false);
             DateTime? stored = record != null ? record.ExpiresUtc : source.ExpiresUtc;
             // Until the commit the file can still be that of the live value, so it gets the later expiry of both.
             DateTime? later = stored.HasValue && restored.ExpiresUtc.HasValue ? (stored.Value > restored.ExpiresUtc.Value ? stored : restored.ExpiresUtc) : null;
@@ -816,7 +821,7 @@ namespace PepperX.Core.Services
             }
 
             // From here on nobody marks the file. Somebody could have until the commit.
-            record = await _Storage.ReadExpiryRecordAsync(restored.StorageLocation, token).ConfigureAwait(false);
+            record = await _Storage.For(restored).ReadExpiryRecordAsync(restored.StorageLocation, token).ConfigureAwait(false);
             stored = record != null ? record.ExpiresUtc : source.ExpiresUtc;
             if (stored != restored.ExpiresUtc)
             {
@@ -829,7 +834,7 @@ namespace PepperX.Core.Services
         private Task WriteExpiryAsync(Extent restored, DateTime? expiresUtc, CancellationToken token)
         {
             ExtentExpiryRecord record = new ExtentExpiryRecord { ExtentId = restored.FileExtentId!, ExpiresUtc = expiresUtc, UpdatedUtc = DateTime.UtcNow };
-            return _Storage.WriteExpiryRecordAsync(restored.StorageLocation, record, token);
+            return _Storage.For(restored).WriteExpiryRecordAsync(restored.StorageLocation, record, token);
         }
 
         /// <summary>
@@ -838,6 +843,7 @@ namespace PepperX.Core.Services
         private async Task<string?> ReplaceWithCopyAsync(Extent restored, ExtentHeader source, Container target, CancellationToken token)
         {
             string from = restored.StorageLocation;
+            IExtentStorageDriver fromDriver = _Storage.For(restored);
             if (target.VersioningState == ContainerVersioningStateEnum.Enabled && !VersionIdGenerator.IsValid(restored.VersionId)) restored.VersionId = VersionIdGenerator.Generate();
             ExtentHeader header = new ExtentHeader
             {
@@ -857,6 +863,7 @@ namespace PepperX.Core.Services
                     : (target.VersioningState == ContainerVersioningStateEnum.Suspended ? Constants.NullVersionId : null)
             };
             restored.FileExtentId = null;
+            restored.StorageDriver = _Storage.Type;
             restored.StorageLocation = _Storage.ResolveLocation(target.Id, restored.Id) ?? String.Empty;
             Extent intent = new Extent
             {
@@ -864,13 +871,13 @@ namespace PepperX.Core.Services
                 ContainerId = target.Id,
                 Key = restored.Key,
                 State = ExtentStateEnum.Pending,
-                StorageDriver = StorageDriverTypeEnum.Disk,
+                StorageDriver = _Storage.Type,
                 StorageLocation = restored.StorageLocation
             };
             await _Db.Extents.RecordPendingAsync(intent, token).ConfigureAwait(false);
             try
             {
-                await using (ExtentPayloadStream stream = await _Storage.OpenReadAsync(from, true, token).ConfigureAwait(false))
+                await using (ExtentPayloadStream stream = await fromDriver.OpenReadAsync(from, true, token).ConfigureAwait(false))
                 {
                     await _Storage.WriteAsync(header, stream, token).ConfigureAwait(false);
                 }
@@ -949,7 +956,7 @@ namespace PepperX.Core.Services
         private async Task RestoreStructuredAsync(IBackupMethods backups, BackupObjectRecord obj, Container target, CancellationToken token)
         {
             ValueEnvelope value;
-            await using (ExtentPayloadStream stream = await _Storage.OpenReadAsync(obj.StorageLocation, true, token).ConfigureAwait(false))
+            await using (ExtentPayloadStream stream = await DriverOf(obj).OpenReadAsync(obj.StorageLocation, true, token).ConfigureAwait(false))
             using (MemoryStream ms = new MemoryStream())
             {
                 await stream.CopyToAsync(ms, token).ConfigureAwait(false);
@@ -964,7 +971,7 @@ namespace PepperX.Core.Services
                 Key = obj.Key,
                 State = ExtentStateEnum.Active,
                 Sha256 = String.Empty,
-                StorageDriver = StorageDriverTypeEnum.Disk,
+                StorageDriver = _Storage.Type,
                 Labels = new List<string>(obj.Labels),
                 Tags = new Dictionary<string, string>(obj.Tags),
                 CreatedUtc = obj.CreatedUtc,
@@ -1173,7 +1180,7 @@ namespace PepperX.Core.Services
                 {
                     try
                     {
-                        ExtentHeader header = await _Owner._Storage.ReadHeaderAsync(live.StorageLocation, token).ConfigureAwait(false);
+                        ExtentHeader header = await _Owner._Storage.For(live).ReadHeaderAsync(live.StorageLocation, token).ConfigureAwait(false);
                         metadataObject = header.Object;
                     }
                     catch (Exception)

@@ -903,7 +903,7 @@ namespace PepperX.Core.Services
                 object? existingObject = null;
                 if (existing.HasMetadataObject)
                 {
-                    ExtentHeader oldHeader = await _Storage.ReadHeaderAsync(existing.StorageLocation, token).ConfigureAwait(false);
+                    ExtentHeader oldHeader = await _Storage.For(existing).ReadHeaderAsync(existing.StorageLocation, token).ConfigureAwait(false);
                     existingObject = oldHeader.Object;
                 }
 
@@ -1139,7 +1139,7 @@ namespace PepperX.Core.Services
                 ContainerId = containerId,
                 Key = key,
                 State = ExtentStateEnum.Pending,
-                StorageDriver = StorageDriverTypeEnum.Disk,
+                StorageDriver = _Storage.Type,
                 StorageLocation = location
             };
             bool recorded = await _Db.Extents.RecordPendingAsync(intent, token).ConfigureAwait(false);
@@ -1312,7 +1312,7 @@ namespace PepperX.Core.Services
             };
         }
 
-        private static Extent BuildExtent(Container container, string key, string? contentType, ExtentWriteResult result, bool hasObject, List<string> labels, Dictionary<string, string> tags, ExtentHeader header)
+        private Extent BuildExtent(Container container, string key, string? contentType, ExtentWriteResult result, bool hasObject, List<string> labels, Dictionary<string, string> tags, ExtentHeader header)
         {
             return new Extent
             {
@@ -1324,7 +1324,7 @@ namespace PepperX.Core.Services
                 Sha256 = result.Sha256,
                 Md5 = result.Md5,
                 ContentType = contentType,
-                StorageDriver = PepperX.Core.Enums.StorageDriverTypeEnum.Disk,
+                StorageDriver = _Storage.Type,
                 StorageLocation = result.Location,
                 HasMetadataObject = hasObject,
                 Labels = labels,

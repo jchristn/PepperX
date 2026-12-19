@@ -270,7 +270,7 @@ namespace PepperX.Core.Services
                     {
                         try
                         {
-                            ExtentHeader header = await _Storage.ReadHeaderAsync(version.StorageLocation, token).ConfigureAwait(false);
+                            ExtentHeader header = await _Storage.For(version).ReadHeaderAsync(version.StorageLocation, token).ConfigureAwait(false);
                             described.Object = header.Object;
                         }
                         catch (ExtentCorruptException)
@@ -441,7 +441,7 @@ namespace PepperX.Core.Services
             {
                 try
                 {
-                    ExtentHeader header = await _Storage.ReadHeaderAsync(extent.StorageLocation, token).ConfigureAwait(false);
+                    ExtentHeader header = await _Storage.For(extent).ReadHeaderAsync(extent.StorageLocation, token).ConfigureAwait(false);
                     metadata.Object = header.Object;
                 }
                 catch (ExtentCorruptException)
@@ -875,10 +875,10 @@ namespace PepperX.Core.Services
             if (offset.HasValue)
             {
                 long length = count ?? (extent.SizeBytes - offset.Value);
-                return _Storage.OpenReadRangeAsync(extent.StorageLocation, offset.Value, length, token);
+                return _Storage.For(extent).OpenReadRangeAsync(extent.StorageLocation, offset.Value, length, token);
             }
 
-            return _Storage.OpenReadAsync(extent.StorageLocation, _StorageSettings.VerifyChecksumOnRead, token);
+            return _Storage.For(extent).OpenReadAsync(extent.StorageLocation, _StorageSettings.VerifyChecksumOnRead, token);
         }
 
         /// <summary>

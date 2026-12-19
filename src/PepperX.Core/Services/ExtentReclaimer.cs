@@ -91,7 +91,7 @@ namespace PepperX.Core.Services
             IBackupMethods? backups = _Db.Backups;
             if (backups == null)
             {
-                if (!String.IsNullOrEmpty(extent.StorageLocation)) await _Storage.DeleteAsync(extent.StorageLocation, token).ConfigureAwait(false);
+                if (!String.IsNullOrEmpty(extent.StorageLocation)) await _Storage.For(extent).DeleteAsync(extent.StorageLocation, token).ConfigureAwait(false);
                 await _Db.Extents.PurgeAsync(extent.Id, token).ConfigureAwait(false);
                 return ExtentReclaimOutcomeEnum.Destroyed;
             }
@@ -198,7 +198,7 @@ namespace PepperX.Core.Services
                 {
                     if (!OwnsFile(row)) return;
                     ExtentExpiryRecord record = new ExtentExpiryRecord { ExtentId = row.Id, ExpiresUtc = DateTime.UtcNow, UpdatedUtc = DateTime.UtcNow };
-                    await _Storage.WriteExpiryRecordAsync(row.StorageLocation, record, ct).ConfigureAwait(false);
+                    await _Storage.For(row).WriteExpiryRecordAsync(row.StorageLocation, record, ct).ConfigureAwait(false);
                 }, token).ConfigureAwait(false);
             }
             catch (Exception ex) when (!(ex is OperationCanceledException))
@@ -213,15 +213,14 @@ namespace PepperX.Core.Services
         /// </summary>
         /// <param name="extent">Row.</param>
         /// <returns>True when the row owns its file.</returns>
-        public static bool OwnsFile(Extent extent)
+        public bool OwnsFile(Extent extent)
         {
             if (extent == null) return false;
             if (String.IsNullOrEmpty(extent.StorageLocation)) return false;
             if (!String.IsNullOrEmpty(extent.FileExtentId)) return false;
             if (extent.ValueType != ValueTypeEnum.String && String.IsNullOrEmpty(extent.SourceExtentId))
             {
-                string name = Path.GetFileNameWithoutExtension(extent.StorageLocation.Replace('\\', '/'));
-                return String.Equals(name, extent.Id, StringComparison.Ordinal);
+                return String.Equals(_Storage.For(extent).ExtentIdOf(extent.StorageLocation), extent.Id, StringComparison.Ordinal);
             }
             return true;
         }
@@ -303,7 +302,7 @@ namespace PepperX.Core.Services
 
         private async Task DestroyFilesAsync(Extent row, CancellationToken token)
         {
-            if (OwnsFile(row)) await _Storage.DeleteAsync(row.StorageLocation, token).ConfigureAwait(false);
+            if (OwnsFile(row)) await _Storage.For(row).DeleteAsync(row.StorageLocation, token).ConfigureAwait(false);
         }
 
         #endregion

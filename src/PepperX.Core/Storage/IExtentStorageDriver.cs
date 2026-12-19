@@ -164,6 +164,20 @@ namespace PepperX.Core.Storage
         }
 
         /// <summary>
+        /// The extent that a location belongs to. The default takes the last segment of the location, without an extension.
+        /// </summary>
+        /// <param name="location">Driver-relative location.</param>
+        /// <returns>Extent identifier, or an empty string when the location names none.</returns>
+        string ExtentIdOf(string location)
+        {
+            if (String.IsNullOrEmpty(location)) return String.Empty;
+            int slash = location.LastIndexOfAny(new char[] { '/', '\\' });
+            string name = slash >= 0 ? location.Substring(slash + 1) : location;
+            int dot = name.IndexOf('.');
+            return dot > 0 ? name.Substring(0, dot) : name;
+        }
+
+        /// <summary>
         /// Write a backup's metadata export (D37), replacing any previous one. The default refuses: only drivers
         /// that keep files hold backups. Added in v0.2.0 with a default implementation.
         /// </summary>
