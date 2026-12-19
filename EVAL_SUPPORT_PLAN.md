@@ -1372,6 +1372,10 @@ Log:
     - The second review found that a `GET /` freed the slots of running requests, because Switchboard's listeners do not count it. Fixed:
       slots without a report are freed only after Switchboard dropped a report, never by or for a request that is not counted, and a
       request that had its slot is not refused later (`WardenTenantShares.RootRequests`, `ListBucketsLoop`, `ListBucketsFlood`, `Counted`).
+    - A tenant that aborted uploads cut every tenant off from the node: Switchboard 7.6.1 can count an upload whose client left as a
+      failure of the node, and ejects it after five in a row. Warden now turns that ejection off (`WardenTenantShares.AbortedUploads`). A
+      node that passes its health check but fails its requests therefore stays in rotation. To use the ejection, Warden would need
+      Switchboard to not count a failed read of the client's body, nor 5xx answers.
   - Open: an attempt over the rate limit on a key without a recent failure has no tenant in its record; a flood on one key can merge the
     attempts of another address on it; callers of a tenant with 20 or more script changes waiting wait when their tenant's share is full;
     the audit queue's bound grows by 300 units for each share that floods at once, two shares per tenant; the throttle counts on each

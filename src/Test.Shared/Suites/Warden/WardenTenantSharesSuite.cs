@@ -49,6 +49,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenTenantShares", "ListBucketsFlood", "Buckets are created and deleted while another tenant floods ListBuckets", ct => ListBucketsFloodAsync(ct)),
                     new TestCaseDescriptor("WardenTenantShares", "Counted", "A listener counts every request that reaches the decision hook, except those that Warden knows it does not", ct => CountedAsync(ct)),
                     new TestCaseDescriptor("WardenTenantShares", "HadSlot", "A request that had its slot is not refused later, even if it was reported finished", _ => HadSlotAsync()),
+                    new TestCaseDescriptor("WardenTenantShares", "AbortedUploads", "A tenant that aborts its uploads does not take the node away from another tenant, on REST, S3, MCP, and RESP", ct => AbortedUploadsAsync(ct)),
                     new TestCaseDescriptor("WardenTenantShares", "S3Refusal", "S3 over the share answers 503 SlowDown in XML, and a refused DeleteBucket or CreateBucket changes nothing", ct => S3RefusalAsync(ct)),
                     new TestCaseDescriptor("WardenTenantShares", "RestAndMcpRefusal", "REST and MCP requests refused over the share created no container and audited no delete", ct => RestAndMcpRefusalAsync(ct)),
                     new TestCaseDescriptor("WardenTenantShares", "RestoreRefusal", "A restore into a new container that is refused over the share, over REST or MCP, does not create it", ct => RestoreRefusalAsync(ct), skipReason: PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"),
@@ -389,6 +390,98 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal(0, wrong.Count, "requests that a listener does not count: " + String.Join("; ", wrong));
                 Check.False(DataPlaneGate.IsCounted("GET", "/") || DataPlaneGate.IsCounted("HEAD", "/") || DataPlaneGate.IsCounted("GET", null) || DataPlaneGate.IsCounted("GET", "//"), "the root is not");
                 Check.True(DataPlaneGate.IsCounted("POST", "/") && DataPlaneGate.IsCounted("GET", "/a"), "others are");
+            }
+        }
+
+        // Switchboard takes an upload whose client left for a failure of the node when the read of the body fails before it
+        // sees that the client is gone, so this only sometimes happens, and the uploads are many.
+        private static async Task AbortedUploadsAsync(CancellationToken ct)
+        {
+            WardenHarnessOptions options = new WardenHarnessOptions { NodeCount = 1, Websockets = false, McpTcp = false };
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                Tenant tenant = await h.TenantAsync("attacker", ct).ConfigureAwait(false);
+                CredentialSecret attacker = await h.CredentialAsync(tenant.Id, "a@attacker.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                Tenant other = await h.TenantAsync("victim", ct).ConfigureAwait(false);
+                CredentialSecret victim = await h.CredentialAsync(other.Id, "b@victim.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                foreach (CredentialSecret who in new CredentialSecret[] { attacker, victim }) Check.Equal(201, (await h.RestAsync(HttpMethod.Put, "/v1.0/containers", WardenHarness.Headers(who), "{\"Name\":\"box\"}", ct).ConfigureAwait(false)).Status, "create box");
+                Uri target = new Uri(h.RestUrl);
+                StringBuilder head = new StringBuilder("PUT /v1.0/containers/box/object?key=cut HTTP/1.1\r\nHost: " + target.Authority + "\r\nContent-Length: 1000000\r\n");
+                foreach (KeyValuePair<string, string> header in WardenHarness.Headers(attacker)) head.Append(header.Key).Append(": ").Append(header.Value).Append("\r\n");
+                byte[] start = Encoding.ASCII.GetBytes(head.Append("\r\n").ToString());
+                Dictionary<string, int> answers = new Dictionary<string, int>(StringComparer.Ordinal);
+                long cut = 0;
+                using (CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                using (AmazonS3Client s3 = h.S3Client(victim))
+                {
+                    List<Task> uploads = new List<Task>();
+                    for (int k = 0; k < 16; k++)
+                    {
+                        uploads.Add(Task.Run(async () =>
+                        {
+                            while (!stop.IsCancellationRequested)
+                            {
+                                try
+                                {
+                                    using (TcpClient tcp = new TcpClient())
+                                    {
+                                        await tcp.ConnectAsync(target.Host, target.Port, CancellationToken.None).ConfigureAwait(false);
+                                        NetworkStream stream = tcp.GetStream();
+                                        await stream.WriteAsync(start, CancellationToken.None).ConfigureAwait(false);
+                                        await stream.WriteAsync(new byte[50000], CancellationToken.None).ConfigureAwait(false);
+                                        await Task.Delay(10, CancellationToken.None).ConfigureAwait(false);
+                                    }
+
+                                    Interlocked.Increment(ref cut);
+                                }
+                                catch (Exception e) when (e is IOException || e is SocketException)
+                                {
+                                    // Answered and closed before the upload was cut.
+                                }
+                            }
+                        }));
+                    }
+
+                    while (Interlocked.Read(ref cut) < 1500)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        Add(answers, "REST " + (await h.RestAsync(HttpMethod.Get, "/v1.0/containers/box/object?key=none", WardenHarness.Headers(victim), null, ct).ConfigureAwait(false)).Status);
+                        Add(answers, "S3 " + await S3AnswerAsync(() => s3.GetObjectAsync("box", "none", ct)).ConfigureAwait(false));
+                        Add(answers, "MCP " + (await h.Mcp(WardenHarness.Headers(victim)).InitializeAsync(ct).ConfigureAwait(false)).Status);
+                        Add(answers, "RESP " + await RespAnswerAsync(h, victim, ct).ConfigureAwait(false));
+                    }
+
+                    await stop.CancelAsync().ConfigureAwait(false);
+                    await Task.WhenAll(uploads).ConfigureAwait(false);
+                }
+
+                List<string> seen = new List<string>(answers.Keys);
+                seen.Sort(StringComparer.Ordinal);
+                Check.Equal("MCP 200, RESP ok, REST 404, S3 404 NoSuchKey", String.Join(", ", seen), "the other tenant's answers during " + cut + " cut uploads");
+                foreach (OriginServer origin in SwitchboardSettingsBuilder.Configuration(h.Settings).Origins) Check.Equal(0, origin.MaxFailures, origin.Identifier + ": no ejection after failed requests");
+            }
+        }
+
+        private static void Add(Dictionary<string, int> counts, string key)
+        {
+            counts[key] = counts.TryGetValue(key, out int count) ? count + 1 : 1;
+        }
+
+        // A new session, which needs a connection to the node.
+        private static async Task<string> RespAnswerAsync(WardenHarness h, CredentialSecret who, CancellationToken ct)
+        {
+            try
+            {
+                using (RespPushClient client = await h.RespAsync(ct).ConfigureAwait(false))
+                {
+                    string signedIn = await client.CommandAsync("AUTH", who.Credential.AccessKey, who.SecretKey).ConfigureAwait(false);
+                    string exists = await client.CommandAsync("EXISTS", "none").ConfigureAwait(false);
+                    return signedIn.StartsWith("+OK", StringComparison.Ordinal) && !exists.StartsWith('-') ? "ok" : signedIn.Trim() + " " + exists.Trim();
+                }
+            }
+            catch (Exception e) when (e is IOException || e is SocketException)
+            {
+                return "closed";
             }
         }
 

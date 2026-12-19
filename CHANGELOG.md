@@ -112,6 +112,9 @@ filled in as each item lands.
   over HTTP; a further request of it waits up to 2 seconds, then gets `429`, over S3 `503 SlowDown`. `backend.tenantShare` sets the share
   as a fraction, a number of requests, or 0 for no limit. With the default, two tenants together can still use every request; a smaller
   share, such as 0.25, prevents that. 0.3.0 has this fault.
+- **PepperX.Warden: one tenant could cut all tenants off from a node by aborting uploads.** After five such uploads in a row Warden sent
+  the node nothing for up to 5 minutes, on every surface, and answered `502`. Now only the health checks take a node out of rotation.
+  0.3.0 has this fault.
 
 ### Fixed
 

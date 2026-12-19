@@ -262,6 +262,11 @@ namespace PepperX.Warden.Server.DataPlane
                 origin.HealthCheckRules.TimeoutMs = Math.Min(origin.HealthCheckRules.TimeoutMs, backend.HealthCheckIntervalMs);
             }
 
+            // Only the health checks take a node out of rotation. Switchboard would also do so after 5 failed requests in a row,
+            // for 30 seconds to 5 minutes, and a tenant can cause those: an upload whose client leaves can count as a failure
+            // of the node, and so does a 5xx answer. Every surface follows the REST origin, so all tenants lost the node.
+            origin.MaxFailures = 0;
+
             // For a TCP origin the limit counts open connections (Switchboard's default is 10 per node).
             origin.MaxParallelRequests = type == OriginTypeEnum.Http ? backend.MaxParallelRequests : backend.MaxTcpConnections;
 
