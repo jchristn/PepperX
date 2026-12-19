@@ -4,13 +4,14 @@
 
 # PepperX
 
-> **Alpha, v0.3.0.** Interfaces, the database schema, and on-disk formats may change between releases.
+> **Alpha, v0.4.0.** Interfaces, the database schema, and on-disk formats may change between releases.
 
 A key-value store with native Redis data types and searchable metadata, reachable over five protocols
 at once: REST, S3, Redis RESP, WebSockets, and MCP. Values are strings or any Redis
 type: hashes, lists, sets, sorted sets, streams, geospatial indexes, HyperLogLog, JSON documents,
 Bloom and Cuckoo filters, Count-min sketches, Top-K, t-digest, time series, and vector sets, plus the
-Query Engine (`FT.*`). RESP adds transactions, pub/sub, keyspace notifications, and blocking commands;
+Query Engine (`FT.*`). RESP adds transactions, pub/sub, keyspace notifications, blocking commands, and, from v0.4.0,
+[Lua scripts and functions](https://github.com/jchristn/PepperX/blob/main/docs/SCRIPTING.md);
 REST, WebSockets, and MCP read and write every type as JSON. A container can keep the history of its
 objects with versioning, which follows Amazon S3's model on S3 and works the same way on the other
 protocols ([VERSIONING.md](https://github.com/jchristn/PepperX/blob/main/docs/VERSIONING.md)).
@@ -18,9 +19,8 @@ protocols ([VERSIONING.md](https://github.com/jchristn/PepperX/blob/main/docs/VE
 The S3 port is built for the AWS CLI and SDKs at their default settings: downloads stream at any size, `Content-MD5`
 and the flexible checksums are verified and returned, conditional reads and writes work, objects keep `x-amz-meta-*`
 user metadata and their content headers, and presigned URLs, browser POST uploads, and virtual-hosted addressing are
-supported ([S3_API.md](https://github.com/jchristn/PepperX/blob/main/docs/S3_API.md)). The `v0.3.0` images were
-last republished on 2026-12-17, with security fixes for PepperX.Warden; if you pulled them earlier, see
-[Upgrading](#upgrading-from-020-or-from-the-first-030-images).
+supported ([S3_API.md](https://github.com/jchristn/PepperX/blob/main/docs/S3_API.md)). If you run an
+earlier version, read [Upgrading to 0.4.0](#upgrading-to-040) before you pull.
 
 The server image runs in one of two modes:
 
@@ -49,7 +49,7 @@ the internet.
 | `jchristn77/pepperx-warden` | PepperX.Warden: authentication, tenants, and access control in front of the nodes ([below](#pepperxwarden)) |
 | `jchristn77/pepperx-warden-dashboard` | The Warden dashboard (static, served by nginx) |
 
-Tags: `v0.3.0` for a pinned version, `latest` for the newest build. Pin the version in anything you
+Tags: `v0.4.0` for a pinned version, `latest` for the newest build. Pin the version in anything you
 depend on: this is alpha software, and `latest` will move under you.
 
 All four images are multi-architecture: `linux/amd64` and `linux/arm64/v8`, so they run on Intel/AMD
@@ -80,7 +80,7 @@ services:
       retries: 20
 
   pepperx:
-    image: jchristn77/pepperx-server:v0.3.0
+    image: jchristn77/pepperx-server:v0.4.0
     depends_on:
       postgres: { condition: service_healthy }
     ports:
@@ -95,7 +95,7 @@ services:
       - extent-data:/app/data/extents
 
   dashboard:
-    image: jchristn77/pepperx-dashboard:v0.3.0
+    image: jchristn77/pepperx-dashboard:v0.4.0
     environment:
       # Pre-filled on the connect screen. Resolved by the browser, not the container.
       PEPPERX_SERVER_URL: http://127.0.0.1:8000
@@ -131,7 +131,7 @@ name: pepperx-memory
 
 services:
   pepperx:
-    image: jchristn77/pepperx-server:v0.3.0
+    image: jchristn77/pepperx-server:v0.4.0
     mem_limit: 2g
     environment:
       PEPPERX_MODE: Memory
@@ -147,7 +147,7 @@ services:
       - ./memory.json:/app/pepperx.json:ro
 
   dashboard:
-    image: jchristn77/pepperx-dashboard:v0.3.0
+    image: jchristn77/pepperx-dashboard:v0.4.0
     environment:
       PEPPERX_SERVER_URL: http://127.0.0.1:8000
     ports:
@@ -260,11 +260,13 @@ All are configurable in `pepperx.json`; these are the defaults.
 
 ## Upgrading to 0.4.0
 
-Copy the volumes, stop every Durable node, then start every node on `v0.4.0`. The first one applies schema migrations 11 to 13 (Lua
-scripts and function libraries). Let applications use scripts only when every node runs `v0.4.0`. See
+Copy the PostgreSQL and extent volumes (there is no downgrade), stop every Durable node, then start every node on `v0.4.0`. The first
+one applies the schema migrations that the database lacks: 11 to 13 (Lua scripts and function libraries), and 14 to 17 if it has not been
+opened by the `v0.3.0` images of 2026-12-18. You can upgrade from 0.2.0 directly; migrations 8 to 10 then run as well, and the notes on
+0.3.0 below apply too. Do not start an older image on the database afterwards. Memory mode needs no migration. Let applications use scripts only when every node runs `v0.4.0`. See
 [Upgrading to 0.4.0](https://github.com/jchristn/PepperX/blob/main/docs/OPERATIONS.md#upgrading-to-040).
 
-## Upgrading from 0.2.0, or from the first 0.3.0 images
+## Upgrading to 0.3.0, or from its first images
 
 Stop every Durable node, then start every node on `v0.3.0`; do not run different images against the same
 database. The first node to start applies schema migrations 8 (object versioning), 9 (object
@@ -354,8 +356,8 @@ deployment exposes (REST, S3, WebSockets, MCP over HTTP and TCP, and RESP), auth
 one tenant, checks it against that tenant's roles, and rewrites container names so tenants never see each other's
 data. The nodes behind it are the ordinary `pepperx-server` image in Durable mode, with no ports published.
 
-> **New in v0.3.0.** Warden ships for the first time in this release. Run it with `pepperx-server` v0.3.0 or
-> later behind it: earlier nodes lack the changes Warden needs.
+> **Available from v0.3.0.** Run Warden and its nodes on the same version. The nodes need v0.3.0 or
+> later: earlier ones lack the changes Warden needs.
 
 Run it with the repository's `docker/compose.warden.yaml`, which wires an edge Switchboard, two Warden replicas,
 two nodes, and PostgreSQL together. The image itself is small to describe:

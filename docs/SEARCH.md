@@ -517,7 +517,7 @@ read.
 
 ## Differences from Redis
 
-These are the known differences in 0.3.0. Everything not listed here is intended to match Redis
+These are the known differences in 0.4.0. Everything not listed here is intended to match Redis
 8.12.1, and the parity suites check it.
 
 - **Indexes are per container.** Redis indexes are server-wide and cover database 0. In PepperX an

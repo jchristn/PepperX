@@ -19,10 +19,9 @@
 | [`jchristn77/pepperx-server`](https://hub.docker.com/r/jchristn77/pepperx-server) | A PepperX node | REST 8000, S3 8001, WebSockets 8002, MCP 8003 (HTTP) and 8004 (TCP), RESP 6379 |
 | [`jchristn77/pepperx-dashboard`](https://hub.docker.com/r/jchristn77/pepperx-dashboard) | The PepperX admin dashboard (React, served by nginx) | 80 |
 
-The current release is **v0.3.0 (alpha)**, which adds object versioning, PepperX.Warden, and an S3 port that behaves
-like Amazon S3 for everyday clients. The `v0.3.0` images were last republished on 2026-12-16; if you pulled them
-before, pull again (a Warden before its nodes) and read the
-[upgrade notes](https://github.com/jchristn/PepperX/blob/main/CHANGELOG.md#030---2026-12-13). The release is covered by
+The current release is **v0.4.0 (alpha)**, which adds Lua scripts and functions (`EVAL`, `EVALSHA`, `SCRIPT`, `FCALL`,
+`FUNCTION`) in both modes. It changes the database schema, so stop every Durable node before the first v0.4.0 node
+starts, and read the [upgrade notes](https://github.com/jchristn/PepperX/blob/main/CHANGELOG.md#040---2026-12-18) first. The release is covered by
 more than 7,000 backend test cases, by Redis parity scripts run against a real Redis 8.12.1, and by an S3 client
 matrix (the AWS CLI, boto3, the AWS SDK for JavaScript v3, rclone, s3cmd, and the MinIO client), but it has not run in
 production yet. Interfaces, the database schema, and
@@ -159,10 +158,10 @@ docker run -d --name pepperx \
   -p 127.0.0.1:8000:8000 -p 127.0.0.1:8001:8001 -p 127.0.0.1:8002:8002 \
   -p 127.0.0.1:8003:8003 -p 127.0.0.1:8004:8004 -p 127.0.0.1:6379:6379 \
   -v "$PWD/memory.json:/app/pepperx.json:ro" \
-  jchristn77/pepperx-server:v0.3.0
+  jchristn77/pepperx-server:v0.4.0
 
 curl http://127.0.0.1:8000/v1.0/api/health
-# {"Status":"Healthy","Product":"PepperX","Version":"0.3.0","Mode":"Memory"}
+# {"Status":"Healthy","Product":"PepperX","Version":"0.4.0","Mode":"Memory"}
 ```
 
 Store an object with labels and tags, read it back, and find it by its metadata:
@@ -200,7 +199,7 @@ curl 'http://127.0.0.1:8000/v1.0/containers/resp0/object?key=session:42'   # Red
 ```bash
 docker run -d --name pepperx-dashboard -p 127.0.0.1:3000:80 \
   -e PEPPERX_SERVER_URL=http://127.0.0.1:8000 \
-  jchristn77/pepperx-dashboard:v0.3.0
+  jchristn77/pepperx-dashboard:v0.4.0
 ```
 
 Open http://127.0.0.1:3000. `PEPPERX_SERVER_URL` is the node's REST address as your browser sees it. There is no
@@ -219,7 +218,7 @@ docker run -d --name pepperx \
   -v "$PWD/pepperx.json:/app/pepperx.json" \
   -v pepperx-extents:/app/data/extents \
   -e PEPPERX_DB_HOSTNAME=postgres -e PEPPERX_DB_USERNAME=pepperx -e PEPPERX_DB_PASSWORD=change-me \
-  jchristn77/pepperx-server:v0.3.0
+  jchristn77/pepperx-server:v0.4.0
 ```
 
 Example settings files are in [`docker/config/`](https://github.com/jchristn/PepperX/tree/main/docker/config), and

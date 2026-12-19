@@ -4,7 +4,7 @@ All notable changes to PepperX are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.4.0] - Unreleased
+## [0.4.0] - 2026-12-18
 
 PepperX 0.4.0 adds **Lua scripting and functions** (`EVAL`, `EVALSHA`, `SCRIPT`, `FCALL`, `FUNCTION`) over RESP, in
 Memory and Durable mode. The design, the progress, and the evidence are in `archive/EVAL_SUPPORT_PLAN.md`.
@@ -2243,7 +2243,7 @@ All five share one namespace: an object written over any protocol is readable ov
 PepperX is unauthenticated by design. It is backend infrastructure meant to sit behind a service
 that performs its own access control. See [Security](README.md#security) before deploying.
 
-[0.4.0]: https://github.com/jchristn/PepperX/compare/v0.3.0...HEAD
+[0.4.0]: https://github.com/jchristn/PepperX/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jchristn/PepperX/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jchristn/PepperX/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/jchristn/PepperX/compare/v0.1.3...v0.1.4

@@ -7,7 +7,7 @@
   **A protocol-agnostic storage backend: key-value storage with native Redis data types and searchable metadata, reachable over REST, S3, Redis RESP, WebSockets, and MCP from one namespace, in a durable multi-node mode or a single-node in-memory mode.**
 
   [![Status](https://img.shields.io/badge/status-alpha-orange)](#status)
-  [![Version](https://img.shields.io/badge/version-0.3.0-blue)](CHANGELOG.md)
+  [![Version](https://img.shields.io/badge/version-0.4.0-blue)](CHANGELOG.md)
   [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE.md)
   [![.NET](https://img.shields.io/badge/.NET-10.0-512BD4)](https://dotnet.microsoft.com/)
 
@@ -17,13 +17,17 @@
 
 ## Status
 
-**Alpha, v0.3.0.** Everything documented here works and is covered by tests: more than 7,000 backend test
+**Alpha, v0.4.0.** Everything documented here works and is covered by tests: more than 7,000 backend test
 cases on the console runner, with the same suites run by xUnit and NUnit, on .NET 10, plus Redis parity scripts
 that compare replies with a real Redis 8.12.1, and an S3 client matrix (the AWS CLI, boto3, the AWS SDK for
 JavaScript v3, rclone, s3cmd, and the MinIO client; AWSSDK.S3 runs in the suites). It has not been run in
 production. Interfaces, the database schema, and the on-disk extent format may change before 1.0. Pin your versions.
 
-PepperX.Warden, the authentication and multi-tenancy layer described below, ships for the first time in 0.3.0,
+0.4.0 adds Lua scripts and functions (`EVAL`, `FCALL`) in both modes ([SCRIPTING.md](docs/SCRIPTING.md),
+[CHANGELOG](CHANGELOG.md#040---2026-12-18)). It changes the database schema: stop every Durable node
+[before you upgrade](docs/OPERATIONS.md#upgrading-to-040).
+
+PepperX.Warden, the authentication and multi-tenancy layer described below, shipped for the first time in 0.3.0,
 together with object versioning and a much closer match to Amazon S3: streaming downloads, conditional requests,
 checksums, user metadata, virtual-hosted addressing, presigned URLs and POST uploads, and verified chunk signatures
 ([CHANGELOG](CHANGELOG.md#030---2026-12-13)). Some S3 answers changed on purpose in that release; read the CHANGELOG
@@ -496,7 +500,7 @@ A single node in your own setup, for example a Memory-mode node published only o
 docker run -d --name pepperx \
   -p 127.0.0.1:8000:8000 -p 127.0.0.1:8001:8001 -p 127.0.0.1:8003:8003 -p 127.0.0.1:6379:6379 \
   -v "$PWD/config/memory.json:/app/pepperx.json:ro" \
-  jchristn77/pepperx-server:v0.3.0
+  jchristn77/pepperx-server:v0.4.0
 ```
 
 **A single Durable node is a supported production configuration.** Everything works the same: every
@@ -524,8 +528,7 @@ replicas, in front of two Durable-mode PepperX nodes, with PostgreSQL holding th
 databases, the Warden dashboard, and the telemetry profile. The nodes publish nothing: in this stack PepperX is
 reachable only through Warden.
 
-The stack pulls the `v0.3.0` images of Warden, its dashboard, and the PepperX server, the first release with
-Warden:
+The stack pulls the `v0.4.0` images of Warden, its dashboard, and the PepperX server:
 
 ```bash
 docker compose -f compose.warden.yaml up -d

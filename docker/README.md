@@ -253,13 +253,13 @@ and still has no authentication: `compose.yaml` and `compose.memory.yaml` keep w
 ships as container images and compose files only; there are no native installers. [docs/WARDEN.md](../docs/WARDEN.md)
 describes Warden itself.
 
-> **New in 0.3.0.** All six data planes, the management API, and the dashboard work, and the stack starts,
+> **Available from 0.3.0.** All six data planes, the management API, and the dashboard work, and the stack starts,
 > seeds, and reports ready. The failover drills have been run: [results](../docs/WARDEN.md#failover-drills).
 
 ### Warden images
 
 The stack pulls `jchristn77/pepperx-warden`, `jchristn77/pepperx-warden-dashboard`, and `jchristn77/pepperx-server`
-at `WARDEN_VERSION` and `WARDEN_NODE_VERSION` (`v0.3.0`, the first release with Warden; the nodes need 0.3.0 or
+at `WARDEN_VERSION` and `WARDEN_NODE_VERSION` (`v0.4.0`; the nodes need 0.3.0 or
 later). To run your own build instead, build the images from this repository and point the stack at them:
 
 ```bash
@@ -408,9 +408,9 @@ certificate and key; see [docs/WARDEN.md](../docs/WARDEN.md)), before using real
 |---|---|---|
 | `WARDEN_PROJECT_NAME` | `pepperx-warden` | Compose project and network name; prefixes containers and volumes |
 | `WARDEN_REPLICAS`, `WARDEN_NODES` | `2`, `2` | `--scale warden=N --scale node=M` changes them at run time |
-| `WARDEN_VERSION` | `v0.3.0` | Tag of `pepperx-warden` and `pepperx-warden-dashboard` (`local` for a local build) |
+| `WARDEN_VERSION` | `v0.4.0` | Tag of `pepperx-warden` and `pepperx-warden-dashboard` (`local` for a local build) |
 | `WARDEN_IMAGE`, `WARDEN_DASHBOARD_IMAGE` | `jchristn77/pepperx-warden`, `jchristn77/pepperx-warden-dashboard` | Image repositories, for running a local build |
-| `WARDEN_NODE_IMAGE`, `WARDEN_NODE_VERSION` | `jchristn77/pepperx-server`, `v0.3.0` | The nodes behind Warden; they need a server of version 0.3.0 or later ([Warden images](#warden-images)) |
+| `WARDEN_NODE_IMAGE`, `WARDEN_NODE_VERSION` | `jchristn77/pepperx-server`, `v0.4.0` | The nodes behind Warden; they need a server of version 0.3.0 or later ([Warden images](#warden-images)) |
 | `WARDEN_TOKEN_KEY`, `WARDEN_SECRET_KEY` | development keys | Base64 of 32 bytes each; see the credentials above |
 | `WARDEN_ADMIN_API_KEY` | `pepperx-warden-dev-admin-key-not-for-production` | Sent as `x-api-key` on the management API. Empty for none |
 | `WARDEN_OTLP_ENDPOINT` | `http://otel-collector:4317` | Where Warden sends metrics and traces; empty turns export off |
