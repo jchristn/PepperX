@@ -559,6 +559,7 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal(503, limited.StatusCode, "rate limited");
                 Check.Equal(S3ErrorCodes.SlowDown, limited.ErrorCode, "SlowDown");
                 Check.True(limited.RetryAfterSeconds != null, "Retry-After");
+                Check.True((await Run(f, options, Header(signedOnly.Credential.AccessKey, signedOnly.SecretKey, t0), "10.2.0.2").ConfigureAwait(false)).IsAuthenticated, "the key from another address");
             }
         }
 

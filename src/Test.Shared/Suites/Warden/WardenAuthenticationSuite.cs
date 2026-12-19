@@ -424,6 +424,35 @@ namespace Test.Shared.Suites.Warden
             f.Now = f.Now.AddSeconds(61);
             TokenResult after = await limited.IssueTokenAsync(PasswordRequest("user@example.com", _Password, tenant.Id, "10.0.0.9"), new RequestContext()).ConfigureAwait(false);
             Check.NotNull(after.Issue, "allowed again after the window");
+
+            // An access key is in every presigned URL: failures from one address do not shut it out elsewhere, nor end its open connections.
+            User keyOwner = await f.Identity.UserAsync(tenant.Id, "keys@example.com").ConfigureAwait(false);
+            CredentialSecret key = await f.CredentialAsync(tenant.Id, keyOwner.Id, AuthModeEnum.Hybrid).ConfigureAwait(false);
+            for (int i = 0; i < 5; i++)
+            {
+                AuthenticationOutcome guess = await limited.AuthenticateAsync(KeyRequest(key.Credential.AccessKey, "secret_wrong", "10.0.0.66"), new RequestContext()).ConfigureAwait(false);
+                Check.Equal(i < 3 ? 401 : 429, guess.StatusCode, "guess " + i);
+            }
+
+            AuthenticationRequest right = KeyRequest(key.Credential.AccessKey, key.SecretKey, "10.0.0.66");
+            Check.Equal(429, (await limited.AuthenticateAsync(right, new RequestContext()).ConfigureAwait(false)).StatusCode, "the address that failed stays limited");
+            Check.True((await limited.RecheckAsync(right, new RequestContext()).ConfigureAwait(false)).Continue, "an open connection from that address goes on");
+            Check.True((await limited.AuthenticateAsync(KeyRequest(key.Credential.AccessKey, key.SecretKey, "10.0.0.7"), new RequestContext()).ConfigureAwait(false)).Continue, "the key from another address");
+            Check.Equal(401, (await limited.RecheckAsync(KeyRequest(key.Credential.AccessKey, "secret_wrong", "10.0.0.7"), new RequestContext()).ConfigureAwait(false)).StatusCode, "a recheck still needs the secret");
+
+            // Without an address the key is all there is to count by.
+            for (int i = 0; i < 4; i++)
+            {
+                AuthenticationOutcome guess = await limited.AuthenticateAsync(KeyRequest(key.Credential.AccessKey, "secret_wrong", null), new RequestContext()).ConfigureAwait(false);
+                Check.Equal(i < 3 ? 401 : 429, guess.StatusCode, "guess without an address " + i);
+            }
+        }
+
+        private static AuthenticationRequest KeyRequest(string accessKey, string secret, string? sourceIp)
+        {
+            AuthenticationRequest request = WardenAuthFixture.Request(ProtocolEnum.Rest, "x-access-key", accessKey, "x-secret-key", secret);
+            request.SourceIp = sourceIp;
+            return request;
         }
 
         private static async Task TlsRuleAsync(WardenAuthFixture f)

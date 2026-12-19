@@ -165,6 +165,7 @@ namespace Test.Shared.Suites.Warden
                     string info = await c.CommandAsync("INFO").ConfigureAwait(false);
                     Check.True(info.Contains("pepperx_warden:1", StringComparison.Ordinal), "INFO is Warden's: " + info);
                     Check.True(info.Contains("redis_version:", StringComparison.Ordinal) && info.Contains("role:master", StringComparison.Ordinal), "INFO has the fields clients read");
+                    Check.True(info.Contains("\r\nos:PepperX.Warden\r\n", StringComparison.Ordinal), "INFO has os, or Redisson misreads the messages of its scripts");
                     Check.False(info.Contains("used_memory", StringComparison.Ordinal) || info.Contains("connected_clients:2", StringComparison.Ordinal), "INFO has no node-wide figures");
                     string server = await c.CommandAsync("INFO", "server").ConfigureAwait(false);
                     Check.False(server.Contains("# Replication", StringComparison.Ordinal), "INFO server is one section");
@@ -310,6 +311,27 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal("+QUEUED\r\n", await c.CommandAsync("SET", "t", "9").ConfigureAwait(false), "queued");
                     Check.Equal("+OK\r\n", await c.CommandAsync("DISCARD").ConfigureAwait(false), "DISCARD");
                     Check.Equal("$1\r\n2\r\n", await c.CommandAsync("GET", "t").ConfigureAwait(false), "discarded");
+
+                    // StackExchange.Redis queues a SELECT of its own database after each script of a transaction.
+                    Check.Equal("+OK\r\n", await c.CommandAsync("SELECT", "3").ConfigureAwait(false), "SELECT 3");
+                    Check.Equal("+OK\r\n", await c.CommandAsync("MULTI").ConfigureAwait(false), "MULTI with SELECT");
+                    Check.Equal("+QUEUED\r\n", await c.CommandAsync("SET", "t", "three").ConfigureAwait(false), "queued before SELECT");
+                    Check.Equal("+QUEUED\r\n", await c.CommandAsync("SELECT", "3").ConfigureAwait(false), "SELECT of the same database");
+                    Check.Equal("+QUEUED\r\n", await c.CommandAsync("GET", "t").ConfigureAwait(false), "queued after SELECT");
+                    Check.Equal("*3\r\n+OK\r\n+OK\r\n$5\r\nthree\r\n", await c.CommandAsync("EXEC").ConfigureAwait(false), "EXEC with SELECT");
+                    foreach (string[] other in new string[][] { new string[] { "SELECT", "0" }, new string[] { "SELECT", "99" }, new string[] { "SELECT", "x" }, new string[] { "SELECT" }, new string[] { "PEPPERX.SELECT", "resp0" } })
+                    {
+                        string text = String.Join(' ', other) + " in MULTI";
+                        Check.Equal("+OK\r\n", await c.CommandAsync("MULTI").ConfigureAwait(false), "MULTI before " + text);
+                        Check.True((await c.CommandAsync(other).ConfigureAwait(false)).StartsWith("-ERR Command not allowed", StringComparison.Ordinal), text);
+                        Check.Equal("-EXECABORT Transaction discarded because of previous errors.\r\n", await c.CommandAsync("EXEC").ConfigureAwait(false), "EXEC after " + text);
+                        Check.Equal("$5\r\nthree\r\n", await c.CommandAsync("GET", "t").ConfigureAwait(false), "still in database 3 after " + text);
+                    }
+
+                    Check.Equal("+OK\r\n", await c.CommandAsync("PEPPERX.SELECT", "resp3").ConfigureAwait(false), "selected by name");
+                    Check.Equal("+OK\r\n", await c.CommandAsync("MULTI").ConfigureAwait(false), "MULTI with a name selected");
+                    Check.True((await c.CommandAsync("SELECT", "3").ConfigureAwait(false)).StartsWith("-ERR Command not allowed", StringComparison.Ordinal), "a name is not a number");
+                    Check.Equal("+OK\r\n", await c.CommandAsync("DISCARD").ConfigureAwait(false), "DISCARD after the refusal");
                 }
 
                 using (RespPushClient v = await f.AuthenticatedAsync(await f.TokenAsync(tenant.Id, viewer.Email).ConfigureAwait(false)).ConfigureAwait(false))

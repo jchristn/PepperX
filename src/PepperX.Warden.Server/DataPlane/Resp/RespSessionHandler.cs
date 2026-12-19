@@ -422,6 +422,13 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 return true;
             }
 
+            if (_InMulti && _Target != null && KeepsDatabase(args))
+            {
+                WriteSelect(_Target.BackendName);
+                Enqueue(RespReplyActionEnum.Relay, 1, 0);
+                return true;
+            }
+
             if (_InMulti && RefusedInMulti(args))
             {
                 _MultiDirty = true;
@@ -1204,6 +1211,13 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             _MultiDirty = false;
             _QueuedScopes.Clear();
             return ForgetQueuedScriptsAsync(outcome, token);
+        }
+
+        // A SELECT of the database that is selected already changes nothing, so it may be queued. StackExchange.Redis sends
+        // one after each script of a transaction, because a script may have selected another database.
+        private bool KeepsDatabase(List<byte[]> args)
+        {
+            return args.Count == 2 && RespAscii.Is(args[0], "select") && RespAscii.TryParseInt64(args[1], out long index) && index >= 0 && index == _SelectedIndex;
         }
 
         private bool RefusedInMulti(List<byte[]> args)

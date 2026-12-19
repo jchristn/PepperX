@@ -133,7 +133,7 @@ namespace PepperX.Warden.Core.Services
             DateTime now = _Clock();
             lock (entry)
             {
-                return entry.Throttled && now < entry.UntilUtc;
+                return entry.Throttled && !IsOver(entry, now);
             }
         }
 
@@ -150,7 +150,7 @@ namespace PepperX.Warden.Core.Services
             DateTime now = _Clock();
             lock (entry)
             {
-                if (!entry.Throttled || now >= entry.UntilUtc) return null;
+                if (!entry.Throttled || IsOver(entry, now)) return null;
                 if (entry.Skipped == 0)
                 {
                     entry.FirstUtc = now;
@@ -180,7 +180,7 @@ namespace PepperX.Warden.Core.Services
                 {
                     if (entry.Throttled)
                     {
-                        if (now >= entry.UntilUtc)
+                        if (IsOver(entry, now))
                         {
                             AuditRecord? ended = End(entry);
                             if (ended != null) records.Add(ended);
@@ -204,6 +204,12 @@ namespace PepperX.Warden.Core.Services
             if (_Callers.IsEmpty) Stop();
         }
 
+        // A throttle that would last longer than its period was set before the clock was turned back.
+        private bool IsOver(CallerThrottleEntry entry, DateTime now)
+        {
+            return now >= entry.UntilUtc || entry.UntilUtc - now > _Options.Period;
+        }
+
         // False when the entry was forgotten meanwhile: the refusal belongs on a new one.
         private bool Count(CallerThrottleEntry entry, out AuditRecord? ended)
         {
@@ -214,7 +220,7 @@ namespace PepperX.Warden.Core.Services
                 if (entry.Removed) return false;
                 if (entry.Throttled)
                 {
-                    if (now < entry.UntilUtc) return true;
+                    if (!IsOver(entry, now)) return true;
                     ended = End(entry);
                 }
 

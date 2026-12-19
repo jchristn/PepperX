@@ -254,6 +254,9 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                     Line(sb, "redis_git_dirty", "0");
                     Line(sb, "redis_build_id", "0");
                     Line(sb, "redis_mode", "standalone");
+
+                    // Redisson takes a server without this line for Windows and then misreads the messages of its scripts.
+                    Line(sb, "os", "PepperX.Warden");
                     Line(sb, "arch_bits", "64");
                     Line(sb, "multiplexing_api", "dotnet");
                     Line(sb, "tcp_port", tcpPort.ToString(CultureInfo.InvariantCulture));

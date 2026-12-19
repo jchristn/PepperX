@@ -76,6 +76,11 @@ with `deadlock detected` while such a node writes, and such a node removes chang
   sign-in limits count an IPv6 address with its /64 network.
 - Warden, RESP: commands that read or write keys no longer wait for the answer to the `MULTI`, `EXEC`, or `DISCARD` before them, so a
   pipeline of transactions does not cost a round trip for each.
+- **Warden: failed sign-ins no longer lock an access key out everywhere.** Anyone who had seen an access key, for example in a presigned
+  URL, could shut it out on every replica with ten bad requests. Failures count per client address and per email now, and per access key
+  only when the address is unknown. Open connections are no longer closed because of the failures of others.
+- Warden, RESP: a `SELECT` of the database that the connection is on already is allowed inside `MULTI`. StackExchange.Redis sends one after
+  each script of a transaction, which was refused. `INFO` has an `os` line, without which Redisson misread the events of its map caches.
 - Warden, RESP: `EXEC` checks every queued command again. If one is no longer permitted, nothing runs and the answer is `-EXECABORT`.
 - Fewer round trips to PostgreSQL inside `MULTI`/`EXEC` in Durable mode.
 - **Durable mode: scripts take less time.** With BullMQ 6.7.15, which spends most of its time in scripts, and the old and the new build

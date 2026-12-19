@@ -434,7 +434,7 @@ seeing other tenants:
 
 | Command | Warden's answer |
 |---------|-----------------|
-| `INFO [section ...]` | `server` (Redis-compatible version, `pepperx_warden:1`), `clients` (this connection), `replication` (`role:master`), `modules`, `cluster` (`cluster_enabled:0`), and an empty `keyspace`. No memory, CPU, or statistics. |
+| `INFO [section ...]` | `server` (Redis-compatible version, `os:PepperX.Warden`, `pepperx_warden:1`), `clients` (this connection), `replication` (`role:master`), `modules`, `cluster` (`cluster_enabled:0`), and an empty `keyspace`. No memory, CPU, or statistics. |
 | `CONFIG GET <pattern ...>` | `databases`, `replica-read-only`, `slave-read-only`, and `timeout`; anything else is an empty reply. |
 | `CLIENT LIST` | This connection only. `CLIENT LIST ID` lists it only when its ID is named. |
 | `CLIENT INFO` | This connection, with the database number rather than the node's container name. |
@@ -459,7 +459,9 @@ run answers `-NOPERM ...` at once, and the following `EXEC` answers
 `-EXECABORT Transaction discarded because of previous errors.` without running anything, as Redis does for a
 command rejected while queuing. `SELECT`, `PEPPERX.SELECT`, `AUTH`, `HELLO`, the subscribe and unsubscribe
 commands, `PUBSUB`, and (for tenants) the commands Warden answers itself are not allowed inside `MULTI`: each
-answers `-ERR Command not allowed inside a transaction through Warden` and aborts the transaction the same way.
+answers `-ERR Command not allowed inside a transaction through Warden` and aborts the transaction the same way. Only a
+`SELECT` of the database that the connection is on already is queued, because StackExchange.Redis sends one after each
+script of a transaction.
 
 ### Blocking commands and draining
 

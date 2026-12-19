@@ -464,6 +464,12 @@ namespace Test.Shared.Suites.Warden
             Check.True(urls.Check(Delegated("10.0.0.7")) == null, "the URL from another address");
             Check.True(urls.Check(Denied("ten_x", "crd_loud", 1)) == null, "the key itself");
 
+            // A clock that is turned back does not make a throttle last longer than its period.
+            now = now.AddHours(-1);
+            Check.True(urls.Check(Delegated("10.0.0.66")) == null && !urls.IsThrottled(CallerThrottle.Key(Delegated("10.0.0.66"))), "over after the clock was turned back");
+            urls.Sweep();
+            Check.True(urls.Callers == 0 && !urls.IsThrottling, "forgotten after the clock was turned back");
+
             // Off.
             CallerThrottle off = new CallerThrottle(new CallerThrottleOptions { Refusals = 0 }, r => emitted.Add(r), () => now);
             for (int i = 0; i < 1000; i++) off.Refused(Denied("ten_x", "crd_loud", i));

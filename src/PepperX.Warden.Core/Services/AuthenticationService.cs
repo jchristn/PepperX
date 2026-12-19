@@ -114,7 +114,8 @@ namespace PepperX.Warden.Core.Services
         /// <summary>
         /// Authenticate the credentials of an open connection again, as
         /// <see cref="AuthenticateAsync(AuthenticationRequest, RequestContext, CancellationToken)"/> does, but without the
-        /// throttle of callers refused too often: a recheck is not a request of the caller.
+        /// limit on failed attempts and the throttle of callers refused too often: a recheck is not a request of the caller, so
+        /// the failures of others must not close the connection.
         /// </summary>
         /// <param name="request">Request the connection was authenticated with.</param>
         /// <param name="context">Context to fill.</param>
@@ -129,7 +130,7 @@ namespace PepperX.Warden.Core.Services
         {
             ArgumentNullException.ThrowIfNull(request);
             ArgumentNullException.ThrowIfNull(context);
-            AuthenticationOutcome outcome = await AuthenticateCoreAsync(request, context, token).ConfigureAwait(false);
+            AuthenticationOutcome outcome = await AuthenticateCoreAsync(request, context, throttle, token).ConfigureAwait(false);
             AuthenticationContext auth = context.Authentication;
             if (auth.Scheme != null || outcome.Result != AuthenticationResultEnum.None) WardenTelemetry.RecordAuthentication(auth.Scheme, outcome.Result);
             if (!outcome.Continue)
@@ -154,7 +155,15 @@ namespace PepperX.Warden.Core.Services
             return outcome;
         }
 
-        private async Task<AuthenticationOutcome> AuthenticateCoreAsync(AuthenticationRequest request, RequestContext context, CancellationToken token)
+        // Failures count per address. An access key is no secret (every presigned URL shows it), so failures from elsewhere must
+        // not shut it out; its generated secret cannot be guessed. Without an address the key is all there is to count by.
+        private static void AddLimitKeys(List<string> limitKeys, string? sourceIp, string? accessKey)
+        {
+            if (!String.IsNullOrEmpty(sourceIp)) limitKeys.Add("ip:" + AddressGroup.Of(sourceIp));
+            else if (accessKey != null) limitKeys.Add("key:" + accessKey);
+        }
+
+        private async Task<AuthenticationOutcome> AuthenticateCoreAsync(AuthenticationRequest request, RequestContext context, bool limit, CancellationToken token)
         {
             context.SourceIp ??= request.SourceIp;
             context.UserAgent ??= request.UserAgent;
@@ -180,11 +189,10 @@ namespace PepperX.Warden.Core.Services
             }
 
             List<string> limitKeys = new List<string>();
-            if (presented.Scheme == AuthSchemeEnum.PasswordHeaders || presented.Scheme == AuthSchemeEnum.AccessKeySecret || presented.Scheme == AuthSchemeEnum.AccessKeySignature || presented.Scheme == AuthSchemeEnum.AdminApiKey)
+            if (limit && (presented.Scheme == AuthSchemeEnum.PasswordHeaders || presented.Scheme == AuthSchemeEnum.AccessKeySecret || presented.Scheme == AuthSchemeEnum.AccessKeySignature || presented.Scheme == AuthSchemeEnum.AdminApiKey))
             {
-                if (!String.IsNullOrEmpty(request.SourceIp)) limitKeys.Add("ip:" + AddressGroup.Of(request.SourceIp));
+                AddLimitKeys(limitKeys, request.SourceIp, presented.AccessKey);
                 if (presented.Email != null) limitKeys.Add("email:" + presented.Email.ToLowerInvariant());
-                if (presented.AccessKey != null) limitKeys.Add("key:" + presented.AccessKey);
                 // The checks are independent round trips to the shared state store, so they run together.
                 List<Task<TimeSpan?>> checks = new List<Task<TimeSpan?>>();
                 foreach (string key in limitKeys) checks.Add(_Limiter.CheckAsync(key, token));
@@ -369,8 +377,7 @@ namespace PepperX.Warden.Core.Services
             string accessKey = scope[0];
             auth.AttemptedIdentity = Attempted("access key", accessKey);
             List<string> limitKeys = new List<string>();
-            if (!String.IsNullOrEmpty(request.SourceIp)) limitKeys.Add("ip:" + AddressGroup.Of(request.SourceIp));
-            limitKeys.Add("key:" + accessKey);
+            AddLimitKeys(limitKeys, request.SourceIp, accessKey);
             foreach (string key in limitKeys)
             {
                 TimeSpan? retry = await _Limiter.CheckAsync(key, token).ConfigureAwait(false);
@@ -440,8 +447,7 @@ namespace PepperX.Warden.Core.Services
             string malformed = sig.IsPresigned ? S3ErrorCodes.AuthorizationQueryParametersError : S3ErrorCodes.AuthorizationHeaderMalformed;
 
             List<string> limitKeys = new List<string>();
-            if (!String.IsNullOrEmpty(request.SourceIp)) limitKeys.Add("ip:" + AddressGroup.Of(request.SourceIp));
-            limitKeys.Add("key:" + sig.AccessKey);
+            AddLimitKeys(limitKeys, request.SourceIp, sig.AccessKey);
             foreach (string key in limitKeys)
             {
                 TimeSpan? retry = await _Limiter.CheckAsync(key, token).ConfigureAwait(false);

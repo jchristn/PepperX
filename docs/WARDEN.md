@@ -118,7 +118,8 @@ Inside a replica, the embedded Switchboard has one origin per surface, all point
 DNS expansion, so every address that name resolves to becomes a node (or, with `Backend.Nodes`, one origin per surface
 for each listed node; see [A static node list](#a-static-node-list)). Only the REST origin is health-checked
 (`GET /v1.0/api/health` every `Backend.HealthCheckIntervalMs`); the other five take their health from it, so a node
-leaves and rejoins every surface together. Switchboard's own management API, request history, and analytics are
+leaves and rejoins every surface together. Only that health check takes a node out of rotation: a node that passes it but fails
+requests keeps receiving traffic until you [drain](#draining-a-node) it. Switchboard's own management API, request history, and analytics are
 turned off, and its configuration lives in an in-memory store, so Warden needs no second database for it. Warden
 sends a PROXY v2 header to the nodes' RESP and MCP over TCP ports when `Backend.ProxyProtocol` is true (the default),
 so a node that accepts the header records the real client address rather than Warden's
@@ -735,7 +736,9 @@ a client has 10 seconds to complete it. Clients connect with `rediss://` (RESP) 
 
 ### Rate limits
 
-Failed authentication is counted per client address, per email, and per access key. After
+Failed authentication is counted per client address and per email. An access key is counted only when the client address is
+unknown: access keys are not secret (every presigned URL shows one), so failures from one address do not shut a key out
+elsewhere. After
 `Auth.LoginRateLimitAttempts` failures (10) in `Auth.LoginRateLimitWindowSeconds` (300), further attempts get a `429`
 with `Retry-After` and an audit record, even with the right secret. Only failures count. Tokens
 that are not Warden's are counted apart, per address, and get a `429` after the same number. A token that has expired or was
@@ -812,8 +815,9 @@ off. With the defaults, a caller that keeps being refused writes about 100 recor
 each throttle.
 
 Refusals of a presigned URL or an upload form count against its key only from the client address that sent them. Whoever holds
-such a URL can have it refused, for example with another tenant in a header, but throttles only their own use of it: the key
-keeps working everywhere else.
+such a URL can have it refused, for example with another tenant in a header, but the key keeps working everywhere else. Other
+presigned URLs and forms of the same key are throttled with it for clients at the same address. Behind a load balancer, set
+`trustedProxies`, or all clients have its address.
 
 The room for waiting records is divided first into shares: each tenant has one for its principals and one for refused
 attempts on its keys and users, administrators with their API keys have one, and so do all requests without a valid
@@ -1289,7 +1293,7 @@ built-in roles and the default account, tenant `default`, and administrator `adm
 and listens on 9000 (management) and 8000 to 8004 and 6379 (data plane). `Ctrl+C` drains
 for five seconds and exits.
 
-Two things catch people out on one machine.
+Three things catch people out on one machine.
 
 First, Warden's data ports default to PepperX's own ports, and Warden looks for nodes at the host name `node`, which
 only resolves inside the compose network. To put Warden in front of a node on the same host, move one set of ports.
@@ -1299,7 +1303,19 @@ this machine behind one Warden, give each node its own ports and list them in
 [`backend.nodes`](#a-static-node-list), all with `"hostname": "127.0.0.1"`; a hostname cannot do it, because every
 address it resolves to gets the same ports.
 
-Second, the way in. Sign in with the bootstrap administrator, `admin@pepperx` with password `password` (or set
+Second, the PROXY header. Warden sends one to the node's RESP and MCP over TCP ports, and a node does not expect it by
+default. `AUTH` then gets no answer at all, while REST and S3 work. Either set `backend.proxyProtocol` to `false`, or let
+the node accept the header, which also gives it the real client addresses
+([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol)):
+
+```json
+"Resp": { "ProxyProtocol": { "Enabled": true, "TrustedProxies": [ "127.0.0.1/32" ] } },
+"Mcp":  { "ProxyProtocol": { "Enabled": true, "TrustedProxies": [ "127.0.0.1/32" ] } }
+```
+
+Access keys and secret keys are refused without TLS. On one machine, set `security.allowSecretsWithoutTls` to `true`.
+
+Third, the way in. Sign in with the bootstrap administrator, `admin@pepperx` with password `password` (or set
 `PEPPERX_WARDEN_BOOTSTRAP_PASSWORD` before the first run; empty writes a generated one to
 `data/bootstrap-admin.txt`), or set an API key:
 
