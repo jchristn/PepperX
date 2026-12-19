@@ -35,6 +35,7 @@ namespace Test.Shared.Suites
                 Case("Health", "A storage node that stops is suspected, then down, on every controller within the configured times, and healthy again when it returns", HealthAsync),
                 Case("OneBlind", "One controller that cannot reach a storage node does not declare it down for the others", OneBlindAsync),
                 Case("Seeds", "Controllers find storage nodes through seeds, and one that moves to another address is the same one", SeedsAsync),
+                Case("Grow", "A storage node inside a controller becomes one of its own on the same volumes", GrowAsync),
                 Case("WrongKey", "A storage node with another cluster key is not used, and the reason says what to do", WrongKeyAsync),
                 Case("DefaultPolicy", "The first start keeps one copy on a single storage node and three on several", DefaultPolicyAsync),
                 Case("Retired", "A retired storage node does not come back by itself", RetiredAsync),
@@ -135,6 +136,45 @@ namespace Test.Shared.Suites
                     await seeded.InitializeAsync(ct).ConfigureAwait(false);
                     Check.Equal(3, seeded.Cluster.Topology.StorageNodes.Count, "no second entry for it");
                     Check.Equal(moved.Client.Address, seeded.Cluster.Topology.StorageNodes[id].Row.Record.Address, "its new address");
+                }
+            }
+        }
+
+        private static async Task GrowAsync(CancellationToken ct)
+        {
+            await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("InProcess", 1, ct).ConfigureAwait(false))
+            {
+                StorageNodeHarness inside = cluster.Nodes[0];
+                string id = inside.Service.StorageNodeId;
+                byte[] body = RandomNumberGenerator.GetBytes(200000);
+                string location = await cluster.WriteAsync(body, ct).ConfigureAwait(false);
+                await cluster.Driver.DisposeAsync().ConfigureAwait(false);
+                inside.Stop();
+
+                // The same volumes, now behind pepperx-storage, and two storage nodes that join it.
+                List<StorageNodeHarness> outside = new List<StorageNodeHarness>();
+                try
+                {
+                    for (int i = 0; i < 3; i++) outside.Add(await StorageNodeHarness.StartAsync("Http", ct, 1, "grown" + i).ConfigureAwait(false));
+                    outside[0].Stop();
+                    outside[0].Settings.Volumes = inside.Settings.Volumes;
+                    await outside[0].StartAsync(ct).ConfigureAwait(false);
+                    Check.Equal(id, outside[0].Service.StorageNodeId, "the storage node keeps its identity");
+
+                    DistributedStorageSettings settings = new DistributedStorageSettings { ClusterKey = StorageNodeHarness.ClusterKey, Seeds = outside.Select(node => node.Client.Address).ToList(), RunBackgroundJobs = false, StorageNodeHealthIntervalSeconds = 60 };
+                    await using (DistributedExtentStorageDriver grown = new DistributedExtentStorageDriver(new StorageCluster(cluster.Db, settings, "node1"), cluster.Db.Shards!))
+                    {
+                        await grown.InitializeAsync(ct).ConfigureAwait(false);
+                        Check.Equal(3, grown.Cluster.Topology.StorageNodes.Count, "no second entry for the first one");
+                        Check.Equal(3, grown.Cluster.Topology.Writable.Count, "volumes to write to");
+                        StorageNodeRecord record = grown.Cluster.Topology.StorageNodes[id].Row.Record;
+                        Check.True(!record.IsInProcess && record.Address == outside[0].Client.Address, "it is reached over the network now");
+                        Check.True((await StorageTestHelper.ReadAllAsync(grown, location, true, ct).ConfigureAwait(false)).SequenceEqual(body), "what was stored is read without copying");
+                    }
+                }
+                finally
+                {
+                    foreach (StorageNodeHarness node in outside) node.Dispose();
                 }
             }
         }

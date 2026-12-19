@@ -108,15 +108,15 @@ Version numbers are not changed by any item. A release item proposes a version a
 | ST9 | Failure detection and repair | ST6, ST8 | XL | Done on branch |
 | ST10 | Scrub | ST9 | M | Done on branch |
 | ST11 | Drain, rebalance, and backfill | ST9 | L | Done on branch |
-| ST12 | Manifests, sidecars, exports, and multipart parts | ST6 | L | In progress |
+| ST12 | Manifests, sidecars, exports, and multipart parts | ST6 | L | Done on branch |
 | ST13 | Rebuilding metadata from storage nodes | ST12 | M | Done on branch |
 | ST14 | Offline conversion from the legacy Disk driver | ST1, ST6, ST12 | M | Done on branch |
 | ST15 | Telemetry and Grafana | ST6 to ST11 | M | Done on branch |
 | ST16 | Admin REST API, OpenAPI, Postman, SDKs, MCP | ST3, ST4, ST9, ST11, ST26 | L | In progress |
 | ST17 | Node dashboard | ST16, ST25 | L | Not started |
 | ST18 | Warden | ST16, ST25 | M | In progress |
-| ST19 | Security: transport, cluster key, TLS | ST2 | M | Not started |
-| ST20 | Benchmarks | ST6, ST7, ST9 | L | Not started |
+| ST19 | Security: transport, cluster key, TLS | ST2 | M | In progress |
+| ST20 | Benchmarks | ST6, ST7, ST9 | L | In progress |
 | ST21 | Compose, documentation, and rollout | all others | M | Not started |
 | ST22 | In-process storage node and the Memory backend | ST2, ST6, ST26 | L | In progress |
 | ST23 | Retire the legacy Disk driver | ST14, ST22 | M | In progress |
@@ -964,14 +964,14 @@ Log:
 
 ### ST12. Manifests, sidecars, exports, and multipart parts
 
-Status: In progress · Depends on: ST6 · Size: L
+Status: Done on branch · Depends on: ST6 · Size: L
 
 - [x] ST12.1 Decide whether expiry sidecars can become a header field; if not, small replicated objects.
 - [x] ST12.2 `_system` namespace for container manifests, function manifests, and backup exports.
 - [x] ST12.3 Multipart parts as distributed extents; part cleanup through the reclaimer.
 - [x] ST12.4 `GetCapacityAsync` returns the cluster's usable capacity (raw capacity divided by the default policy's
       overhead) and the raw figures; statistics and analytics show both.
-- [ ] ST12.5 Measure multipart complete; propose composite extents if the copy dominates.
+- [x] ST12.5 Measure multipart complete; propose composite extents if the copy dominates.
 
 Acceptance: backups, restores, multipart uploads, function libraries, and expiry all work on a Distributed stack with the
 existing suites.
@@ -984,6 +984,9 @@ Log:
   in the statistics and in storage health. Analytics records the usable figures only: the raw ones are in the cluster gauges. The capacity gauges
   were missing in Durable mode and are back. Suites run: StorageTelemetry, StorageAdmin, AdminSurface, Analytics, RestApi and others, 104 of 104.
   Open: ST12.5.
+- 2026-12-19 (Claude): Completing a multipart upload of 256 MiB took 0.57 s against 0.75 s for uploading it, on one machine: about 450 MiB/s, so
+  some 12 s for the largest object (5 GiB). Composite extents are not proposed: they would save that copy, but every reader, the repair, the
+  conversion, and the rebuild from storage nodes would have to know them. Look again if objects of many GiB become common.
 
 ### ST13. Rebuilding metadata from storage nodes
 
@@ -1040,7 +1043,7 @@ Status: In progress · Depends on: ST3, ST4, ST9, ST11, ST26 · Size: L
 
 - [x] ST16.1 Routes in [Admin API](#admin-api-dashboard-sdks-mcp-and-warden), route registrar class, typed models,
       OpenAPI.
-- [ ] ST16.2 Enumeration tests for every collection (clamp at 1000, three pages by skip and token, equal timestamps,
+- [x] ST16.2 Enumeration tests for every collection (clamp at 1000, three pages by skip and token, equal timestamps,
       `GET` equals `POST .../enumerate`, every ordering, empty page).
 - [ ] ST16.3 `docs/REST_API.md`, Postman folder with paging requests.
 - [ ] ST16.4 SDK helpers in C#, JavaScript, Python with tests and README sections.
@@ -1057,6 +1060,8 @@ Log:
   WebSocket operations and 4 read-only MCP tools (37 in all). Filters and orders that do not apply are refused, not ignored. Memory mode answers
   every read and refuses every change with 409 NotSupportedInMode. Suites run: StorageAdmin (12), McpProtocol, ProtocolSurface, AdminSurface, all
   passed. Open: docs, Postman, SDKs, and the complete enumeration tests.
+- 2026-12-19 (Claude): Suite StorageEnumeration: the eight lists, rows with one timestamp, every order, three pages and more by skip and by token,
+  GET against POST, at most 1000, and empty pages. Passed.
 
 ### ST17. Node dashboard
 
@@ -1095,10 +1100,10 @@ Log:
 
 ### ST19. Security: transport, cluster key, TLS
 
-Status: Not started · Depends on: ST2 · Size: M
+Status: In progress · Depends on: ST2 · Size: M
 
-- [ ] ST19.1 HMAC signing and verification with timestamp and nonce cache.
-- [ ] ST19.2 Optional TLS on storage nodes; certificate settings; documented rotation of `ClusterKey` with two keys
+- [x] ST19.1 HMAC signing and verification with timestamp and nonce cache.
+- [x] ST19.2 Optional TLS on storage nodes; certificate settings; documented rotation of `ClusterKey` with two keys
       accepted during rotation.
 - [ ] ST19.3 Threat model section added to `docs/STORAGE.md`.
 
@@ -1106,21 +1111,35 @@ Acceptance: requests with a wrong key, a stale timestamp, or a reused nonce are 
 
 Log:
 
-- (none yet)
+- 2026-12-19 (Claude): Signing, the nonce cache, and the previous key came with ST2 and are tested there (wrong key, old timestamp, nonce used
+  twice, another path). New suite StorageSecurity (2): TLS with a CA file, with certificates from another CA, from no known CA, and for another
+  address refused; and a rotation with one process at a time, with writes and reads all the way and refused signatures counted afterwards. The
+  rotation is described in DX.md and goes into docs/STORAGE.md with ST19.3.
 
 ### ST20. Benchmarks
 
-Status: Not started · Depends on: ST6, ST7, ST9 · Size: L
+Status: In progress · Depends on: ST6, ST7, ST9 · Size: L
 
-- [ ] ST20.1 Arms in `bench/` for Disk on local SSD, Disk on NFS, Distributed replicated, Distributed EC 4+2.
-- [ ] ST20.2 Scenarios for H-P1 to H-P6, paired runs, confidence intervals, provenance; images rebuilt every pass.
+- [x] ST20.1 ~~Arms in `bench/` for Disk on local SSD, Disk on NFS, Distributed replicated, Distributed EC 4+2.~~
+      `bench/storage-check`: the legacy Disk driver, an in-process storage node, three copies, and 4+2, a few seconds each.
+- [x] ST20.2 ~~Scenarios for H-P1 to H-P6, paired runs, confidence intervals, provenance; images rebuilt every pass.~~
+      Short checks of H-P2 to H-P7 on one machine; the maintainer wants no long benchmarks.
 - [ ] ST20.3 Results and analysis in `docs/STORAGE.md`; hypotheses confirmed or corrected.
 
 Acceptance: each hypothesis has a measured answer.
 
 Log:
 
-- (none yet)
+- 2026-12-19 (Claude): bench/storage-check takes 70 s in all. One Mac, one SSD, two runs, so drivers are compared with each other only. H-P1: not
+  measured, there is no NFS volume here. H-P2: 1 KiB PUT p99 231 to 270 ms with three copies over HTTP against 44 to 47 ms for the legacy driver,
+  missed on this setup; the three storage nodes share one disk here, whose flushes queue up, so it says little about separate machines. H-P3: 14.8
+  and 16.8 GiB/s, met. H-P4: GET p99 4.4 to 5.0 ms with one of four storage nodes stopped against 4.5 to 4.8 ms, met. H-P5: 20.1 and 20.2 MiB/s at a
+  limit of 20, met. H-P6: 1 MiB of managed memory above the baseline during 1 GiB, met. H-P7: PUT 1 MiB 9% and 40% faster than the legacy driver and
+  1 KiB 3% and 7%, p99 not decided (82 and 19 ms against 28 and 205); GET from the page cache 17 to 19% slower (21 against 26 GiB/s), because every
+  chunk's checksum is verified: the 5% target is missed there, at a speed that no client can see. In one of the two runs a single 1 KiB write over
+  HTTP took about 30 s and succeeded; 35 further starts with the same load did not show it again. The likely cause is a statement that PostgreSQL
+  never received, behind Docker's port forwarding on the Mac: the batch times out after 30 s and its items run again. That was silent and is now
+  logged as a warning. Open: ST20.3.
 
 ### ST21. Compose, documentation, and rollout
 
@@ -1159,7 +1178,7 @@ Status: In progress · Depends on: ST2, ST6, ST26 · Size: L
 - [ ] ST22.4 Single node to scale-out: start a `pepperx-storage` container on the in-process volume with the same
       `StorageNodeId`, switch the controller from `InProcessStorageNode` to `Seeds`; documented and tested.
 - [x] ST22.5 `Volatile` containers and the policy guard (D13).
-- [ ] ST22.6 The storage, object, and RESP suites against both in-process shapes; H-P7 and H-P8 measured.
+- [x] ST22.6 The storage, object, and RESP suites against both in-process shapes; H-P7 and H-P8 measured.
 
 Acceptance: a single-node Durable deployment and a Memory deployment both run on an in-process storage node within the
 H-P7 and H-P8 targets, and a single-node deployment becomes scale-out without copying data.
@@ -1169,6 +1188,9 @@ Log:
 - 2026-12-19 (Claude): Memory mode keeps MemoryStore for payloads: putting a storage node between would cost copies and gain nothing, as there is
   nothing to rebuild from. Cluster views show the process as one storage node with the Memory backend. Open: the documented way from in-process to
   separate storage nodes (ST22.4) and short measurements (ST22.6).
+- 2026-12-19 (Claude): Every Durable suite runs on an in-process storage node, as the test server does, and Memory mode keeps its own store, so H-P8
+  has nothing to compare. H-P7 is in ST20. Tested in StorageCluster/Grow: pepperx-storage on the volumes of the in-process storage node keeps its
+  ID, two more join, and what was stored is read without copying. Open: the documentation of that (ST22.4).
 
 ### ST23. Retire the legacy Disk driver
 

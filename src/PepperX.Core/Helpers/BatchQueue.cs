@@ -2,6 +2,7 @@ namespace PepperX.Core.Helpers
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
 
@@ -16,14 +17,23 @@ namespace PepperX.Core.Helpers
         private readonly Func<IReadOnlyList<TItem>, Task<IReadOnlyList<TResult>>> _Run;
         private readonly int _MaxItems;
         private readonly int _MaxRunners;
+        private readonly Action<int, double, Exception>? _Failed;
         private readonly Queue<KeyValuePair<TItem, TaskCompletionSource<TResult>>> _Waiting = new Queue<KeyValuePair<TItem, TaskCompletionSource<TResult>>>();
         private int _Runners = 0;
 
-        internal BatchQueue(Func<IReadOnlyList<TItem>, Task<IReadOnlyList<TResult>>> run, int maxItems, int maxRunners)
+        /// <summary>
+        /// Instantiate the queue.
+        /// </summary>
+        /// <param name="run">Runs a batch.</param>
+        /// <param name="maxItems">Largest batch.</param>
+        /// <param name="maxRunners">Batches at a time.</param>
+        /// <param name="failed">Told of a batch that failed and whose items now run one by one: items, seconds, and why. Their callers see only the delay.</param>
+        internal BatchQueue(Func<IReadOnlyList<TItem>, Task<IReadOnlyList<TResult>>> run, int maxItems, int maxRunners, Action<int, double, Exception>? failed = null)
         {
             _Run = run;
             _MaxItems = maxItems;
             _MaxRunners = maxRunners;
+            _Failed = failed;
         }
 
         internal Task<TResult> AddAsync(TItem item)
@@ -70,6 +80,7 @@ namespace PepperX.Core.Helpers
 
         private async Task<bool> TryRunAsync(List<KeyValuePair<TItem, TaskCompletionSource<TResult>>> batch, bool final)
         {
+            long started = Stopwatch.GetTimestamp();
             try
             {
                 IReadOnlyList<TResult> results = await _Run(batch.ConvertAll(item => item.Key)).ConfigureAwait(false);
@@ -78,7 +89,11 @@ namespace PepperX.Core.Helpers
             }
             catch (Exception ex)
             {
-                if (!final) return false;
+                if (!final)
+                {
+                    _Failed?.Invoke(batch.Count, Stopwatch.GetElapsedTime(started).TotalSeconds, ex);
+                    return false;
+                }
                 foreach (KeyValuePair<TItem, TaskCompletionSource<TResult>> item in batch) item.Value.TrySetException(ex);
                 return true;
             }

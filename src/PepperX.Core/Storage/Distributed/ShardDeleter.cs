@@ -75,6 +75,7 @@ namespace PepperX.Core.Storage.Distributed
         /// <inheritdoc />
         public async ValueTask DisposeAsync()
         {
+            if (_Stop.IsCancellationRequested) return;
             await _Stop.CancelAsync().ConfigureAwait(false);
             await _Loop.ConfigureAwait(false);
             _Stop.Dispose();

@@ -234,7 +234,7 @@ namespace PepperX.Core.Database.Postgresql
             shard.ApplicationName = intent.ApplicationName!.Substring(0, intent.ApplicationName.Length - "-intents".Length) + "-shards";
             shard.Options = (String.IsNullOrEmpty(shard.Options) ? String.Empty : shard.Options + " ") + "-c synchronous_commit=off";
             _ShardSource = NpgsqlDataSource.Create(shard.ConnectionString);
-            _Shards = new PostgresqlExtentShardMethods(_ShardChangeSource, _ShardSource);
+            _Shards = new PostgresqlExtentShardMethods(_ShardChangeSource, _ShardSource, _Logging);
             _StorageCluster = new PostgresqlStorageClusterMethods(_DataSource);
             _StorageJobs = new PostgresqlStorageJobMethods(_DataSource, _ShardSource);
             _Rebalance = new PostgresqlRebalanceMethods(_DataSource, _ShardSource);

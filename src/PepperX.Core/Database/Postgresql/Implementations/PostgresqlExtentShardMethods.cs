@@ -2,6 +2,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
     using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
@@ -12,6 +13,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.StorageNode.Core.Enums;
+    using SyslogLogging;
 
     /// <summary>
     /// PostgreSQL rows that name shards.
@@ -32,6 +34,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private readonly NpgsqlDataSource _AsyncSource;
         private readonly BatchQueue<IReadOnlyList<ExtentShard>, bool> _Inserts;
         private readonly BatchQueue<ShardConfirmation, bool> _Confirmations;
+        private readonly LoggingModule? _Logging;
 
         #endregion
 
@@ -43,12 +46,14 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <param name="dataSource">Connections whose commits wait for the disk.</param>
         /// <param name="asyncSource">Connections of their own whose commits do not wait. A write holds a connection of the first pool
         /// while it waits for one of these.</param>
-        public PostgresqlExtentShardMethods(NpgsqlDataSource dataSource, NpgsqlDataSource asyncSource)
+        /// <param name="logging">Logging, or null.</param>
+        public PostgresqlExtentShardMethods(NpgsqlDataSource dataSource, NpgsqlDataSource asyncSource, LoggingModule? logging = null)
         {
             _DataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
             _AsyncSource = asyncSource ?? throw new ArgumentNullException(nameof(asyncSource));
-            _Inserts = new BatchQueue<IReadOnlyList<ExtentShard>, bool>(InsertBatchAsync, _MaxBatch, _MaxRunners);
-            _Confirmations = new BatchQueue<ShardConfirmation, bool>(ConfirmBatchAsync, _MaxBatch, _MaxRunners);
+            _Inserts = new BatchQueue<IReadOnlyList<ExtentShard>, bool>(InsertBatchAsync, _MaxBatch, _MaxRunners, LogFailedBatch);
+            _Confirmations = new BatchQueue<ShardConfirmation, bool>(ConfirmBatchAsync, _MaxBatch, _MaxRunners, LogFailedBatch);
+            _Logging = logging;
         }
 
         #endregion
@@ -670,6 +675,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private static object DigestOf(string? hex)
         {
             return String.IsNullOrEmpty(hex) ? DBNull.Value : Convert.FromHexString(hex);
+        }
+
+        private void LogFailedBatch(int items, double seconds, Exception ex)
+        {
+            _Logging?.Warn("[PostgresqlExtentShardMethods] a statement for " + items + " writes failed after " + seconds.ToString("F1", CultureInfo.InvariantCulture) + " s; running them one by one: " + ex.Message);
         }
 
         private async Task<IReadOnlyList<bool>> InsertBatchAsync(IReadOnlyList<IReadOnlyList<ExtentShard>> items)
