@@ -370,6 +370,18 @@ namespace PepperX.Core.Database.Postgresql
         internal bool PublishesEvents => _Events != null && _Events.Active;
 
         /// <summary>
+        /// The session of the <c>MULTI</c> or script that the current command runs in, or null.
+        /// </summary>
+        internal PostgresqlEngineSession? AmbientSession
+        {
+            get
+            {
+                PostgresqlEngineSession? session = _Ambient.Value;
+                return session != null && ReferenceEquals(session.Engine, this) ? session : null;
+            }
+        }
+
+        /// <summary>
         /// Publish an event.
         /// </summary>
         /// <param name="evt">Event.</param>

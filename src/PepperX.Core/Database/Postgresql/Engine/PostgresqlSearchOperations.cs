@@ -58,6 +58,7 @@ namespace PepperX.Core.Database.Postgresql
         private readonly ConcurrentDictionary<string, SearchContainerState> _States = new ConcurrentDictionary<string, SearchContainerState>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, long> _Versions = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, SemaphoreSlim> _CatalogGates = new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.Ordinal);
+        private const int _NestedLockTimeoutMs = 5000;
         private int _ChangeRetentionSeconds = 3600;
         private long _LastPruneTicks = 0;
 
@@ -79,8 +80,8 @@ namespace PepperX.Core.Database.Postgresql
         #region Internal-Methods
 
         /// <summary>
-        /// Drop a container's indexes inside a flush transaction (<c>FLUSHDB</c>/<c>FLUSHALL</c>), before its keys are
-        /// tombstoned (so the tombstones are not logged).
+        /// Drop a container's indexes in the transaction of a flush (<c>FLUSHDB</c>/<c>FLUSHALL</c>) that is a command of its own, before
+        /// its keys are tombstoned (so the tombstones are not logged).
         /// </summary>
         /// <param name="connection">Connection.</param>
         /// <param name="transaction">Transaction.</param>
@@ -90,30 +91,63 @@ namespace PepperX.Core.Database.Postgresql
         internal static async Task FlushAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string containerId, CancellationToken token)
         {
             int dropped;
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.DeleteContainerIndexes, connection, transaction))
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.HoldCreation + SearchQueries.DeleteContainerIndexes, connection, transaction))
             {
                 cmd.Parameters.AddWithValue("c", containerId);
                 dropped = await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
 
-            // With the lock no index can be created before this transaction ends. If there is none now, the tombstones that follow
-            // need no change log, and are not even queued for it.
+            // No index can be created before this transaction ends. If there is none now, the tombstones that follow need no change log,
+            // and are not even queued for it.
             await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.QuietContainer, connection, transaction))
             {
                 cmd.Parameters.AddWithValue("c", containerId);
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
-            if (dropped == 0) return;
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.DeleteContainerChanges, connection, transaction))
+            if (dropped > 0) await ForgetAsync(connection, transaction, containerId, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The indexes that a flush inside <c>MULTI</c> or a script has to drop. It must not touch the catalog yet: the <c>FT.*</c>
+        /// commands that follow in the same transaction use connections of their own and would wait for it until they time out.
+        /// </summary>
+        /// <param name="connection">Connection.</param>
+        /// <param name="transaction">Transaction.</param>
+        /// <param name="containerId">Container id.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Index ids.</returns>
+        internal static async Task<List<string>> IndexIdsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string containerId, CancellationToken token)
+        {
+            List<string> ids = new List<string>();
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.ListIndexIds, connection, transaction))
             {
                 cmd.Parameters.AddWithValue("c", containerId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) ids.Add(reader.GetString(0));
+                }
+            }
+            return ids;
+        }
+
+        /// <summary>
+        /// Drop the indexes of a flush inside <c>MULTI</c> or a script, just before its transaction commits.
+        /// </summary>
+        /// <param name="connection">Connection.</param>
+        /// <param name="transaction">Transaction.</param>
+        /// <param name="containerId">Container id.</param>
+        /// <param name="ids">Index ids (<see cref="IndexIdsAsync"/>).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal static async Task DropFlushedAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string containerId, IReadOnlyCollection<string> ids, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.HoldCreation + SearchQueries.DeleteIndexes, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("c", containerId);
+                cmd.Parameters.AddWithValue("ids", new List<string>(ids).ToArray());
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.BumpCatalog, connection, transaction))
-            {
-                cmd.Parameters.AddWithValue("c", containerId);
-                await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
-            }
+            await ForgetAsync(connection, transaction, containerId, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -135,6 +169,8 @@ namespace PepperX.Core.Database.Postgresql
         protected override async Task<SearchContainerState> StateAsync(DataTypeContext context, CancellationToken token)
         {
             string cid = context.Container.Id;
+            IReadOnlyCollection<string>? flushed = _Engine.AmbientSession?.TakeFlushedIndexes(cid);
+            if (flushed != null) await DropNowAsync(cid, flushed, token).ConfigureAwait(false);
             SearchContainerState state = _States.GetOrAdd(cid, id => new SearchContainerState(id));
             long version;
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
@@ -249,7 +285,7 @@ namespace PepperX.Core.Database.Postgresql
             }
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
-                await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(token).ConfigureAwait(false))
+                await using (NpgsqlTransaction tx = await BeginCatalogAsync(conn, state.ContainerId, token).ConfigureAwait(false))
                 {
                     try
                     {
@@ -269,13 +305,16 @@ namespace PepperX.Core.Database.Postgresql
                             cmd.Parameters.Add(new NpgsqlParameter("lo", NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = prefixes });
                             cmd.Parameters.Add(new NpgsqlParameter("hi", NpgsqlDbType.Array | NpgsqlDbType.Bytea) { Value = highs });
                             cmd.Parameters.AddWithValue("skip", def.SkipInitialScan);
-                            await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                            {
-                                await r.ReadAsync(token).ConfigureAwait(false);
-                                handle.CreatedSnapshot = r.GetString(0);
-                            }
+                            await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                         }
-                        await BumpAsync(conn, tx, state.ContainerId, token).ConfigureAwait(false);
+                        long version = await BumpAsync(conn, tx, state.ContainerId, token).ConfigureAwait(false);
+                        await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.SetCreatedVersion, conn, tx))
+                        {
+                            cmd.Parameters.AddWithValue("id", handle.StorageId);
+                            cmd.Parameters.AddWithValue("v", version);
+                            await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                        }
+                        handle.CreatedVersion = version;
                         await tx.CommitAsync(token).ConfigureAwait(false);
                     }
                     catch (PostgresException ex) when (ex.SqlState == "23505")
@@ -312,7 +351,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
-                await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(token).ConfigureAwait(false))
+                await using (NpgsqlTransaction tx = await BeginCatalogAsync(conn, state.ContainerId, token).ConfigureAwait(false))
                 {
                     await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.DeleteIndex, conn, tx))
                     {
@@ -347,7 +386,7 @@ namespace PepperX.Core.Database.Postgresql
             // take another alias, or this one, away.
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
-                await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(token).ConfigureAwait(false))
+                await using (NpgsqlTransaction tx = await BeginCatalogAsync(conn, state.ContainerId, token).ConfigureAwait(false))
                 {
                     await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.RemoveAlias, conn, tx))
                     {
@@ -376,7 +415,7 @@ namespace PepperX.Core.Database.Postgresql
             handle.Version++;
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
-                await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(token).ConfigureAwait(false))
+                await using (NpgsqlTransaction tx = await BeginCatalogAsync(conn, state.ContainerId, token).ConfigureAwait(false))
                 {
                     foreach (string term in terms)
                     {
@@ -406,7 +445,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
-                await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(token).ConfigureAwait(false))
+                await using (NpgsqlTransaction tx = await BeginCatalogAsync(conn, state.ContainerId, token).ConfigureAwait(false))
                 {
                     foreach (string term in added)
                     {
@@ -452,6 +491,62 @@ namespace PepperX.Core.Database.Postgresql
 
         #region Private-Methods-Catalog
 
+        // FT.* commands commit their catalog changes at once, on a connection of their own, also inside MULTI and scripts. PostgreSQL cannot
+        // see that the transaction around them waits for this one, so a wait for someone who waits for that transaction would never be
+        // found to be a deadlock. It ends after a while instead, and the whole transaction runs again (IsTransient).
+        private async Task<NpgsqlTransaction> BeginCatalogAsync(NpgsqlConnection conn, string cid, CancellationToken token)
+        {
+            NpgsqlTransaction tx = await conn.BeginTransactionAsync(IsolationLevel.ReadCommitted, token).ConfigureAwait(false);
+            if (_Engine.AmbientSession == null) return tx;
+
+            // The command has changed the catalog in memory already. If it fails here, the next one must read the catalog again.
+            long version;
+            _Versions.TryRemove(cid, out version);
+            try
+            {
+                await using (NpgsqlCommand cmd = new NpgsqlCommand("SET LOCAL lock_timeout = " + _NestedLockTimeoutMs.ToString(CultureInfo.InvariantCulture) + ";", conn, tx))
+                {
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                return tx;
+            }
+            catch (Exception)
+            {
+                await tx.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        // An FT.* command after FLUSHDB in the same transaction must not find the indexes of before. Like every FT.* command, this
+        // stays also when the transaction is undone later.
+        private async Task DropNowAsync(string cid, IReadOnlyCollection<string> ids, CancellationToken token)
+        {
+            await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            {
+                await using (NpgsqlTransaction tx = await BeginCatalogAsync(conn, cid, token).ConfigureAwait(false))
+                {
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.DeleteIndexes, conn, tx))
+                    {
+                        cmd.Parameters.AddWithValue("ids", new List<string>(ids).ToArray());
+                        await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    }
+                    await BumpAsync(conn, tx, cid, token).ConfigureAwait(false);
+                    await tx.CommitAsync(token).ConfigureAwait(false);
+                }
+            }
+        }
+
+        // After a flush has dropped indexes.
+        private static async Task ForgetAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string cid, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.DeleteContainerChanges, conn, tx))
+            {
+                cmd.Parameters.AddWithValue("c", cid);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+            await BumpAsync(conn, tx, cid, token).ConfigureAwait(false);
+        }
+
         private static async Task<long> CatalogVersionAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, string cid, CancellationToken token)
         {
             await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.CatalogVersion, conn, tx))
@@ -462,12 +557,12 @@ namespace PepperX.Core.Database.Postgresql
             }
         }
 
-        private static async Task BumpAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string cid, CancellationToken token)
+        private static async Task<long> BumpAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string cid, CancellationToken token)
         {
             await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.BumpCatalog, conn, tx))
             {
                 cmd.Parameters.AddWithValue("c", cid);
-                await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                return (long)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!;
             }
         }
 
@@ -475,7 +570,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
-                await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(token).ConfigureAwait(false))
+                await using (NpgsqlTransaction tx = await BeginCatalogAsync(conn, cid, token).ConfigureAwait(false))
                 {
                     await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.UpdateDefinition, conn, tx))
                     {
@@ -585,7 +680,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             List<string[]> rows = new List<string[]>();
             Dictionary<string, string[]> aliasesById = new Dictionary<string, string[]>(StringComparer.Ordinal);
-            Dictionary<string, string> createdSnapshots = new Dictionary<string, string>(StringComparer.Ordinal);
+            Dictionary<string, long?> createdVersions = new Dictionary<string, long?>(StringComparer.Ordinal);
             await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.ListIndexes, conn))
             {
                 cmd.Parameters.AddWithValue("c", state.ContainerId);
@@ -596,7 +691,7 @@ namespace PepperX.Core.Database.Postgresql
                         string id = r.GetString(0);
                         rows.Add(new string[] { id, r.GetString(1), r.GetString(2) });
                         aliasesById[id] = r.IsDBNull(3) ? Array.Empty<string>() : r.GetFieldValue<string[]>(3);
-                        createdSnapshots[id] = r.IsDBNull(4) ? String.Empty : r.GetString(4);
+                        createdVersions[id] = r.IsDBNull(4) ? null : r.GetInt64(4);
                     }
                 }
             }
@@ -646,7 +741,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 SearchIndexHandle? parsed = ParseHandle(row[0], row[1], row[2]);
                 if (parsed == null) continue;
-                parsed.CreatedSnapshot = createdSnapshots[row[0]];
+                parsed.CreatedVersion = createdVersions[row[0]];
                 SearchIndexHandle? keep;
                 if (existing.TryGetValue(row[0], out keep) && keep.Version == parsed.Version)
                 {
@@ -690,7 +785,7 @@ namespace PepperX.Core.Database.Postgresql
         private async Task FullLoadAsync(string cid, SearchIndexHandle handle, CancellationToken token)
         {
             ValueTypeEnum type = handle.Definition.Target == SearchIndexTargetEnum.Json ? ValueTypeEnum.Json : ValueTypeEnum.Hash;
-            bool since = handle.Definition.SkipInitialScan && handle.CreatedSnapshot.Length > 0;
+            bool since = handle.Definition.SkipInitialScan && handle.CreatedVersion.HasValue;
             List<string> keys = new List<string>();
             string snapshot;
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
@@ -710,7 +805,7 @@ namespace PepperX.Core.Database.Postgresql
                             byte[] low = PostgresqlKeys.PrefixLow(prefix);
                             cmd.Parameters.Add(PostgresqlKeys.Bytes("lo", low));
                             cmd.Parameters.Add(PostgresqlKeys.Bytes("hi", PostgresqlKeys.PrefixHigh(low)));
-                            if (since) cmd.Parameters.AddWithValue("x", handle.CreatedSnapshot);
+                            if (since) cmd.Parameters.AddWithValue("x", handle.CreatedVersion!.Value);
                             await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                             {
                                 while (await r.ReadAsync(token).ConfigureAwait(false))
@@ -815,12 +910,12 @@ namespace PepperX.Core.Database.Postgresql
                     List<string> changed = new List<string>();
                     HashSet<string> listed = new HashSet<string>(StringComparer.Ordinal);
                     HashSet<string> outside = new HashSet<string>(StringComparer.Ordinal);
-                    bool since = handle.Definition.SkipInitialScan && handle.CreatedSnapshot.Length > 0;
+                    bool since = handle.Definition.SkipInitialScan && handle.CreatedVersion.HasValue;
                     await using (NpgsqlCommand cmd = new NpgsqlCommand(SearchQueries.ChangesSince, conn, tx))
                     {
                         cmd.Parameters.AddWithValue("c", cid);
                         cmd.Parameters.AddWithValue("x", handle.SyncedSnapshot);
-                        cmd.Parameters.Add(new NpgsqlParameter("cs", NpgsqlDbType.Text) { Value = since ? handle.CreatedSnapshot : DBNull.Value });
+                        cmd.Parameters.Add(new NpgsqlParameter("cs", NpgsqlDbType.Bigint) { Value = since ? handle.CreatedVersion!.Value : DBNull.Value });
                         await using (NpgsqlDataReader r = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                         {
                             while (await r.ReadAsync(token).ConfigureAwait(false))

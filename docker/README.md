@@ -626,11 +626,11 @@ it stops before touching the stack. Update a local build as in [Running a local 
 
 ### Upgrading a Durable stack to 0.4.0
 
-0.4.0 adds Lua scripts and the schema migrations 11 to 15; the 0.3.0 images of 2026-12-18 already have 14 and 15. Stop every node of an
+0.4.0 adds Lua scripts and the schema migrations 11 to 16; the 0.3.0 images of 2026-12-18 already have 14 to 16. Stop every node of an
 older 0.3.0 image before the first 0.4.0 node starts: the migration can fail with `deadlock detected` while an older node writes, and an
 older node removes rows that search in the newer ones needs. Use the commands under
 [0.3.0](#upgrading-a-durable-stack-to-030) with `PEPPERX_VERSION=v0.4.0`: copy the volumes, stop every node, start one, then the
-rest. The last query should list versions 11 to 15. Let applications use scripts only when every node runs 0.4.0
+rest. The last query should list versions 11 to 16. Let applications use scripts only when every node runs 0.4.0
 ([docs/OPERATIONS.md](../docs/OPERATIONS.md#upgrading-to-040)).
 
 ### Upgrading a Durable stack to 0.3.0

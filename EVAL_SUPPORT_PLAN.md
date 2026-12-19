@@ -1554,56 +1554,13 @@ Log:
   - 2026-12-18: migration 15 changed in place. The snapshot file of a value has its own row in `extents` with the key of the value, and the
     trigger cleared `indexed_xid` for it, so in Durable mode a `SKIPINITIALSCAN` index lost each key a few seconds after the write. Hashes
     restored from a backup and versions made current again were missing as well. T-FTS-E30 had passed because no snapshot writer runs in the
-    engine suites. Tests T-FTS-E34 to E36. No published image contains the old migration 15. A development database that has already run it
-    needs this once; then drop and create its `SKIPINITIALSCAN` indexes again, because the cleared marks cannot be recovered:
-
-    ```sql
-    CREATE OR REPLACE FUNCTION pepperx_search_log() RETURNS trigger LANGUAGE plpgsql AS $$
-    DECLARE
-        counted bigint := 0;
-        indexed boolean := false;
-    BEGIN
-        -- Snapshot files, noncurrent versions, and deleted values have rows with the same key. Only the live row is indexed.
-        IF (TG_OP = 'INSERT' AND NEW.state <> 'Active') OR (TG_OP = 'UPDATE' AND OLD.state <> 'Active' AND NEW.state <> 'Active') THEN
-            RETURN NULL;
-        END IF;
-        -- A row that becomes live is a new value of the key: of a command, of a backup, or of an earlier version.
-        IF TG_OP = 'INSERT' THEN
-            indexed := true;
-        ELSIF TG_OP = 'UPDATE' THEN
-            indexed := OLD.state <> 'Active';
-        END IF;
-        IF TG_OP = 'INSERT' OR TG_OP = 'UPDATE' THEN
-            IF pepperx_search_indexed(NEW.container_id) THEN
-                -- A command that changes a live value bumps its version once; one that creates it inserts the row and
-                -- then bumps it. A change of the expiry alone (EXPIRE, PERSIST), the change that empties a hash, and a
-                -- change the session named quiet do not count, as in Redis.
-                IF TG_OP = 'UPDATE' AND NEW.state = 'Active' AND OLD.state = 'Active' AND NEW.version > OLD.version
-                    AND OLD.object_key = NEW.object_key AND OLD.expires_utc IS NOT DISTINCT FROM NEW.expires_utc
-                    AND (NEW.value_type <> 1 OR NEW.member_count > 0)
-                    AND strpos(COALESCE(current_setting('pepperx.search_quiet', true), ''), ' ' || NEW.id || ':' || NEW.version || ' ') = 0 THEN
-                    counted := 1;
-                END IF;
-                INSERT INTO search_changes (container_id, object_key, xid, changed_utc, writes, value_type, indexed_xid)
-                VALUES (NEW.container_id, NEW.object_key, pg_current_xact_id(), now(), counted, NEW.value_type,
-                    CASE WHEN indexed OR counted > 0 THEN pg_current_xact_id() END)
-                ON CONFLICT (container_id, object_key) DO UPDATE SET xid = EXCLUDED.xid, changed_utc = EXCLUDED.changed_utc,
-                    writes = search_changes.writes + EXCLUDED.writes, value_type = EXCLUDED.value_type,
-                    indexed_xid = CASE WHEN NEW.state <> 'Active' THEN NULL ELSE COALESCE(EXCLUDED.indexed_xid, search_changes.indexed_xid) END;
-            END IF;
-        END IF;
-        IF TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND (OLD.object_key <> NEW.object_key OR OLD.container_id <> NEW.container_id)) THEN
-            IF pepperx_search_indexed(OLD.container_id) THEN
-                INSERT INTO search_changes (container_id, object_key, xid, changed_utc, writes, value_type)
-                VALUES (OLD.container_id, OLD.object_key, pg_current_xact_id(), now(), 0, OLD.value_type)
-                ON CONFLICT (container_id, object_key) DO UPDATE SET xid = EXCLUDED.xid, changed_utc = EXCLUDED.changed_utc,
-                    indexed_xid = CASE WHEN TG_OP = 'UPDATE' THEN NULL ELSE search_changes.indexed_xid END;
-            END IF;
-        END IF;
-        RETURN NULL;
-    END;
-    $$;
-    ```
+    engine suites. Tests T-FTS-E34 to E36. No published image contains the old migration 15.
+  - 2026-12-18: an independent review found more faults; fixed on `wt/search-skip` and for 0.3.0. Migration 16 replaces the transaction ids
+    that marked the keys of a `SKIPINITIALSCAN` index with catalog versions, because the ids start again in another PostgreSQL cluster. It
+    converts the marks of either form of migration 15 and repairs a database that ran the first form; only marks that were already lost
+    need the index created again. A starting node renumbers change-log rows of another cluster. Also fixed: `FT.CREATE` after `FLUSHDB` in
+    one `MULTI` or script waited for itself, `RENAME` and `MOVE` failed onto an expired key, and in Memory mode an index first created in
+    `MULTI` missed later writes. Tests T-FTS-E37 to E40, T-TXN-57 to 60. Open: `FLUSHDB` beside writers can answer `40P01`.
 
   - Open: `WARDEN.md`, the trial through Warden, its report in `user-testing/`, and the version in the README and Docker Hub pages.
 

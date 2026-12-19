@@ -320,10 +320,10 @@ older node does not know the newer data, and would serve it incorrectly.
 
 ### Upgrading to 0.4.0
 
-0.4.0 brings Lua scripts and five schema migrations: 11 ("Lua scripts"), 12 ("Function libraries"), 13 ("Function
-library sizes"), 14 ("Search changes logged at commit"), and 15 ("Search changes: indexing writes, any isolation, flushes"). They
-run when the first 0.4.0 node starts. 11 to 13 only add tables; 14 and 15 add columns to the search catalog and change log and
-replace the change-log triggers. A database that the 0.3.0 images of 2026-12-18 have opened already has 14 and 15, so only 11 to 13
+0.4.0 brings Lua scripts and six schema migrations: 11 ("Lua scripts"), 12 ("Function libraries"), 13 ("Function
+library sizes"), 14 ("Search changes logged at commit"), 15 ("Search changes: indexing writes, any isolation, flushes"), and 16 ("Search
+changes: marks that survive a move to another cluster"). They run when the first 0.4.0 node starts. 11 to 13 only add tables; 14 to 16 change columns of the search catalog and change log and
+replace the change-log triggers. A database that the 0.3.0 images of 2026-12-18 have opened already has 14 to 16, so only 11 to 13
 run. Follow the steps above.
 
 **Stop every node of a 0.3.0 image from before 2026-12-18 before the first newer node starts.** Two things go wrong otherwise:
@@ -332,6 +332,14 @@ run. Follow the steps above.
   migration is then rolled back, and the node starts once the older nodes are stopped.
 - An older node that keeps running, or is started again, removes change-log rows that the newer nodes need: `SKIPINITIALSCAN` indexes
   lose keys, and `FT.INFO` `max_doc_id` becomes too low. Stop the older node and create those indexes again.
+
+Migrations 14 and 16 also wait for every open transaction that has read `extents`, such as a running `pg_dump` or an open `psql` session. After
+30 seconds the new node gives up and exits, and the migration is rolled back. Start the node again once that transaction has ended.
+
+**Create some `SKIPINITIALSCAN` indexes again.** Migration 16 keeps what each index holds, but it cannot bring back what was lost before.
+That concerns an index on a database that an unreleased 0.4.0 build of before 2026-12-18 has opened, and one that was moved to another
+PostgreSQL cluster with `pg_dump` while it had migration 15 but not 16. `FT.DROPINDEX` it and create it again. From migration 16 on, such
+a move loses nothing. Stop every node while you replace the database under them.
 
 **Write in `READ COMMITTED`.** The search change log relies on it. Leave PostgreSQL's `default_transaction_isolation` at
 `read committed` (the default) for the PepperX database. PepperX sets it explicitly for RESP commands and `MULTI`; its other
@@ -620,6 +628,7 @@ stopped and started, while the stack scales from 2 to 3 nodes, and during `rolli
 | Every Warden password sign-in answers `400` | `x-password` and `x-secret-key` are refused without TLS | Put TLS on the edge and set `security.allowSecretsWithoutTls` (the stack sets it), or sign in with a token or a signed request |
 | `ERR unknown command 'EVAL'` from some connections | Nodes older than 0.4.0 behind the same load balancer, or `Resp.Scripting.Enabled` `false` | Upgrade every node ([Upgrading to 0.4.0](#upgrading-to-040)) |
 | Clients get `BUSY` | A long script in Memory mode, or more scripts at once than `MaxConcurrent` allows | [Lua scripts](#lua-scripts) |
+| `FLUSHDB` or `FLUSHALL` answers `ERR 40P01: deadlock detected` | Other clients wrote several keys of the database at once, or it has a search index; the flush was run four times and lost each time. Nothing was flushed | Send it again, or pause the writers first |
 | PostgreSQL `too many clients` | Nodes × `Database.MaxPoolSize` exceeds `max_connections` | Lower the pool size or raise `max_connections` |
 
 ---

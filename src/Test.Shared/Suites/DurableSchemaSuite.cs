@@ -121,7 +121,11 @@ namespace Test.Shared.Suites
                             foreach (SchemaMigration m in PepperX.Core.Database.Postgresql.PostgresqlMigrations.All())
                             {
                                 if (m.Version < 7) continue;
-                                foreach (string statement in m.Statements) await Exec(conn, statement, ct);
+                                await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(ct))
+                                {
+                                    foreach (string statement in m.Statements) await Exec(conn, statement, ct);
+                                    await tx.CommitAsync(ct);
+                                }
                             }
                         }, ct);
                     }),

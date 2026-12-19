@@ -81,6 +81,10 @@ with `deadlock detected` while such a node writes, and such a node removes chang
   longer. Containers with versions manage 700 to 1,000 keys a second.
 - Durable mode: after a large flush, the background removal no longer reads all deleted rows again for every batch. `docs/OPERATIONS.md`
   explains why some commands can be slower for a few seconds after such a flush.
+- Durable: `FT.CREATE` after `FLUSHDB` or `FLUSHALL` in one `MULTI` or script no longer waits for itself until it times out.
+- Durable: `RENAME`, `RENAMENX`, and `MOVE` onto a key that has expired but was not removed yet no longer fail with `23505`.
+- Memory mode: an index whose `FT.CREATE` ran inside `MULTI` before any other search command now follows later writes and flushes.
+- Durable search: `SKIPINITIALSCAN` indexes keep their keys when the database is dumped and restored into another PostgreSQL cluster.
 - Durable search (fixed since 0.3.0): a write that began before `FT.CREATE` and committed after it is now found on every node. Before, it
   could stay at its old value in search until written again. The change log is written when a transaction commits, so `FT.CREATE` no
   longer waits for transactions of other containers or databases. Each change is applied once, also while transactions are open elsewhere

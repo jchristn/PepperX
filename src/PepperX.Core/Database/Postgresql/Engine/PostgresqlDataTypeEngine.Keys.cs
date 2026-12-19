@@ -509,6 +509,11 @@ namespace PepperX.Core.Database.Postgresql
                 version = Math.Max(version, destination.Version + 1);
                 await s.DeleteAsync(to, destination, false, token).ConfigureAwait(false);
             }
+            else
+            {
+                // A value that has expired but was not swept yet still holds the key.
+                foreach (Extent p in await s.SupersedeKeyAsync(to, destinationKey, token).ConfigureAwait(false)) version = Math.Max(version, p.Version + 1);
+            }
             s.QueueEvent(ObjectEventTypeEnum.Deleted, from, source, fromCommand);
             // A versioned source key keeps the value it held as a noncurrent version (D10); the row itself moves.
             if (fromVersioned) await s.KeepLeavingVersionAsync(from, source, token).ConfigureAwait(false);
@@ -574,7 +579,15 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         private async Task FlushContainerAsync(PostgresqlEngineSession s, DataTypeContainer container, CancellationToken token)
         {
-            await PostgresqlSearchOperations.FlushAsync(s.Connection, s.Transaction, container.Id, token).ConfigureAwait(false);
+            if (!s.IsTransaction) await PostgresqlSearchOperations.FlushAsync(s.Connection, s.Transaction, container.Id, token).ConfigureAwait(false);
+            await FlushContainerKeysAsync(s, container, token).ConfigureAwait(false);
+
+            // After the keys, so that the indexes of a flush that this one had to wait for are among them.
+            if (s.IsTransaction) s.NoteFlushedIndexes(container.Id, await PostgresqlSearchOperations.IndexIdsAsync(s.Connection, s.Transaction, container.Id, token).ConfigureAwait(false));
+        }
+
+        private async Task FlushContainerKeysAsync(PostgresqlEngineSession s, DataTypeContainer container, CancellationToken token)
+        {
             if (await s.IsVersionedAsync(container, token).ConfigureAwait(false))
             {
                 await FlushVersionedAsync(s, container, token).ConfigureAwait(false);
