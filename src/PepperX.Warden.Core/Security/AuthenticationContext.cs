@@ -20,6 +20,12 @@ namespace PepperX.Warden.Core.Security
         public AuthSchemeEnum? Scheme { get; set; } = null;
 
         /// <summary>
+        /// Whether the signature came in a presigned URL or an upload form, which its key may have given to anyone. What the
+        /// sender adds is not signed, so a refusal says nothing about the key.
+        /// </summary>
+        public bool IsDelegated { get; set; } = false;
+
+        /// <summary>
         /// Principal type, or null when unauthenticated.
         /// </summary>
         public PrincipalTypeEnum? PrincipalType { get; set; } = null;

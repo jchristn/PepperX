@@ -146,6 +146,8 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private bool _MultiDirty = false;
         private bool _Denied = false;
         private bool _Throttled = false;
+        private string? _ThrottleKey = null;
+        private RequestContext? _ThrottleKeyOwner = null;
         private long _BackendClientId = 0;
         private long _CommandCount = 0;
         private DateTime _LastCommandUtc = DateTime.UtcNow;
@@ -811,14 +813,29 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 _PermitEpoch = epoch;
             }
 
-            // While a caller is throttled, nothing it sends runs on an earlier permit.
-            if (cache && _Permits.Contains(scope) && _Owner.Audit?.IsThrottling != true) return true;
+            // While the caller is throttled, nothing it sends runs on an earlier permit.
+            if (cache && _Permits.Contains(scope) && !IsThrottled()) return true;
             RequestContext check = CheckContext(name);
             AuthorizationDecision decision = await _Owner.Authorization.AuthorizeAsync(check, scope, resourceId, token).ConfigureAwait(false);
             _Throttled = decision.IsThrottled;
             if (!decision.IsPermitted) return false;
             if (cache && epoch == Volatile.Read(ref _AuthzEpoch)) _Permits.Add(scope);
             return true;
+        }
+
+        private bool IsThrottled()
+        {
+            AuditService? audit = _Owner.Audit;
+            if (audit == null || !audit.IsThrottling) return false;
+            RequestContext? current = _Context;
+            if (current == null) return true;
+            if (_ThrottleKey == null || !ReferenceEquals(_ThrottleKeyOwner, current))
+            {
+                _ThrottleKey = AuditService.ThrottleKey(current);
+                _ThrottleKeyOwner = current;
+            }
+
+            return audit.IsThrottled(_ThrottleKey);
         }
 
         private void Denied(OperationScope scope, byte[] name)
@@ -854,6 +871,13 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
         private void DenyLocal(OperationScope scope, byte[] name, string reason, string? message)
         {
+            if (IsThrottled() && _Owner.Audit!.Throttled(CheckContext(name), scope.RequestType) != null)
+            {
+                _Throttled = true;
+                Denied(scope, name);
+                return;
+            }
+
             AuditDenial(scope, name, reason);
             _Denied = true;
             if (_InMulti) _MultiDirty = true;

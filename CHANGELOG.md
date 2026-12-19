@@ -66,10 +66,10 @@ with `deadlock detected` while such a node writes, and such a node removes chang
   callers, so a flood cannot hide the records of another tenant or make it wait. Records wait in memory while the database does not take
   them, within a bound that `docs/WARDEN.md` states.
 - **Warden throttles a caller that is refused too often.** After more than 100 refusals in 5 seconds (`audit.throttleRefusals`,
-  `audit.throttleWindowSeconds`), its requests get `429` with `Retry-After` for 5 seconds (`audit.throttleSeconds`), extended while it
-  goes on, without being evaluated or forwarded. They are counted in one `RateLimited` record per caller and throttle, never one by one;
+  `audit.throttleWindowSeconds`), its requests get `429` with `Retry-After` for 5 seconds (`audit.throttleSeconds`), without being
+  evaluated or forwarded. They are counted in one `RateLimited` record per caller and throttle, never one by one;
   every request that was evaluated keeps its own record. Other keys and users of the tenant, other tenants, and valid credentials from the
-  same address are not throttled.
+  same address are not throttled. Refusals of a presigned URL count only against its use from the address that sent them.
 - Warden: a failed sign-in is recorded with the existing key, user, or administrator that was tried, in its tenant. A tenant that a
   request only names is recorded as `claimed tenant` in `details`.
 - Warden: tokens that are not Warden's are limited per address and then get `429`. An expired or revoked token always gets `401`. The

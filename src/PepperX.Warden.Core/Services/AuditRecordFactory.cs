@@ -45,6 +45,7 @@ namespace PepperX.Warden.Core.Services
             record.PrincipalType = authn.PrincipalType;
             record.PrincipalId = PrincipalIdOf(authn);
             record.SessionId = authn.SessionId;
+            record.IsDelegated = authn.IsDelegated;
 
             // Without authentication, the tenant that a request names is only a claim.
             string? proven = authn.Tenant?.Id ?? authn.User?.TenantId ?? authn.Credential?.TenantId ?? authn.Failed?.TenantId;

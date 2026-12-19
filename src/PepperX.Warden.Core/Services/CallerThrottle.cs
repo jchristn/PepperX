@@ -12,9 +12,11 @@ namespace PepperX.Warden.Core.Services
     /// Throttles a caller that is refused too often (<see cref="CallerThrottleOptions"/>). A caller is what the audit queue
     /// divides its room by (<see cref="AuditQueueSource"/>): the principal, the key or user that was tried, or the client
     /// address. More than <see cref="CallerThrottleOptions.Refusals"/> refusals within <see cref="CallerThrottleOptions.Window"/>
-    /// throttle it for <see cref="CallerThrottleOptions.Period"/>, and each request it makes while it is throttled extends that.
-    /// Such a request is refused without being evaluated, and only counted: one record per caller and throttle, and one more
-    /// for each <see cref="CallerThrottleOptions.RecordInterval"/> it lasts, has their number. Per replica. Thread-safe.
+    /// throttle it for <see cref="CallerThrottleOptions.Period"/>; its requests do not extend that, so a key that several clients
+    /// share works again after it. Refusals of a presigned URL or an upload form count against that key from that client address
+    /// only: whoever holds the URL can cause them, and must not shut out the key. A throttled request is refused without being
+    /// evaluated, and only counted: one record per caller and throttle, and one more for each
+    /// <see cref="CallerThrottleOptions.RecordInterval"/> it lasts, has their number. Per replica. Thread-safe.
     /// </summary>
     internal sealed class CallerThrottle
     {
@@ -92,16 +94,127 @@ namespace PepperX.Warden.Core.Services
         {
             if (_Options.Refusals <= 0 || !IsRefusal(record.EventType)) return;
             if (record.DenialReason == ThrottledDenial) return;
-            CallerThrottleEntry? entry = Find(Key(AuditQueueSource.Of(record)), true);
-            if (entry == null) return;
+            string key = Key(record);
+            while (true)
+            {
+                CallerThrottleEntry? entry = Find(key, true);
+                if (entry == null) return;
+                if (Count(entry, out AuditRecord? ended))
+                {
+                    if (ended != null) _Emit(ended);
+                    if (Volatile.Read(ref _Timer) == null) Start();
+                    return;
+                }
+            }
+        }
+
+        /// <summary>
+        /// The name of a request's caller, for <see cref="IsThrottled"/>.
+        /// </summary>
+        /// <param name="request">The request as an audit record would have it.</param>
+        /// <returns>Key.</returns>
+        internal static string Key(AuditRecord request)
+        {
+            AuditQueueSource source = AuditQueueSource.Of(request);
+            string key = source.Share + "\n" + source.Caller;
+            return request.IsDelegated ? key + "\nurl:" + (AddressGroup.Of(request.SourceIp) ?? "(unknown)") : key;
+        }
+
+        /// <summary>
+        /// Whether a caller is throttled now. Counts nothing.
+        /// </summary>
+        /// <param name="key">The caller, from <see cref="Key"/>.</param>
+        /// <returns>True when its next request would be refused.</returns>
+        internal bool IsThrottled(string key)
+        {
+            if (!IsThrottling) return false;
+            CallerThrottleEntry? entry = Find(key, false);
+            if (entry == null) return false;
             DateTime now = _Clock();
-            AuditRecord? ended = null;
-            bool started = false;
             lock (entry)
             {
+                return entry.Throttled && now < entry.UntilUtc;
+            }
+        }
+
+        /// <summary>
+        /// Check a request against the throttle of its caller. A throttled request is counted.
+        /// </summary>
+        /// <param name="request">The request as an audit record would have it (its caller and fields).</param>
+        /// <returns>The time until the throttle ends, or null when the caller is not throttled.</returns>
+        internal TimeSpan? Check(AuditRecord request)
+        {
+            if (!IsThrottling) return null;
+            CallerThrottleEntry? entry = Find(Key(request), false);
+            if (entry == null) return null;
+            DateTime now = _Clock();
+            lock (entry)
+            {
+                if (!entry.Throttled || now >= entry.UntilUtc) return null;
+                if (entry.Skipped == 0)
+                {
+                    entry.FirstUtc = now;
+                    entry.Sample = request;
+                }
+
+                entry.Skipped++;
+                entry.LastUtc = now;
+                if (!String.IsNullOrEmpty(request.RequestType) && entry.Types.Count < _MaxTypes) entry.Types.Add(request.RequestType);
+                return entry.UntilUtc - now;
+            }
+        }
+
+        /// <summary>
+        /// End the throttles whose time is over and write their records, write a record for each throttle that has lasted
+        /// <see cref="CallerThrottleOptions.RecordInterval"/> since its last, and forget callers with nothing to count.
+        /// </summary>
+        /// <param name="final">Also write the records of throttles that go on, because the process ends.</param>
+        internal void Sweep(bool final = false)
+        {
+            DateTime now = _Clock();
+            List<AuditRecord> records = new List<AuditRecord>();
+            foreach (KeyValuePair<string, CallerThrottleEntry> pair in _Callers)
+            {
+                CallerThrottleEntry entry = pair.Value;
+                lock (entry)
+                {
+                    if (entry.Throttled)
+                    {
+                        if (now >= entry.UntilUtc)
+                        {
+                            AuditRecord? ended = End(entry);
+                            if (ended != null) records.Add(ended);
+                            entry.Removed = true;
+                            _Callers.TryRemove(pair);
+                        }
+                        else if (entry.Skipped > 0 && (final || now - entry.FirstUtc >= _Options.RecordInterval))
+                        {
+                            records.Add(Summarize(entry));
+                        }
+                    }
+                    else if (now < entry.WindowStartUtc || now - entry.WindowStartUtc > _Options.Window)
+                    {
+                        entry.Removed = true;
+                        _Callers.TryRemove(pair);
+                    }
+                }
+            }
+
+            foreach (AuditRecord record in records) _Emit(record);
+            if (_Callers.IsEmpty) Stop();
+        }
+
+        // False when the entry was forgotten meanwhile: the refusal belongs on a new one.
+        private bool Count(CallerThrottleEntry entry, out AuditRecord? ended)
+        {
+            ended = null;
+            DateTime now = _Clock();
+            lock (entry)
+            {
+                if (entry.Removed) return false;
                 if (entry.Throttled)
                 {
-                    if (now < entry.UntilUtc) return;
+                    if (now < entry.UntilUtc) return true;
                     ended = End(entry);
                 }
 
@@ -117,86 +230,11 @@ namespace PepperX.Warden.Core.Services
                     entry.Throttled = true;
                     entry.UntilUtc = now + _Options.Period;
                     entry.Refusals = 0;
-                    started = true;
-                }
-            }
-
-            if (ended != null) _Emit(ended);
-            if (started)
-            {
-                Interlocked.Increment(ref _Throttled);
-                Start();
-            }
-        }
-
-        /// <summary>
-        /// Check a request against the throttle of its caller. A throttled request is counted, and extends the throttle.
-        /// </summary>
-        /// <param name="request">The request as an audit record would have it (its caller and fields).</param>
-        /// <returns>The time until the throttle ends, or null when the caller is not throttled.</returns>
-        internal TimeSpan? Check(AuditRecord request)
-        {
-            if (!IsThrottling) return null;
-            CallerThrottleEntry? entry = Find(Key(AuditQueueSource.Of(request)), false);
-            if (entry == null) return null;
-            DateTime now = _Clock();
-            lock (entry)
-            {
-                if (!entry.Throttled || now >= entry.UntilUtc) return null;
-                if (entry.Skipped == 0)
-                {
-                    entry.FirstUtc = now;
-                    entry.Sample = request;
+                    Interlocked.Increment(ref _Throttled);
                 }
 
-                entry.Skipped++;
-                entry.LastUtc = now;
-                if (!String.IsNullOrEmpty(request.RequestType) && entry.Types.Count < _MaxTypes) entry.Types.Add(request.RequestType);
-                entry.UntilUtc = now + _Options.Period;
-                return _Options.Period;
+                return true;
             }
-        }
-
-        /// <summary>
-        /// End the throttles whose time is over and write their records, write a record for each throttle that has lasted
-        /// <see cref="CallerThrottleOptions.RecordInterval"/> since its last, and forget callers with nothing to count.
-        /// </summary>
-        internal void Sweep()
-        {
-            DateTime now = _Clock();
-            List<AuditRecord> records = new List<AuditRecord>();
-            foreach (KeyValuePair<string, CallerThrottleEntry> pair in _Callers)
-            {
-                CallerThrottleEntry entry = pair.Value;
-                lock (entry)
-                {
-                    if (entry.Throttled)
-                    {
-                        if (now >= entry.UntilUtc)
-                        {
-                            AuditRecord? ended = End(entry);
-                            if (ended != null) records.Add(ended);
-                            _Callers.TryRemove(pair);
-                        }
-                        else if (entry.Skipped > 0 && now - entry.FirstUtc >= _Options.RecordInterval)
-                        {
-                            records.Add(Summarize(entry));
-                        }
-                    }
-                    else if (now < entry.WindowStartUtc || now - entry.WindowStartUtc > _Options.Window)
-                    {
-                        _Callers.TryRemove(pair);
-                    }
-                }
-            }
-
-            foreach (AuditRecord record in records) _Emit(record);
-            if (Volatile.Read(ref _Throttled) == 0) Stop();
-        }
-
-        private static string Key(AuditQueueSource source)
-        {
-            return source.Share + "\n" + source.Caller;
         }
 
         private CallerThrottleEntry? Find(string key, bool create)
@@ -270,7 +308,7 @@ namespace PepperX.Warden.Core.Services
             lock (_TimerLock)
             {
                 if (_Timer != null) return;
-                _Timer = new Timer(OnTick, null, _Tick, _Tick);
+                Volatile.Write(ref _Timer, new Timer(OnTick, null, _Tick, _Tick));
             }
         }
 
@@ -278,9 +316,12 @@ namespace PepperX.Warden.Core.Services
         {
             lock (_TimerLock)
             {
-                if (_Timer == null || Volatile.Read(ref _Throttled) > 0) return;
+                if (_Timer == null || !_Callers.IsEmpty) return;
                 _Timer.Dispose();
-                _Timer = null;
+                Volatile.Write(ref _Timer, null);
+
+                // A caller counted since the check has seen the old timer.
+                if (!_Callers.IsEmpty) Volatile.Write(ref _Timer, new Timer(OnTick, null, _Tick, _Tick));
             }
         }
 

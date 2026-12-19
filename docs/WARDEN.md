@@ -795,21 +795,25 @@ that differ are never merged: each target that a caller was refused has a record
 events have separate room, so denials do not displace them.
 
 A caller that is refused too often is throttled instead. More than `audit.throttleRefusals` refusals (100) within
-`audit.throttleWindowSeconds` (5) throttle it for `audit.throttleSeconds` (5), and each request it makes meanwhile starts
-that time again. Refusals are denials, failed sign-ins, tenant conflicts, expired sessions, and rate-limited attempts. A
+`audit.throttleWindowSeconds` (5) throttle it for `audit.throttleSeconds` (5). Its requests meanwhile do not extend that, so a
+key that a faulty program shares with others works again in between. Refusals are denials, failed sign-ins, tenant conflicts, expired sessions, and rate-limited attempts. A
 throttled caller's requests are neither evaluated nor forwarded: an HTTP request gets `429 TooManyRequests` with
 `Retry-After` (on S3, `503 SlowDown`), a command on an open RESP connection gets `-ERR too many refused requests`, and a
 message on an open WebSocket or MCP connection is refused with the error code `TooManyRequests`. These requests are not recorded
 one by one: one `RateLimited` record per caller and throttle, with `denialReason` `throttled` and the caller's principal,
 key, or address, says `N requests refused unevaluated while throttled`, with the first and last time and the request
-types, written when the throttle ends and once a minute while it lasts. Every request that was evaluated keeps its record,
+types, written when the throttle ends, once a minute while it lasts, and when Warden stops. Every request that was evaluated keeps its record,
 so a target cannot be hidden among evaluated ones: it is either recorded by itself or counted in a throttle record. The
 caller is the same one the audit queue uses (below): the principal, the key or user that was tried, or, without a valid
 credential, the client address. Another key or user of the same tenant, another tenant, and a valid credential from the
 same address are not throttled. A connection's periodic credential recheck is never throttled. Each replica counts on its own
 (at most 100,000 callers at once; beyond them a caller is not counted), and `audit.throttleRefusals` 0 turns the throttle
-off. With the defaults, a caller that keeps being refused writes about 100 records every five seconds at most, and a
-caller throttled without pause one record a minute.
+off. With the defaults, a caller that keeps being refused writes about 100 records every five seconds at most, and one for
+each throttle.
+
+Refusals of a presigned URL or an upload form count against its key only from the client address that sent them. Whoever holds
+such a URL can have it refused, for example with another tenant in a header, but throttles only their own use of it: the key
+keeps working everywhere else.
 
 The room for waiting records is divided first into shares: each tenant has one for its principals and one for refused
 attempts on its keys and users, administrators with their API keys have one, and so do all requests without a valid

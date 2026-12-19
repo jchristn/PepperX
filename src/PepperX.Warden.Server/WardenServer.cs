@@ -795,7 +795,7 @@ namespace PepperX.Warden.Server
             SharedStore?.Dispose();
             if (_Pruner != null) await _Pruner.DisposeAsync().ConfigureAwait(false);
             if (RequestHistory != null) await RequestHistory.StopAsync(TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
-            if (Audit != null) await Audit.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+            if (Audit != null) await Audit.FinishAsync(CancellationToken.None).ConfigureAwait(false);
             if (Database != null) await Database.CloseAsync(CancellationToken.None).ConfigureAwait(false);
             Interlocked.Exchange(ref _Telemetry, null)?.Dispose();
             _Logging.Info(_Header + "stopped");

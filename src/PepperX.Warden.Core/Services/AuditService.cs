@@ -75,8 +75,7 @@ namespace PepperX.Warden.Core.Services
         /// <summary>
         /// Check a request against the throttle of its caller (<see cref="CallerThrottleOptions"/>): a caller with more
         /// refusals than it may have in a short time is throttled, and its requests are refused without being evaluated.
-        /// A throttled request is counted in the caller's throttle record, never recorded by itself, and extends the
-        /// throttle. Call it after authentication, which tells the caller.
+        /// A throttled request is counted in the caller's throttle record, never recorded by itself. Call it after authentication, which tells the caller.
         /// </summary>
         /// <param name="context">Request context.</param>
         /// <param name="requestType">Request type for the throttle record, or null for the context's.</param>
@@ -91,6 +90,29 @@ namespace PepperX.Warden.Core.Services
             TimeSpan? retry = _Throttle.Check(request);
             if (retry == null) return null;
             return Math.Max(1, (int)Math.Ceiling(retry.Value.TotalSeconds));
+        }
+
+        /// <summary>
+        /// The caller of a request, for <see cref="IsThrottled"/>. A connection can keep it as long as its principal stays.
+        /// </summary>
+        /// <param name="context">Request context.</param>
+        /// <returns>Key.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
+        public static string ThrottleKey(RequestContext context)
+        {
+            return CallerThrottle.Key(AuditRecordFactory.FromContext(AuditEventTypeEnum.RateLimited, context));
+        }
+
+        /// <summary>
+        /// Whether a caller is throttled now. Counts nothing, unlike <see cref="Throttled"/>.
+        /// </summary>
+        /// <param name="key">The caller, from <see cref="ThrottleKey"/>.</param>
+        /// <returns>True when its next request would be refused.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="key"/> is null.</exception>
+        public bool IsThrottled(string key)
+        {
+            ArgumentNullException.ThrowIfNull(key);
+            return _Throttle.IsThrottled(key);
         }
 
         /// <summary>
@@ -160,6 +182,18 @@ namespace PepperX.Warden.Core.Services
         /// <returns>False when the time ran out.</returns>
         public Task<bool> FlushAsync(CancellationToken token = default)
         {
+            return FlushAsync(null, token);
+        }
+
+        /// <summary>
+        /// Store every record that is queued now and the counts of the throttles that go on, when the process ends. Gives up
+        /// after 5 seconds.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>False when the time ran out.</returns>
+        public Task<bool> FinishAsync(CancellationToken token = default)
+        {
+            _Throttle.Sweep(true);
             return FlushAsync(null, token);
         }
 

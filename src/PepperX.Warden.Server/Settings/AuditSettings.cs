@@ -82,7 +82,7 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
-        /// Seconds a throttled caller stays throttled, counted again from each request it makes while it is. Default 5,
+        /// Seconds a throttled caller stays throttled. Its requests meanwhile do not extend it. Default 5,
         /// minimum 1, maximum 3600.
         /// </summary>
         /// <exception cref="ArgumentOutOfRangeException">The value is outside 1 to 3600.</exception>

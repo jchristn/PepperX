@@ -19,8 +19,7 @@ namespace PepperX.Warden.Core.Services
         public TimeSpan Window { get; set; } = TimeSpan.FromSeconds(5);
 
         /// <summary>
-        /// How long a caller stays throttled after it was throttled, and after each of its requests while it is.
-        /// Default 5 seconds.
+        /// How long a caller stays throttled. Its requests meanwhile do not extend it. Default 5 seconds.
         /// </summary>
         public TimeSpan Period { get; set; } = TimeSpan.FromSeconds(5);
 

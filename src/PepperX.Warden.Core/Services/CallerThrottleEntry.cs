@@ -25,6 +25,11 @@ namespace PepperX.Warden.Core.Services
         internal bool Throttled { get; set; } = false;
 
         /// <summary>
+        /// Whether the entry was forgotten, so that nothing more may be counted on it.
+        /// </summary>
+        internal bool Removed { get; set; } = false;
+
+        /// <summary>
         /// End of the throttle.
         /// </summary>
         internal DateTime UntilUtc { get; set; } = DateTime.MinValue;

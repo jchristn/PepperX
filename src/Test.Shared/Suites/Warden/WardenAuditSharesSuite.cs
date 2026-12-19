@@ -7,6 +7,8 @@ namespace Test.Shared.Suites.Warden
     using System.Net.Http;
     using System.Threading;
     using System.Threading.Tasks;
+    using Amazon.S3;
+    using Amazon.S3.Model;
     using Microsoft.Data.Sqlite;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
@@ -45,6 +47,9 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "Distinct", "Every different target that a caller is refused is recorded, also after hundreds of others", ct => DistinctAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Locked", "Records wait while the database can be read but not written", ct => LockedAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Throttle", "A caller refused too often is throttled for a while, and its requests are only counted, in one record", ct => ThrottleAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "ThrottleRoom", "Callers that are quiet again make room, also while nobody is throttled", ct => ThrottleRoomAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "ThrottledUrl", "Whoever holds a presigned URL cannot shut out the key that signed it", ct => ThrottledUrlAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "ThrottledResp", "RESP: refusals that Warden decides by itself ask the throttle too, and other sessions go on", ct => ThrottledRespAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Throttled", "A throttled caller gets 429 unevaluated, every target it was refused before is recorded, and others are not throttled", ct => ThrottledAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Tokens", "A token that has expired or was revoked is always answered with 401, and forged ones are limited per network", ct => TokensAsync(ct))
                 });
@@ -400,15 +405,16 @@ namespace Test.Shared.Suites.Warden
             Check.True(throttle.Check(quiet) == null, "another principal of the tenant");
             Check.True(throttle.Check(Denied("ten_y", "crd_loud", 1)) == null, "the same ID in another tenant");
 
-            // Each request extends the throttle; it ends five seconds after the last one.
-            now = now.AddSeconds(4);
-            Check.True(throttle.Check(loud) != null, "extended");
-            now = now.AddSeconds(4);
-            Check.True(throttle.Check(loud) != null, "extended again");
+            // Requests do not extend the throttle, or a key that others share would never come back.
+            now = now.AddSeconds(2);
+            Check.Equal(TimeSpan.FromSeconds(3), throttle.Check(loud), "what is left");
+            now = now.AddSeconds(2);
+            Check.Equal(TimeSpan.FromSeconds(1), throttle.Check(loud), "not extended");
+            Check.True(throttle.IsThrottled(CallerThrottle.Key(loud)) && !throttle.IsThrottled(CallerThrottle.Key(quiet)), "asked for one caller");
             throttle.Sweep();
             Check.Equal(0, emitted.Count, "no record while it lasts");
-            now = now.AddSeconds(5);
-            Check.True(throttle.Check(loud) == null, "over");
+            now = now.AddSeconds(1);
+            Check.True(throttle.Check(loud) == null && !throttle.IsThrottled(CallerThrottle.Key(loud)), "over");
             throttle.Sweep();
             Check.Equal(1, emitted.Count, "one record");
             AuditRecord record = emitted[0];
@@ -416,35 +422,73 @@ namespace Test.Shared.Suites.Warden
             Check.Equal("crd_loud", record.PrincipalId, "the caller");
             Check.Equal("ten_x", record.TenantId, "its tenant");
             Check.True(record.UrlPath == null && record.ResourceId == null, "no target");
-            Check.True(record.StatusDescription!.StartsWith("3 requests refused unevaluated while throttled, after more than 3 refusals in 5 seconds; first at 2026-12-18T12:00:06.000Z, last at 2026-12-18T12:00:14.000Z; request types: Resp:DEL", StringComparison.Ordinal), record.StatusDescription);
+            Check.True(record.StatusDescription!.StartsWith("3 requests refused unevaluated while throttled, after more than 3 refusals in 5 seconds; first at 2026-12-18T12:00:06.000Z, last at 2026-12-18T12:00:10.000Z; request types: Resp:DEL", StringComparison.Ordinal), record.StatusDescription);
 
             // Its own record does not count, and the count starts again.
             throttle.Refused(record);
             for (int i = 0; i < 3; i++) throttle.Refused(Denied("ten_x", "crd_loud", i));
             Check.True(throttle.Check(loud) == null, "a fresh count");
 
-            // A throttle that lasts writes a record each minute, and the caller is forgotten when it is quiet.
+            // The end of the process writes what was counted, once; the throttle goes on.
             throttle.Refused(Denied("ten_x", "crd_loud", 4));
-            for (int i = 0; i < 130; i++)
-            {
-                Check.True(throttle.Check(loud) != null, "lasting " + i);
-                now = now.AddSeconds(1);
-                throttle.Sweep();
-            }
-
+            Check.True(throttle.Check(loud) != null, "throttled again");
+            throttle.Sweep(true);
+            Check.Equal(2, emitted.Count, "the count of a throttle that goes on");
+            Check.True(emitted[1].StatusDescription!.StartsWith("1 requests", StringComparison.Ordinal), emitted[1].StatusDescription!);
+            throttle.Sweep(true);
+            Check.Equal(2, emitted.Count, "written once");
             now = now.AddSeconds(6);
             throttle.Sweep();
-            Check.Equal(4, emitted.Count, "a record each minute and one at the end");
+            Check.True(throttle.Callers == 0 && !throttle.IsThrottling, "quiet callers are forgotten");
+
+            // A throttle that lasts longer than a minute writes a record for each.
+            List<AuditRecord> minutes = new List<AuditRecord>();
+            CallerThrottle slow = new CallerThrottle(new CallerThrottleOptions { Refusals = 1, Period = TimeSpan.FromSeconds(130) }, r => minutes.Add(r), () => now);
+            for (int i = 0; i < 2; i++) slow.Refused(Denied("ten_x", "crd_loud", i));
+            for (int i = 0; i < 130; i++)
+            {
+                Check.True(slow.Check(loud) != null, "lasting " + i);
+                now = now.AddSeconds(1);
+                slow.Sweep();
+            }
+
+            Check.Equal(3, minutes.Count, "a record each minute and one at the end");
             long counted = 0;
-            for (int i = 1; i < emitted.Count; i++) counted += Int64.Parse(emitted[i].StatusDescription!.Split(' ')[0], CultureInfo.InvariantCulture);
+            foreach (AuditRecord minute in minutes) counted += Int64.Parse(minute.StatusDescription!.Split(' ')[0], CultureInfo.InvariantCulture);
             Check.Equal(130L, counted, "every request counted once");
-            Check.Equal(0, throttle.Callers, "quiet callers are forgotten");
+
+            // Refusals of a presigned URL count for the address that sends it, not for the key that signed it.
+            CallerThrottle urls = new CallerThrottle(options, r => emitted.Add(r), () => now);
+            for (int i = 0; i < 4; i++) urls.Refused(Delegated("10.0.0.66"));
+            Check.True(urls.Check(Delegated("10.0.0.66")) != null, "the sender");
+            Check.True(urls.Check(Delegated("10.0.0.7")) == null, "the URL from another address");
+            Check.True(urls.Check(Denied("ten_x", "crd_loud", 1)) == null, "the key itself");
 
             // Off.
             CallerThrottle off = new CallerThrottle(new CallerThrottleOptions { Refusals = 0 }, r => emitted.Add(r), () => now);
             for (int i = 0; i < 1000; i++) off.Refused(Denied("ten_x", "crd_loud", i));
             Check.True(off.Check(loud) == null && !off.IsThrottling, "0 turns it off");
             return Task.CompletedTask;
+        }
+
+        private static async Task ThrottleRoomAsync(CancellationToken token)
+        {
+            // With the room for callers full, the quiet ones are forgotten although nobody is throttled, so a flood is still noticed.
+            CallerThrottle throttle = new CallerThrottle(new CallerThrottleOptions { Refusals = 3, Window = TimeSpan.FromMilliseconds(200), MaxCallers = 50 }, r => { });
+            for (int i = 0; i < 50; i++) throttle.Refused(Denied("ten_x", "crd_" + i.ToString(CultureInfo.InvariantCulture), i));
+            Check.Equal(50, throttle.Callers, "full");
+            for (int i = 0; i < 100 && throttle.Callers > 0; i++) await Task.Delay(100, token).ConfigureAwait(false);
+            Check.Equal(0, throttle.Callers, "quiet callers are forgotten");
+            for (int i = 0; i < 4; i++) throttle.Refused(Denied("ten_x", "crd_late", i));
+            Check.True(throttle.Check(Denied("ten_x", "crd_late", 1)) != null, "a later flood is throttled");
+        }
+
+        private static AuditRecord Delegated(string address)
+        {
+            AuditRecord record = Denied("ten_x", "crd_loud", 1);
+            record.SourceIp = address;
+            record.IsDelegated = true;
+            return record;
         }
 
         private static async Task ThrottledAsync(CancellationToken token)
@@ -479,7 +523,7 @@ namespace Test.Shared.Suites.Warden
                     if (reply.Status == 429)
                     {
                         throttled++;
-                        Check.True(reply.Headers.Contains("Retry-After: 3", StringComparison.OrdinalIgnoreCase), "Retry-After: " + reply.Headers);
+                        Check.True((reply.Headers.Contains("Retry-After: 3", StringComparison.OrdinalIgnoreCase) || reply.Headers.Contains("Retry-After: 2", StringComparison.OrdinalIgnoreCase) || reply.Headers.Contains("Retry-After: 1", StringComparison.OrdinalIgnoreCase)), "Retry-After: " + reply.Headers);
                     }
                     else
                     {
@@ -522,6 +566,89 @@ namespace Test.Shared.Suites.Warden
                 Check.True(limit.StatusDescription!.StartsWith(throttled.ToString(CultureInfo.InvariantCulture) + " requests refused unevaluated while throttled, after more than 100 refusals in 60 seconds", StringComparison.Ordinal), limit.StatusDescription);
                 Check.True(limit.StatusDescription.Contains(requestType, StringComparison.Ordinal) && requestType.Length > 0, "its request types: " + requestType);
                 Check.Equal(429, status["payroll"], "the target came after 101 refusals");
+            }
+        }
+
+        private static async Task<WardenHarness> StartThrottledAsync(CancellationToken token)
+        {
+            WardenHarnessOptions options = new WardenHarnessOptions();
+            options.NodeCount = 1;
+            options.Websockets = false;
+            options.McpHttp = false;
+            options.McpTcp = false;
+            options.Configure = s =>
+            {
+                s.Audit.ThrottleRefusals = 20;
+                s.Audit.ThrottleWindowSeconds = 60;
+                s.Audit.ThrottleSeconds = 60;
+            };
+            return await WardenHarness.StartAsync(options, token).ConfigureAwait(false);
+        }
+
+        private static async Task ThrottledUrlAsync(CancellationToken token)
+        {
+            await using (WardenHarness h = await StartThrottledAsync(token).ConfigureAwait(false))
+            {
+                Tenant tenant = await h.TenantAsync("url", token).ConfigureAwait(false);
+                CredentialSecret key = await h.CredentialAsync(tenant.Id, "admin@url.example", BuiltInRoles.TenantAdmin, null, token).ConfigureAwait(false);
+                using (AmazonS3Client s3 = h.S3Client(key))
+                {
+                    await s3.PutBucketAsync("shared", token).ConfigureAwait(false);
+                    await s3.PutObjectAsync(new PutObjectRequest { BucketName = "shared", Key = "k", ContentBody = "v" }, token).ConfigureAwait(false);
+                    string url = S3RawSigner.PresignV4("GET", new Uri(h.S3Url + "/shared/k"), key.Credential.AccessKey, key.SecretKey, WardenHarness.S3Region, DateTime.UtcNow, 300);
+                    Dictionary<string, string> conflict = new Dictionary<string, string> { { "x-tenant-guid", "someone-else" } };
+                    int refused = 0;
+                    int throttled = 0;
+                    for (int i = 0; i < 30; i++)
+                    {
+                        WardenRestReply reply = await h.HttpAsync(HttpMethod.Get, url, conflict, null, token).ConfigureAwait(false);
+                        if (reply.Status == 400) refused++;
+                        else if (reply.Status == 503) throttled++;
+                        else Check.True(false, "request " + i + ": " + reply);
+                    }
+
+                    Check.Equal(21, refused, "refused before the throttle");
+                    Check.Equal(9, throttled, "the holder of the URL is throttled");
+
+                    // The key itself works on every surface.
+                    Check.Equal("k", (await s3.ListObjectsV2Async(new ListObjectsV2Request { BucketName = "shared" }, token).ConfigureAwait(false)).S3Objects[0].Key, "S3 with the key");
+                    Check.Equal(200, (await h.RestAsync(HttpMethod.Head, "/v1.0/containers/shared", WardenHarness.Headers(key), null, token).ConfigureAwait(false)).Status, "REST with the key");
+                }
+            }
+        }
+
+        private static async Task ThrottledRespAsync(CancellationToken token)
+        {
+            await using (WardenHarness h = await StartThrottledAsync(token).ConfigureAwait(false))
+            {
+                Tenant tenant = await h.TenantAsync("resp", token).ConfigureAwait(false);
+                CredentialSecret loud = await h.CredentialAsync(tenant.Id, "loud@resp.example", BuiltInRoles.TenantAdmin, null, token).ConfigureAwait(false);
+                CredentialSecret quiet = await h.CredentialAsync(tenant.Id, "quiet@resp.example", BuiltInRoles.TenantAdmin, null, token).ConfigureAwait(false);
+                using (RespPushClient a = await h.RespAsync(token).ConfigureAwait(false))
+                using (RespPushClient b = await h.RespAsync(token).ConfigureAwait(false))
+                {
+                    Check.Equal("+OK\r\n", await a.CommandAsync("AUTH", loud.Credential.AccessKey, loud.SecretKey).ConfigureAwait(false), "AUTH of the loud key");
+                    Check.Equal("+OK\r\n", await b.CommandAsync("AUTH", quiet.Credential.AccessKey, quiet.SecretKey).ConfigureAwait(false), "AUTH of the quiet key");
+                    foreach (RespPushClient c in new RespPushClient[] { a, b })
+                    {
+                        await c.CommandAsync("SELECT", "0").ConfigureAwait(false);
+                        Check.Equal("+OK\r\n", await c.CommandAsync("SET", "k", "v").ConfigureAwait(false), "SET before");
+                    }
+
+                    int refused = 0;
+                    int throttled = 0;
+                    for (int i = 0; i < 30; i++)
+                    {
+                        string reply = await a.CommandAsync("MOVE", "k", "1").ConfigureAwait(false);
+                        if (reply.Contains("NOPERM", StringComparison.Ordinal)) refused++;
+                        else if (reply.Contains("too many refused requests", StringComparison.Ordinal)) throttled++;
+                    }
+
+                    Check.Equal(21, refused, "refused and recorded");
+                    Check.Equal(9, throttled, "only counted");
+                    Check.True((await a.CommandAsync("SET", "k", "w").ConfigureAwait(false)).Contains("too many refused requests", StringComparison.Ordinal), "an earlier permit does not help");
+                    Check.Equal("+OK\r\n", await b.CommandAsync("SET", "k", "x").ConfigureAwait(false), "the tenant's other key");
+                }
             }
         }
 

@@ -349,6 +349,7 @@ namespace PepperX.Warden.Core.Services
             bool v4 = !String.IsNullOrEmpty(algorithm) || !String.IsNullOrEmpty(credential) || !String.IsNullOrEmpty(signature);
             if (!v2 && !v4) return new AuthenticationOutcome { Result = AuthenticationResultEnum.None };
             auth.Scheme = AuthSchemeEnum.AccessKeySignature;
+            auth.IsDelegated = true;
             if (!v4) return S3Fail(auth, 400, AuthenticationResultEnum.Invalid, S3ErrorCodes.InvalidRequest, "Signature Version 2 is not supported; sign POST policies with AWS4-HMAC-SHA256.", "post sigv2");
 
             // Amazon S3's answers for a malformed credential and another service (S01.4 probes POST-2, POST-4), shared with
@@ -434,6 +435,7 @@ namespace PepperX.Warden.Core.Services
             auth.Scheme = AuthSchemeEnum.AccessKeySignature;
             if (!parsed.IsValid) return S3Fail(auth, parsed.StatusCode, AuthenticationResultEnum.Invalid, parsed.ErrorCode!, parsed.Message!, "sigv4 malformed: " + parsed.ErrorCode);
             SigV4Signature sig = parsed.Signature!;
+            auth.IsDelegated = sig.IsPresigned;
             auth.AttemptedIdentity = Attempted("access key", sig.AccessKey);
             string malformed = sig.IsPresigned ? S3ErrorCodes.AuthorizationQueryParametersError : S3ErrorCodes.AuthorizationHeaderMalformed;
 

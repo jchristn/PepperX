@@ -51,6 +51,11 @@ namespace PepperX.Warden.Core.Models
         public AuthSchemeEnum? AuthScheme { get; set; } = null;
 
         /// <summary>
+        /// Whether the request's signature came in a presigned URL or an upload form, so that anyone may have sent it. Not stored.
+        /// </summary>
+        internal bool IsDelegated { get; set; } = false;
+
+        /// <summary>
         /// Principal type, or null when unresolved.
         /// </summary>
         public PrincipalTypeEnum? PrincipalType { get; set; } = null;
