@@ -323,7 +323,15 @@ older node does not know the newer data, and would serve it incorrectly.
 0.4.0 brings Lua scripts and five schema migrations: 11 ("Lua scripts"), 12 ("Function libraries"), 13 ("Function
 library sizes"), 14 ("Search changes logged at commit"), and 15 ("Search changes: indexing writes, any isolation, flushes"). They
 run when the first 0.4.0 node starts. 11 to 13 only add tables; 14 and 15 add columns to the search catalog and change log and
-replace the change-log triggers. Follow the steps above.
+replace the change-log triggers. A database that the 0.3.0 images of 2026-12-18 have opened already has 14 and 15, so only 11 to 13
+run. Follow the steps above.
+
+**Stop every node of a 0.3.0 image from before 2026-12-18 before the first newer node starts.** Two things go wrong otherwise:
+
+- Migration 14 needs the `extents` table for itself. While an older node writes, the new node can exit with `deadlock detected`. The
+  migration is then rolled back, and the node starts once the older nodes are stopped.
+- An older node that keeps running, or is started again, removes change-log rows that the newer nodes need: `SKIPINITIALSCAN` indexes
+  lose keys, and `FT.INFO` `max_doc_id` becomes too low. Stop the older node and create those indexes again.
 
 **Write in `READ COMMITTED`.** The search change log relies on it. Leave PostgreSQL's `default_transaction_isolation` at
 `read committed` (the default) for the PepperX database. PepperX sets it explicitly for RESP commands and `MULTI`; its other

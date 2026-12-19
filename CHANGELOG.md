@@ -10,6 +10,10 @@ PepperX 0.4.0 adds **Lua scripting and functions** (`EVAL`, `EVALSHA`, `SCRIPT`,
 Memory and Durable mode. The design, the progress, and the evidence are in `EVAL_SUPPORT_PLAN.md`. This section is
 filled in as each item lands.
 
+**Upgrading:** stop every Durable node of a 0.3.0 image from before 2026-12-18 before the first 0.4.0 node starts. Migration 14 can fail
+with `deadlock detected` while such a node writes, and such a node removes change-log rows that search in the newer nodes needs, so
+`SKIPINITIALSCAN` indexes lose keys and `FT.INFO` `max_doc_id` becomes too low. See `docs/OPERATIONS.md`, "Upgrading to 0.4.0".
+
 ### Security
 
 - **PepperX.Warden: a caller could run a command that Warden had not authorized.** A REST `/command` or `/transaction` body with two
