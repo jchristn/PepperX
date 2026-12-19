@@ -1,3 +1,4 @@
+import type { FailureDomainLevel } from './storage.js';
 import type { ApiError } from './types.js';
 
 const KNOWN_ERRORS: readonly string[] = [
@@ -22,6 +23,8 @@ const KNOWN_ERRORS: readonly string[] = [
   'NoSuchVersion',
   'MethodNotAllowed',
   'PreconditionFailed',
+  'StorageUnavailable',
+  'PolicyUnsatisfiable',
 ];
 
 /**
@@ -152,7 +155,10 @@ export class NotSupportedInModeError extends PepperXError {
   }
 }
 
-/** Restarting a Memory-mode node discards its data; repeat with `confirmDataLoss`. */
+/**
+ * The call would lose data and was not confirmed (409): restarting a Memory-mode node or retiring a storage node or
+ * volume needs `confirmDataLoss`, and purging files needs `confirm`. Nothing was done.
+ */
 export class DataLossConfirmationRequiredError extends PepperXError {
   constructor(statusCode: number, message: string, body: string | null = null) {
     super('DataLossConfirmationRequired', statusCode, message, body);
@@ -256,6 +262,47 @@ export class ConditionalWriteConflictError extends PepperXError {
   }
 }
 
+/**
+ * Too few storage nodes answer to write, or to read, an object now (503). Retrying may work; `storageHealth()` says what
+ * is wrong.
+ */
+export class StorageUnavailableError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('StorageUnavailable', statusCode, message, body);
+    this.name = 'StorageUnavailableError';
+  }
+}
+
+/**
+ * The storage nodes that exist cannot hold a protection policy (409). Retrying does not help: add storage nodes, or
+ * change the policy. The numbers come from the `Context` of the error and are null when the server sent none.
+ */
+export class PolicyUnsatisfiableError extends PepperXError {
+  /** Name of the policy, or null. */
+  readonly policyName: string | null;
+  /** What two shards of an extent must not share, or null. */
+  readonly failureDomainLevel: FailureDomainLevel | null;
+  /** Zones, racks, or hosts that the policy needs, or null. */
+  readonly requiredDomains: number | null;
+  /** Zones, racks, or hosts that there are, or null. */
+  readonly availableDomains: number | null;
+
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('PolicyUnsatisfiable', statusCode, message, body);
+    this.name = 'PolicyUnsatisfiableError';
+    let context: Record<string, any> = {};
+    try {
+      context = (body ? JSON.parse(body)?.Context : null) ?? {};
+    } catch {
+      // The body is not a typed error; the message is all there is.
+    }
+    this.policyName = context.PolicyName ?? null;
+    this.failureDomainLevel = context.FailureDomainLevel ?? null;
+    this.requiredDomains = context.RequiredDomains ?? null;
+    this.availableDomains = context.AvailableDomains ?? null;
+  }
+}
+
 /** Extract the JSON path from a message ending in `(at $.x.y)`, or null. */
 export function parseJsonPath(message: string): string | null {
   const match = /\(at (\$[^)]*)\)\s*$/.exec(message ?? '');
@@ -295,6 +342,10 @@ export function createPepperXError(
       return new MethodNotAllowedError(statusCode, message, body);
     case 'PreconditionFailed':
       return new PreconditionFailedError(statusCode, message, body);
+    case 'StorageUnavailable':
+      return new StorageUnavailableError(statusCode, message, body);
+    case 'PolicyUnsatisfiable':
+      return new PolicyUnsatisfiableError(statusCode, message, body);
     default:
       return new PepperXError(type, statusCode, message, body);
   }

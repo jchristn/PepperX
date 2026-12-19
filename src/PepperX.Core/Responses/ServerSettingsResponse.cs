@@ -182,6 +182,11 @@ namespace PepperX.Core.Responses
         }
 
         /// <summary>
+        /// The <c>Storage.Distributed</c> settings of this controller, without the cluster key.
+        /// </summary>
+        public DistributedStorageSettingsView Distributed { get; set; } = new DistributedStorageSettingsView();
+
+        /// <summary>
         /// The <c>Resp.Scripting</c> settings: Lua scripts and functions.
         /// </summary>
         public ScriptingSettingsView Scripting
@@ -319,6 +324,7 @@ namespace PepperX.Core.Responses
                 RequestHistoryMaxResponseBodyBytes = settings.RequestHistory.MaxResponseBodyBytes,
                 LogMinimumSeverity = settings.Logging.MinimumSeverity,
                 Memory = settings.Storage.Memory.Clone(),
+                Distributed = DistributedStorageSettingsView.FromSettings(settings.Storage.Distributed),
                 StructuredValues = StructuredValueSettingsView.FromSettings(settings.Storage),
                 RespDataTypes = RespDataTypeSettingsView.FromSettings(settings.Resp),
                 Scripting = ScriptingSettingsView.FromSettings(settings.Resp.Scripting),

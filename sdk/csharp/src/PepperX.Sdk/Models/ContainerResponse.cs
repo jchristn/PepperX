@@ -61,6 +61,12 @@ namespace PepperX.Sdk.Models
         /// <summary>Delete markers.</summary>
         public long DeleteMarkerCount { get; set; } = 0;
 
+        /// <summary>Protection policy of its own, or null when it follows the default policy.</summary>
+        public string? ProtectionPolicyId { get; set; } = null;
+
+        /// <summary>Whether its data may live in RAM alone, where a restart loses it.</summary>
+        public bool Volatile { get; set; } = false;
+
         /// <summary>UTC creation timestamp.</summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
 

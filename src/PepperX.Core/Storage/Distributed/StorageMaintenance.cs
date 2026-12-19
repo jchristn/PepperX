@@ -117,11 +117,11 @@ namespace PepperX.Core.Storage.Distributed
         #region Public-Methods
 
         /// <summary>
-        /// Start planning and working in the background.
+        /// Start planning and working in the background, for as long as the settings allow background jobs.
         /// </summary>
         public void Start()
         {
-            if (!_Cluster.Settings.RunBackgroundJobs || _Loops.Count > 0) return;
+            if (_Loops.Count > 0) return;
             _Loops.Add(Task.Run(() => PlanLoopAsync(_Stop.Token)));
             _Loops.Add(Task.Run(() => WorkLoopAsync(_Stop.Token)));
             _Loops.Add(Task.Run(() => RenewLoopAsync(_Stop.Token)));
@@ -210,12 +210,13 @@ namespace PepperX.Core.Storage.Distributed
             {
                 try
                 {
-                    if (leadership != null && !await leadership.IsHeldAsync(token).ConfigureAwait(false))
+                    bool mayRun = _Cluster.Settings.RunBackgroundJobs;
+                    if (leadership != null && (!mayRun || !await leadership.IsHeldAsync(token).ConfigureAwait(false)))
                     {
                         await leadership.DisposeAsync().ConfigureAwait(false);
                         leadership = null;
                     }
-                    leadership ??= await _Audit.TryLeadAsync(token).ConfigureAwait(false);
+                    if (mayRun) leadership ??= await _Audit.TryLeadAsync(token).ConfigureAwait(false);
                     if (leadership != null) await PassAsync(token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -556,10 +557,10 @@ namespace PepperX.Core.Storage.Distributed
                 try
                 {
                     working.RemoveAll(task => task.IsCompleted);
-                    int free = _Cluster.Settings.RepairConcurrency - working.Count;
+                    int free = _Cluster.Settings.RunBackgroundJobs ? _Cluster.Settings.RepairConcurrency - working.Count : 0;
                     List<Task> more = free > 0 ? await TakeAsync(free, token).ConfigureAwait(false) : new List<Task>();
                     working.AddRange(more);
-                    if (working.Count >= _Cluster.Settings.RepairConcurrency) await Task.WhenAny(working).ConfigureAwait(false);
+                    if (working.Count > 0 && working.Count >= _Cluster.Settings.RepairConcurrency) await Task.WhenAny(working).ConfigureAwait(false);
                     else if (more.Count == 0) await _Wake.WaitAsync(_IdleInterval, token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)

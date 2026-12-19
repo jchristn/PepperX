@@ -150,6 +150,27 @@ clients can list the versions of one key. Behind PepperX.Warden a permanent dele
 `dotnet run --project csharp/src/Sdk.ConsoleApp -- versioning`, `python python/examples/versioning.py`, and
 `node js/examples/versioning.mjs`.
 
+## Storage administration
+
+Every SDK manages the cluster's storage over REST and WebSockets ([REST_API.md](../docs/REST_API.md#storage)): health, storage nodes,
+volumes, protection policies, jobs, orphan shards, and rebalance plans.
+
+| Capability | C# | Python | JavaScript |
+|---|---|---|---|
+| Health, cluster members | `StorageHealthAsync`, `EnumerateClusterAsync` | `storage_health`, `enumerate_cluster` | `storageHealth`, `enumerateCluster` |
+| Storage nodes and volumes: list, read, drain, undrain, retire | `DrainStorageNodeAsync` and friends | `drain_storage_node` and friends | `drainStorageNode` and friends |
+| Protection policies | `CreateProtectionPolicyAsync` and friends | `create_protection_policy` and friends | `createProtectionPolicy` and friends |
+| Protection of a container | `ReadContainerProtectionAsync`, `SetContainerProtectionAsync` | `read_container_protection`, `set_container_protection` | `readContainerProtection`, `setContainerProtection` |
+| Policy at container create | `ContainerCreateRequest.ProtectionPolicyId`, `Volatile` | `protection_policy_id=`, `volatile=` | `createContainer(name, tags, { protectionPolicyId, volatile })` |
+| Jobs, and waiting for one | `ReadStorageJobAsync`, `WaitForStorageJobAsync` | `read_storage_job`, `wait_for_storage_job` | `readStorageJob`, `waitForStorageJob` |
+| Orphan shards | `EnumerateOrphanShardsAsync`, `PurgeOrphanShardsAsync` | `enumerate_orphan_shards`, `purge_orphan_shards` | `enumerateOrphanShards`, `purgeOrphanShards` |
+| Rebalancing | `CreateRebalancePlanAsync` and friends | `create_rebalance_plan` and friends | `createRebalancePlan` and friends |
+| Every page | `AllStorageNodesAsync` and friends | `iterate_storage_nodes` and friends | `allStorageNodes` and friends |
+| Typed errors | `StorageUnavailableException` (503), `PolicyUnsatisfiableException` (409) | `StorageUnavailableError`, `PolicyUnsatisfiableError` | `StorageUnavailableError`, `PolicyUnsatisfiableError` |
+
+The offline tests in each SDK share [`fixtures/storage/storage.json`](fixtures/storage/storage.json): every call with its REST request,
+its WebSocket message, and a record of each type.
+
 ## Running the SDK tests
 
 Each SDK has unit tests that need no server, live tests against a running node, and Warden tests that

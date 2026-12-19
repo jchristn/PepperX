@@ -22,6 +22,7 @@ namespace PepperX.Core.Services
         private readonly string _Header = "[NodeHeartbeatService] ";
         private readonly IMetadataDatabaseDriver _Db;
         private readonly ClusterSettings _Cluster;
+        private readonly DistributedStorageSettings? _Storage;
         private readonly LoggingModule? _Logging;
         private readonly NodeRecord _Node;
         private Timer? _Timer;
@@ -46,6 +47,7 @@ namespace PepperX.Core.Services
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Cluster = settings.Cluster;
+            _Storage = settings.GetMode() == ServerModeEnum.Durable ? settings.Storage.Distributed : null;
             _Logging = logging;
             _Node = new NodeRecord
             {
@@ -53,7 +55,6 @@ namespace PepperX.Core.Services
                 Hostname = hostname,
                 StartedUtc = DateTime.UtcNow,
                 Version = Constants.ProductVersion,
-                RunsBackgroundJobs = settings.GetMode() == ServerModeEnum.Durable && settings.Storage.Distributed.RunBackgroundJobs,
                 InProcessStorageNodeId = inProcessStorageNodeId
             };
             if (settings.Rest.Enabled) _Node.Protocols.Add("REST");
@@ -115,6 +116,7 @@ namespace PepperX.Core.Services
             try
             {
                 _Node.LastHeartbeatUtc = DateTime.UtcNow;
+                _Node.RunsBackgroundJobs = _Storage != null && _Storage.RunBackgroundJobs;
                 await _Db.Nodes.UpsertHeartbeatAsync(_Node, token).ConfigureAwait(false);
                 PepperXTelemetry.RecordHeartbeat(true);
             }

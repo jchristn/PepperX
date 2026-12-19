@@ -222,6 +222,8 @@ export function toContainer(data: Record<string, any>): Container {
     noncurrentVersionCount: data.NoncurrentVersionCount ?? 0,
     noncurrentBytes: data.NoncurrentBytes ?? 0,
     deleteMarkerCount: data.DeleteMarkerCount ?? 0,
+    protectionPolicyId: data.ProtectionPolicyId ?? null,
+    volatile: data.Volatile ?? false,
   };
 }
 
@@ -539,6 +541,8 @@ export function toStatistics(data: Record<string, any>): Statistics {
     })),
     storageTotalBytes: data.StorageTotalBytes ?? 0,
     storageFreeBytes: data.StorageFreeBytes ?? 0,
+    storageRawTotalBytes: data.StorageRawTotalBytes ?? 0,
+    storageRawFreeBytes: data.StorageRawFreeBytes ?? 0,
     databaseSizeBytes: data.DatabaseSizeBytes ?? 0,
     nodes: (data.Nodes ?? []).map(toNode),
     mode: (data.Mode ?? 'Durable') as ServerMode,
@@ -571,6 +575,7 @@ export function toServerSettings(d: Record<string, any>): ServerSettings {
   const sv = (d.StructuredValues ?? {}) as Record<string, any>;
   const r = (d.RespDataTypes ?? {}) as Record<string, any>;
   const l = (d.Scripting ?? {}) as Record<string, any>;
+  const dist = (d.Distributed ?? {}) as Record<string, any>;
   return {
     protocols: (d.Protocols ?? []).map((p: Record<string, any>) => ({
       name: p.Name ?? '',
@@ -635,6 +640,26 @@ export function toServerSettings(d: Record<string, any>): ServerSettings {
       sharedPathEnabled: l.SharedPathEnabled ?? false,
       functionDirectory: l.FunctionDirectory ?? '',
     },
+    distributed: {
+      seeds: dist.Seeds ?? [],
+      clusterKeySet: dist.ClusterKeySet ?? false,
+      caCertificateFile: dist.CaCertificateFile ?? null,
+      writeTimeoutMs: dist.WriteTimeoutMs ?? 0,
+      hedgeAfterMs: dist.HedgeAfterMs ?? 0,
+      storageNodeHealthIntervalSeconds: dist.StorageNodeHealthIntervalSeconds ?? 0,
+      storageNodeSuspectAfterSeconds: dist.StorageNodeSuspectAfterSeconds ?? 0,
+      storageNodeDownAfterSeconds: dist.StorageNodeDownAfterSeconds ?? 0,
+      repairDelaySeconds: dist.RepairDelaySeconds ?? 0,
+      repairConcurrency: dist.RepairConcurrency ?? 0,
+      repairBytesPerSecond: dist.RepairBytesPerSecond ?? 0,
+      orphanGraceSeconds: dist.OrphanGraceSeconds ?? 0,
+      rebalanceTolerancePercent: dist.RebalanceTolerancePercent ?? 0,
+      volumeErrorLimit: dist.VolumeErrorLimit ?? 0,
+      runBackgroundJobs: dist.RunBackgroundJobs ?? false,
+      scrubIntervalHours: dist.ScrubIntervalHours ?? 0,
+      scrubBytesPerSecond: dist.ScrubBytesPerSecond ?? 0,
+      inProcessVolumes: dist.InProcessVolumes ?? [],
+    },
     analytics: toAnalyticsSettings(d.Analytics),
     appliedLive: d.AppliedLive ?? [],
     restartRequired: d.RestartRequired ?? [],
@@ -684,6 +709,21 @@ const settingsUpdateNames: Record<keyof SettingsUpdateRequest, string> = {
   scriptingAllowOnCommandInterface: 'ScriptingAllowOnCommandInterface',
   scriptingAllowOnMcp: 'ScriptingAllowOnMcp',
   scriptingSharedPathEnabled: 'ScriptingSharedPathEnabled',
+  distributedSeeds: 'DistributedSeeds',
+  distributedWriteTimeoutMs: 'DistributedWriteTimeoutMs',
+  distributedHedgeAfterMs: 'DistributedHedgeAfterMs',
+  distributedStorageNodeHealthIntervalSeconds: 'DistributedStorageNodeHealthIntervalSeconds',
+  distributedStorageNodeSuspectAfterSeconds: 'DistributedStorageNodeSuspectAfterSeconds',
+  distributedStorageNodeDownAfterSeconds: 'DistributedStorageNodeDownAfterSeconds',
+  distributedRepairDelaySeconds: 'DistributedRepairDelaySeconds',
+  distributedRepairConcurrency: 'DistributedRepairConcurrency',
+  distributedRepairBytesPerSecond: 'DistributedRepairBytesPerSecond',
+  distributedOrphanGraceSeconds: 'DistributedOrphanGraceSeconds',
+  distributedRebalanceTolerancePercent: 'DistributedRebalanceTolerancePercent',
+  distributedVolumeErrorLimit: 'DistributedVolumeErrorLimit',
+  distributedRunBackgroundJobs: 'DistributedRunBackgroundJobs',
+  distributedScrubIntervalHours: 'DistributedScrubIntervalHours',
+  distributedScrubBytesPerSecond: 'DistributedScrubBytesPerSecond',
   ...analyticsSettingsUpdateNames,
 };
 

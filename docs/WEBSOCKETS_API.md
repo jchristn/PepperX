@@ -40,6 +40,7 @@ list is empty by default. See
 - [Versioning](#versioning)
 - [Memory mode](#memory-mode)
 - [Analytics](#analytics)
+- [Storage administration](#storage-administration)
 - [Notifications](#notifications)
 - [Binary payloads](#binary-payloads)
 - [Examples](#examples)
@@ -194,6 +195,40 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `ContainerRetentionUpdate` | yes | | `{ NoncurrentVersionExpirationDays, NewerNoncurrentVersions, ExpiredObjectDeleteMarkerCleanup }` | `PUT /v1.0/containers/{c}/retention` |
 | `ObjectVersionList` | yes | optional | `{ Prefix, Delimiter, KeyMarker, VersionIdMarker, MaxResults }` | `POST /v1.0/containers/{c}/versions/enumerate` |
 | `ObjectVersionRestore` | yes | yes | (the envelope's `VersionId`) | `POST .../object/restore` |
+| `AdminCluster` | | | enumeration query; `Role` | `POST /v1.0/admin/cluster/enumerate` |
+| `StorageHealth` | | | | `GET /v1.0/admin/storage/health` |
+| `OrphanShardList` | | | enumeration query; `StorageNodeId`, `VolumeId`, `ExtentId` | `POST /v1.0/admin/storage/orphans/enumerate` |
+| `OrphanShardPurge` | | | `{ StorageNodeId, OlderThanHours, Confirm }` | `POST /v1.0/admin/storage/orphans/purge` |
+| `StorageNodeList` | | | enumeration query; `State`, `Zone` | `POST /v1.0/admin/storage/nodes/enumerate` |
+| `StorageNodeRead` | | storage node id | | `GET /v1.0/admin/storage/nodes/{id}` |
+| `StorageNodeDrain` | | storage node id | | `POST /v1.0/admin/storage/nodes/{id}/drain` |
+| `StorageNodeUndrain` | | storage node id | | `POST /v1.0/admin/storage/nodes/{id}/undrain` |
+| `StorageNodeRetire` | | storage node id | `{ ConfirmDataLoss }` | `POST /v1.0/admin/storage/nodes/{id}/retire` |
+| `StorageVolumeList` | | | enumeration query; `StorageNodeId`, `State`, `Health`, `MinFillPercent`, `FullestFirst` | `POST /v1.0/admin/storage/volumes/enumerate` |
+| `StorageVolumeRead` | | volume id | | `GET /v1.0/admin/storage/volumes/{id}` |
+| `StorageVolumeDrain` | | volume id | | `POST /v1.0/admin/storage/volumes/{id}/drain` |
+| `StorageVolumeUndrain` | | volume id | | `POST /v1.0/admin/storage/volumes/{id}/undrain` |
+| `StorageVolumeRetire` | | volume id | `{ ConfirmDataLoss }` | `POST /v1.0/admin/storage/volumes/{id}/retire` |
+| `ProtectionPolicyList` | | | enumeration query; `Scheme`, `IsDefault` | `POST /v1.0/admin/storage/policies/enumerate` |
+| `ProtectionPolicyCreate` | | | policy fields | `POST /v1.0/admin/storage/policies` |
+| `ProtectionPolicyRead` | | policy id | | `GET /v1.0/admin/storage/policies/{id}` |
+| `ProtectionPolicyUpdate` | | policy id | the policy fields to change, `Reprotect` | `PUT /v1.0/admin/storage/policies/{id}` |
+| `ProtectionPolicyDelete` | | policy id | | `DELETE /v1.0/admin/storage/policies/{id}` |
+| `ContainerProtectionRead` | yes | | | `GET /v1.0/containers/{c}/protection` |
+| `ContainerProtectionUpdate` | yes | | `{ PolicyId, Volatile, Reprotect }` | `PUT /v1.0/containers/{c}/protection` |
+| `StorageJobList` | | | enumeration query; `Kind`, `State`, `StorageNodeId`, `Container`, `ParentJobId` | `POST /v1.0/admin/storage/jobs/enumerate` |
+| `StorageJobRead` | | job id | | `GET /v1.0/admin/storage/jobs/{id}` |
+| `StorageJobRetry` | | job id | | `POST /v1.0/admin/storage/jobs/{id}/retry` |
+| `StorageJobCancel` | | job id | | `POST /v1.0/admin/storage/jobs/{id}/cancel` |
+| `RebalancePlanCreate` | | | `{ TolerancePercent }`, optional | `POST /v1.0/admin/storage/rebalance/plans` |
+| `RebalancePlanList` | | | enumeration query; `State` | `POST /v1.0/admin/storage/rebalance/plans/enumerate` |
+| `RebalancePlanRead` | | plan id | | `GET /v1.0/admin/storage/rebalance/plans/{id}` |
+| `RebalancePlanExecute` | | plan id | | `POST /v1.0/admin/storage/rebalance/plans/{id}/execute` |
+| `RebalancePlanPause` | | plan id | | `POST /v1.0/admin/storage/rebalance/plans/{id}/pause` |
+| `RebalancePlanResume` | | plan id | | `POST /v1.0/admin/storage/rebalance/plans/{id}/resume` |
+| `RebalancePlanCancel` | | plan id | | `POST /v1.0/admin/storage/rebalance/plans/{id}/cancel` |
+| `RebalancePlanRetry` | | plan id | | `POST /v1.0/admin/storage/rebalance/plans/{id}/retry` |
+| `RebalanceMoveList` | | plan id | enumeration query; `State` | `POST /v1.0/admin/storage/rebalance/plans/{id}/moves/enumerate` |
 | `Subscribe` | | | event filter | (WebSocket only) |
 | `Unsubscribe` | | | `{ SubscriptionId }` | (WebSocket only) |
 
@@ -512,6 +547,31 @@ is REST only. `Analytics` requests are not themselves recorded in analytics.
 
 ---
 
+## Storage administration
+
+The operations from `AdminCluster` to `RebalanceMoveList` are the WebSocket form of the REST [storage](REST_API.md#storage) routes, with
+the same JSON in `Body` and `Result`. The ID of a storage node, volume, policy, job, or plan travels in `Key`; without it the answer is
+`400`. The container of `ContainerProtectionRead` and `ContainerProtectionUpdate` travels in the envelope's `Container`.
+
+```json
+{ "RequestId": "s1", "Operation": "StorageHealth" }
+{ "RequestId": "s2", "Operation": "StorageNodeDrain", "Key": "stn_mz1k4c2a_Qh7Tn2LxV9d" }
+{ "RequestId": "s3", "Operation": "StorageJobRead", "Key": "job_mz1k9x0b_R4tYw8NcJ2s" }
+{ "RequestId": "s4", "Operation": "StorageJobList", "Body": { "State": "Running", "MaxResults": 100 } }
+{ "RequestId": "s5", "Operation": "ContainerProtectionUpdate", "Container": "reports", "Body": { "PolicyId": "pol_mz1kb03e_Jx6Vd9MqC1s", "Reprotect": true } }
+```
+
+`StatusCode` is the one REST gives: `201` for `ProtectionPolicyCreate`, `202` for work that goes on after the answer
+(`OrphanShardPurge`, `StorageNodeDrain`, `StorageVolumeDrain`, `StorageJobRetry`, `RebalancePlanCreate`, `RebalancePlanExecute`,
+`RebalancePlanResume`, `RebalancePlanRetry`), and `204` for `ProtectionPolicyDelete`, whose `Result` is `{ "Deleted": true }`.
+
+The lists return one page. Repeat the request with the `ContinuationToken` of the answer until `EndOfResults` is true; with a `Key`
+ordering or `FullestFirst` there is no token, so use `Skip`. [Listing and paging](REST_API.md#listing-and-paging) has the filters.
+
+A Memory-mode node answers the reads and refuses every change with `409 NotSupportedInMode`.
+
+---
+
 ## Notifications
 
 A connection can subscribe to changes to objects and have them pushed as they happen. In Durable mode
@@ -741,8 +801,11 @@ A failed operation returns a response envelope, not a closed connection:
 | `CommandNotAllowed` | 400 | `Command` or `Transaction` named a blocking, pub/sub, connection, server, or transaction-control command, or a script that the node does not allow, or reached a key in another database |
 | `InvalidValueEnvelope` | 400 | A structured write's envelope is malformed; the message names the problem and its JSON path |
 | `TooLarge` | 413 | A payload over the object size limit, an envelope larger than `Storage.MaxStructuredWriteBytes`, or user metadata over `Storage.MaxUserMetadataBytes` |
-| `InsufficientStorage` | 507 | Memory mode: the write would exceed `Storage.Memory.MaxMemoryBytes` and nothing can be evicted |
-| `NotSupportedInMode` | 409 | A backup operation on a Memory-mode node, or `MemoryUpdate` on a Durable node |
+| `StorageUnavailable` | 503 | Too few storage nodes could be reached to read the data, or to write it safely. Try again |
+| `PolicyUnsatisfiable` | 409 | A protection policy needs more failure domains than there are |
+| `DataLossConfirmationRequired` | 409 | `StorageNodeRetire` or `StorageVolumeRetire` without `ConfirmDataLoss` while shards are not rebuilt, or `OrphanShardPurge` without `Confirm` |
+| `InsufficientStorage` | 507 | No volume has room for the write; or, in Memory mode, it would exceed `Storage.Memory.MaxMemoryBytes` and nothing can be evicted |
+| `NotSupportedInMode` | 409 | A backup operation or a storage change on a Memory-mode node, or `MemoryUpdate` on a Durable node |
 | `InvalidVersioningTransition` | 400 | `ContainerVersioningUpdate` asked a versioned container to return to `Unversioned` |
 | `NoSuchVersion` | 404 | The key has no version with the `VersionId` given |
 | `MethodNotAllowed` | 405 | `VersionId` names a delete marker, which has no content |
@@ -804,8 +867,9 @@ can read **when you subscribe** (`403` when you can read none): a snapshot, so a
 it up. Events for any other container are dropped, and when your permissions change Warden narrows every open
 subscription to the containers you can still read. `Overflow` messages pass through for your own subscriptions.
 
-**System administrators only.** `AdminStats`, `AdminNodes`, `Memory`, `MemoryTopKeys`, `MemoryUpdate`, and the
-node-wide analytics views (`gauges`, `live`, `catalog`) are for Warden's system administrators; their results are
+**System administrators only.** `AdminStats`, `AdminNodes`, `Memory`, `MemoryTopKeys`, `MemoryUpdate`,
+the [storage operations](#storage-administration) (but not `ContainerProtectionRead`), and the node-wide
+analytics views (`gauges`, `live`, `catalog`) are for Warden's system administrators; their results are
 node-wide and show backend names. The per-container analytics views (`Series`, `Breakdown`, `Histogram`,
 `SlowRequests`, `TopKeys`) are open to tenants with `Analytics:Read`, and `Container` and `Containers` are narrowed
 to the containers you may read analytics for: naming only containers you cannot read is `403`, and with none named

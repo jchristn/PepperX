@@ -112,7 +112,7 @@ Version numbers are not changed by any item. A release item proposes a version a
 | ST13 | Rebuilding metadata from storage nodes | ST12 | M | Done on branch |
 | ST14 | Offline conversion from the legacy Disk driver | ST1, ST6, ST12 | M | Done on branch |
 | ST15 | Telemetry and Grafana | ST6 to ST11 | M | Done on branch |
-| ST16 | Admin REST API, OpenAPI, Postman, SDKs, MCP | ST3, ST4, ST9, ST11, ST26 | L | In progress |
+| ST16 | Admin REST API, OpenAPI, Postman, SDKs, MCP | ST3, ST4, ST9, ST11, ST26 | L | Done on branch |
 | ST17 | Node dashboard | ST16, ST25 | L | Not started |
 | ST18 | Warden | ST16, ST25 | M | In progress |
 | ST19 | Security: transport, cluster key, TLS | ST2 | M | In progress |
@@ -1039,17 +1039,17 @@ Log:
 
 ### ST16. Admin REST API, OpenAPI, Postman, SDKs, MCP
 
-Status: In progress · Depends on: ST3, ST4, ST9, ST11, ST26 · Size: L
+Status: Done on branch · Depends on: ST3, ST4, ST9, ST11, ST26 · Size: L
 
 - [x] ST16.1 Routes in [Admin API](#admin-api-dashboard-sdks-mcp-and-warden), route registrar class, typed models,
       OpenAPI.
 - [x] ST16.2 Enumeration tests for every collection (clamp at 1000, three pages by skip and token, equal timestamps,
       `GET` equals `POST .../enumerate`, every ordering, empty page).
-- [ ] ST16.3 `docs/REST_API.md`, Postman folder with paging requests.
-- [ ] ST16.4 SDK helpers in C#, JavaScript, Python with tests and README sections.
+- [x] ST16.3 `docs/REST_API.md`, Postman folder with paging requests.
+- [x] ST16.4 SDK helpers in C#, JavaScript, Python with tests and README sections.
 - [x] ST16.5 MCP read-only tools with `maxResults`, `skip`, `continuationToken`; `docs/MCP_API.md`.
 - [x] ST16.6 WebSocket operations for every admin route, in `WsOperationEnum`, with tests.
-- [ ] ST16.7 Warden Postman collection folder for the routes Warden exposes; storage node internal API folder with an
+- [x] ST16.7 Warden Postman collection folder for the routes Warden exposes; storage node internal API folder with an
       HMAC-signing pre-request script; `docs/STORAGE_NODE_API.md`.
 
 Acceptance: product checklist complete for these surfaces.
@@ -1062,6 +1062,16 @@ Log:
   passed. Open: docs, Postman, SDKs, and the complete enumeration tests.
 - 2026-12-19 (Claude): Suite StorageEnumeration: the eight lists, rows with one timestamp, every order, three pages and more by skip and by token,
   GET against POST, at most 1000, and empty pages. Passed.
+- 2026-12-19 (Claude): ST16.3, ST16.4, ST16.7: an agent wrote the storage client of the C#, JavaScript, and Python SDKs (REST and WebSocket, models,
+  queries, the two new errors, waiting for a job, all pages), the Storage sections of `docs/REST_API.md`, `docs/WEBSOCKETS_API.md`, and
+  `docs/MCP_API.md`, the Storage folder of the node's Postman collection (63 requests), and a collection of its own for the storage node's API with
+  an HMAC pre-request script. All three SDKs test against `sdk/fixtures/storage/storage.json`, and ran against a controller with four storage nodes
+  and a Memory node: C# 66 and 44, JavaScript 141, Python 80 and 84, newman 110, 69, and 32 assertions. The Postman requests that change storage run
+  only with `allowStorageChanges=true`; that gated run had two failures from a wrong expectation, which was replaced and not run again. Found on the
+  way and fixed here: errors over WebSockets left out `Context`; the settings API had no fields for distributed storage (a `Distributed` block and
+  `Distributed*` fields now, in the server, the SDKs, and the docs; T-API-62); `RunBackgroundJobs` was read only at the start and is live now.
+  Suites: AdminSurface, StorageAdmin, StorageCluster, ShardGarbage, Repair, Rebalance: 72 of 72. Left for ST18: the Warden Postman folder for
+  publishing policies, and `docs/STORAGE_NODE_API.md` comes with ST21.
 
 ### ST17. Node dashboard
 

@@ -59,6 +59,8 @@ namespace PepperX.Server.Api.Rest
                 Backups = new { Applicable = true, BackupCount = 1, CompletedBackups = 1, RetainedExtents = 12, RetainedBytes = 1048576 },
                 StorageTotalBytes = 500107862016L,
                 StorageFreeBytes = 312450000000L,
+                StorageRawTotalBytes = 1500323586048L,
+                StorageRawFreeBytes = 937350000000L,
                 DatabaseSizeBytes = 21004288
             });
             Add(s, typeof(MemoryStatisticsResponse), "Memory report of a Memory-mode node (GET /v1.0/admin/memory, and the Memory section of the statistics). Applicable is false on a Durable node.", new
@@ -114,6 +116,7 @@ namespace PepperX.Server.Api.Rest
                 DatabaseType = "Memory",
                 MaxKeyBytes = 1024,
                 Memory = new { MaxMemoryBytes = 2147483648L, EvictionPolicy = "allkeys-lfu", EvictionSampleSize = 5, MaxObjectBytes = 536870912L, ActiveExpiryIntervalMs = 100, ActiveExpirySampleSize = 20, LockStripes = 4096 },
+                Distributed = new { Seeds = new string[] { "storage-1", "storage-2", "storage-3" }, ClusterKeySet = true, WriteTimeoutMs = 30000, HedgeAfterMs = 0, StorageNodeHealthIntervalSeconds = 5, StorageNodeSuspectAfterSeconds = 15, StorageNodeDownAfterSeconds = 60, RepairDelaySeconds = 600, RepairConcurrency = 4, RepairBytesPerSecond = 104857600L, OrphanGraceSeconds = 86400, RebalanceTolerancePercent = 10, VolumeErrorLimit = 10, RunBackgroundJobs = true },
                 StructuredValues = new { StructuredSnapshotDelaySeconds = 5, MaxStructuredWriteBytes = 67108864L, MaxRenderMembers = 100000, MaxJsonDocumentBytes = 67108864L, VectorExactScanThreshold = 1000 },
                 RespDataTypes = new { NotifyKeyspaceEvents = "KEA", MaxTransactionCommands = 10000, MaxSubscriptionsPerConnection = 10000, PubSubOutputBufferBytes = 33554432L, StreamNodeMaxEntries = 100, StreamNodeMaxBytes = 4096L },
                 Scripting = new { Enabled = true, BusyReplyThresholdMs = 5000, MaxDurationMs = 30000, MaxMemoryBytes = 67108864L, MaxTotalMemoryBytes = 536870912L, MaxConcurrent = 0, MaxCommandsPerScript = 100000, MaxScriptBytes = 1048576, MaxReplyDepth = 128, MaxCachedScripts = 500, MaxCacheBytes = 67108864L, AllowOnCommandInterface = false, AllowOnMcp = false, SharedPathEnabled = false, FunctionDirectory = "" },

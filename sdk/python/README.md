@@ -610,6 +610,80 @@ client.delete_backup(backup.id)
 
 The WebSocket client offers the same calls (without `run_async`).
 
+## Storage administration
+
+The sync, async, and WebSocket clients manage where object bytes live: the cluster's controllers and storage nodes, volumes, protection
+policies, storage jobs, and rebalance plans. [REST_API.md](../../docs/REST_API.md#storage) explains each of them. In Memory mode the reads
+work and every change raises `NotSupportedInModeError`.
+
+```python
+from pepperx.models import StorageJobState
+
+health = client.storage_health()
+print(f"{health.status.value}: {health.summary}")
+
+for node in client.iterate_storage_nodes():
+    print(node.hostname, node.state.value)
+
+drain = client.drain_storage_node("stn_mz1k4c2a_Qh7Tn2LxV9d")
+done = client.wait_for_storage_job(drain.id, on_progress=lambda job: print(f"{job.progress}%"))
+print("drained" if done.state is StorageJobState.COMPLETED else f"stopped: {done.error}")
+```
+
+`wait_for_storage_job` asks every two seconds unless you give `poll_interval` (seconds), and returns the finished job whatever its
+state, so check `state`. It raises `TimeoutError` after `timeout` seconds, when you give one.
+
+`enumerate_...` methods return one page and take a query. `iterate_storage_nodes`, `iterate_storage_volumes`,
+`iterate_storage_jobs`, `iterate_rebalance_moves`, and `iterate_orphan_shards` read every page; on the async clients use `async for`.
+
+```python
+from pepperx.models import StorageVolumeQuery
+
+for volume in client.iterate_storage_volumes(StorageVolumeQuery(min_fill_percent=80, fullest_first=True)):
+    print(volume.path, f"{volume.fill_percent}%")
+```
+
+A protection policy says how a container's objects are kept safe. Give a container one when you create it, or later:
+
+```python
+from pepperx.errors import PolicyUnsatisfiableError
+from pepperx.models import ContainerProtectionRequest, ProtectionPolicyRequest, ProtectionScheme
+
+try:
+    policy = client.create_protection_policy(
+        ProtectionPolicyRequest(name="archive", scheme=ProtectionScheme.ERASURE_CODING, data_shards=4, parity_shards=2)
+    )
+    client.create_container("scans", protection_policy_id=policy.id)
+    protection = client.set_container_protection(
+        "reports", ContainerProtectionRequest(policy_id=policy.id, reprotect=True)
+    )
+    if protection.reprotect_job_id:
+        client.wait_for_storage_job(protection.reprotect_job_id)
+except PolicyUnsatisfiableError as error:
+    print(error.message)
+    print(f"needs {error.required_domains}, has {error.available_domains}")
+```
+
+A rebalance plan moves nothing until you execute it:
+
+```python
+import time
+from pepperx.models import RebalancePlanState
+
+plan = client.create_rebalance_plan(tolerance_percent=5)
+while plan.state is RebalancePlanState.PLANNING:
+    time.sleep(1)
+    plan = client.read_rebalance_plan(plan.id)
+if plan.state is RebalancePlanState.READY and plan.total_moves > 0:
+    client.execute_rebalance_plan(plan.id)
+```
+
+Two calls can lose data and need a confirmation: `retire_storage_node` and `retire_storage_volume` (`confirm_data_loss=True`) when
+shards on them were not rebuilt elsewhere, and `purge_orphan_shards` (`confirm=True`). Without it they raise
+`DataLossConfirmationRequiredError`. After a database restore, rehydrate before you purge.
+
+`read_...` methods return `None` and `delete_protection_policy` returns `False` for an ID that does not exist; the others raise.
+
 ## Server mode and memory
 
 A node runs in Durable mode (PostgreSQL and extent files) or Memory mode (process memory only; data
@@ -668,9 +742,11 @@ classifications raise a subclass, so you can catch exactly what you handle:
 
 | Exception | `ApiError` | Status | When |
 |---|---|---|---|
-| `InsufficientStorageError` | `INSUFFICIENT_STORAGE` | 507 | Memory mode: the memory limit is reached and nothing can be evicted |
-| `NotSupportedInModeError` | `NOT_SUPPORTED_IN_MODE` | 409 | Backups or rehydrate in Memory mode; changing memory settings (`PUT /v1.0/admin/memory`) on a Durable node |
-| `DataLossConfirmationRequiredError` | `DATA_LOSS_CONFIRMATION_REQUIRED` | 409 | Restarting a Memory-mode node without confirmation |
+| `InsufficientStorageError` | `INSUFFICIENT_STORAGE` | 507 | Memory mode: the memory limit is reached and nothing can be evicted. Otherwise no volume has room |
+| `StorageUnavailableError` | `STORAGE_UNAVAILABLE` | 503 | Too few storage nodes can be reached to read or write the object now. Try again later |
+| `PolicyUnsatisfiableError` | `POLICY_UNSATISFIABLE` | 409 | A protection policy needs more failure domains than there are; `policy_name`, `failure_domain_level`, `required_domains`, and `available_domains` say what is missing |
+| `NotSupportedInModeError` | `NOT_SUPPORTED_IN_MODE` | 409 | Backups, rehydrate, or a storage change in Memory mode; changing memory settings (`PUT /v1.0/admin/memory`) on a Durable node |
+| `DataLossConfirmationRequiredError` | `DATA_LOSS_CONFIRMATION_REQUIRED` | 409 | Restarting a Memory-mode node, retiring a storage node or volume whose data is not rebuilt, or purging orphan shards, without confirmation |
 | `InvalidValueEnvelopeError` | `INVALID_VALUE_ENVELOPE` | 400 | A malformed envelope; `json_path` names the spot, for example `$.Value[0].Score` |
 | `CommandError` | `COMMAND_ERROR` | 400 | A Redis error from a command; `redis_message` is the Redis text, for example `WRONGTYPE ...` |
 | `InvalidVersioningTransitionError` | `INVALID_VERSIONING_TRANSITION` | 400 | Returning a versioned container to `Unversioned` |
@@ -1000,6 +1076,7 @@ export PEPPERX_WS_URL=ws://127.0.0.1:8002/
 pytest                        # unit tests always; live tests skip when no node is reachable (or it needs auth)
 PEPPERX_M24=1 pytest tests/test_keys_live.py   # binary and empty keys; needs a node with M24
 PEPPERX_VERSIONING=1 pytest tests/test_versioning.py   # versioned containers; needs the versioning engine
+PEPPERX_STORAGE_CLUSTER=1 pytest tests/test_storage.py  # drains too; needs 4 or more storage nodes whose data may be lost
 python examples/console.py    # narrated end-to-end walkthrough
 python examples/datatypes.py  # data types, commands, transactions, and backups (either mode)
 python examples/versioning.py # versioning: overwrite, list, read an old version, delete, undelete, restore

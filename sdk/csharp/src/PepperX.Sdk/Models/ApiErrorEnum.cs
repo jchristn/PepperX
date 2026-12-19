@@ -68,6 +68,12 @@ namespace PepperX.Sdk.Models
 
         /// <summary>A conditional read's <c>If-Match</c> or <c>If-Unmodified-Since</c>, or a conditional write's
         /// <c>If-None-Match: *</c> or <c>If-Match</c>, did not hold (412).</summary>
-        PreconditionFailed
+        PreconditionFailed,
+
+        /// <summary>Too few storage nodes answer to write, or to read, this object now; retrying may work (503).</summary>
+        StorageUnavailable,
+
+        /// <summary>The storage nodes that exist cannot hold a protection policy; retrying does not help (409).</summary>
+        PolicyUnsatisfiable
     }
 }

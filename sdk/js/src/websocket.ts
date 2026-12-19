@@ -72,6 +72,7 @@ import {
   toWireTime,
   toWriteResult,
 } from './mappers.js';
+import { PepperXStorageClient, type StorageRequest } from './storage.js';
 import type {
   Backup,
   BackupCreateRequest,
@@ -163,7 +164,7 @@ interface ResponseEnvelope {
   Type?: string;
   Success?: boolean;
   StatusCode?: number;
-  Error?: { Error?: string; Message?: string } | null;
+  Error?: { Error?: string; Message?: string; Context?: Record<string, unknown> } | null;
   Result?: Record<string, any> | null;
   DataBase64?: string | null;
 }
@@ -197,7 +198,7 @@ function isEnvelopeLike(value: unknown): value is ValueEnvelope {
 /**
  * Typed client for the PepperX WebSocket surface. Call {@link connect} before issuing operations.
  */
-export class PepperXWebsocketClient extends PepperXDataTypeClient {
+export class PepperXWebsocketClient extends PepperXStorageClient {
   /** WebSocket URL of the target node. */
   readonly url: string;
 
@@ -334,6 +335,8 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
     const body: Record<string, unknown> = { Name: name };
     if (tags) body.Tags = tags;
     if (options.defaultTtlSeconds != null) body.DefaultTtlSeconds = options.defaultTtlSeconds;
+    if (options.protectionPolicyId != null) body.ProtectionPolicyId = options.protectionPolicyId;
+    if (options.volatile) body.Volatile = true;
     return toContainer(this.require(await this.send('ContainerCreate', { body })));
   }
 
@@ -818,6 +821,13 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
     });
   }
 
+  protected async sendStorage(request: StorageRequest, nullWhenMissing = false): Promise<Record<string, any> | null> {
+    const { operation, container, key } = request;
+    const response = await this.send(operation, { container, key, body: request.websocketBody ?? request.body });
+    if (nullWhenMissing && response.StatusCode === 404) return null;
+    return this.require(response);
+  }
+
   private onMessage(raw: string): void {
     let envelope: ResponseEnvelope & Record<string, any>;
     try {
@@ -880,7 +890,8 @@ export class PepperXWebsocketClient extends PepperXDataTypeClient {
     const errorType = response.Error?.Error ?? null;
     const status = response.StatusCode ?? 500;
     const message = response.Error?.Message ?? `The operation failed with status ${status}.`;
-    throw createPepperXError(errorType, status, message);
+    const body = response.Error ? JSON.stringify({ ...response.Error, StatusCode: status }) : null;
+    throw createPepperXError(errorType, status, message, body);
   }
 
   /**

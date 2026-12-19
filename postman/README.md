@@ -1,6 +1,6 @@
 # Postman collection
 
-441 requests covering the PepperX REST API (299, in the **REST** folder) and its S3 surface (142, in
+504 requests covering the PepperX REST API (362, in the **REST** folder) and its S3 surface (142, in
 **S3**), grouped by concern.
 Every request has `pm.test` assertions, so the whole collection runs clean in
 [Newman](https://github.com/postmanlabs/newman), and every request carries a description of the
@@ -31,6 +31,8 @@ behavior it shows: why object keys are a query parameter, why deletes wait, why 
 | `objectKey` | `metrics/cpu.json` | Object key. URL-encode reserved characters. |
 | `serverMode` | *(set by Server info)* | `Durable` or `Memory`. Set it yourself to force the expectations. |
 | `allowRestart` | `false` | `true` lets **Memory mode > Restart with confirmation** end the Memory node process |
+| `allowStorageChanges` | `false` | `true` runs the **Storage** requests that drain, undrain, and retire a storage node or volume, or execute a rebalance plan. Use a test cluster |
+| `allowOrphanPurge` | `false` | `true` runs **Storage > Orphan shards > Purge orphan shards**, which deletes files for good |
 | `requestId` | *(captured)* | A request-history record id, captured by **Request history > List requests** |
 | `analyticsFrom`, `analyticsTo`, `analyticsMonthAgo` | *(set)* | Window bounds the Analytics custom-window and too-many-points requests set before they run |
 | `analyticsCaptureKeys` | *(captured)* | `Analytics.CaptureKeys`, captured by **Analytics > Catalog** for the top-keys check |
@@ -44,7 +46,7 @@ variables by the requests that produce them, so nothing needs pasting by hand.
 ## Folders
 
 **REST** runs in this order: Health, Containers, Objects, Search, Data types, Redis 8 types and
-search, Backups, Admin, Request history, Analytics, Multipart, Binary and empty keys, Versioning,
+search, Backups, Admin, Storage, Request history, Analytics, Multipart, Binary and empty keys, Versioning,
 Memory mode, Cleanup. The destructive deletes live in **Cleanup** at the end (which also empties the container
 with `FLUSHDB` through the command interface), so running straight through does not delete what
 later folders depend on.
@@ -101,6 +103,12 @@ later folders depend on.
 - **Admin**: statistics with `KeysByType`, `Snapshots`, and `Backups`; settings with the `Memory`,
   `StructuredValues`, `RespDataTypes`, and `Scripting` blocks; a partial update that writes back the values it
   read and reports `AppliedLive` and `RestartRequired`; an out-of-range update refused with `400`.
+- **Storage**: storage administration ([REST_API.md](../docs/REST_API.md#storage)): health and cluster members, storage nodes, volumes,
+  protection policies, the protection of a container, jobs, orphan shards, and rebalance plans. Every list has a request for the first page, one
+  for the next page (with the captured `ContinuationToken`, skipped when there is none), and the `POST .../enumerate` form;
+  volumes also page with `skip`, fullest first. It shows `409 PolicyUnsatisfiable` with its `Context`, a purge and a delete of the default
+  policy refused, and queries that are `400`. It works in its own container, `{{container}}-storage`, and deletes it and its policy
+  again. On a Memory node the reads run, and the changes are `409 NotSupportedInMode` or skipped.
 
 - **Analytics**: the built-in analytics routes under `/v1.0/admin/analytics` (see
   [ANALYTICS.md](../docs/ANALYTICS.md)): the catalog, a series for each metric over each preset range
@@ -206,6 +214,27 @@ confirmation step and no undo.
 The live contract is `{{baseUrl}}/openapi.json`, with Swagger UI at `{{baseUrl}}/swagger`. If this
 collection and the OpenAPI document disagree, the document is authoritative: the server generates it
 from the same route definitions it serves.
+
+## PepperX storage node collection
+
+`PepperX.StorageNode.postman_collection.json` (18 requests) covers the internal API of a storage node
+(`PepperX.StorageNode`, port 8010), which only controllers use. Its pre-request script signs each request with HMAC-SHA256, the
+way the controllers do.
+
+1. Import it with `PepperX.StorageNode.postman_environment.json`.
+2. Set `storageNodeUrl`, and `clusterKey` to the storage node's cluster key (`PEPPERX_STORAGE_NODE_CLUSTER_KEY`).
+3. Run **Identity > Status**. It fills in `storageNodeId`, which every other request signs.
+4. Run **Shards** from the top: it writes one shard, reads it whole, in part, and in frames, verifies it, lists it, and deletes it.
+
+Use a test cluster. These requests go around the controllers and their database.
+
+```bash
+npx newman@6 run postman/PepperX.StorageNode.postman_collection.json \
+  -e postman/PepperX.StorageNode.postman_environment.json \
+  --env-var storageNodeUrl=http://127.0.0.1:8010 --env-var "clusterKey=$KEY"
+```
+
+Write query values URL-encoded: the script signs the query exactly as it is written.
 
 ## PepperX.Warden collection
 

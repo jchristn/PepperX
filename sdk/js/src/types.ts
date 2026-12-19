@@ -27,7 +27,9 @@ export type ApiError =
   | 'InvalidVersioningTransition'
   | 'NoSuchVersion'
   | 'MethodNotAllowed'
-  | 'PreconditionFailed';
+  | 'PreconditionFailed'
+  | 'StorageUnavailable'
+  | 'PolicyUnsatisfiable';
 
 /** The node's mode: `Durable` (PostgreSQL and extent files) or `Memory` (in memory, not persisted). */
 export type ServerMode = 'Durable' | 'Memory';
@@ -109,6 +111,10 @@ export interface Container {
   noncurrentBytes: number;
   /** Delete markers. */
   deleteMarkerCount: number;
+  /** Protection policy of its own, or null when it follows the default policy. */
+  protectionPolicyId: string | null;
+  /** Whether its data may live in RAM alone, where a restart loses it. */
+  volatile: boolean;
 }
 
 /**
@@ -300,6 +306,10 @@ export interface CreateContainerOptions {
    * this to 315360000; omit it, or pass 0, for no default.
    */
   defaultTtlSeconds?: number;
+  /** Protection policy to use instead of the default one. Durable mode only. */
+  protectionPolicyId?: string;
+  /** Accept policies whose copies may all be in RAM, where a restart loses them. Default false. Durable mode only. */
+  volatile?: boolean;
 }
 
 /**
@@ -577,10 +587,14 @@ export interface Statistics {
   totalBytes: number;
   /** Per-container rollups. */
   containers: ContainerStatistics[];
-  /** Storage volume capacity in bytes. */
+  /** Bytes that clients can store in all, after copies or parity. */
   storageTotalBytes: number;
-  /** Storage volume free space in bytes. */
+  /** Bytes that clients can still store, after copies or parity. */
   storageFreeBytes: number;
+  /** Capacity of all volumes in bytes, before copies or parity are paid for. */
+  storageRawTotalBytes: number;
+  /** Free bytes on all volumes, before copies or parity are paid for. */
+  storageRawFreeBytes: number;
   /** Approximate metadata database size in bytes. */
   databaseSizeBytes: number;
   /** Cluster nodes. */
@@ -1090,6 +1104,46 @@ export interface ScriptingSettings {
   functionDirectory: string;
 }
 
+/** The `Distributed` block of the settings: how the controller that answered stores data on storage nodes. */
+export interface DistributedStorageSettings {
+  /** Host names of the separate storage nodes; empty when the controller runs a storage node itself. */
+  seeds: string[];
+  /** Whether a cluster key is set. The key itself is not shown. */
+  clusterKeySet: boolean;
+  /** File with certificates trusted in addition to those of the system, or null. */
+  caCertificateFile: string | null;
+  /** Milliseconds that writing a shard may take without progress. */
+  writeTimeoutMs: number;
+  /** Milliseconds before a slow read of a shard is tried on another storage node as well; 0 for never. */
+  hedgeAfterMs: number;
+  /** Seconds between two checks of every storage node. */
+  storageNodeHealthIntervalSeconds: number;
+  /** Seconds without an answer until a storage node is Suspect. */
+  storageNodeSuspectAfterSeconds: number;
+  /** Seconds without an answer until a storage node is Down; more than StorageNodeSuspectAfterSeconds. */
+  storageNodeDownAfterSeconds: number;
+  /** Seconds a storage node must be Down before its data is rebuilt elsewhere. */
+  repairDelaySeconds: number;
+  /** Extents that this controller repairs or moves at once. */
+  repairConcurrency: number;
+  /** Bytes per second that this controller reads for repair and moves. */
+  repairBytesPerSecond: number;
+  /** Seconds a file without a record must be known before it is reported. */
+  orphanGraceSeconds: number;
+  /** Percentage points that the fill of a volume may differ from the mean after a rebalance. */
+  rebalanceTolerancePercent: number;
+  /** Errors of a volume in an hour before it is drained. */
+  volumeErrorLimit: number;
+  /** Whether this controller deletes, repairs, drains, and rebalances. */
+  runBackgroundJobs: boolean;
+  /** Hours between two checks of all stored bytes of the in-process storage node. */
+  scrubIntervalHours: number;
+  /** Bytes per second that the in-process storage node reads for that check. */
+  scrubBytesPerSecond: number;
+  /** Folders of the in-process storage node. */
+  inProcessVolumes: string[];
+}
+
 /**
  * Node settings from `GET` and `PUT /v1.0/admin/settings`. `mode` is the mode in the settings file,
  * which applies at the next start. After an update, `appliedLive` names the settings that took effect
@@ -1139,6 +1193,8 @@ export interface ServerSettings {
   respDataTypes: RespDataTypeSettings;
   /** Lua scripts and functions. */
   scripting: ScriptingSettings;
+  /** How data is stored on storage nodes. */
+  distributed: DistributedStorageSettings;
   /** Analytics recording, retention, bounds, and privacy (the `Analytics` block). */
   analytics: AnalyticsSettings;
   /** After an update, settings that took effect at once. Empty on a read. */
@@ -1195,4 +1251,34 @@ export interface SettingsUpdateRequest extends AnalyticsSettingsUpdate {
   scriptingAllowOnCommandInterface?: boolean;
   scriptingAllowOnMcp?: boolean;
   scriptingSharedPathEnabled?: boolean;
+  /** Host names of the separate storage nodes. Live between two lists that are not empty. */
+  distributedSeeds?: string[];
+  /** Milliseconds that writing a shard may take without progress, 1000 to 600000. */
+  distributedWriteTimeoutMs?: number;
+  /** Milliseconds before a slow read of a shard is tried on another storage node as well; 0 for never, 0 to 10000. */
+  distributedHedgeAfterMs?: number;
+  /** Seconds between two checks of every storage node, 1 to 60. */
+  distributedStorageNodeHealthIntervalSeconds?: number;
+  /** Seconds without an answer until a storage node is Suspect, 5 to 600. */
+  distributedStorageNodeSuspectAfterSeconds?: number;
+  /** Seconds without an answer until a storage node is Down; more than StorageNodeSuspectAfterSeconds, 10 to 3600. */
+  distributedStorageNodeDownAfterSeconds?: number;
+  /** Seconds a storage node must be Down before its data is rebuilt elsewhere, 0 to 86400. */
+  distributedRepairDelaySeconds?: number;
+  /** Extents that this controller repairs or moves at once, 1 to 256. */
+  distributedRepairConcurrency?: number;
+  /** Bytes per second that this controller reads for repair and moves, 1048576 to 10737418240. */
+  distributedRepairBytesPerSecond?: number;
+  /** Seconds a file without a record must be known before it is reported, 3600 to 2592000. */
+  distributedOrphanGraceSeconds?: number;
+  /** Percentage points that the fill of a volume may differ from the mean after a rebalance, 1 to 50. */
+  distributedRebalanceTolerancePercent?: number;
+  /** Errors of a volume in an hour before it is drained, 1 to 10000. */
+  distributedVolumeErrorLimit?: number;
+  /** Whether this controller deletes, repairs, drains, and rebalances. */
+  distributedRunBackgroundJobs?: boolean;
+  /** Hours between two checks of all stored bytes of the in-process storage node, 1 to 8760. */
+  distributedScrubIntervalHours?: number;
+  /** Bytes per second that the in-process storage node reads for that check, 1048576 to 10737418240. */
+  distributedScrubBytesPerSecond?: number;
 }

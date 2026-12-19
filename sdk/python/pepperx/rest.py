@@ -79,6 +79,7 @@ from .models import (
     _parse_optional_datetime,
     format_expiry,
 )
+from .storage import AsyncStorageMethods, StorageMethods, _StorageRequest
 from .values import (
     VALUE_CONTENT_TYPE,
     Argument,
@@ -161,13 +162,23 @@ def _index_path(container: str, name: str) -> str:
     return f"/v1.0/containers/{quote(container, safe='')}/indexes/{quote(name, safe='')}"
 
 
-def _container_create_body(name: str, tags: dict[str, str] | None, default_ttl_seconds: int | None) -> dict[str, Any]:
+def _container_create_body(
+    name: str,
+    tags: dict[str, str] | None,
+    default_ttl_seconds: int | None,
+    protection_policy_id: str | None = None,
+    volatile: bool = False,
+) -> dict[str, Any]:
     """Build the container-create request body."""
     body: dict[str, Any] = {"Name": name}
     if tags:
         body["Tags"] = tags
     if default_ttl_seconds is not None:
         body["DefaultTtlSeconds"] = default_ttl_seconds
+    if protection_policy_id is not None:
+        body["ProtectionPolicyId"] = protection_policy_id
+    if volatile:
+        body["Volatile"] = True
     return body
 
 
@@ -633,7 +644,7 @@ def _top_keys_params(
     return params
 
 
-class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
+class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods):
     """Synchronous client for the PepperX native REST API.
 
     Use as a context manager, or call :meth:`close` when finished.
@@ -730,17 +741,31 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
 
     # -------------------------------------------------------------- containers
 
+    def _storage(self, request: _StorageRequest, missing: bool = False) -> Any:
+        response = self._http.request(request.method, request.path, json=request.body)
+        if missing and response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return response.json() if response.content else {}
+
     def create_container(
         self,
         name: str,
         tags: dict[str, str] | None = None,
         default_ttl_seconds: int | None = None,
+        protection_policy_id: str | None = None,
+        volatile: bool = False,
     ) -> Container:
         """Create a container. Raises :class:`PepperXError` when the name is taken.
 
-        ``default_ttl_seconds`` gives objects written without an explicit expiry a TTL.
+        ``default_ttl_seconds`` gives objects written without an explicit expiry a TTL. ``protection_policy_id`` names a
+        protection policy instead of the default one, and ``volatile`` accepts policies whose copies may all be in RAM;
+        both need Durable mode.
         """
-        response = self._http.put("/v1.0/containers", json=_container_create_body(name, tags, default_ttl_seconds))
+        response = self._http.put(
+            "/v1.0/containers",
+            json=_container_create_body(name, tags, default_ttl_seconds, protection_policy_id, volatile),
+        )
         _raise_for_status(response)
         return Container.from_wire(response.json())
 
@@ -1362,7 +1387,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         return BackupRestoreResult.from_wire(response.json())
 
 
-class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
+class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods, AsyncStorageMethods):
     """Asynchronous client for the PepperX native REST API.
 
     Mirrors :class:`PepperXClient`. Use as an async context manager, or await :meth:`close`.
@@ -1448,15 +1473,25 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         except httpx.HTTPError:
             return False
 
+    async def _storage(self, request: _StorageRequest, missing: bool = False) -> Any:
+        response = await self._http.request(request.method, request.path, json=request.body)
+        if missing and response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return response.json() if response.content else {}
+
     async def create_container(
         self,
         name: str,
         tags: dict[str, str] | None = None,
         default_ttl_seconds: int | None = None,
+        protection_policy_id: str | None = None,
+        volatile: bool = False,
     ) -> Container:
-        """Create a container, optionally with a default TTL for objects written into it."""
+        """Create a container, optionally with a default TTL for objects written into it and a protection policy."""
         response = await self._http.put(
-            "/v1.0/containers", json=_container_create_body(name, tags, default_ttl_seconds)
+            "/v1.0/containers",
+            json=_container_create_body(name, tags, default_ttl_seconds, protection_policy_id, volatile),
         )
         _raise_for_status(response)
         return Container.from_wire(response.json())

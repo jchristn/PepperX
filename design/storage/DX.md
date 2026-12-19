@@ -212,12 +212,18 @@ curl "$PX/v1.0/admin/storage/health"
     "AtRisk": 0,
     "Unavailable": 0,
     "SingleCopy": 0,
+    "OlderLayout": 0,
     "DegradedBytes": 50589597696,
-    "PendingShardDeletes": 312
+    "AtRiskBytes": 0,
+    "UnavailableBytes": 0,
+    "PendingShardDeletes": 312,
+    "CorruptShards": 0
   },
   "Repair": {
     "StartsUtc": "2026-12-19T15:14:05Z",
     "PausedReason": null,
+    "BlockedReason": null,
+    "BlockedContext": null,
     "ActiveJobs": 0,
     "ExtentsRemaining": 48211,
     "BytesRemaining": 50589597696,
@@ -257,7 +263,10 @@ then always says: "N extents are kept as one copy by policy; losing their disk l
 
 `OrphanShards` and `OrphanBytes` count files without a database row. They do not change the status, but `Summary` mentions
 them when there are any. `Repair.PausedReason` is set while more than half of the storage nodes are down, when automatic
-repair waits until enough of them return or are retired.
+repair waits until enough of them return or are retired. `Repair.BlockedReason` says why extents that miss a shard cannot be
+repaired now: `PolicyUnsatisfiable`, `InsufficientStorage`, `SourceUnavailable`, or the last error. `Repair.BlockedContext` then has the
+`Context` of a [`PolicyUnsatisfiable`](#errors) error, when it is that. `Extents.OlderLayout` counts extents written with another policy
+or policy version than their container has now, and `Extents.CorruptShards` the shards known to be damaged.
 
 ### Orphans
 
@@ -297,7 +306,7 @@ curl -X POST "$PX/v1.0/admin/storage/orphans/purge" -H 'Content-Type: applicatio
 |---|---|
 | `StorageNodeId` | Only this storage node; all of them when absent |
 | `OlderThanHours` | Required. Only files last written longer ago. At least `OrphanGraceSeconds`, rounded up to hours (24 by default), at most 87600 |
-| `Confirm` | Must be `true`. Otherwise the answer is `409 DataLossConfirmationRequired` with the number of files and bytes, and nothing is deleted |
+| `Confirm` | Must be `true`. Otherwise the answer is `409 DataLossConfirmationRequired` with `Files` and `Bytes` in `Context`, and nothing is deleted |
 
 `202` with a job of kind `OrphanPurge`, whose `TotalExtents` counts files. Each file is looked up in the database again just
 before it is deleted.
@@ -324,10 +333,12 @@ curl -X POST "$PX/v1.0/admin/storage/nodes/enumerate" -H 'Content-Type: applicat
   "ProtocolVersion": "1.0",
   "FailureDomain": { "Zone": "a", "Rack": "default", "Host": "storage-1" },
   "State": "Healthy",
+  "RepairStartsUtc": null,
   "RepairStartedUtc": null,
   "ClusterKeyMatch": "Current",
   "LastSeenUtc": "2026-12-19T15:04:03Z",
   "LastError": null,
+  "LastErrorCode": null,
   "DrainJobId": null,
   "VolumeCount": 2,
   "ShardCount": 521066,
@@ -339,6 +350,9 @@ curl -X POST "$PX/v1.0/admin/storage/nodes/enumerate" -H 'Content-Type: applicat
   "LastUpdateUtc": "2026-12-19T15:04:03Z"
 }
 ```
+
+`LastError` and `LastErrorCode` say, as text and as a code, why the storage node does not answer or is not used. `RepairStartsUtc` is
+set while it is `Down` and its shards are not being rebuilt yet.
 
 **Drain** stops placement on the node and moves its shards elsewhere. The answer is the job, because that is what the
 caller polls. When the job completes, `State` is `Drained`.
@@ -352,8 +366,8 @@ policies in use.
 
 **Undrain** returns the node to `Healthy` and cancels the drain job. Shards that already moved stay where they are.
 **Retire** removes a `Drained` node from the cluster for good. A node that died can be retired while `Down`; if shards on
-it have not been rebuilt, the answer is `409 DataLossConfirmationRequired` until the call is repeated with
-`?confirmDataLoss=true`. Both return `200` with the storage node.
+it have not been rebuilt, the answer is `409 DataLossConfirmationRequired`, with `UnrebuiltShards`, `LostExtents`, and `LostBytes` in
+`Context`, until the call is repeated with `?confirmDataLoss=true`. Both return `200` with the storage node.
 
 ```bash
 curl -X POST "$PX/v1.0/admin/storage/nodes/stn_mz1k4c2a_Qh7Tn2LxV9d/undrain"
@@ -364,7 +378,8 @@ A retired ID is never accepted again. To reuse the machine, empty its volumes so
 
 ### Volumes
 
-Filters: `storageNodeId`, `state`, `health`. `drain`, `undrain`, and `retire` work as they do for a storage node.
+Filters: `storageNodeId`, `state`, `health`, and `minFillPercent` (0 to 100). `fullestFirst=true` sorts by fill instead of
+`ordering`; such a list has no continuation token, so it is paged with `skip`. Retired volumes are left out unless `state=Retired`. `drain`, `undrain`, and `retire` work as they do for a storage node.
 
 ```bash
 curl "$PX/v1.0/admin/storage/volumes?storageNodeId=stn_mz1k4c2a_Qh7Tn2LxV9d"
@@ -380,21 +395,26 @@ curl -X POST "$PX/v1.0/admin/storage/volumes/vol_mz1k4c7m_Wb3Kp8RtZ5f/retire"
   "StorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",
   "Path": "/data/volume1",
   "State": "Active",
+  "DrainedByErrors": false,
   "Health": "Healthy",
   "LastError": null,
+  "DrainJobId": null,
   "ShardCount": 260533,
   "TotalBytes": 549755813888,
   "UsedBytes": 274877906944,
   "FreeBytes": 274877906944,
   "ReservedBytes": 1073741824,
+  "FillPercent": 50,
   "ErrorCount": 0,
   "LastScrubCompletedUtc": "2026-12-14T02:11:40Z",
+  "ScrubBytesVerified": 91625968981,
+  "ScrubBytesTotal": 274877906944,
   "CreatedUtc": "2026-12-19T09:00:04Z",
   "LastUpdateUtc": "2026-12-19T15:04:03Z"
 }
 ```
 
-`Health` is the last one known. When the storage node itself is `Down`, act on that. A `Failed` volume is
+`DrainedByErrors` is true when the volume was drained because it had too many errors, and not by an operator. `Health` is the last one known. When the storage node itself is `Down`, act on that. A `Failed` volume is
 repaired like a storage node that is down.
 
 ### Policies
@@ -425,6 +445,8 @@ curl -X POST "$PX/v1.0/admin/storage/policies" -H 'Content-Type: application/jso
   "StorageOverhead": 1.5,
   "ContainerCount": 0,
   "ExtentCount": 0,
+  "ExtentBytes": 0,
+  "OutdatedExtentCount": 0,
   "ReprotectJobId": null,
   "CreatedUtc": "2026-12-19T15:10:00Z",
   "LastUpdateUtc": "2026-12-19T15:10:00Z"
@@ -467,7 +489,8 @@ two controllers must never disagree about it. A policy is checked against the to
 `MinWriteShards` is how degraded writes are tuned; there is no separate write quorum. With one parity shard every shard
 must land, so such a policy refuses writes while any needed failure domain is down. Use two parity shards to keep writing.
 
-A policy is refused when there are fewer failure domains than shards.
+A policy is refused when there are fewer failure domains than shards. `OutdatedExtentCount` counts the extents that should follow the
+policy and are still stored another way.
 
 ### Container protection
 
@@ -483,7 +506,10 @@ curl -X PUT "$PX/v1.0/containers/reports/protection" -H 'Content-Type: applicati
   "PolicyName": "archive",
   "IsInherited": false,
   "Volatile": false,
-  "ReprotectJobId": "job_mz1kb9qp_Ue4Hn7YwB2k"
+  "ReprotectJobId": "job_mz1kb9qp_Ue4Hn7YwB2k",
+  "ExtentCount": 1204,
+  "ExtentBytes": 5368709120,
+  "OutdatedExtentCount": 1204
 }
 ```
 
@@ -511,6 +537,7 @@ curl "$PX/v1.0/admin/storage/jobs/job_mz1k9x0b_R4tYw8NcJ2s"
   "Kind": "Repair",
   "Reason": "StorageNodeDown",
   "State": "Running",
+  "Priority": 1,
   "StorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",
   "VolumeId": null,
   "ContainerName": null,
@@ -526,6 +553,8 @@ curl "$PX/v1.0/admin/storage/jobs/job_mz1k9x0b_R4tYw8NcJ2s"
   "Progress": 24.9,
   "Attempts": 1,
   "Error": null,
+  "ErrorCode": null,
+  "ErrorContext": null,
   "NextAttemptUtc": null,
   "CreatedUtc": "2026-12-19T15:14:05Z",
   "StartedUtc": "2026-12-19T15:14:06Z",
@@ -539,6 +568,10 @@ returns top-level jobs only: one per lost node, drain, re-protection, purge, or 
 single-extent job has a parent and is listed with `parentJobId=job_...`. Repairs that no lost node caused share one open
 parent per `Reason`. `Progress` runs from 0 to 100, as it does on a backup.
 
+`ErrorCode` gives the reason in `Error` as a code: `PolicyUnsatisfiable`, `InsufficientStorage`, `SourceUnavailable`, `ExtentCorrupt`,
+`InternalError`, or the error a storage node answered. With `PolicyUnsatisfiable`, `ErrorContext` has the `Context` of that
+[error](#errors). A `Queued` job can have both: they then say why it waits.
+
 ```bash
 curl -X POST "$PX/v1.0/admin/storage/jobs/job_mz1k9x0b_R4tYw8NcJ2s/retry"
 curl -X POST "$PX/v1.0/admin/storage/jobs/job_mz1kb9qp_Ue4Hn7YwB2k/cancel"
@@ -551,7 +584,7 @@ stops a `Reprotect` or `OrphanPurge` job and returns `200`; the job stays listed
 ### Rebalance
 
 Creating a plan moves nothing. Planning takes time on a large cluster, so the answer is `202` with the plan in `Planning`;
-read it until it is `Ready`. The body is optional. `TolerancePercent` (1 to 50) defaults to
+read it until it is `Ready`. While a plan with the same tolerance is `Planning`, that plan is returned. The body is optional. `TolerancePercent` (1 to 50) defaults to
 `Storage.Distributed.RebalanceTolerancePercent`. The list filter is `state`.
 
 ```bash
@@ -602,6 +635,8 @@ One move:
   "SizeBytes": 1048576,
   "State": "Failed",
   "Error": "Storage node stn_mz1kbz11_Pk5Cv0WmX3e answered 507 InsufficientStorage.",
+  "ErrorCode": "InsufficientStorage",
+  "ErrorContext": null,
   "CreatedUtc": "2026-12-19T16:00:09Z",
   "LastUpdateUtc": "2026-12-19T16:20:41Z"
 }
@@ -810,7 +845,8 @@ a value, so these need a strict helper. Values in the settings file are clamped 
 **Settings API.** `ServerSettingsResponse` gains a `Distributed` block with every field above except `ClusterKey`, which
 is shown as `"ClusterKeySet": true`. `StorageDirectory` becomes null unless the storage node is in-process, when it is the first volume path.
 `UpdateSettingsRequest` gains one flat field per live setting, named `Distributed` plus the setting's name:
-`DistributedSeeds`, `DistributedRepairConcurrency`, `DistributedRunBackgroundJobs`, and so on. A settings change reaches
+`DistributedSeeds`, `DistributedRepairConcurrency`, `DistributedRunBackgroundJobs`, and so on; those of the integrity check are
+`DistributedScrubIntervalHours` and `DistributedScrubBytesPerSecond`. A settings change reaches
 only the controller that received it, as today, so a live change for the whole cluster is sent to each controller.
 `GET /v1.0/admin/settings/raw` returns the whole file, the cluster key included.
 
@@ -1039,7 +1075,7 @@ pxs GET /v1.0/inventory 'maxResults=2'
 
 `openssl` gets the key on its command line, where other users of the machine can see it. Use this on a machine you trust.
 
-The Postman folder does the same in a pre-request script with `CryptoJS.HmacSHA256`, from the environment variables
+The Postman collection `PepperX.StorageNode` does the same in a pre-request script with `crypto-js`, from the environment variables
 `storageNodeUrl`, `storageNodeId`, and `clusterKey`.
 
 ### Status
@@ -1329,7 +1365,8 @@ changes while it is read.
 ## WebSocket operations
 
 Appended to `WsOperationEnum` in this order, after `ObjectVersionRestore`. As for backups, the identifier travels in `Key`, one `*List` operation covers both
-REST list forms, and the result is the REST body. `ConfirmDataLoss` is a body field here.
+REST list forms, and the result is the REST body. `ConfirmDataLoss` is a body field here. `Error` holds `Error`, `Message`,
+`StatusCode`, and `Context`, as over REST.
 
 | Operation | `Key` | Body | REST |
 |---|---|---|---|
@@ -1364,13 +1401,12 @@ REST list forms, and the result is the REST body. `ConfirmDataLoss` is a body fi
 { "RequestId": "s1", "Type": "Response", "Success": true, "StatusCode": 202, "Result": { "Id": "job_mz1k9x0b_R4tYw8NcJ2s", "Kind": "Drain", "State": "Queued" } }
 ```
 
-In Warden's scope map all of these are system-administrator only, with two exceptions: `ContainerProtectionRead` (Container, Read) and
-`ContainerProtectionUpdate` (Container, Update, limited to published policies).
+In Warden's scope map all of these are system-administrator only, except `ContainerProtectionRead` (Container, Read).
 
 ## MCP tools
 
 Four read-only tools. Nothing that drains, deletes, or reassigns is offered to an agent. Results are the REST bodies. Lists
-accept `maxResults`, `skip`, and `continuationToken`. `tools/list` goes from 33 tools to 37; `docs/MCP_API.md` states the
+accept `maxResults`, `skip`, and `continuationToken`. `tools/list` returns 37 tools; `docs/MCP_API.md` states the
 number.
 
 ```json
@@ -1440,9 +1476,10 @@ REST methods go in `PepperXRestClient.Storage.cs`, and the WebSocket ones in `Pe
 | Orphans | `EnumerateOrphanShardsAsync(query)`, `PurgeOrphanShardsAsync(request)` | `enumerate_orphan_shards`, `purge_orphan_shards` | `enumerateOrphanShards`, `purgeOrphanShards` |
 | Storage nodes | `EnumerateStorageNodesAsync(query)` | `enumerate_storage_nodes(query)` | `enumerateStorageNodes(query)` |
 | One | `ReadStorageNodeAsync(id)` | `read_storage_node(id)` | `readStorageNode(id)` |
-| Change state | `DrainStorageNodeAsync(id)`, `UndrainStorageNodeAsync(id)`, `RetireStorageNodeAsync(id, confirmDataLoss)` | `drain_storage_node`, `undrain_storage_node`, `retire_storage_node` | `drainStorageNode`, `undrainStorageNode`, `retireStorageNode` |
+| Change state | `DrainStorageNodeAsync(id)`, `UndrainStorageNodeAsync(id)`, `RetireStorageNodeAsync(id, confirmDataLoss)` | `drain_storage_node`, `undrain_storage_node`, `retire_storage_node(id, confirm_data_loss)` | `drainStorageNode`, `undrainStorageNode`, `retireStorageNode(id, { confirmDataLoss })` |
 | Volumes | the same five, `StorageVolume` for `StorageNode` | `..._storage_volume(s)` | `...StorageVolume(s)` |
 | Policies | `CreateProtectionPolicyAsync(request)`, `EnumerateProtectionPoliciesAsync(query)`, `ReadProtectionPolicyAsync(id)`, `UpdateProtectionPolicyAsync(id, request)`, `DeleteProtectionPolicyAsync(id)` | `create_protection_policy`, `enumerate_protection_policies`, `read_...`, `update_...`, `delete_...` | `createProtectionPolicy`, `enumerateProtectionPolicies`, `read...`, `update...`, `delete...` |
+| Container create | `CreateContainerAsync(new ContainerCreateRequest { Name, ProtectionPolicyId, Volatile })` | `create_container(name, protection_policy_id=, volatile=)` | `createContainer(name, tags, { protectionPolicyId, volatile })` |
 | Container | `ReadContainerProtectionAsync(container)`, `SetContainerProtectionAsync(container, request)` | `read_container_protection`, `set_container_protection` | `readContainerProtection`, `setContainerProtection` |
 | Jobs | `EnumerateStorageJobsAsync(query)`, `ReadStorageJobAsync(id)`, `RetryStorageJobAsync(id)`, `CancelStorageJobAsync(id)` | `enumerate_storage_jobs`, `read_storage_job`, `retry_storage_job`, `cancel_storage_job` | `enumerateStorageJobs`, `readStorageJob`, `retryStorageJob`, `cancelStorageJob` |
 | Wait for a job | `WaitForStorageJobAsync(id, timeout, pollInterval, progress)` | `wait_for_storage_job(id, timeout, poll_interval, on_progress)` | `waitForStorageJob(id, { timeoutMs, pollIntervalMs, onProgress })` |
@@ -1456,17 +1493,20 @@ Rules:
 - `WaitForStorageJobAsync` polls every 2 seconds by default, returns the finished job whatever its state, and does not raise on
   `Failed`: check `State`. It raises only on the timeout (`TimeoutException`, `TimeoutError`, `Error` with name `TimeoutError`); no timeout by default. It raises the
   not-found error if the job does not exist.
+- Python gives `timeout` and `poll_interval` in seconds; JavaScript uses milliseconds.
+- The every-page methods follow the continuation token, and use `skip` when the order has none (`KeyAscending`, `KeyDescending`,
+  `FullestFirst`).
 - C# async methods all end with `CancellationToken token = default`.
 
 Models take the server names: `ClusterMember`, `ClusterControllerInfo`, `StorageHealth`, `OrphanShard`, `OrphanPurgeRequest`, `StorageNode`,
 `FailureDomain`, `StorageVolume`, `ProtectionPolicy`, `ProtectionPolicyRequest`, `ContainerProtection`,
 `ContainerProtectionRequest`, `StorageJob`, `RebalancePlan`, `RebalanceMove`; queries `ClusterQuery`, `StorageNodeQuery`,
-`StorageVolumeQuery`, `ProtectionPolicyQuery`, `StorageJobQuery`, `RebalancePlanQuery`, `RebalanceMoveQuery`, `OrphanShardQuery`. C# enums end in `Enum`.
+`StorageVolumeQuery` (with `MinFillPercent` and `FullestFirst`), `ProtectionPolicyQuery`, `StorageJobQuery`, `RebalancePlanQuery`, `RebalanceMoveQuery`, `OrphanShardQuery`. C# enums end in `Enum`.
 Python enums drop the suffix and use `UPPER_SNAKE` members. JavaScript uses string unions and camelCase properties.
 
 New errors are `StorageUnavailableException` and `PolicyUnsatisfiableException` in C#, `StorageUnavailableError` and
-`PolicyUnsatisfiableError` in Python and JavaScript. The second exposes `RequiredDomains`, `AvailableDomains`, and
-`FailureDomainLevel` from `Context`. Each SDK's error map gains both codes, and an unknown code with status 503 maps to
+`PolicyUnsatisfiableError` in Python and JavaScript. The second exposes `PolicyName`, `FailureDomainLevel`,
+`RequiredDomains`, and `AvailableDomains` from `Context`. Each SDK's error map gains both codes, and an unknown code with status 503 maps to
 `StorageUnavailable` **only** when the server sent that code: Warden also answers 503, for other reasons.
 
 ## DX tasks
@@ -1627,7 +1667,7 @@ curl http://127.0.0.1:8000/v1.0/admin/storage/health
 ```
 
 A single node needs nothing beyond its database settings. The SDKs read the result with `ReadSettingsAsync`, `read_settings`, and
-`readSettings`, which gain the `Distributed` block, and change live settings with the existing update methods:
+`readSettings`, which gain the `Distributed` block, and change live settings with the existing update methods.
 
 ```csharp
 ServerSettings settings = await client.UpdateSettingsAsync(new SettingsUpdateRequest { DistributedRepairConcurrency = 8 });
@@ -1748,7 +1788,7 @@ From writing the tasks against the first version of this design (ST26.3). All ar
 | DX-21 | Major | Orphans | `OlderThanHours` alone looks safe, and after a database restore it deletes the only copies of newer objects | The refusal and the route description say to rehydrate first |
 | DX-22 | Minor | Volumes | With one volume, an unmounted disk cannot be told from a first start | Documented under [Volumes of a storage node](#volumes-of-a-storage-node); solved only for in-process storage nodes, where the controller refuses to start |
 
-ST28 has to repeat this against the running product. The C# programs here have not been compiled, since the methods do not exist.
+ST28 has to repeat this against the running product.
 
 ## Naming review
 

@@ -34,6 +34,7 @@ and so on) looks like when you read or write it is described once, in
 - [Search indexes](#search-indexes)
 - [Backups](#backups)
 - [Admin](#admin)
+- [Storage](#storage)
 - [Memory (Memory mode)](#memory-memory-mode)
 - [Request history](#request-history)
 - [Analytics](#analytics)
@@ -208,6 +209,8 @@ curl -X PUT http://127.0.0.1:8000/v1.0/containers \
 | `RespDatabaseIndex` | int | no | Claim a [RESP database index](#put-v10containerscontainerresp-index) for this container. Must be unique across containers; a conflict fails with `409` |
 | `MultipartUploadExpiryDays` | int | no | Per-container [multipart-upload expiry](#put-v10containerscontainermultipart-expiry) in days, `1` to `365`. When omitted or `null`, the container inherits the system-wide `S3.MultipartUploadExpiryDays` default |
 | `DefaultTtlSeconds` | long | no | [Default object time-to-live](#put-v10containerscontainerdefault-ttl) in seconds for writes that give no expiry of their own. Omitted or `null`: objects never expire unless a write says so |
+| `ProtectionPolicyId` | string | no | Durable mode. The [protection policy](#protection-policies) for this container's objects. Omitted or `null`: the default policy. `404` when there is no such policy. [Change it later](#container-protection) |
+| `Volatile` | bool | no | Durable mode. `true` accepts policies whose copies could all be in RAM, where a restart loses them. Default `false` |
 
 `201` with the container on success. `400 BadRequest` if the name breaks the naming rules, `409 Conflict`
 if the name is taken.
@@ -1780,6 +1783,8 @@ snapshot, and backup sections.
   "Containers": [ { "Id": "ctr_...", "Name": "telemetry", "ObjectCount": 3, "TotalBytes": 4812, "NoncurrentVersionCount": 0, "NoncurrentBytes": 0, "DeleteMarkerCount": 0 } ],
   "StorageTotalBytes": 1081101176832,
   "StorageFreeBytes": 577659994112,
+  "StorageRawTotalBytes": 3243303530496,
+  "StorageRawFreeBytes": 1732979982336,
   "DatabaseSizeBytes": 8912896,
   "Nodes": [ ]
 }
@@ -1796,7 +1801,7 @@ snapshot, and backup sections.
 
 ### `GET /v1.0/admin/nodes`
 
-Cluster membership and liveness. A Memory-mode node lists only itself.
+Membership and liveness of the controllers. [`GET /v1.0/admin/cluster`](#cluster) lists them together with the storage nodes. A Memory-mode node lists only itself.
 
 ```json
 [
@@ -1838,6 +1843,27 @@ database location, node identity, mode, request-history retention, and the 0.2.0
     "ActiveExpiryIntervalMs": 100,
     "ActiveExpirySampleSize": 20,
     "LockStripes": 4096
+  },
+  "Distributed": {
+    "Seeds": [ "storage-1", "storage-2", "storage-3" ],
+    "ClusterKeySet": true,
+    "CaCertificateFile": null,
+    "WriteTimeoutMs": 30000,
+    "HedgeAfterMs": 0,
+    "StorageNodeHealthIntervalSeconds": 5,
+    "StorageNodeSuspectAfterSeconds": 15,
+    "StorageNodeDownAfterSeconds": 60,
+    "RepairDelaySeconds": 600,
+    "RepairConcurrency": 4,
+    "RepairBytesPerSecond": 104857600,
+    "OrphanGraceSeconds": 86400,
+    "RebalanceTolerancePercent": 10,
+    "VolumeErrorLimit": 10,
+    "RunBackgroundJobs": true,
+    "InProcessVolumes": [ "./data/storage" ],
+    "InProcessFailureDomain": { "Zone": "default", "Rack": "default", "Host": "pepperx-1" },
+    "ScrubIntervalHours": 168,
+    "ScrubBytesPerSecond": 52428800
   },
   "StructuredValues": {
     "StructuredSnapshotDelaySeconds": 5,
@@ -1958,6 +1984,21 @@ curl -X PUT http://127.0.0.1:8000/v1.0/admin/settings \
 | `ScriptingAllowOnCommandInterface` | `Resp.Scripting.AllowOnCommandInterface` | bool | Live |
 | `ScriptingAllowOnMcp` | `Resp.Scripting.AllowOnMcp` | bool | Live |
 | `ScriptingSharedPathEnabled` | `Resp.Scripting.SharedPathEnabled` | bool; Memory mode | Live |
+| `DistributedSeeds` | `Storage.Distributed.Seeds` | List of `host`, `host:port`, or URLs of storage nodes | Live between two lists that are not empty; otherwise restart |
+| `DistributedWriteTimeoutMs` | `Storage.Distributed.WriteTimeoutMs` | 1,000 to 600,000 | Live |
+| `DistributedHedgeAfterMs` | `Storage.Distributed.HedgeAfterMs` | 0 to 10,000 | Live |
+| `DistributedStorageNodeHealthIntervalSeconds` | `Storage.Distributed.StorageNodeHealthIntervalSeconds` | 1 to 60 | Live |
+| `DistributedStorageNodeSuspectAfterSeconds` | `Storage.Distributed.StorageNodeSuspectAfterSeconds` | 5 to 600 | Live |
+| `DistributedStorageNodeDownAfterSeconds` | `Storage.Distributed.StorageNodeDownAfterSeconds` | 10 to 3,600 | Live |
+| `DistributedRepairDelaySeconds` | `Storage.Distributed.RepairDelaySeconds` | 0 to 86,400 | Live |
+| `DistributedRepairConcurrency` | `Storage.Distributed.RepairConcurrency` | 1 to 256 | Live |
+| `DistributedRepairBytesPerSecond` | `Storage.Distributed.RepairBytesPerSecond` | 1,048,576 to 10,737,418,240 | Live |
+| `DistributedOrphanGraceSeconds` | `Storage.Distributed.OrphanGraceSeconds` | 3,600 to 2,592,000 | Live |
+| `DistributedRebalanceTolerancePercent` | `Storage.Distributed.RebalanceTolerancePercent` | 1 to 50 | Live |
+| `DistributedVolumeErrorLimit` | `Storage.Distributed.VolumeErrorLimit` | 1 to 10,000 | Live |
+| `DistributedRunBackgroundJobs` | `Storage.Distributed.RunBackgroundJobs` | bool | Live |
+| `DistributedScrubIntervalHours` | `Storage.Distributed.InProcessStorageNode.Scrub.IntervalHours` | 1 to 8,760 | Live; only with an in-process storage node |
+| `DistributedScrubBytesPerSecond` | `Storage.Distributed.InProcessStorageNode.Scrub.BytesPerSecond` | 1,048,576 to 10,737,418,240 | Live; only with an in-process storage node |
 | `S3BaseDomains` | `S3.BaseDomains` | List of domain names (no scheme, port, path, or IP address), replacing the current list; `[]` turns virtual-hosted-style addressing off | Restart |
 | `S3DefaultChecksumAlgorithm` | `S3.DefaultChecksumAlgorithm` | `Crc64Nvme` or `None` | Live |
 | `S3VerifyChunkSignatures` | `S3.VerifyChunkSignatures` | bool | Live |
@@ -2087,6 +2128,461 @@ Run `Verify` first. `Rebuild` on a large deployment reads every extent header on
 
 In Memory mode this route answers `409 NotSupportedInMode`: a Memory-mode node has no extent files or
 database to rebuild from.
+
+---
+
+## Storage
+
+These routes answer whether stored data is safe, and manage where it lives: the controllers and storage nodes of the
+cluster, their volumes, the protection policies, the background jobs, and rebalance plans. Controllers serve clients.
+Storage nodes hold the bytes of objects, as shards: copies, or the data and parity pieces of erasure coding. A controller
+without separate storage nodes runs one inside its own process.
+
+In Memory mode every read below works and describes the one in-process storage node. Every change is `409 NotSupportedInMode`.
+
+| Route | Answers |
+|---|---|
+| `GET /v1.0/admin/cluster`, `POST .../enumerate` | [Cluster members](#cluster) |
+| `GET /v1.0/admin/storage/health` | [Storage health](#storage-health) |
+| `GET /v1.0/admin/storage/nodes`, `POST .../enumerate` | [Storage nodes](#storage-nodes-and-volumes) |
+| `GET /v1.0/admin/storage/nodes/{id}` | One storage node |
+| `POST /v1.0/admin/storage/nodes/{id}/drain` | `202` with the job that empties it |
+| `POST /v1.0/admin/storage/nodes/{id}/undrain`, `/retire` | The storage node |
+| `GET /v1.0/admin/storage/volumes`, `POST .../enumerate` | [Volumes](#storage-nodes-and-volumes) |
+| `GET /v1.0/admin/storage/volumes/{id}` | One volume |
+| `POST /v1.0/admin/storage/volumes/{id}/drain` | `202` with the job that empties it |
+| `POST /v1.0/admin/storage/volumes/{id}/undrain`, `/retire` | The volume |
+| `GET /v1.0/admin/storage/policies`, `POST .../enumerate` | [Protection policies](#protection-policies) |
+| `POST /v1.0/admin/storage/policies` | `201` with the policy |
+| `GET`, `PUT`, `DELETE /v1.0/admin/storage/policies/{id}` | The policy; `204` for `DELETE` |
+| `GET`, `PUT /v1.0/containers/{container}/protection` | [The protection of a container](#container-protection) |
+| `GET /v1.0/admin/storage/jobs`, `POST .../enumerate` | [Storage jobs](#storage-jobs) |
+| `GET /v1.0/admin/storage/jobs/{id}` | One job |
+| `POST /v1.0/admin/storage/jobs/{id}/retry`, `/cancel` | `202`, `200`; the job |
+| `GET /v1.0/admin/storage/orphans`, `POST .../enumerate` | [Files without a database row](#orphan-shards) |
+| `POST /v1.0/admin/storage/orphans/purge` | `202` with the job that deletes them |
+| `GET /v1.0/admin/storage/rebalance/plans`, `POST .../enumerate` | [Rebalance plans](#rebalancing) |
+| `POST /v1.0/admin/storage/rebalance/plans` | `202` with the plan |
+| `GET /v1.0/admin/storage/rebalance/plans/{id}` | One plan |
+| `POST /v1.0/admin/storage/rebalance/plans/{id}/execute`, `/pause`, `/resume`, `/cancel`, `/retry` | The plan; `202` for `execute`, `resume`, and `retry`, otherwise `200` |
+| `GET /v1.0/admin/storage/rebalance/plans/{id}/moves`, `POST .../moves/enumerate` | The moves of a plan |
+
+An unknown ID is `404 NotFound`. Work that takes time answers `202` with a record to poll. Asking again for a drain that is
+running returns the same job. The C#, Python, and JavaScript clients have a method for each route, plus helpers that wait for a job and
+that read every page ([`sdk/README.md`](../sdk/README.md)).
+
+### Listing and paging
+
+Each collection has a `GET` with query parameters and a `POST .../enumerate` that takes the same names in PascalCase as a JSON
+body. Both return the [enumeration response](#response).
+
+| Parameter | Meaning |
+|---|---|
+| `maxResults` | Records on a page, clamped to 1 to 1000. Default 100 |
+| `skip` | Records to skip. Not together with `continuationToken` |
+| `continuationToken` | The token of the page before. Only with the creation orderings |
+| `ordering` | `CreatedDescending` (default), `CreatedAscending`, `KeyAscending`, `KeyDescending`. The `Key` orderings sort by `Hostname` for cluster members and storage nodes, `Path` for volumes, and `Name` for policies. The other collections have no name and refuse them |
+| `createdAfterUtc`, `createdBeforeUtc` | Only records created in that time |
+| `prefix`, `suffix` | Match the name that the `Key` orderings sort by; refused where there is none |
+
+| Collection | Filters |
+|---|---|
+| `cluster` | `role`: `Controller`, `StorageNode` |
+| `storage/nodes` | `state`, `zone`. Retired ones are left out unless `state=Retired` |
+| `storage/volumes` | `storageNodeId`, `state`, `health`, `minFillPercent` (0 to 100), and `fullestFirst` (bool), which replaces `ordering`. Retired ones are left out unless `state=Retired` |
+| `storage/policies` | `scheme`, `isDefault` |
+| `storage/jobs` | `kind`, `state`, `storageNodeId`, `container`, `parentJobId` |
+| `storage/orphans` | `storageNodeId`, `volumeId`, `extentId`. The creation filters and orderings apply to `LastWriteUtc` |
+| `storage/rebalance/plans` | `state` |
+| `storage/rebalance/plans/{id}/moves` | `state` |
+
+To read every page, repeat the request with the `ContinuationToken` of the answer until `EndOfResults` is true. With a `Key`
+ordering, or with `fullestFirst`, there is no token: add the records you have to `skip` instead. The filters for objects (`labels`,
+`tags`, `containers`, `names`, `valueTypes`) are `400` here, not ignored.
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/admin/storage/volumes?fullestFirst=true&minFillPercent=80&maxResults=10'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/jobs/enumerate' -H 'Content-Type: application/json' \
+  -d '{"Kind":"Repair","State":"Running","MaxResults":100}'
+```
+
+### Cluster
+
+`GET /v1.0/admin/cluster` lists controllers and storage nodes together. [`GET /v1.0/admin/nodes`](#get-v10adminnodes) lists
+controllers only.
+
+```json
+{
+  "Id": "nod_mz1k4b8x_8Dnwa5RlgVv",
+  "Role": "Controller",
+  "Hostname": "pepperx-node-1",
+  "Version": "0.4.0",
+  "IsHealthy": true,
+  "LastSeenUtc": "2026-12-19T15:04:02.000000Z",
+  "CreatedUtc": "2026-12-19T09:00:00.000000Z",
+  "Controller": {
+    "StartedUtc": "2026-12-19T09:00:00.000000Z",
+    "HeartbeatAgeSeconds": 3.1,
+    "RunBackgroundJobs": true,
+    "Protocols": ["REST", "S3", "RESP", "WebSockets", "MCP"]
+  }
+}
+```
+
+A controller that runs its own storage node has `Controller.InProcessStorageNodeId`. A member with `Role` `StorageNode` has
+`StorageNode` in place of `Controller`: the [complete record](#storage-nodes-and-volumes). `IsHealthy` says whether the member
+was heard of lately, so a storage node that is being drained is healthy.
+
+### Storage health
+
+`GET /v1.0/admin/storage/health` answers "is my data safe" in two fields, `Status` and `Summary`, and gives the numbers behind
+them. A controller computes it at most once per `Storage.Distributed.StorageNodeHealthIntervalSeconds`; `ComputedUtc` says when.
+
+```json
+{
+  "Status": "Degraded",
+  "Summary": "All data is readable. 1 of 6 storage nodes is down, and 48211 extents are missing a shard. Repair starts at 2026-12-19T15:14:05Z.",
+  "Mode": "Durable",
+  "ComputedUtc": "2026-12-19T15:04:05.000000Z",
+  "StorageNodes": { "Total": 6, "Healthy": 5, "Suspect": 0, "Down": 1, "Draining": 0 },
+  "Extents": {
+    "Total": 1042133,
+    "FullyProtected": 993922,
+    "Degraded": 48211,
+    "AtRisk": 0,
+    "Unavailable": 0,
+    "SingleCopy": 0,
+    "OlderLayout": 0,
+    "DegradedBytes": 50589597696,
+    "AtRiskBytes": 0,
+    "UnavailableBytes": 0,
+    "PendingShardDeletes": 312,
+    "CorruptShards": 0
+  },
+  "Repair": {
+    "StartsUtc": "2026-12-19T15:14:05.000000Z",
+    "ActiveJobs": 0,
+    "ExtentsRemaining": 48211,
+    "BytesRemaining": 50589597696,
+    "BytesPerSecond": 0
+  },
+  "Scrub": {
+    "OldestCompletedUtc": "2026-12-14T02:11:40.000000Z",
+    "BytesVerified": 1099511627776,
+    "BytesTotal": 3298534883328,
+    "UnresolvedFindings": 0
+  },
+  "OrphanShards": 0,
+  "OrphanBytes": 0,
+  "Capacity": {
+    "RawTotalBytes": 6597069766656,
+    "RawFreeBytes": 3298534883328,
+    "UsableTotalBytes": 2199023255552,
+    "UsableFreeBytes": 1099511627776
+  }
+}
+```
+
+`Status` is the first row that holds:
+
+| `Status` | When |
+|---|---|
+| `Unavailable` | An extent has too few readable shards to be read |
+| `AtRisk` | An extent whose policy tolerates a loss can lose no more shards |
+| `Degraded` | An extent misses a shard but can still lose one, or a storage node is `Suspect` or `Down`, or a volume is `Failed` |
+| `Healthy` | None of the above |
+
+- `FullyProtected`, `Degraded`, `AtRisk`, and `Unavailable` do not overlap and add up to `Total`.
+- `SingleCopy` counts extents that a one-copy policy keeps once. They do not change the status, because the policy asks for it,
+  but losing their disk loses them.
+- `OlderLayout` counts extents written with another policy, or another version of it, than their container has now.
+- `Repair.PausedReason` is set while nothing is rebuilt automatically, because more than half of the storage nodes are down.
+- `Repair.BlockedReason` says why extents that miss a shard cannot be repaired now, as a code: `PolicyUnsatisfiable`,
+  `InsufficientStorage`, `SourceUnavailable`, or the last error. With `PolicyUnsatisfiable`, `Repair.BlockedContext` has
+  `PolicyName`, `FailureDomainLevel`, `RequiredDomains`, and `AvailableDomains`.
+- `Capacity.Usable...` is the room for data under the default policy.
+
+### Storage nodes and volumes
+
+A storage node:
+
+```json
+{
+  "Id": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+  "Hostname": "storage-1",
+  "Address": "http://172.18.0.11:8010",
+  "IsInProcess": false,
+  "Backend": "Disk",
+  "Version": "0.4.0",
+  "ProtocolVersion": "1.0",
+  "FailureDomain": { "Zone": "a", "Rack": "default", "Host": "storage-1" },
+  "State": "Healthy",
+  "ClusterKeyMatch": "Current",
+  "LastSeenUtc": "2026-12-19T15:04:03.000000Z",
+  "VolumeCount": 2,
+  "ShardCount": 521066,
+  "TotalBytes": 1099511627776,
+  "UsedBytes": 549755813888,
+  "FreeBytes": 549755813888,
+  "ErrorCount": 0,
+  "CreatedUtc": "2026-12-19T09:00:04.000000Z",
+  "LastUpdateUtc": "2026-12-19T15:04:03.000000Z"
+}
+```
+
+| Field | Notes |
+|---|---|
+| `State` | `Healthy`, `Suspect` (has not answered for a short time), `Down`, `Draining`, `Drained`, `Retired` |
+| `RepairStartsUtc`, `RepairStartedUtc` | While `Down`: when its shards start to be rebuilt elsewhere, and when that started |
+| `LastError`, `LastErrorCode` | Why it does not answer or is not used, as text and as a code |
+| `DrainJobId` | The job that empties it |
+| `ClusterKeyMatch` | `Previous` while it still uses the cluster key that is being replaced |
+
+A volume:
+
+```json
+{
+  "Id": "vol_mz1k4c7m_Wb3Kp8RtZ5f",
+  "StorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+  "Path": "/data/volume1",
+  "State": "Active",
+  "DrainedByErrors": false,
+  "Health": "Healthy",
+  "ShardCount": 260533,
+  "TotalBytes": 549755813888,
+  "UsedBytes": 274877906944,
+  "FreeBytes": 273804165120,
+  "ReservedBytes": 1073741824,
+  "FillPercent": 50,
+  "ErrorCount": 0,
+  "LastScrubCompletedUtc": "2026-12-14T02:11:40.000000Z",
+  "ScrubBytesVerified": 91625968981,
+  "ScrubBytesTotal": 274877906944,
+  "CreatedUtc": "2026-12-19T09:00:04.000000Z",
+  "LastUpdateUtc": "2026-12-19T15:04:03.000000Z"
+}
+```
+
+`State` is what an operator wants (`Active`, `Draining`, `Drained`, `Retired`), and `Health` is what the storage node measured
+(`Healthy`, `ReadOnly` after a failed write, `Failed`). `DrainedByErrors` is true when PepperX drained the volume itself because it had
+too many errors. `LastError` and `DrainJobId` appear when they are set.
+
+The same three actions work on a storage node and on a volume:
+
+| Action | Effect |
+|---|---|
+| `drain` | Places nothing new on it and moves its shards to others. When the job completes, `State` is `Drained`. `409 PolicyUnsatisfiable` when the others could not hold the policies in use |
+| `undrain` | Takes it back into use and cancels the drain. Shards that moved stay where they are |
+| `retire` | Removes it for good. It must be `Drained`, or lost: a storage node that is `Down`, or a volume that is `Failed`. When shards on it are not rebuilt elsewhere, the answer is `409 DataLossConfirmationRequired`, with `UnrebuiltShards`, `LostExtents`, and `LostBytes` in `Context`, until the call is repeated with `?confirmDataLoss=true` |
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/nodes/stn_mz1k4c2a_Qh7Tn2LxV9d/drain'
+curl 'http://127.0.0.1:8000/v1.0/admin/storage/jobs/job_mz1k9x0b_R4tYw8NcJ2s'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/nodes/stn_mz1k4c2a_Qh7Tn2LxV9d/retire'
+```
+
+The ID of a retired storage node is never accepted again. To reuse the machine, empty its volumes, so that it makes a new one.
+
+### Protection policies
+
+A policy says how the extents of a container are kept safe: as whole copies, or as data and parity shards.
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/policies' -H 'Content-Type: application/json' \
+  -d '{"Name":"archive","Scheme":"ErasureCoding","DataShards":4,"ParityShards":2,"FailureDomainLevel":"Host"}'
+```
+
+```json
+{
+  "Id": "pol_mz1kb03e_Jx6Vd9MqC1s",
+  "Name": "archive",
+  "Scheme": "ErasureCoding",
+  "DataShards": 4,
+  "ParityShards": 2,
+  "MinWriteShards": 5,
+  "FailureDomainLevel": "Host",
+  "ChunkBytes": 1048576,
+  "SmallObjectReplicationBelowBytes": 1048576,
+  "IsDefault": false,
+  "IsSatisfiable": true,
+  "StorageOverhead": 1.5,
+  "ContainerCount": 0,
+  "ExtentCount": 0,
+  "ExtentBytes": 0,
+  "OutdatedExtentCount": 0,
+  "CreatedUtc": "2026-12-19T15:10:00.000000Z",
+  "LastUpdateUtc": "2026-12-19T15:10:00.000000Z"
+}
+```
+
+| Request field | Range | Default on create |
+|---|---|---|
+| `Name` | 1 to 64 characters, unique | required |
+| `Scheme` | `Replication`, `ErasureCoding` | `Replication` |
+| `Copies` | 1 to 8; `Replication` only | 3 |
+| `DataShards` | 2 to 16; `ErasureCoding` only | required there |
+| `ParityShards` | 1 to 4; `ErasureCoding` only: how many shards may be lost | required there |
+| `MinWriteShards` | Shards that must be safe before a write succeeds. Replication: 2 to `Copies`, and 1 only when `Copies` is 1. Erasure coding: `DataShards + 1` to `DataShards + ParityShards` | Replication: `Copies / 2 + 1`, rounded down. Erasure coding: `DataShards + 1` |
+| `FailureDomainLevel` | `Zone`, `Rack`, `Host`: what two shards of an extent never share | `Host` |
+| `ChunkBytes` | 65536 to 16777216: bytes with a checksum of their own | 1048576 |
+| `SmallObjectReplicationBelowBytes` | 0 (off) to 1073741824; `ErasureCoding` only. Smaller objects are kept as copies | 1048576 |
+| `IsDefault` | `true` makes it the policy of every container without one of its own | `false` |
+| `Reprotect` | Update only: also rewrite the extents that should follow the policy | `false` |
+
+`PUT` changes only the fields it is given. New writes follow the change at once. Existing extents keep the protection they were written with
+unless `Reprotect` is true; then `ReprotectJobId` in the answer names the job that rewrites them. `OutdatedExtentCount` counts the
+extents that should follow the policy and are still stored another way. `IsSatisfiable` says whether the storage nodes there are
+now can hold all its shards.
+
+Exactly one policy is the default; `pol_default` exists from the start. To move the default, set `IsDefault` to true on another policy.
+`DELETE` is `409 Conflict` for the default and for a policy that a container or an extent still uses. A policy that needs more failure
+domains than there are is `409 PolicyUnsatisfiable`.
+
+### Container protection
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/containers/reports/protection'
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/reports/protection' -H 'Content-Type: application/json' \
+  -d '{"PolicyId":"pol_mz1kb03e_Jx6Vd9MqC1s","Reprotect":true}'
+```
+
+```json
+{
+  "PolicyId": "pol_mz1kb03e_Jx6Vd9MqC1s",
+  "PolicyName": "archive",
+  "IsInherited": false,
+  "Volatile": false,
+  "ReprotectJobId": "job_mz1kb9qp_Ue4Hn7YwB2k",
+  "ExtentCount": 1204,
+  "ExtentBytes": 5368709120,
+  "OutdatedExtentCount": 1204
+}
+```
+
+`PUT` replaces what was set. Without a `PolicyId` the container follows the default policy (`IsInherited` true). `Volatile` (default
+`false`) accepts policies whose copies could all be in RAM, where a restart loses them. `Reprotect` (default `false`) also rewrites the
+objects that are there. `ReprotectJobId` is present while such a job runs. [`PUT /v1.0/containers`](#put-v10containers) takes
+`ProtectionPolicyId` and `Volatile` when it creates a container.
+
+### Storage jobs
+
+```json
+{
+  "Id": "job_mz1k9x0b_R4tYw8NcJ2s",
+  "Kind": "Repair",
+  "Reason": "StorageNodeDown",
+  "State": "Running",
+  "Priority": 1,
+  "StorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+  "NodeId": "nod_mz1k4b8x_8Dnwa5RlgVv",
+  "TotalExtents": 48211,
+  "CompletedExtents": 12050,
+  "FailedExtents": 0,
+  "TotalBytes": 50589597696,
+  "CompletedBytes": 12644777984,
+  "Progress": 24.9,
+  "Attempts": 1,
+  "CreatedUtc": "2026-12-19T15:14:05.000000Z",
+  "StartedUtc": "2026-12-19T15:14:06.000000Z",
+  "LastUpdateUtc": "2026-12-19T15:16:11.000000Z"
+}
+```
+
+| Field | Values |
+|---|---|
+| `Kind` | `Repair`, `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge` |
+| `Reason` | `StorageNodeDown`, `DegradedWrite`, `CorruptShard`, `MissingShard`, `OperatorRequest` |
+| `State` | `Queued`, `Running`, `Completed`, `Failed`, `Cancelled` |
+| `StorageNodeId`, `VolumeId`, `ContainerName`, `PolicyId`, `RebalancePlanId`, `ExtentId` | What the job is about, when it applies |
+| `NodeId` | The controller that works on it, or last did |
+| `Progress` | 0 to 100 |
+| `Error`, `ErrorCode`, `ErrorContext` | Why it failed or waits: as text, as a code (`PolicyUnsatisfiable`, `InsufficientStorage`, `SourceUnavailable`, `ExtentCorrupt`, `InternalError`, or the error that a storage node gave), and the numbers that belong to `PolicyUnsatisfiable` |
+| `NextAttemptUtc` | When it is tried again |
+
+A list without `parentJobId` gives jobs that belong to no other one: one per lost storage node, drain, re-protection, purge, or
+rebalance. Their single extents are jobs too, listed with `parentJobId`.
+
+`retry` queues what a `Failed` or `Cancelled` job did not finish. `cancel` stops a `Reprotect` or `OrphanPurge` job. A drain is
+stopped with `undrain`, a rebalance through its plan, and a repair cannot be cancelled; those are `409 Conflict`.
+
+### Orphan shards
+
+An orphan is a shard file on a storage node that no database row names. PepperX does not delete one by itself: after the database is
+restored from a backup, such files may be the only copies of newer objects. A file younger than
+`Storage.Distributed.OrphanGraceSeconds` is not listed.
+
+```json
+{
+  "StorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+  "VolumeId": "vol_mz1k4c7m_Wb3Kp8RtZ5f",
+  "ExtentId": "ext_mz1k9x0b_R4tYw8NcJ2s",
+  "ShardIndex": 0,
+  "Generation": 1,
+  "SizeBytes": 1263,
+  "LastWriteUtc": "2026-12-17T08:12:44.000000Z"
+}
+```
+
+**After a database restore, run [`POST /v1.0/admin/rehydrate`](#post-v10adminrehydrate) with Mode `Repair` before you purge.** It
+brings back the objects that these files belong to. A purge cannot be undone.
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/orphans/purge' -H 'Content-Type: application/json' \
+  -d '{"StorageNodeId":"stn_mz1k4c2a_Qh7Tn2LxV9d","OlderThanHours":48,"Confirm":true}'
+```
+
+| Request field | Meaning |
+|---|---|
+| `StorageNodeId` | Only this storage node; all of them when absent |
+| `OlderThanHours` | Required. Only files last written longer ago. At least `OrphanGraceSeconds`, rounded up to hours (24 by default), and at most 87600 |
+| `Confirm` | Must be `true`. Otherwise the answer is `409 DataLossConfirmationRequired`, with `Files` and `Bytes` in `Context`, and nothing is deleted |
+
+One purge runs at a time; a second is `409 Conflict`.
+
+### Rebalancing
+
+A plan works out which shards to move so that the volumes are about equally full. Creating one moves nothing: the answer is a
+plan in state `Planning`. Read it until it is `Ready`, look at `FillAfter...` and `TotalBytes`, and execute it. The body is optional;
+`TolerancePercent` (1 to 50) defaults to `Storage.Distributed.RebalanceTolerancePercent`. While a plan with the same tolerance is being
+worked out, the same plan is returned.
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/rebalance/plans' -H 'Content-Type: application/json' -d '{"TolerancePercent":5}'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/rebalance/plans/rbp_mz1kc5ta_Gm2Xs6FvE8h/execute'
+curl 'http://127.0.0.1:8000/v1.0/admin/storage/rebalance/plans/rbp_mz1kc5ta_Gm2Xs6FvE8h/moves?state=Failed'
+```
+
+```json
+{
+  "Id": "rbp_mz1kc5ta_Gm2Xs6FvE8h",
+  "State": "Ready",
+  "TolerancePercent": 5,
+  "FillBeforeMinPercent": 2,
+  "FillBeforeMaxPercent": 61.4,
+  "FillAfterMinPercent": 38.8,
+  "FillAfterMaxPercent": 42.9,
+  "TotalMoves": 18804,
+  "CompletedMoves": 0,
+  "FailedMoves": 0,
+  "TotalBytes": 19717423104,
+  "CompletedBytes": 0,
+  "Progress": 0,
+  "CreatedUtc": "2026-12-19T16:00:00.000000Z",
+  "LastUpdateUtc": "2026-12-19T16:00:09.000000Z"
+}
+```
+
+| Action | From | To |
+|---|---|---|
+| `execute` | `Ready` | `Running`; `JobId` names the job |
+| `pause` | `Running` | `Paused`; moves in progress finish |
+| `resume` | `Paused` | `Running` |
+| `cancel` | `Planning`, `Ready`, `Running`, `Paused` | `Cancelled`; completed moves stay |
+| `retry` | `Completed` or `Failed` with failed moves | `Running`, for those moves only |
+
+Only one plan may be `Running` or `Paused` at a time. A move has `Id`, `PlanId`, `ExtentId`, `ShardIndex`, `SourceVolumeId`,
+`DestinationVolumeId`, `SizeBytes`, `State` (`Pending`, `Running`, `Completed`, `Failed`, `Skipped`), and after a failure `Error`,
+`ErrorCode`, and `ErrorContext`, as a job has.
 
 ---
 
@@ -2376,6 +2872,8 @@ Failures return a typed JSON body:
 }
 ```
 
+Some errors also have `Context`, an object with the values behind the message.
+
 | `Error` | HTTP | Meaning |
 |---|---|---|
 | `BadRequest` | 400 | Malformed request or failed validation, including key sources that name different keys, invalid base64, and the empty key on an object route ("The empty key is reachable only over RESP and the command interface.") |
@@ -2388,14 +2886,16 @@ Failures return a typed JSON body:
 | `MethodNotAllowed` | 405 | `versionId` names a delete marker, which has no content to read or restore (`x-pepperx-delete-marker: true`) |
 | `Conflict` | 409 | Already exists, or a concurrent modification conflict (including a [conditional write](#conditional-writes) whose key changed before it committed) |
 | `NotEmpty` | 409 | Container still holds objects and `force` was not set |
-| `NotSupportedInMode` | 409 | Not available in this server mode: rehydrate and backups in Memory mode, `PUT /v1.0/admin/memory` in Durable mode |
-| `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode node without `?confirmDataLoss=true` |
+| `NotSupportedInMode` | 409 | Not available in this server mode: rehydrate, backups, and every [storage](#storage) change in Memory mode, `PUT /v1.0/admin/memory` in Durable mode |
+| `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode node, or retiring a storage node or volume whose shards are not rebuilt, without `?confirmDataLoss=true`; or purging [orphan shards](#orphan-shards) without `Confirm`. For storage, `Context` has the numbers |
+| `PolicyUnsatisfiable` | 409 | A [protection policy](#protection-policies) needs more failure domains than there are. `Context` has `PolicyName`, `FailureDomainLevel`, `RequiredDomains`, and `AvailableDomains` |
 | `Deleting` | 410 | The extent is being deleted and is no longer readable |
 | `PreconditionFailed` | 412 | A read's `If-Match` or `If-Unmodified-Since` did not hold ([Conditional reads](#conditional-reads)), or a write's `If-None-Match: *` or `If-Match` did not hold for the key's current object, and nothing was written ([Conditional writes](#conditional-writes)) |
 | `TooLarge` | 413 | Payload, envelope, or user metadata exceeded a configured limit (`Storage.MaxObjectBytes`, `Storage.Memory.MaxObjectBytes`, `Storage.MaxStructuredWriteBytes`, `Storage.MaxUserMetadataBytes`) |
 | `InternalError` | 500 | Unexpected server-side failure |
 | `NotImplemented` | 501 | Not available on this protocol surface, the node has no data-type engine, or a write sent `If-None-Match` with an ETag rather than `*` |
-| `InsufficientStorage` | 507 | Memory mode: the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted (always the case under `noeviction`) |
+| `StorageUnavailable` | 503 | Too few storage nodes could be reached to read the data, or to write it safely. Nothing was committed. The response has `Retry-After: 5` |
+| `InsufficientStorage` | 507 | No volume has room for the write; or, in Memory mode, the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted (always the case under `noeviction`) |
 
 A method and path the node does not serve (an unknown route, or a known path with a method it does not
 take, such as `POST /v1.0/containers`) is `404` with
@@ -2403,8 +2903,8 @@ take, such as `POST /v1.0/containers`) is `404` with
 client while it is being handled is recorded with status `499`.
 
 Clients should branch on `Error` rather than the status code where the two are not one-to-one.
-`Conflict`, `NotEmpty`, `NotSupportedInMode`, and `DataLossConfirmationRequired` all return 409 but
-call for different handling, and `Deleting` (410) is retryable in a way `NotFound` (404) is not.
+`Conflict`, `NotEmpty`, `NotSupportedInMode`, `DataLossConfirmationRequired`, and `PolicyUnsatisfiable` all
+return 409 but call for different handling, and `Deleting` (410) is retryable in a way `NotFound` (404) is not.
 
 ---
 
@@ -2481,9 +2981,9 @@ token and health routes, and every refusal). On a response forwarded from a node
 replaced by Warden's, so a browser sees one set; the headers the node exposes (`ETag`, `x-pepperx-*`, and the
 rest) stay exposed.
 
-**System administrators only.** The `/v1.0/admin/*` routes (stats, nodes, settings, functions, memory, restart, rehydrate,
+**System administrators only.** The `/v1.0/admin/*` routes (stats, nodes, cluster, storage, settings, functions, memory, restart, rehydrate,
 node-wide analytics: `gauges`, `live`, `catalog`, and clearing analytics), request history
-(`/v1.0/api/request-history`), and a backup without a `Container` are for Warden's system administrators; they are
+(`/v1.0/api/request-history`), `PUT /v1.0/containers/{name}/protection`, and a backup without a `Container` are for Warden's system administrators; they are
 forwarded unchanged and show backend names. The per-container analytics views (`series`, `breakdown`, `histogram`,
 `slow-requests`, `top-keys`) are open to tenants with `Analytics:Read`. A system administrator calling a tenant
 route sends `x-tenant-guid` (or gets `400 TenantRequired`).

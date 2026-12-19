@@ -56,6 +56,7 @@ namespace PepperX.Core.Services
         private readonly LoggingModule? _Logging;
         private readonly MemoryStore? _MemoryStore;
         private readonly ServerModeEnum _RunningMode;
+        private readonly bool _RunningWithSeeds;
         private readonly object _Sync = new object();
 
         private static readonly long _KiB = 1024L;
@@ -82,6 +83,7 @@ namespace PepperX.Core.Services
             _Logging = logging;
             _MemoryStore = memoryStore;
             _RunningMode = memoryStore != null ? ServerModeEnum.Memory : settings.GetMode();
+            _RunningWithSeeds = settings.Storage.Distributed.Seeds.Count > 0;
         }
 
         #endregion
@@ -238,9 +240,47 @@ namespace PepperX.Core.Services
             if (u.S3BaseDomains != null && !PepperX.Core.S3.S3VirtualHost.Validate("S3BaseDomains", u.S3BaseDomains, out domainError))
                 throw new PepperXException(ApiErrorEnum.BadRequest, 400, domainError ?? "S3BaseDomains: an entry is not a domain name.");
 
+            if (u.DistributedWriteTimeoutMs.HasValue) Range("DistributedWriteTimeoutMs", u.DistributedWriteTimeoutMs.Value, 1000, 600000);
+            if (u.DistributedHedgeAfterMs.HasValue) Range("DistributedHedgeAfterMs", u.DistributedHedgeAfterMs.Value, 0, 10000);
+            if (u.DistributedStorageNodeHealthIntervalSeconds.HasValue) Range("DistributedStorageNodeHealthIntervalSeconds", u.DistributedStorageNodeHealthIntervalSeconds.Value, 1, 60);
+            if (u.DistributedStorageNodeSuspectAfterSeconds.HasValue) Range("DistributedStorageNodeSuspectAfterSeconds", u.DistributedStorageNodeSuspectAfterSeconds.Value, 5, 600);
+            if (u.DistributedStorageNodeDownAfterSeconds.HasValue) Range("DistributedStorageNodeDownAfterSeconds", u.DistributedStorageNodeDownAfterSeconds.Value, 10, 3600);
+            if (u.DistributedRepairDelaySeconds.HasValue) Range("DistributedRepairDelaySeconds", u.DistributedRepairDelaySeconds.Value, 0, 86400);
+            if (u.DistributedRepairConcurrency.HasValue) Range("DistributedRepairConcurrency", u.DistributedRepairConcurrency.Value, 1, 256);
+            if (u.DistributedRepairBytesPerSecond.HasValue) Range("DistributedRepairBytesPerSecond", u.DistributedRepairBytesPerSecond.Value, 1048576, 10737418240);
+            if (u.DistributedOrphanGraceSeconds.HasValue) Range("DistributedOrphanGraceSeconds", u.DistributedOrphanGraceSeconds.Value, 3600, 2592000);
+            if (u.DistributedRebalanceTolerancePercent.HasValue) Range("DistributedRebalanceTolerancePercent", u.DistributedRebalanceTolerancePercent.Value, 1, 50);
+            if (u.DistributedVolumeErrorLimit.HasValue) Range("DistributedVolumeErrorLimit", u.DistributedVolumeErrorLimit.Value, 1, 10000);
+            if (u.DistributedScrubIntervalHours.HasValue) Range("DistributedScrubIntervalHours", u.DistributedScrubIntervalHours.Value, 1, 8760);
+            if (u.DistributedScrubBytesPerSecond.HasValue) Range("DistributedScrubBytesPerSecond", u.DistributedScrubBytesPerSecond.Value, 1048576, 10737418240);
+            ValidateDistributed(u);
             KeyspaceEventClassEnum flags;
             if (u.RespNotifyKeyspaceEvents != null && !KeyspaceEventFlags.TryParse(u.RespNotifyKeyspaceEvents, out flags))
                 Fail("RespNotifyKeyspaceEvents", KeyspaceEventFlags.InvalidCharacterMessage);
+        }
+
+        private void ValidateDistributed(UpdateSettingsRequest u)
+        {
+            DistributedStorageSettings current = _Settings.Storage.Distributed;
+            int suspect = u.DistributedStorageNodeSuspectAfterSeconds ?? current.StorageNodeSuspectAfterSeconds;
+            int down = u.DistributedStorageNodeDownAfterSeconds ?? current.StorageNodeDownAfterSeconds;
+            if (down <= suspect && (u.DistributedStorageNodeSuspectAfterSeconds.HasValue || u.DistributedStorageNodeDownAfterSeconds.HasValue))
+                Fail(u.DistributedStorageNodeDownAfterSeconds.HasValue ? "DistributedStorageNodeDownAfterSeconds" : "DistributedStorageNodeSuspectAfterSeconds", "a storage node must be Down later (" + down + " seconds) than Suspect (" + suspect + " seconds)");
+            if (u.DistributedSeeds == null) return;
+            foreach (string seed in u.DistributedSeeds)
+            {
+                try
+                {
+                    StorageSeed.Parse(seed);
+                }
+                catch (ArgumentException)
+                {
+                    Fail("DistributedSeeds", "'" + seed + "' is not valid; use host, host:port, http://host:port, or https://host:port");
+                }
+            }
+            string? error;
+            if (u.DistributedSeeds.Count > 0 && !new DistributedStorageSettings { Seeds = u.DistributedSeeds, ClusterKey = current.ClusterKey }.Validate(out error))
+                throw new PepperXException(ApiErrorEnum.BadRequest, 400, "DistributedSeeds: " + error);
         }
 
         private static void Range(string field, long value, long min, long max, string prefix = "")
@@ -332,6 +372,23 @@ namespace PepperX.Core.Services
             Add(u.S3VerifyChunkSignatures.HasValue, "S3.VerifyChunkSignatures", true, live, restart);
             Add(u.S3AttestEncryptionAtRest.HasValue, "S3.AttestEncryptionAtRest", true, live, restart);
             Add(u.MaxUserMetadataBytes.HasValue, "Storage.MaxUserMetadataBytes", true, live, restart);
+
+            // Between an empty list and one with entries lies a different shape of cluster, which only a start can build.
+            Add(u.DistributedSeeds != null, "Storage.Distributed.Seeds", durable && u.DistributedSeeds?.Count > 0 && _RunningWithSeeds, live, restart);
+            Add(u.DistributedWriteTimeoutMs.HasValue, "Storage.Distributed.WriteTimeoutMs", durable, live, restart);
+            Add(u.DistributedHedgeAfterMs.HasValue, "Storage.Distributed.HedgeAfterMs", durable, live, restart);
+            Add(u.DistributedStorageNodeHealthIntervalSeconds.HasValue, "Storage.Distributed.StorageNodeHealthIntervalSeconds", durable, live, restart);
+            Add(u.DistributedStorageNodeSuspectAfterSeconds.HasValue, "Storage.Distributed.StorageNodeSuspectAfterSeconds", durable, live, restart);
+            Add(u.DistributedStorageNodeDownAfterSeconds.HasValue, "Storage.Distributed.StorageNodeDownAfterSeconds", durable, live, restart);
+            Add(u.DistributedRepairDelaySeconds.HasValue, "Storage.Distributed.RepairDelaySeconds", durable, live, restart);
+            Add(u.DistributedRepairConcurrency.HasValue, "Storage.Distributed.RepairConcurrency", durable, live, restart);
+            Add(u.DistributedRepairBytesPerSecond.HasValue, "Storage.Distributed.RepairBytesPerSecond", durable, live, restart);
+            Add(u.DistributedOrphanGraceSeconds.HasValue, "Storage.Distributed.OrphanGraceSeconds", durable, live, restart);
+            Add(u.DistributedRebalanceTolerancePercent.HasValue, "Storage.Distributed.RebalanceTolerancePercent", durable, live, restart);
+            Add(u.DistributedVolumeErrorLimit.HasValue, "Storage.Distributed.VolumeErrorLimit", durable, live, restart);
+            Add(u.DistributedScrubIntervalHours.HasValue, "Storage.Distributed.InProcessStorageNode.Scrub.IntervalHours", durable && _Settings.Storage.Distributed.Seeds.Count == 0, live, restart);
+            Add(u.DistributedScrubBytesPerSecond.HasValue, "Storage.Distributed.InProcessStorageNode.Scrub.BytesPerSecond", durable && _Settings.Storage.Distributed.Seeds.Count == 0, live, restart);
+            Add(u.DistributedRunBackgroundJobs.HasValue, "Storage.Distributed.RunBackgroundJobs", durable, live, restart);
         }
 
         private static void Add(bool present, string name, bool isLive, List<string> live, List<string> restart)

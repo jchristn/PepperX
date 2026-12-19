@@ -116,5 +116,14 @@ namespace PepperX.Sdk.Models
         }
 
         #endregion
+
+        #region Internal-Methods
+
+        internal EnumerationQuery Copy()
+        {
+            return (EnumerationQuery)MemberwiseClone();
+        }
+
+        #endregion
     }
 }

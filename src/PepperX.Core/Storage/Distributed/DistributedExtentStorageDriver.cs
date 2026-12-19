@@ -98,7 +98,7 @@ namespace PepperX.Core.Storage.Distributed
                 StorageCapacity capacity = GetCapacity();
                 return new StorageCapacitySnapshot(capacity.TotalBytes, capacity.FreeBytes);
             });
-            if (Cluster.Settings.RunBackgroundJobs) _Deleter.Start();
+            _Deleter.Start();
         }
 
         /// <inheritdoc />

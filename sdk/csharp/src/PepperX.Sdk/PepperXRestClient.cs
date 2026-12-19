@@ -208,6 +208,24 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
+        /// Create a container with a protection policy of its own.
+        /// </summary>
+        /// <param name="request">Name, tags, default time-to-live, and protection.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The created container.</returns>
+        /// <exception cref="PolicyUnsatisfiableException">The storage nodes cannot hold the policy (409).</exception>
+        /// <exception cref="NotSupportedInModeException">A policy was given and the node runs in Memory mode (409).</exception>
+        /// <exception cref="PepperXException">The name exists (409), or there is no such policy (404).</exception>
+        public async Task<ContainerResponse> CreateContainerAsync(ContainerCreateRequest request, CancellationToken token = default)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            using (HttpRequestMessage message = new HttpRequestMessage(HttpMethod.Put, Path("/v1.0/containers")) { Content = JsonBody(request) })
+            {
+                return await SendAsync<ContainerResponse>(message, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// Read a container by name.
         /// </summary>
         /// <param name="name">Container name.</param>

@@ -220,6 +220,22 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
+        /// Create a container with a protection policy of its own.
+        /// </summary>
+        /// <param name="request">Name, tags, default time-to-live, and protection.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The created container.</returns>
+        /// <exception cref="PolicyUnsatisfiableException">The storage nodes cannot hold the policy (409).</exception>
+        /// <exception cref="NotSupportedInModeException">A policy was given and the node runs in Memory mode (409).</exception>
+        /// <exception cref="PepperXException">The name exists (409), or there is no such policy (404).</exception>
+        public async Task<ContainerResponse> CreateContainerAsync(ContainerCreateRequest request, CancellationToken token = default)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ContainerCreate, null, null, request, token).ConfigureAwait(false);
+            return Require<ContainerResponse>(response);
+        }
+
+        /// <summary>
         /// Read a container by name.
         /// </summary>
         /// <param name="name">Container name.</param>
@@ -1129,7 +1145,8 @@ namespace PepperX.Sdk
             string? code = response.Error == null ? null : (response.Error.Code ?? response.Error.Error.ToString());
             ApiErrorEnum errorType = PepperXErrorMap.Classify(code, response.StatusCode);
             string message = response.Error?.Message ?? "The operation failed with status " + response.StatusCode + ".";
-            throw PepperXException.Create(errorType, response.StatusCode, message);
+            string? body = response.Error == null ? null : JsonSerializer.Serialize(new { Error = code, Message = message, StatusCode = response.StatusCode, Context = response.Error.Context }, SdkJson.Options);
+            throw PepperXException.Create(errorType, response.StatusCode, message, body);
         }
 
         #endregion

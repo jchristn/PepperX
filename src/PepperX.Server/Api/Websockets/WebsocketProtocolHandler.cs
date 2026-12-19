@@ -371,6 +371,7 @@ namespace PepperX.Server.Api.Websockets
                 ok = false;
                 if (ex.StatusCode >= 500) PepperXTelemetry.RecordException(activity, ex);
                 response = Fail(request.RequestId, ex.ErrorType, ex.StatusCode, ex.Message);
+                response.Error!.Context = ex.Context;
             }
             catch (NotSupportedException ex)
             {

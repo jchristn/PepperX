@@ -6,7 +6,7 @@ data-type commands, as tool calls without anyone writing an integration. Built o
 
 This document describes PepperX 0.4.0, which is alpha software.
 
-Two transports, both serving the same 33 tools:
+Two transports, both serving the same 37 tools:
 
 | Transport | Default | Endpoint |
 |---|---|---|
@@ -26,6 +26,7 @@ Two transports, both serving the same 33 tools:
 - [Versioning](#versioning)
 - [Memory mode](#memory-mode)
 - [Analytics](#analytics)
+- [Storage](#storage-1)
 - [Arguments and results](#arguments-and-results)
 - [Limits](#limits)
 - [Errors](#errors)
@@ -311,11 +312,22 @@ name, or a value with a control character, is a tool error with the message only
 |---|---|---|
 | `pepperx_analytics` | `view` | Read-only. `view` is `series`, `breakdown`, `histogram`, `gauges`, `live`, `slowRequests`, `topKeys`, or `catalog`; the other arguments mirror the REST query parameters. See [Analytics](#analytics) |
 
+### Storage
+
+All four are read-only. See [Storage](#storage-1).
+
+| Tool | Required | Notes |
+|---|---|---|
+| `pepperx_storage_health` | | No arguments. Is stored data safe: `Status` and a one-sentence `Summary`, with the numbers behind them |
+| `pepperx_cluster` | | `role` (`Controller`, `StorageNode`), `maxResults`, `skip`, `continuationToken`. Controllers and storage nodes |
+| `pepperx_storage_policy_list` | | `maxResults`, `skip`, `continuationToken`. Protection policies |
+| `pepperx_storage_job_list` | | `kind` (`Repair`, `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge`), `state` (`Queued`, `Running`, `Completed`, `Failed`, `Cancelled`), `maxResults`, `skip`, `continuationToken`. Newest first |
+
 Objects carry `ExpiresUtc` in write results and metadata when they have an expiry, and an expired
 object is reported as not found by every tool at once, as on the other protocols. See
 [`REST_API.md`](REST_API.md#expiry) for the full expiry semantics.
 
-`tools/list` returns exactly these 33 tools. `ping` is an MCP protocol method, not a tool, and answers
+`tools/list` returns exactly these 37 tools. `ping` is an MCP protocol method, not a tool, and answers
 with an empty result (`{}`) on the handshake-era revisions; `2026-07-28` removed `ping`, so a stateless
 `ping` gets `-32601`. Tools are invoked only through `tools/call`; sending a tool name as the
 JSON-RPC method returns `-32601`.
@@ -566,6 +578,24 @@ tool; clearing analytics is REST only. MCP calls are themselves recorded, as pro
 
 ---
 
+## Storage
+
+Four tools let an agent see how safe the stored data is, and why. None of them changes anything: draining, retiring, policies, purging,
+and rebalancing are done over [REST](REST_API.md#storage) or [WebSockets](WEBSOCKETS_API.md#storage-administration).
+
+Start with `pepperx_storage_health`. `Status` is `Healthy`, `Degraded`, `AtRisk`, or `Unavailable`, and `Summary` explains it in one sentence
+to pass on as it is. When it is not `Healthy`, `pepperx_cluster` with `role` `StorageNode` shows which storage node is down, and
+`pepperx_storage_job_list` with `state` `Running` shows whether repair is moving.
+
+```json
+{ "name": "pepperx_storage_job_list", "arguments": { "kind": "Repair", "state": "Running", "maxResults": 20 } }
+```
+
+The results have the shapes of [`REST_API.md`](REST_API.md#storage), one page at a time as described under [Paging](#paging). All four
+work on a Memory-mode node too, and describe its one in-process storage node.
+
+---
+
 ## Arguments and results
 
 ### Argument names are camelCase
@@ -650,7 +680,8 @@ When the failure carries a PepperX error code, the text starts with it, as `<Err
 | `CommandError` | A command returned a Redis error; the message is the Redis text (`CommandError: WRONGTYPE Operation against a key holding the wrong kind of value`), or a transaction was cancelled with `EXECABORT` |
 | `CommandNotAllowed` | The command cannot run through `pepperx_command` or `pepperx_transaction` |
 | `InvalidValueEnvelope` | A structured write's envelope is malformed; the message names the problem and its JSON path |
-| `InsufficientStorage` | Memory mode: the write would exceed the memory limit and nothing can be evicted |
+| `StorageUnavailable` | Too few storage nodes could be reached to read the data, or to write it safely. Try again later |
+| `InsufficientStorage` | No volume has room for the write; or, in Memory mode, the write would exceed the memory limit and nothing can be evicted |
 | `NotSupportedInMode` | A backup tool on a Memory-mode node, or `pepperx_memory_update` on a Durable node |
 | `InvalidVersioningTransition` | A versioned container was asked to return to `Unversioned` |
 | `NoSuchVersion` | The key has no version with the `versionId` given |
@@ -714,8 +745,8 @@ tool error (`NotFound: The container does not exist.`). Warden needs `tools/call
 `arguments` object (`{}` when the tool takes none); without either it is `-32602`.
 
 **`tools/list` shows only what you could call.** Tools no grant of yours could ever permit are removed, and the
-system administrator tools (`pepperx_stats`, `pepperx_nodes`, `pepperx_memory_*`) appear only for system
-administrators. A principal with no role sees an empty list.
+system administrator tools (`pepperx_stats`, `pepperx_nodes`, `pepperx_memory_*`, `pepperx_cluster`,
+`pepperx_storage_*`) appear only for system administrators. A principal with no role sees an empty list.
 
 **Lists and searches are narrowed.** `pepperx_container_list` and `pepperx_container_enumerate` are answered by
 Warden from its own records (counts and sizes come from the node) and show only containers you can read; they take

@@ -88,6 +88,7 @@ import {
   toWireTime,
   toWriteResult,
 } from './mappers.js';
+import { PepperXStorageClient, type StorageRequest } from './storage.js';
 import type {
   Backup,
   BackupCreateRequest,
@@ -277,7 +278,7 @@ export function backupRestoreToWire(request: BackupRestoreRequest): Record<strin
  * Every method returns a typed object. Failures raise {@link PepperXError} (or one of its
  * subclasses); reads of missing resources resolve to `null` instead.
  */
-export class PepperXClient extends PepperXDataTypeClient {
+export class PepperXClient extends PepperXStorageClient {
   /** Base URL of the target node. */
   readonly baseUrl: string;
 
@@ -401,6 +402,8 @@ export class PepperXClient extends PepperXDataTypeClient {
     const body: Record<string, unknown> = { Name: name };
     if (tags) body.Tags = tags;
     if (options.defaultTtlSeconds != null) body.DefaultTtlSeconds = options.defaultTtlSeconds;
+    if (options.protectionPolicyId != null) body.ProtectionPolicyId = options.protectionPolicyId;
+    if (options.volatile) body.Volatile = true;
     const response = await this.send('PUT', '/v1.0/containers', { json: body });
     await this.throwIfError(response);
     return toContainer(await response.json());
@@ -1142,6 +1145,13 @@ export class PepperXClient extends PepperXDataTypeClient {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  protected async sendStorage(request: StorageRequest, nullWhenMissing = false): Promise<Record<string, any> | null> {
+    const response = await this.send(request.method, request.path, { json: request.body });
+    if (nullWhenMissing && response.status === 404) return null;
+    await this.throwIfError(response);
+    return response.status === 204 ? {} : await response.json();
   }
 
   private tokenRoutes(): TokenRoutes {

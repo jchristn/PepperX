@@ -566,9 +566,11 @@ counters; `applicable` is false on a Memory-mode node).
 
 | Error class | `errorType` | Status | When |
 |---|---|---|---|
-| `InsufficientStorageError` | `InsufficientStorage` | 507 | Memory mode is full and nothing can be evicted |
-| `NotSupportedInModeError` | `NotSupportedInMode` | 409 | Backups or rehydrate in Memory mode; changing memory settings (`PUT /v1.0/admin/memory`) in Durable mode |
-| `DataLossConfirmationRequiredError` | `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode node without confirmation |
+| `InsufficientStorageError` | `InsufficientStorage` | 507 | Memory mode is full and nothing can be evicted, or no volume has room |
+| `StorageUnavailableError` | `StorageUnavailable` | 503 | Too few storage nodes can be reached to read or write the object now. Try again later |
+| `PolicyUnsatisfiableError` | `PolicyUnsatisfiable` | 409 | A protection policy needs more failure domains than there are; `policyName`, `failureDomainLevel`, `requiredDomains`, and `availableDomains` say what is missing |
+| `NotSupportedInModeError` | `NotSupportedInMode` | 409 | Backups, rehydrate, or a storage change in Memory mode; changing memory settings (`PUT /v1.0/admin/memory`) in Durable mode |
+| `DataLossConfirmationRequiredError` | `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode node, retiring a storage node or volume whose data is not rebuilt, or purging orphan shards, without confirmation |
 | `InvalidValueEnvelopeError` | `InvalidValueEnvelope` | 400 | A malformed envelope; `jsonPath` names the element, for example `$.Value[0].Score` |
 | `CommandError` | `CommandError` | 400 | Redis returned an error; `redisMessage` is its text verbatim |
 | `CommandNotAllowedError` | `CommandNotAllowed` | 400 | The command is not allowed on the command interface, or it is a script and the node does not allow scripts there |
@@ -644,6 +646,74 @@ Through PepperX.Warden, permanently deleting a version or a delete marker needs 
 `objectVersionDeleted`.
 
 See `examples/versioning.mjs` for a narrated walkthrough.
+
+## Storage administration
+
+Both clients manage where object bytes live: the cluster's controllers and storage nodes, volumes, protection policies, storage
+jobs, and rebalance plans. [REST_API.md](../../docs/REST_API.md#storage) explains each of them. In Memory mode the reads work and every
+change throws `NotSupportedInModeError`.
+
+```ts
+const health = await client.storageHealth();
+console.log(`${health.status}: ${health.summary}`);
+
+for await (const node of client.allStorageNodes()) console.log(node.hostname, node.state);
+
+const drain = await client.drainStorageNode('stn_mz1k4c2a_Qh7Tn2LxV9d');
+const done = await client.waitForStorageJob(drain.id, { onProgress: (job) => console.log(`${job.progress}%`) });
+console.log(done.state === 'Completed' ? 'drained' : `stopped: ${done.error}`);
+```
+
+`waitForStorageJob` asks every two seconds unless you give `pollIntervalMs`, and resolves to the finished job whatever its state, so
+check `state`. After `timeoutMs`, when you give one, it rejects with an `Error` named `TimeoutError`.
+
+`enumerate...` methods return one page and take a query. `allStorageNodes`, `allStorageVolumes`, `allStorageJobs`,
+`allRebalanceMoves`, and `allOrphanShards` read every page.
+
+```ts
+for await (const volume of client.allStorageVolumes({ minFillPercent: 80, fullestFirst: true })) {
+  console.log(volume.path, `${volume.fillPercent}%`);
+}
+```
+
+A protection policy says how a container's objects are kept safe. Give a container one when you create it, or later:
+
+```ts
+import { PolicyUnsatisfiableError } from '@joelchristner/pepperx-sdk';
+
+try {
+  const policy = await client.createProtectionPolicy({
+    name: 'archive',
+    scheme: 'ErasureCoding',
+    dataShards: 4,
+    parityShards: 2,
+  });
+  await client.createContainer('scans', undefined, { protectionPolicyId: policy.id });
+  const protection = await client.setContainerProtection('reports', { policyId: policy.id, reprotect: true });
+  if (protection.reprotectJobId) await client.waitForStorageJob(protection.reprotectJobId);
+} catch (error) {
+  if (!(error instanceof PolicyUnsatisfiableError)) throw error;
+  console.log(error.message);
+  console.log(`needs ${error.requiredDomains}, has ${error.availableDomains}`);
+}
+```
+
+A rebalance plan moves nothing until you execute it:
+
+```ts
+let plan = await client.createRebalancePlan(5);
+while (plan.state === 'Planning') {
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  plan = (await client.readRebalancePlan(plan.id))!;
+}
+if (plan.state === 'Ready' && plan.totalMoves > 0) await client.executeRebalancePlan(plan.id);
+```
+
+Two calls can lose data and need a confirmation: `retireStorageNode` and `retireStorageVolume` (`{ confirmDataLoss: true }`) when
+shards on them were not rebuilt elsewhere, and `purgeOrphanShards` (`confirm: true`). Without it they throw
+`DataLossConfirmationRequiredError`. After a database restore, rehydrate before you purge.
+
+`read...` methods resolve to null and `deleteProtectionPolicy` to false for an ID that does not exist; the others throw.
 
 ## WebSockets
 
@@ -1032,6 +1102,8 @@ Run the live tests once against a Durable node and once against a Memory node; t
 to one mode skip on the other. The binary-key and empty-key live tests (`test/keys.live.test.ts`) also
 need a server with binary key support and run only with `PEPPERX_M24=1`. The versioning live tests
 (`test/versioning.live.test.ts`) need a node with the versioning engine and run only with `PEPPERX_VERSIONING=1`.
+The storage live tests (`test/storage.live.test.ts`) run with the others, except the drain test: it runs only with
+`PEPPERX_STORAGE_CLUSTER=1`, against a Durable node with at least four storage nodes whose data may be lost.
 
 The live tests run only when the node answers and serves data-plane requests: before running them the
 suite (`test/live.ts`) lists containers with the configured credentials (none by default). When the server answers 401 or

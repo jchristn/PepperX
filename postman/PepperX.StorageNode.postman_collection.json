@@ -1,0 +1,1412 @@
+{
+  "info": {
+    "name": "PepperX storage node (internal)",
+    "description": "The API of a storage node (PepperX.StorageNode, port 8010): what controllers use to store shards. It belongs on a private network; clients use the PepperX collection.\n\nSet clusterKey to the cluster key (Auth.ClusterKey, PEPPERX_STORAGE_NODE_CLUSTER_KEY) and storageNodeUrl to the storage node, then run Identity > Status, which fills in storageNodeId. The collection's pre-request script signs every request. Use a test cluster: a request here goes around the controllers and their database.\n\nMost requests depend on the ones before: run Shards from the top.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Identity",
+      "description": "Liveness, then who the storage node is. Run Status first: it captures storageNodeId, which every other request signs.",
+      "item": [
+        {
+          "name": "Health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                  "pm.test('Is a storage node', function () { pm.expect(pm.response.json().Product).to.eql('PepperX.StorageNode'); });",
+                  "const cryptoJs = require('crypto-js');",
+                  "pm.test('The signing code gives the published test vector', function () {",
+                  "  const text = ['PEPPERX-STORAGE-1', 'GET', '/v1.0/inventory', 'maxResults=2', '2026-12-19T15:04:05Z', '6f1d2c3b4a59687786950a1b2c3d4e5f', 'stn_mz1k4c2a_Qh7Tn2LxV9d', cryptoJs.SHA256('').toString()].join('\\n');",
+                  "  pm.expect(cryptoJs.HmacSHA256(text, '0123456789abcdef0123456789abcdef').toString()).to.eql('fe0f730b8b2e27beff1b5504b68f15477d4396955c972e8c11e32a2c0177c419');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-postman-unsigned",
+                "value": "true"
+              }
+            ],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/api/health",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "api",
+                "health"
+              ]
+            },
+            "description": "Liveness, for container health checks. The only route without a signature."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"Status\": \"Healthy\",\n  \"Product\": \"PepperX.StorageNode\",\n  \"Version\": \"0.4.0\"\n}",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "x-postman-unsigned",
+                    "value": "true"
+                  }
+                ],
+                "url": {
+                  "raw": "{{storageNodeUrl}}/v1.0/api/health",
+                  "host": [
+                    "{{storageNodeUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "api",
+                    "health"
+                  ]
+                }
+              }
+            }
+          ],
+          "id": "ff63e08f-05a0-5892-9754-f25596970f54"
+        },
+        {
+          "name": "Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                  "const s = pm.response.json();",
+                  "pm.test('Has an ID and volumes', function () { pm.expect(s.StorageNodeId).to.match(/^stn_/); pm.expect(s.Volumes).to.be.an('array').and.not.empty; });",
+                  "pm.collectionVariables.set('storageNodeId', s.StorageNodeId);",
+                  "pm.collectionVariables.set('volumeId', s.Volumes[0].Id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/status?protocolVersion=1.0",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "status"
+              ],
+              "query": [
+                {
+                  "key": "protocolVersion",
+                  "value": "1.0",
+                  "description": "Optional. The version that the caller speaks."
+                }
+              ]
+            },
+            "description": "Identity, versions, volumes, scrub, and findings: what every controller polls. The only route that accepts * as the storage node, so it is how you learn the ID. The test stores it in storageNodeId."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"StorageNodeId\": \"stn_mxv19gb2_wFtrwNqhz5j\",\n  \"BootId\": \"f4fe5cb28ec6416691d84f0b274b9a26\",\n  \"Hostname\": \"storage-1\",\n  \"Version\": \"0.4.0\",\n  \"ProtocolVersion\": \"1.0\",\n  \"Backend\": \"Disk\",\n  \"FailureDomain\": {\n    \"Zone\": \"z2\",\n    \"Rack\": \"r1\",\n    \"Host\": \"h1\"\n  },\n  \"StartedUtc\": \"2026-12-19T23:13:19.305391Z\",\n  \"ClusterKeyMatch\": \"Current\",\n  \"InventoryReady\": true,\n  \"Volumes\": [\n    {\n      \"Id\": \"vol_mxv19gb4_uoBpvfcgl4V\",\n      \"Path\": \"/data/volume1\",\n      \"Health\": \"Healthy\",\n      \"ShardCount\": 0,\n      \"TotalBytes\": 3996276899840,\n      \"UsedBytes\": 0,\n      \"FreeBytes\": 1836433346560,\n      \"ReservedBytes\": 0,\n      \"ErrorCount\": 0,\n      \"Scrub\": {\n        \"BytesVerified\": 0,\n        \"BytesTotal\": 0\n      }\n    }\n  ],\n  \"Findings\": [],\n  \"FindingsRemaining\": 0\n}",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{storageNodeUrl}}/v1.0/status?protocolVersion=1.0",
+                  "host": [
+                    "{{storageNodeUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "status"
+                  ],
+                  "query": [
+                    {
+                      "key": "protocolVersion",
+                      "value": "1.0",
+                      "description": "Optional. The version that the caller speaks."
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "id": "6c028d8c-16f3-5584-ae03-7890dd7889d0"
+        },
+        {
+          "name": "Status without a signature (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 401\", function () { pm.expect(pm.response.code).to.be.oneOf([401]); });",
+                  "pm.test(\"Error is NotAuthorized\", function () { pm.expect(pm.response.json().Error).to.eql(\"NotAuthorized\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-postman-unsigned",
+                "value": "true"
+              }
+            ],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/status",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "status"
+              ]
+            },
+            "description": "Without the five headers the answer is 401 NotAuthorized, and names the header that is missing."
+          },
+          "response": [
+            {
+              "name": "401 Unauthorized",
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"Error\": \"NotAuthorized\",\n  \"Message\": \"Header x-pepperx-date is missing. Sign the request as docs/STORAGE_NODE_API.md describes.\",\n  \"StatusCode\": 401\n}",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "x-postman-unsigned",
+                    "value": "true"
+                  }
+                ],
+                "url": {
+                  "raw": "{{storageNodeUrl}}/v1.0/status",
+                  "host": [
+                    "{{storageNodeUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "status"
+                  ]
+                }
+              }
+            }
+          ],
+          "id": "1cfd6e30-2b1d-582e-8d6f-41ad0f5b3836"
+        }
+      ]
+    },
+    {
+      "name": "Shards",
+      "description": "One shard, written, read, checked, and deleted. It has no database row, so a controller would list it as an orphan; the last request deletes it.",
+      "item": [
+        {
+          "name": "Write a shard",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cryptoJs = require('crypto-js');",
+                  "// Builds a shard in PepperX frames: type, length, CRC32C (both big-endian), content; in the order head, data, trailer, end.",
+                  "// A Postman text body cannot hold a byte over 0x7F, so each frame is varied until its length and checksum have none.",
+                  "// A real writer sends the bytes as they come.",
+                  "const crc32c = function (text) {",
+                  "  let crc = 0xFFFFFFFF;",
+                  "  for (let i = 0; i < text.length; i++) {",
+                  "    crc ^= text.charCodeAt(i);",
+                  "    for (let b = 0; b < 8; b++) { crc = (crc >>> 1) ^ (crc & 1 ? 0x82F63B78 : 0); }",
+                  "  }",
+                  "  return (crc ^ 0xFFFFFFFF) >>> 0;",
+                  "};",
+                  "const bytes = function (n) { return [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]; };",
+                  "const frame = function (type, build) {",
+                  "  for (let i = 0; ; i++) {",
+                  "    const content = build(i);",
+                  "    const head = bytes(content.length).concat(bytes(crc32c(content)));",
+                  "    if (head.every(function (b) { return b < 128; })) { return { content: content, text: String.fromCharCode(type) + String.fromCharCode.apply(null, head) + content }; }",
+                  "  }",
+                  "};",
+                  "const extentId = pm.collectionVariables.get('extentId');",
+                  "const now = new Date().toISOString();",
+                  "const chunk = frame(2, function (i) { return 'hello, shard ' + i + '\\n'; });",
+                  "const digest = cryptoJs.SHA256(chunk.content).toString();",
+                  "const head = frame(1, function (i) {",
+                  "  return JSON.stringify({ ExtentId: extentId, ContainerId: 'ctr_00000000_postman0000', ShardIndex: 0, ShardCount: 1, Generation: 1, LayoutVersion: 1,",
+                  "    PolicyId: 'pol_default', Scheme: 'Replication', DataShards: 0, ParityShards: 0, MinWriteShards: 1, ChunkBytes: 1048576, CreatedUtc: now, WriterNodeId: 'postman-' + i }) + ' '.repeat(i % 200);",
+                  "});",
+                  "const trailer = frame(3, function (i) {",
+                  "  return JSON.stringify({ ExtentSizeBytes: chunk.content.length, ExtentSha256: digest, ExtentMd5: cryptoJs.MD5(chunk.content).toString(),",
+                  "    Header: { ExtentId: extentId, ContainerId: 'ctr_00000000_postman0000', Key: 'postman-' + i, ContentType: 'text/plain', SizeBytes: chunk.content.length, Sha256: digest, Labels: [], Tags: {}, CreatedUtc: now } }) + ' '.repeat(i % 200);",
+                  "});",
+                  "const end = frame(4, function () { return ''; });",
+                  "pm.collectionVariables.set('shardText', chunk.content);",
+                  "pm.collectionVariables.set('shardSha256', digest);",
+                  "pm.collectionVariables.set('shardBody', head.text + chunk.text + trailer.text + end.text);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.be.oneOf([201]); });",
+                  "const r = pm.response.json();",
+                  "pm.test('Stored what was sent', function () { pm.expect(r.BodySha256).to.eql(pm.collectionVariables.get('shardSha256')); pm.expect(r.Flushed).to.be.true; });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/vnd.pepperx.shard"
+              },
+              {
+                "key": "x-pepperx-content-sha256",
+                "value": "UNSIGNED-PAYLOAD"
+              }
+            ],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/shards/{{extentId}}/0/1?deferFlush=false&volumeId={{volumeId}}",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "shards",
+                "{{extentId}}",
+                "0",
+                "1"
+              ],
+              "query": [
+                {
+                  "key": "deferFlush",
+                  "value": "false",
+                  "description": "true skips the flush until POST /v1.0/flush."
+                },
+                {
+                  "key": "volumeId",
+                  "value": "{{volumeId}}",
+                  "description": "Optional. Without it the storage node picks one."
+                }
+              ]
+            },
+            "description": "The pre-request script builds the frames. The body is not covered by the signature (UNSIGNED-PAYLOAD, accepted here only); the frames carry checksums. 201 once the file is flushed, unless deferFlush=true.",
+            "body": {
+              "mode": "raw",
+              "raw": "{{shardBody}}",
+              "options": {
+                "raw": {
+                  "language": "text"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"ExtentId\": \"ext_b6843427_a93a9bc097e\",\n  \"ShardIndex\": 0,\n  \"Generation\": 1,\n  \"VolumeId\": \"vol_mxv19gb4_uoBpvfcgl4V\",\n  \"BodySizeBytes\": 15,\n  \"BodySha256\": \"475241dc1bd6f911e46ffe965f4e80163131953559e2ce1a3fd7ec8aac8b7581\",\n  \"ChunkCount\": 1,\n  \"Flushed\": true\n}",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/vnd.pepperx.shard"
+                  },
+                  {
+                    "key": "x-pepperx-content-sha256",
+                    "value": "UNSIGNED-PAYLOAD"
+                  }
+                ],
+                "url": {
+                  "raw": "{{storageNodeUrl}}/v1.0/shards/{{extentId}}/0/1?deferFlush=false&volumeId={{volumeId}}",
+                  "host": [
+                    "{{storageNodeUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "shards",
+                    "{{extentId}}",
+                    "0",
+                    "1"
+                  ],
+                  "query": [
+                    {
+                      "key": "deferFlush",
+                      "value": "false",
+                      "description": "true skips the flush until POST /v1.0/flush."
+                    },
+                    {
+                      "key": "volumeId",
+                      "value": "{{volumeId}}",
+                      "description": "Optional. Without it the storage node picks one."
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{{shardBody}}",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "id": "b457b8ee-d4dc-57df-814d-6c017707db26"
+        },
+        {
+          "name": "Write it again (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 409\", function () { pm.expect(pm.response.code).to.be.oneOf([409]); });",
+                  "pm.test(\"Error is Conflict\", function () { pm.expect(pm.response.json().Error).to.eql(\"Conflict\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/vnd.pepperx.shard"
+              },
+              {
+                "key": "x-pepperx-content-sha256",
+                "value": "UNSIGNED-PAYLOAD"
+              }
+            ],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/shards/{{extentId}}/0/1",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "shards",
+                "{{extentId}}",
+                "0",
+                "1"
+              ]
+            },
+            "description": "A shard is never overwritten.",
+            "body": {
+              "mode": "raw",
+              "raw": "{{shardBody}}",
+              "options": {
+                "raw": {
+                  "language": "text"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "409 Conflict",
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"Error\": \"Conflict\",\n  \"Message\": \"Shard ext_b6843427_a93a9bc097e/0/1 already exists. Compare it with HEAD, or write a higher generation.\",\n  \"StatusCode\": 409\n}",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/vnd.pepperx.shard"
+                  },
+                  {
+                    "key": "x-pepperx-content-sha256",
+                    "value": "UNSIGNED-PAYLOAD"
+                  }
+                ],
+                "url": {
+                  "raw": "{{storageNodeUrl}}/v1.0/shards/{{extentId}}/0/1",
+                  "host": [
+                    "{{storageNodeUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "shards",
+                    "{{extentId}}",
+                    "0",
+                    "1"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{{shardBody}}",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "id": "cb7fa9c0-2d4c-5914-9639-d5cda6b19ee6"
+        },
+        {
+          "name": "Head",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                  "pm.test('Digest header', function () { pm.expect(pm.response.headers.get('x-pepperx-sha256')).to.eql(pm.collectionVariables.get('shardSha256')); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "HEAD",
+            "header": [],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/shards/{{extentId}}/0/1",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "shards",
+                "{{extentId}}",
+                "0",
+                "1"
+              ]
+            },
+            "description": "The headers of a read, without the body."
+          },
+          "response": [],
+          "id": "fea54828-f43f-5476-b48c-da23eaf682b0"
+        },
+        {
+          "name": "Read raw",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                  "pm.test('Same bytes', function () { pm.expect(pm.response.text()).to.eql(pm.collectionVariables.get('shardText')); });",
+                  "pm.test('Digest header', function () { pm.expect(pm.response.headers.get('x-pepperx-sha256')).to.eql(pm.collectionVariables.get('shardSha256')); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/shards/{{extentId}}/0/1",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "shards",
+                "{{extentId}}",
+                "0",
+                "1"
+              ]
+            },
+            "description": "Without the Accept header of frames the answer is the body's bytes."
+          },
+          "response": [],
+          "id": "dbf25a0f-af84-5e0e-b775-dd8f3f1b9eb1"
+        },
+        {
+          "name": "Read a range (206)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 206\", function () { pm.expect(pm.response.code).to.be.oneOf([206]); });",
+                  "pm.test('First five bytes', function () { pm.expect(pm.response.text()).to.eql('hello'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Range",
+                "value": "bytes=0-4"
+              }
+            ],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/shards/{{extentId}}/0/1",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "shards",
+                "{{extentId}}",
+                "0",
+                "1"
+              ]
+            },
+            "description": "Range works on raw reads only. It is not part of the signature."
+          },
+          "response": [],
+          "id": "be153c41-adec-5db7-b1a5-fbf27f6c590d"
+        },
+        {
+          "name": "Read framed",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                  "pm.test('Is framed', function () { pm.expect(pm.response.headers.get('Content-Type')).to.include('vnd.pepperx.shard'); pm.expect(pm.response.text()).to.include(pm.collectionVariables.get('shardText')); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/vnd.pepperx.shard"
+              }
+            ],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/shards/{{extentId}}/0/1?firstChunk=0&chunkCount=1&trailer=true",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "shards",
+                "{{extentId}}",
+                "0",
+                "1"
+              ],
+              "query": [
+                {
+                  "key": "firstChunk",
+                  "value": "0",
+                  "description": "First chunk to return."
+                },
+                {
+                  "key": "chunkCount",
+                  "value": "1",
+                  "description": "Chunks to return. Default: all."
+                },
+                {
+                  "key": "trailer",
+                  "value": "true",
+                  "description": "false leaves the trailer out."
+                }
+              ]
+            },
+            "description": "What controllers read: head, trailer, data, end. firstChunk, chunkCount, and trailer choose the part."
+          },
+          "response": [],
+          "id": "5a0501f6-e65b-5487-8d70-684ca0e9887a"
+        },
+        {
+          "name": "Read head and trailer only",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                  "pm.test('Has the object header, not its bytes', function () { pm.expect(pm.response.text()).to.include('ExtentSha256'); pm.expect(pm.response.text()).to.not.include(pm.collectionVariables.get('shardText')); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/vnd.pepperx.shard"
+              }
+            ],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/shards/{{extentId}}/0/1?chunkCount=0",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "shards",
+                "{{extentId}}",
+                "0",
+                "1"
+              ],
+              "query": [
+                {
+                  "key": "chunkCount",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "chunkCount=0 returns the metadata without data, as a rebuild of the database does."
+          },
+          "response": [],
+          "id": "3be88ae1-1163-5470-84bb-d5e690657646"
+        },
+        {
+          "name": "Flush",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/flush",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "flush"
+              ]
+            },
+            "description": "Flushes shards that were written with deferFlush=true: 1 to 1000 in a call.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Shards\": [\n    { \"ExtentId\": \"{{extentId}}\", \"ShardIndex\": 0, \"Generation\": 1 }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"Results\": [\n    {\n      \"ExtentId\": \"ext_b6843427_a93a9bc097e\",\n      \"ShardIndex\": 0,\n      \"Generation\": 1,\n      \"Outcome\": \"Flushed\"\n    }\n  ]\n}",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{storageNodeUrl}}/v1.0/flush",
+                  "host": [
+                    "{{storageNodeUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "flush"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Shards\": [\n    { \"ExtentId\": \"{{extentId}}\", \"ShardIndex\": 0, \"Generation\": 1 }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "id": "8de04f1f-eddd-5d9b-9668-7dce3f3534ec"
+        },
+        {
+          "name": "Verify",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/verify",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "verify"
+              ]
+            },
+            "description": "Checks the shards against their checksums now: 1 to 1000 in a call.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Shards\": [\n    { \"ExtentId\": \"{{extentId}}\", \"ShardIndex\": 0, \"Generation\": 1 }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"Results\": [\n    {\n      \"ExtentId\": \"ext_b6843427_a93a9bc097e\",\n      \"ShardIndex\": 0,\n      \"Generation\": 1,\n      \"Outcome\": \"Valid\",\n      \"BadChunks\": [],\n      \"BodySha256\": \"475241dc1bd6f911e46ffe965f4e80163131953559e2ce1a3fd7ec8aac8b7581\"\n    }\n  ]\n}",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{storageNodeUrl}}/v1.0/verify",
+                  "host": [
+                    "{{storageNodeUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "verify"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Shards\": [\n    { \"ExtentId\": \"{{extentId}}\", \"ShardIndex\": 0, \"Generation\": 1 }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "id": "8baa049b-eae4-5ff7-8683-45d65e6451f3"
+        },
+        {
+          "name": "Inventory",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                  "const page = pm.response.json();",
+                  "pm.test('Has the shard', function () { pm.expect(page.TotalRecords === undefined || page.TotalRecords > 0).to.be.true; pm.expect(page.Objects).to.be.an('array').and.not.empty; });",
+                  "pm.collectionVariables.set('inventoryToken', page.ContinuationToken || '');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/inventory?maxResults=1",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "inventory"
+              ],
+              "query": [
+                {
+                  "key": "maxResults",
+                  "value": "1",
+                  "description": "1 to 1000."
+                }
+              ]
+            },
+            "description": "What is on the volumes, by extent. Also: volumeId, createdBeforeUtc. There is no skip and no ordering."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"Success\": true,\n  \"MaxResults\": 1,\n  \"Skip\": 0,\n  \"EndOfResults\": true,\n  \"TotalRecords\": 1,\n  \"RecordsRemaining\": 0,\n  \"Objects\": [\n    {\n      \"ExtentId\": \"ext_b6843427_a93a9bc097e\",\n      \"ShardIndex\": 0,\n      \"Generation\": 1,\n      \"VolumeId\": \"vol_mxv19gb4_uoBpvfcgl4V\",\n      \"FileSizeBytes\": 964,\n      \"LastWriteUtc\": \"2026-12-19T23:31:45.536823Z\"\n    }\n  ]\n}",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{storageNodeUrl}}/v1.0/inventory?maxResults=1",
+                  "host": [
+                    "{{storageNodeUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "inventory"
+                  ],
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "1",
+                      "description": "1 to 1000."
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "id": "3ea9705f-3c44-5972-8de7-a35c30c90da5"
+        },
+        {
+          "name": "Inventory, next page",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Skipped when the page before was the last.",
+                  "if (!pm.collectionVariables.get('inventoryToken')) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/inventory?maxResults=1&continuationToken={{inventoryToken}}",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "inventory"
+              ],
+              "query": [
+                {
+                  "key": "maxResults",
+                  "value": "1"
+                },
+                {
+                  "key": "continuationToken",
+                  "value": "{{inventoryToken}}"
+                }
+              ]
+            },
+            "description": "The same request with the ContinuationToken of the page before. Skipped when that was the last."
+          },
+          "response": [],
+          "id": "0db32d17-6efe-52bf-b8cd-e2e30fa4fdc1"
+        },
+        {
+          "name": "Enumerate inventory",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                  "const page = pm.response.json();",
+                  "pm.test('Has the volume', function () { pm.expect(page.Objects).to.be.an('array').and.not.empty; });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/inventory/enumerate",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "inventory",
+                "enumerate"
+              ]
+            },
+            "description": "The POST form.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"VolumeId\": \"{{volumeId}}\",\n  \"MaxResults\": 100\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"Success\": true,\n  \"MaxResults\": 100,\n  \"Skip\": 0,\n  \"EndOfResults\": true,\n  \"TotalRecords\": 1,\n  \"RecordsRemaining\": 0,\n  \"Objects\": [\n    {\n      \"ExtentId\": \"ext_b6843427_a93a9bc097e\",\n      \"ShardIndex\": 0,\n      \"Generation\": 1,\n      \"VolumeId\": \"vol_mxv19gb4_uoBpvfcgl4V\",\n      \"FileSizeBytes\": 964,\n      \"LastWriteUtc\": \"2026-12-19T23:31:45.536823Z\"\n    }\n  ]\n}",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{storageNodeUrl}}/v1.0/inventory/enumerate",
+                  "host": [
+                    "{{storageNodeUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "inventory",
+                    "enumerate"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"VolumeId\": \"{{volumeId}}\",\n  \"MaxResults\": 100\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "id": "b264e4b0-1575-5f3c-9758-0fc645896187"
+        },
+        {
+          "name": "Delete the shard",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200 or 204\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 204]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/shards/{{extentId}}/0/1",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "shards",
+                "{{extentId}}",
+                "0",
+                "1"
+              ]
+            },
+            "description": "DESTRUCTIVE. Deletes this shard file only."
+          },
+          "response": [],
+          "id": "894b2a7f-226e-5034-b785-54f6d46b8da8"
+        },
+        {
+          "name": "Read the deleted shard (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.be.oneOf([404]); });",
+                  "pm.collectionVariables.set('extentId', '');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/shards/{{extentId}}/0/1",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "shards",
+                "{{extentId}}",
+                "0",
+                "1"
+              ]
+            },
+            "description": "The shard is gone. The test clears extentId, so that the next run writes another one."
+          },
+          "response": [
+            {
+              "name": "404 Not Found",
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"Error\": \"NotFound\",\n  \"Message\": \"Shard ext_b6843427_a93a9bc097e/0/1 is not on this storage node.\",\n  \"StatusCode\": 404\n}",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{storageNodeUrl}}/v1.0/shards/{{extentId}}/0/1",
+                  "host": [
+                    "{{storageNodeUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "shards",
+                    "{{extentId}}",
+                    "0",
+                    "1"
+                  ]
+                }
+              }
+            }
+          ],
+          "id": "b895eca1-9287-57e2-b0c8-d1e9691f3925"
+        }
+      ]
+    },
+    {
+      "name": "Findings",
+      "description": "Damage that a scrub found. A finding is repeated in Status until it is acknowledged.",
+      "item": [
+        {
+          "name": "Acknowledge findings",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                  "pm.test('Nothing dropped', function () { pm.expect(pm.response.json().Acknowledged).to.eql(0); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{storageNodeUrl}}/v1.0/findings/acknowledge",
+              "host": [
+                "{{storageNodeUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "findings",
+                "acknowledge"
+              ]
+            },
+            "description": "Drops findings that the caller has recorded: at most 1000 IDs. Unknown IDs are ignored, as here. Do not send real ones while controllers run: they would miss the damage.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"FindingIds\": [\n    \"fnd_00000000_doesnotexist\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"Acknowledged\": 0\n}",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{storageNodeUrl}}/v1.0/findings/acknowledge",
+                  "host": [
+                    "{{storageNodeUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "findings",
+                    "acknowledge"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"FindingIds\": [\n    \"fnd_00000000_doesnotexist\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "id": "2b349ffc-03d9-5c65-ae1c-4ea72e95a5b9"
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const cryptoJs = require('crypto-js');",
+          "// The extent that the Shards folder writes and deletes. The last request of that folder clears it.",
+          "if (!pm.collectionVariables.get('extentId')) {",
+          "  const random = cryptoJs.lib.WordArray.random(10).toString();",
+          "  pm.collectionVariables.set('extentId', 'ext_' + random.slice(0, 8) + '_' + random.slice(8, 19));",
+          "}",
+          "// Signs every request as StorageRequestSigner does: HMAC-SHA256 over eight lines, keyed with the cluster key as written.",
+          "// A request with the header x-postman-unsigned is sent without a signature.",
+          "if (pm.request.headers.has('x-postman-unsigned')) {",
+          "  pm.request.headers.remove('x-postman-unsigned');",
+          "} else {",
+          "  const resolve = function (text) { return pm.variables.replaceIn(text || ''); };",
+          "  const key = resolve('{{clusterKey}}');",
+          "  if (!key || key.startsWith('{{')) { throw new Error('Set clusterKey to the cluster key of the storage node.'); }",
+          "  const path = '/' + pm.request.url.path.map(resolve).join('/');",
+          "  // name=value pairs exactly as sent, sorted by name and then by value. Write values URL-encoded.",
+          "  const pairs = pm.request.url.query.filter(function (q) { return !q.disabled; }).map(function (q) { return [resolve(q.key), resolve(q.value)]; });",
+          "  const compare = function (a, b) { return a < b ? -1 : a > b ? 1 : 0; };",
+          "  pairs.sort(function (a, b) { return compare(a[0], b[0]) || compare(a[1], b[1]); });",
+          "  const query = pairs.map(function (p) { return p[0] + '=' + p[1]; }).join('&');",
+          "  const date = new Date().toISOString().replace(/\\.\\d+Z$/, 'Z');",
+          "  const nonce = cryptoJs.lib.WordArray.random(16).toString();",
+          "  // Only GET /v1.0/status may name any storage node.",
+          "  const storageNode = path === '/v1.0/status' ? '*' : resolve('{{storageNodeId}}');",
+          "  // Only the PUT of a shard may be UNSIGNED-PAYLOAD; that request sets the header itself.",
+          "  const body = pm.request.body && pm.request.body.mode === 'raw' ? resolve(pm.request.body.raw) : '';",
+          "  const hash = pm.request.headers.get('x-pepperx-content-sha256') || cryptoJs.SHA256(body).toString();",
+          "  const canonical = ['PEPPERX-STORAGE-1', pm.request.method, path, query, date, nonce, storageNode, hash].join('\\n');",
+          "  const set = function (name, value) { pm.request.headers.upsert({ key: name, value: value }); };",
+          "  set('x-pepperx-date', date);",
+          "  set('x-pepperx-nonce', nonce);",
+          "  set('x-pepperx-storage-node', storageNode);",
+          "  set('x-pepperx-content-sha256', hash);",
+          "  set('x-pepperx-signature', cryptoJs.HmacSHA256(canonical, key).toString());",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "storageNodeUrl",
+      "value": "http://127.0.0.1:8010",
+      "type": "string"
+    },
+    {
+      "key": "clusterKey",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "storageNodeId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "volumeId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "extentId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "shardBody",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "shardText",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "shardSha256",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "inventoryToken",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}

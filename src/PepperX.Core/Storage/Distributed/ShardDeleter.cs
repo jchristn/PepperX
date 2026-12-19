@@ -88,7 +88,7 @@ namespace PepperX.Core.Storage.Distributed
             {
                 try
                 {
-                    int count = await DeleteBatchAsync(token).ConfigureAwait(false);
+                    int count = _Cluster.Settings.RunBackgroundJobs ? await DeleteBatchAsync(token).ConfigureAwait(false) : 0;
                     if (count < _BatchSize) await _Wake.WaitAsync(_IdleInterval, token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)

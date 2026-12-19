@@ -405,6 +405,8 @@ namespace Test.Shared.Suites
                         await OperateAsync(ws, "StorageVolumeDrain", volume, null, 202, ct).ConfigureAwait(false);
                         await OperateAsync(ws, "StorageVolumeUndrain", volume, null, 200, ct).ConfigureAwait(false);
                         await OperateAsync(ws, "StorageVolumeRetire", volume, null, 409, ct).ConfigureAwait(false);
+                        JsonElement wide = await AnalyticsTestApi.WsCallAsync(ws, "{\"RequestId\":\"w\",\"Operation\":\"ProtectionPolicyCreate\",\"Body\":{\"Name\":\"wide\",\"Scheme\":\"ErasureCoding\",\"DataShards\":4,\"ParityShards\":2}}", ct).ConfigureAwait(false);
+                        Check.Equal("6", Text(wide.GetProperty("Error").GetProperty("Context"), "RequiredDomains"), "an error carries its context");
                         string policy = Text(await OperateAsync(ws, "ProtectionPolicyCreate", null, new { Name = "two", Copies = 2 }, 201, ct).ConfigureAwait(false), "Id");
                         Check.Equal("two", Text(await OperateAsync(ws, "ProtectionPolicyRead", policy, null, 200, ct).ConfigureAwait(false), "Name"), "policy");
                         Check.Equal("4", Text(await OperateAsync(ws, "ProtectionPolicyUpdate", policy, new { Copies = 4 }, 200, ct).ConfigureAwait(false), "Copies"), "copies");

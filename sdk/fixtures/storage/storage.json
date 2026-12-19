@@ -1,0 +1,896 @@
+{
+  "Description": "Storage administration: every SDK method with the REST request and the WebSocket envelope it sends, and one record of each model with every field set. The C#, JavaScript, and Python unit tests all run it.",
+  "Calls": [
+    {
+      "Name": "EnumerateCluster",
+      "Type": "ClusterQuery",
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "Ordering": "CreatedAscending",
+        "Prefix": "st",
+        "CaseInsensitive": false,
+        "Role": "StorageNode"
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/cluster/enumerate"
+      },
+      "Websocket": {
+        "Operation": "AdminCluster"
+      },
+      "Status": 200,
+      "Returns": "ClusterMember",
+      "Page": true
+    },
+    {
+      "Name": "StorageHealth",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/admin/storage/health"
+      },
+      "Websocket": {
+        "Operation": "StorageHealth"
+      },
+      "Status": 200,
+      "Returns": "StorageHealth",
+      "Page": false
+    },
+    {
+      "Name": "EnumerateOrphanShards",
+      "Type": "OrphanShardQuery",
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "Ordering": "CreatedAscending",
+        "Prefix": "st",
+        "CaseInsensitive": false,
+        "StorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+        "VolumeId": "vol_mz1k4c2b_7Rw3PmXz1Ka",
+        "ExtentId": "ext_mz1k9d3e_Kj5Hg6Fd7Sa"
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/orphans/enumerate"
+      },
+      "Websocket": {
+        "Operation": "OrphanShardList"
+      },
+      "Status": 200,
+      "Returns": "OrphanShard",
+      "Page": true
+    },
+    {
+      "Name": "PurgeOrphanShards",
+      "Type": "OrphanPurgeRequest",
+      "Request": {
+        "StorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+        "OlderThanHours": 24,
+        "Confirm": true
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/orphans/purge"
+      },
+      "Websocket": {
+        "Operation": "OrphanShardPurge"
+      },
+      "Status": 202,
+      "Returns": "StorageJob",
+      "Page": false
+    },
+    {
+      "Name": "EnumerateStorageNodes",
+      "Type": "StorageNodeQuery",
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "Ordering": "CreatedAscending",
+        "Prefix": "st",
+        "CaseInsensitive": false,
+        "State": "Retired",
+        "Zone": "a"
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/nodes/enumerate"
+      },
+      "Websocket": {
+        "Operation": "StorageNodeList"
+      },
+      "Status": 200,
+      "Returns": "StorageNode",
+      "Page": true
+    },
+    {
+      "Name": "ReadStorageNode",
+      "Id": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/admin/storage/nodes/stn_mz1k4c2a_Qh7Tn2LxV9d"
+      },
+      "Websocket": {
+        "Operation": "StorageNodeRead"
+      },
+      "Status": 200,
+      "Returns": "StorageNode",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "DrainStorageNode",
+      "Id": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/nodes/stn_mz1k4c2a_Qh7Tn2LxV9d/drain"
+      },
+      "Websocket": {
+        "Operation": "StorageNodeDrain"
+      },
+      "Status": 202,
+      "Returns": "StorageJob",
+      "Page": false
+    },
+    {
+      "Name": "UndrainStorageNode",
+      "Id": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/nodes/stn_mz1k4c2a_Qh7Tn2LxV9d/undrain"
+      },
+      "Websocket": {
+        "Operation": "StorageNodeUndrain"
+      },
+      "Status": 200,
+      "Returns": "StorageNode",
+      "Page": false
+    },
+    {
+      "Name": "RetireStorageNode",
+      "Id": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/nodes/stn_mz1k4c2a_Qh7Tn2LxV9d/retire?confirmDataLoss=true"
+      },
+      "Websocket": {
+        "Operation": "StorageNodeRetire",
+        "Body": {
+          "ConfirmDataLoss": true
+        }
+      },
+      "Status": 200,
+      "Returns": "StorageNode",
+      "Page": false
+    },
+    {
+      "Name": "EnumerateStorageVolumes",
+      "Type": "StorageVolumeQuery",
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "Ordering": "CreatedAscending",
+        "Prefix": "st",
+        "CaseInsensitive": false,
+        "StorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+        "State": "Retired",
+        "Health": "Failed",
+        "MinFillPercent": 12.5,
+        "FullestFirst": true
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/volumes/enumerate"
+      },
+      "Websocket": {
+        "Operation": "StorageVolumeList"
+      },
+      "Status": 200,
+      "Returns": "StorageVolume",
+      "Page": true
+    },
+    {
+      "Name": "ReadStorageVolume",
+      "Id": "vol_mz1k4c2b_7Rw3PmXz1Ka",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/admin/storage/volumes/vol_mz1k4c2b_7Rw3PmXz1Ka"
+      },
+      "Websocket": {
+        "Operation": "StorageVolumeRead"
+      },
+      "Status": 200,
+      "Returns": "StorageVolume",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "DrainStorageVolume",
+      "Id": "vol_mz1k4c2b_7Rw3PmXz1Ka",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/volumes/vol_mz1k4c2b_7Rw3PmXz1Ka/drain"
+      },
+      "Websocket": {
+        "Operation": "StorageVolumeDrain"
+      },
+      "Status": 202,
+      "Returns": "StorageJob",
+      "Page": false
+    },
+    {
+      "Name": "UndrainStorageVolume",
+      "Id": "vol_mz1k4c2b_7Rw3PmXz1Ka",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/volumes/vol_mz1k4c2b_7Rw3PmXz1Ka/undrain"
+      },
+      "Websocket": {
+        "Operation": "StorageVolumeUndrain"
+      },
+      "Status": 200,
+      "Returns": "StorageVolume",
+      "Page": false
+    },
+    {
+      "Name": "RetireStorageVolume",
+      "Id": "vol_mz1k4c2b_7Rw3PmXz1Ka",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/volumes/vol_mz1k4c2b_7Rw3PmXz1Ka/retire?confirmDataLoss=true"
+      },
+      "Websocket": {
+        "Operation": "StorageVolumeRetire",
+        "Body": {
+          "ConfirmDataLoss": true
+        }
+      },
+      "Status": 200,
+      "Returns": "StorageVolume",
+      "Page": false
+    },
+    {
+      "Name": "CreateProtectionPolicy",
+      "Type": "ProtectionPolicyRequest",
+      "Request": {
+        "Name": "archive",
+        "Scheme": "ErasureCoding",
+        "Copies": 3,
+        "DataShards": 4,
+        "ParityShards": 2,
+        "MinWriteShards": 5,
+        "FailureDomainLevel": "Host",
+        "ChunkBytes": 1048576,
+        "SmallObjectReplicationBelowBytes": 0,
+        "IsDefault": true,
+        "Reprotect": true
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/policies"
+      },
+      "Websocket": {
+        "Operation": "ProtectionPolicyCreate"
+      },
+      "Status": 201,
+      "Returns": "ProtectionPolicy",
+      "Page": false
+    },
+    {
+      "Name": "EnumerateProtectionPolicies",
+      "Type": "ProtectionPolicyQuery",
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "Ordering": "CreatedAscending",
+        "Prefix": "st",
+        "CaseInsensitive": false,
+        "Scheme": "ErasureCoding",
+        "IsDefault": true
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/policies/enumerate"
+      },
+      "Websocket": {
+        "Operation": "ProtectionPolicyList"
+      },
+      "Status": 200,
+      "Returns": "ProtectionPolicy",
+      "Page": true
+    },
+    {
+      "Name": "ReadProtectionPolicy",
+      "Id": "pol_mz1k52x0_a8Bq4NcYw2E",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/admin/storage/policies/pol_mz1k52x0_a8Bq4NcYw2E"
+      },
+      "Websocket": {
+        "Operation": "ProtectionPolicyRead"
+      },
+      "Status": 200,
+      "Returns": "ProtectionPolicy",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "UpdateProtectionPolicy",
+      "Id": "pol_mz1k52x0_a8Bq4NcYw2E",
+      "Type": "ProtectionPolicyRequest",
+      "Request": {
+        "Name": "archive",
+        "Scheme": "ErasureCoding",
+        "Copies": 3,
+        "DataShards": 4,
+        "ParityShards": 2,
+        "MinWriteShards": 5,
+        "FailureDomainLevel": "Host",
+        "ChunkBytes": 1048576,
+        "SmallObjectReplicationBelowBytes": 0,
+        "IsDefault": true,
+        "Reprotect": true
+      },
+      "Rest": {
+        "Method": "PUT",
+        "Path": "/v1.0/admin/storage/policies/pol_mz1k52x0_a8Bq4NcYw2E"
+      },
+      "Websocket": {
+        "Operation": "ProtectionPolicyUpdate"
+      },
+      "Status": 200,
+      "Returns": "ProtectionPolicy",
+      "Page": false
+    },
+    {
+      "Name": "DeleteProtectionPolicy",
+      "Id": "pol_mz1k52x0_a8Bq4NcYw2E",
+      "Rest": {
+        "Method": "DELETE",
+        "Path": "/v1.0/admin/storage/policies/pol_mz1k52x0_a8Bq4NcYw2E"
+      },
+      "Websocket": {
+        "Operation": "ProtectionPolicyDelete"
+      },
+      "Status": 204,
+      "MissingIsFalse": true
+    },
+    {
+      "Name": "ReadContainerProtection",
+      "Container": "reports",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/containers/reports/protection"
+      },
+      "Websocket": {
+        "Operation": "ContainerProtectionRead"
+      },
+      "Status": 200,
+      "Returns": "ContainerProtection",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "SetContainerProtection",
+      "Container": "reports",
+      "Type": "ContainerProtectionRequest",
+      "Request": {
+        "PolicyId": "pol_mz1k52x0_a8Bq4NcYw2E",
+        "Volatile": true,
+        "Reprotect": true
+      },
+      "Rest": {
+        "Method": "PUT",
+        "Path": "/v1.0/containers/reports/protection"
+      },
+      "Websocket": {
+        "Operation": "ContainerProtectionUpdate"
+      },
+      "Status": 200,
+      "Returns": "ContainerProtection",
+      "Page": false
+    },
+    {
+      "Name": "EnumerateStorageJobs",
+      "Type": "StorageJobQuery",
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "Ordering": "CreatedAscending",
+        "Prefix": "st",
+        "CaseInsensitive": false,
+        "Kind": "OrphanPurge",
+        "State": "Cancelled",
+        "StorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+        "Container": "reports",
+        "ParentJobId": "job_mz1kf2q8_Pa1Re2Nt3Jb"
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/jobs/enumerate"
+      },
+      "Websocket": {
+        "Operation": "StorageJobList"
+      },
+      "Status": 200,
+      "Returns": "StorageJob",
+      "Page": true
+    },
+    {
+      "Name": "ReadStorageJob",
+      "Id": "job_mz1kf2q7_Zx8Cv9Bn1Ma",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/admin/storage/jobs/job_mz1kf2q7_Zx8Cv9Bn1Ma"
+      },
+      "Websocket": {
+        "Operation": "StorageJobRead"
+      },
+      "Status": 200,
+      "Returns": "StorageJob",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "RetryStorageJob",
+      "Id": "job_mz1kf2q7_Zx8Cv9Bn1Ma",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/jobs/job_mz1kf2q7_Zx8Cv9Bn1Ma/retry"
+      },
+      "Websocket": {
+        "Operation": "StorageJobRetry"
+      },
+      "Status": 202,
+      "Returns": "StorageJob",
+      "Page": false
+    },
+    {
+      "Name": "CancelStorageJob",
+      "Id": "job_mz1kf2q7_Zx8Cv9Bn1Ma",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/jobs/job_mz1kf2q7_Zx8Cv9Bn1Ma/cancel"
+      },
+      "Websocket": {
+        "Operation": "StorageJobCancel"
+      },
+      "Status": 200,
+      "Returns": "StorageJob",
+      "Page": false
+    },
+    {
+      "Name": "CreateRebalancePlan",
+      "Request": {
+        "TolerancePercent": 7
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/rebalance/plans"
+      },
+      "Websocket": {
+        "Operation": "RebalancePlanCreate"
+      },
+      "Status": 202,
+      "Returns": "RebalancePlan",
+      "Page": false
+    },
+    {
+      "Name": "EnumerateRebalancePlans",
+      "Type": "RebalancePlanQuery",
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "Ordering": "CreatedAscending",
+        "Prefix": "st",
+        "CaseInsensitive": false,
+        "State": "Failed"
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/rebalance/plans/enumerate"
+      },
+      "Websocket": {
+        "Operation": "RebalancePlanList"
+      },
+      "Status": 200,
+      "Returns": "RebalancePlan",
+      "Page": true
+    },
+    {
+      "Name": "ReadRebalancePlan",
+      "Id": "rbp_mz1kh4s9_Df2Gh3Jk4Lq",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/admin/storage/rebalance/plans/rbp_mz1kh4s9_Df2Gh3Jk4Lq"
+      },
+      "Websocket": {
+        "Operation": "RebalancePlanRead"
+      },
+      "Status": 200,
+      "Returns": "RebalancePlan",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "ExecuteRebalancePlan",
+      "Id": "rbp_mz1kh4s9_Df2Gh3Jk4Lq",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/rebalance/plans/rbp_mz1kh4s9_Df2Gh3Jk4Lq/execute"
+      },
+      "Websocket": {
+        "Operation": "RebalancePlanExecute"
+      },
+      "Status": 202,
+      "Returns": "RebalancePlan",
+      "Page": false
+    },
+    {
+      "Name": "PauseRebalancePlan",
+      "Id": "rbp_mz1kh4s9_Df2Gh3Jk4Lq",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/rebalance/plans/rbp_mz1kh4s9_Df2Gh3Jk4Lq/pause"
+      },
+      "Websocket": {
+        "Operation": "RebalancePlanPause"
+      },
+      "Status": 200,
+      "Returns": "RebalancePlan",
+      "Page": false
+    },
+    {
+      "Name": "ResumeRebalancePlan",
+      "Id": "rbp_mz1kh4s9_Df2Gh3Jk4Lq",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/rebalance/plans/rbp_mz1kh4s9_Df2Gh3Jk4Lq/resume"
+      },
+      "Websocket": {
+        "Operation": "RebalancePlanResume"
+      },
+      "Status": 202,
+      "Returns": "RebalancePlan",
+      "Page": false
+    },
+    {
+      "Name": "CancelRebalancePlan",
+      "Id": "rbp_mz1kh4s9_Df2Gh3Jk4Lq",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/rebalance/plans/rbp_mz1kh4s9_Df2Gh3Jk4Lq/cancel"
+      },
+      "Websocket": {
+        "Operation": "RebalancePlanCancel"
+      },
+      "Status": 200,
+      "Returns": "RebalancePlan",
+      "Page": false
+    },
+    {
+      "Name": "RetryRebalancePlan",
+      "Id": "rbp_mz1kh4s9_Df2Gh3Jk4Lq",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/rebalance/plans/rbp_mz1kh4s9_Df2Gh3Jk4Lq/retry"
+      },
+      "Websocket": {
+        "Operation": "RebalancePlanRetry"
+      },
+      "Status": 202,
+      "Returns": "RebalancePlan",
+      "Page": false
+    },
+    {
+      "Name": "EnumerateRebalanceMoves",
+      "Id": "rbp_mz1kh4s9_Df2Gh3Jk4Lq",
+      "Type": "RebalanceMoveQuery",
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "Ordering": "CreatedAscending",
+        "Prefix": "st",
+        "CaseInsensitive": false,
+        "State": "Skipped"
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/rebalance/plans/rbp_mz1kh4s9_Df2Gh3Jk4Lq/moves/enumerate"
+      },
+      "Websocket": {
+        "Operation": "RebalanceMoveList"
+      },
+      "Status": 200,
+      "Returns": "RebalanceMove",
+      "Page": true
+    }
+  ],
+  "Records": {
+    "ClusterMember": {
+      "Id": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+      "Role": "StorageNode",
+      "Hostname": "storage-1",
+      "Version": "0.4.0",
+      "IsHealthy": true,
+      "LastSeenUtc": "2026-12-01T10:01:46.123456Z",
+      "CreatedUtc": "2026-12-01T10:01:47.123456Z",
+      "Controller": {
+        "StartedUtc": "2026-12-01T10:01:49.123456Z",
+        "HeartbeatAgeSeconds": 12.5,
+        "RunBackgroundJobs": true,
+        "Protocols": [
+          "REST",
+          "S3"
+        ],
+        "InProcessStorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d"
+      },
+      "StorageNode": {
+        "Id": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+        "Hostname": "storage-1",
+        "Address": "http://storage-1:8100",
+        "IsInProcess": true,
+        "Backend": "Memory",
+        "Version": "0.4.0",
+        "ProtocolVersion": "1.0",
+        "FailureDomain": {
+          "Zone": "a",
+          "Rack": "r1",
+          "Host": "host-1"
+        },
+        "State": "Retired",
+        "RepairStartsUtc": "2026-12-01T10:02:07.123456Z",
+        "RepairStartedUtc": "2026-12-01T10:02:08.123456Z",
+        "ClusterKeyMatch": "Previous",
+        "LastSeenUtc": "2026-12-01T10:02:10.123456Z",
+        "LastError": "LastError text",
+        "LastErrorCode": "Unavailable",
+        "DrainJobId": "job_mz1kf2q7_Zx8Cv9Bn1Ma",
+        "VolumeCount": 134,
+        "ShardCount": 135,
+        "TotalBytes": 136,
+        "UsedBytes": 137,
+        "FreeBytes": 138,
+        "ErrorCount": 139,
+        "CreatedUtc": "2026-12-01T10:02:20.123456Z",
+        "LastUpdateUtc": "2026-12-01T10:02:21.123456Z"
+      }
+    },
+    "StorageHealth": {
+      "Status": "Unavailable",
+      "Summary": "1 storage node is down.",
+      "Mode": "Durable",
+      "ComputedUtc": "2026-12-01T10:02:25.123456Z",
+      "StorageNodes": {
+        "Total": 147,
+        "Healthy": 148,
+        "Suspect": 149,
+        "Down": 150,
+        "Draining": 151
+      },
+      "Extents": {
+        "Total": 153,
+        "FullyProtected": 154,
+        "Degraded": 155,
+        "AtRisk": 156,
+        "Unavailable": 157,
+        "SingleCopy": 158,
+        "OlderLayout": 159,
+        "DegradedBytes": 160,
+        "AtRiskBytes": 161,
+        "UnavailableBytes": 162,
+        "PendingShardDeletes": 163,
+        "CorruptShards": 164
+      },
+      "Repair": {
+        "StartsUtc": "2026-12-01T10:02:46.123456Z",
+        "PausedReason": "PausedReason text",
+        "BlockedReason": "PolicyUnsatisfiable",
+        "BlockedContext": {
+          "PolicyName": "archive",
+          "FailureDomainLevel": "Host",
+          "RequiredDomains": 6,
+          "AvailableDomains": 5
+        },
+        "ActiveJobs": 170,
+        "ExtentsRemaining": 171,
+        "BytesRemaining": 172,
+        "BytesPerSecond": 173,
+        "EstimatedCompletionUtc": "2026-12-01T10:02:54.123456Z"
+      },
+      "Scrub": {
+        "OldestCompletedUtc": "2026-12-01T10:02:56.123456Z",
+        "BytesVerified": 177,
+        "BytesTotal": 178,
+        "UnresolvedFindings": 179
+      },
+      "OrphanShards": 180,
+      "OrphanBytes": 181,
+      "Capacity": {
+        "RawTotalBytes": 183,
+        "RawFreeBytes": 184,
+        "UsableTotalBytes": 185,
+        "UsableFreeBytes": 186
+      }
+    },
+    "OrphanShard": {
+      "StorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+      "VolumeId": "vol_mz1k4c2b_7Rw3PmXz1Ka",
+      "ExtentId": "ext_mz1k9d3e_Kj5Hg6Fd7Sa",
+      "ShardIndex": 190,
+      "Generation": 191,
+      "SizeBytes": 192,
+      "LastWriteUtc": "2026-12-01T10:03:13.123456Z"
+    },
+    "StorageNode": {
+      "Id": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+      "Hostname": "storage-1",
+      "Address": "http://storage-1:8100",
+      "IsInProcess": true,
+      "Backend": "Memory",
+      "Version": "0.4.0",
+      "ProtocolVersion": "1.0",
+      "FailureDomain": {
+        "Zone": "a",
+        "Rack": "r1",
+        "Host": "host-1"
+      },
+      "State": "Retired",
+      "RepairStartsUtc": "2026-12-01T10:02:07.123456Z",
+      "RepairStartedUtc": "2026-12-01T10:02:08.123456Z",
+      "ClusterKeyMatch": "Previous",
+      "LastSeenUtc": "2026-12-01T10:02:10.123456Z",
+      "LastError": "LastError text",
+      "LastErrorCode": "Unavailable",
+      "DrainJobId": "job_mz1kf2q7_Zx8Cv9Bn1Ma",
+      "VolumeCount": 134,
+      "ShardCount": 135,
+      "TotalBytes": 136,
+      "UsedBytes": 137,
+      "FreeBytes": 138,
+      "ErrorCount": 139,
+      "CreatedUtc": "2026-12-01T10:02:20.123456Z",
+      "LastUpdateUtc": "2026-12-01T10:02:21.123456Z"
+    },
+    "StorageVolume": {
+      "Id": "vol_mz1k4c2b_7Rw3PmXz1Ka",
+      "StorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+      "Path": "/data/volume1",
+      "State": "Retired",
+      "DrainedByErrors": true,
+      "Health": "Failed",
+      "LastError": "LastError text",
+      "DrainJobId": "job_mz1kf2q7_Zx8Cv9Bn1Ma",
+      "ShardCount": 202,
+      "TotalBytes": 203,
+      "UsedBytes": 204,
+      "FreeBytes": 205,
+      "ReservedBytes": 206,
+      "FillPercent": 12.5,
+      "ErrorCount": 208,
+      "LastScrubCompletedUtc": "2026-12-01T10:03:29.123456Z",
+      "ScrubBytesVerified": 210,
+      "ScrubBytesTotal": 211,
+      "CreatedUtc": "2026-12-01T10:03:32.123456Z",
+      "LastUpdateUtc": "2026-12-01T10:03:33.123456Z"
+    },
+    "ProtectionPolicy": {
+      "Id": "pol_mz1k52x0_a8Bq4NcYw2E",
+      "Name": "archive",
+      "Scheme": "ErasureCoding",
+      "Copies": 217,
+      "DataShards": 218,
+      "ParityShards": 219,
+      "MinWriteShards": 220,
+      "FailureDomainLevel": "Host",
+      "ChunkBytes": 222,
+      "SmallObjectReplicationBelowBytes": 223,
+      "IsDefault": true,
+      "IsSatisfiable": true,
+      "StorageOverhead": 12.5,
+      "ContainerCount": 227,
+      "ExtentCount": 228,
+      "ExtentBytes": 229,
+      "OutdatedExtentCount": 230,
+      "ReprotectJobId": "job_mz1kf2q7_Zx8Cv9Bn1Ma",
+      "CreatedUtc": "2026-12-01T10:03:52.123456Z",
+      "LastUpdateUtc": "2026-12-01T10:03:53.123456Z"
+    },
+    "ContainerProtection": {
+      "PolicyId": "pol_mz1k52x0_a8Bq4NcYw2E",
+      "PolicyName": "archive",
+      "IsInherited": true,
+      "Volatile": true,
+      "ReprotectJobId": "job_mz1kf2q7_Zx8Cv9Bn1Ma",
+      "ExtentCount": 239,
+      "ExtentBytes": 240,
+      "OutdatedExtentCount": 241
+    },
+    "StorageJob": {
+      "Id": "job_mz1kf2q7_Zx8Cv9Bn1Ma",
+      "ParentJobId": "job_mz1kf2q8_Pa1Re2Nt3Jb",
+      "Kind": "OrphanPurge",
+      "Reason": "OperatorRequest",
+      "State": "Cancelled",
+      "Priority": 247,
+      "StorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+      "VolumeId": "vol_mz1k4c2b_7Rw3PmXz1Ka",
+      "ContainerName": "reports",
+      "PolicyId": "pol_mz1k52x0_a8Bq4NcYw2E",
+      "RebalancePlanId": "rbp_mz1kh4s9_Df2Gh3Jk4Lq",
+      "ExtentId": "ext_mz1k9d3e_Kj5Hg6Fd7Sa",
+      "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
+      "TotalExtents": 255,
+      "CompletedExtents": 256,
+      "FailedExtents": 257,
+      "TotalBytes": 258,
+      "CompletedBytes": 259,
+      "Progress": 12.5,
+      "Attempts": 261,
+      "Error": "Error text",
+      "ErrorCode": "PolicyUnsatisfiable",
+      "ErrorContext": {
+        "PolicyName": "archive",
+        "FailureDomainLevel": "Host",
+        "RequiredDomains": 6,
+        "AvailableDomains": 5
+      },
+      "NextAttemptUtc": "2026-12-01T10:04:25.123456Z",
+      "CreatedUtc": "2026-12-01T10:04:26.123456Z",
+      "StartedUtc": "2026-12-01T10:04:27.123456Z",
+      "CompletedUtc": "2026-12-01T10:04:28.123456Z",
+      "LastUpdateUtc": "2026-12-01T10:04:29.123456Z"
+    },
+    "RebalancePlan": {
+      "Id": "rbp_mz1kh4s9_Df2Gh3Jk4Lq",
+      "State": "Failed",
+      "TolerancePercent": 272,
+      "FillBeforeMinPercent": 12.5,
+      "FillBeforeMaxPercent": 12.5,
+      "FillAfterMinPercent": 12.5,
+      "FillAfterMaxPercent": 12.5,
+      "TotalMoves": 277,
+      "CompletedMoves": 278,
+      "FailedMoves": 279,
+      "TotalBytes": 280,
+      "CompletedBytes": 281,
+      "Progress": 12.5,
+      "JobId": "job_mz1kf2q7_Zx8Cv9Bn1Ma",
+      "Error": "Error text",
+      "CreatedUtc": "2026-12-01T10:04:45.123456Z",
+      "StartedUtc": "2026-12-01T10:04:46.123456Z",
+      "CompletedUtc": "2026-12-01T10:04:47.123456Z",
+      "LastUpdateUtc": "2026-12-01T10:04:48.123456Z"
+    },
+    "RebalanceMove": {
+      "Id": "rbm_mz1kh5t0_Mv1Nb2Vc3Xz",
+      "PlanId": "rbp_mz1kh4s9_Df2Gh3Jk4Lq",
+      "ExtentId": "ext_mz1k9d3e_Kj5Hg6Fd7Sa",
+      "ShardIndex": 292,
+      "SourceVolumeId": "vol_mz1k4c2b_7Rw3PmXz1Ka",
+      "DestinationVolumeId": "vol_mz1k4c2c_B4cD5eF6gH7",
+      "SizeBytes": 295,
+      "State": "Skipped",
+      "Error": "Error text",
+      "ErrorCode": "PolicyUnsatisfiable",
+      "ErrorContext": {
+        "PolicyName": "archive",
+        "FailureDomainLevel": "Host",
+        "RequiredDomains": 6,
+        "AvailableDomains": 5
+      },
+      "CreatedUtc": "2026-12-01T10:05:00.123456Z",
+      "LastUpdateUtc": "2026-12-01T10:05:01.123456Z"
+    }
+  },
+  "PolicyUnsatisfiable": {
+    "Error": "PolicyUnsatisfiable",
+    "Message": "Policy 'archive' needs 6 hosts; there are 5.",
+    "StatusCode": 409,
+    "Context": {
+      "PolicyName": "archive",
+      "FailureDomainLevel": "Host",
+      "RequiredDomains": 6,
+      "AvailableDomains": 5
+    }
+  }
+}

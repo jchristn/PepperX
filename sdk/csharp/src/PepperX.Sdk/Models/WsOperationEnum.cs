@@ -120,6 +120,108 @@ namespace PepperX.Sdk.Models
         ObjectVersionList,
 
         /// <summary>Copy a version of an object to a new current version.</summary>
-        ObjectVersionRestore
+        ObjectVersionRestore,
+
+        /// <summary>List controllers and storage nodes.</summary>
+        AdminCluster,
+
+        /// <summary>Read whether stored data is safe.</summary>
+        StorageHealth,
+
+        /// <summary>List files that no database row names.</summary>
+        OrphanShardList,
+
+        /// <summary>Delete files that no database row names.</summary>
+        OrphanShardPurge,
+
+        /// <summary>List storage nodes.</summary>
+        StorageNodeList,
+
+        /// <summary>Read storage node <c>Key</c>.</summary>
+        StorageNodeRead,
+
+        /// <summary>Move the data of storage node <c>Key</c> to others.</summary>
+        StorageNodeDrain,
+
+        /// <summary>Take storage node <c>Key</c> back into use.</summary>
+        StorageNodeUndrain,
+
+        /// <summary>Remove storage node <c>Key</c> for good.</summary>
+        StorageNodeRetire,
+
+        /// <summary>List volumes.</summary>
+        StorageVolumeList,
+
+        /// <summary>Read volume <c>Key</c>.</summary>
+        StorageVolumeRead,
+
+        /// <summary>Move the data of volume <c>Key</c> to others.</summary>
+        StorageVolumeDrain,
+
+        /// <summary>Take volume <c>Key</c> back into use.</summary>
+        StorageVolumeUndrain,
+
+        /// <summary>Remove volume <c>Key</c> for good.</summary>
+        StorageVolumeRetire,
+
+        /// <summary>List protection policies.</summary>
+        ProtectionPolicyList,
+
+        /// <summary>Create a protection policy.</summary>
+        ProtectionPolicyCreate,
+
+        /// <summary>Read protection policy <c>Key</c>.</summary>
+        ProtectionPolicyRead,
+
+        /// <summary>Delete protection policy <c>Key</c>.</summary>
+        ProtectionPolicyDelete,
+
+        /// <summary>Change protection policy <c>Key</c>.</summary>
+        ProtectionPolicyUpdate,
+
+        /// <summary>Read which policy a container follows.</summary>
+        ContainerProtectionRead,
+
+        /// <summary>Replace the protection of a container.</summary>
+        ContainerProtectionUpdate,
+
+        /// <summary>List storage jobs.</summary>
+        StorageJobList,
+
+        /// <summary>Read storage job <c>Key</c>.</summary>
+        StorageJobRead,
+
+        /// <summary>Queue again what storage job <c>Key</c> did not finish.</summary>
+        StorageJobRetry,
+
+        /// <summary>Stop storage job <c>Key</c>.</summary>
+        StorageJobCancel,
+
+        /// <summary>Work out a rebalance plan.</summary>
+        RebalancePlanCreate,
+
+        /// <summary>List rebalance plans.</summary>
+        RebalancePlanList,
+
+        /// <summary>Read rebalance plan <c>Key</c>.</summary>
+        RebalancePlanRead,
+
+        /// <summary>Start rebalance plan <c>Key</c>.</summary>
+        RebalancePlanExecute,
+
+        /// <summary>Pause rebalance plan <c>Key</c>.</summary>
+        RebalancePlanPause,
+
+        /// <summary>Go on with rebalance plan <c>Key</c>.</summary>
+        RebalancePlanResume,
+
+        /// <summary>Give up rebalance plan <c>Key</c>.</summary>
+        RebalancePlanCancel,
+
+        /// <summary>Try the failed moves of rebalance plan <c>Key</c> again.</summary>
+        RebalancePlanRetry,
+
+        /// <summary>List the moves of rebalance plan <c>Key</c>.</summary>
+        RebalanceMoveList
     }
 }

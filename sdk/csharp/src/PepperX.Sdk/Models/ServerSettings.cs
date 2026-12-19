@@ -91,6 +91,9 @@ namespace PepperX.Sdk.Models
         /// <summary>Lua scripts and functions.</summary>
         public ScriptingSettings Scripting { get; set; } = new ScriptingSettings();
 
+        /// <summary>How data is stored on storage nodes.</summary>
+        public DistributedStorageSettings Distributed { get; set; } = new DistributedStorageSettings();
+
         /// <summary>Analytics recording, retention, bounds, and privacy (the <c>Analytics</c> block).</summary>
         public AnalyticsSettings Analytics { get; set; } = new AnalyticsSettings();
 

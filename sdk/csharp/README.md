@@ -679,6 +679,79 @@ Pass `runAsync: true` to `CreateBackupAsync` to return at once in state `Creatin
 methods, except that `CreateBackupAsync` always waits. Backups raise `NotSupportedInModeException`
 on a Memory node.
 
+## Storage administration
+
+Both clients manage where object bytes live: the cluster's controllers and storage nodes, volumes, protection policies, storage
+jobs, and rebalance plans. [REST_API.md](../../docs/REST_API.md#storage) explains each of them. In Memory mode the reads work and every
+change throws `NotSupportedInModeException`.
+
+```csharp
+StorageHealth health = await client.StorageHealthAsync();
+Console.WriteLine(health.Status + ": " + health.Summary);
+
+await foreach (StorageNode node in client.AllStorageNodesAsync())
+    Console.WriteLine(node.Hostname + " " + node.State);
+
+StorageJob drain = await client.DrainStorageNodeAsync("stn_mz1k4c2a_Qh7Tn2LxV9d");
+Progress<StorageJob> progress = new Progress<StorageJob>(job => Console.WriteLine(job.Progress + "%"));
+StorageJob done = await client.WaitForStorageJobAsync(drain.Id, progress: progress);
+Console.WriteLine(done.State == StorageJobStateEnum.Completed ? "drained" : "stopped: " + done.Error);
+```
+
+`WaitForStorageJobAsync` asks every two seconds unless you give a `pollInterval`, and returns the finished job whatever its state, so
+check `State`. It throws `TimeoutException` after `timeout`, when you give one.
+
+`Enumerate...Async` methods return one page and take a query (`StorageNodeQuery`, `StorageVolumeQuery`, `StorageJobQuery`, ...).
+`AllStorageNodesAsync`, `AllStorageVolumesAsync`, `AllStorageJobsAsync`, `AllRebalanceMovesAsync`, and `AllOrphanShardsAsync` read every page.
+
+```csharp
+StorageVolumeQuery full = new StorageVolumeQuery { MinFillPercent = 80, FullestFirst = true };
+await foreach (StorageVolume volume in client.AllStorageVolumesAsync(full))
+    Console.WriteLine(volume.Path + " " + volume.FillPercent + "%");
+```
+
+A protection policy says how a container's objects are kept safe. Give a container one when you create it, or later:
+
+```csharp
+try
+{
+    ProtectionPolicy policy = await client.CreateProtectionPolicyAsync(new ProtectionPolicyRequest
+    {
+        Name = "archive",
+        Scheme = ProtectionSchemeEnum.ErasureCoding,
+        DataShards = 4,
+        ParityShards = 2
+    });
+    await client.CreateContainerAsync(new ContainerCreateRequest { Name = "scans", ProtectionPolicyId = policy.Id });
+    ContainerProtection protection = await client.SetContainerProtectionAsync("reports",
+        new ContainerProtectionRequest { PolicyId = policy.Id, Reprotect = true });
+    if (protection.ReprotectJobId != null) await client.WaitForStorageJobAsync(protection.ReprotectJobId);
+}
+catch (PolicyUnsatisfiableException ex)
+{
+    Console.WriteLine(ex.Message);
+    Console.WriteLine("needs " + ex.RequiredDomains + ", has " + ex.AvailableDomains);
+}
+```
+
+A rebalance plan moves nothing until you execute it:
+
+```csharp
+RebalancePlan plan = await client.CreateRebalancePlanAsync(tolerancePercent: 5);
+while (plan.State == RebalancePlanStateEnum.Planning)
+{
+    await Task.Delay(1000);
+    plan = (await client.ReadRebalancePlanAsync(plan.Id))!;
+}
+if (plan.State == RebalancePlanStateEnum.Ready && plan.TotalMoves > 0) await client.ExecuteRebalancePlanAsync(plan.Id);
+```
+
+Two calls can lose data and need a confirmation: `RetireStorageNodeAsync` and `RetireStorageVolumeAsync` (`confirmDataLoss: true`) when shards
+on them were not rebuilt elsewhere, and `PurgeOrphanShardsAsync` (`Confirm = true`). Without it they throw
+`DataLossConfirmationRequiredException`. After a database restore, rehydrate before you purge.
+
+`Read...Async` methods return null and `DeleteProtectionPolicyAsync` returns false for an ID that does not exist; the others throw.
+
 ## Server mode and memory
 
 A node runs in Durable mode (PostgreSQL and disk) or Memory mode (RAM only, nothing survives a
@@ -742,9 +815,11 @@ Each of these derives from `PepperXException`, so existing `catch` blocks still 
 | `CommandErrorException` | The command returned a Redis error. `RedisMessage` is the Redis text verbatim and `ErrorCode` its first word, such as `WRONGTYPE`. |
 | `CommandNotAllowedException` | The command is refused on the command interface: blocking, pub/sub, connection, server, and transaction-control commands run only over RESP. Also a script, on a node that does not allow scripts here. |
 | `InvalidValueEnvelopeException` | A written envelope is malformed. `JsonPath` points at the offending member, such as `$.Value[0].Score`. |
-| `InsufficientStorageException` | A Memory node reached its memory limit (507). |
-| `NotSupportedInModeException` | The operation does not apply in this node's mode (409): backups or rehydrate on a Memory node, or changing memory settings (`PUT /v1.0/admin/memory`) on a Durable node. |
-| `DataLossConfirmationRequiredException` | Restarting a Memory node without confirming data loss. |
+| `InsufficientStorageException` | A Memory node reached its memory limit, or no volume has room (507). |
+| `StorageUnavailableException` | Too few storage nodes can be reached to read or write the object now (503). Try again later. |
+| `PolicyUnsatisfiableException` | A protection policy needs more failure domains than there are (409). `PolicyName`, `FailureDomainLevel`, `RequiredDomains`, and `AvailableDomains` say what is missing. |
+| `NotSupportedInModeException` | The operation does not apply in this node's mode (409): backups, rehydrate, or a storage change on a Memory node, or changing memory settings (`PUT /v1.0/admin/memory`) on a Durable node. |
+| `DataLossConfirmationRequiredException` | Restarting a Memory node, retiring a storage node or volume whose data is not rebuilt, or purging orphan shards, without confirming data loss. |
 
 Change notifications also report in-place changes: a command that modifies a value raises an event
 with `EventType == ObjectEventTypeEnum.Modified`, plus `ValueType`, `Command`, and `Version`. Event
@@ -1094,7 +1169,9 @@ needs no node; `SdkVersioningLive` runs only when `PEPPERX_VERSIONING=1` is set,
 the versioning engine. The `SdkObjectAttributes` suite (user metadata, content headers, conditions, Warden S3
 settings, from the shared fixtures) needs no node; `SdkObjectAttributesLive` runs against the node, its per-version
 case only with `PEPPERX_VERSIONING=1`. `SdkS3Live` runs the S3 example against `PEPPERX_S3_URL` and skips when
-nothing answers there. Run the live suites once
+nothing answers there. The `SdkStorageUnit` suite (storage
+administration, from the shared fixture) needs no node; `SdkStorage` runs against the node, and its drain case runs only when `PEPPERX_STORAGE_CLUSTER=1` is set, against a Durable node with at least four
+storage nodes whose data may be lost. Run the live suites once
 against a Durable node and once against a Memory node.
 
 The test suites skip rather than fail when no node is reachable. The live suites run only when the
