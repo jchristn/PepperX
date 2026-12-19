@@ -7,7 +7,6 @@ namespace PepperX.Core.Storage
     using PepperX.Core.Enums;
     using PepperX.Core.Memory;
     using PepperX.Core.Settings;
-    using PepperX.Core.Storage.Disk;
     using PepperX.Core.Storage.Distributed;
     using PepperX.Core.Storage.Memory;
     using SyslogLogging;
@@ -47,8 +46,6 @@ namespace PepperX.Core.Storage
 
             switch (settings.Driver)
             {
-                case StorageDriverTypeEnum.Disk:
-                    return new DiskExtentStorageDriver(settings.Disk);
                 case StorageDriverTypeEnum.Memory:
                     return new MemoryExtentStorageDriver(store ?? new MemoryStore(settings.Memory));
                 default:
@@ -65,14 +62,15 @@ namespace PepperX.Core.Storage
         /// <param name="nodeId">Identifier of this node.</param>
         /// <param name="logging">Logging. May be null.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="isConversion">True for the conversion tool only: the database may hold extents in the old format.</param>
         /// <returns>Initialized driver. The caller disposes it.</returns>
         /// <exception cref="InvalidOperationException">The database and the settings do not fit together. The message says what to do.</exception>
-        public static async Task<DistributedExtentStorageDriver> CreateDistributedAsync(StorageSettings settings, IMetadataDatabaseDriver db, string nodeId, LoggingModule? logging, CancellationToken token = default)
+        public static async Task<DistributedExtentStorageDriver> CreateDistributedAsync(StorageSettings settings, IMetadataDatabaseDriver db, string nodeId, LoggingModule? logging, CancellationToken token = default, bool isConversion = false)
         {
             ArgumentNullException.ThrowIfNull(settings);
             ArgumentNullException.ThrowIfNull(db);
             if (db.Shards == null || db.StorageCluster == null) throw new InvalidOperationException("The database does not keep storage nodes. Durable mode needs PostgreSQL.");
-            long legacy = await db.StorageCluster.CountExtentsAsync(StorageDriverTypeEnum.Disk, token).ConfigureAwait(false);
+            long legacy = isConversion ? 0 : await db.StorageCluster.CountExtentsAsync(StorageDriverTypeEnum.Disk, token).ConfigureAwait(false);
             if (legacy > 0) throw new InvalidOperationException("The database holds " + legacy + " extents in the old .pxe format. Stop every controller and run \"dotnet PepperX.Server.dll convert-storage\". Nothing was changed.");
 
             DistributedExtentStorageDriver driver = new DistributedExtentStorageDriver(new StorageCluster(db, settings.Distributed, nodeId, logging), db.Shards, logging);

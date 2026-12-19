@@ -140,9 +140,10 @@ namespace Test.Shared
         /// <param name="notifications">Optional notification settings; when null the event bus is local-only (no
         /// Postgres LISTEN/NOTIFY). With <see cref="NotificationSettings.ClusterFanout"/> set, the bus is started
         /// and listening before this returns.</param>
+        /// <param name="legacy">The old Disk driver, for data as PepperX had it before storage nodes. Null: a storage node.</param>
         /// <returns>A wired service stack.</returns>
         public static async Task<ServiceStack> CreateAsync(IMetadataDatabaseDriver db, string storageRoot, DeleteCoordinationModeEnum mode, string? nodeId = null, CancellationToken token = default,
-            NotificationSettings? notifications = null)
+            NotificationSettings? notifications = null, IExtentStorageDriver? legacy = null)
         {
             string resolvedNode = nodeId ?? IdGenerator.GenerateNodeId();
 
@@ -155,7 +156,7 @@ namespace Test.Shared
             if (notifications != null) settings.Notifications = notifications;
             else settings.Notifications.ClusterFanout = false;
 
-            IExtentStorageDriver storage = await TestStorage.StartDriverAsync(db, storageRoot, resolvedNode, settings.Storage.Distributed, token).ConfigureAwait(false);
+            IExtentStorageDriver storage = legacy ?? await TestStorage.StartDriverAsync(db, storageRoot, resolvedNode, settings.Storage.Distributed, token).ConfigureAwait(false);
 
             LocalLockRegistry locks = new LocalLockRegistry();
             ContainerCacheManager cache = new ContainerCacheManager();

@@ -436,6 +436,7 @@ namespace Test.Shared.Suites
             {
                 await using (IMetadataDatabaseDriver driver = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(dbName), null, ct))
                 {
+                    await V014Fixture.ConvertAsync(driver, root, ct);
                     using (ServiceStack stack = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, null, ct))
                     {
                         await body(stack, driver);

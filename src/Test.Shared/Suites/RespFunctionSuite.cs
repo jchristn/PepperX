@@ -25,7 +25,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
-    using PepperX.Core.Storage.Disk;
+    using PepperX.Core.Storage.Distributed;
     using Test.Shared.Scripting;
     using Touchstone.Core;
 
@@ -717,7 +717,11 @@ a FUNCTION FLUSH
         private static async Task BackupAsync(RestTestServer server, string p, CancellationToken token)
         {
             string root = String.Empty;
-            await using RestTestServer own = await RestTestServer.StartAsync(TestTargetEnum.Durable, false, true, false, false, settings => root = settings.Storage.Disk.RootDirectory, token).ConfigureAwait(false);
+            await using RestTestServer own = await RestTestServer.StartAsync(TestTargetEnum.Durable, false, true, false, false, settings =>
+            {
+                root = settings.Storage.Disk.RootDirectory;
+                TestStorage.ShareAsync(settings, root, token).GetAwaiter().GetResult();
+            }, token).ConfigureAwait(false);
             using RespPushClient client = await ConnectAsync(own.RespPort, token).ConfigureAwait(false);
             await client.CommandAsync("FUNCTION", "LOAD", Library("one", "one_f", "return 1")).ConfigureAwait(false);
             await client.CommandAsync("FUNCTION", "LOAD", Library("two", "two_f", "return 2")).ConfigureAwait(false);
@@ -746,7 +750,7 @@ a FUNCTION FLUSH
 
             await DurableTestHelper.WithFreshDriverAsync(async fresh =>
             {
-                DiskExtentStorageDriver storage = new DiskExtentStorageDriver(new DiskStorageSettings { RootDirectory = root });
+                await using DistributedExtentStorageDriver storage = await TestStorage.StartDriverAsync(fresh, root, "rebuild", null, token).ConfigureAwait(false);
                 RehydrationReport report = await new RehydrationService(fresh, storage).RehydrateAsync(RehydrationModeEnum.Rebuild, token).ConfigureAwait(false);
                 Check.Equal(2L, report.FunctionLibrariesRestored, "restored by the rebuild");
                 FunctionLibraryManifest rebuilt = await fresh.Functions!.ReadAsync(String.Empty, token).ConfigureAwait(false);
@@ -858,37 +862,41 @@ a FUNCTION FLUSH
 
         private static async Task LostDatabaseAsync(RestTestServer server, string p, CancellationToken token)
         {
-            string root = Path.Combine(Path.GetTempPath(), "pepperx-functions-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(root);
+            string root = StorageTestHelper.NewRoot();
             try
             {
-                DiskExtentStorageDriver storage = new DiskExtentStorageDriver(new DiskStorageSettings { RootDirectory = root });
                 FunctionLibraryManifest kept = new FunctionLibraryManifest { Scope = String.Empty, Epoch = 9 };
                 foreach (string name in new string[] { "one", "two", "three" })
                     kept.Libraries.Add(new FunctionLibraryRecord { Name = name, Functions = new List<string> { name + "_f" }, Code = Encoding.UTF8.GetBytes(Library(name, name + "_f", "return 1")) });
-                await storage.WriteFunctionManifestAsync(kept, token).ConfigureAwait(false);
+                await DurableTestHelper.WithFreshDriverAsync(async lost =>
+                {
+                    await using DistributedExtentStorageDriver storage = await TestStorage.StartDriverAsync(lost, root, "before", null, token).ConfigureAwait(false);
+                    for (int i = 0; i < 5; i++) await storage.WriteFunctionManifestAsync(kept, token).ConfigureAwait(false);
+                }, token).ConfigureAwait(false);
+
                 await DurableTestHelper.WithFreshDriverAsync(async fresh =>
                 {
+                    await using DistributedExtentStorageDriver storage = await TestStorage.StartDriverAsync(fresh, root, "after", null, token).ConfigureAwait(false);
+                    Check.True((await storage.RebuildAsync(true, token).ConfigureAwait(false)).Extents > 0, "the manifest is found again");
                     FunctionService service = NewService(fresh.Functions!, storage);
                     List<FunctionLibrary> added = new List<FunctionLibrary> { await service.CompileAsync(Encoding.UTF8.GetBytes(Library("one", "one_f", "return 11")), new ScriptLimits(), token).ConfigureAwait(false) };
                     await service.ChangeAsync(String.Empty, current => current.With(added, true), token).ConfigureAwait(false);
                     FunctionLibraryManifest after = await fresh.Functions!.ReadAsync(String.Empty, token).ConfigureAwait(false);
                     Check.Equal(3, after.Libraries.Count, "the others are still there");
                     Check.True(after.Epoch > 9, "a later epoch");
-                    Check.Equal(3, (await storage.ReadFunctionManifestAsync(String.Empty, token).ConfigureAwait(false))!.Libraries.Count, "on the volume too");
+                    Check.Equal(after.Epoch, (await storage.ReadFunctionManifestAsync(String.Empty, token).ConfigureAwait(false))!.Epoch, "on the volume too, as the newest");
                 }, token).ConfigureAwait(false);
 
-                await File.WriteAllTextAsync(Path.Combine(root, ".functions", "truncated.json"), "{\"Scope\":\"x\",\"Libr", token).ConfigureAwait(false);
                 await DurableTestHelper.WithFreshDriverAsync(async fresh =>
                 {
+                    await using DistributedExtentStorageDriver storage = await TestStorage.StartDriverAsync(fresh, root, "again", null, token).ConfigureAwait(false);
                     RehydrationReport report = await new RehydrationService(fresh, storage).RehydrateAsync(RehydrationModeEnum.Rebuild, token).ConfigureAwait(false);
-                    Check.Equal(3L, report.FunctionLibrariesRestored, "the good file is restored");
-                    Check.True(report.Drift.Exists(line => line.Contains("truncated.json", StringComparison.Ordinal)), "the bad one is reported");
+                    Check.Equal(3L, report.FunctionLibrariesRestored, "restored");
                 }, token).ConfigureAwait(false);
             }
             finally
             {
-                Directory.Delete(root, true);
+                StorageTestHelper.Cleanup(root);
             }
         }
 

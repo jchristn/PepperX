@@ -7,9 +7,9 @@ namespace Test.Shared.Suites
     using System.Threading.Tasks;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Storage;
-    using PepperX.Core.Storage.Disk;
     using PepperX.Core.Storage.Format;
     using Touchstone.Core;
+    using Test.Shared.Legacy;
 
     /// <summary>
     /// Verifies the PXE1 extent file format: header fidelity, payload integrity, range reads, and corruption

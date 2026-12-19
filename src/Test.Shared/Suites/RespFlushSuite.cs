@@ -81,7 +81,7 @@ namespace Test.Shared.Suites
             string id = (string)(await find.ExecuteScalarAsync(token).ConfigureAwait(false))!;
             await using NpgsqlCommand cmd = server.Server.DurableEngine!.Pg.DataSource.CreateCommand(
                 "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location) " +
-                "SELECT @cid || '_' || g, @cid, convert_to('seeded:' || g, 'UTF8'), 'Active', 10, '', 'Disk', @cid || '/00/00/' || @cid || '_' || g || '.ext' FROM generate_series(1, @rows) g;" +
+                "SELECT @cid || '_' || g, @cid, convert_to('seeded:' || g, 'UTF8'), 'Active', 10, '', 'Distributed', @cid || '/00/00/' || @cid || '_' || g || '.ext' FROM generate_series(1, @rows) g;" +
                 "UPDATE containers SET object_count = object_count + @rows, total_bytes = total_bytes + 10 * @rows WHERE id = @cid;");
             cmd.CommandTimeout = 0;
             cmd.Parameters.AddWithValue("cid", id);

@@ -105,7 +105,7 @@ namespace PepperX.Core.Storage.Distributed
             _Logging = logging;
             _Limiter = new ByteRateLimiter(() => _Cluster.Settings.RepairBytesPerSecond);
             _Planner = new RebalancePlanner(_Cluster, db);
-            _Comparer = new InventoryComparer(db, () => TimeSpan.FromSeconds(_Cluster.Settings.OrphanGraceSeconds), logging);
+            _Comparer = new InventoryComparer(db, () => TimeSpan.FromSeconds(_Cluster.Settings.OrphanGraceSeconds), TimeSpan.FromMinutes(1), logging);
             _Cluster.OnFindings = TakeFindingsAsync;
         }
 

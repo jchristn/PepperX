@@ -101,6 +101,11 @@ namespace PepperX.Core.Database
         IStorageAuditMethods? StorageAudit => null;
 
         /// <summary>
+        /// What the conversion from the old Disk driver needs, or null where there is nothing to convert.
+        /// </summary>
+        IStorageConversionMethods? StorageConversion => null;
+
+        /// <summary>
         /// Initialize the driver: open the connection pool and apply pending migrations.
         /// </summary>
         /// <param name="token">Cancellation token.</param>

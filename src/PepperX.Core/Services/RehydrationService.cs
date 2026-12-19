@@ -6,6 +6,7 @@ namespace PepperX.Core.Services
     using System.Threading;
     using System.Threading.Tasks;
     using System.IO;
+    using System.Linq;
     using PepperX.Core.Database;
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.DataTypes;
@@ -86,6 +87,16 @@ namespace PepperX.Core.Services
                 HashSet<string> counted = new HashSet<string>(StringComparer.Ordinal);
                 Dictionary<string, RehydrationRestored> restored = new Dictionary<string, RehydrationRestored>(StringComparer.Ordinal);
 
+                // Where the files are comes first: with storage nodes, the database says that too.
+                StorageRebuildResult found = await _Storage.RebuildAsync(mutate, token).ConfigureAwait(false);
+                report.Drift.AddRange(found.Problems);
+                report.UnreferencedFiles += found.Incomplete;
+                foreach (StorageRebuildExtent extent in found.Found)
+                {
+                    report.Drift.Add("Extent " + extent.ExtentId + " present on storage nodes but missing from database.");
+                    AddUnreferenced(report, extent.Location, extent.SizeBytes);
+                }
+
                 IReadOnlyList<ContainerManifest> manifests = await _Storage.ReadAllContainerManifestsAsync(token).ConfigureAwait(false);
                 report.ContainersDiscovered = manifests.Count;
                 Dictionary<string, List<RehydrationVersionFile>> versionFiles = new Dictionary<string, List<RehydrationVersionFile>>(StringComparer.Ordinal);
@@ -104,8 +115,9 @@ namespace PepperX.Core.Services
                     if (mutate && _Db.Functions != null && await _Db.Functions.RebuildAsync(functions, token).ConfigureAwait(false)) report.FunctionLibrariesRestored += functions.Libraries.Count;
                 }
 
-                await foreach (string location in _Storage.EnumerateExtentLocationsAsync(token).ConfigureAwait(false))
+                await foreach (string stored in _Storage.EnumerateExtentLocationsAsync(token).ConfigureAwait(false))
                 {
+                    string location = stored;
                     token.ThrowIfCancellationRequested();
                     ExtentHeader header;
                     try
@@ -118,6 +130,8 @@ namespace PepperX.Core.Services
                         continue;
                     }
 
+                    // Only a row says which container a location of the storage nodes is in. Without one, the header does.
+                    if (location.StartsWith('/')) location = header.ContainerId + location;
                     report.ExtentsDiscovered++;
                     Extent? existing = await _Db.Extents.ReadByIdAsync(header.ExtentId, token).ConfigureAwait(false);
 
@@ -234,6 +248,11 @@ namespace PepperX.Core.Services
                 await RemoveOrphansAsync(mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
                 await ReportStaleSnapshotsAsync(report, token).ConfigureAwait(false);
                 await ReconcileCountersAsync(targetCount, targetBytes, mutate, report, token).ConfigureAwait(false);
+                if (mutate && _Db.Shards != null)
+                {
+                    // Nothing names these, so they are files without a row, which an operator can list and purge.
+                    foreach (string[] batch in report.UnreferencedExtentIds.Chunk(1000)) await _Db.Shards.ForgetAsync(batch, false, token).ConfigureAwait(false);
+                }
 
                 stopwatch.Stop();
                 report.DurationMs = stopwatch.Elapsed.TotalMilliseconds;
@@ -586,8 +605,8 @@ namespace PepperX.Core.Services
         /// </summary>
         private async Task WithdrawAsync(string id, RehydrationRestored earlier, Dictionary<string, RehydrationRestored> restored, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
         {
-            if (earlier.SnapshotId != null) await _Db.Extents.PurgeAsync(earlier.SnapshotId, token).ConfigureAwait(false);
-            await _Db.Extents.PurgeAsync(id, token).ConfigureAwait(false);
+            if (_Db.Shards != null) await _Db.Shards.ForgetAsync(earlier.SnapshotId == null ? new string[] { id } : new string[] { earlier.SnapshotId, id }, true, token).ConfigureAwait(false);
+            else await _Db.Extents.PurgeAsync(id, token).ConfigureAwait(false);
             restored.Remove(id);
             counted.Remove(id);
             targetCount[earlier.Header.ContainerId] -= 1;
@@ -619,6 +638,7 @@ namespace PepperX.Core.Services
         {
             report.UnreferencedFiles++;
             report.UnreferencedBytes += bytes;
+            report.UnreferencedExtentIds.Add(location.Substring(location.LastIndexOf('/') + 1));
             if (report.UnreferencedLocations.Count < _MaxUnreferencedLocations) report.UnreferencedLocations.Add(location);
         }
 

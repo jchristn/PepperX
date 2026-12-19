@@ -1,4 +1,4 @@
-namespace PepperX.Core.Storage.Disk
+namespace PepperX.Core.Helpers
 {
     using System;
     using System.IO;

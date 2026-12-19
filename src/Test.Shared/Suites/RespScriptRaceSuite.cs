@@ -138,7 +138,7 @@ namespace Test.Shared.Suites
             return client;
         }
 
-        private static Task<RestTestServer> ServerAsync(bool s3, CancellationToken token)
+        private static Task<RestTestServer> ServerAsync(bool s3, CancellationToken token, bool shared = false)
         {
             return RestTestServer.StartAsync(TestTarget.Current, s3, true, false, false, settings =>
             {
@@ -146,6 +146,7 @@ namespace Test.Shared.Suites
                 settings.Resp.Scripting.SharedPathEnabled = true;
                 settings.Storage.Memory.MaxMemoryBytes = 32L * 1024 * 1024;
                 settings.Storage.Memory.EvictionPolicy = "volatile-lru";
+                if (shared) TestStorage.ShareAsync(settings, settings.Storage.Disk.RootDirectory, token).GetAwaiter().GetResult();
             }, token);
         }
 
@@ -461,7 +462,8 @@ namespace Test.Shared.Suites
 
         private static async Task KilledNodeAsync(CancellationToken token)
         {
-            await using RestTestServer server = await ServerAsync(false, token).ConfigureAwait(false);
+            // Two controllers need a storage node of its own.
+            await using RestTestServer server = await ServerAsync(false, token, true).ConfigureAwait(false);
             using RespPushClient client = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
             using RespPushClient reader = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
             using RespPushClient listener = await ConnectAsync(server.RespPort, 9, token).ConfigureAwait(false);
@@ -861,7 +863,7 @@ namespace Test.Shared.Suites
             string id = (string)(await find.ExecuteScalarAsync(token).ConfigureAwait(false))!;
             await using NpgsqlCommand cmd = server.Server.DurableEngine!.Pg.DataSource.CreateCommand(
                 "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location) " +
-                "SELECT @cid || '_' || g, @cid, convert_to('seeded:' || g, 'UTF8'), 'Active', 10, '', 'Disk', @cid || '/00/00/' || @cid || '_' || g || '.ext' FROM generate_series(1, @rows) g;" +
+                "SELECT @cid || '_' || g, @cid, convert_to('seeded:' || g, 'UTF8'), 'Active', 10, '', 'Distributed', @cid || '/00/00/' || @cid || '_' || g || '.ext' FROM generate_series(1, @rows) g;" +
                 "UPDATE containers SET object_count = object_count + @rows, total_bytes = total_bytes + 10 * @rows WHERE id = @cid;");
             cmd.CommandTimeout = 0;
             cmd.Parameters.AddWithValue("cid", id);
@@ -1243,6 +1245,7 @@ namespace Test.Shared.Suites
             await OkAsync(client, "MULTI").ConfigureAwait(false);
             foreach (string[] command in batch) await OkAsync(client, command).ConfigureAwait(false);
             string all = await client.CommandAsync("EXEC").ConfigureAwait(false);
+            Check.True(all.StartsWith('*'), "EXEC: " + all.Substring(0, Math.Min(300, all.Length)));
             string tail = all.Substring(all.LastIndexOf(":1048579\r\n$3", StringComparison.Ordinal));
             Check.Equal(":1048579\r\n$3\r\n\0v1\r\n:1048581\r\n$5\r\nv2end\r\n+OK\r\n:1\r\n:1\r\n:1\r\n:1048578\r\n+OK\r\n-ERR value is not an integer or out of range\r\n$10\r\nv101048582\r\n", tail, "replies");
             foreach (string[] expected in new string[][]

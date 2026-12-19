@@ -13,6 +13,15 @@ namespace PepperX.Core.Database.Interfaces
     public interface IExtentShardMethods
     {
         /// <summary>
+        /// Take in shards that storage nodes hold and no row names. They replace older shards of the same index, and a whole older layout.
+        /// </summary>
+        /// <param name="shards">Shards of one extent and one layout.</param>
+        /// <param name="system">The system extent they belong to, or null for an extent of a client.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>False when the database knows something newer, and nothing changed.</returns>
+        Task<bool> AdoptAsync(IReadOnlyList<ExtentShard> shards, SystemExtent? system, CancellationToken token = default);
+
+        /// <summary>
         /// Name shards before, or while, they are written. The commit does not wait for the disk: that of the write it belongs to does.
         /// </summary>
         /// <param name="shards">Shards, in state Pending.</param>
@@ -33,8 +42,9 @@ namespace PepperX.Core.Database.Interfaces
         /// </summary>
         /// <param name="extentIds">Extents.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="withDeleting">True to read those to be removed as well.</param>
         /// <returns>Rows, ordered by extent, index, and generation.</returns>
-        Task<List<ExtentShard>> ReadAsync(IReadOnlyCollection<string> extentIds, CancellationToken token = default);
+        Task<List<ExtentShard>> ReadAsync(IReadOnlyCollection<string> extentIds, CancellationToken token = default, bool withDeleting = false);
 
         /// <summary>
         /// Name a shard that is to take the place of another, with the next free generation.
@@ -203,5 +213,15 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>True when it existed.</returns>
         Task<bool> DeleteSystemAsync(string extentId, CancellationToken token = default);
+
+        /// <summary>
+        /// Remove the rows of extents and of their shards, and keep the files on the storage nodes. The comparison with the inventories then reports
+        /// them as files without a row, and only an operator deletes those.
+        /// </summary>
+        /// <param name="extentIds">Extents.</param>
+        /// <param name="isLive">True to remove the extents' own rows as well. False to leave extents alone that still have a row.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task ForgetAsync(IReadOnlyList<string> extentIds, bool isLive, CancellationToken token = default);
     }
 }

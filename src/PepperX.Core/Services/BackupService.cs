@@ -315,6 +315,12 @@ namespace PepperX.Core.Services
                 BackupExport? export = await ReadExportAsync(id, token).ConfigureAwait(false);
                 if (export == null)
                 {
+                    // A database that was restored or made anew does not know which storage nodes hold the export.
+                    StorageRebuildResult rebuilt = await _Storage.RebuildAsync(true, token).ConfigureAwait(false);
+                    if (rebuilt.Extents > 0) export = await ReadExportAsync(id, token).ConfigureAwait(false);
+                }
+                if (export == null)
+                {
                     if (record == null) throw new BackupNotFoundException(id);
                     throw new PepperXException(ApiErrorEnum.Conflict, 409, "The export of backup '" + id + "' is missing from storage; it cannot be restored.");
                 }

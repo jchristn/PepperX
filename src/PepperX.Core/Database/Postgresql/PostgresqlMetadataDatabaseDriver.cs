@@ -137,6 +137,9 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc />
         public IStorageAuditMethods? StorageAudit => _StorageAudit;
 
+        /// <inheritdoc />
+        public IStorageConversionMethods? StorageConversion => _StorageConversion;
+
         #endregion
 
         #region Private-Members
@@ -168,6 +171,7 @@ namespace PepperX.Core.Database.Postgresql
         private PostgresqlStorageJobMethods? _StorageJobs;
         private PostgresqlRebalanceMethods? _Rebalance;
         private PostgresqlStorageAuditMethods? _StorageAudit;
+        private PostgresqlStorageConversionMethods? _StorageConversion;
         private bool _Disposed;
 
         #endregion
@@ -235,6 +239,7 @@ namespace PepperX.Core.Database.Postgresql
             _StorageJobs = new PostgresqlStorageJobMethods(_DataSource, _ShardSource);
             _Rebalance = new PostgresqlRebalanceMethods(_DataSource, _ShardSource);
             _StorageAudit = new PostgresqlStorageAuditMethods(_DataSource, _ShardSource);
+            _StorageConversion = new PostgresqlStorageConversionMethods(_DataSource);
 
             _Logging?.Info(_Header + "initialized");
         }

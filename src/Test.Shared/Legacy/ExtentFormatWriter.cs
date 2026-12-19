@@ -1,4 +1,4 @@
-namespace PepperX.Core.Storage.Format
+namespace Test.Shared.Legacy
 {
     using System;
     using System.Buffers.Binary;
@@ -7,6 +7,8 @@ namespace PepperX.Core.Storage.Format
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Serialization;
+    using PepperX.Core.Storage;
+    using PepperX.Core.Storage.Format;
 
     /// <summary>
     /// Writes the PXE1 extent file format. The header must already carry the payload size and checksum

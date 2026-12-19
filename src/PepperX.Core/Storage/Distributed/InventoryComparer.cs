@@ -20,15 +20,16 @@ namespace PepperX.Core.Storage.Distributed
     internal sealed class InventoryComparer
     {
         private const int _RowPage = 2000;
-        private static readonly TimeSpan _Settled = TimeSpan.FromMinutes(1);
+        private readonly TimeSpan _Settled;
         private readonly IMetadataDatabaseDriver _Db;
         private readonly Func<TimeSpan> _Grace;
         private readonly LoggingModule? _Logging;
 
-        internal InventoryComparer(IMetadataDatabaseDriver db, Func<TimeSpan> grace, LoggingModule? logging)
+        internal InventoryComparer(IMetadataDatabaseDriver db, Func<TimeSpan> grace, TimeSpan settled, LoggingModule? logging)
         {
             _Db = db;
             _Grace = grace;
+            _Settled = settled;
             _Logging = logging;
         }
 

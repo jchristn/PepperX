@@ -74,6 +74,8 @@ namespace PepperX.Core.Storage.Distributed
         private static readonly TimeSpan _ProbeTimeout = TimeSpan.FromSeconds(4);
         private static readonly TimeSpan _ReconnectDelay = TimeSpan.FromSeconds(2);
         private readonly string _Header = "[StorageCluster] ";
+        internal IMetadataDatabaseDriver Db => _Db;
+
         private readonly IMetadataDatabaseDriver _Db;
         private readonly IStorageClusterMethods _Methods;
         private readonly LoggingModule? _Logging;

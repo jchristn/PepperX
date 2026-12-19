@@ -22,6 +22,11 @@ namespace PepperX.Core.Storage.Distributed
     /// </summary>
     internal sealed class ExtentShardReader
     {
+        /// <summary>
+        /// Finds an extent that this controller wrote and has not confirmed yet. Its own transaction may read it before it commits.
+        /// </summary>
+        internal Func<string, StoredExtent?>? Unflushed { get; set; } = null;
+
         private const int _CacheHalf = 65536;
         private readonly StorageCluster _Cluster;
         private readonly IExtentShardMethods _Shards;
@@ -77,6 +82,8 @@ namespace PepperX.Core.Storage.Distributed
                     return cached;
                 }
             }
+            StoredExtent? unflushed = Unflushed?.Invoke(extentId);
+            if (unflushed != null) return unflushed;
             StoredExtent? loaded = StoredExtent.FromRows(await _Shards.ReadAsync(new string[] { extentId }, token).ConfigureAwait(false));
             if (loaded == null) Forget(extentId);
             else Remember(loaded);

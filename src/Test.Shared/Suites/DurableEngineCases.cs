@@ -683,7 +683,7 @@ namespace Test.Shared.Suites
                     try
                     {
                         await ExpectFailureAsync(engine, n.Context, ct, "SET", "s", "never committed");
-                        Check.True(file != null && TestStorage.FilesOf(n.Stack1.Settings.Storage.Disk.RootDirectory, n.Stack1.Storage.ExtentIdOf(file)).Length == 1, "the file is there while PostgreSQL is down");
+                        Check.True(file != null && System.IO.Directory.GetFiles(n.Stack1.Settings.Storage.Disk.RootDirectory, n.Stack1.Storage.ExtentIdOf(file) + ".*", System.IO.SearchOption.AllDirectories).Length == 1, "the file is there while PostgreSQL is down");
                     }
                     finally
                     {
@@ -691,7 +691,8 @@ namespace Test.Shared.Suites
                         await RunAsync(admin, "ALTER DATABASE " + database + " WITH ALLOW_CONNECTIONS true;", CancellationToken.None);
                     }
                 }
-                Check.True(await TestWait.UntilAsync(async () => !await n.Stack1.Storage.ExistsAsync(file!, ct), ct), "the file goes");
+                string root = n.Stack1.Settings.Storage.Disk.RootDirectory;
+                Check.True(await TestWait.UntilAsync(() => Task.FromResult(System.IO.Directory.GetFiles(root, n.Stack1.Storage.ExtentIdOf(file!) + ".*", System.IO.SearchOption.AllDirectories).Length == 0), ct), "the file goes");
                 Ok(await n.Run(0, ct, "SET", "s", "v"));
                 Check.Equal("v", Bulk(await n.Run(1, ct, "GET", "s")), "writes go on");
             }, true));
@@ -993,9 +994,9 @@ namespace Test.Shared.Suites
                     ContainerResponse c = await DurableTestHelper.NewContainerAsync(stack, ct);
                     await DurableTestHelper.ExecAsync(stack.Db,
                         "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location, value_type) " +
-                        "SELECT 'ks' || g, @p0, convert_to('key:' || g, 'UTF8'), 'Active', 0, '', 'Disk', '', CASE WHEN g % 10 = 0 THEN 1 ELSE 0 END FROM generate_series(1, @p1) g; " +
+                        "SELECT 'ks' || g, @p0, convert_to('key:' || g, 'UTF8'), 'Active', 0, '', 'Distributed', '', CASE WHEN g % 10 = 0 THEN 1 ELSE 0 END FROM generate_series(1, @p1) g; " +
                         "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location, expires_utc) " +
-                        "SELECT 'kx' || g, @p0, convert_to('expired:' || g, 'UTF8'), 'Active', 0, '', 'Disk', '', now() - interval '1 hour' FROM generate_series(1, 10000) g; ANALYZE extents;",
+                        "SELECT 'kx' || g, @p0, convert_to('expired:' || g, 'UTF8'), 'Active', 0, '', 'Distributed', '', now() - interval '1 hour' FROM generate_series(1, 10000) g; ANALYZE extents;",
                         ct, c.Id, keyCount);
                     DataTypeContext context = new DataTypeContext(new DataTypeContainer(c.Id, c.Name, 0));
                     await body(stack.CreateEngine(), context, ct);

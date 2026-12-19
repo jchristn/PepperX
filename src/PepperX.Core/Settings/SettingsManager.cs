@@ -7,7 +7,7 @@ namespace PepperX.Core.Settings
     using System.Linq;
     using PepperX.Core.Enums;
     using PepperX.Core.Serialization;
-    using PepperX.Core.Storage.Disk;
+    using PepperX.Core.Helpers;
     using PepperX.StorageNode.Core.Settings;
 
     /// <summary>

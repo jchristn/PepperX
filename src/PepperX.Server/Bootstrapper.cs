@@ -7,6 +7,7 @@ namespace PepperX.Server
     using PepperX.Core;
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
     using PepperX.Core.Serialization;
@@ -58,6 +59,11 @@ namespace PepperX.Server
             {
                 Console.Error.WriteLine("PepperX cannot start: " + ex.Message);
                 return 2;
+            }
+
+            if (args.Length > 0 && String.Equals(args[0], StorageConversionCommand.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                return await ConvertStorageAsync(args, settings).ConfigureAwait(false);
             }
 
             if (!settings.Validate(out settingsError))
@@ -167,6 +173,50 @@ namespace PepperX.Server
             {
                 if (storage != null) await storage.DisposeAsync().ConfigureAwait(false);
                 await db.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        private static async Task<int> ConvertStorageAsync(string[] args, PepperXSettings settings)
+        {
+            LoggingModule logging = CreateLogging(settings.Logging);
+            // Its own messages say what happens. The log would come between them.
+            logging.Settings.EnableConsole = false;
+            StorageConversionCommand command = new StorageConversionCommand(settings, logging, Console.Out, Console.IsInputRedirected ? null : Console.In);
+            string? error;
+            if (!settings.Validate(out error))
+            {
+                Console.Error.WriteLine("PepperX cannot convert its storage: " + error);
+                return 1;
+            }
+            using (CancellationTokenSource stop = new CancellationTokenSource())
+            {
+                ConsoleCancelEventHandler cancel = (sender, e) =>
+                {
+                    e.Cancel = true;
+                    stop.Cancel();
+                };
+                Console.CancelKeyPress += cancel;
+                try
+                {
+                    return await command.RunAsync(args[1..], stop.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                    Console.Out.WriteLine();
+                    Console.Out.WriteLine("Stopped. Run the same command again to go on.");
+                    return 1;
+                }
+                catch (Exception ex) when (ex is StorageUnavailableException || ex is IOException || ex is Npgsql.NpgsqlException)
+                {
+                    logging.Error("[Bootstrapper] conversion stopped: " + ex);
+                    Console.Error.WriteLine();
+                    Console.Error.WriteLine("The conversion stopped: " + ex.Message + " What was converted stays converted. Run the same command again to go on.");
+                    return 1;
+                }
+                finally
+                {
+                    Console.CancelKeyPress -= cancel;
+                }
             }
         }
 

@@ -147,7 +147,8 @@ namespace Test.Shared
         /// <returns>Location.</returns>
         public async Task<string> WriteAsync(byte[] body, CancellationToken token, bool deferFlush = false)
         {
-            ExtentHeader header = new ExtentHeader { ExtentId = IdGenerator.GenerateExtentId(), ContainerId = ContainerId, ContainerName = "test", Key = "key", ContentType = "text/plain" };
+            string id = IdGenerator.GenerateExtentId();
+            ExtentHeader header = new ExtentHeader { ExtentId = id, ContainerId = ContainerId, ContainerName = "test", Key = "key of " + id, ContentType = "text/plain" };
             using (MemoryStream payload = new MemoryStream(body, false))
             {
                 ExtentWriteResult result = await Driver.WriteAsync(header, payload, deferFlush, token).ConfigureAwait(false);

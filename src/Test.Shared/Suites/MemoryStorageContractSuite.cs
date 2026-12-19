@@ -14,30 +14,19 @@ namespace Test.Shared.Suites
     /// Memory driver as <c>MemoryStorageContract</c>, with identical case lists): lifecycle, concurrent reads,
     /// manifests, enumeration, capacity, and temp cleanup.
     /// </summary>
-    public static class DiskStorageDriverSuite
+    public static class MemoryStorageContractSuite
     {
         /// <summary>
-        /// Build the disk storage driver suite (the Durable target).
+        /// Build the suite.
         /// </summary>
         /// <returns>Suite descriptor.</returns>
         public static TestSuiteDescriptor Build()
         {
-            return Build(TestTargetEnum.Durable);
-        }
-
-        /// <summary>
-        /// Build the storage contract suite for a target.
-        /// </summary>
-        /// <param name="target">Target.</param>
-        /// <returns>Suite descriptor.</returns>
-        public static TestSuiteDescriptor Build(TestTargetEnum target)
-        {
-            string suite = target == TestTargetEnum.Durable ? "DiskStorageDriver" : "MemoryStorageContract";
-            string display = target == TestTargetEnum.Durable ? "Disk storage driver" : "Memory storage driver contract (T-CON-S)";
-
+            const string suite = "MemoryStorageContract";
+            const TestTargetEnum target = TestTargetEnum.Memory;
             return new TestSuiteDescriptor(
                 suiteId: suite,
-                displayName: display,
+                displayName: "Memory storage driver contract (T-CON-S)",
                 cases: new List<TestCaseDescriptor>
                 {
                     Case(target, suite, "WriteReadDeleteExists", "Write, read, exists, and delete behave", async (driver, root, ct) =>
@@ -122,19 +111,7 @@ namespace Test.Shared.Suites
 
                     Case(target, suite, "TempCleanup", "Stale temp files are removed (Memory mode has none)", async (driver, root, ct) =>
                     {
-                        if (target == TestTargetEnum.Memory)
-                        {
-                            Check.Equal(0, await driver.CleanupTempFilesAsync(TimeSpan.Zero, ct).ConfigureAwait(false), "nothing to clean");
-                            return;
-                        }
-
-                        string tempFile = Path.Combine(root, ".tmp", "stale.payload.tmp");
-                        await File.WriteAllTextAsync(tempFile, "stale", ct).ConfigureAwait(false);
-                        File.SetLastWriteTimeUtc(tempFile, DateTime.UtcNow.AddHours(-2));
-
-                        int removed = await driver.CleanupTempFilesAsync(TimeSpan.FromHours(1), ct).ConfigureAwait(false);
-                        Check.Equal(1, removed, "one temp removed");
-                        Check.False(File.Exists(tempFile), "temp gone");
+                        Check.Equal(0, await driver.CleanupTempFilesAsync(TimeSpan.Zero, ct).ConfigureAwait(false), "nothing to clean");
                     })
                 });
         }

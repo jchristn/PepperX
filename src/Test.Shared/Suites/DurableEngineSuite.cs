@@ -176,7 +176,7 @@ namespace Test.Shared.Suites
 
                         UnreferencedFilesReport report = await stack.Janitor.ReportUnreferencedFilesAsync(ct);
                         Check.Equal(2L, report.Files, "two files reported");
-                        Check.True(report.Locations.Contains(orphan) && report.Locations.Contains(foreignFile.Location), "both listed");
+                        Check.True(report.Locations.Exists(location => location.EndsWith("/" + foreign.ExtentId, StringComparison.Ordinal)) && report.Locations.Exists(location => location.EndsWith("/" + stack.Storage.ExtentIdOf(orphan), StringComparison.Ordinal)), "both listed");
                         Check.False(report.Locations.Contains(liveLocation), "live file not reported");
                         Check.Equal(2L, PepperX.Core.Telemetry.BackupTelemetry.UnreferencedFiles(), "gauge published");
                         await stack.Janitor.RunOnceAsync(ct);

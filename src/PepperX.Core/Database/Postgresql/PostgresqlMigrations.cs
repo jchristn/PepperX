@@ -228,7 +228,7 @@ namespace PepperX.Core.Database.Postgresql
             return new List<string>
             {
                 // What the storage node says about itself, what the controllers agree on (health), and what an operator wants (admin_state).
-                @"CREATE TABLE storage_nodes (
+                @"CREATE TABLE IF NOT EXISTS storage_nodes (
                     id varchar(64) PRIMARY KEY,
                     hostname text NOT NULL,
                     address text NOT NULL,
@@ -255,7 +255,7 @@ namespace PepperX.Core.Database.Postgresql
                 );",
 
                 // Each controller writes down what it sees, and nobody else's row.
-                @"CREATE TABLE storage_node_observations (
+                @"CREATE TABLE IF NOT EXISTS storage_node_observations (
                     storage_node_id varchar(64) NOT NULL REFERENCES storage_nodes(id) ON DELETE CASCADE,
                     controller_id varchar(64) NOT NULL,
                     last_success_utc timestamptz,
@@ -265,7 +265,7 @@ namespace PepperX.Core.Database.Postgresql
                     PRIMARY KEY (storage_node_id, controller_id)
                 );",
 
-                @"CREATE TABLE storage_volumes (
+                @"CREATE TABLE IF NOT EXISTS storage_volumes (
                     id varchar(64) PRIMARY KEY,
                     storage_node_id varchar(64) NOT NULL REFERENCES storage_nodes(id),
                     path text NOT NULL DEFAULT '',
@@ -288,9 +288,9 @@ namespace PepperX.Core.Database.Postgresql
                     created_utc timestamptz NOT NULL DEFAULT now(),
                     last_update_utc timestamptz NOT NULL DEFAULT now()
                 );",
-                @"CREATE INDEX ix_storage_volumes_node ON storage_volumes (storage_node_id);",
+                @"CREATE INDEX IF NOT EXISTS ix_storage_volumes_node ON storage_volumes (storage_node_id);",
 
-                @"CREATE TABLE protection_policies (
+                @"CREATE TABLE IF NOT EXISTS protection_policies (
                     id varchar(64) PRIMARY KEY,
                     name varchar(64) NOT NULL UNIQUE,
                     scheme varchar(16) NOT NULL,
@@ -305,13 +305,13 @@ namespace PepperX.Core.Database.Postgresql
                     created_utc timestamptz NOT NULL DEFAULT now(),
                     last_update_utc timestamptz NOT NULL DEFAULT now()
                 );",
-                @"CREATE UNIQUE INDEX ux_protection_policies_default ON protection_policies (is_default) WHERE is_default;",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_protection_policies_default ON protection_policies (is_default) WHERE is_default;",
                 @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS policy_id varchar(64) REFERENCES protection_policies(id);",
                 @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS volatile_storage boolean NOT NULL DEFAULT false;",
 
                 // One row for each shard and generation. The layout repeats on every row: one row is then enough to read a small extent.
                 // No foreign key to extents: the row outlives the extent until its storage node has removed the shard.
-                @"CREATE TABLE extent_shards (
+                @"CREATE TABLE IF NOT EXISTS extent_shards (
                     extent_id varchar(64) NOT NULL,
                     shard_index integer NOT NULL,
                     generation integer NOT NULL,
@@ -337,14 +337,14 @@ namespace PepperX.Core.Database.Postgresql
                     last_update_utc timestamptz NOT NULL DEFAULT now(),
                     PRIMARY KEY (extent_id, shard_index, generation)
                 );",
-                @"CREATE INDEX ix_extent_shards_node ON extent_shards (storage_node_id, extent_id varchar_pattern_ops, shard_index, generation);",
-                @"CREATE INDEX ix_extent_shards_unsettled ON extent_shards (state, next_attempt_utc, last_update_utc) WHERE state <> 'Durable';",
+                @"CREATE INDEX IF NOT EXISTS ix_extent_shards_node ON extent_shards (storage_node_id, extent_id varchar_pattern_ops, shard_index, generation);",
+                @"CREATE INDEX IF NOT EXISTS ix_extent_shards_unsettled ON extent_shards (state, next_attempt_utc, last_update_utc) WHERE state <> 'Durable';",
                 // Rows change state once or twice in their life, at random places: keep room for that on every page.
                 @"ALTER TABLE extent_shards SET (fillfactor = 85, autovacuum_vacuum_scale_factor = 0.05);",
 
                 // Extents that no client wrote: parts, exports, manifests, expiry records. The highest active version of a name is current.
-                @"CREATE SEQUENCE system_extents_version_seq AS bigint;",
-                @"CREATE TABLE system_extents (
+                @"CREATE SEQUENCE IF NOT EXISTS system_extents_version_seq AS bigint;",
+                @"CREATE TABLE IF NOT EXISTS system_extents (
                     id varchar(64) PRIMARY KEY,
                     kind varchar(24) NOT NULL,
                     scope varchar(255) NOT NULL,
@@ -355,8 +355,8 @@ namespace PepperX.Core.Database.Postgresql
                     created_utc timestamptz NOT NULL DEFAULT now(),
                     last_update_utc timestamptz NOT NULL DEFAULT now()
                 );",
-                @"CREATE INDEX ix_system_extents_name ON system_extents (kind, scope, name, version DESC);",
-                @"CREATE INDEX ix_system_extents_pending ON system_extents (last_update_utc) WHERE state = 'Pending';",
+                @"CREATE INDEX IF NOT EXISTS ix_system_extents_name ON system_extents (kind, scope, name, version DESC);",
+                @"CREATE INDEX IF NOT EXISTS ix_system_extents_pending ON system_extents (last_update_utc) WHERE state = 'Pending';",
 
                 @"CREATE OR REPLACE FUNCTION pepperx_release_shards(ids varchar[]) RETURNS void LANGUAGE sql AS $$
                     UPDATE extent_shards SET state = 'Deleting', attempts = 0, next_attempt_utc = now(), last_update_utc = now() WHERE extent_id = ANY(ids) AND state <> 'Deleting';
@@ -372,7 +372,7 @@ namespace PepperX.Core.Database.Postgresql
                     RETURN NULL;
                 END;
                 $$;",
-                @"CREATE TRIGGER trg_extents_gone AFTER DELETE ON extents REFERENCING OLD TABLE AS gone FOR EACH STATEMENT EXECUTE FUNCTION pepperx_extents_gone();",
+                @"CREATE OR REPLACE TRIGGER trg_extents_gone AFTER DELETE ON extents REFERENCING OLD TABLE AS gone FOR EACH STATEMENT EXECUTE FUNCTION pepperx_extents_gone();",
                 @"CREATE OR REPLACE FUNCTION pepperx_system_extents_gone() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN
                     UPDATE extent_shards s SET state = 'Deleting', attempts = 0, next_attempt_utc = now(), last_update_utc = now()
@@ -380,9 +380,9 @@ namespace PepperX.Core.Database.Postgresql
                     RETURN NULL;
                 END;
                 $$;",
-                @"CREATE TRIGGER trg_system_extents_gone AFTER DELETE ON system_extents REFERENCING OLD TABLE AS gone FOR EACH STATEMENT EXECUTE FUNCTION pepperx_system_extents_gone();",
+                @"CREATE OR REPLACE TRIGGER trg_system_extents_gone AFTER DELETE ON system_extents REFERENCING OLD TABLE AS gone FOR EACH STATEMENT EXECUTE FUNCTION pepperx_system_extents_gone();",
 
-                @"CREATE TABLE storage_jobs (
+                @"CREATE TABLE IF NOT EXISTS storage_jobs (
                     id varchar(64) PRIMARY KEY,
                     parent_job_id varchar(64) REFERENCES storage_jobs(id) ON DELETE CASCADE,
                     kind varchar(16) NOT NULL,
@@ -415,15 +415,15 @@ namespace PepperX.Core.Database.Postgresql
                     last_update_utc timestamptz NOT NULL DEFAULT now()
                 );",
                 // One extent is worked on by one job at a time, whatever the reasons.
-                @"CREATE UNIQUE INDEX ux_storage_jobs_extent ON storage_jobs (extent_id) WHERE extent_id IS NOT NULL AND state IN ('Queued', 'Running');",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_storage_jobs_extent ON storage_jobs (extent_id) WHERE extent_id IS NOT NULL AND state IN ('Queued', 'Running');",
                 // One open job for each purpose: asking again gives the one that is there.
-                @"CREATE UNIQUE INDEX ux_storage_jobs_purpose ON storage_jobs (kind, reason, COALESCE(storage_node_id, ''), COALESCE(volume_id, ''), COALESCE(container_id, ''), COALESCE(policy_id, ''), COALESCE(rebalance_plan_id, ''))
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_storage_jobs_purpose ON storage_jobs (kind, reason, COALESCE(storage_node_id, ''), COALESCE(volume_id, ''), COALESCE(container_id, ''), COALESCE(policy_id, ''), COALESCE(rebalance_plan_id, ''))
                     WHERE parent_job_id IS NULL AND state IN ('Queued', 'Running');",
-                @"CREATE INDEX ix_storage_jobs_work ON storage_jobs (priority, created_utc) WHERE extent_id IS NOT NULL AND state IN ('Queued', 'Running');",
-                @"CREATE INDEX ix_storage_jobs_parent ON storage_jobs (parent_job_id, state);",
-                @"CREATE INDEX ix_storage_jobs_created ON storage_jobs (created_utc DESC, id DESC) WHERE parent_job_id IS NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_storage_jobs_work ON storage_jobs (priority, created_utc) WHERE extent_id IS NOT NULL AND state IN ('Queued', 'Running');",
+                @"CREATE INDEX IF NOT EXISTS ix_storage_jobs_parent ON storage_jobs (parent_job_id, state);",
+                @"CREATE INDEX IF NOT EXISTS ix_storage_jobs_created ON storage_jobs (created_utc DESC, id DESC) WHERE parent_job_id IS NULL;",
 
-                @"CREATE TABLE rebalance_plans (
+                @"CREATE TABLE IF NOT EXISTS rebalance_plans (
                     id varchar(64) PRIMARY KEY,
                     state varchar(16) NOT NULL DEFAULT 'Planning',
                     tolerance_percent integer NOT NULL,
@@ -443,8 +443,8 @@ namespace PepperX.Core.Database.Postgresql
                     completed_utc timestamptz,
                     last_update_utc timestamptz NOT NULL DEFAULT now()
                 );",
-                @"CREATE UNIQUE INDEX ux_rebalance_plans_active ON rebalance_plans ((true)) WHERE state IN ('Running', 'Paused');",
-                @"CREATE TABLE rebalance_moves (
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_rebalance_plans_active ON rebalance_plans ((true)) WHERE state IN ('Running', 'Paused');",
+                @"CREATE TABLE IF NOT EXISTS rebalance_moves (
                     id varchar(64) PRIMARY KEY,
                     plan_id varchar(64) NOT NULL REFERENCES rebalance_plans(id) ON DELETE CASCADE,
                     extent_id varchar(64) NOT NULL,
@@ -460,10 +460,10 @@ namespace PepperX.Core.Database.Postgresql
                     created_utc timestamptz NOT NULL DEFAULT now(),
                     last_update_utc timestamptz NOT NULL DEFAULT now()
                 );",
-                @"CREATE INDEX ix_rebalance_moves_plan ON rebalance_moves (plan_id, state, id);",
+                @"CREATE INDEX IF NOT EXISTS ix_rebalance_moves_plan ON rebalance_moves (plan_id, state, id);",
 
                 // Files without a row, as the last comparison with each inventory found them.
-                @"CREATE TABLE orphan_shards (
+                @"CREATE TABLE IF NOT EXISTS orphan_shards (
                     storage_node_id varchar(64) NOT NULL REFERENCES storage_nodes(id) ON DELETE CASCADE,
                     volume_id varchar(64) NOT NULL,
                     extent_id varchar(64) NOT NULL,

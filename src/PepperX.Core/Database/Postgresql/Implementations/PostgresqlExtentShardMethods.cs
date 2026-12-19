@@ -70,11 +70,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<List<ExtentShard>> ReadAsync(IReadOnlyCollection<string> extentIds, CancellationToken token = default)
+        public async Task<List<ExtentShard>> ReadAsync(IReadOnlyCollection<string> extentIds, CancellationToken token = default, bool withDeleting = false)
         {
             ArgumentNullException.ThrowIfNull(extentIds);
             if (extentIds.Count == 0) return new List<ExtentShard>();
-            await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand("SELECT " + Columns + " FROM extent_shards s WHERE s.extent_id = ANY(@ids) AND s.state <> 'Deleting' ORDER BY s.extent_id, s.shard_index, s.generation;"))
+            await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand("SELECT " + Columns + " FROM extent_shards s WHERE s.extent_id = ANY(@ids)" + (withDeleting ? String.Empty : " AND s.state <> 'Deleting'") + " ORDER BY s.extent_id, s.shard_index, s.generation;"))
             {
                 cmd.Parameters.AddWithValue("ids", extentIds.ToArray());
                 return await ReadShardsAsync(cmd, token).ConfigureAwait(false);
@@ -351,6 +351,91 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<bool> AdoptAsync(IReadOnlyList<ExtentShard> shards, SystemExtent? system, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(shards);
+            if (shards.Count == 0) return false;
+            string extentId = shards[0].ExtentId;
+            ShardLayout layout = shards[0].Layout;
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT max(l.layout_version) FROM (SELECT layout_version FROM extent_shards WHERE extent_id = @id ORDER BY shard_index, generation FOR UPDATE) l;", connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("id", extentId);
+                    object? newest = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                    if (newest is int version && version > layout.LayoutVersion) return false;
+                }
+                if (system != null && !await AdoptSystemAsync(connection, tx, system, token).ConfigureAwait(false)) return false;
+
+                // Indexes without a shard get a row as well, so repair finds them.
+                List<int> indexes = new List<int>();
+                for (int i = 0; i < layout.ShardCount; i++)
+                {
+                    if (!shards.Any(shard => shard.ShardIndex == i)) indexes.Add(i);
+                }
+                foreach (ExtentShard shard in shards.Concat(indexes.Select(index => new ExtentShard
+                {
+                    ExtentId = extentId,
+                    ShardIndex = index,
+                    State = ShardStateEnum.Missing,
+                    Layout = layout,
+                    ExtentSizeBytes = shards[0].ExtentSizeBytes,
+                    ExtentSha256 = shards[0].ExtentSha256
+                })))
+                {
+                    await AdoptShardAsync(connection, tx, shard, token).ConfigureAwait(false);
+                }
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                    "UPDATE extent_shards s SET state = 'Superseded', last_update_utc = now() WHERE s.extent_id = @id AND s.state IN ('Durable', 'Missing', 'Corrupt') AND (s.layout_version < @layout OR EXISTS " +
+                    "(SELECT 1 FROM extent_shards n WHERE n.extent_id = s.extent_id AND n.layout_version = s.layout_version AND n.shard_index = s.shard_index AND n.generation > s.generation AND n.state = 'Durable')); " +
+                    "DELETE FROM orphan_shards WHERE extent_id = @id;", connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("id", extentId);
+                    cmd.Parameters.AddWithValue("layout", layout.LayoutVersion);
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                await tx.CommitAsync(token).ConfigureAwait(false);
+                return true;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task ForgetAsync(IReadOnlyList<string> extentIds, bool isLive, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(extentIds);
+            if (extentIds.Count == 0) return;
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                string[] ids = extentIds.ToArray();
+                if (!isLive)
+                {
+                    List<string> gone = new List<string>();
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT i FROM unnest(@ids) i WHERE NOT EXISTS (SELECT 1 FROM extents WHERE id = i) AND NOT EXISTS (SELECT 1 FROM extents WHERE file_extent_id = i);", connection, tx))
+                    {
+                        cmd.Parameters.AddWithValue("ids", ids);
+                        await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                        {
+                            while (await reader.ReadAsync(token).ConfigureAwait(false)) gone.Add(reader.GetString(0));
+                        }
+                    }
+                    ids = gone.ToArray();
+                }
+                // The shards go first: the triggers on the other two tables would have their files deleted.
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                    "DELETE FROM extent_shards WHERE state NOT IN ('Pending', 'Deleting') AND (extent_id = ANY(@ids) OR extent_id IN (SELECT id FROM system_extents WHERE kind = 'ExpiryRecord' AND scope = ANY(@ids))); " +
+                    "DELETE FROM system_extents WHERE kind = 'ExpiryRecord' AND scope = ANY(@ids);" +
+                    (isLive ? " DELETE FROM extent_read_leases WHERE extent_id = ANY(@ids); DELETE FROM extents WHERE id = ANY(@ids);" : String.Empty), connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("ids", ids);
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                await tx.CommitAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
         public async Task BeginSystemAsync(SystemExtent extent, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(extent);
@@ -501,6 +586,74 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         private const string _Keys = "unnest(@extents, @indexes, @generations) AS k(extent_id, shard_index, generation) WHERE s.extent_id = k.extent_id AND s.shard_index = k.shard_index AND s.generation = k.generation";
         private const string _FromKeys = "FROM " + _Keys;
+
+        private static async Task<bool> AdoptSystemAsync(NpgsqlConnection connection, NpgsqlTransaction tx, SystemExtent system, CancellationToken token)
+        {
+            // New versions must be higher than every one that was found, or the next write of a manifest would not count.
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "SELECT setval('system_extents_version_seq', @version) WHERE (SELECT last_value FROM system_extents_version_seq) < @version; " +
+                "SELECT EXISTS (SELECT 1 FROM system_extents WHERE kind = @kind AND scope = @scope AND name = @name AND state = 'Active' AND version > @version AND id <> @id);", connection, tx))
+            {
+                cmd.Parameters.AddWithValue("id", system.Id);
+                cmd.Parameters.AddWithValue("kind", system.Kind.ToString());
+                cmd.Parameters.AddWithValue("scope", system.Scope);
+                cmd.Parameters.AddWithValue("name", system.Name);
+                cmd.Parameters.AddWithValue("version", system.Version);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    await reader.NextResultAsync(token).ConfigureAwait(false);
+                    if (await reader.ReadAsync(token).ConfigureAwait(false) && reader.GetBoolean(0)) return false;
+                }
+            }
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "DELETE FROM system_extents WHERE kind = @kind AND scope = @scope AND name = @name AND state = 'Active' AND version < @version; " +
+                "INSERT INTO system_extents (id, kind, scope, name, version, state, size_bytes) VALUES (@id, @kind, @scope, @name, @version, 'Active', @size) " +
+                "ON CONFLICT (id) DO UPDATE SET state = 'Active', size_bytes = @size, last_update_utc = now();", connection, tx))
+            {
+                cmd.Parameters.AddWithValue("id", system.Id);
+                cmd.Parameters.AddWithValue("kind", system.Kind.ToString());
+                cmd.Parameters.AddWithValue("scope", system.Scope);
+                cmd.Parameters.AddWithValue("name", system.Name);
+                cmd.Parameters.AddWithValue("version", system.Version);
+                cmd.Parameters.AddWithValue("size", system.SizeBytes);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+            return true;
+        }
+
+        private static async Task AdoptShardAsync(NpgsqlConnection connection, NpgsqlTransaction tx, ExtentShard shard, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "INSERT INTO extent_shards (extent_id, shard_index, generation, state, storage_node_id, volume_id, policy_id, scheme, layout_version, shard_count, data_shards, parity_shards, " +
+                "min_write_shards, chunk_bytes, extent_size_bytes, extent_sha256, size_bytes, body_sha256) " +
+                "SELECT @id, @index, @generation, @state, @node, @volume, @policy, @scheme, @layout, @count, @data, @parity, @min, @chunk, @extent_size, @extent_sha, @size, @sha " +
+                (shard.State == ShardStateEnum.Missing ? "WHERE NOT EXISTS (SELECT 1 FROM extent_shards WHERE extent_id = @id AND shard_index = @index AND layout_version = @layout AND state IN ('Durable', 'Missing', 'Corrupt')) ON CONFLICT DO NOTHING;"
+                    : "ON CONFLICT (extent_id, shard_index, generation) DO UPDATE SET state = EXCLUDED.state, storage_node_id = EXCLUDED.storage_node_id, volume_id = EXCLUDED.volume_id, policy_id = EXCLUDED.policy_id, " +
+                    "scheme = EXCLUDED.scheme, layout_version = EXCLUDED.layout_version, shard_count = EXCLUDED.shard_count, data_shards = EXCLUDED.data_shards, parity_shards = EXCLUDED.parity_shards, " +
+                    "min_write_shards = EXCLUDED.min_write_shards, chunk_bytes = EXCLUDED.chunk_bytes, extent_size_bytes = EXCLUDED.extent_size_bytes, extent_sha256 = EXCLUDED.extent_sha256, " +
+                    "size_bytes = EXCLUDED.size_bytes, body_sha256 = EXCLUDED.body_sha256, last_update_utc = now() WHERE extent_shards.state IN ('Missing', 'Corrupt');"), connection, tx))
+            {
+                cmd.Parameters.AddWithValue("id", shard.ExtentId);
+                cmd.Parameters.AddWithValue("index", shard.ShardIndex);
+                cmd.Parameters.AddWithValue("generation", shard.Generation);
+                cmd.Parameters.AddWithValue("state", shard.State.ToString());
+                cmd.Parameters.Add(Text("node", shard.StorageNodeId));
+                cmd.Parameters.Add(Text("volume", shard.VolumeId));
+                cmd.Parameters.AddWithValue("policy", shard.Layout.PolicyId);
+                cmd.Parameters.AddWithValue("scheme", shard.Layout.Scheme.ToString());
+                cmd.Parameters.AddWithValue("layout", shard.Layout.LayoutVersion);
+                cmd.Parameters.AddWithValue("count", shard.Layout.ShardCount);
+                cmd.Parameters.AddWithValue("data", shard.Layout.DataShards);
+                cmd.Parameters.AddWithValue("parity", shard.Layout.ParityShards);
+                cmd.Parameters.AddWithValue("min", shard.Layout.MinWriteShards);
+                cmd.Parameters.AddWithValue("chunk", shard.Layout.ChunkBytes);
+                cmd.Parameters.AddWithValue("extent_size", shard.ExtentSizeBytes);
+                cmd.Parameters.Add(Digest("extent_sha", shard.ExtentSha256));
+                cmd.Parameters.AddWithValue("size", shard.SizeBytes);
+                cmd.Parameters.Add(Digest("sha", shard.BodySha256));
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
 
         private static void AddKeys(NpgsqlCommand cmd, IReadOnlyList<ExtentShard> shards)
         {

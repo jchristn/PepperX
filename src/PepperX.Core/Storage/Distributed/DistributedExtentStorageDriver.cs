@@ -80,6 +80,7 @@ namespace PepperX.Core.Storage.Distributed
             _Writer = new ExtentShardWriter(cluster, shards, logging);
             _Reader = new ExtentShardReader(cluster, shards, logging);
             _Deleter = new ShardDeleter(cluster, shards, logging);
+            _Reader.Unflushed = extentId => _Unflushed.TryGetValue(extentId, out UnflushedExtent? extent) ? extent.Outcome.ToStored() : null;
             _Repairer = new ExtentRepairer(cluster, shards, _Reader, logging);
         }
 
@@ -210,6 +211,34 @@ namespace PepperX.Core.Storage.Distributed
         public void ExtentsDeleted()
         {
             _Deleter.Wake();
+        }
+
+        /// <inheritdoc />
+        public async Task<StorageRebuildResult> RebuildAsync(bool mutate, CancellationToken token = default)
+        {
+            StorageRebuildResult result = await new ShardRebuilder(Cluster, Cluster.Db, _Logging).RunAsync(mutate, token).ConfigureAwait(false);
+            if (!mutate) return result;
+            // The other direction: rows whose files are gone.
+            InventoryComparer comparer = new InventoryComparer(Cluster.Db, () => TimeSpan.FromSeconds(Cluster.Settings.OrphanGraceSeconds), TimeSpan.Zero, _Logging);
+            foreach (TopologyNode node in Cluster.Topology.StorageNodes.Values)
+            {
+                if (node.IsReadable) await comparer.CompareAsync(node, token).ConfigureAwait(false);
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Remove the files of an extent that has no rows: those of a write that was stopped just as a storage node kept its shard.
+        /// </summary>
+        internal async Task RemoveLeftoversAsync(string extentId, CancellationToken token)
+        {
+            StorageTopology topology = Cluster.Topology;
+            int shards = topology.Policies.Values.Max(policy => Math.Max(policy.Copies ?? 0, (policy.DataShards ?? 0) + (policy.ParityShards ?? 0)));
+            foreach (TopologyNode node in topology.StorageNodes.Values)
+            {
+                if (!node.IsReadable) continue;
+                for (int i = 0; i < shards; i++) await node.Link!.Client.DeleteAsync(new ShardId(extentId, i, 1), token).ConfigureAwait(false);
+            }
         }
 
         /// <summary>

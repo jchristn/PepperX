@@ -228,6 +228,18 @@ namespace PepperX.Core.Storage
         }
 
         /// <summary>
+        /// Find again what the database should know about where extents are: after it was lost, or restored from an older copy. The default does
+        /// nothing, for a driver that keeps no such rows.
+        /// </summary>
+        /// <param name="mutate">True to write the rows, false to only look.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What was found.</returns>
+        Task<StorageRebuildResult> RebuildAsync(bool mutate, CancellationToken token = default)
+        {
+            return Task.FromResult(new StorageRebuildResult());
+        }
+
+        /// <summary>
         /// Delete only a container's manifest, leaving its extent files: used when a deleted container still has
         /// extents a backup references (D37). The default does nothing. Added in v0.2.0 with a default
         /// implementation.

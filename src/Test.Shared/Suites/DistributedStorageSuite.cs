@@ -92,13 +92,13 @@ namespace Test.Shared.Suites
                         }
                     }
                     ExtentHeader header = await cluster.Driver.ReadHeaderAsync(location, ct).ConfigureAwait(false);
-                    Check.Equal("key", header.Key, "key in the header");
+                    Check.Equal("key of " + header.ExtentId, header.Key, "key in the header");
                     Check.Equal("text/plain", header.ContentType, "content type in the header");
                     Check.Equal((long)size, header.SizeBytes, "size in the header");
                     await using (ExtentPayloadStream whole = await cluster.Driver.OpenReadAsync(location, false, ct).ConfigureAwait(false))
                     await using (ExtentPayloadStream range = await cluster.Driver.OpenReadRangeAsync(location, size / 2, 1, ct).ConfigureAwait(false))
                     {
-                        Check.Equal("key", whole.Header.Key, "key of an opened extent");
+                        Check.Equal("key of " + whole.Header.ExtentId, whole.Header.Key, "key of an opened extent");
                         Check.Equal("text/plain", range.Header.ContentType, "content type of an opened range");
                     }
                 }
@@ -242,6 +242,7 @@ namespace Test.Shared.Suites
             {
                 List<string> locations = new List<string>();
                 for (int i = 0; i < 20; i++) locations.Add(await cluster.WriteAsync(Encoding.UTF8.GetBytes("value " + i), ct, true).ConfigureAwait(false));
+                Check.Equal("value 7", Encoding.UTF8.GetString(await cluster.ReadAsync(locations[7], ct).ConfigureAwait(false)), "the transaction that wrote it reads it before it is confirmed");
                 Check.True((await cluster.ShardsAsync(locations[0], ct).ConfigureAwait(false)).TrueForAll(shard => shard.State == ShardStateEnum.Pending), "shards before the flush");
                 await cluster.Driver.FlushAsync(locations, ct).ConfigureAwait(false);
                 for (int i = 0; i < 20; i++)

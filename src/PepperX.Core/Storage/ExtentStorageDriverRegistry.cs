@@ -114,6 +114,9 @@ namespace PepperX.Core.Storage
         public Task<ExtentPayloadStream> OpenReadRangeAsync(string location, long offset, long count, CancellationToken token = default) => _Write.OpenReadRangeAsync(location, offset, count, token);
 
         /// <inheritdoc />
+        public Task<StorageRebuildResult> RebuildAsync(bool mutate, CancellationToken token = default) => _Write.RebuildAsync(mutate, token);
+
+        /// <inheritdoc />
         public bool DeletesWithRow => _Write.DeletesWithRow;
 
         /// <inheritdoc />

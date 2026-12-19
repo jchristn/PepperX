@@ -85,7 +85,9 @@ namespace Test.Shared
         /// <returns>Driver. The caller disposes it.</returns>
         public static async Task<DistributedExtentStorageDriver> StartDriverAsync(IMetadataDatabaseDriver db, string root, string nodeId, DistributedStorageSettings? settings = null, CancellationToken token = default)
         {
-            StorageNodeService service = await ServiceOfAsync(root, token).ConfigureAwait(false);
+            StorageNodeHarness? shared;
+            lock (_Lock) _Shared.TryGetValue(root, out shared);
+            IStorageNodeClient client = shared != null ? shared.NewHttpClient(shared.Service.StorageNodeId, StorageNodeHarness.ClusterKey) : new InProcessStorageNodeClient(await ServiceOfAsync(root, token).ConfigureAwait(false));
             lock (_Lock)
             {
                 if (!_Databases.TryGetValue(root, out List<IMetadataDatabaseDriver>? databases)) _Databases[root] = databases = new List<IMetadataDatabaseDriver>();
@@ -94,7 +96,7 @@ namespace Test.Shared
             DistributedStorageSettings resolved = settings ?? new DistributedStorageSettings();
             // The health of a storage node in this process does not change, and thousands of stacks share one database.
             resolved.StorageNodeHealthIntervalSeconds = 60;
-            StorageCluster cluster = new StorageCluster(db, resolved, nodeId, null, new IStorageNodeClient[] { new InProcessStorageNodeClient(service) });
+            StorageCluster cluster = new StorageCluster(db, resolved, nodeId, null, new IStorageNodeClient[] { client });
             DistributedExtentStorageDriver driver = new DistributedExtentStorageDriver(cluster, db.Shards!);
             await driver.InitializeAsync(token).ConfigureAwait(false);
             return driver;
@@ -161,6 +163,17 @@ namespace Test.Shared
                 }
             }
             service.Dispose();
+        }
+
+        /// <summary>
+        /// Stop the storage node of a root, so another process can open its volume. The next driver starts it again.
+        /// </summary>
+        /// <param name="root">Root directory.</param>
+        public static void Close(string root)
+        {
+            StorageNodeService? service;
+            lock (_Lock) _Services.Remove(root, out service);
+            service?.Dispose();
         }
 
         private static bool IsSystem(string path)
