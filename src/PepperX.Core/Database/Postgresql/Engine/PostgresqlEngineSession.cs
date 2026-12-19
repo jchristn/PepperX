@@ -82,6 +82,8 @@ namespace PepperX.Core.Database.Postgresql
         private readonly HashSet<string> _CommandSweeps = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<Extent> _Tombs = new List<Extent>();
         private readonly HashSet<string> _Sweeps = new HashSet<string>(StringComparer.Ordinal);
+        private readonly SortedDictionary<string, HashSet<string>> _FlushedIndexes = new SortedDictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<string>> _CommandFlushedIndexes = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         private int _ReadBacks = 0;
         private bool _IsPublished = false;
         private readonly List<StagedObjectWrite> _Staged = new List<StagedObjectWrite>();
@@ -409,6 +411,16 @@ namespace PepperX.Core.Database.Postgresql
             _AfterCommit.AddRange(_CommandAfterCommit);
             _Tombs.AddRange(_CommandTombs);
             _Sweeps.UnionWith(_CommandSweeps);
+            foreach (KeyValuePair<string, List<string>> flushed in _CommandFlushedIndexes)
+            {
+                HashSet<string>? ids;
+                if (!_FlushedIndexes.TryGetValue(flushed.Key, out ids))
+                {
+                    ids = new HashSet<string>(StringComparer.Ordinal);
+                    _FlushedIndexes[flushed.Key] = ids;
+                }
+                ids.UnionWith(flushed.Value);
+            }
             _Staged.AddRange(_CommandStaged);
             _Superseded.UnionWith(_CommandSuperseded);
             foreach (KeyValuePair<string, long[]> kv in _CounterDeltas)
@@ -458,6 +470,10 @@ namespace PepperX.Core.Database.Postgresql
         internal async Task SettleAsync(CancellationToken token)
         {
             await FlushStagedAsync(token).ConfigureAwait(false);
+            foreach (KeyValuePair<string, HashSet<string>> flushed in _FlushedIndexes)
+            {
+                await PostgresqlSearchOperations.DropFlushedAsync(Connection, Transaction, flushed.Key, flushed.Value, token).ConfigureAwait(false);
+            }
             await FlushCountersAsync(token).ConfigureAwait(false);
         }
 
@@ -1701,6 +1717,7 @@ namespace PepperX.Core.Database.Postgresql
             _CommandAfterCommit.Clear();
             _CommandTombs.Clear();
             _CommandSweeps.Clear();
+            _CommandFlushedIndexes.Clear();
             _CommandStaged.Clear();
             _CommandSuperseded.Clear();
             _CreatedIds.Clear();
@@ -1777,6 +1794,29 @@ namespace PepperX.Core.Database.Postgresql
             }
 
             return prior;
+        }
+
+        /// <summary>
+        /// Note the indexes that a flush in this transaction drops. They go just before the commit, or at the next <c>FT.*</c> command.
+        /// </summary>
+        /// <param name="containerId">Container id.</param>
+        /// <param name="ids">Index ids.</param>
+        internal void NoteFlushedIndexes(string containerId, List<string> ids)
+        {
+            if (ids.Count > 0) _CommandFlushedIndexes[containerId] = ids;
+        }
+
+        /// <summary>
+        /// Take over the dropping of the indexes that a flush in this transaction left.
+        /// </summary>
+        /// <param name="containerId">Container id.</param>
+        /// <returns>Index ids, or null when there are none.</returns>
+        internal IReadOnlyCollection<string>? TakeFlushedIndexes(string containerId)
+        {
+            HashSet<string>? ids;
+            if (!_FlushedIndexes.TryGetValue(containerId, out ids)) return null;
+            _FlushedIndexes.Remove(containerId);
+            return ids;
         }
 
         /// <summary>

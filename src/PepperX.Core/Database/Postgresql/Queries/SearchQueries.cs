@@ -36,7 +36,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// creation (text, or null for an index created before it was kept).
         /// </summary>
         internal const string ListIndexes =
-            "SELECT id, name, definition::text, aliases, created_snapshot FROM search_indexes WHERE container_id = @c ORDER BY created_utc, name;";
+            "SELECT id, name, definition::text, aliases, created_version FROM search_indexes WHERE container_id = @c ORDER BY created_utc, name;";
 
         /// <summary>
         /// Wait until no writer of a container is committing without seeing its indexes, and keep them out until this transaction
@@ -45,12 +45,16 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string LockCreation = "SELECT pg_advisory_xact_lock(1349552211, hashtext(@c));";
 
         /// <summary>
-        /// Take the lock that keeps an index of a container from being created until this transaction ends, and if the container has
-        /// none, name it in <c>pepperx.search_none</c>, so that the transaction's changes there are not queued for the change log
-        /// (<c>FLUSHDB</c>). Parameter <c>@c</c>.
+        /// Keep an index of a container from being created until this transaction ends. Take it before any row of the catalog:
+        /// <c>FT.CREATE</c> does too, so the two cannot wait for each other. Parameter <c>@c</c>.
+        /// </summary>
+        internal const string HoldCreation = "SELECT pg_advisory_xact_lock_shared(1349552211, hashtext(@c)); ";
+
+        /// <summary>
+        /// If a container has no index, name it in <c>pepperx.search_none</c>, so that the transaction's changes there are not queued
+        /// for the change log (<c>FLUSHDB</c>). Only with <see cref="HoldCreation"/>. Parameter <c>@c</c>.
         /// </summary>
         internal const string QuietContainer =
-            "SELECT pg_advisory_xact_lock_shared(1349552211, hashtext(@c)); " +
             "SELECT set_config('pepperx.search_none', COALESCE(current_setting('pepperx.search_none', true), '') || ' ' || @c || ' ', true) " +
             "WHERE NOT EXISTS (SELECT 1 FROM search_indexes WHERE container_id = @c) AND current_setting('transaction_isolation') = 'read committed';";
 
@@ -62,23 +66,28 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "SELECT set_config('pepperx.search_quiet', COALESCE(current_setting('pepperx.search_quiet', true), '') || ' ' || @id || ':' || @v::text || ' ', true);";
 
         /// <summary>
-        /// Create an index, with the snapshot it is created in and its first document id: the documents it covers then (with
+        /// Create an index, with its first document id: the documents it covers then (with
         /// <c>SKIPINITIALSCAN</c> none), less the writes the change log counts for
         /// them already. Parameters <c>@id</c>, <c>@c</c>, <c>@name</c>, <c>@def</c> (jsonb text), <c>@t</c> value type, <c>@p</c>
         /// prefixes (bytea[]), <c>@lo</c> and <c>@hi</c> their key ranges (bytea[], a null bound when the prefix is all 0xFF, so that
-        /// only the covered keys are read while the lock is held), <c>@skip</c>. Returns the snapshot (text).
+        /// only the covered keys are read while the lock is held), <c>@skip</c>. Then <see cref="SetCreatedVersion"/>.
         /// </summary>
         internal const string InsertIndex =
-            "WITH s AS (SELECT pg_current_snapshot() AS x, now() AS t), " +
-            "docs AS (SELECT count(*) AS n FROM (" +
+            "WITH docs AS (SELECT count(*) AS n FROM (" +
             "SELECT e.id FROM extents e WHERE cardinality(@p::bytea[]) = 0 AND e.container_id = @c AND " + Counted + " " +
             "UNION SELECT e.id FROM unnest(@lo::bytea[], @hi::bytea[]) r(lo, hi) JOIN extents e ON e.container_id = @c AND e.state = 'Active' " +
             "AND e.object_key >= r.lo AND e.object_key < r.hi WHERE " + Counted + " " +
             "UNION SELECT e.id FROM unnest(@lo::bytea[], @hi::bytea[]) r(lo, hi) JOIN extents e ON e.container_id = @c AND e.state = 'Active' " +
             "AND e.object_key >= r.lo WHERE r.hi IS NULL AND " + Counted + ") d), " +
             "logged AS (SELECT COALESCE(sum(g.writes), 0) AS n FROM search_changes g WHERE g.container_id = @c AND g.value_type = @t AND " + ChangePrefixMatch + ") " +
-            "INSERT INTO search_indexes (id, container_id, name, definition, state, target, prefixes, created_snapshot, doc_base, created_utc, skip_scan) " +
-            "SELECT @id, @c, @name, @def::jsonb, 'Ready', @t, @p, s.x::text, docs.n - logged.n, s.t, @skip FROM s, docs, logged RETURNING created_snapshot;";
+            "INSERT INTO search_indexes (id, container_id, name, definition, state, target, prefixes, doc_base, created_utc, skip_scan) " +
+            "SELECT @id, @c, @name, @def::jsonb, 'Ready', @t, @p, docs.n - logged.n, now(), @skip FROM docs, logged;";
+
+        /// <summary>
+        /// Note the catalog version that the creation of an index gave its container (<see cref="BumpCatalog"/>). Parameters <c>@id</c>,
+        /// <c>@v</c>.
+        /// </summary>
+        internal const string SetCreatedVersion = "UPDATE search_indexes SET created_version = @v WHERE id = @id;";
 
         /// <summary>
         /// Replace an index's definition. Parameters <c>@id</c>, <c>@def</c>.
@@ -111,6 +120,16 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// Drop an index. Parameter <c>@id</c>.
         /// </summary>
         internal const string DeleteIndex = "DELETE FROM search_indexes WHERE id = @id;";
+
+        /// <summary>
+        /// The ids of a container's indexes. Parameter <c>@c</c>.
+        /// </summary>
+        internal const string ListIndexIds = "SELECT id FROM search_indexes WHERE container_id = @c;";
+
+        /// <summary>
+        /// Drop indexes by id. Parameter <c>@ids</c> text[].
+        /// </summary>
+        internal const string DeleteIndexes = "DELETE FROM search_indexes WHERE id = ANY(@ids);";
 
         /// <summary>
         /// Drop every index of a container (<c>FLUSHDB</c>). Parameter <c>@c</c>.
@@ -157,13 +176,32 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <summary>
         /// Keys whose change was not visible in a snapshot: of the transactions that were open in it or began after it. Each change is
         /// seen once by a node that moves from snapshot to snapshot. Parameters <c>@c</c>, <c>@x</c> (the snapshot's text), and <c>@cs</c>
-        /// the creation snapshot of an index created with <c>SKIPINITIALSCAN</c> (else null). Returns the key, and whether the index holds
+        /// the creation version of an index created with <c>SKIPINITIALSCAN</c> (else null). Returns the key, and whether the index holds
         /// it: always, or for such an index, when a write after its creation indexed the key.
         /// </summary>
         internal const string ChangesSince =
-            "SELECT object_key, (@cs::text IS NULL OR (indexed_xid IS NOT NULL AND NOT pg_visible_in_snapshot(indexed_xid, @cs::text::pg_snapshot))) " +
+            "SELECT object_key, (@cs::bigint IS NULL OR COALESCE(indexed_version >= @cs, false)) " +
             "FROM search_changes WHERE container_id = @c AND (xid >= pg_snapshot_xmax(@x::pg_snapshot) " +
             "OR xid = ANY(ARRAY(SELECT pg_snapshot_xip(@x::pg_snapshot)))) ORDER BY xid, object_key;";
+
+        /// <summary>
+        /// Whether the change log has rows of transactions that this cluster has not reached yet, so of another cluster. Reads one row for
+        /// each container. No parameters.
+        /// </summary>
+        internal const string HasForeignChanges =
+            "SELECT EXISTS (SELECT 1 FROM containers c CROSS JOIN LATERAL (SELECT g.xid FROM search_changes g WHERE g.container_id = c.id ORDER BY g.xid DESC LIMIT 1) m " +
+            "WHERE m.xid >= pg_snapshot_xmax(pg_current_snapshot()));";
+
+        /// <summary>
+        /// Keep writers of the change log out until the transaction ends. Readers go on. No parameters.
+        /// </summary>
+        internal const string LockChanges = "LOCK TABLE search_changes IN SHARE ROW EXCLUSIVE MODE;";
+
+        /// <summary>
+        /// Give the rows of <see cref="HasForeignChanges"/> to this transaction. Only with <see cref="LockChanges"/>. No parameters.
+        /// </summary>
+        internal const string RenumberForeignChanges =
+            "UPDATE search_changes SET xid = pg_current_xact_id() WHERE xid >= pg_snapshot_xmax(pg_current_snapshot());";
 
         /// <summary>
         /// Forget changes older than a retention, and add the writes they counted to the indexes that cover them, in one statement, so that
@@ -171,9 +209,8 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// row is how every node knows the index holds it. Parameter <c>@s</c> seconds.
         /// </summary>
         internal const string PruneChanges =
-            "WITH gone AS (DELETE FROM search_changes g WHERE g.changed_utc < now() - make_interval(secs => @s) AND NOT (g.indexed_xid IS NOT NULL " +
-            "AND EXISTS (SELECT 1 FROM search_indexes k WHERE k.container_id = g.container_id AND k.skip_scan AND k.created_snapshot IS NOT NULL " +
-            "AND NOT pg_visible_in_snapshot(g.indexed_xid, k.created_snapshot::pg_snapshot)) " +
+            "WITH gone AS (DELETE FROM search_changes g WHERE g.changed_utc < now() - make_interval(secs => @s) AND NOT (g.indexed_version IS NOT NULL " +
+            "AND EXISTS (SELECT 1 FROM search_indexes k WHERE k.container_id = g.container_id AND k.skip_scan AND g.indexed_version >= k.created_version) " +
             "AND EXISTS (SELECT 1 FROM extents e WHERE e.container_id = g.container_id AND e.object_key = g.object_key AND e.state = 'Active')) " +
             "RETURNING g.container_id, g.object_key, g.writes, g.value_type), " +
             "folded AS (SELECT i.id, sum(g.writes) AS n FROM gone g JOIN search_indexes i ON i.container_id = g.container_id AND i.target = g.value_type " +
@@ -192,12 +229,12 @@ namespace PepperX.Core.Database.Postgresql.Queries
 
         /// <summary>
         /// As <see cref="ScanKeys"/>, for an index created with <c>SKIPINITIALSCAN</c>: the keys that a write after its creation indexed
-        /// (one not visible in the creation snapshot). Parameters as <see cref="ScanKeys"/>, and <c>@x</c> the creation snapshot.
+        /// (its mark is not below the creation version). Parameters as <see cref="ScanKeys"/>, and <c>@x</c> the creation version.
         /// </summary>
         internal const string ScanKeysSince =
             "SELECT e.id, e.object_key FROM extents e JOIN search_changes g ON g.container_id = e.container_id AND g.object_key = e.object_key " +
             "WHERE e.container_id = @c AND e.state = 'Active' AND e.value_type = @t AND e.object_key >= @lo AND (@hi IS NULL OR e.object_key < @hi) " +
-            "AND (e.expires_utc IS NULL OR e.expires_utc > now()) AND g.indexed_xid IS NOT NULL AND NOT pg_visible_in_snapshot(g.indexed_xid, @x::pg_snapshot) " +
+            "AND (e.expires_utc IS NULL OR e.expires_utc > now()) AND g.indexed_version >= @x " +
             "ORDER BY e.last_update_utc, e.object_key;";
 
         /// <summary>

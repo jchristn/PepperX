@@ -38,7 +38,7 @@ that date. A second publication later the same day brought the durability work (
 Durable nodes that crashed under their first load (under Fixed). The images were published again on 2026-12-17, twice, with security fixes for
 PepperX.Warden (first entries under Security) and a fix for nodes that could stop answering, without a settings or schema change.
 Everyone who runs Warden should pull them. They were republished a third time on 2026-12-18 with fixes for Durable mode: rebuilds from
-files, large flushes, and search (first entries under Fixed). These images change the schema (migrations 14 and 15), so stop every
+files, large flushes, and search (first entries under Fixed). These images change the schema (migrations 14 to 16), so stop every
 Durable node before you start one on them. If you run earlier images, pull again and read the upgrade notes. The
 release is alpha.
 
@@ -58,12 +58,13 @@ release is alpha.
   `container_counters`, so SQL of your own that reads the columns of `containers` sees only part of the count; read
   it through the API instead. **Upgrade all nodes together:** a node without migration 10 that keeps running against
   the upgraded database reports wrong counts.
-- **Schema migrations 14 ("Search changes logged at commit") and 15 ("Search changes: indexing writes, any isolation,
-  flushes") run at startup** with the images of 2026-12-18. They add columns to the search tables and replace the triggers that log
+- **Schema migrations 14 ("Search changes logged at commit"), 15 ("Search changes: indexing writes, any isolation, flushes"), and 16
+  ("Search changes: marks that survive a move to another cluster") run at startup** with the images of 2026-12-18. They change columns of
+  the search tables and replace the triggers that log
   changes for search. **Stop every Durable node first.** A node of the new images that starts while an older node writes can exit with
   `deadlock detected`; nothing is changed then, and it starts once the older nodes are stopped.
 - **`schema_migrations` goes from 10 to 14. That is intended**: 11 to 13 belong to 0.4.0, which adds them when it opens the database.
-- **Do not run an earlier 0.3.0 image on the database after migrations 14 and 15.** It starts, and reads and writes data and ordinary
+- **Do not run an earlier 0.3.0 image on the database after migrations 14 to 16.** It starts, and reads and writes data and ordinary
   search indexes correctly, but it removes change-log rows that the new images need: `SKIPINITIALSCAN` indexes lose keys, and
   `FT.INFO` `max_doc_id` becomes too low. If it happened, stop the older nodes and create the affected indexes again.
 - **Search indexes created by earlier images keep working.** Their `max_doc_id` is still counted by each node on its own; create
@@ -1023,6 +1024,10 @@ The first eight entries came with the images of 2026-12-18; earlier 0.3.0 images
   only the keys its prefixes cover. Each change is applied once, so `FT.INFO` `max_doc_id` is the same on every node and no longer
   grows by itself. `hash_indexing_failures` counts the documents that fail now. A field that expires during a search no longer removes
   the whole document.
+- Durable: `FT.CREATE` after `FLUSHDB` or `FLUSHALL` in one `MULTI` no longer waits for itself until it times out.
+- Durable: `RENAME`, `RENAMENX`, and `MOVE` onto a key that has expired but was not removed yet no longer fail with `23505`.
+- Memory mode: an index whose `FT.CREATE` ran inside `MULTI` before any other search command now follows later writes and flushes.
+- Durable search: `SKIPINITIALSCAN` indexes keep their keys when the database is dumped and restored into another PostgreSQL cluster.
 - Durable search: `FLUSHDB` writes no search changes for a container without an index. The `HDEL` that empties a hash and `HPERSIST`
   take no `max_doc_id`, as in Redis. `SKIPINITIALSCAN` is honoured on every node and after a restart: such an index holds only keys
   written after it was created, also after `EXPIRE`, `PERSIST`, or `HPERSIST` of older keys. `FT.ALIASADD`, `FT.ALIASUPDATE`, and `FT.ALIASDEL` can no longer be lost when the index list is

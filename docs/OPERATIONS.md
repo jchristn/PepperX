@@ -317,11 +317,12 @@ older node does not know the newer data, and would serve it incorrectly.
 
 ### Upgrading to 0.3.0
 
-0.3.0 brings five schema migrations: 8 ("Object versioning"), 9 ("Object attributes", the S3 user
+0.3.0 brings six schema migrations: 8 ("Object versioning"), 9 ("Object attributes", the S3 user
 metadata, content headers, checksum, and multipart part layout of each object), 10 ("Container counter
-slots"), 14 ("Search changes logged at commit"), and 15 ("Search changes: indexing writes, any isolation, flushes"). The numbers 11 to 13
+slots"), 14 ("Search changes logged at commit"), 15 ("Search changes: indexing writes, any isolation, flushes"), and 16 ("Search
+changes: marks that survive a move to another cluster"). The numbers 11 to 13
 belong to 0.4.0, so the gap is intended; 0.4.0 adds them later. They run when the first 0.3.0 node starts. 8 to 10 only add columns and
-tables; 14 and 15 add columns to the search catalog and change log and replace the change-log triggers. Every existing container comes up
+tables; 14 to 16 change columns of the search catalog and change log and replace the change-log triggers. Every existing container comes up
 unversioned, and every existing object reads as version `null` with empty attributes. Coming from
 0.2.0, migration 8 fills `version_seq` for every existing row, so the first start on a large database
 takes longer than usual.
@@ -329,16 +330,24 @@ takes longer than usual.
 The `v0.3.0` images were first published on 2026-12-11 with migration 8 only, and republished on
 2026-12-13 with migration 9 as well, and twice on 2026-12-16: first with fixes, then with migration 10 and
 the fix for Durable nodes that crashed under their first load. The publication of 2026-12-17 adds security fixes for PepperX.Warden and
-no migration. The publication of 2026-12-18 adds migrations 14 and 15.
+no migration. The publication of 2026-12-18 adds migrations 14 to 16.
 The tag did not change, so `docker compose pull` fetches the new
 images with `PEPPERX_VERSION` still at `v0.3.0`, and a node that has not been recreated since keeps
-running the old one. Check that `schema_migrations` lists versions 10, 14, and 15.
+running the old one. Check that `schema_migrations` lists versions 10, 14, 15, and 16.
 
 **Stop every node before the first one starts on the images of 2026-12-18.** Migration 14 needs the `extents` table for itself. While an
 older node writes, the new node can exit with `deadlock detected`; the migration is then rolled back. Afterwards, do not start an earlier
 `v0.3.0` image on the database. It reads and writes data and ordinary search indexes correctly, but it removes change-log
 rows that the new images need: `SKIPINITIALSCAN` indexes lose keys, and `FT.INFO` `max_doc_id` becomes too low. Those
 indexes must then be created again.
+
+Migrations 14 and 16 also wait for every open transaction that has read `extents`, such as a running `pg_dump` or an open `psql` session. After
+30 seconds the new node gives up and exits, and the migration is rolled back. Start the node again once that transaction has ended.
+
+**Create some `SKIPINITIALSCAN` indexes again.** Migration 16 keeps what each index holds, but it cannot bring back what was lost before.
+That concerns an index on a database that an unreleased 0.4.0 build of before 2026-12-18 has opened, and one that was moved to another
+PostgreSQL cluster with `pg_dump` while it had migration 15 but not 16. `FT.DROPINDEX` it and create it again. From migration 16 on, such
+a move loses nothing. Stop every node while you replace the database under them.
 
 **Write in `READ COMMITTED`.** The search change log relies on it. Leave PostgreSQL's `default_transaction_isolation` at
 `read committed` (the default) for the PepperX database. PepperX sets it explicitly for RESP commands and `MULTI`; its other
@@ -351,7 +360,7 @@ the 2026-12-11 `v0.3.0` images included, starts against the upgraded database wi
 knows nothing of the new fields. If it updates an object's tags or metadata, it writes the object back
 without its user metadata, content headers, checksum, and part layout, and they are gone. Recreate
 every node on the new image before any client relies on those fields. From 0.2.0 or 0.1.x the
-procedure is the same, and the first node runs every migration the database lacks: 8, 9, 10, 14, and 15
+procedure is the same, and the first node runs every migration the database lacks: 8, 9, 10, and 14 to 16
 from 0.2.0, and 7 as well from 0.1.x.
 
 There is no downgrade. An earlier `v0.3.0` image still starts against the migrated database, but it
@@ -550,6 +559,7 @@ stopped and started, while the stack scales from 2 to 3 nodes, and during `rolli
 | Warden answers `401` to a valid token on some requests, or to every token after a restart | The replicas have different `Auth.TokenEncryptionKey` values, or the key changed | Give every replica the same key; keep the old one in `auth.previousTokenEncryptionKeys` while rotating |
 | Warden readiness reports `0 of N nodes healthy` | The replica cannot reach the nodes at `backend.nodeHostname` | `docker compose -f compose.warden.yaml logs node`, then check the host name and ports in `warden/warden.json` |
 | Every Warden password sign-in answers `400` | `x-password` and `x-secret-key` are refused without TLS | Put TLS on the edge and set `security.allowSecretsWithoutTls` (the stack sets it), or sign in with a token or a signed request |
+| `FLUSHDB` or `FLUSHALL` answers `ERR 40P01: deadlock detected` | Other clients wrote several keys of the database at once, or it has a search index; the flush was run four times and lost each time. Nothing was flushed | Send it again, or pause the writers first |
 | PostgreSQL `too many clients` | Nodes × `Database.MaxPoolSize` exceeds `max_connections` | Lower the pool size or raise `max_connections` |
 
 ---

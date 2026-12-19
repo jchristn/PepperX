@@ -199,7 +199,9 @@ namespace PepperX.Core.Database.Postgresql
                 // opens this database. 14 and 15 are the same here and there, so they must keep their numbers and their SQL.
                 new SchemaMigration(14, "Search changes logged at commit", SearchChangesAtCommit()),
 
-                new SchemaMigration(15, "Search changes: indexing writes, any isolation, flushes", SearchIndexingWrites())
+                new SchemaMigration(15, "Search changes: indexing writes, any isolation, flushes", SearchIndexingWrites()),
+                // After a dump and restore into another cluster, transaction ids start again and say nothing about the marks of before.
+                new SchemaMigration(16, "Search changes: marks that survive a move to another cluster", SearchVersionMarks())
             };
         }
 
@@ -970,6 +972,126 @@ namespace PepperX.Core.Database.Postgresql
                             VALUES (OLD.container_id, OLD.object_key, pg_current_xact_id(), now(), 0, OLD.value_type)
                             ON CONFLICT (container_id, object_key) DO UPDATE SET xid = EXCLUDED.xid, changed_utc = EXCLUDED.changed_utc,
                                 indexed_xid = CASE WHEN TG_OP = 'UPDATE' THEN NULL ELSE search_changes.indexed_xid END;
+                        END IF;
+                    END IF;
+                    RETURN NULL;
+                END;
+                $$;",
+                @"DROP TRIGGER IF EXISTS trg_extents_search_commit_insert ON extents;",
+                @"DROP TRIGGER IF EXISTS trg_extents_search_commit_delete ON extents;",
+                @"DROP TRIGGER IF EXISTS trg_extents_search_commit_update ON extents;",
+                @"CREATE CONSTRAINT TRIGGER trg_extents_search_commit_insert AFTER INSERT ON extents DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+                    WHEN (NEW.value_type IN (1, 6) AND strpos(COALESCE(current_setting('pepperx.search_none', true), ''), ' ' || NEW.container_id || ' ') = 0)
+                    EXECUTE FUNCTION pepperx_search_log();",
+                @"CREATE CONSTRAINT TRIGGER trg_extents_search_commit_delete AFTER DELETE ON extents DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+                    WHEN (OLD.value_type IN (1, 6) AND strpos(COALESCE(current_setting('pepperx.search_none', true), ''), ' ' || OLD.container_id || ' ') = 0)
+                    EXECUTE FUNCTION pepperx_search_log();",
+                @"CREATE CONSTRAINT TRIGGER trg_extents_search_commit_update AFTER UPDATE OF state, version, object_key, container_id, expires_utc, value_type ON extents
+                    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+                    WHEN ((OLD.value_type IN (1, 6) OR NEW.value_type IN (1, 6))
+                        AND (strpos(COALESCE(current_setting('pepperx.search_none', true), ''), ' ' || NEW.container_id || ' ') = 0
+                            OR strpos(COALESCE(current_setting('pepperx.search_none', true), ''), ' ' || OLD.container_id || ' ') = 0))
+                    EXECUTE FUNCTION pepperx_search_log();"
+            };
+        }
+
+        // The marks of SKIPINITIALSCAN as catalog versions, which a dump carries along, in place of transaction ids, which are those of one
+        // cluster. An index has the version its creation gave the container's catalog (created_version), and a logged key the version its
+        // last indexing write saw (indexed_version). The index holds the key when indexed_version >= created_version.
+        //
+        // Why a write that commits after FT.CREATE never has a lower mark than the index:
+        // - FT.CREATE holds the container's creation lock exclusively until it has committed. A READ COMMITTED write takes the lock shared
+        //   in its trigger, at its commit, and holds it until it has committed. So one of the two commits before the other takes the lock.
+        // - Each statement of a trigger has a snapshot of its own. If FT.CREATE was first, the statement after the lock sees its version,
+        //   which only ever rises: the mark is at least the index's. How long ago the write began does not matter.
+        // - If the write was first, it committed before FT.CREATE did: the key was there already, and a lower mark is right.
+        // - A REPEATABLE READ or SERIALIZABLE write sees the catalog as of its first statement, and takes no lock. Its mark is lower only
+        //   if that statement ran before FT.CREATE committed, so before FT.CREATE answered. Then the two ran at the same time, and the
+        //   write counts as the first. Such transactions (backups, object writes, the sweeper, when the server's default is not READ
+        //   COMMITTED) serve one request each. RESP commands, which can join an open transaction, are always READ COMMITTED.
+        // - A mark never falls while the key lives (GREATEST), whatever order the writes of a key log in.
+        //
+        // The marks there are become versions that give each index the same keys. An index created later sees at least what an earlier one
+        // saw, so in the order of their snapshots each key belongs to the first few: its mark is the last index that holds it. The versions
+        // end at the catalog's present one, so every later index and write comes after them. Both forms of migration 15 left these columns.
+        private static List<string> SearchVersionMarks()
+        {
+            return new List<string>
+            {
+                // In the order in which writers take them, and first, so that nothing here waits while it holds something they need.
+                @"LOCK TABLE extents, search_indexes, search_catalog, search_changes IN ACCESS EXCLUSIVE MODE;",
+                @"ALTER TABLE search_indexes ADD COLUMN IF NOT EXISTS created_version bigint;",
+                @"ALTER TABLE search_changes ADD COLUMN IF NOT EXISTS indexed_version bigint;",
+                @"WITH ranked AS (
+                    SELECT i.id, COALESCE(c.version, 0) - count(*) OVER (PARTITION BY i.container_id) + row_number() OVER (PARTITION BY i.container_id
+                        ORDER BY pg_snapshot_xmax(i.created_snapshot::pg_snapshot),
+                            (SELECT count(*) FROM pg_snapshot_xip(i.created_snapshot::pg_snapshot)) DESC, i.created_utc, i.id) AS v
+                    FROM search_indexes i LEFT JOIN search_catalog c ON c.container_id = i.container_id WHERE i.created_snapshot IS NOT NULL)
+                UPDATE search_indexes i SET created_version = r.v FROM ranked r WHERE r.id = i.id AND i.created_version IS NULL;",
+                @"UPDATE search_changes g SET indexed_version = (SELECT max(i.created_version) FROM search_indexes i WHERE i.container_id = g.container_id
+                    AND i.created_snapshot IS NOT NULL AND NOT pg_visible_in_snapshot(g.indexed_xid, i.created_snapshot::pg_snapshot))
+                WHERE g.indexed_xid IS NOT NULL AND g.indexed_version IS NULL;",
+                @"ALTER TABLE search_indexes DROP COLUMN created_snapshot;",
+                @"ALTER TABLE search_changes DROP COLUMN indexed_xid;",
+                @"CREATE OR REPLACE FUNCTION pepperx_search_indexed(c varchar) RETURNS boolean LANGUAGE plpgsql AS $$
+                DECLARE
+                    none text := COALESCE(current_setting('pepperx.search_none', true), '');
+                BEGIN
+                    IF strpos(none, ' ' || c || ' ') > 0 THEN
+                        RETURN false;
+                    END IF;
+                    IF current_setting('transaction_isolation') <> 'read committed' THEN
+                        RETURN true;
+                    END IF;
+                    PERFORM pg_advisory_xact_lock_shared(1349552211, hashtext(c));
+                    IF EXISTS (SELECT 1 FROM search_indexes WHERE container_id = c) THEN
+                        RETURN true;
+                    END IF;
+                    PERFORM set_config('pepperx.search_none', none || ' ' || c || ' ', true);
+                    RETURN false;
+                END;
+                $$;",
+                @"CREATE OR REPLACE FUNCTION pepperx_search_log() RETURNS trigger LANGUAGE plpgsql AS $$
+                DECLARE
+                    counted bigint := 0;
+                    indexed boolean := false;
+                BEGIN
+                    -- Snapshot files, noncurrent versions, and deleted values have rows with the same key. Only the live row is indexed.
+                    IF (TG_OP = 'INSERT' AND NEW.state <> 'Active') OR (TG_OP = 'UPDATE' AND OLD.state <> 'Active' AND NEW.state <> 'Active') THEN
+                        RETURN NULL;
+                    END IF;
+                    -- A row that becomes live is a new value of the key: of a command, of a backup, or of an earlier version.
+                    IF TG_OP = 'INSERT' THEN
+                        indexed := true;
+                    ELSIF TG_OP = 'UPDATE' THEN
+                        indexed := OLD.state <> 'Active';
+                    END IF;
+                    IF TG_OP = 'INSERT' OR TG_OP = 'UPDATE' THEN
+                        IF pepperx_search_indexed(NEW.container_id) THEN
+                            -- A command that changes a live value bumps its version once; one that creates it inserts the row and
+                            -- then bumps it. A change of the expiry alone (EXPIRE, PERSIST), the change that empties a hash, and a
+                            -- change the session named quiet do not count, as in Redis.
+                            IF TG_OP = 'UPDATE' AND NEW.state = 'Active' AND OLD.state = 'Active' AND NEW.version > OLD.version
+                                AND OLD.object_key = NEW.object_key AND OLD.expires_utc IS NOT DISTINCT FROM NEW.expires_utc
+                                AND (NEW.value_type <> 1 OR NEW.member_count > 0)
+                                AND strpos(COALESCE(current_setting('pepperx.search_quiet', true), ''), ' ' || NEW.id || ':' || NEW.version || ' ') = 0 THEN
+                                counted := 1;
+                            END IF;
+                            INSERT INTO search_changes (container_id, object_key, xid, changed_utc, writes, value_type, indexed_version)
+                            VALUES (NEW.container_id, NEW.object_key, pg_current_xact_id(), now(), counted, NEW.value_type,
+                                CASE WHEN indexed OR counted > 0 THEN
+                                    COALESCE((SELECT c.version FROM search_catalog c WHERE c.container_id = NEW.container_id), 0) END)
+                            ON CONFLICT (container_id, object_key) DO UPDATE SET xid = EXCLUDED.xid, changed_utc = EXCLUDED.changed_utc,
+                                writes = search_changes.writes + EXCLUDED.writes, value_type = EXCLUDED.value_type,
+                                indexed_version = CASE WHEN NEW.state <> 'Active' THEN NULL ELSE GREATEST(EXCLUDED.indexed_version, search_changes.indexed_version) END;
+                        END IF;
+                    END IF;
+                    IF TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND (OLD.object_key <> NEW.object_key OR OLD.container_id <> NEW.container_id)) THEN
+                        IF pepperx_search_indexed(OLD.container_id) THEN
+                            INSERT INTO search_changes (container_id, object_key, xid, changed_utc, writes, value_type)
+                            VALUES (OLD.container_id, OLD.object_key, pg_current_xact_id(), now(), 0, OLD.value_type)
+                            ON CONFLICT (container_id, object_key) DO UPDATE SET xid = EXCLUDED.xid, changed_utc = EXCLUDED.changed_utc,
+                                indexed_version = CASE WHEN TG_OP = 'UPDATE' THEN NULL ELSE search_changes.indexed_version END;
                         END IF;
                     END IF;
                     RETURN NULL;

@@ -111,7 +111,7 @@ namespace Test.Shared.Suites
                     {
                         await WithFreshAsync(async (dbName, conn) =>
                         {
-                            Check.Equal("1,2,3,4,5,6,7,8,9,10,14,15", (string)(await Scalar(conn, "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations;", ct))!, "applied migrations");
+                            Check.Equal("1,2,3,4,5,6,7,8,9,10,14,15,16", (string)(await Scalar(conn, "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations;", ct))!, "applied migrations");
                         }, ct);
                     }),
 
@@ -129,7 +129,11 @@ namespace Test.Shared.Suites
                             foreach (SchemaMigration m in PepperX.Core.Database.Postgresql.PostgresqlMigrations.All())
                             {
                                 if (m.Version < 7) continue;
-                                foreach (string statement in m.Statements) await Exec(conn, statement, ct);
+                                await using (NpgsqlTransaction tx = await conn.BeginTransactionAsync(ct))
+                                {
+                                    foreach (string statement in m.Statements) await Exec(conn, statement, ct);
+                                    await tx.CommitAsync(ct);
+                                }
                             }
                         }, ct);
                     }),

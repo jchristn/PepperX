@@ -196,7 +196,9 @@ in the background and `FT.INFO` reports `indexing` as `1` and `percent_indexed` 
 finishes, as Redis does. Writes made during the scan are indexed normally.
 
 **Flushes.** `FLUSHDB` and `FLUSHALL` drop the container's indexes and aliases along with its keys,
-as Redis does.
+as Redis does. Inside `MULTI`, they are
+dropped when `EXEC` commits, or at once when an `FT.*` command follows in the same `EXEC`. Like every change by an `FT.*` command, the drop
+then stays, also if the `EXEC` is undone afterwards (a lost connection or an error of the server). Before the images of 2026-12-18 the index came back in that case.
 
 ---
 
@@ -527,7 +529,8 @@ These are the known differences in 0.3.0. Everything not listed here is intended
   Redis, on every node and for as long as the key lives: a change of the expiry alone (`EXPIRE`,
   `PERSIST`, `HPERSIST`) does not bring in an older key. The change log keeps a row for each such key.
   Hashes that a backup restores, and versions made current again, count as written. Unlike in Redis,
-  `RENAME` of an older key to a name that the index covers brings it into the index.
+  `RENAME` of an older key to a name that the index covers brings it into the index, and so do `HEXPIRE`
+  and `HGETEX ... EX` of one of its fields.
   An index created by images before 2026-12-18 indexes the existing documents when a node loads it.
 - **`FT.SYNUPDATE ... SKIPINITIALSCAN`** can diverge between Durable nodes: a node that loads the
   index whole applies the synonyms to the existing documents.
@@ -536,8 +539,8 @@ These are the known differences in 0.3.0. Everything not listed here is intended
   `max_doc_id` is counted from the change log: the documents at `FT.CREATE`, then one for each
   command that changed a covered key (`EXPIRE`, `PERSIST`, `HPERSIST`, `DEL`, and the `HDEL` that
   deletes a hash's last field take none), as in Redis. Unlike Redis, a write whose document fails to
-  index takes one too, as do a key renamed within the index's prefixes and `HEXPIRE` of a field that
-  is not in the schema, and `FT.ALTER` keeps the count. `hash_indexing_failures` is the number of
+  index takes one too, as do a key renamed within the index's prefixes and `HEXPIRE`, `HDEL`, or
+  `HGETDEL` of a field that is not in the schema, and `FT.ALTER` keeps the count. `hash_indexing_failures` is the number of
   documents that fail to index now, where Redis counts every failure so far.
 - **Vector fields** are searched exactly; `HNSW` and `SVS-VAMANA` parameters have no effect on
   results.

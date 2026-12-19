@@ -280,6 +280,7 @@ namespace PepperX.Core.Database.Postgresql
                 try
                 {
                     await ApplyMigrationsAsync(connection, token).ConfigureAwait(false);
+                    await RenumberChangesAsync(connection, token).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -298,6 +299,33 @@ namespace PepperX.Core.Database.Postgresql
                 cmd.CommandTimeout = 0;
                 return await cmd.ExecuteScalarAsync(token).ConfigureAwait(false) is bool held && held;
             }
+        }
+
+        // A change-log row of a transaction that this cluster has not reached yet: the database was dumped in one cluster and restored in
+        // another, and every sync would read the row again. A row this cluster wrote is never visible to a statement whose snapshot ends
+        // before it. Nodes start one at a time here (the migration lock), and the table lock keeps the writers of running nodes out: what
+        // they logged is committed before the statement's snapshot or comes after the update. Each node then reads the rows once more.
+        private async Task RenumberChangesAsync(NpgsqlConnection connection, CancellationToken token)
+        {
+            await using (NpgsqlCommand check = new NpgsqlCommand(Queries.SearchQueries.HasForeignChanges, connection))
+            {
+                if (!(await check.ExecuteScalarAsync(token).ConfigureAwait(false) is bool found) || !found) return;
+            }
+
+            int rows = 0;
+            await using (NpgsqlTransaction transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, token).ConfigureAwait(false))
+            {
+                foreach (string statement in new string[] { Queries.SearchQueries.LockChanges, Queries.SearchQueries.RenumberForeignChanges })
+                {
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand(statement, connection, transaction))
+                    {
+                        cmd.CommandTimeout = 0;
+                        rows = await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    }
+                }
+                await transaction.CommitAsync(token).ConfigureAwait(false);
+            }
+            _Logging?.Info(_Header + "renumbered " + rows + " search changes that came from another database cluster");
         }
 
         private async Task ApplyMigrationsAsync(NpgsqlConnection connection, CancellationToken token)

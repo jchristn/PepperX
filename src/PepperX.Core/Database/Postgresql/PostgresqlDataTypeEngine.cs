@@ -122,6 +122,7 @@ namespace PepperX.Core.Database.Postgresql
         private const string _UniqueViolation = "23505";
         private const string _ForeignKeyViolation = "23503";
         private const string _DeadlockDetected = "40P01";
+        private const string _LockNotAvailable = "55P03";
         private const string _SerializationFailure = "40001";
         private const long _RedisMaxStringBytes = 512L * 1024 * 1024;
         private readonly string _Header = "[PostgresqlDataTypeEngine] ";
@@ -327,6 +328,18 @@ namespace PepperX.Core.Database.Postgresql
         internal bool PublishesEvents => _Events != null && _Events.Active;
 
         /// <summary>
+        /// The session of the <c>MULTI</c> or script that the current command runs in, or null.
+        /// </summary>
+        internal PostgresqlEngineSession? AmbientSession
+        {
+            get
+            {
+                PostgresqlEngineSession? session = _Ambient.Value;
+                return session != null && ReferenceEquals(session.Engine, this) ? session : null;
+            }
+        }
+
+        /// <summary>
         /// Publish an event.
         /// </summary>
         /// <param name="evt">Event.</param>
@@ -357,7 +370,8 @@ namespace PepperX.Core.Database.Postgresql
         {
             if (error is ConcurrentModificationException) return true;
             if (!(error is PostgresException ex)) return false;
-            return ex.SqlState == _ForeignKeyViolation || ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected || ex.SqlState == _SerializationFailure;
+            return ex.SqlState == _ForeignKeyViolation || ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected || ex.SqlState == _LockNotAvailable ||
+                ex.SqlState == _SerializationFailure;
         }
 
         private async Task RollbackAsync(NpgsqlTransaction tx, PostgresqlEngineSession session)

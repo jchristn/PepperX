@@ -261,12 +261,12 @@ All are configurable in `pepperx.json`; these are the defaults.
 
 Stop every Durable node, then start every node on `v0.3.0`; do not run different images against the same
 database. The first node to start applies schema migrations 8 (object versioning), 9 (object
-attributes: user metadata, content headers, checksums, part layout), 10 (container counters), and 14 and 15 (the change log of search; 11 to 13 belong to 0.4.0). From 0.1.x the same steps apply, and the first
+attributes: user metadata, content headers, checksums, part layout), 10 (container counters), and 14 to 16 (the change log of search; 11 to 13 belong to 0.4.0). From 0.1.x the same steps apply, and the first
 node runs migration 7 as well. Copy the PostgreSQL and extent volumes first: there is no downgrade. See
 [Upgrading a Durable stack](https://github.com/jchristn/PepperX/blob/main/docker/README.md#upgrading-a-durable-stack-to-030).
 
 If you pulled `v0.3.0` before the publication of 2026-12-18, pull it again and stop every Durable node before you start one on the new
-images. They fix rebuilds from files, large flushes, and search, and run migrations 14 and 15. Do not start an older image on the
+images. They fix rebuilds from files, large flushes, and search, and run migrations 14 to 16. Do not start an older image on the
 database afterwards.
 
 If you pulled it before the publication of 2026-12-17, pull it again: it fixes security faults in PepperX.Warden, and nodes that
