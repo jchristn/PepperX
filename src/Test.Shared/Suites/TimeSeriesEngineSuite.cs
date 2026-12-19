@@ -512,6 +512,7 @@ namespace Test.Shared.Suites
             string now = ":" + TimeSeriesEngineHarness.FrozenNowMs + "\r\n";
             foreach (TimeSeriesReferenceSuite.VectorGroup group in TimeSeriesReferenceSuite.LoadVectors())
             {
+                if (maskChunks && TimeSeriesReferenceSuite.ChunkDictionaryGroups.Contains(group.Id)) continue;
                 foreach (ReplyProtocolEnum protocol in new ReplyProtocolEnum[] { ReplyProtocolEnum.Resp2, ReplyProtocolEnum.Resp3 })
                 {
                     ReplayTarget t = await target(group, protocol).ConfigureAwait(false);

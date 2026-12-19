@@ -30,6 +30,9 @@ namespace PepperX.Core.Memory.Engine
         private readonly bool _Write;
         private readonly List<string> _EventNames = new List<string>();
         private readonly List<string> _EventKeys = new List<string>();
+        private readonly List<MemoryTimeSeriesValue> _Undoable = new List<MemoryTimeSeriesValue>();
+        private readonly List<TimeSeriesMeta> _UndoMeta = new List<TimeSeriesMeta>();
+        private bool _Undoes = false;
 
         #endregion
 
@@ -92,6 +95,12 @@ namespace PepperX.Core.Memory.Engine
                     {
                         _Core.PrepareChange(_Container, entry);
                         _Prepared.Add(entry);
+                        if (_Undoes)
+                        {
+                            _Undoable.Add(series);
+                            _UndoMeta.Add(series.Meta.Clone());
+                            series.Samples.BeginUndo();
+                        }
                     }
                     h.Status = TimeSeriesKeyStatusEnum.Series;
                     h.Meta = series.Meta;
@@ -114,6 +123,8 @@ namespace PepperX.Core.Memory.Engine
             if (key == null) throw new ArgumentNullException(nameof(key));
             if (meta == null) throw new ArgumentNullException(nameof(meta));
             if (_Container == null) throw new InvalidOperationException("The container does not exist.");
+            // A new series is kept even when the command goes back.
+            CommandBudget.BeginChange();
 
             MemoryTimeSeriesValue value = new MemoryTimeSeriesValue
             {
@@ -177,6 +188,34 @@ namespace PepperX.Core.Memory.Engine
         #region Internal-Methods
 
         /// <summary>
+        /// From now on keep what <see cref="Undo"/> needs for each series that the command opens, so that a command a script stops
+        /// halfway can go back. Call before the first series is opened.
+        /// </summary>
+        internal void KeepUndo()
+        {
+            _Undoes = true;
+        }
+
+        /// <summary>
+        /// Put every series that the command opened back as it was, and forget what it changed and would announce. A series that
+        /// the command created stays; creating one cannot be stopped. Does nothing unless <see cref="KeepUndo"/> was called.
+        /// </summary>
+        internal void Undo()
+        {
+            if (!_Undoes) return;
+            for (int i = 0; i < _Undoable.Count; i++)
+            {
+                _Undoable[i].Samples!.Undo();
+                _Undoable[i].Meta = _UndoMeta[i];
+            }
+            _Undoable.Clear();
+            _UndoMeta.Clear();
+            _Dirty.RemoveAll(e => !_Created.Contains(e));
+            _EventNames.Clear();
+            _EventKeys.Clear();
+        }
+
+        /// <summary>
         /// End the command: settle the accounting of every changed series (the first takes the bytes reserved before
         /// the command; an unused reservation is released) and publish the events the operations raised, as
         /// <c>Modified</c> events naming the Redis notification (<c>ts.add</c>, <c>ts.add:dest</c>, ...).
@@ -184,6 +223,9 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="reservedBytes">Bytes reserved before the command.</param>
         internal void Complete(long reservedBytes)
         {
+            foreach (MemoryTimeSeriesValue series in _Undoable) series.Samples?.EndUndo();
+            _Undoable.Clear();
+            _UndoMeta.Clear();
             long reserved = reservedBytes;
             if (_Container != null)
             {

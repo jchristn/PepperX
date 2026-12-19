@@ -167,7 +167,7 @@ Replies are the same in both modes. What happens around a script differs:
 |---|---|---|
 | Who waits while a script runs | Everyone who uses the same container (RESP database) | Everyone who uses a key that the script has used |
 | A long script | Others get `BUSY` after 5 seconds | Others wait until it ends, at most 30 seconds by default. Its own waits for keys, and runs that are repeated, count as part of that time |
-| Stopped by a limit or `SCRIPT KILL` | Writes stay. After a write, `SCRIPT KILL` answers `UNKILLABLE` | Nothing stays |
+| Stopped by a limit or `SCRIPT KILL` | Writes stay. After a write, `SCRIPT KILL` answers `UNKILLABLE`. A time series write in progress goes back | Nothing stays |
 | The node stops | All data, scripts, and libraries are gone | Running scripts are undone, and the client gets a connection error |
 | Scripts and libraries after a restart | Gone. Libraries can be loaded from `FunctionDirectory` | Kept, and known on every node |
 | Strings that a script writes | Are part of the database at once and count toward `maxmemory` | Stay in memory until the commit and count toward the script's `MaxMemoryBytes` |

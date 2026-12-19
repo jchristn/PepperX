@@ -85,11 +85,15 @@ namespace Test.Shared.Suites
 
             Add(cases, "T-CMEM-46", "SORT by long numbers does not keep them", SortWeightsAsync);
             Stops(cases, "T-CMEM-50", "RESTORE of a compressed time series", p => Array.Empty<string[]>(), null, RestoreSeries);
+            Add(cases, "T-CMEM-53", "Time series writes in a script stop at its time limit and leave nothing written; no sort or trim per chunk", SeriesTimeAsync);
             Add(cases, "T-CMEM-56", "A document whose filter needs too much memory is an indexing failure that FT.INFO shows", FilterLimitAsync);
             Add(cases, "T-CMEM-57", "FT.ALTER and FT.SYNUPDATE in a script stop at the time limit and change nothing", AlterTimeAsync);
             Add(cases, "T-CMEM-62", "Durable mode: FT.ALTER and FT.SYNUPDATE in a script that stops leave the index as it was", DurableAlterAsync);
             Add(cases, "T-CMEM-67", "Durable mode: FT commands whose change cannot be undone are refused in a script or MULTI, on both nodes", DurableCatalogAsync);
             Add(cases, "T-CMEM-68", "Memory mode: FT.ALTER in a script builds its index beside the old one only within maxmemory", AlterWithinMemoryAsync);
+            Add(cases, "T-CMEM-72", "A time series undoes its writes exactly, its encoder included", SeriesUndoAsync);
+            Add(cases, "T-CMEM-73", "Memory mode: TS.ADD in a script does not copy the chunk that it writes to", SeriesAppendTimeAsync);
+            Add(cases, "T-CMEM-74", "Memory mode: SCRIPT KILL stops a time series write in progress, which goes back, unless the script has written before", SeriesKillAsync);
             Add(cases, "T-CMEM-77", "A client that does not read the long reply of its script keeps no memory of scripts", SlowReaderAsync);
 
             return new TestSuiteDescriptor(SuiteId, "Memory and time of single commands (RESP)", cases);
@@ -530,6 +534,149 @@ namespace Test.Shared.Suites
             await CheckPoolAsync(client).ConfigureAwait(false);
         }
 
+        private static async Task SeriesUndoAsync(RestTestServer shared, string p, CancellationToken token)
+        {
+            // Two stores alike; one does writes and undoes them. Both then do the same writes, which depend on all that the undo put
+            // back, the state of the encoder included, and must end alike.
+            for (int trial = 0; trial < 400; trial++)
+            {
+                Random random = new Random(trial);
+                TimeSeriesMeta meta = new TimeSeriesMeta
+                {
+                    ChunkSizeBytes = new long[] { 48, 64, 128, 4096, 65536 }[random.Next(5)],
+                    Uncompressed = random.Next(2) == 0,
+                    RetentionMs = random.Next(3) == 0 ? random.Next(50, 5000) : 0
+                };
+                TimeSeriesMeta otherMeta = meta.Clone();
+                TimeSeriesMemoryStore undone = new TimeSeriesMemoryStore(meta.Uncompressed, meta.ChunkSizeBytes);
+                TimeSeriesMemoryStore plain = new TimeSeriesMemoryStore(meta.Uncompressed, meta.ChunkSizeBytes);
+                int samples = random.Next(0, 3000);
+                for (int i = 0; i < samples; i++)
+                {
+                    TimeSeriesSample sample = new TimeSeriesSample(i * 3, random.Next(-5, 6) * 0.5);
+                    await AppendAsync(undone, meta, sample, token).ConfigureAwait(false);
+                    await AppendAsync(plain, otherMeta, sample, token).ConfigureAwait(false);
+                }
+                string before = Describe(undone);
+                Check.Equal(before, Describe(plain), "alike, trial " + trial.ToString(CultureInfo.InvariantCulture));
+                long last = meta.LastTimestamp;
+                undone.BeginUndo();
+                await WriteRandomAsync(undone, meta, new Random(trial * 7 + 1), random.Next(1, 60), token).ConfigureAwait(false);
+                undone.Undo();
+                meta.LastTimestamp = last;
+                Check.Equal(before, Describe(undone), "undone, trial " + trial.ToString(CultureInfo.InvariantCulture));
+                int seed = trial * 7 + 2;
+                await WriteRandomAsync(undone, meta, new Random(seed), 40, token).ConfigureAwait(false);
+                await WriteRandomAsync(plain, otherMeta, new Random(seed), 40, token).ConfigureAwait(false);
+                Check.Equal(Describe(plain), Describe(undone), "writes after the undo, trial " + trial.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        private static async Task SeriesKillAsync(RestTestServer shared, string p, CancellationToken token)
+        {
+            // Durable mode undoes any script that is killed.
+            if (TestTarget.Current != TestTargetEnum.Memory) return;
+            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, s => s.Resp.Scripting.BusyReplyThresholdMs = 100, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            using RespPushClient admin = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            string key = p + "t";
+            string rule = p + "r";
+            await client.CommandAsync("TS.CREATE", key, "DUPLICATE_POLICY", "LAST", "CHUNK_SIZE", "1048576").ConfigureAwait(false);
+            await client.CommandAsync("TS.CREATE", rule).ConfigureAwait(false);
+            await client.CommandAsync("TS.CREATERULE", key, rule, "AGGREGATION", "sum", "100").ConfigureAwait(false);
+            await LoadSeriesAsync(client, key, 0, 2, 300000).ConfigureAwait(false);
+            string before = await client.CommandAsync("TS.RANGE", rule, "-", "+").ConfigureAwait(false);
+            string total = Total(await client.CommandAsync("TS.INFO", key).ConfigureAwait(false));
+
+            // Samples between those of one chunk of 300,000 write the chunk again each.
+            const string script = "local a = {'TS.MADD'} for i = 1, 800 do a[#a + 1] = KEYS[1] a[#a + 1] = tostring(i * 97 + 1) a[#a + 1] = '5' end "
+                + "if ARGV[1] == '1' then redis.call('SET', KEYS[2], '1') end return #redis.call(unpack(a))";
+            foreach (string wrote in new string[] { "0", "1" })
+            {
+                Task<string> eval = client.CommandAsync("EVAL", script, "2", key, p + "s", wrote);
+                await Task.Delay(400, token).ConfigureAwait(false);
+                string kill = await admin.CommandAsync("SCRIPT", "KILL").ConfigureAwait(false);
+                string reply = await eval.ConfigureAwait(false);
+                if (wrote == "1")
+                {
+                    Check.True(kill.StartsWith("-UNKILLABLE", StringComparison.Ordinal), "after a SET: " + kill);
+                    Check.Equal(":800\r\n", reply, "after a SET, the script ends");
+                    continue;
+                }
+                Check.Equal("+OK\r\n", kill, "killed (wrote " + wrote + ")");
+                Check.True(reply.StartsWith("-ERR Script killed by user with SCRIPT KILL", StringComparison.Ordinal), "reply (wrote " + wrote + "): " + reply);
+                Check.Equal(total, Total(await client.CommandAsync("TS.INFO", key).ConfigureAwait(false)), "nothing was added (wrote " + wrote + ")");
+                Check.Equal(before, await client.CommandAsync("TS.RANGE", rule, "-", "+").ConfigureAwait(false), "the rule is as it was (wrote " + wrote + ")");
+            }
+            await client.CommandAsync("DEL", key, rule, p + "s").ConfigureAwait(false);
+        }
+
+        private static async Task SeriesAppendTimeAsync(RestTestServer server, string p, CancellationToken token)
+        {
+            if (TestTarget.Current != TestTargetEnum.Memory) return;
+            using RespPushClient client = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            await client.CommandAsync("TS.CREATE", p + "t", "CHUNK_SIZE", "1048576").ConfigureAwait(false);
+            for (int k = 0; k < 400000; k += 20000)
+            {
+                List<string> madd = new List<string> { "TS.MADD" };
+                for (int i = k; i < k + 20000; i++) madd.AddRange(new string[] { p + "t", (i + 1).ToString(CultureInfo.InvariantCulture), "1" });
+                await client.CommandAsync(madd.ToArray()).ConfigureAwait(false);
+            }
+            // One chunk of 400,000 samples: a copy of it for each command took about 1 ms.
+            Stopwatch watch = Stopwatch.StartNew();
+            string reply = await client.CommandAsync("EVAL", "for i = 1, 2000 do redis.call('TS.ADD', KEYS[1], 400000 + i, 1) end return 1", "1", p + "t").ConfigureAwait(false);
+            watch.Stop();
+            Check.Equal(":1\r\n", reply, "reply");
+            Check.True(watch.Elapsed < TimeSpan.FromMilliseconds(500), "2000 TS.ADD in a script took " + watch.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture) + " ms");
+            await client.CommandAsync("DEL", p + "t").ConfigureAwait(false);
+        }
+
+        private static async Task AppendAsync(TimeSeriesMemoryStore store, TimeSeriesMeta meta, TimeSeriesSample sample, CancellationToken token)
+        {
+            meta.LastTimestamp = sample.Timestamp;
+            await store.AppendAsync(meta, sample, token).ConfigureAwait(false);
+        }
+
+        private static async Task WriteRandomAsync(TimeSeriesMemoryStore store, TimeSeriesMeta meta, Random random, int count, CancellationToken token)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                int kind = random.Next(4);
+                long at = random.Next(-10, 10000);
+                double value = random.Next(-9, 10);
+                if (kind == 0)
+                {
+                    await AppendAsync(store, meta, new TimeSeriesSample(Math.Max(at, meta.LastTimestamp + 1 + random.Next(3)), value), token).ConfigureAwait(false);
+                }
+                else if (kind == 1)
+                {
+                    await store.UpsertAsync(meta, new TimeSeriesSample(at, value), TimeSeriesDuplicatePolicyEnum.Last, token).ConfigureAwait(false);
+                    if (at > meta.LastTimestamp) meta.LastTimestamp = at;
+                }
+                else if (kind == 2)
+                {
+                    await store.DeleteRangeAsync(meta, at, at + random.Next(0, 3000), token).ConfigureAwait(false);
+                }
+                else
+                {
+                    for (int j = 0; j < 30; j++) await AppendAsync(store, meta, new TimeSeriesSample(meta.LastTimestamp + 1 + random.Next(3), value), token).ConfigureAwait(false);
+                }
+            }
+        }
+
+        // Every sample, and the chunks as TS.INFO DEBUG shows them.
+        private static string Describe(TimeSeriesMemoryStore store)
+        {
+            StringBuilder text = new StringBuilder();
+            foreach (TimeSeriesChunk chunk in store.Chunks)
+            {
+                TimeSeriesChunkInfo info = chunk.Describe();
+                text.Append('[').Append(info.StartTimestamp).Append(' ').Append(info.EndTimestamp).Append(' ').Append(info.Samples).Append(' ').Append(info.SizeBytes).Append(']');
+                foreach (TimeSeriesSample sample in chunk.Samples) text.Append(sample.Timestamp).Append(':').Append(sample.Value.ToString("R", CultureInfo.InvariantCulture)).Append(',');
+            }
+            return text.ToString();
+        }
+
         private static async Task SortWeightsAsync(RestTestServer server, string p, CancellationToken token)
         {
             using RespPushClient client = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
@@ -598,6 +745,78 @@ namespace Test.Shared.Suites
             Check.True(info.Contains("hash_indexing_failures\r\n:1\r\n", StringComparison.Ordinal), "failures: " + info.Replace("\r\n", " ", StringComparison.Ordinal));
             Check.True(info.Contains("+The filter needs more than ", StringComparison.Ordinal), "error text");
             await client.CommandAsync("FT.DROPINDEX", p + "ix", "DD").ConfigureAwait(false);
+        }
+
+        private static async Task SeriesTimeAsync(RestTestServer shared, string p, CancellationToken token)
+        {
+            // Durable mode undoes a command that its script stops.
+            if (TestTarget.Current != TestTargetEnum.Memory) return;
+            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, s => s.Resp.Scripting.MaxDurationMs = 2000, token).ConfigureAwait(false);
+            using RespPushClient client = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            const string script = "local a = {'TS.MADD'} for i = 1, tonumber(ARGV[2]) do a[#a + 1] = ARGV[1] a[#a + 1] = ARGV[3] a[#a + 1] = tostring(i) end return #redis.call(unpack(a))";
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+            // Each sample at the last timestamp, or below a last one in the future ('*'), makes five rules read their whole bucket again.
+            foreach (string mode in new string[] { "last", "star" })
+            {
+                string key = p + mode;
+                await client.CommandAsync("TS.CREATE", key, "DUPLICATE_POLICY", "LAST").ConfigureAwait(false);
+                for (int i = 0; i < 5; i++)
+                {
+                    string rule = key + "r" + i.ToString(CultureInfo.InvariantCulture);
+                    await client.CommandAsync("TS.CREATE", rule).ConfigureAwait(false);
+                    await client.CommandAsync("TS.CREATERULE", key, rule, "AGGREGATION", "avg", "1000000000000").ConfigureAwait(false);
+                }
+                long first = mode == "last" ? 0 : now - 300000;
+                await LoadSeriesAsync(client, key, first, 1, 300000).ConfigureAwait(false);
+                string at = (first + 300000).ToString(CultureInfo.InvariantCulture);
+                if (mode == "star")
+                {
+                    await client.CommandAsync("TS.ADD", key, "1000000000000000", "1").ConfigureAwait(false);
+                    at = "*";
+                }
+                string before = await client.CommandAsync("TS.GET", key).ConfigureAwait(false);
+                string total = Total(await client.CommandAsync("TS.INFO", key).ConfigureAwait(false));
+
+                Stopwatch watch = Stopwatch.StartNew();
+                string reply = await client.CommandAsync("EVAL", script, "0", key, "2600", at).ConfigureAwait(false);
+                TimeSpan took = watch.Elapsed;
+                Check.True(reply.StartsWith("-ERR Script stopped: it ran longer than 2000 ms.", StringComparison.Ordinal), mode + ": " + reply);
+                Check.True(took < TimeSpan.FromSeconds(3), mode + ": stopped after " + took);
+                Check.Equal(before, await client.CommandAsync("TS.GET", key).ConfigureAwait(false), mode + ": the last sample is as it was");
+                Check.Equal(total, Total(await client.CommandAsync("TS.INFO", key).ConfigureAwait(false)), mode + ": nothing was added");
+                Check.Equal(":1\r\n", await client.CommandAsync("EVAL", script, "0", key, "1", at).ConfigureAwait(false), mode + ": one sample fits");
+            }
+
+            // Samples between those of a series of 100,000 small chunks no longer sort all chunks for each.
+            string tiny = p + "tiny";
+            await client.CommandAsync("TS.CREATE", tiny, "DUPLICATE_POLICY", "LAST", "CHUNK_SIZE", "48", "ENCODING", "UNCOMPRESSED").ConfigureAwait(false);
+            await LoadSeriesAsync(client, tiny, 0, 2, 300000).ConfigureAwait(false);
+            const string between = "local a = {'TS.MADD'} for i = 1, tonumber(ARGV[2]) do a[#a + 1] = ARGV[1] a[#a + 1] = i * 2 + 1 a[#a + 1] = '1' end return #redis.call(unpack(a))";
+            Stopwatch tinyWatch = Stopwatch.StartNew();
+            Check.Equal(":2000\r\n", await client.CommandAsync("EVAL", between, "0", tiny, "2000").ConfigureAwait(false), "2,000 samples between others");
+            Check.True(tinyWatch.Elapsed < TimeSpan.FromSeconds(2), "2,000 samples between others took " + tinyWatch.Elapsed);
+
+            // Retention drops 200,000 chunks at once, not one at a time.
+            string trim = p + "trim";
+            await client.CommandAsync("TS.CREATE", trim, "CHUNK_SIZE", "48", "ENCODING", "UNCOMPRESSED").ConfigureAwait(false);
+            await LoadSeriesAsync(client, trim, 0, 1, 600000).ConfigureAwait(false);
+            await client.CommandAsync("TS.ALTER", trim, "RETENTION", "1").ConfigureAwait(false);
+            Stopwatch trimWatch = Stopwatch.StartNew();
+            Check.Equal(":600000\r\n", await client.CommandAsync("TS.ADD", trim, "600000", "1").ConfigureAwait(false), "the sample after the retention");
+            Check.True(trimWatch.Elapsed < TimeSpan.FromSeconds(1), "dropping 200,000 chunks took " + trimWatch.Elapsed);
+            Check.Equal("+PONG\r\n", await client.CommandAsync("PING").ConfigureAwait(false), "still usable");
+        }
+
+        private static async Task LoadSeriesAsync(RespPushClient client, string key, long first, long step, int count)
+        {
+            for (int k = 0; k < count; k += 20000)
+            {
+                List<string> add = new List<string> { "TS.MADD" };
+                for (int i = k; i < k + 20000 && i < count; i++) add.AddRange(new string[] { key, (first + (i * step)).ToString(CultureInfo.InvariantCulture), "1" });
+                string reply = await client.CommandAsync(add.ToArray()).ConfigureAwait(false);
+                Check.True(reply.StartsWith('*'), "load: " + reply.Substring(0, Math.Min(100, reply.Length)));
+            }
         }
 
         // The totalSamples of TS.INFO, as an integer reply.

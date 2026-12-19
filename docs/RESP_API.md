@@ -828,8 +828,17 @@ the same distance may come back in a different order when `COUNT` cuts the resul
   envelope write over REST) unlinks the rules that fed it and the rules it fed, as Redis does.
   `RENAME` keeps rules pointing at the new name.
 - `TS.READ` with `BLOCK` is a blocking command.
+- **Memory mode, in a script:** `TS.ADD`, `TS.MADD`, `TS.INCRBY`, `TS.DECRBY`, and `TS.DEL` can read and write whole chunks
+  and the buckets of every rule again for each sample. The time limit and the memory limit stop them anywhere, within the work of
+  about one chunk, and the command then goes back: nothing of it is written, and the script stops with the usual error
+  (`ERR Script stopped: it ran longer than N ms.`). What the script wrote before stays, as for any stop in Memory mode.
+  `SCRIPT KILL` stops them the same way, unless the script has written before.
+- **Memory mode** keeps chunks in a dictionary keyed by timestamp, as RedisTimeSeries does, with its quirks: the first chunk
+  is at key 0 until an upsert moves it; a chunk whose first samples are deleted or written moves to the key of its new first
+  timestamp; and a chunk that would go to a key that is taken is lost, its samples still counted in `totalSamples`. So after
+  out-of-order writes and deletes a series can lose samples where Redis loses them, and never holds a timestamp twice.
 - **Durable mode:** samples are rows, not chunks, so `TS.INFO`'s chunk fields are computed, and
-  retention trims once per chunk's worth of samples rather than on every insert.
+  retention trims once per chunk's worth of samples rather than on every insert. No sample is lost to a taken chunk key.
 
 ### Vector sets
 

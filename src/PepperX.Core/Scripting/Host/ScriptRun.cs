@@ -72,6 +72,8 @@ namespace PepperX.Core.Scripting.Host
 
         // Commands that Redis counts as writes in a read-only script although they have no write flag.
         private static readonly HashSet<string> _Replicated = new HashSet<string>(StringComparer.Ordinal) { "publish", "spublish", "pfcount" };
+        // In Memory mode these undo their own changes when the script is stopped while they run (MemoryTimeSeriesOperations).
+        private static readonly HashSet<string> _UndoesItself = new HashSet<string>(StringComparer.Ordinal) { "ts.add", "ts.madd", "ts.incrby", "ts.decrby", "ts.del" };
         private static readonly HashSet<string> _ReachesDatabases = new HashSet<string>(StringComparer.Ordinal) { "select", "move", "flushall" };
 
         private const int _MaxMessages = 50;
@@ -106,6 +108,7 @@ namespace PepperX.Core.Scripting.Host
             Server = server ?? throw new ArgumentNullException(nameof(server));
             _Budget = budget ?? throw new ArgumentNullException(nameof(budget));
             CommandBudget = new ScriptCommandBudget(budget, request.IsDurable);
+            if (request.Control != null) CommandBudget.OnChange(request.Control.TryChange);
             _ReadOnly = request.ReadOnly || (request.Script.Flags & ScriptFlagsEnum.NoWrites) != 0;
             _AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0;
             _Session = session ?? throw new ArgumentNullException(nameof(session));
@@ -276,7 +279,7 @@ namespace PepperX.Core.Scripting.Host
                     _Budget.EndPreemption(ScriptSharingLimits.MaxMemoryBytes);
                     Settle();
                 }
-                if (_Request.Control != null && !_Request.Control.TryWrite()) Stop(ScriptOutcomeEnum.Killed);
+                if (_Request.Control != null && !_Request.Control.TryWrite(!_Request.IsDurable && _UndoesItself.Contains(spec.Name))) Stop(ScriptOutcomeEnum.Killed);
                 Wrote = true;
             }
             return null;

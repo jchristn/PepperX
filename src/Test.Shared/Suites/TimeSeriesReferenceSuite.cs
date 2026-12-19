@@ -34,6 +34,12 @@ namespace Test.Shared.Suites
     /// </summary>
     public static class TimeSeriesReferenceSuite
     {
+        /// <summary>
+        /// Groups that depend on how Redis keeps chunks. Durable mode keeps rows, not chunks: it does not lose a chunk whose key is
+        /// taken, as Redis and Memory mode do.
+        /// </summary>
+        internal static readonly HashSet<string> ChunkDictionaryGroups = new HashSet<string>(StringComparer.Ordinal) { "T-TSR-18", "T-TSR-19" };
+
         private const string Suite = "TimeSeriesReference";
         private const string VectorResource = "Fixtures/TimeSeries/tsr_vectors.txt";
         internal const long NowThreshold = 1600000000000;

@@ -802,3 +802,84 @@
 {"cmd": ["TS.CREATERULE", "pxtsr:e", "pxtsr:str", "AGGREGATION", "avg", "1"], "resp2": "-ERR WRONGTYPE Operation against a key holding the wrong kind of value\r\n", "resp3": "-ERR WRONGTYPE Operation against a key holding the wrong kind of value\r\n"}
 {"cmd": ["TS.NRANGE", "1", "pxtsr:str", "-", "+"], "resp2": "-ERR WRONGTYPE Operation against a key holding the wrong kind of value\r\n", "resp3": "-ERR WRONGTYPE Operation against a key holding the wrong kind of value\r\n"}
 {"cmd": ["TS.RANGE", "pxtsr:str", "x", "+"], "resp2": "-ERR WRONGTYPE Operation against a key holding the wrong kind of value\r\n", "resp3": "-ERR WRONGTYPE Operation against a key holding the wrong kind of value\r\n"}
+{"group": "T-TSR-18", "name": "Chunk dictionary: a chunk whose key is taken is lost, so no timestamp is held twice"}
+{"cmd": ["TS.CREATE", "pxtsr:p1", "CHUNK_SIZE", "48", "DUPLICATE_POLICY", "MIN", "ENCODING", "UNCOMPRESSED"], "resp2": "+OK\r\n", "resp3": "+OK\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p1", "215", "-4"], "resp2": ":215\r\n", "resp3": ":215\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p1", "284", "-2"], "resp2": ":284\r\n", "resp3": ":284\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p1", "553", "2"], "resp2": ":553\r\n", "resp3": ":553\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p1", "156", "-1"], "resp2": ":156\r\n", "resp3": ":156\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p1", "233", "5"], "resp2": ":233\r\n", "resp3": ":233\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p1", "96", "-1"], "resp2": ":96\r\n", "resp3": ":96\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p1", "228", "0"], "resp2": ":228\r\n", "resp3": ":228\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p1", "225", "4"], "resp2": ":225\r\n", "resp3": ":225\r\n"}
+{"cmd": ["TS.DEL", "pxtsr:p1", "181", "231"], "resp2": ":3\r\n", "resp3": ":3\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p1", "233", "1"], "resp2": ":233\r\n", "resp3": ":233\r\n"}
+{"cmd": ["TS.RANGE", "pxtsr:p1", "-", "+"], "resp2": "*5\r\n*2\r\n:96\r\n+-1\r\n*2\r\n:156\r\n+-1\r\n*2\r\n:233\r\n+5\r\n*2\r\n:284\r\n+-2\r\n*2\r\n:553\r\n+2\r\n", "resp3": "*5\r\n*2\r\n:96\r\n,-1\r\n*2\r\n:156\r\n,-1\r\n*2\r\n:233\r\n,5\r\n*2\r\n:284\r\n,-2\r\n*2\r\n:553\r\n,2\r\n"}
+{"cmd": ["TS.REVRANGE", "pxtsr:p1", "-", "+"], "resp2": "*5\r\n*2\r\n:553\r\n+2\r\n*2\r\n:284\r\n+-2\r\n*2\r\n:233\r\n+5\r\n*2\r\n:156\r\n+-1\r\n*2\r\n:96\r\n+-1\r\n", "resp3": "*5\r\n*2\r\n:553\r\n,2\r\n*2\r\n:284\r\n,-2\r\n*2\r\n:233\r\n,5\r\n*2\r\n:156\r\n,-1\r\n*2\r\n:96\r\n,-1\r\n"}
+{"cmd": ["TS.GET", "pxtsr:p1"], "resp2": "*2\r\n:553\r\n+2\r\n", "resp3": "*2\r\n:553\r\n,2\r\n"}
+{"cmd": ["TS.INFO", "pxtsr:p1"], "resp2": "*28\r\n+totalSamples\r\n:6\r\n+memoryUsage\r\n:560\r\n+firstTimestamp\r\n:96\r\n+lastTimestamp\r\n:553\r\n+retentionTime\r\n:0\r\n+chunkCount\r\n:3\r\n+chunkSize\r\n:48\r\n+chunkType\r\n+uncompressed\r\n+duplicatePolicy\r\n+min\r\n+labels\r\n*0\r\n+sourceKey\r\n$-1\r\n+rules\r\n*0\r\n+ignoreMaxTimeDiff\r\n:0\r\n+ignoreMaxValDiff\r\n$1\r\n0\r\n", "resp3": "%14\r\n+totalSamples\r\n:6\r\n+memoryUsage\r\n:560\r\n+firstTimestamp\r\n:96\r\n+lastTimestamp\r\n:553\r\n+retentionTime\r\n:0\r\n+chunkCount\r\n:3\r\n+chunkSize\r\n:48\r\n+chunkType\r\n+uncompressed\r\n+duplicatePolicy\r\n+min\r\n+labels\r\n%0\r\n+sourceKey\r\n_\r\n+rules\r\n%0\r\n+ignoreMaxTimeDiff\r\n:0\r\n+ignoreMaxValDiff\r\n,0\r\n"}
+{"cmd": ["TS.CREATE", "pxtsr:p2", "CHUNK_SIZE", "48", "DUPLICATE_POLICY", "LAST", "ENCODING", "UNCOMPRESSED"], "resp2": "+OK\r\n", "resp3": "+OK\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p2", "215", "-4"], "resp2": ":215\r\n", "resp3": ":215\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p2", "284", "-2"], "resp2": ":284\r\n", "resp3": ":284\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p2", "553", "2"], "resp2": ":553\r\n", "resp3": ":553\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p2", "156", "-1"], "resp2": ":156\r\n", "resp3": ":156\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p2", "233", "5"], "resp2": ":233\r\n", "resp3": ":233\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p2", "96", "-1"], "resp2": ":96\r\n", "resp3": ":96\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p2", "228", "0"], "resp2": ":228\r\n", "resp3": ":228\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p2", "225", "4"], "resp2": ":225\r\n", "resp3": ":225\r\n"}
+{"cmd": ["TS.DEL", "pxtsr:p2", "181", "231"], "resp2": ":3\r\n", "resp3": ":3\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p2", "240", "1"], "resp2": ":240\r\n", "resp3": ":240\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:p2", "233", "7"], "resp2": ":233\r\n", "resp3": ":233\r\n"}
+{"cmd": ["TS.RANGE", "pxtsr:p2", "-", "+"], "resp2": "*6\r\n*2\r\n:96\r\n+-1\r\n*2\r\n:156\r\n+-1\r\n*2\r\n:233\r\n+7\r\n*2\r\n:240\r\n+1\r\n*2\r\n:284\r\n+-2\r\n*2\r\n:553\r\n+2\r\n", "resp3": "*6\r\n*2\r\n:96\r\n,-1\r\n*2\r\n:156\r\n,-1\r\n*2\r\n:233\r\n,7\r\n*2\r\n:240\r\n,1\r\n*2\r\n:284\r\n,-2\r\n*2\r\n:553\r\n,2\r\n"}
+{"cmd": ["TS.REVRANGE", "pxtsr:p2", "-", "+"], "resp2": "*6\r\n*2\r\n:553\r\n+2\r\n*2\r\n:284\r\n+-2\r\n*2\r\n:240\r\n+1\r\n*2\r\n:233\r\n+7\r\n*2\r\n:156\r\n+-1\r\n*2\r\n:96\r\n+-1\r\n", "resp3": "*6\r\n*2\r\n:553\r\n,2\r\n*2\r\n:284\r\n,-2\r\n*2\r\n:240\r\n,1\r\n*2\r\n:233\r\n,7\r\n*2\r\n:156\r\n,-1\r\n*2\r\n:96\r\n,-1\r\n"}
+{"cmd": ["TS.GET", "pxtsr:p2"], "resp2": "*2\r\n:553\r\n+2\r\n", "resp3": "*2\r\n:553\r\n,2\r\n"}
+{"cmd": ["TS.INFO", "pxtsr:p2"], "resp2": "*28\r\n+totalSamples\r\n:6\r\n+memoryUsage\r\n:632\r\n+firstTimestamp\r\n:96\r\n+lastTimestamp\r\n:553\r\n+retentionTime\r\n:0\r\n+chunkCount\r\n:4\r\n+chunkSize\r\n:48\r\n+chunkType\r\n+uncompressed\r\n+duplicatePolicy\r\n+last\r\n+labels\r\n*0\r\n+sourceKey\r\n$-1\r\n+rules\r\n*0\r\n+ignoreMaxTimeDiff\r\n:0\r\n+ignoreMaxValDiff\r\n$1\r\n0\r\n", "resp3": "%14\r\n+totalSamples\r\n:6\r\n+memoryUsage\r\n:632\r\n+firstTimestamp\r\n:96\r\n+lastTimestamp\r\n:553\r\n+retentionTime\r\n:0\r\n+chunkCount\r\n:4\r\n+chunkSize\r\n:48\r\n+chunkType\r\n+uncompressed\r\n+duplicatePolicy\r\n+last\r\n+labels\r\n%0\r\n+sourceKey\r\n_\r\n+rules\r\n%0\r\n+ignoreMaxTimeDiff\r\n:0\r\n+ignoreMaxValDiff\r\n,0\r\n"}
+{"group": "T-TSR-19", "name": "Chunk dictionary: the first chunk at key 0 is dropped when a moved chunk's key is not found, after deletes and retention"}
+{"cmd": ["TS.CREATE", "pxtsr:q1", "CHUNK_SIZE", "64", "RETENTION", "1000", "DUPLICATE_POLICY", "FIRST", "ENCODING", "UNCOMPRESSED"], "resp2": "+OK\r\n", "resp3": "+OK\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q1", "19", "1"], "resp2": ":19\r\n", "resp3": ":19\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q1", "535", "-3"], "resp2": ":535\r\n", "resp3": ":535\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q1", "376", "-4"], "resp2": ":376\r\n", "resp3": ":376\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q1", "540", "-4"], "resp2": ":540\r\n", "resp3": ":540\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q1", "106", "3"], "resp2": ":106\r\n", "resp3": ":106\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q1", "398", "-2"], "resp2": ":398\r\n", "resp3": ":398\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q1", "449", "-1"], "resp2": ":449\r\n", "resp3": ":449\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q1", "403", "-5"], "resp2": ":403\r\n", "resp3": ":403\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q1", "405", "4"], "resp2": ":405\r\n", "resp3": ":405\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q1", "437", "3"], "resp2": ":437\r\n", "resp3": ":437\r\n"}
+{"cmd": ["TS.DEL", "pxtsr:q1", "393", "443"], "resp2": ":4\r\n", "resp3": ":4\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q1", "467", "0"], "resp2": ":467\r\n", "resp3": ":467\r\n"}
+{"cmd": ["TS.RANGE", "pxtsr:q1", "-", "+"], "resp2": "*4\r\n*2\r\n:449\r\n+-1\r\n*2\r\n:467\r\n+0\r\n*2\r\n:535\r\n+-3\r\n*2\r\n:540\r\n+-4\r\n", "resp3": "*4\r\n*2\r\n:449\r\n,-1\r\n*2\r\n:467\r\n,0\r\n*2\r\n:535\r\n,-3\r\n*2\r\n:540\r\n,-4\r\n"}
+{"cmd": ["TS.REVRANGE", "pxtsr:q1", "-", "+"], "resp2": "*4\r\n*2\r\n:540\r\n+-4\r\n*2\r\n:535\r\n+-3\r\n*2\r\n:467\r\n+0\r\n*2\r\n:449\r\n+-1\r\n", "resp3": "*4\r\n*2\r\n:540\r\n,-4\r\n*2\r\n:535\r\n,-3\r\n*2\r\n:467\r\n,0\r\n*2\r\n:449\r\n,-1\r\n"}
+{"cmd": ["TS.GET", "pxtsr:q1"], "resp2": "*2\r\n:540\r\n+-4\r\n", "resp3": "*2\r\n:540\r\n,-4\r\n"}
+{"cmd": ["TS.INFO", "pxtsr:q1"], "resp2": "*28\r\n+totalSamples\r\n:7\r\n+memoryUsage\r\n:544\r\n+firstTimestamp\r\n:449\r\n+lastTimestamp\r\n:540\r\n+retentionTime\r\n:1000\r\n+chunkCount\r\n:3\r\n+chunkSize\r\n:64\r\n+chunkType\r\n+uncompressed\r\n+duplicatePolicy\r\n+first\r\n+labels\r\n*0\r\n+sourceKey\r\n$-1\r\n+rules\r\n*0\r\n+ignoreMaxTimeDiff\r\n:0\r\n+ignoreMaxValDiff\r\n$1\r\n0\r\n", "resp3": "%14\r\n+totalSamples\r\n:7\r\n+memoryUsage\r\n:544\r\n+firstTimestamp\r\n:449\r\n+lastTimestamp\r\n:540\r\n+retentionTime\r\n:1000\r\n+chunkCount\r\n:3\r\n+chunkSize\r\n:64\r\n+chunkType\r\n+uncompressed\r\n+duplicatePolicy\r\n+first\r\n+labels\r\n%0\r\n+sourceKey\r\n_\r\n+rules\r\n%0\r\n+ignoreMaxTimeDiff\r\n:0\r\n+ignoreMaxValDiff\r\n,0\r\n"}
+{"cmd": ["TS.CREATE", "pxtsr:q2", "CHUNK_SIZE", "48", "DUPLICATE_POLICY", "MAX", "ENCODING", "UNCOMPRESSED"], "resp2": "+OK\r\n", "resp3": "+OK\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q2", "394", "-1"], "resp2": ":394\r\n", "resp3": ":394\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q2", "0", "4"], "resp2": ":0\r\n", "resp3": ":0\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q2", "592", "3"], "resp2": ":592\r\n", "resp3": ":592\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q2", "8", "0"], "resp2": ":8\r\n", "resp3": ":8\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q2", "143", "-3"], "resp2": ":143\r\n", "resp3": ":143\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q2", "268", "-2"], "resp2": ":268\r\n", "resp3": ":268\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q2", "233", "-3"], "resp2": ":233\r\n", "resp3": ":233\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q2", "320", "4"], "resp2": ":320\r\n", "resp3": ":320\r\n"}
+{"cmd": ["TS.DEL", "pxtsr:q2", "220", "520"], "resp2": ":4\r\n", "resp3": ":4\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q2", "466", "-5"], "resp2": ":466\r\n", "resp3": ":466\r\n"}
+{"cmd": ["TS.RANGE", "pxtsr:q2", "-", "+"], "resp2": "*3\r\n*2\r\n:143\r\n+-3\r\n*2\r\n:466\r\n+-5\r\n*2\r\n:592\r\n+3\r\n", "resp3": "*3\r\n*2\r\n:143\r\n,-3\r\n*2\r\n:466\r\n,-5\r\n*2\r\n:592\r\n,3\r\n"}
+{"cmd": ["TS.REVRANGE", "pxtsr:q2", "-", "+"], "resp2": "*3\r\n*2\r\n:592\r\n+3\r\n*2\r\n:466\r\n+-5\r\n*2\r\n:143\r\n+-3\r\n", "resp3": "*3\r\n*2\r\n:592\r\n,3\r\n*2\r\n:466\r\n,-5\r\n*2\r\n:143\r\n,-3\r\n"}
+{"cmd": ["TS.GET", "pxtsr:q2"], "resp2": "*2\r\n:592\r\n+3\r\n", "resp3": "*2\r\n:592\r\n,3\r\n"}
+{"cmd": ["TS.INFO", "pxtsr:q2"], "resp2": "*28\r\n+totalSamples\r\n:5\r\n+memoryUsage\r\n:560\r\n+firstTimestamp\r\n:143\r\n+lastTimestamp\r\n:592\r\n+retentionTime\r\n:0\r\n+chunkCount\r\n:3\r\n+chunkSize\r\n:48\r\n+chunkType\r\n+uncompressed\r\n+duplicatePolicy\r\n+max\r\n+labels\r\n*0\r\n+sourceKey\r\n$-1\r\n+rules\r\n*0\r\n+ignoreMaxTimeDiff\r\n:0\r\n+ignoreMaxValDiff\r\n$1\r\n0\r\n", "resp3": "%14\r\n+totalSamples\r\n:5\r\n+memoryUsage\r\n:560\r\n+firstTimestamp\r\n:143\r\n+lastTimestamp\r\n:592\r\n+retentionTime\r\n:0\r\n+chunkCount\r\n:3\r\n+chunkSize\r\n:48\r\n+chunkType\r\n+uncompressed\r\n+duplicatePolicy\r\n+max\r\n+labels\r\n%0\r\n+sourceKey\r\n_\r\n+rules\r\n%0\r\n+ignoreMaxTimeDiff\r\n:0\r\n+ignoreMaxValDiff\r\n,0\r\n"}
+{"cmd": ["TS.CREATE", "pxtsr:q3", "CHUNK_SIZE", "48", "RETENTION", "100", "DUPLICATE_POLICY", "FIRST", "ENCODING", "UNCOMPRESSED"], "resp2": "+OK\r\n", "resp3": "+OK\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q3", "43", "-1"], "resp2": ":43\r\n", "resp3": ":43\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q3", "476", "-2"], "resp2": ":476\r\n", "resp3": ":476\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q3", "417", "1"], "resp2": ":417\r\n", "resp3": ":417\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q3", "398", "-1"], "resp2": ":398\r\n", "resp3": ":398\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q3", "582", "2"], "resp2": ":582\r\n", "resp3": ":582\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q3", "506", "5"], "resp2": ":506\r\n", "resp3": ":506\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q3", "567", "2"], "resp2": ":567\r\n", "resp3": ":567\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q3", "527", "1"], "resp2": ":527\r\n", "resp3": ":527\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q3", "513", "0"], "resp2": ":513\r\n", "resp3": ":513\r\n"}
+{"cmd": ["TS.DEL", "pxtsr:q3", "481", "531"], "resp2": ":3\r\n", "resp3": ":3\r\n"}
+{"cmd": ["TS.ADD", "pxtsr:q3", "571", "-4"], "resp2": ":571\r\n", "resp3": ":571\r\n"}
+{"cmd": ["TS.RANGE", "pxtsr:q3", "-", "+"], "resp2": "*3\r\n*2\r\n:567\r\n+2\r\n*2\r\n:571\r\n+-4\r\n*2\r\n:582\r\n+2\r\n", "resp3": "*3\r\n*2\r\n:567\r\n,2\r\n*2\r\n:571\r\n,-4\r\n*2\r\n:582\r\n,2\r\n"}
+{"cmd": ["TS.REVRANGE", "pxtsr:q3", "-", "+"], "resp2": "*3\r\n*2\r\n:582\r\n+2\r\n*2\r\n:571\r\n+-4\r\n*2\r\n:567\r\n+2\r\n", "resp3": "*3\r\n*2\r\n:582\r\n,2\r\n*2\r\n:571\r\n,-4\r\n*2\r\n:567\r\n,2\r\n"}
+{"cmd": ["TS.GET", "pxtsr:q3"], "resp2": "*2\r\n:582\r\n+2\r\n", "resp3": "*2\r\n:582\r\n,2\r\n"}
+{"cmd": ["TS.INFO", "pxtsr:q3"], "resp2": "*28\r\n+totalSamples\r\n:5\r\n+memoryUsage\r\n:648\r\n+firstTimestamp\r\n:567\r\n+lastTimestamp\r\n:582\r\n+retentionTime\r\n:100\r\n+chunkCount\r\n:4\r\n+chunkSize\r\n:48\r\n+chunkType\r\n+uncompressed\r\n+duplicatePolicy\r\n+first\r\n+labels\r\n*0\r\n+sourceKey\r\n$-1\r\n+rules\r\n*0\r\n+ignoreMaxTimeDiff\r\n:0\r\n+ignoreMaxValDiff\r\n$1\r\n0\r\n", "resp3": "%14\r\n+totalSamples\r\n:5\r\n+memoryUsage\r\n:648\r\n+firstTimestamp\r\n:567\r\n+lastTimestamp\r\n:582\r\n+retentionTime\r\n:100\r\n+chunkCount\r\n:4\r\n+chunkSize\r\n:48\r\n+chunkType\r\n+uncompressed\r\n+duplicatePolicy\r\n+first\r\n+labels\r\n%0\r\n+sourceKey\r\n_\r\n+rules\r\n%0\r\n+ignoreMaxTimeDiff\r\n:0\r\n+ignoreMaxValDiff\r\n,0\r\n"}

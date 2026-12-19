@@ -47,6 +47,11 @@ namespace Test.Shared
         public bool EmptyKey { get; set; } = false;
 
         /// <summary>
+        /// Whether the script covers what only Memory mode does as Redis: the Durable target does not run it.
+        /// </summary>
+        public bool MemoryOnly { get; set; } = false;
+
+        /// <summary>
         /// Every script created in this process, in creation order: the parity fixtures the generic key-position test
         /// (T-BIN-93) reads its commands from.
         /// </summary>

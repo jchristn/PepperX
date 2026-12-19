@@ -48,6 +48,7 @@ namespace PepperX.Core.Scripting.Host
         private bool _Runs = false;
         private bool _Changes = false;
         private long _Held = 0;
+        private Func<bool>? _Changing = null;
 
         #endregion
 
@@ -67,6 +68,15 @@ namespace PepperX.Core.Scripting.Host
         #endregion
 
         #region Internal-Methods
+
+        /// <summary>
+        /// Asked before a command makes a change that is kept; false stops the command before it does.
+        /// </summary>
+        /// <param name="changing">Answers false when the script was killed.</param>
+        internal void OnChange(Func<bool> changing)
+        {
+            _Changing = changing ?? throw new ArgumentNullException(nameof(changing));
+        }
 
         /// <summary>
         /// A command starts.
@@ -142,6 +152,8 @@ namespace PepperX.Core.Scripting.Host
         protected override void Defer()
         {
             if (_Changes) return;
+            // A command that undoes itself is stopped here, before it keeps anything, when the script was killed while it ran.
+            if (_Changing != null && !_Changing()) throw new LuaAbortException(LuaAbortReason.Requested);
             lock (_Sync) _Changes = true;
         }
 

@@ -69,6 +69,8 @@ namespace Test.Shared.Suites
             string list = "[" + String.Join(",", Enumerable.Range(0, 60).Select(i => "{\"n\":" + i + ",\"s\":\"" + _Long.Substring(0, 60) + "\",\"a\":[1,2,3],\"b\":true}")) + "]";
             List<string[]> series = new List<string[]> { Args("TS.CREATE", "t", "DUPLICATE_POLICY", "LAST"), Args("TS.CREATE", "u"), Args("TS.CREATE", "r"), Args("TS.CREATERULE", "t", "r", "AGGREGATION", "avg", "10") };
             series.Add(Args("TS.MADD", Many(2000, i => "t " + i + " " + i)));
+            Add(cases, "T-MCS-10", "Time series", series.ToArray(),
+                Args("TS.MADD", Many(200, i => (i % 2 == 0 ? "t " : "u ") + (3000 + i) + " 1")), Args("TS.ADD", "t", "5", "9"), Args("TS.DEL", "t", "5", "1500"), Args("TS.DELETERULE", "t", "r"), Args("TS.CREATERULE", "t", "u", "AGGREGATION", "sum", "100"), Args("TS.INCRBY", "t", "5"), Args("COPY", "t", "c"));
             List<string[]> sketches = new List<string[]>();
             foreach (string key in new string[] { "a", "b" })
             {

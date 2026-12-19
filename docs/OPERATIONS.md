@@ -519,7 +519,9 @@ seconds), on every node.
 - `NOTBUSY` means that there is none in that database.
 - In Durable mode the writes of the script are undone. It can be stopped at any time before its commit, also while it waits for keys,
   and the time limit covers those waits and every repeated run.
-- In Memory mode a script that has written cannot be stopped (`UNKILLABLE`). `MaxDurationMs` ends it. `SHUTDOWN`, which the
+- In Memory mode a script that has written cannot be stopped (`UNKILLABLE`). `MaxDurationMs` ends it. A time series write
+  (`TS.ADD`, `TS.MADD`, `TS.INCRBY`, `TS.DECRBY`, `TS.DEL`) in progress is the exception: it goes back, and the script is
+  stopped, if the script has not written before it. `SHUTDOWN`, which the
   message names, does not exist in PepperX. If you cannot wait, restart the container, which loses all data of a Memory node.
 
 **When a node fails (Durable mode).** PostgreSQL undoes the scripts that were running on it, and releases their keys when it
