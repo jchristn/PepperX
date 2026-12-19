@@ -32,6 +32,13 @@ namespace PepperX.Warden.Core.Services
         private readonly UserService _Users;
         private readonly AdministratorService _Administrators;
         private readonly AuthenticationOptions _Options;
+        /// <summary>
+        /// How many times <see cref="AuthenticationOptions.RateLimitAttempts"/> failures one email may have from all addresses together
+        /// before attempts from addresses that did not sign in with it lately are refused.
+        /// </summary>
+        public const int EmailLimitFactor = 10;
+
+        private static readonly TimeSpan _KnownAddressLifetime = TimeSpan.FromDays(30);
         private readonly IRateLimiter _Limiter;
         private readonly Func<DateTime> _Clock;
         private readonly AuditService? _Audit;
@@ -97,11 +104,31 @@ namespace PepperX.Warden.Core.Services
         /// <param name="context">Context to fill.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The outcome. Never null.</returns>
-        public async Task<AuthenticationOutcome> AuthenticateAsync(AuthenticationRequest request, RequestContext context, CancellationToken token = default)
+        public Task<AuthenticationOutcome> AuthenticateAsync(AuthenticationRequest request, RequestContext context, CancellationToken token = default)
+        {
+            return AuthenticateAsync(request, context, true, token);
+        }
+
+        /// <summary>
+        /// Authenticate the credentials of an open connection again, as
+        /// <see cref="AuthenticateAsync(AuthenticationRequest, RequestContext, CancellationToken)"/> does, but without the
+        /// limit on failed attempts: a recheck is not a request of the caller, so the failures of others must not close the
+        /// connection.
+        /// </summary>
+        /// <param name="request">Request the connection was authenticated with.</param>
+        /// <param name="context">Context to fill.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The outcome. Never null.</returns>
+        public Task<AuthenticationOutcome> RecheckAsync(AuthenticationRequest request, RequestContext context, CancellationToken token = default)
+        {
+            return AuthenticateAsync(request, context, false, token);
+        }
+
+        private async Task<AuthenticationOutcome> AuthenticateAsync(AuthenticationRequest request, RequestContext context, bool limit, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(request);
             ArgumentNullException.ThrowIfNull(context);
-            AuthenticationOutcome outcome = await AuthenticateCoreAsync(request, context, token).ConfigureAwait(false);
+            AuthenticationOutcome outcome = await AuthenticateCoreAsync(request, context, limit, token).ConfigureAwait(false);
             AuthenticationContext auth = context.Authentication;
             if (auth.Scheme != null || outcome.Result != AuthenticationResultEnum.None) WardenTelemetry.RecordAuthentication(auth.Scheme, outcome.Result);
             if (!outcome.Continue)
@@ -124,7 +151,34 @@ namespace PepperX.Warden.Core.Services
             return outcome;
         }
 
-        private async Task<AuthenticationOutcome> AuthenticateCoreAsync(AuthenticationRequest request, RequestContext context, CancellationToken token)
+        // Guesses at one email from many addresses have a limit of their own. It is wider than that of one address, and an address
+        // that the person signed in from lately is exempt, or anyone could shut a person out with wrong passwords. Null when the
+        // attempt may go on.
+        private async Task<TimeSpan?> CheckEmailAsync(string emailKey, AuthenticationRequest request, string email, CancellationToken token)
+        {
+            if (String.IsNullOrEmpty(request.SourceIp)) return await _Limiter.CheckAsync(emailKey, 1, token).ConfigureAwait(false);
+            TimeSpan? retry = await _Limiter.CheckAsync(emailKey, EmailLimitFactor, token).ConfigureAwait(false);
+            if (retry == null) return null;
+            TenantHints hints = await CollectHintsAsync(request, null, token).ConfigureAwait(false);
+            if (hints.Conflict) return retry;
+            return await _Limiter.IsRememberedAsync(KnownKey(hints.TenantId, email, request.SourceIp), token).ConfigureAwait(false) ? null : retry;
+        }
+
+        // With the tenant: a sign-in to the same email in another tenant, which anyone with a tenant can create, proves nothing.
+        private static string KnownKey(string? tenantId, string email, string sourceIp)
+        {
+            return "known:" + (tenantId ?? "admin") + ":" + AddressGroup.Of(sourceIp) + ":" + email.ToLowerInvariant();
+        }
+
+        // Failures count per address. An access key is no secret (every presigned URL shows it), so failures from elsewhere must
+        // not shut it out; its generated secret cannot be guessed. Without an address the key is all there is to count by.
+        private static void AddLimitKeys(List<string> limitKeys, string? sourceIp, string? accessKey)
+        {
+            if (!String.IsNullOrEmpty(sourceIp)) limitKeys.Add("ip:" + AddressGroup.Of(sourceIp));
+            else if (accessKey != null) limitKeys.Add("key:" + accessKey);
+        }
+
+        private async Task<AuthenticationOutcome> AuthenticateCoreAsync(AuthenticationRequest request, RequestContext context, bool limit, CancellationToken token)
         {
             context.SourceIp ??= request.SourceIp;
             context.UserAgent ??= request.UserAgent;
@@ -150,11 +204,9 @@ namespace PepperX.Warden.Core.Services
             }
 
             List<string> limitKeys = new List<string>();
-            if (presented.Scheme == AuthSchemeEnum.PasswordHeaders || presented.Scheme == AuthSchemeEnum.AccessKeySecret || presented.Scheme == AuthSchemeEnum.AccessKeySignature || presented.Scheme == AuthSchemeEnum.AdminApiKey)
+            if (limit && (presented.Scheme == AuthSchemeEnum.PasswordHeaders || presented.Scheme == AuthSchemeEnum.AccessKeySecret || presented.Scheme == AuthSchemeEnum.AccessKeySignature || presented.Scheme == AuthSchemeEnum.AdminApiKey))
             {
-                if (!String.IsNullOrEmpty(request.SourceIp)) limitKeys.Add("ip:" + request.SourceIp);
-                if (presented.Email != null) limitKeys.Add("email:" + presented.Email.ToLowerInvariant());
-                if (presented.AccessKey != null) limitKeys.Add("key:" + presented.AccessKey);
+                AddLimitKeys(limitKeys, request.SourceIp, presented.AccessKey);
                 // The checks are independent round trips to the shared state store, so they run together.
                 List<Task<TimeSpan?>> checks = new List<Task<TimeSpan?>>();
                 foreach (string key in limitKeys) checks.Add(_Limiter.CheckAsync(key, token));
@@ -168,6 +220,20 @@ namespace PepperX.Warden.Core.Services
                         limited.RetryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retry.Value.TotalSeconds));
                         return limited;
                     }
+                }
+
+                if (presented.Email != null)
+                {
+                    string emailKey = "email:" + presented.Email.ToLowerInvariant();
+                    TimeSpan? retry = await CheckEmailAsync(emailKey, request, presented.Email, token).ConfigureAwait(false);
+                    if (retry != null)
+                    {
+                        AuthenticationOutcome limited = Fail(auth, 429, AuthenticationResultEnum.Invalid, "Too many failed attempts; try again later.", "rate limited");
+                        limited.RetryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retry.Value.TotalSeconds));
+                        return limited;
+                    }
+
+                    limitKeys.Add(emailKey);
                 }
             }
 
@@ -203,6 +269,11 @@ namespace PepperX.Warden.Core.Services
                 }
 
                 return outcome;
+            }
+
+            if (limit && presented.Scheme == AuthSchemeEnum.PasswordHeaders && !String.IsNullOrEmpty(request.SourceIp))
+            {
+                await _Limiter.RememberAsync(KnownKey(auth.Tenant?.Id, presented.Email!, request.SourceIp), _KnownAddressLifetime, token).ConfigureAwait(false);
             }
 
             TenantHints hints = await CollectHintsAsync(request, auth.Tenant?.Id, token).ConfigureAwait(false);
@@ -329,8 +400,7 @@ namespace PepperX.Warden.Core.Services
             string accessKey = scope[0];
             auth.AttemptedIdentity = Attempted("access key", accessKey);
             List<string> limitKeys = new List<string>();
-            if (!String.IsNullOrEmpty(request.SourceIp)) limitKeys.Add("ip:" + request.SourceIp);
-            limitKeys.Add("key:" + accessKey);
+            AddLimitKeys(limitKeys, request.SourceIp, accessKey);
             foreach (string key in limitKeys)
             {
                 TimeSpan? retry = await _Limiter.CheckAsync(key, token).ConfigureAwait(false);
@@ -399,8 +469,7 @@ namespace PepperX.Warden.Core.Services
             string malformed = sig.IsPresigned ? S3ErrorCodes.AuthorizationQueryParametersError : S3ErrorCodes.AuthorizationHeaderMalformed;
 
             List<string> limitKeys = new List<string>();
-            if (!String.IsNullOrEmpty(request.SourceIp)) limitKeys.Add("ip:" + request.SourceIp);
-            limitKeys.Add("key:" + sig.AccessKey);
+            AddLimitKeys(limitKeys, request.SourceIp, sig.AccessKey);
             foreach (string key in limitKeys)
             {
                 TimeSpan? retry = await _Limiter.CheckAsync(key, token).ConfigureAwait(false);

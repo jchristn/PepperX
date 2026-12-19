@@ -976,7 +976,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
 
                 await using (NpgsqlCommand update = new NpgsqlCommand(
-                    "UPDATE extents SET expires_utc = @exp, version = version + 1, last_update_utc = now() WHERE id = @id RETURNING version;", connection, tx))
+                    "UPDATE extents SET expires_utc = @exp, version = version + 1, last_update_utc = " + Queries.StructuredValueQueries.ChangedUtc + " WHERE id = @id RETURNING version;", connection, tx))
                 {
                     update.Parameters.Add(new NpgsqlParameter("exp", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = expiresUtc.HasValue ? Converters.AsUtc(expiresUtc.Value) : DBNull.Value });
                     update.Parameters.AddWithValue("id", extent.Id);

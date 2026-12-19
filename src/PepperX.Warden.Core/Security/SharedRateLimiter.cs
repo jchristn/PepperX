@@ -60,8 +60,44 @@ namespace PepperX.Warden.Core.Security
         }
 
         /// <inheritdoc />
-        public async Task<TimeSpan?> CheckAsync(string key, CancellationToken token = default)
+        public Task<TimeSpan?> CheckAsync(string key, CancellationToken token = default)
         {
+            return CheckAsync(key, 1, token);
+        }
+
+        /// <inheritdoc />
+        public async Task RememberAsync(string key, TimeSpan lifetime, CancellationToken token = default)
+        {
+            await _Fallback.RememberAsync(key, lifetime, token).ConfigureAwait(false);
+            try
+            {
+                await _Store.SetAsync(key, "1", lifetime, token).ConfigureAwait(false);
+            }
+            catch (SharedStoreException)
+            {
+                WardenTelemetry.RecordSharedStateCall("ratelimit_remember", "fallback");
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> IsRememberedAsync(string key, CancellationToken token = default)
+        {
+            if (await _Fallback.IsRememberedAsync(key, token).ConfigureAwait(false)) return true;
+            try
+            {
+                return await _Store.GetAsync(key, token).ConfigureAwait(false) != null;
+            }
+            catch (SharedStoreException)
+            {
+                WardenTelemetry.RecordSharedStateCall("ratelimit_remembered", "fallback");
+                return false;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<TimeSpan?> CheckAsync(string key, int factor, CancellationToken token = default)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(factor, 1);
             DateTime now = _Clock();
             RateCheck? reused;
             if (CheckReuse > TimeSpan.Zero && _Checks.TryGetValue(key, out reused) && now < reused.ReuseUntilUtc)
@@ -73,7 +109,7 @@ namespace PepperX.Warden.Core.Security
             try
             {
                 SharedCounter counter = await _Store.ReadCounterAsync(_Prefix + key, token).ConfigureAwait(false);
-                TimeSpan? retry = counter.Count < _Attempts ? null : counter.TimeToLive ?? _Window;
+                TimeSpan? retry = counter.Count < (long)_Attempts * factor ? null : counter.TimeToLive ?? _Window;
                 if (CheckReuse > TimeSpan.Zero)
                 {
                     if (_Checks.Count >= MaxReusedChecks) _Checks.Clear();
@@ -85,7 +121,7 @@ namespace PepperX.Warden.Core.Security
             catch (SharedStoreException)
             {
                 WardenTelemetry.RecordSharedStateCall("ratelimit_check", "fallback");
-                return await _Fallback.CheckAsync(key, token).ConfigureAwait(false);
+                return await _Fallback.CheckAsync(key, factor, token).ConfigureAwait(false);
             }
         }
 

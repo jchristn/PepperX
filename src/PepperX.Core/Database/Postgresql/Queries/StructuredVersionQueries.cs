@@ -49,7 +49,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// </summary>
         internal const string TouchVersioned =
             "WITH t AS (UPDATE extents SET version = version + 1, member_count = member_count + @dc, member_bytes = member_bytes + @db, " +
-            "size_bytes = member_bytes + @db, last_update_utc = now(), version_id = @vid, version_seq = nextval('extents_version_seq') WHERE id = @id AND state = 'Active' " +
+            "size_bytes = member_bytes + @db, last_update_utc = " + StructuredValueQueries.ChangedUtc + ", version_id = @vid, version_seq = nextval('extents_version_seq') WHERE id = @id AND state = 'Active' " +
             "RETURNING container_id, version, member_count, member_bytes, version_seq), " +
             "c AS (" + ContainerCounterQueries.Insert + "SELECT container_id, " + ContainerCounterQueries.Slot + ", 0, @db, 0, 0, 0, now() FROM t WHERE @db <> 0" +
             ContainerCounterQueries.Merge + " RETURNING 1) " +

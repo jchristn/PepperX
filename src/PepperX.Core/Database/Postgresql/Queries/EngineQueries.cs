@@ -53,14 +53,14 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// Change a row's expiry and bump its version. Parameter <c>@exp</c> timestamptz or null. Returns the new
         /// version.
         /// </summary>
-        internal const string SetExpiry = "UPDATE extents SET expires_utc = @exp, version = version + 1, last_update_utc = now() WHERE id = @id RETURNING version;";
+        internal const string SetExpiry = "UPDATE extents SET expires_utc = @exp, version = version + 1, last_update_utc = " + StructuredValueQueries.ChangedUtc + " WHERE id = @id RETURNING version;";
 
         /// <summary>
         /// Move a row to another key (and container), continuing a version at least <c>@ver</c>. Parameters
         /// <c>@dcid</c>, <c>@dkey</c>, <c>@ver</c>. Returns the new version.
         /// </summary>
         internal const string MoveRow =
-            "UPDATE extents SET container_id = @dcid, object_key = @dkey, version = GREATEST(version + 1, @ver), last_update_utc = now() WHERE id = @id RETURNING version;";
+            "UPDATE extents SET container_id = @dcid, object_key = @dkey, version = GREATEST(version + 1, @ver), last_update_utc = " + StructuredValueQueries.ChangedUtc + " WHERE id = @id RETURNING version;";
 
         /// <summary>
         /// Move a row's labels and tags with it to another container. Parameter <c>@dcid</c>.

@@ -381,8 +381,9 @@ curl -X POST http://127.0.0.1:8000/v1.0/token \
 ```
 
 Failures are `401 Authentication failed.` whatever went wrong, including an unknown `x-tenant-guid`. After
-`auth.loginRateLimitAttempts` failures (10) in `auth.loginRateLimitWindowSeconds` (300) from one address, email, or
-access key, further attempts get `429 TooManyRequests` with `Retry-After`.
+`auth.loginRateLimitAttempts` failures (10) in `auth.loginRateLimitWindowSeconds` (300) from one address, or ten
+times as many for one email from all addresses, further attempts get `429 TooManyRequests` with `Retry-After`
+(see [WARDEN.md](WARDEN.md#rate-limits)).
 
 ### `GET /v1.0/whoami`
 

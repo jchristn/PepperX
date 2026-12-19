@@ -475,7 +475,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             fresh.CorrelationId = ConnectionId;
             fresh.SourceIp = current.SourceIp;
             fresh.UserAgent = current.UserAgent;
-            AuthenticationOutcome outcome = await _Owner.Authentication.AuthenticateAsync(_State.Authentication, fresh, token).ConfigureAwait(false);
+            AuthenticationOutcome outcome = await _Owner.Authentication.RecheckAsync(_State.Authentication, fresh, token).ConfigureAwait(false);
             if (!outcome.Continue || !fresh.IsAuthenticated) return false;
             if (!String.Equals(fresh.TenantId, current.TenantId, StringComparison.Ordinal)) return false;
             if (!String.Equals(fresh.Authentication.PrincipalId, current.Authentication.PrincipalId, StringComparison.Ordinal)) return false;

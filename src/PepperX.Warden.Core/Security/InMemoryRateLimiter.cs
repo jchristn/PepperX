@@ -17,6 +17,7 @@ namespace PepperX.Warden.Core.Security
         private readonly TimeSpan _Window;
         private readonly Func<DateTime> _Clock;
         private readonly ConcurrentDictionary<string, RateWindow> _Windows = new ConcurrentDictionary<string, RateWindow>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, DateTime> _Remembered = new ConcurrentDictionary<string, DateTime>(StringComparer.Ordinal);
 
         /// <summary>
         /// Instantiate.
@@ -36,8 +37,40 @@ namespace PepperX.Warden.Core.Security
         /// <inheritdoc />
         public Task<TimeSpan?> CheckAsync(string key, CancellationToken token = default)
         {
+            return CheckAsync(key, 1, token);
+        }
+
+        /// <inheritdoc />
+        public Task<TimeSpan?> CheckAsync(string key, int factor, CancellationToken token = default)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(factor, 1);
             TimeSpan retryAfter;
-            return Task.FromResult<TimeSpan?>(IsLimited(key, out retryAfter) ? retryAfter : null);
+            return Task.FromResult<TimeSpan?>(IsLimited(key, factor, out retryAfter) ? retryAfter : null);
+        }
+
+        /// <inheritdoc />
+        public Task RememberAsync(string key, TimeSpan lifetime, CancellationToken token = default)
+        {
+            DateTime now = _Clock();
+            if (_Remembered.Count >= _MaxKeys)
+            {
+                foreach (KeyValuePair<string, DateTime> kv in _Remembered)
+                {
+                    if (now >= kv.Value) _Remembered.TryRemove(kv.Key, out _);
+                }
+
+                if (_Remembered.Count >= _MaxKeys) _Remembered.Clear();
+            }
+
+            _Remembered[key] = now + lifetime;
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
+        public Task<bool> IsRememberedAsync(string key, CancellationToken token = default)
+        {
+            DateTime until;
+            return Task.FromResult(_Remembered.TryGetValue(key, out until) && _Clock() < until);
         }
 
         /// <inheritdoc />
@@ -55,6 +88,11 @@ namespace PepperX.Warden.Core.Security
         /// <returns>True when limited.</returns>
         public bool IsLimited(string key, out TimeSpan retryAfter)
         {
+            return IsLimited(key, 1, out retryAfter);
+        }
+
+        private bool IsLimited(string key, int factor, out TimeSpan retryAfter)
+        {
             retryAfter = TimeSpan.Zero;
             RateWindow? w;
             if (!_Windows.TryGetValue(key, out w)) return false;
@@ -62,7 +100,7 @@ namespace PepperX.Warden.Core.Security
             lock (w)
             {
                 if (now >= w.StartUtc + _Window) return false;
-                if (w.Count < _Attempts) return false;
+                if (w.Count < (long)_Attempts * factor) return false;
                 retryAfter = w.StartUtc + _Window - now;
                 return true;
             }

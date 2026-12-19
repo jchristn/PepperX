@@ -38,7 +38,7 @@ that date. A second publication later the same day brought the durability work (
 Durable nodes that crashed under their first load (under Fixed). The images were published again on 2026-12-17, twice, with security fixes for
 PepperX.Warden (first entries under Security) and a fix for nodes that could stop answering, without a settings or schema change.
 Everyone who runs Warden should pull them. They were republished a third time on 2026-12-18 with fixes for Durable mode: rebuilds from
-files, large flushes, and search (first entries under Fixed). These images change the schema (migrations 14 to 16), so stop every
+files, large flushes, and search (first entries under Fixed), and for PepperX.Warden (first entries under Security). These images change the schema (migrations 14 to 17), so stop every
 Durable node before you start one on them. If you run earlier images, pull again and read the upgrade notes. The
 release is alpha.
 
@@ -63,8 +63,10 @@ release is alpha.
   the search tables and replace the triggers that log
   changes for search. **Stop every Durable node first.** A node of the new images that starts while an older node writes can exit with
   `deadlock detected`; nothing is changed then, and it starts once the older nodes are stopped.
+- **Schema migration 17 ("Values whose last change missed their snapshot") runs at startup** with the same images. It marks the hashes,
+  lists, and other structured values whose file on disk lacks the last change, and the nodes then write those files again.
 - **`schema_migrations` goes from 10 to 14. That is intended**: 11 to 13 belong to 0.4.0, which adds them when it opens the database.
-- **Do not run an earlier 0.3.0 image on the database after migrations 14 to 16.** It starts, and reads and writes data and ordinary
+- **Do not run an earlier 0.3.0 image on the database after migrations 14 to 17.** It starts, and reads and writes data and ordinary
   search indexes correctly, but it removes change-log rows that the new images need: `SKIPINITIALSCAN` indexes lose keys, and
   `FT.INFO` `max_doc_id` becomes too low. If it happened, stop the older nodes and create the affected indexes again.
 - **Search indexes created by earlier images keep working.** Their `max_doc_id` is still counted by each node on its own; create
@@ -1004,8 +1006,14 @@ These changed during development, before any release; they matter to anyone who 
 
 #### PepperX server
 
-The first eight entries came with the images of 2026-12-18; earlier 0.3.0 images are affected.
+The first ten entries came with the images of 2026-12-18; earlier 0.3.0 images are affected.
 
+- **Durable mode: the last change of a list, hash, set, sorted set, or stream could miss its file on disk for good.** That happened when
+  the change began before the previous snapshot of the value was recorded, for example after waiting for a lock. The database was right,
+  but rebuilding it from the files lost that change. Every change is seen now, and migration 17 repairs the values that missed one.
+- **Durable mode: a crash of PostgreSQL in the middle of writes could leave files that were never committed**, and a rebuild from files
+  took them for values. The node now removes them as soon as PostgreSQL answers again. When the node goes down together with PostgreSQL,
+  such files can still remain.
 - **Strings that were restored from a backup were missing after `rehydrate --mode Rebuild`.** Strings that were restored with earlier
   images become safe when they are restored again. Restoring strings into another container now copies their files, so it takes more
   time and disk space.
@@ -1292,7 +1300,18 @@ The first eight entries came with the images of 2026-12-18; earlier 0.3.0 images
 
 ### Security
 
-The first five entries came with the images of 2026-12-17; earlier 0.3.0 images are affected.
+The first three entries came with the images of 2026-12-18, the five after them with those of 2026-12-17. Earlier 0.3.0 images are affected.
+
+- **PepperX.Warden: anyone could lock an access key or an email out.** Anyone who had seen an access key, for example in a presigned
+  URL, could shut it out on every replica with ten bad requests, and anyone who knew an email could do the same with ten wrong
+  passwords. Failures count per client address now, an IPv6 address with its /64 network, and per access key only when the address is
+  unknown. An email has a limit of its own for guesses from many addresses, ten times as high, and an address that somebody signed in
+  from with that email in the last 30 days is exempt from it. Open connections are no longer closed because of failed sign-ins.
+- **PepperX.Warden: one tenant could cut all tenants off from a node by aborting uploads.** After five such uploads in a row Warden sent
+  the node nothing for up to 5 minutes, on every surface, and answered `502`. Now only the health checks take a node out of rotation.
+- **PepperX.Warden, RESP: `AUTH` waited for ever when the node took the connection and never answered**, for example because
+  `backend.proxyProtocol` did not match the node's `Resp.ProxyProtocol.Enabled`. After 15 seconds the client now gets an error, the
+  connection is closed, and the log says why.
 
 - **PepperX.Warden, RESP: a tenant could make Warden authorize commands against one container while the node ran them in another**,
   including the node's own database 0, which tenants could then share. Warden now changes its view of a connection (container, `MULTI`,

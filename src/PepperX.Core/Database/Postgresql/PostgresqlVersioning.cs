@@ -407,7 +407,7 @@ namespace PepperX.Core.Database.Postgresql
             if (newest == null || newest.State != ExtentStateEnum.Noncurrent) return null;
 
             await using (NpgsqlCommand promote = new NpgsqlCommand(
-                "UPDATE extents SET state = 'Active', noncurrent_since_utc = NULL, version = version + 1, last_update_utc = now() WHERE id = @id;", connection, tx))
+                "UPDATE extents SET state = 'Active', noncurrent_since_utc = NULL, version = version + 1, last_update_utc = " + Queries.StructuredValueQueries.ChangedUtc + " WHERE id = @id;", connection, tx))
             {
                 promote.Parameters.AddWithValue("id", newest.Id);
                 await promote.ExecuteNonQueryAsync(token).ConfigureAwait(false);

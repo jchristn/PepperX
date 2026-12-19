@@ -654,7 +654,7 @@ use `docker build` as above; [`docker/README.md`](docker/README.md#running-a-loc
 0.2.0 to 0.3.0) needs every node stopped first; do not mix versions against one database. If you pulled the 0.3.0
 images before the publication of 2026-12-17, pull again: it fixes security faults in PepperX.Warden. Images of 2026-12-16 and before may
 also lack schema migrations 9 and 10 and a fix for Durable nodes that crashed under their first load, so move every Durable node
-together. The images of 2026-12-18 add migrations 14 to 16: stop every Durable node before you start one on them. See
+together. The images of 2026-12-18 add migrations 14 to 17: stop every Durable node before you start one on them. See
 [Operations: Upgrading](docs/OPERATIONS.md#upgrading) and `docker/update.sh`.
 
 ---

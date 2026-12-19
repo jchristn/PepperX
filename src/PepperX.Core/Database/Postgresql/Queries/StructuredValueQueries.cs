@@ -19,13 +19,20 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string Stale = "state = 'Active' AND value_type <> 0 AND (snapshot_utc IS NULL OR snapshot_utc < last_update_utc)";
 
         /// <summary>
+        /// The change time of a row whose value, key, or expiry changes. <c>now()</c> is when the transaction began, and a
+        /// snapshot may have been recorded since, so it is always after the snapshot: otherwise <see cref="Stale"/> would not see
+        /// the change, and it would never reach a file. A string has no snapshot time, and GREATEST ignores nulls.
+        /// </summary>
+        internal const string ChangedUtc = "GREATEST(now(), snapshot_utc + interval '1 microsecond')";
+
+        /// <summary>
         /// Record one change: bump the version, apply member deltas, stamp the change time, and move the
         /// container byte counter by the same byte delta. Parameters <c>@dc</c> and <c>@db</c> bigint.
         /// Returns the new version, member count, and member bytes.
         /// </summary>
         internal const string Touch =
             "WITH t AS (UPDATE extents SET version = version + 1, member_count = member_count + @dc, member_bytes = member_bytes + @db, " +
-            "size_bytes = member_bytes + @db, last_update_utc = now() WHERE id = @id AND state = 'Active' RETURNING container_id, version, member_count, member_bytes), " +
+            "size_bytes = member_bytes + @db, last_update_utc = " + ChangedUtc + " WHERE id = @id AND state = 'Active' RETURNING container_id, version, member_count, member_bytes), " +
             "c AS (" + ContainerCounterQueries.Insert + "SELECT container_id, " + ContainerCounterQueries.Slot + ", 0, @db, 0, 0, 0, now() FROM t WHERE @db <> 0" +
             ContainerCounterQueries.Merge + " RETURNING 1) " +
             "SELECT version, member_count, member_bytes FROM t;";

@@ -3,6 +3,8 @@ namespace Test.Shared.Suites.Warden
     using System;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.Net;
+    using System.Net.Sockets;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -38,6 +40,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor("WardenRespState", "RawNames", "Channel names that are not valid UTF-8 keep the replies in step", _ => RawNamesAsync()),
                     new TestCaseDescriptor("WardenRespState", "SubscriptionLimit", "Names refused over the node's limit keep the replies in step", _ => SubscriptionLimitAsync()),
                     new TestCaseDescriptor("WardenRespState", "Doubt", "An unexpected answer of the node closes the connection and forwards nothing more", _ => DoubtAsync()),
+                    new TestCaseDescriptor("WardenRespState", "SilentNode", "A node that takes the connection and never answers costs the client an error, not an endless wait", _ => SilentNodeAsync()),
                     new TestCaseDescriptor("WardenRespState", "Waiting", "Input sent while a SELECT waits behind a blocking command is kept, and a client that leaves is noticed", _ => WaitingAsync()),
                     new TestCaseDescriptor("WardenRespState", "LeftWaiting", "Commands behind the wait of a client that left never run in a database of the node", _ => LeftWaitingAsync()),
                     new TestCaseDescriptor("WardenRespState", "InlineForms", "Inline commands reach the node as Warden read them", _ => InlineFormsAsync()),
@@ -293,6 +296,50 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal("*2\r\n$4\r\npong\r\n$7\r\nin-step\r\n", await c.ReadAsync().ConfigureAwait(false), "the next reply belongs to the next command");
                     await CompareAsync(c, node, tenant.Id, "over the limit").ConfigureAwait(false);
                 }
+            }
+        }
+
+        private static async Task SilentNodeAsync()
+        {
+            TcpListener silent = new TcpListener(IPAddress.Loopback, 0);
+            silent.Start();
+            try
+            {
+                WardenHarnessOptions options = new WardenHarnessOptions();
+                options.NodeCount = 1;
+                options.Rest = false;
+                options.S3 = false;
+                options.Websockets = false;
+                options.McpHttp = false;
+                options.McpTcp = false;
+                options.Configure = s => s.Backend.RespPort = ((IPEndPoint)silent.LocalEndpoint).Port;
+                options.BeforeStart = w => w.RespContainerResolver = new FakeRespContainerResolver();
+                await using (WardenHarness h = await WardenHarness.StartAsync(options, CancellationToken.None).ConfigureAwait(false))
+                {
+                    h.Server.RespSessions!.Options.NodeAnswerTimeoutMs = 1000;
+                    Tenant tenant = await h.TenantAsync("StateSilent", CancellationToken.None).ConfigureAwait(false);
+                    User user = await h.UserAsync(tenant.Id, "silent@example.com", BuiltInRoles.Editor, null, CancellationToken.None).ConfigureAwait(false);
+                    string tenantToken = await h.UserTokenAsync(tenant.Id, user.Email, CancellationToken.None).ConfigureAwait(false);
+                    string adminToken = await h.AdminTokenAsync(CancellationToken.None).ConfigureAwait(false);
+                    foreach (string token in new string[] { tenantToken, adminToken })
+                    {
+                        foreach (string[] signIn in new string[][] { new string[] { "AUTH", token }, new string[] { "HELLO", "3", "AUTH", "default", token } })
+                        {
+                            using (RespPushClient c = await h.RespAsync(CancellationToken.None).ConfigureAwait(false))
+                            {
+                                // An administrator is not on a container, so AUTH does not wait for the node, but the command behind it does.
+                                string answer = await c.CommandAsync(signIn).WaitAsync(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+                                if (answer == _Ok) answer = await c.CommandAsync("GET", "k").WaitAsync(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+                                Check.Equal("-ERR the PepperX node did not answer; try again later\r\n", answer, signIn[0] + (token == adminToken ? " of an administrator" : " of a tenant"));
+                                Check.Equal(RespPushClient.Closed, await c.ReadAsync().ConfigureAwait(false), "the connection is closed");
+                            }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                silent.Stop();
             }
         }
 
