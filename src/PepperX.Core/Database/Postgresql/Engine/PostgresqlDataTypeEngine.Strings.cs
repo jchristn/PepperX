@@ -124,11 +124,18 @@ namespace PepperX.Core.Database.Postgresql
             {
                 Dictionary<string, Extent> rows = await s.GetManyAsync(context.Container, request.Keys, token).ConfigureAwait(false);
                 StringMultiGetResult result = new StringMultiGetResult();
+                // A key can be there many times. Its value is read once.
+                Dictionary<string, byte[]>? values = rows.Count < request.Keys.Count ? new Dictionary<string, byte[]>(StringComparer.Ordinal) : null;
                 foreach (string key in request.Keys)
                 {
                     Extent? e;
-                    if (rows.TryGetValue(key, out e) && e.ValueType == ValueTypeEnum.String) result.Values.Add(await s.ReadStringAsync(context.Container, e, token).ConfigureAwait(false));
-                    else result.Values.Add(null);
+                    byte[]? value = null;
+                    if ((values == null || !values.TryGetValue(key, out value)) && rows.TryGetValue(key, out e) && e.ValueType == ValueTypeEnum.String)
+                    {
+                        value = await s.ReadStringAsync(context.Container, e, token).ConfigureAwait(false);
+                        values?.Add(key, value);
+                    }
+                    result.Values.Add(value);
                 }
                 return result;
             }, token);
@@ -175,9 +182,7 @@ namespace PepperX.Core.Database.Postgresql
             return RunAsync(context, request.GetKeys(), async s =>
             {
                 Extent? e = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.String, token).ConfigureAwait(false);
-                if (e == null) return new CountResult();
-                byte[] value = await s.ReadStringAsync(context.Container, e, token).ConfigureAwait(false);
-                return new CountResult { Count = value.LongLength };
+                return new CountResult { Count = e == null ? 0 : e.SizeBytes };
             }, token);
         }
 
@@ -390,7 +395,7 @@ namespace PepperX.Core.Database.Postgresql
                 }
                 byte[] a = first == null ? Array.Empty<byte>() : await s.ReadStringAsync(context.Container, first, token).ConfigureAwait(false);
                 byte[] b = second == null ? Array.Empty<byte>() : await s.ReadStringAsync(context.Container, second, token).ConfigureAwait(false);
-                return ComputeLcs(a, b, request);
+                return ComputeLcs(a, b, request, token);
             }, token);
         }
 
@@ -514,15 +519,17 @@ namespace PepperX.Core.Database.Postgresql
         /// Redis's LCS: the dynamic-programming table, then a walk back from the ends that emits the subsequence and
         /// the matching ranges, last match first.
         /// </summary>
-        private static StringLcsResult ComputeLcs(byte[] a, byte[] b, StringLcsRequest request)
+        private static StringLcsResult ComputeLcs(byte[] a, byte[] b, StringLcsRequest request, CancellationToken token)
         {
             int alen = a.Length;
             int blen = b.Length;
             if ((long)(alen + 1) * (blen + 1) > LcsMaxCells) throw new CommandException(LcsTooLarge);
             int width = blen + 1;
+            CommandBudget.Hold((long)(alen + 1) * width * sizeof(uint));
             uint[] table = new uint[(alen + 1) * width];
             for (int i = 1; i <= alen; i++)
             {
+                token.ThrowIfCancellationRequested();
                 for (int j = 1; j <= blen; j++)
                 {
                     if (a[i - 1] == b[j - 1]) table[i * width + j] = table[(i - 1) * width + j - 1] + 1;
@@ -582,6 +589,7 @@ namespace PepperX.Core.Database.Postgresql
                     long matchLength = arangeEnd - arangeStart + 1;
                     if (wantMatches && (request.MinMatchLength == 0 || matchLength >= request.MinMatchLength))
                     {
+                        CommandBudget.Grow(result.Matches.Count, 72, token);
                         result.Matches.Add(new StringLcsMatch
                         {
                             FirstStart = arangeStart,

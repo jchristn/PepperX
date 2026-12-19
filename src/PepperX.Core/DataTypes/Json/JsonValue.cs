@@ -3,6 +3,7 @@ namespace PepperX.Core.DataTypes.Json
     using System;
     using System.Collections.Generic;
     using System.Text;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// A node of a mutable JSON tree with RedisJSON semantics: integers are signed 64-bit (or unsigned 64-bit above
@@ -104,6 +105,13 @@ namespace PepperX.Core.DataTypes.Json
 
         #region Private-Members
 
+        // Of a value with its place in an array that grows, of a string, of an empty array, and of an empty object.
+        private const int _Size = 88;
+        private const int _TextSize = 24;
+        private const int _ShortText = 4096;
+        private const int _ArraySize = 120;
+        private const int _ObjectSize = 300;
+
         private JsonArray? _Array = null;
         private JsonObject? _Object = null;
 
@@ -111,8 +119,10 @@ namespace PepperX.Core.DataTypes.Json
 
         #region Constructors-and-Factories
 
-        private JsonValue(JsonValueKindEnum kind)
+        private JsonValue(JsonValueKindEnum kind, int bytes = 0)
         {
+            // In Memory mode the tree is not counted: a command of a client builds the same one, and the store counts what it stores.
+            CommandBudget.CountValue(_Size + bytes);
             Kind = kind;
         }
 
@@ -184,7 +194,8 @@ namespace PepperX.Core.DataTypes.Json
         public static JsonValue FromString(string value)
         {
             if (value == null) throw new ArgumentNullException(nameof(value));
-            JsonValue v = new JsonValue(JsonValueKindEnum.String);
+            JsonValue v = new JsonValue(JsonValueKindEnum.String, value.Length < _ShortText ? _TextSize + 2 * value.Length : 0);
+            if (value.Length >= _ShortText) CommandBudget.HoldValue(_TextSize + 2L * value.Length);
             v.String = value;
             return v;
         }
@@ -195,7 +206,7 @@ namespace PepperX.Core.DataTypes.Json
         /// <returns>Node.</returns>
         public static JsonValue NewArray()
         {
-            JsonValue v = new JsonValue(JsonValueKindEnum.Array);
+            JsonValue v = new JsonValue(JsonValueKindEnum.Array, _ArraySize);
             v._Array = new JsonArray();
             return v;
         }
@@ -233,7 +244,7 @@ namespace PepperX.Core.DataTypes.Json
         /// <returns>Node.</returns>
         public static JsonValue NewObject()
         {
-            JsonValue v = new JsonValue(JsonValueKindEnum.Object);
+            JsonValue v = new JsonValue(JsonValueKindEnum.Object, _ObjectSize);
             v._Object = new JsonObject();
             return v;
         }

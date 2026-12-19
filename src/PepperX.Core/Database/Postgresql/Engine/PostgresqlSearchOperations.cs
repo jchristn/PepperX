@@ -264,7 +264,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
-                return await LoadRowsAsync(conn, null, containerId, keys, token, hashFields).ConfigureAwait(false);
+                return await LoadRowsAsync(conn, null, containerId, keys, token, hashFields, true).ConfigureAwait(false);
             }
         }
 
@@ -319,10 +319,12 @@ namespace PepperX.Core.Database.Postgresql
                     }
                     catch (PostgresException ex) when (ex.SqlState == "23505")
                     {
+                        handle.StorageId = String.Empty;
                         throw new CommandException(SearchSchemaParser.IndexExistsError);
                     }
                     catch (PostgresException ex) when (ex.SqlState == "23503")
                     {
+                        handle.StorageId = String.Empty;
                         throw new ContainerNotFoundException(context.Container.Name);
                     }
                 }
@@ -344,6 +346,21 @@ namespace PepperX.Core.Database.Postgresql
             handle.Version++;
             await PersistDefinitionAsync(state.ContainerId, handle, token).ConfigureAwait(false);
             await ReloadHandleAsync(state.ContainerId, handle, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc/>
+        protected override async Task DiscardedAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle)
+        {
+            if (String.IsNullOrEmpty(handle.StorageId)) return;
+            try
+            {
+                // Its definition is committed before the documents are read, and other nodes would load it.
+                await DroppedAsync(context, state, handle, new List<string>(), CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is NpgsqlException || ex is TimeoutException)
+            {
+                // The caller gets the first error.
+            }
         }
 
         /// <inheritdoc/>
@@ -835,25 +852,29 @@ namespace PepperX.Core.Database.Postgresql
             handle.SyncedSnapshot = snapshot;
             handle.Loaded = true;
             handle.LastSyncUtc = DateTime.UtcNow;
-            _ = Task.Run(async () =>
+            // It goes on after the command: the limits of the command, or of its script, must not stop it halfway.
+            using (ExecutionContext.SuppressFlow())
             {
-                try
+                _ = Task.Run(async () =>
                 {
-                    await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(CancellationToken.None).ConfigureAwait(false))
+                    try
                     {
-                        await IndexKeysAsync(conn, null, cid, handle, keys, gen, CancellationToken.None).ConfigureAwait(false);
+                        await using (NpgsqlConnection conn = await _Engine.Pg.DataSource.OpenConnectionAsync(CancellationToken.None).ConfigureAwait(false))
+                        {
+                            await IndexKeysAsync(conn, null, cid, handle, keys, gen, CancellationToken.None).ConfigureAwait(false);
+                        }
                     }
-                }
-                catch (Exception)
-                {
-                    // A failed background load leaves the index partial; the next stale check reloads it.
-                }
-                finally
-                {
-                    handle.EndBuild(gen);
-                    lock (handle) handle.LoadTouched = null;
-                }
-            });
+                    catch (Exception)
+                    {
+                        // A failed background load leaves the index partial; the next stale check reloads it.
+                    }
+                    finally
+                    {
+                        handle.EndBuild(gen);
+                        lock (handle) handle.LoadTouched = null;
+                    }
+                });
+            }
         }
 
         // The snapshot of the transaction (text) and its time in Unix milliseconds, which its reads filter expired keys and fields with.
@@ -879,6 +900,7 @@ namespace PepperX.Core.Database.Postgresql
                 Dictionary<string, SearchLoadedDocument> docs = await LoadRowsAsync(conn, tx, cid, batch, token).ConfigureAwait(false);
                 foreach (string key in batch)
                 {
+                    token.ThrowIfCancellationRequested();
                     SearchLoadedDocument? doc;
                     if (!docs.TryGetValue(key, out doc)) continue;
                     HashSet<string>? touched;
@@ -948,6 +970,7 @@ namespace PepperX.Core.Database.Postgresql
                             Dictionary<string, SearchLoadedDocument> docs = await LoadRowsAsync(conn, tx, cid, batch, token).ConfigureAwait(false);
                             foreach (string key in batch)
                             {
+                                token.ThrowIfCancellationRequested();
                                 SearchLoadedDocument? doc;
                                 docs.TryGetValue(key, out doc);
                                 ApplyDocument(handle, key, outside.Contains(key) ? null : doc);
@@ -984,7 +1007,7 @@ namespace PepperX.Core.Database.Postgresql
             }
         }
 
-        private static async Task<Dictionary<string, SearchLoadedDocument>> LoadRowsAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, string cid, IReadOnlyList<string> keys, CancellationToken token, HashSet<string>? hashFields = null)
+        private static async Task<Dictionary<string, SearchLoadedDocument>> LoadRowsAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, string cid, IReadOnlyList<string> keys, CancellationToken token, HashSet<string>? hashFields = null, bool isQuery = false)
         {
             Dictionary<string, SearchLoadedDocument> docs = new Dictionary<string, SearchLoadedDocument>(StringComparer.Ordinal);
             if (keys.Count == 0) return docs;
@@ -1029,7 +1052,7 @@ namespace PepperX.Core.Database.Postgresql
                         while (await r.ReadAsync(token).ConfigureAwait(false))
                         {
                             SearchLoadedDocument doc = byId[r.GetString(0)];
-                            doc.Fields.Add(new KeyValuePair<byte[], byte[]>(r.GetFieldValue<byte[]>(1), r.GetFieldValue<byte[]>(2)));
+                            doc.Fields.Add(new KeyValuePair<byte[], byte[]>(isQuery ? r.GetHeldBytes(1) : r.GetFieldValue<byte[]>(1), isQuery ? r.GetHeldBytes(2) : r.GetFieldValue<byte[]>(2)));
                             if (!r.IsDBNull(3))
                             {
                                 long at = r.GetInt64(3);
@@ -1054,11 +1077,14 @@ namespace PepperX.Core.Database.Postgresql
                         while (await r.ReadAsync(token).ConfigureAwait(false))
                         {
                             SearchLoadedDocument doc = byId[r.GetString(0)];
+                            byte[] stored = r.GetFieldValue<byte[]>(1);
+                            if (isQuery) CommandBudget.Hold(stored.Length);
                             try
                             {
-                                doc.Json = JsonDocumentCodec.DecodeStored(r.GetFieldValue<byte[]>(1));
+                                // What goes into the index is not the command's to pay for.
+                                doc.Json = isQuery ? JsonDocumentCodec.DecodeStored(stored) : CommandBudget.Under(null, () => JsonDocumentCodec.DecodeStored(stored));
                             }
-                            catch (Exception)
+                            catch (Exception e) when (e is not OperationCanceledException)
                             {
                                 doc.Json = null;
                             }

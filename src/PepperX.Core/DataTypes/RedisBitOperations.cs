@@ -147,69 +147,10 @@ namespace PepperX.Core.DataTypes
         /// <returns>Result bytes (empty when every source is empty).</returns>
         public static byte[] BitOp(BitOpEnum op, IReadOnlyList<byte[]> sources)
         {
-            int maxlen = 0;
-            foreach (byte[] src in sources) maxlen = Math.Max(maxlen, src.Length);
-            byte[] res = new byte[maxlen];
-            if (maxlen == 0) return res;
-
-            for (int j = 0; j < maxlen; j++)
-            {
-                int output;
-                switch (op)
-                {
-                    case BitOpEnum.Not:
-                        output = ~At(sources[0], j) & 0xff;
-                        break;
-                    case BitOpEnum.And:
-                        output = At(sources[0], j);
-                        for (int i = 1; i < sources.Count; i++) output &= At(sources[i], j);
-                        break;
-                    case BitOpEnum.Or:
-                        output = At(sources[0], j);
-                        for (int i = 1; i < sources.Count; i++) output |= At(sources[i], j);
-                        break;
-                    case BitOpEnum.Xor:
-                        output = At(sources[0], j);
-                        for (int i = 1; i < sources.Count; i++) output ^= At(sources[i], j);
-                        break;
-                    case BitOpEnum.Diff:
-                    {
-                        int others = 0;
-                        for (int i = 1; i < sources.Count; i++) others |= At(sources[i], j);
-                        output = At(sources[0], j) & ~others & 0xff;
-                        break;
-                    }
-                    case BitOpEnum.Diff1:
-                    {
-                        int others = 0;
-                        for (int i = 1; i < sources.Count; i++) others |= At(sources[i], j);
-                        output = ~At(sources[0], j) & others & 0xff;
-                        break;
-                    }
-                    case BitOpEnum.AndOr:
-                    {
-                        int others = 0;
-                        for (int i = 1; i < sources.Count; i++) others |= At(sources[i], j);
-                        output = At(sources[0], j) & others;
-                        break;
-                    }
-                    default:
-                    {
-                        int ones = 0;
-                        int more = 0;
-                        for (int i = 0; i < sources.Count; i++)
-                        {
-                            int x = At(sources[i], j);
-                            more |= ones & x;
-                            ones = (ones ^ x) & ~more;
-                        }
-                        output = ones & 0xff;
-                        break;
-                    }
-                }
-                res[j] = (byte)output;
-            }
-            return res;
+            if (sources == null) throw new ArgumentNullException(nameof(sources));
+            BitOpAccumulator result = new BitOpAccumulator(op);
+            foreach (byte[] source in sources) result.Add(source, 1);
+            return result.Finish();
         }
 
         /// <summary>

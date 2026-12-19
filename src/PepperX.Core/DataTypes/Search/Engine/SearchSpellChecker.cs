@@ -3,6 +3,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
     using System;
     using System.Collections.Generic;
     using System.Text;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Search.Index;
 
     /// <summary>
@@ -42,9 +43,9 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 Dictionary<string, double> found = new Dictionary<string, double>(StringComparer.Ordinal);
                 foreach (string candidate in index.Terms())
                 {
+                    CommandBudget.Work(16);
                     if (candidate.Length == 0 || candidate[0] == '+' || candidate[0] == '~') continue;
-                    if (Math.Abs(candidate.Length - term.Length) > request.Distance) continue;
-                    if (Levenshtein(term, candidate, request.Distance) > request.Distance) continue;
+                    if (!SearchEditDistance.IsWithin(term, candidate, request.Distance)) continue;
                     double df = index.DocumentFrequency(candidate);
                     found[candidate] = request.FullScoreInfo ? df : df / docs;
                 }
@@ -52,9 +53,9 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 {
                     foreach (string candidate in dict)
                     {
+                        CommandBudget.Work(16);
                         if (found.ContainsKey(candidate)) continue;
-                        if (Math.Abs(candidate.Length - term.Length) > request.Distance) continue;
-                        if (Levenshtein(term, candidate, request.Distance) > request.Distance) continue;
+                            if (!SearchEditDistance.IsWithin(term, candidate, request.Distance)) continue;
                         found[candidate] = 0;
                     }
                 }
@@ -66,6 +67,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
                     return c != 0 ? c : String.CompareOrdinal(a.Key, b.Key);
                 });
                 SearchSpellCheckTerm t = new SearchSpellCheckTerm { Term = Encoding.UTF8.GetBytes(term) };
+                CommandBudget.Hold(160L * list.Count);
                 foreach (KeyValuePair<string, double> kv in list) t.Suggestions.Add(new SearchSpellCheckSuggestion { Suggestion = Encoding.UTF8.GetBytes(kv.Key), Score = kv.Value });
                 result.Terms.Add(t);
             }
@@ -106,29 +108,6 @@ namespace PepperX.Core.DataTypes.Search.Engine
         {
             double d;
             return Double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out d);
-        }
-
-        private static int Levenshtein(string a, string b, int max)
-        {
-            int[] prev = new int[b.Length + 1];
-            int[] cur = new int[b.Length + 1];
-            for (int j = 0; j <= b.Length; j++) prev[j] = j;
-            for (int i = 1; i <= a.Length; i++)
-            {
-                cur[0] = i;
-                int best = cur[0];
-                for (int j = 1; j <= b.Length; j++)
-                {
-                    int cost = a[i - 1] == b[j - 1] ? 0 : 1;
-                    cur[j] = Math.Min(Math.Min(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + cost);
-                    if (cur[j] < best) best = cur[j];
-                }
-                if (best > max) return max + 1;
-                int[] tmp = prev;
-                prev = cur;
-                cur = tmp;
-            }
-            return prev[b.Length];
         }
 
         #endregion

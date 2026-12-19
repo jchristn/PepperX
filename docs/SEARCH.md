@@ -78,6 +78,9 @@ Refused:
 - `FT.SUGADD`, `FT.SUGGET`, `FT.SUGDEL`, `FT.SUGLEN` parse with Redis's arity and then reply
   `ERR the FT.SUG* suggestion dictionaries are not supported`.
 - `FT.SYNADD` replies `No longer supported, use FT.SYNUPDATE`, as Redis does.
+- In Durable mode the commands that change indexes, aliases, dictionaries, or settings (`FT.CREATE`, `FT.DROPINDEX`, `FT.ALTER`,
+  `FT.ALIASADD`, `FT.ALIASUPDATE`, `FT.ALIASDEL`, `FT.SYNUPDATE`, `FT.DICTADD`, `FT.DICTDEL`, `FT.CONFIG SET`) are refused in a
+  script or `MULTI`, where Redis runs them; nothing of them is done. Send them on their own. See [RESP_API.md](RESP_API.md).
 - The legacy commands Redis 8.12.1 no longer ships (`FT.ADD`, `FT.DEL`, `FT.GET`, `FT.MGET`,
   `FT.DROP`) reply `ERR unknown command`.
 
@@ -541,6 +544,8 @@ These are the known differences in 0.3.0. Everything not listed here is intended
   index takes one too, as do a key renamed within the index's prefixes and `HEXPIRE`, `HDEL`, or
   `HGETDEL` of a field that is not in the schema, and `FT.ALTER` keeps the count. `hash_indexing_failures` is the number of
   documents that fail to index now, where Redis counts every failure so far.
+- **`FILTER` has a memory limit** of 64 MiB plus 16 times the size of the fields that it reads, for each document. A document
+  that needs more is not indexed and counts as an indexing failure in `FT.INFO` (new in 0.4.0).
 - **Vector fields** are searched exactly; `HNSW` and `SVS-VAMANA` parameters have no effect on
   results.
 - **`GEOSHAPE`** relations are computed on a plane for both `FLAT` and `SPHERICAL` fields.

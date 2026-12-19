@@ -73,7 +73,7 @@ namespace PepperX.Core.Memory.Engine
                     {
                         result = operation(state);
                     }
-                    catch (CommandException ex)
+                    catch (Exception ex)
                     {
                         error = ExceptionDispatchInfo.Capture(ex);
                     }
@@ -129,7 +129,7 @@ namespace PepperX.Core.Memory.Engine
                     {
                         result = operation(dest, sourceStates);
                     }
-                    catch (CommandException ex)
+                    catch (Exception ex)
                     {
                         error = ExceptionDispatchInfo.Capture(ex);
                     }

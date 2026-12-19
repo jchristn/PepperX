@@ -21,6 +21,8 @@ namespace PepperX.Core.Memory.Engine
         private static readonly Func<ByteKey, ulong> _ScanHash = ScanHash;
 
         private readonly MemoryEngineCore _Core;
+        // A member's places in a hash set and a list. Its bytes belong to the store.
+        private const int _MemberSize = 48;
 
         #endregion
 
@@ -271,9 +273,10 @@ namespace PepperX.Core.Memory.Engine
                     return result;
                 }
 
-                ByteKey[] all = Snapshot(set);
-                long repeats = count == Int64.MinValue ? Int64.MaxValue : -count;
-                for (long i = 0; i < repeats; i++) result.Members.Add(all[Random.Shared.Next(all.Length)].Bytes);
+                CommandBudget.Hold((long)set.MemberCount * 2 * IntPtr.Size);
+                List<byte[]> all = new List<byte[]>();
+                foreach (ByteKey member in Snapshot(set)) all.Add(member.Bytes);
+                result.Draws = new RandomDraws<byte[]>(all, count);
                 return result;
             }
         }
@@ -358,7 +361,7 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, request.Keys, token).ConfigureAwait(false))
             {
                 List<MemorySetValue?> sets = Load(held.Shared, container, request.Keys);
-                foreach (ByteKey member in Combine(request.Operation, sets, 0)) result.Members.Add(member.Bytes);
+                foreach (ByteKey member in Combine(request.Operation, sets, 0, token)) result.Members.Add(member.Bytes);
                 return result;
             }
         }
@@ -378,7 +381,7 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryMultiLock held = await _Core.LockKeysAsync(container, request.GetKeys(), token).ConfigureAwait(false))
             {
                 List<MemorySetValue?> sets = Load(false, container, request.Keys, true);
-                List<ByteKey> members = Combine(request.Operation, sets, 0);
+                List<ByteKey> members = Combine(request.Operation, sets, 0, token);
                 string command = request.Operation == SetOperationEnum.Union ? "sunionstore" : request.Operation == SetOperationEnum.Intersect ? "sinterstore" : "sdiffstore";
                 MemoryEntry? existing = _Core.Lookup(container, request.Destination);
                 if (members.Count == 0)
@@ -417,7 +420,7 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, request.Keys, token).ConfigureAwait(false))
             {
                 List<MemorySetValue?> sets = Load(held.Shared, container, request.Keys);
-                result.Count = Combine(request.Operation, sets, request.Limit).Count;
+                result.Count = Combine(request.Operation, sets, request.Limit, token).Count;
                 return result;
             }
         }
@@ -816,11 +819,13 @@ namespace PepperX.Core.Memory.Engine
             return sets;
         }
 
-        private static List<ByteKey> Combine(SetOperationEnum operation, List<MemorySetValue?> sets, long limit)
+        private static List<ByteKey> Combine(SetOperationEnum operation, List<MemorySetValue?> sets, long limit, CancellationToken token)
         {
             long cap = limit > 0 ? limit : Int64.MaxValue;
             List<ByteKey> output = new List<ByteKey>();
             if (sets.Count == 0) return output;
+            long step = 0;
+            if (sets.Count > 2) sets = Distinct(operation, sets);
 
             if (operation == SetOperationEnum.Union)
             {
@@ -830,9 +835,11 @@ namespace PepperX.Core.Memory.Engine
                     if (set == null) continue;
                     foreach (ByteKey member in set.Members)
                     {
+                        CommandBudget.Check(step++, token);
                         if (seen.Add(member))
                         {
                             output.Add(member);
+                            CommandBudget.Grow(output.Count, _MemberSize, token);
                             if (output.Count >= cap) return output;
                         }
                     }
@@ -855,6 +862,7 @@ namespace PepperX.Core.Memory.Engine
                     bool all = true;
                     foreach (MemorySetValue? set in sets)
                     {
+                        CommandBudget.Check(step++, token);
                         if (!ReferenceEquals(set, smallest) && !set!.Contains(member))
                         {
                             all = false;
@@ -865,6 +873,7 @@ namespace PepperX.Core.Memory.Engine
                     if (all)
                     {
                         output.Add(member);
+                        CommandBudget.Grow(output.Count, _MemberSize, token);
                         if (output.Count >= cap) return output;
                     }
                 }
@@ -879,6 +888,7 @@ namespace PepperX.Core.Memory.Engine
                 bool keep = true;
                 for (int i = 1; i < sets.Count; i++)
                 {
+                    CommandBudget.Check(step++, token);
                     MemorySetValue? other = sets[i];
                     if (other != null && other.Contains(member))
                     {
@@ -890,11 +900,25 @@ namespace PepperX.Core.Memory.Engine
                 if (keep)
                 {
                     output.Add(member);
+                    CommandBudget.Grow(output.Count, _MemberSize, token);
                     if (output.Count >= cap) return output;
                 }
             }
 
             return output;
+        }
+
+        // A set that is there many times changes nothing after the first. The first of a difference has a role of its own.
+        private static List<MemorySetValue?> Distinct(SetOperationEnum operation, List<MemorySetValue?> sets)
+        {
+            HashSet<MemorySetValue> seen = new HashSet<MemorySetValue>(ReferenceEqualityComparer.Instance);
+            List<MemorySetValue?> distinct = new List<MemorySetValue?>();
+            for (int i = 0; i < sets.Count; i++)
+            {
+                MemorySetValue? set = sets[i];
+                if (set == null || (i == 0 && operation == SetOperationEnum.Difference) || seen.Add(set)) distinct.Add(set);
+            }
+            return distinct;
         }
 
         private static ByteKey[] Snapshot(MemorySetValue set)

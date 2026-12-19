@@ -5,6 +5,7 @@ namespace PepperX.Core.DataTypes.Rdb
     using System.Collections.Generic;
     using System.IO;
     using System.Text.Json;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Probabilistic;
 
     /// <summary>
@@ -527,6 +528,7 @@ namespace PepperX.Core.DataTypes.Rdb
             long unmergedWeight = Weight(r.Double());
             if (unmerged != 0 || unmergedWeight != 0) throw new RdbFormatException("A saved t-digest has unmerged nodes.");
 
+            CommandBudget.Hold(16L * capacity);
             byte[] nodes = new byte[16L * capacity];
             for (int i = 0; i < merged; i++)
             {

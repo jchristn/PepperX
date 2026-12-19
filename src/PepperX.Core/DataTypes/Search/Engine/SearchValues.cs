@@ -4,6 +4,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
     using System.Collections.Generic;
     using System.Globalization;
     using System.Text;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// Builders for the reply trees (<see cref="SearchValue"/>) the Query Engine returns.
@@ -25,6 +26,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// <returns>Value.</returns>
         internal static SearchValue Bulk(string text)
         {
+            CommandBudget.Hold(text.Length + 32L);
             return new SearchValue { Kind = SearchValueKindEnum.Bulk, Bytes = RedisKeyCodec.Encode(text) };
         }
 

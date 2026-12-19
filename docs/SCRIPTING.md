@@ -167,7 +167,7 @@ Replies are the same in both modes. What happens around a script differs:
 |---|---|---|
 | Who waits while a script runs | Everyone who uses the same container (RESP database) | Everyone who uses a key that the script has used |
 | A long script | Others get `BUSY` after 5 seconds | Others wait until it ends, at most 30 seconds by default. Its own waits for keys, and runs that are repeated, count as part of that time |
-| Stopped by a limit or `SCRIPT KILL` | Writes stay. After a write, `SCRIPT KILL` answers `UNKILLABLE` | Nothing stays |
+| Stopped by a limit or `SCRIPT KILL` | Writes stay. After a write, `SCRIPT KILL` answers `UNKILLABLE`. A time series write in progress goes back | Nothing stays |
 | The node stops | All data, scripts, and libraries are gone | Running scripts are undone, and the client gets a connection error |
 | Scripts and libraries after a restart | Gone. Libraries can be loaded from `FunctionDirectory` | Kept, and known on every node |
 | Strings that a script writes | Are part of the database at once and count toward `maxmemory` | Stay in memory until the commit and count toward the script's `MaxMemoryBytes` |
@@ -240,6 +240,15 @@ ones that applications meet; [RESP_API.md](RESP_API.md#settings-and-limits) has 
 | `AllowOnCommandInterface` | `false` | Whether scripts run over REST and WebSockets |
 | `AllowOnMcp` | `false` | Whether scripts run over MCP |
 
+`MaxMemoryBytes` includes what each command makes while it runs, such as the rows that it reads, and its reply. Nothing is built in
+full before it is checked. What counts is the memory in the process: an item of a reply takes about 130 bytes and its text, or about
+three times that while the reply becomes a Lua table. With the default of 64 MiB a script can read a list of about 200,000 short
+strings at once. Read a larger key in pages, with `LRANGE`, `HSCAN`, or `XRANGE ... COUNT`. When the script drops a reply, the memory
+can be used again. In Durable mode a command that loads a whole value, such as `GET`, `BITOP`, or a command on a sketch, counts that
+value too, and JSON with the memory that it takes once it is parsed: about 90 bytes for a number, so one command can handle an
+array of about 700,000 numbers. In Memory mode parsed JSON is not counted: a script can send the JSON that a client can,
+and a stored document counts in the memory of the store.
+
 ## Errors and what to do
 
 | Reply | Meaning | What to do |
@@ -251,7 +260,7 @@ ones that applications meet; [RESP_API.md](RESP_API.md#settings-and-limits) has 
 | `OOM command not allowed when used memory > 'maxmemory'.` | Memory mode: memory was over the limit when the script started, and the script adds data | Free memory or raise the limit. A script that only deletes still runs, unless its first line is `#!lua` without the flag `allow-oom` |
 | `ERR Script stopped: it ran longer than 30000 ms.` | `MaxDurationMs`. In Durable mode the time includes waits for keys that others hold, and all runs if the script had to run again | Do less in one script, and look for others that hold its keys for long. In Memory mode, check what it has written |
 | `ERR Script stopped: it called more than 100000 commands.` | `MaxCommandsPerScript` | Work in batches |
-| `ERR Script stopped: it used more than 67108864 bytes of memory.` | `MaxMemoryBytes` | Read less at once. In Durable mode also write less in one script or one `MULTI` |
+| `ERR Script stopped: it used more than 67108864 bytes of memory.` | `MaxMemoryBytes` | Read less at once, such as a page of a large key. In Durable mode also write less in one script or one `MULTI` |
 | `ERR Script killed by user with SCRIPT KILL...` | Somebody stopped it | |
 | `NOTBUSY No scripts in execution right now.` | Nothing in this database has run for longer than `BusyReplyThresholdMs` | |
 | `UNKILLABLE Sorry the script already executed write commands ...` | Memory mode: the script has written | Wait. The time limit ends it |

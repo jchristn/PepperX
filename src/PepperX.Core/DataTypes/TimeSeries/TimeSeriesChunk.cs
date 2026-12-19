@@ -3,6 +3,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
     using System;
     using System.Collections.Generic;
     using System.Numerics;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// One chunk of a Memory-mode time series. Samples are kept decoded, in timestamp order; the chunk tracks the
@@ -57,7 +58,8 @@ namespace PepperX.Core.DataTypes.TimeSeries
         private const ulong _CanonicalNaN = 0x7ff8000000000000UL;
         private const long _ResizeStep = 32;
 
-        private readonly List<TimeSeriesSample> _Samples = new List<TimeSeriesSample>();
+        // Only appended to, or replaced by another list, so that a mark (Mark) of it costs nothing.
+        private List<TimeSeriesSample> _Samples = new List<TimeSeriesSample>();
         private ulong _BitIndex = 0;
         private ulong _PrevTimestamp = 0;
         private long _PrevDelta = 0;
@@ -132,6 +134,8 @@ namespace PepperX.Core.DataTypes.TimeSeries
         /// <returns>False when the policy rejects the duplicate (nothing changes).</returns>
         public bool TryUpsert(TimeSeriesSample sample, TimeSeriesDuplicatePolicyEnum policy, out bool added, out double stored)
         {
+            // Writes the chunk again: the limits of a script are looked at before, and nothing has changed yet.
+            CommandBudget.Work(_Samples.Count);
             added = false;
             stored = sample.Value;
             int index = LowerBound(sample.Timestamp);
@@ -162,6 +166,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
         /// <returns>The new chunk with the newer samples.</returns>
         public TimeSeriesChunk Split()
         {
+            CommandBudget.Work(_Samples.Count);
             int split = _Samples.Count / 2;
             int keep = _Samples.Count - split;
             List<TimeSeriesSample> first = _Samples.GetRange(0, keep);
@@ -169,9 +174,8 @@ namespace PepperX.Core.DataTypes.TimeSeries
             if (Uncompressed)
             {
                 TimeSeriesChunk other = new TimeSeriesChunk(true, (long)split * 16);
-                other._Samples.AddRange(second);
-                _Samples.Clear();
-                _Samples.AddRange(first);
+                other._Samples = second;
+                _Samples = first;
                 SizeBytes = (long)keep * 16;
                 return other;
             }
@@ -193,6 +197,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
         /// <returns>Samples deleted.</returns>
         public long DeleteRange(long from, long to)
         {
+            CommandBudget.Work(_Samples.Count);
             List<TimeSeriesSample> kept = new List<TimeSeriesSample>(_Samples.Count);
             foreach (TimeSeriesSample s in _Samples)
             {
@@ -203,12 +208,50 @@ namespace PepperX.Core.DataTypes.TimeSeries
             if (deleted == 0) return 0;
             if (Uncompressed)
             {
-                _Samples.Clear();
-                _Samples.AddRange(kept);
+                _Samples = kept;
                 return deleted;
             }
             Rebuild(kept, false);
             return deleted;
+        }
+
+        /// <summary>
+        /// What <see cref="Restore"/> needs to go back to the chunk as it is now. Costs nothing.
+        /// </summary>
+        /// <returns>Mark.</returns>
+        internal TimeSeriesChunkMark Mark()
+        {
+            return new TimeSeriesChunkMark
+            {
+                Samples = _Samples,
+                Count = _Samples.Count,
+                SizeBytes = SizeBytes,
+                BitIndex = _BitIndex,
+                PrevTimestamp = _PrevTimestamp,
+                PrevDelta = _PrevDelta,
+                PrevValueBits = _PrevValueBits,
+                PrevLeading = _PrevLeading,
+                PrevTrailing = _PrevTrailing
+            };
+        }
+
+        /// <summary>
+        /// Go back to the chunk as it was at a mark. Costs the samples appended since.
+        /// </summary>
+        /// <param name="mark">Mark of this chunk.</param>
+        internal void Restore(TimeSeriesChunkMark mark)
+        {
+            if (mark == null) throw new ArgumentNullException(nameof(mark));
+            // Appended since the mark: removed. A list put in its place since then is dropped.
+            if (mark.Samples.Count > mark.Count) mark.Samples.RemoveRange(mark.Count, mark.Samples.Count - mark.Count);
+            _Samples = mark.Samples;
+            SizeBytes = mark.SizeBytes;
+            _BitIndex = mark.BitIndex;
+            _PrevTimestamp = mark.PrevTimestamp;
+            _PrevDelta = mark.PrevDelta;
+            _PrevValueBits = mark.PrevValueBits;
+            _PrevLeading = mark.PrevLeading;
+            _PrevTrailing = mark.PrevTrailing;
         }
 
         /// <summary>
@@ -235,8 +278,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
             if (Uncompressed)
             {
                 if (growUncompressed && _Samples.Count == SizeBytes / 16) SizeBytes += 16;
-                _Samples.Clear();
-                _Samples.AddRange(samples);
+                _Samples = samples;
                 return;
             }
             TimeSeriesChunk fresh = new TimeSeriesChunk(false, SizeBytes);
@@ -264,10 +306,10 @@ namespace PepperX.Core.DataTypes.TimeSeries
             }
         }
 
+        // Takes the samples of a chunk that is not used after.
         private void CopyFrom(TimeSeriesChunk other)
         {
-            _Samples.Clear();
-            _Samples.AddRange(other._Samples);
+            _Samples = other._Samples;
             SizeBytes = other.SizeBytes;
             _BitIndex = other._BitIndex;
             _PrevTimestamp = other._PrevTimestamp;

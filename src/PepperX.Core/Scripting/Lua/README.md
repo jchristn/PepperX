@@ -70,3 +70,4 @@ All types are internal.
 | `NEWTABLE` carries the size of a constructor as a rounded number (`Instruction.EncodeSize`) | Sizes above 511 did not fit, so a long constructor copied its array for every 50 items, and `#` of a longer table with holes could differ from Lua 5.1 | Yes |
 | `LuaBudget` accepts `TimeSpan.MaxValue` as no time limit | The time limit can be turned off | No, local |
 | `LuaCanceledException` carries the source and line where the script was stopped, and the cost of a jump is charged before the jump | The message of a stopped script names the right line | No, local |
+| `LuaBudget.GiveBack` and `HoldDeferred`; a measurement adds what is about to be allocated to what is held, instead of taking the larger of the two | What a command holds for its reply counts and goes again within one call | No, local |

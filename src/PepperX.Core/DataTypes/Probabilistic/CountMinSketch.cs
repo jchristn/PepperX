@@ -3,6 +3,7 @@ namespace PepperX.Core.DataTypes.Probabilistic
     using System;
     using System.Collections.Generic;
     using System.Text.Json;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -50,6 +51,8 @@ namespace PepperX.Core.DataTypes.Probabilistic
         #endregion
 
         #region Private-Members
+
+        private const long _WorkMask = 1023;
 
         private readonly SketchBytes _Cells;
         private readonly List<SketchBytes> _Regions = new List<SketchBytes>();
@@ -208,12 +211,24 @@ namespace PepperX.Core.DataTypes.Probabilistic
         {
             if (sources == null) throw new ArgumentNullException(nameof(sources));
             if (weights == null) throw new ArgumentNullException(nameof(weights));
+            List<CountMinSketch> distinct = new List<CountMinSketch>();
+            List<long> sums = new List<long>();
+            bool isSmall = Combine(sources, weights, distinct, sums);
             Int128 cellMax = (Int128)CellMax;
             Int128 min64 = Int64.MinValue;
             Int128 max64 = Int64.MaxValue;
             ulong cells = Width * Depth;
             for (ulong c = 0; c < cells; c++)
             {
+                if (isSmall)
+                {
+                    long sum = 0;
+                    for (int k = 0; k < distinct.Count; k++) sum += (long)distinct[k].GetCell(c) * sums[k];
+                    if (sum < 0 || sum > cellMax) return false;
+                    if ((c & _WorkMask) == 0) CommandBudget.Work((_WorkMask + 1) * distinct.Count);
+                    continue;
+                }
+                CommandBudget.Work(sources.Count);
                 Int128 item = 0;
                 for (int k = 0; k < sources.Count; k++)
                 {
@@ -237,7 +252,7 @@ namespace PepperX.Core.DataTypes.Probabilistic
             for (ulong c = 0; c < cells; c++)
             {
                 long item = 0;
-                for (int k = 0; k < sources.Count; k++) item += (long)sources[k].GetCell(c) * weights[k];
+                for (int k = 0; k < distinct.Count; k++) item += (long)distinct[k].GetCell(c) * sums[k];
                 SetCell(c, (ulong)item);
             }
             Counter = (ulong)(long)total;
@@ -324,6 +339,40 @@ namespace PepperX.Core.DataTypes.Probabilistic
                     _Cells.SetUInt64(at, value);
                     break;
             }
+        }
+
+        // One weight per sketch, for a source that is named more than once. Returns whether no order of the sources can overflow on
+        // the way, so that only the sums matter. The sums may wrap, as the sum of a cell does.
+        private static bool Combine(IReadOnlyList<CountMinSketch> sources, IReadOnlyList<long> weights, List<CountMinSketch> distinct, List<long> sums)
+        {
+            Dictionary<CountMinSketch, int> places = new Dictionary<CountMinSketch, int>(ReferenceEqualityComparer.Instance);
+            List<UInt128> sizes = new List<UInt128>();
+            for (int k = 0; k < sources.Count; k++)
+            {
+                int place;
+                if (!places.TryGetValue(sources[k], out place))
+                {
+                    place = distinct.Count;
+                    places[sources[k]] = place;
+                    distinct.Add(sources[k]);
+                    sums.Add(0);
+                    sizes.Add(0);
+                }
+                sums[place] = unchecked(sums[place] + weights[k]);
+                sizes[place] += (UInt128)Int128.Abs(weights[k]);
+            }
+            UInt128 most = 0;
+            for (int k = 0; k < distinct.Count; k++)
+            {
+                ulong largest = 0;
+                ulong cells = distinct[k].Width * distinct[k].Depth;
+                CommandBudget.Work((long)cells);
+                for (ulong c = 0; c < cells; c++) largest = Math.Max(largest, distinct[k].GetCell(c));
+                if (largest > (ulong)Int64.MaxValue || (largest != 0 && sizes[k] > (UInt128)Int64.MaxValue / largest)) return false;
+                most += sizes[k] * largest;
+                if (most > (UInt128)Int64.MaxValue) return false;
+            }
+            return true;
         }
 
         #endregion

@@ -780,6 +780,12 @@ the same distance may come back in a different order when `COUNT` cuts the resul
 
 - JSONPath and legacy paths, and `JSON.GET`'s `INDENT`, `NEWLINE`, and `SPACE`, behave as in RedisJSON.
 - A document is capped at `Storage.MaxJsonDocumentBytes` (64 MiB by default).
+- A regular expression in a path has a second for each text, and a text that takes longer does not match. A pattern that tries every
+  way to match, such as `^(a+)+$`, changes to an engine that does not, and then finds what Redis finds. That engine does not know
+  back references and lookarounds, with which Redis finds nothing.
+- **Durable mode, in a script:** JSON text counts toward `MaxMemoryBytes` with the memory that it takes once it is parsed, about
+  90 bytes for a number, so one command can handle an array of about 700,000 numbers. In Memory mode parsed JSON is
+  not counted: a script can send the JSON that a client can, and a stored document counts in `used_memory`, as with any client.
 - **Durable mode:** a document is stored as canonical text and rewritten under the key lock on each
   change, so a write costs the document's size.
 - **Memory mode:** a large write may briefly overcommit memory while the document settles to its final
@@ -828,8 +834,17 @@ the same distance may come back in a different order when `COUNT` cuts the resul
   envelope write over REST) unlinks the rules that fed it and the rules it fed, as Redis does.
   `RENAME` keeps rules pointing at the new name.
 - `TS.READ` with `BLOCK` is a blocking command.
+- **Memory mode, in a script:** `TS.ADD`, `TS.MADD`, `TS.INCRBY`, `TS.DECRBY`, and `TS.DEL` can read and write whole chunks
+  and the buckets of every rule again for each sample. The time limit and the memory limit stop them anywhere, within the work of
+  about one chunk, and the command then goes back: nothing of it is written, and the script stops with the usual error
+  (`ERR Script stopped: it ran longer than N ms.`). What the script wrote before stays, as for any stop in Memory mode.
+  `SCRIPT KILL` stops them the same way, unless the script has written before.
+- **Memory mode** keeps chunks in a dictionary keyed by timestamp, as RedisTimeSeries does, with its quirks: the first chunk
+  is at key 0 until an upsert moves it; a chunk whose first samples are deleted or written moves to the key of its new first
+  timestamp; and a chunk that would go to a key that is taken is lost, its samples still counted in `totalSamples`. So after
+  out-of-order writes and deletes a series can lose samples where Redis loses them, and never holds a timestamp twice.
 - **Durable mode:** samples are rows, not chunks, so `TS.INFO`'s chunk fields are computed, and
-  retention trims once per chunk's worth of samples rather than on every insert.
+  retention trims once per chunk's worth of samples rather than on every insert. No sample is lost to a taken chunk key.
 
 ### Vector sets
 
@@ -863,6 +878,21 @@ the same distance may come back in a different order when `COUNT` cuts the resul
   (`No longer supported, use FT.SYNUPDATE`).
 - `FT.*` commands publish no keyspace events of their own. `FT.DROPINDEX ... DD` publishes `del` for
   each document it deletes.
+- **Memory mode, in a script or `MULTI`:** `FT.ALTER` and `FT.SYNUPDATE` build the new index beside the old one and put it in
+  place when it is complete. A script that reaches its time limit, or `SCRIPT KILL`, stops them with the index as it was. Both
+  indexes must fit in `maxmemory` while the new one is built; when they do not, the command fails with
+  `OOM command not allowed when used memory > 'maxmemory'.` and the index is as it was. Outside a script a large index is built
+  again in the background, as before.
+- **Durable mode, in a script or `MULTI`:** the `FT` commands that change indexes, aliases, dictionaries, or settings
+  (`FT.CREATE`, `FT.DROPINDEX`, `FT.ALTER`, `FT.ALIASADD`, `FT.ALIASUPDATE`, `FT.ALIASDEL`, `FT.SYNUPDATE`, `FT.DICTADD`,
+  `FT.DICTDEL`, `FT.CONFIG SET`) are refused with
+  `ERR FT.CREATE is not allowed in a script or MULTI in Durable mode: its change cannot be undone with them. Run it on its own`
+  (with the name of the command), and nothing of them is done. They change PostgreSQL in a transaction of their own, or the
+  settings of the node, so a script that stopped or ran again could not undo them. Redis runs them in a script. Send them on
+  their own. In Memory mode they run in a script or `MULTI`, as in Redis, where a script is not undone either.
+- The `FILTER` of an index may use, for one document, 64 MiB plus 16 times the size of the fields that it reads. A document that
+  needs more is not indexed and counts as an indexing failure: `FT.INFO` shows it in `hash_indexing_failures` and
+  `last indexing error`. Redis has no such limit. Only a filter that copies a field many times, such as with `format`, reaches it.
 
 Index types, query syntax, scoring, vector search, Durable consistency, and the full list of
 differences from Redis are in [`SEARCH.md`](SEARCH.md).
@@ -1175,6 +1205,9 @@ Other limits have no setting:
 - In Durable mode one script can lock half as many keys as PostgreSQL has room for (`max_locks_per_transaction` times the sum of
   `max_connections` and `max_prepared_transactions`), and all scripts of a node three quarters. With PostgreSQL's defaults that is
   3,200 and 4,800 keys. A script that wants more is undone and gets an error. Raise `max_locks_per_transaction` for larger scripts.
+- A command that a script calls is stopped while it builds its result, not afterwards: the memory that it needs on the way and its
+  reply count toward `MaxMemoryBytes`, and its loops look at `MaxDurationMs`. A small command can ask for a lot, such as
+  `SRANDMEMBER key -50000000`, `MGET` with one large key many times, or `TS.RANGE ... EMPTY`.
 - A script can log 50 messages with `redis.log`, and all scripts of a node 100 in a second. The log says how many were dropped.
 - `INFO errorstats` counts the error codes that scripts make up, such as `MYERR`, up to 128 different codes. Other codes, and first
   words that are no code (32 characters at most: capital letters, digits, and `_`), are counted as `OTHER`.
@@ -1274,6 +1307,11 @@ Both modes:
 - `SPOP` and `SRANDMEMBER` with a count are O(set size).
 - `SUNIONCARD ... APPROX` counts exactly; Redis estimates.
 - Geo results can differ in the last digit off Linux; equal-distance ties may reorder under `COUNT`.
+- `TS.RANGE`, `TS.REVRANGE`, `TS.MRANGE`, and `TS.MREVRANGE` with `EMPTY` make at most 67,108,864 rows for empty buckets of one
+  series. More is refused with `OOM command not allowed when used memory > 'maxmemory'.`; Redis tries, and runs out of memory.
+  `COUNT` bounds the rows.
+- `SRANDMEMBER`, `HRANDFIELD`, `ZRANDMEMBER`, and `VRANDMEMBER` refuse a count below -1,073,741,823 with `ERR value is out of range`.
+  Redis does that for some of these counts, and stops responding for others.
 - `VSIM` ties may reorder; `NOQUANT` scores may differ by one unit in the last place.
 - `CF.COMPACT` is saved and versioned although Redis flags it read-only.
 - `RESTORE` drops a stream's `IDMP` state and refuses a Top-K decay outside (0, 1].

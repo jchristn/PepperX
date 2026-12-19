@@ -57,6 +57,9 @@ namespace PepperX.Core.Scripting.Host
         /// <summary>Messages that the script has logged.</summary>
         internal int Messages { get; private set; } = 0;
 
+        /// <summary>Counts what the script's commands hold.</summary>
+        internal ScriptCommandBudget CommandBudget { get; }
+
         /// <summary>The command table.</summary>
         internal RespCommandTable Table { get; }
 
@@ -69,6 +72,8 @@ namespace PepperX.Core.Scripting.Host
 
         // Commands that Redis counts as writes in a read-only script although they have no write flag.
         private static readonly HashSet<string> _Replicated = new HashSet<string>(StringComparer.Ordinal) { "publish", "spublish", "pfcount" };
+        // In Memory mode these undo their own changes when the script is stopped while they run (MemoryTimeSeriesOperations).
+        private static readonly HashSet<string> _UndoesItself = new HashSet<string>(StringComparer.Ordinal) { "ts.add", "ts.madd", "ts.incrby", "ts.decrby", "ts.del" };
         private static readonly HashSet<string> _ReachesDatabases = new HashSet<string>(StringComparer.Ordinal) { "select", "move", "flushall" };
 
         private const int _MaxMessages = 50;
@@ -102,6 +107,8 @@ namespace PepperX.Core.Scripting.Host
             Table = table ?? throw new ArgumentNullException(nameof(table));
             Server = server ?? throw new ArgumentNullException(nameof(server));
             _Budget = budget ?? throw new ArgumentNullException(nameof(budget));
+            CommandBudget = new ScriptCommandBudget(budget, request.IsDurable);
+            if (request.Control != null) CommandBudget.OnChange(request.Control.TryChange);
             _ReadOnly = request.ReadOnly || (request.Script.Flags & ScriptFlagsEnum.NoWrites) != 0;
             _AllowOom = (request.Script.Flags & ScriptFlagsEnum.AllowOom) != 0;
             _Session = session ?? throw new ArgumentNullException(nameof(session));
@@ -182,7 +189,7 @@ namespace PepperX.Core.Scripting.Host
         /// </summary>
         /// <param name="args">Arguments, index 0 being the command name. The caller does not use them again.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>Reply, which can be an error.</returns>
+        /// <returns>Reply, which can be an error. What it holds counts until the caller calls <see cref="ScriptCommandBudget.Drop"/>.</returns>
         /// <exception cref="OperationCanceledException">The script has to stop.</exception>
         internal async Task<CommandReply> ExecuteAsync(IReadOnlyList<byte[]> args, CancellationToken token)
         {
@@ -200,7 +207,16 @@ namespace PepperX.Core.Scripting.Host
 
             string container = _Session.Context.Container.Id;
             long start = Stopwatch.GetTimestamp();
-            CommandReply reply = await RunAsync(spec, args, token).ConfigureAwait(false);
+            CommandReply reply;
+            CommandBudget.Begin();
+            try
+            {
+                reply = await RunAsync(spec, args, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                CommandBudget.End();
+            }
             Record(spec, args, container, Stopwatch.GetElapsedTime(start), reply);
             // A command costs few units of the budget however long it takes.
             _Budget.CheckNow();
@@ -263,7 +279,7 @@ namespace PepperX.Core.Scripting.Host
                     _Budget.EndPreemption(ScriptSharingLimits.MaxMemoryBytes);
                     Settle();
                 }
-                if (_Request.Control != null && !_Request.Control.TryWrite()) Stop(ScriptOutcomeEnum.Killed);
+                if (_Request.Control != null && !_Request.Control.TryWrite(!_Request.IsDurable && _UndoesItself.Contains(spec.Name))) Stop(ScriptOutcomeEnum.Killed);
                 Wrote = true;
             }
             return null;

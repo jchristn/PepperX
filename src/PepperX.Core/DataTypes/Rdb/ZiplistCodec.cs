@@ -2,6 +2,7 @@ namespace PepperX.Core.DataTypes.Rdb
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// Decoders for the encodings Redis wrote before listpacks, which <c>RESTORE</c> still accepts: the ziplist
@@ -10,6 +11,13 @@ namespace PepperX.Core.DataTypes.Rdb
     /// </summary>
     public static class ZiplistCodec
     {
+        #region Private-Members
+
+        // An entry with its array of bytes, and the element that it becomes.
+        private const int _EntrySize = 128;
+
+        #endregion
+
         #region Public-Methods
 
         /// <summary>
@@ -131,6 +139,7 @@ namespace PepperX.Core.DataTypes.Rdb
                 }
                 prevLen = p - start;
                 lastStart = start;
+                CommandBudget.Hold(_EntrySize + (entry.Bytes?.Length ?? 0));
                 entries.Add(entry);
             }
             if (p != end) throw new RdbFormatException("Ziplist overruns its terminator.");
@@ -160,12 +169,14 @@ namespace PepperX.Core.DataTypes.Rdb
                 }
                 int klen = ReadZipmapLength(zm, ref p);
                 if (p + klen > zm.Length) throw new RdbFormatException("Zipmap field exceeds the zipmap.");
+                CommandBudget.Hold(_EntrySize + klen);
                 items.Add(zm.Slice(p, klen).ToArray());
                 p += klen;
                 int vlen = ReadZipmapLength(zm, ref p);
                 if (p >= zm.Length) throw new RdbFormatException("Zipmap value exceeds the zipmap.");
                 int free = zm[p++];
                 if ((long)p + vlen + free > zm.Length) throw new RdbFormatException("Zipmap value exceeds the zipmap.");
+                CommandBudget.Hold(_EntrySize + vlen);
                 items.Add(zm.Slice(p, vlen).ToArray());
                 p += vlen + free;
             }

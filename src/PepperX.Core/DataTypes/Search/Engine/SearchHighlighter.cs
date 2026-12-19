@@ -3,6 +3,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
     using System;
     using System.Collections.Generic;
     using System.Text;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Search.Index;
 
     /// <summary>
@@ -137,6 +138,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             {
                 int we = Math.Min(starts.Count, ws + len) - 1;
                 if (we < ws) continue;
+                CommandBudget.Hold(2L * (ends[we] - starts[ws] + summarize.Separator.Length));
                 sb.Append(Mark(text, starts[ws], ends[we], starts, ends, matched, highlight));
                 sb.Append(summarize.Separator);
             }
@@ -151,6 +153,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             for (int w = 0; w < starts.Count; w++)
             {
                 if (starts[w] < from || ends[w] > to || !matched[w]) continue;
+                CommandBudget.Hold(2L * (highlight.OpenTag.Length + highlight.CloseTag.Length + ends[w] - pos));
                 sb.Append(text, pos, starts[w] - pos);
                 sb.Append(highlight.OpenTag);
                 sb.Append(text, starts[w], ends[w] - starts[w]);

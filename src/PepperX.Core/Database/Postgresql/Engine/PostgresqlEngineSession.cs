@@ -1774,6 +1774,7 @@ namespace PepperX.Core.Database.Postgresql
                 return hit.Payload;
             }
 
+            CommandBudget.Hold(extent.SizeBytes);
             await using (ExtentPayloadStream payload = await Engine.Storage.OpenReadAsync(extent.StorageLocation, false, token).ConfigureAwait(false))
             {
                 return await DrainAsync(payload, extent.SizeBytes, token).ConfigureAwait(false);
@@ -2510,7 +2511,8 @@ namespace PepperX.Core.Database.Postgresql
             using (MemoryStream ms = new MemoryStream(expectedLength > 0 && expectedLength < Int32.MaxValue ? (int)expectedLength : 0))
             {
                 await source.CopyToAsync(ms, token).ConfigureAwait(false);
-                return ms.ToArray();
+                // Usually the length is right, and a copy would double the memory of a long value.
+                return ms.TryGetBuffer(out ArraySegment<byte> content) && content.Offset == 0 && content.Count == content.Array!.Length ? content.Array : ms.ToArray();
             }
         }
 

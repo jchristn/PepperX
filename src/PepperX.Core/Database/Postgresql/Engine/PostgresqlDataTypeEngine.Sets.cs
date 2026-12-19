@@ -18,12 +18,6 @@ namespace PepperX.Core.Database.Postgresql
     /// </summary>
     public sealed partial class PostgresqlDataTypeEngine
     {
-        #region Private-Members-Sets
-
-        private const long _MaxRandomDraws = 64L * 1024 * 1024;
-
-        #endregion
-
         #region Public-Methods-Sets
 
         /// <inheritdoc/>
@@ -168,10 +162,14 @@ namespace PepperX.Core.Database.Postgresql
                 // statement, and answer in draw order.
                 long size = s.PendingCount(extent);
                 if (size <= 0) return result;
-                long draws = count == Int64.MinValue ? Int64.MaxValue : -count;
-
-                // A reply this long could never be built; refuse it rather than exhaust the process.
-                if (draws > _MaxRandomDraws) throw new CommandException(RedisErrors.OutOfMemory);
+                if (count < -size)
+                {
+                    List<byte[]> all = await Pg.Sets.ReadAllAsync(s.Connection, s.Transaction, extent.Id, token).ConfigureAwait(false);
+                    if (all.Count > 0) result.Draws = new RandomDraws<byte[]>(all, count);
+                    return result;
+                }
+                long draws = -count;
+                CommandBudget.Hold(draws * 6 * sizeof(long));
                 long[] picks = new long[draws];
                 HashSet<long> distinct = new HashSet<long>();
                 for (long i = 0; i < draws; i++)
@@ -355,6 +353,7 @@ namespace PepperX.Core.Database.Postgresql
             }
 
             Dictionary<string, Dictionary<byte[], DateTime?>> loaded = new Dictionary<string, Dictionary<byte[], DateTime?>>(StringComparer.Ordinal);
+            HashSet<string> combined = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < keys.Count; i++)
             {
                 string key = keys[i];
@@ -365,9 +364,13 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     if (operation == SetOperationEnum.Difference && members.Count == 0) return result;
                     result.UnionWith(members);
+                    if (operation != SetOperationEnum.Difference) combined.Add(key);
                     continue;
                 }
 
+                // The same set again changes nothing. The first of a difference has a role of its own.
+                if (!combined.Add(key)) continue;
+                token.ThrowIfCancellationRequested();
                 if (operation == SetOperationEnum.Union) result.UnionWith(members);
                 else if (operation == SetOperationEnum.Intersect) result.IntersectWith(members);
                 else result.ExceptWith(members);

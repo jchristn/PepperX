@@ -6,8 +6,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using System.Threading.Tasks;
     using Npgsql;
     using NpgsqlTypes;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Database.Postgresql.Queries;
     using PepperX.Core.DataTypes.Probabilistic;
+    using PepperX.Core.Database.Postgresql;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -35,16 +37,18 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (header == null) return null;
             (string parameters, string counters, int pageSize) = header.Value;
 
+            long held = CommandBudget.Held;
             Dictionary<long, byte[]> pages = new Dictionary<long, byte[]>();
             await using (NpgsqlCommand cmd = new NpgsqlCommand(SketchQueries.ReadPages, connection, transaction))
             {
                 cmd.Parameters.AddWithValue("id", extentId);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) pages[reader.GetInt32(0)] = (byte[])reader.GetValue(1);
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) pages[reader.GetInt32(0)] = reader.GetHeldBytes(1);
                 }
             }
 
+            CommandBudget.ReleaseTo(held);
             ProbabilisticSketch sketch = SketchStorage.Load(kind, parameters, counters, SketchImageSource.FromPages(pages, pageSize), pageSize, ProbabilisticSettings.Default);
             sketch.Pages.Enabled = true;
             return sketch;
@@ -77,6 +81,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 foreach (long n in needed)
                 {
                     numbers[i++] = checked((int)n);
+                    CommandBudget.Hold(header.Value.PageSize);
                     pages[n] = new byte[header.Value.PageSize];
                 }
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(SketchQueries.ReadSomePages, connection, transaction))

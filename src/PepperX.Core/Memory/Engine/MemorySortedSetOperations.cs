@@ -22,6 +22,8 @@ namespace PepperX.Core.Memory.Engine
         #region Private-Members
 
         private readonly MemoryEngineCore _Core;
+        // A member's places in a dictionary and a list, and its entry. Its bytes belong to the store.
+        private const int _EntrySize = 112;
 
         #endregion
 
@@ -463,8 +465,16 @@ namespace PepperX.Core.Memory.Engine
                 if (count == 0) return result;
                 if (count < 0)
                 {
-                    long repeats = -count;
-                    for (long i = 0; i < repeats; i++)
+                    if (count < -size)
+                    {
+                        List<SkipListEntry> members = new List<SkipListEntry>((int)size);
+                        index.CopyRange(1, size, false, members);
+                        List<SortedSetEntry> source = new List<SortedSetEntry>((int)size);
+                        AddEntries(source, members);
+                        result.Draws = new RandomDraws<SortedSetEntry>(source, count);
+                        return result;
+                    }
+                    for (long i = 0; i < -count; i++)
                     {
                         if (index.TryGetByRank(Random.Shared.NextInt64(size) + 1, out picked)) result.Entries.Add(ToEntry(picked));
                     }
@@ -510,7 +520,7 @@ namespace PepperX.Core.Memory.Engine
             MemoryContainer? container = _Core.FindContainer(context.Container);
             using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, request.Keys, token).ConfigureAwait(false))
             {
-                Dictionary<ByteKey, double> combined = Combine(context, held.Shared, container, request.Keys, request.Weights, request.Aggregate, request.Operation);
+                Dictionary<ByteKey, double> combined = Combine(context, held.Shared, container, request.Keys, request.Weights, request.Aggregate, request.Operation, token);
                 foreach (KeyValuePair<ByteKey, double> pair in combined) result.Entries.Add(new SortedSetEntry(pair.Key.Bytes, pair.Value));
                 result.Entries.Sort(SortedSetEntry.Compare);
                 return result;
@@ -533,7 +543,7 @@ namespace PepperX.Core.Memory.Engine
             keys.AddRange(request.Keys);
             using (MemoryMultiLock held = await _Core.LockKeysAsync(container, keys, token).ConfigureAwait(false))
             {
-                Dictionary<ByteKey, double> combined = Combine(context, false, container, request.Keys, request.Weights, request.Aggregate, request.Operation);
+                Dictionary<ByteKey, double> combined = Combine(context, false, container, request.Keys, request.Weights, request.Aggregate, request.Operation, token);
                 MemorySortedSetValue stored = new MemorySortedSetValue();
                 foreach (KeyValuePair<ByteKey, double> pair in combined) stored.Set(pair.Key, pair.Value);
                 string command = request.Operation == SetOperationEnum.Union ? "zunionstore"
@@ -564,8 +574,10 @@ namespace PepperX.Core.Memory.Engine
 
                 inputs.Sort(CompareByCount);
                 MemorySortedSetCombineInput smallest = inputs[0];
+                long step = 0;
                 foreach (ByteKey member in smallest.Members())
                 {
+                    if (step++ % 16 == 0) token.ThrowIfCancellationRequested();
                     bool everywhere = true;
                     for (int i = 1; i < inputs.Count && everywhere; i++) everywhere = inputs[i].Contains(member);
                     if (!everywhere) continue;
@@ -794,11 +806,12 @@ namespace PepperX.Core.Memory.Engine
             SettleAndPublish(container, sourceEntry, command);
         }
 
-        private Dictionary<ByteKey, double> Combine(DataTypeContext context, bool shared, MemoryContainer? container, List<string> keys, List<double> weights, SortedSetAggregateEnum aggregate, SetOperationEnum operation)
+        private Dictionary<ByteKey, double> Combine(DataTypeContext context, bool shared, MemoryContainer? container, List<string> keys, List<double> weights, SortedSetAggregateEnum aggregate, SetOperationEnum operation, CancellationToken token)
         {
             List<MemorySortedSetCombineInput> inputs = Inputs(context, shared, container, keys, weights);
             Dictionary<ByteKey, double> combined = new Dictionary<ByteKey, double>();
             if (inputs.Count == 0) return combined;
+            long step = 0;
 
             if (operation == SetOperationEnum.Difference)
             {
@@ -807,7 +820,10 @@ namespace PepperX.Core.Memory.Engine
                 {
                     bool elsewhere = false;
                     for (int i = 1; i < inputs.Count && !elsewhere; i++) elsewhere = inputs[i].Contains(pair.Key);
-                    if (!elsewhere) combined[pair.Key] = pair.Value;
+                    CommandBudget.Check(step++, token);
+                    if (elsewhere) continue;
+                    combined[pair.Key] = pair.Value;
+                    CommandBudget.Grow(combined.Count, _EntrySize, token);
                 }
 
                 return combined;
@@ -825,6 +841,7 @@ namespace PepperX.Core.Memory.Engine
                     bool everywhere = true;
                     for (int i = 1; i < ordered.Count; i++)
                     {
+                        CommandBudget.Check(step++, token);
                         double other;
                         if (!ordered[i].TryGetScore(pair.Key, out other))
                         {
@@ -835,7 +852,9 @@ namespace PepperX.Core.Memory.Engine
                         score = Aggregate(score, Weighted(other, ordered[i].Weight, aggregate), aggregate);
                     }
 
-                    if (everywhere) combined[pair.Key] = score;
+                    if (!everywhere) continue;
+                    combined[pair.Key] = score;
+                    CommandBudget.Grow(combined.Count, _EntrySize, token);
                 }
 
                 return combined;
@@ -845,10 +864,16 @@ namespace PepperX.Core.Memory.Engine
             {
                 foreach (KeyValuePair<ByteKey, double> pair in input.Pairs())
                 {
+                    CommandBudget.Check(step++, token);
                     double score = Weighted(pair.Value, input.Weight, aggregate);
                     double existing;
-                    if (combined.TryGetValue(pair.Key, out existing)) combined[pair.Key] = Aggregate(existing, score, aggregate);
-                    else combined[pair.Key] = score;
+                    if (combined.TryGetValue(pair.Key, out existing))
+                    {
+                        combined[pair.Key] = Aggregate(existing, score, aggregate);
+                        continue;
+                    }
+                    combined[pair.Key] = score;
+                    CommandBudget.Grow(combined.Count, _EntrySize, token);
                 }
             }
 

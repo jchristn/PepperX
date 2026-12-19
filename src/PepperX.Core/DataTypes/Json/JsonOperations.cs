@@ -5,6 +5,7 @@ namespace PepperX.Core.DataTypes.Json
     using System.Globalization;
     using System.Linq;
     using System.Text;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
 
@@ -173,8 +174,16 @@ namespace PepperX.Core.DataTypes.Json
             bool legacy = !JsonPath.IsJsonPathSyntax(request.Path);
             JsonFormatOptions options = JsonFormatOptions.Compact;
             List<CommandReply> items = new List<CommandReply>();
+            // A key can be there many times. Its document is written as text once.
+            Dictionary<string, CommandReply> known = new Dictionary<string, CommandReply>(StringComparer.Ordinal);
             foreach (string key in request.Keys)
             {
+                CommandReply? item;
+                if (known.TryGetValue(key, out item))
+                {
+                    items.Add(item);
+                    continue;
+                }
                 JsonValue? root;
                 if (store.TryGet(key, out root) != JsonDocumentStateEnum.Json || root == null)
                 {
@@ -194,12 +203,14 @@ namespace PepperX.Core.DataTypes.Json
                 IReadOnlyList<JsonValue> values = q.Evaluate(root);
                 if (legacy && !q.IsProjection)
                 {
-                    items.Add(values.Count == 0 ? CommandReply.Nil : CommandReply.Bulk(options.Serialize(values[0])));
+                    item = values.Count == 0 ? CommandReply.Nil : CommandReply.Bulk(options.Serialize(values[0]));
                 }
                 else
                 {
-                    items.Add(CommandReply.Bulk(options.Serialize(JsonValue.NewPlainArray(values))));
+                    item = CommandReply.Bulk(options.Serialize(JsonValue.NewPlainArray(values)));
                 }
+                items.Add(item);
+                known[key] = item;
             }
             return new JsonCommandResult(CommandReply.Arr(items));
         }
@@ -232,6 +243,7 @@ namespace PepperX.Core.DataTypes.Json
                     ValidateLegacyCreationPath(q, root);
                     return new JsonCommandResult(CommandReply.Nil);
                 }
+                BeginCopies(new JsonValue[] { value }, updates.Count);
                 JsonValue newRoot = root;
                 ApplyOutcomeEnum outcome = ApplyUpdates(ref newRoot, value, updates);
                 CommandReply reply = outcome == ApplyOutcomeEnum.All ? CommandReply.Ok : CommandReply.Nil;
@@ -263,6 +275,7 @@ namespace PepperX.Core.DataTypes.Json
             }
             if (isRoot)
             {
+                CommandBudget.BeginChange();
                 JsonValue merged = root;
                 if (CanMerge(root, value, 0)) merged = MergeInto(root, value);
                 return Changed(CommandReply.Ok, request.Key, merged, "json.merge", false);
@@ -274,6 +287,7 @@ namespace PepperX.Core.DataTypes.Json
                 ValidateLegacyCreationPath(q, root);
                 return new JsonCommandResult(CommandReply.Nil);
             }
+            BeginCopies(new JsonValue[] { value }, updates.Count);
             bool res = false;
             JsonValue current = root;
             CommandException? failure = null;
@@ -311,6 +325,7 @@ namespace PepperX.Core.DataTypes.Json
         {
             if (store == null) throw new ArgumentNullException(nameof(store));
             if (request == null) throw new ArgumentNullException(nameof(request));
+            long parsed = 0;
             List<List<Update>?> plans = new List<List<Update>?>();
             foreach (JsonMSetEntry e in request.Entries)
             {
@@ -327,13 +342,19 @@ namespace PepperX.Core.DataTypes.Json
                 {
                     throw new CommandException("ERR new objects must be created at the root");
                 }
-                ParseValue(e.Value, null);
+                long held = CommandBudget.Held;
+                JsonValue value = ParseValue(e.Value, null);
+                HoldCopies(new JsonValue[] { value }, plans[plans.Count - 1]?.Count ?? 1);
+                parsed += CommandBudget.Held - held;
             }
             if (request.TailKey != null)
             {
                 Lookup(store, request.TailKey);
                 throw new CommandException(RedisErrorsWrongArity("json.mset"));
             }
+            // All of it fits. From here on it is parsed again, and counts itself.
+            CommandBudget.Release(parsed);
+            CommandBudget.BeginChange();
             Dictionary<string, JsonValue> overlay = new Dictionary<string, JsonValue>(StringComparer.Ordinal);
             Dictionary<string, bool> existed = new Dictionary<string, bool>(StringComparer.Ordinal);
             List<JsonDocumentChange> changes = new List<JsonDocumentChange>();
@@ -392,6 +413,7 @@ namespace PepperX.Core.DataTypes.Json
             {
                 List<IReadOnlyList<string>> paths = FindPaths(root, path, null);
                 PrepareForUpdating(paths);
+                CommandBudget.BeginChange();
                 deleted = 0;
                 foreach (IReadOnlyList<string> p in paths)
                 {
@@ -461,6 +483,7 @@ namespace PepperX.Core.DataTypes.Json
             string eventName = request.Operation == JsonNumberOpEnum.IncrBy ? "json.numincrby" : (request.Operation == JsonNumberOpEnum.MultBy ? "json.nummultby" : "json.numpowby");
             JsonValue root = RequireRoot(store, request.Key);
             List<IReadOnlyList<string>?> paths = FindAllPaths(root, request.Path, v => v.IsNumber);
+            CommandBudget.BeginChange();
             bool legacy = !JsonPath.IsJsonPathSyntax(request.Path);
             if (protocol == ReplyProtocolEnum.Resp3 || !legacy)
             {
@@ -511,6 +534,7 @@ namespace PepperX.Core.DataTypes.Json
             if (JsonPath.IsJsonPathSyntax(path))
             {
                 List<IReadOnlyList<string>?> paths = FindAllPaths(root, path, v => v.Kind == JsonValueKindEnum.Boolean);
+                CommandBudget.BeginChange();
                 List<CommandReply> items = new List<CommandReply>();
                 bool any = false;
                 foreach (IReadOnlyList<string>? p in paths)
@@ -528,6 +552,7 @@ namespace PepperX.Core.DataTypes.Json
             }
             List<IReadOnlyList<string>> found = FindPaths(root, path, v => v.Kind == JsonValueKindEnum.Boolean);
             if (found.Count == 0) throw new CommandException("ERR Path does not exist or not a bool");
+            CommandBudget.BeginChange();
             bool last = false;
             foreach (IReadOnlyList<string> p in found) last = ToggleAt(root, p);
             return Changed(CommandReply.Bulk(last ? "true" : "false"), request.Key, root, "json.toggle", false);
@@ -546,6 +571,8 @@ namespace PepperX.Core.DataTypes.Json
             string path = request.Path ?? ".";
             JsonValue root = RequireRoot(store, request.Key);
             List<IReadOnlyList<string>?> paths = FindAllPaths(root, path, v => v.Kind == JsonValueKindEnum.String);
+            CommandBudget.Hold(2L * request.Value.Length * paths.Count);
+            CommandBudget.BeginChange();
             if (JsonPath.IsJsonPathSyntax(path))
             {
                 List<CommandReply> items = new List<CommandReply>();
@@ -612,6 +639,7 @@ namespace PepperX.Core.DataTypes.Json
             foreach (byte[] v in request.Values) values.Add(ParseValue(v, null));
             JsonValue root = RequireRoot(store, request.Key);
             List<IReadOnlyList<string>?> paths = FindAllPaths(root, request.Path, v => v.Kind == JsonValueKindEnum.Array);
+            BeginCopies(values, paths.Count);
             if (JsonPath.IsJsonPathSyntax(request.Path))
             {
                 List<CommandReply> items = new List<CommandReply>();
@@ -692,6 +720,7 @@ namespace PepperX.Core.DataTypes.Json
                 if (m.Path.Count + 1 + operandDepth >= _MaxDepth) throw new CommandException(RecursionLimitError);
                 paths.Add(m.Path);
             }
+            BeginCopies(values, paths.Count);
             if (JsonPath.IsJsonPathSyntax(request.Path))
             {
                 CommandReply[] items = new CommandReply[paths.Count];
@@ -763,6 +792,7 @@ namespace PepperX.Core.DataTypes.Json
                 if (maybeRoot == null) throw new CommandException(NonexistentKeyError);
                 List<IReadOnlyList<string>> found = SortForMutation(FindPaths(maybeRoot, path, v => v.Kind == JsonValueKindEnum.Array));
                 if (found.Count == 0) throw new CommandException("ERR Path does not exist or not an array");
+                CommandBudget.BeginChange();
                 CommandReply last = CommandReply.Nil;
                 foreach (IReadOnlyList<string> p in found)
                 {
@@ -774,6 +804,7 @@ namespace PepperX.Core.DataTypes.Json
             if (maybeRoot == null) throw new CommandException(NonexistentKeyError);
             JsonValue root = maybeRoot;
             List<IReadOnlyList<string>?> paths = FindAllPaths(root, path, v => v.Kind == JsonValueKindEnum.Array);
+            CommandBudget.BeginChange();
             CommandReply[] items = new CommandReply[paths.Count];
             for (int i = 0; i < items.Length; i++) items[i] = CommandReply.Nil;
             bool any = false;
@@ -803,6 +834,7 @@ namespace PepperX.Core.DataTypes.Json
             if (JsonPath.IsJsonPathSyntax(request.Path))
             {
                 List<IReadOnlyList<string>?> paths = FindAllPaths(root, request.Path, v => v.Kind == JsonValueKindEnum.Array);
+                CommandBudget.BeginChange();
                 CommandReply[] items = new CommandReply[paths.Count];
                 for (int i = 0; i < items.Length; i++) items[i] = CommandReply.Nil;
                 bool any = false;
@@ -816,6 +848,7 @@ namespace PepperX.Core.DataTypes.Json
             }
             List<IReadOnlyList<string>> found = SortForMutation(FindPaths(root, request.Path, v => v.Kind == JsonValueKindEnum.Array));
             if (found.Count == 0) throw new CommandException("ERR Path does not exist or not an array");
+            CommandBudget.BeginChange();
             long last = 0;
             foreach (IReadOnlyList<string> p in found) last = ArrTrimAt(root, p, request.Start, request.Stop);
             return Changed(CommandReply.Int(last), request.Key, root, "json.arrtrim", false);
@@ -913,6 +946,7 @@ namespace PepperX.Core.DataTypes.Json
                     default: return false;
                 }
             });
+            CommandBudget.BeginChange();
             long cleared = 0;
             foreach (IReadOnlyList<string> p in paths) cleared += ClearAt(root, p);
             CommandReply reply = CommandReply.Int(cleared);
@@ -1324,6 +1358,22 @@ namespace PepperX.Core.DataTypes.Json
             if (!q.IsStatic) throw new CommandException("ERR wrong static path");
             if (q.Size < 1) throw new CommandException("ERR path must end with object key to set");
             if (q.LastIsIndex() && q.Select(root).Count == 0) throw new CommandException("ERR array index out of range");
+        }
+
+        // Every place that a path selects gets a copy of its own.
+        private static void HoldCopies(IReadOnlyList<JsonValue> values, int places)
+        {
+            if (places < 2 || CommandBudget.Current == null) return;
+            foreach (JsonValue value in values) CommandBudget.Hold(JsonDocumentCodec.EstimateBytes(value) * places);
+        }
+
+        private static void BeginCopies(IReadOnlyList<JsonValue> values, int places)
+        {
+            // They count themselves once they are made.
+            long held = CommandBudget.Held;
+            HoldCopies(values, places);
+            CommandBudget.ReleaseTo(held);
+            CommandBudget.BeginChange();
         }
 
         private static ApplyOutcomeEnum ApplyUpdates(ref JsonValue root, JsonValue value, List<Update> updates)

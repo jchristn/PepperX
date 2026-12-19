@@ -4,6 +4,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// Range queries over one series as RedisTimeSeries runs them (<c>SeriesQuery</c>): the range start is clamped
@@ -61,10 +62,14 @@ namespace PepperX.Core.DataTypes.TimeSeries
                 foreach (TimeSeriesSample s in first) limited.Add(new TimeSeriesRow(s.Timestamp, s.Value));
                 return limited;
             }
+            // The samples are there up to three times, until the rows are complete.
+            long samplesBytes = 0;
             List<TimeSeriesSample> samples = new List<TimeSeriesSample>();
             if (start <= options.To)
             {
                 IReadOnlyList<TimeSeriesSample> raw = await store.RangeAsync(start, options.To, false, 0, token).ConfigureAwait(false);
+                samplesBytes = raw.Count * 48L;
+                CommandBudget.Hold(samplesBytes);
                 samples.AddRange(raw);
             }
             if (latest != null && options.Latest && meta.SourceKey != null && options.To > meta.LastTimestamp)
@@ -80,12 +85,16 @@ namespace PepperX.Core.DataTypes.TimeSeries
             if (reverse) filtered.Reverse();
             if (options.Aggregations.Count == 0)
             {
+                CommandBudget.Hold(filtered.Count * 80L);
                 List<TimeSeriesRow> rows = new List<TimeSeriesRow>(filtered.Count);
                 foreach (TimeSeriesSample s in filtered) rows.Add(new TimeSeriesRow(s.Timestamp, s.Value));
+                CommandBudget.Release(samplesBytes);
                 return rows;
             }
-            TimeSeriesAggregationRun run = new TimeSeriesAggregationRun(meta, store, options, reverse, AlignmentOf(options));
-            return await run.RunAsync(filtered, token).ConfigureAwait(false);
+            TimeSeriesAggregationRun run = new TimeSeriesAggregationRun(meta, store, options, reverse, AlignmentOf(options), count > 0 ? count : null);
+            List<TimeSeriesRow> buckets = await run.RunAsync(filtered, token).ConfigureAwait(false);
+            CommandBudget.Release(samplesBytes);
+            return buckets;
         }
 
         /// <summary>

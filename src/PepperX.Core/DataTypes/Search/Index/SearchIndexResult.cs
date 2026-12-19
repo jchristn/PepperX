@@ -2,6 +2,7 @@ namespace PepperX.Core.DataTypes.Search.Index
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// The match record for one document (<c>RSIndexResult</c>): a term record, or an aggregate whose children are the
@@ -97,6 +98,27 @@ namespace PepperX.Core.DataTypes.Search.Index
         }
 
         private List<SearchIndexResult>? _Children = null;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        public SearchIndexResult()
+        {
+            CommandBudget.Count(_Size);
+            CommandBudget.Work(_WorkUnits);
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        // The object, and its share of the collections that hold it.
+        private const int _Size = 240;
+        private const int _WorkUnits = 32;
 
         #endregion
 

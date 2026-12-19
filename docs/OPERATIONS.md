@@ -122,6 +122,7 @@ Invalid settings stop the node at startup with a line naming the field and the f
 | `Resp.MaxValueBytes` | 64 MiB | Largest value a RESP command may write |
 | `Resp.Scripting.MaxDurationMs`, `MaxCommandsPerScript`, `MaxMemoryBytes` | 30 s, 100,000, 64 MiB | Run time, commands, and memory of one script ([Lua scripts](#lua-scripts)) |
 | `Websocket.MaxMessageBytes` | 128 MiB | Largest WebSocket message |
+| `Websocket.MaxConcurrentRequests` | 32 | Requests of one WebSocket connection in progress at once, until their responses are sent. Beyond that the node stops reading from the connection until one is finished. 1 to 10,000 |
 | `Mcp.MaxInlineBytes` | 8 MiB | Largest object an MCP tool returns inline |
 | `Database.MaxPoolSize` | 100 | PostgreSQL connections per node, plus a quarter as many again in a separate pool for write intents (125 in all by default). Nodes × that total must fit within PostgreSQL's `max_connections` |
 
@@ -535,7 +536,9 @@ seconds), on every node.
 - `NOTBUSY` means that there is none in that database.
 - In Durable mode the writes of the script are undone. It can be stopped at any time before its commit, also while it waits for keys,
   and the time limit covers those waits and every repeated run.
-- In Memory mode a script that has written cannot be stopped (`UNKILLABLE`). `MaxDurationMs` ends it. `SHUTDOWN`, which the
+- In Memory mode a script that has written cannot be stopped (`UNKILLABLE`). `MaxDurationMs` ends it. A time series write
+  (`TS.ADD`, `TS.MADD`, `TS.INCRBY`, `TS.DECRBY`, `TS.DEL`) in progress is the exception: it goes back, and the script is
+  stopped, if the script has not written before it. `SHUTDOWN`, which the
   message names, does not exist in PepperX. If you cannot wait, restart the container, which loses all data of a Memory node.
 
 **When a node fails (Durable mode).** PostgreSQL undoes the scripts that were running on it, and releases their keys when it

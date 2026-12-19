@@ -43,6 +43,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             {
                 lock (state.Sync) state.RemoveLocked(handle.Name);
                 handle.CancelBuild();
+                await DiscardedAsync(context, state, handle).ConfigureAwait(false);
                 throw;
             }
             return new OkResult();
@@ -60,10 +61,18 @@ namespace PepperX.Core.DataTypes.Search.Engine
             List<byte[]> raw = new List<byte[]>();
             for (int i = 0; i < args.Count; i++) raw.Add(args.Bytes(i));
             List<string> order = KeysInDocumentOrder(handle);
+            if (await RebuildAsideAsync(context, handle, altered, handle.Synonyms, order, token).ConfigureAwait(false))
+            {
+                handle.AlterArguments.Add(raw);
+                handle.CountAdmin();
+                return new OkResult();
+            }
+            CommandBudget.BeginChange();
             handle.AlterArguments.Add(raw);
             handle.Reset(altered);
             handle.CountAdmin();
-            await AlteredAsync(context, state, handle, order, token).ConfigureAwait(false);
+            // From the reset on the index has to be filled again, whatever happens to the caller.
+            await AlteredAsync(context, state, handle, order, CancellationToken.None).ConfigureAwait(false);
             return new OkResult();
         }
 
@@ -79,7 +88,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             lock (state.Sync) state.RemoveLocked(handle.Name);
             handle.CancelBuild();
             state.Cursors.DropIndex(handle.Name);
-            await DroppedAsync(context, state, handle, keys, token).ConfigureAwait(false);
+            await DroppedAsync(context, state, handle, keys, CancellationToken.None).ConfigureAwait(false);
             return new OkResult();
         }
 
@@ -259,11 +268,22 @@ namespace PepperX.Core.DataTypes.Search.Engine
             request.ThrowIfArgumentError();
             List<string> terms = new List<string>();
             foreach (byte[] raw in request.Terms) terms.Add(Encoding.UTF8.GetString(raw));
+            if (!request.SkipInitialScan)
+            {
+                SearchSynonymMap changed = handle.Synonyms.Copy();
+                changed.Add(request.GroupId, terms);
+                if (await RebuildAsideAsync(context, handle, handle.Definition, changed, KeysInDocumentOrder(handle), token).ConfigureAwait(false))
+                {
+                    handle.CountAdmin();
+                    return new OkResult();
+                }
+            }
+            CommandBudget.BeginChange();
             SearchSynonymMap map = handle.Synonyms;
             map.Add(request.GroupId, terms);
             handle.SetSynonyms(map);
             handle.CountAdmin();
-            await SynonymsChangedAsync(context, state, handle, request.GroupId, terms, request.SkipInitialScan, token).ConfigureAwait(false);
+            await SynonymsChangedAsync(context, state, handle, request.GroupId, terms, request.SkipInitialScan, CancellationToken.None).ConfigureAwait(false);
             return new OkResult();
         }
 

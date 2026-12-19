@@ -4,6 +4,7 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
     using System.Collections.Generic;
     using System.Globalization;
     using System.Text;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// <c>COLLECT nargs FIELDS (* | n @f...) [SORTBY n @f [ASC|DESC]...] [LIMIT offset count] [DISTINCT]</c>:
@@ -262,7 +263,12 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
                     if (v == null) continue;
                     entries.Add(new KeyValuePair<SearchValue, SearchValue>(SearchValue.FromString(f), v));
                 }
-                if (Distinct && !seen.Add(key.ToString())) continue;
+                CommandBudget.Work(key.Length + 64L);
+                if (Distinct)
+                {
+                    if (!seen.Add(key.ToString())) continue;
+                    CommandBudget.Hold(64 + 2L * key.Length);
+                }
                 if (Offset >= 0 && skipped < Offset)
                 {
                     skipped++;

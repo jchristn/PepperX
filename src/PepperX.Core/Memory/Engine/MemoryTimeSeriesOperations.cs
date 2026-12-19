@@ -44,33 +44,33 @@ namespace PepperX.Core.Memory.Engine
 
         internal Task<OkResult> CreateAsync(DataTypeContext context, TimeSeriesCreateRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, true, request.GetKeys(), true, 0, ks => TimeSeriesOperations.CreateAsync(ks, request, token), token);
+            return RunKeysAsync(context, true, request.GetKeys(), true, 0, ks => TimeSeriesOperations.CreateAsync(ks, request, CancellationToken.None), token);
         }
 
         internal Task<OkResult> AlterAsync(DataTypeContext context, TimeSeriesCreateRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, true, request.GetKeys(), false, 0, ks => TimeSeriesOperations.AlterAsync(ks, request, token), token);
+            return RunKeysAsync(context, true, request.GetKeys(), false, 0, ks => TimeSeriesOperations.AlterAsync(ks, request, CancellationToken.None), token);
         }
 
         internal Task<TimeSeriesTimestampResult> AddAsync(DataTypeContext context, TimeSeriesAddRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, true, request.GetKeys(), true, _SampleReserveBytes, ks => TimeSeriesOperations.AddAsync(ks, request, token), token);
+            return RunKeysAsync(context, true, request.GetKeys(), true, _SampleReserveBytes, ks => TimeSeriesOperations.AddAsync(ks, request, CancellationToken.None), token, true);
         }
 
         internal Task<TimeSeriesMAddResult> MAddAsync(DataTypeContext context, TimeSeriesMAddRequest request, CancellationToken token)
         {
             IReadOnlyList<string> keys = request.GetKeys();
-            return RunKeysAsync(context, true, keys, false, _SampleReserveBytes * request.Entries.Count, ks => TimeSeriesOperations.MAddAsync(ks, request, token), token);
+            return RunKeysAsync(context, true, keys, false, _SampleReserveBytes * request.Entries.Count, ks => TimeSeriesOperations.MAddAsync(ks, request, CancellationToken.None), token, true);
         }
 
         internal Task<TimeSeriesTimestampResult> IncrByAsync(DataTypeContext context, TimeSeriesIncrByRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, true, request.GetKeys(), true, _SampleReserveBytes, ks => TimeSeriesOperations.IncrByAsync(ks, request, token), token);
+            return RunKeysAsync(context, true, request.GetKeys(), true, _SampleReserveBytes, ks => TimeSeriesOperations.IncrByAsync(ks, request, CancellationToken.None), token, true);
         }
 
         internal Task<CountResult> DeleteAsync(DataTypeContext context, TimeSeriesDeleteRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, true, request.GetKeys(), false, 0, ks => TimeSeriesOperations.DeleteAsync(ks, request, token), token);
+            return RunKeysAsync(context, true, request.GetKeys(), false, 0, ks => TimeSeriesOperations.DeleteAsync(ks, request, CancellationToken.None), token, true);
         }
 
         internal Task<TimeSeriesGetResult> GetAsync(DataTypeContext context, TimeSeriesGetRequest request, CancellationToken token)
@@ -127,12 +127,12 @@ namespace PepperX.Core.Memory.Engine
 
         internal Task<OkResult> CreateRuleAsync(DataTypeContext context, TimeSeriesCreateRuleRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, true, request.GetKeys(), false, 0, ks => TimeSeriesOperations.CreateRuleAsync(ks, request, token), token);
+            return RunKeysAsync(context, true, request.GetKeys(), false, 0, ks => TimeSeriesOperations.CreateRuleAsync(ks, request, CancellationToken.None), token);
         }
 
         internal Task<OkResult> DeleteRuleAsync(DataTypeContext context, TimeSeriesDeleteRuleRequest request, CancellationToken token)
         {
-            return RunKeysAsync(context, true, request.GetKeys(), false, 0, ks => TimeSeriesOperations.DeleteRuleAsync(ks, request, token), token);
+            return RunKeysAsync(context, true, request.GetKeys(), false, 0, ks => TimeSeriesOperations.DeleteRuleAsync(ks, request, CancellationToken.None), token);
         }
 
         #endregion
@@ -316,7 +316,7 @@ namespace PepperX.Core.Memory.Engine
 
         #region Private-Methods
 
-        private async Task<T> RunKeysAsync<T>(DataTypeContext context, bool write, IReadOnlyList<string> keys, bool create, long reserveBytes, Func<ITimeSeriesKeyspace, Task<T>> body, CancellationToken token)
+        private async Task<T> RunKeysAsync<T>(DataTypeContext context, bool write, IReadOnlyList<string> keys, bool create, long reserveBytes, Func<ITimeSeriesKeyspace, Task<T>> body, CancellationToken token, bool undoable = false)
         {
             MemoryContainer? container = create ? _Core.EnsureContainer(context.Container) : _Core.FindContainer(context.Container);
             if (container == null)
@@ -331,7 +331,23 @@ namespace PepperX.Core.Memory.Engine
                 MemoryTimeSeriesKeyspace ks = new MemoryTimeSeriesKeyspace(_Core, context, container, write);
                 try
                 {
-                    return await body(ks).ConfigureAwait(false);
+                    // A write of samples can change several series, and read and write whole chunks and buckets again for each sample,
+                    // which can take long. In a script it keeps what it changes, so that its limits can stop it anywhere: it then goes
+                    // back, and has written nothing. Creating a series cannot be stopped, but writes one sample to an empty series.
+                    if (write && undoable && CommandBudget.Current != null) ks.KeepUndo();
+                    else if (write) CommandBudget.BeginChange();
+                    try
+                    {
+                        T result = await body(ks).ConfigureAwait(false);
+                        // What it wrote is kept from here on: a script killed while it ran stops here, and it goes back.
+                        if (write) CommandBudget.BeginChange();
+                        return result;
+                    }
+                    catch
+                    {
+                        ks.Undo();
+                        throw;
+                    }
                 }
                 finally
                 {

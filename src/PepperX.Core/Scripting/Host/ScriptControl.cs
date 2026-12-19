@@ -231,10 +231,27 @@ namespace PepperX.Core.Scripting.Host
         }
 
         /// <summary>
-        /// The script is about to write. After this answers true, a script whose writes cannot be undone cannot be killed.
+        /// The script is about to write. After this answers true, a script whose writes cannot be undone cannot be killed, unless the
+        /// command undoes its own changes when it is stopped: such a command calls <see cref="TryChange"/> before they are kept.
         /// </summary>
+        /// <param name="undoesItself">Whether the command undoes its own changes when it is stopped.</param>
         /// <returns>False when the script was killed first, so it must not write.</returns>
-        internal bool TryWrite()
+        internal bool TryWrite(bool undoesItself)
+        {
+            lock (_Sync)
+            {
+                if (_Killed) return false;
+                if (!undoesItself) _Wrote = true;
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// A command of the script is about to make a change that is kept. After this answers true, a script whose writes cannot be
+        /// undone cannot be killed.
+        /// </summary>
+        /// <returns>False when the script was killed first, so the command must change nothing (and undo what it has changed).</returns>
+        internal bool TryChange()
         {
             lock (_Sync)
             {

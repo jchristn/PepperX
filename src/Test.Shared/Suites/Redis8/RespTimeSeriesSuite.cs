@@ -25,7 +25,12 @@ namespace Test.Shared.Suites.Redis8
         {
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
             List<RedisScript> captured = new List<RedisScript>();
-            foreach (TimeSeriesReferenceSuite.VectorGroup g in TimeSeriesReferenceSuite.LoadVectors()) captured.Add(CapturedRedisScripts.TimeSeries(g));
+            foreach (TimeSeriesReferenceSuite.VectorGroup g in TimeSeriesReferenceSuite.LoadVectors())
+            {
+                RedisScript script = CapturedRedisScripts.TimeSeries(g);
+                script.MemoryOnly = TimeSeriesReferenceSuite.ChunkDictionaryGroups.Contains(g.Id);
+                captured.Add(script);
+            }
             int half = (captured.Count + 1) / 2;
             cases.Add(Redis8ParityKit.Scripts(Suite, "T-TSR-60", "Captured time series groups, first half, live over RESP (" + half + " groups)", captured.GetRange(0, half)));
             cases.Add(Redis8ParityKit.Scripts(Suite, "T-TSR-61", "Captured time series groups, second half, live over RESP (" + (captured.Count - half) + " groups)", captured.GetRange(half, captured.Count - half)));

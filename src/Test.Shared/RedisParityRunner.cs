@@ -63,7 +63,11 @@ namespace Test.Shared
             if (!PostgresTestFixture.IsAvailable()) return new TestCaseDescriptor(suiteId, caseId, displayName, _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable");
             return new TestCaseDescriptor(suiteId, caseId, displayName, async ct =>
             {
-                foreach (RedisScript script in scripts) await CheckAsync(script, ct).ConfigureAwait(false);
+                foreach (RedisScript script in scripts)
+                {
+                    if (script.MemoryOnly && TestTarget.Current == TestTargetEnum.Durable) continue;
+                    await CheckAsync(script, ct).ConfigureAwait(false);
+                }
             });
         }
 

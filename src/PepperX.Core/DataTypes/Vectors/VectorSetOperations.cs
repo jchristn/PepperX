@@ -313,6 +313,13 @@ namespace PepperX.Core.DataTypes.Vectors
 
             if (duplicates)
             {
+                if (absCount < 0 || absCount > size)
+                {
+                    List<byte[]> all = new List<byte[]>();
+                    for (HnswNode? node = graph.Head; node != null; node = node.Next) all.Add(node.Element);
+                    result.Draws = new RandomDraws<byte[]>(all, count);
+                    return result;
+                }
                 for (long i = 0; i < absCount; i++) result.Elements.Add(graph.RandomNode()!.Element);
                 return result;
             }

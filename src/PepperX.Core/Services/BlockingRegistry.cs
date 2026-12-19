@@ -364,7 +364,11 @@ namespace PepperX.Core.Services
                 }
                 _Serving[key] = new ServeState();
             }
-            _ = Task.Run(() => ServeKeyAsync(key));
+            // It works for other clients, not under the limits of the command or the script that has written.
+            using (ExecutionContext.SuppressFlow())
+            {
+                _ = Task.Run(() => ServeKeyAsync(key));
+            }
         }
 
         private async Task ServeKeyAsync(DataTypeLockKey key)

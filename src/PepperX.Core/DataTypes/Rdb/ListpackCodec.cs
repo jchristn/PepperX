@@ -2,6 +2,7 @@ namespace PepperX.Core.DataTypes.Rdb
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// Redis's listpack format (<c>listpack.c</c>): the compact encoding of small hashes, sets, sorted sets, list
@@ -11,6 +12,13 @@ namespace PepperX.Core.DataTypes.Rdb
     /// </summary>
     public static class ListpackCodec
     {
+        #region Private-Members
+
+        // An entry with its array of bytes, and the element that it becomes.
+        private const int _EntrySize = 128;
+
+        #endregion
+
         #region Public-Methods
 
         /// <summary>
@@ -301,6 +309,7 @@ namespace PepperX.Core.DataTypes.Rdb
                 }
                 if (!matched) throw new RdbFormatException("Invalid listpack back-length.");
                 p += backBytes;
+                CommandBudget.Hold(_EntrySize + (entry.Bytes?.Length ?? 0));
                 entries.Add(entry);
             }
             if (p != end) throw new RdbFormatException("Listpack overruns its terminator.");

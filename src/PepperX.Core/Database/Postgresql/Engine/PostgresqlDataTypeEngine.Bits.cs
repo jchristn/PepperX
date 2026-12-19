@@ -74,13 +74,17 @@ namespace PepperX.Core.Database.Postgresql
         {
             return RunAsync(context, request.GetKeys(), async s =>
             {
-                List<byte[]> sources = new List<byte[]>(request.Sources.Count);
-                foreach (string key in request.Sources)
+                BitOpAccumulator combined = new BitOpAccumulator(request.Operation);
+                foreach (KeyValuePair<string, int> source in BitOpAccumulator.Plan(request.Operation, request.Sources))
                 {
-                    byte[]? value = await ReadBitsAsync(s, context, key, token).ConfigureAwait(false);
-                    sources.Add(value ?? Array.Empty<byte>());
+                    token.ThrowIfCancellationRequested();
+                    long held = CommandBudget.Held;
+                    byte[] value = await ReadBitsAsync(s, context, source.Key, token).ConfigureAwait(false) ?? Array.Empty<byte>();
+                    held = CommandBudget.Held - held;
+                    combined.Add(value, source.Value);
+                    CommandBudget.Release(held);
                 }
-                byte[] result = RedisBitOperations.BitOp(request.Operation, sources);
+                byte[] result = combined.Finish();
                 if (result.Length == 0)
                 {
                     await s.DeleteKeyAsync(context.Container, request.Destination, true, token).ConfigureAwait(false);
@@ -193,6 +197,7 @@ namespace PepperX.Core.Database.Postgresql
                 int want = request.Zeros ? 0 : 1;
                 for (long bit = start; bit <= end; bit++)
                 {
+                    CommandBudget.Check(bit, token);
                     // In BYTE units Redis finishes the byte of the last match before stopping.
                     if (request.Limit.HasValue && result.Offsets.Count >= request.Limit.Value && (request.BitUnit || (bit & 7) == 0)) break;
                     // Skip whole bytes that cannot match.
@@ -205,7 +210,11 @@ namespace PepperX.Core.Database.Postgresql
                             continue;
                         }
                     }
-                    if (RedisBitOperations.GetBit(value, bit) == want) result.Offsets.Add(bit);
+                    if (RedisBitOperations.GetBit(value, bit) == want)
+                    {
+                        result.Offsets.Add(bit);
+                        CommandBudget.Grow(result.Offsets.Count, 2 * sizeof(long), token);
+                    }
                 }
                 return result;
             }, token);

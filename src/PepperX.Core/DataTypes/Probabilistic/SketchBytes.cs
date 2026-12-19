@@ -2,6 +2,7 @@ namespace PepperX.Core.DataTypes.Probabilistic
 {
     using System;
     using System.Buffers.Binary;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// One region of a sketch's byte image (a Bloom link's bits, a Cuckoo sub-filter's buckets, a count-min table,
@@ -62,6 +63,7 @@ namespace PepperX.Core.DataTypes.Probabilistic
                 _Segments = Array.Empty<byte[]>();
                 return;
             }
+            CommandBudget.HoldValue(length);
             _Segments = new byte[count][];
             for (long i = 0; i < count; i++)
             {

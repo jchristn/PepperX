@@ -549,7 +549,7 @@ namespace PepperX.Core.Memory.Engine
                 b = LcsInput(context, held.Shared, container, request.SecondKey);
             }
 
-            return Lcs(a, b, request);
+            return Lcs(a, b, request, token);
         }
 
         /// <summary>
@@ -707,7 +707,7 @@ namespace PepperX.Core.Memory.Engine
         /// Redis's <c>lcsCommand</c>: a dynamic-programming table, then a walk back from the end that builds the
         /// subsequence and the match ranges (latest first).
         /// </summary>
-        private StringLcsResult Lcs(byte[] a, byte[] b, StringLcsRequest request)
+        private StringLcsResult Lcs(byte[] a, byte[] b, StringLcsRequest request, CancellationToken token)
         {
             StringLcsResult result = new StringLcsResult();
             int alen = a.Length;
@@ -717,9 +717,11 @@ namespace PepperX.Core.Memory.Engine
             if (cells * sizeof(uint) > limit || cells > Array.MaxLength) throw new CommandException(_LcsTooLarge);
 
             int stride = blen + 1;
+            CommandBudget.Hold(cells * sizeof(uint));
             uint[] dp = new uint[cells];
             for (int i = 1; i <= alen; i++)
             {
+                token.ThrowIfCancellationRequested();
                 int row = i * stride;
                 int prev = row - stride;
                 byte ai = a[i - 1];
@@ -799,6 +801,7 @@ namespace PepperX.Core.Memory.Engine
                         match.SecondStart = bStart;
                         match.SecondEnd = bEnd;
                         match.Length = matchLength;
+                        CommandBudget.Grow(result.Matches.Count, 72, token);
                         result.Matches.Add(match);
                     }
 

@@ -17,7 +17,33 @@ namespace PepperX.Core.DataTypes.SortedSets
         /// <summary>
         /// Entries.
         /// </summary>
-        public List<SortedSetEntry> Entries { get; set; } = new List<SortedSetEntry>();
+        public List<SortedSetEntry> Entries
+        {
+            get
+            {
+                if (_Entries == null) _Entries = Draws == null ? new List<SortedSetEntry>() : Draws.ToList();
+                return _Entries;
+            }
+            set
+            {
+                _Entries = value;
+            }
+        }
+
+        #endregion
+
+        #region Internal-Members
+
+        /// <summary>
+        /// For a negative count, what was drawn. <see cref="Entries"/> then takes its items from here.
+        /// </summary>
+        internal RandomDraws<SortedSetEntry>? Draws { get; set; } = null;
+
+        #endregion
+
+        #region Private-Members
+
+        private List<SortedSetEntry>? _Entries = null;
 
         #endregion
     }

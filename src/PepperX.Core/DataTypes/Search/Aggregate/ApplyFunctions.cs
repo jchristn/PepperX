@@ -4,6 +4,7 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
     using System.Collections.Generic;
     using System.Globalization;
     using System.Text;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Search.Index;
 
     /// <summary>
@@ -253,7 +254,11 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
                 if (type == 's')
                 {
                     if (arg.Kind == SearchValueKindEnum.Null) sb.Append("(null)");
-                    else if (arg.Kind == SearchValueKindEnum.String) sb.Append(arg.Text);
+                    else if (arg.Kind == SearchValueKindEnum.String)
+                    {
+                        CommandBudget.Hold(2L * arg.Text!.Length);
+                        sb.Append(arg.Text);
+                    }
                     else if (arg.Kind == SearchValueKindEnum.Number) sb.Append(SearchValue.FormatNumber(arg.Number));
                 }
                 else

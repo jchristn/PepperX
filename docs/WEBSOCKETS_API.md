@@ -142,6 +142,12 @@ Match responses to requests by `RequestId`. Generate one per request; the server
 opaque string and only echoes it. A request sent without a `RequestId` still gets a response, but with
 several in flight you will not be able to tell which one it belongs to.
 
+The node works on at most `Websocket.MaxConcurrentRequests` (32) requests of one connection at once. A request counts until its
+response is sent. When that many are in progress, the node does not read from the connection until one is finished: nothing is
+refused or lost, and later requests wait. So read the responses while you send. A client that sends without reading ends up with
+its own sends waiting. Notifications of subscriptions do not count, and other connections are not affected. `Unsubscribe` is a
+request and waits like the others; closing the connection ends its subscriptions.
+
 The reference SDK clients ([C#](../sdk/csharp), [Python](../sdk/python), [JavaScript](../sdk/js)) implement
 this with a pending-request map keyed by `RequestId`, which is the pattern to copy.
 

@@ -236,13 +236,9 @@ namespace PepperX.Core.Database.Postgresql
                     return result;
                 }
 
-                if (count < -(long)Int32.MaxValue) throw new CommandException(RedisErrors.NotInteger);
                 List<HashFieldEntry> all = await s.Pg.Hashes.ReadLiveAtAsync(s.Connection, s.Transaction, extent.Id, s.Now, true, token).ConfigureAwait(false);
                 if (all.Count == 0) return result;
-                int wanted = (int)(-count);
-                List<HashFieldEntry> picks = new List<HashFieldEntry>(Math.Min(wanted, 1 << 20));
-                for (int i = 0; i < wanted; i++) picks.Add(all[Random.Shared.Next(all.Count)]);
-                result.Entries = picks;
+                result.Draws = new RandomDraws<HashFieldEntry>(all, count);
                 return result;
             }, token);
         }

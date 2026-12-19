@@ -218,7 +218,7 @@ internal sealed class LuaBudget
     public void Charge(long bytes)
     {
         if ((used += bytes) > threshold)
-            Exceeded(bytes);
+            Exceeded(bytes, bytes);
         if ((ticks -= bytes >> 6) < 0)
             CheckLimits();
     }
@@ -229,10 +229,29 @@ internal sealed class LuaBudget
     public void Hold(long bytes)
     {
         held += bytes;
-        Charge(bytes);
+        if ((used += bytes) > threshold)
+            Exceeded(bytes, 0);
+        if ((ticks -= bytes >> 6) < 0)
+            CheckLimits();
+    }
+
+    /// <summary>As <see cref="Hold"/>, for a caller that cannot stop now. The next charge or check sees it.</summary>
+    internal void HoldDeferred(long bytes)
+    {
+        held += bytes;
+        used += bytes;
     }
 
     public void Release(long bytes) => held -= bytes;
+
+    /// <summary>As <see cref="Release"/>, and without waiting for the next measurement. For the host, whose commands can hold much
+    /// more than the script keeps of their replies.</summary>
+    internal void GiveBack(long bytes)
+    {
+        held -= bytes;
+        used -= bytes;
+        reclaimed += bytes;
+    }
 
     /// <summary>
     /// Stops the script when an error belongs to the process, such as running out of memory. A script must not
@@ -277,17 +296,17 @@ internal sealed class LuaBudget
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    void Exceeded(long pending)
+    void Exceeded(long pending, long uncounted)
     {
         if (Reason == LuaAbortReason.None)
         {
             if (pending < limit)
-                Measure(pending);
+                Measure(uncounted);
             var over = IsOver(pending);
             if (over && Spare != null && pending < limit)
             {
                 Spare();
-                Measure(pending);
+                Measure(uncounted);
                 over = IsOver(pending);
             }
             if (over)
@@ -352,6 +371,7 @@ internal sealed class LuaBudget
     }
 
     /// <summary>Counts what the script can reach, instead of adding up what it has allocated.</summary>
+    /// <param name="pending">What is about to be allocated and is not part of <see cref="HeldBytes"/>.</param>
     internal void Measure(long pending)
     {
         LuaHeapTracer tracer = new(owner, Resumed);
@@ -359,7 +379,7 @@ internal sealed class LuaBudget
         reclaimed += used;
         Measurements++;
         ticks -= tracer.Visited / 2;
-        used = LiveBytes + Math.Max(held, pending);
+        used = LiveBytes + held + pending;
         reclaimed -= used;
         threshold = limit == long.MaxValue ? long.MaxValue : Math.Min(limit, Math.Max(used * 2, limit / 4));
     }

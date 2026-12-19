@@ -95,7 +95,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("eid", extentId);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) results.Add((byte[])reader.GetValue(0));
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) results.Add(reader.GetHeldBytes(0));
                 }
             }
             return results;
@@ -235,7 +235,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.Add(new NpgsqlParameter("indexes", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = indexes });
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) results[reader.GetInt64(0)] = (byte[])reader.GetValue(1);
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) results[reader.GetInt64(0)] = reader.GetHeldBytes(1);
                 }
             }
             return results;
@@ -269,7 +269,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
-                        page.Add((byte[])reader.GetValue(0));
+                        page.Add(reader.GetHeldBytes(0));
                         hashes.Add(reader.GetInt64(1));
                     }
                 }
@@ -537,7 +537,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             {
                 while (await reader.ReadAsync(token).ConfigureAwait(false))
                 {
-                    byte[] member = (byte[])reader.GetValue(0);
+                    byte[] member = reader.GetHeldBytes(0);
                     rows[member] = reader.IsDBNull(1) ? (DateTime?)null : DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc);
                 }
             }
@@ -572,7 +572,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             List<byte[]> results = new List<byte[]>();
             await using (NpgsqlDataReader reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false))
             {
-                while (await reader.ReadAsync(token).ConfigureAwait(false)) results.Add((byte[])reader.GetValue(0));
+                while (await reader.ReadAsync(token).ConfigureAwait(false)) results.Add(reader.GetHeldBytes(0));
             }
             return results;
         }

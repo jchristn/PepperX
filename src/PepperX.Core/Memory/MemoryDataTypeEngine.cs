@@ -107,6 +107,8 @@ namespace PepperX.Core.Memory
         public MemoryDataTypeEngine(MemoryStore store, ObjectEventBus? events = null, bool ownsStore = false)
             : this(new MemoryEngineCore(store ?? throw new ArgumentNullException(nameof(store)), events, false), ownsStore)
         {
+            // Attaches to the store. An index can be created in a transaction first, whose operations do not.
+            _SearchOperations = new MemorySearchOperations(_Core, false);
             store.EntryRemoved += OnEntryRemoved;
             store.HashFieldsExpired += OnHashFieldsExpired;
             store.SetMembersExpired += OnSetMembersExpired;

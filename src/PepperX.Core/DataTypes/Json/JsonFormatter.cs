@@ -3,6 +3,7 @@ namespace PepperX.Core.DataTypes.Json
     using System;
     using System.Globalization;
     using System.Text;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// Writes JSON text byte-identical to RedisJSON's <c>JSON.GET</c>: serde_json's string escaping (only
@@ -177,6 +178,8 @@ namespace PepperX.Core.DataTypes.Json
 
         private sealed class Writer
         {
+            // Less text than this is not worth counting.
+            private const int _HoldStep = 16 * 1024;
             private readonly StringBuilder _Sb = new StringBuilder();
             private readonly string? _Indent;
             private readonly string? _Newline;
@@ -184,6 +187,7 @@ namespace PepperX.Core.DataTypes.Json
             private readonly bool _Canonical;
             private int _CurrentIndent = 0;
             private bool _HasValue = false;
+            private int _Held = 0;
 
             public Writer(string? indent, string? newline, string? space, bool canonical = false)
             {
@@ -195,6 +199,7 @@ namespace PepperX.Core.DataTypes.Json
 
             public void Write(JsonValue v, JsonArrayTagEnum parentTag)
             {
+                Hold(_HoldStep);
                 switch (v.Kind)
                 {
                     case JsonValueKindEnum.Null: _Sb.Append("null"); break;
@@ -284,6 +289,14 @@ namespace PepperX.Core.DataTypes.Json
                 _Sb.Append('}');
             }
 
+            // The text here, as a string, and as bytes. The canonical form belongs to a write that may not stop in the middle.
+            private void Hold(int step)
+            {
+                if (_Canonical || _Sb.Length - _Held < step) return;
+                CommandBudget.Hold(5L * (_Sb.Length - _Held));
+                _Held = _Sb.Length;
+            }
+
             private void NewLine()
             {
                 if (_Newline != null) _Sb.Append(_Newline);
@@ -295,6 +308,7 @@ namespace PepperX.Core.DataTypes.Json
 
             public override string ToString()
             {
+                if (_Held > 0) Hold(1);
                 return _Sb.ToString();
             }
         }

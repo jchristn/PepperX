@@ -30,6 +30,8 @@ namespace PepperX.Core.Memory.Engine
         private static readonly string _SetIdBelowCurrentMaxDeleted = "ERR The ID specified in XSETID is smaller than current max_deleted_entry_id";
 
         private readonly MemoryEngineCore _Core;
+        // An entry of a result with its ID and the list of its fields. The fields belong to the store.
+        private const int _ItemSize = 144;
 
         #endregion
 
@@ -172,6 +174,8 @@ namespace PepperX.Core.Memory.Engine
                 if (limit <= 0) return result;
                 foreach (MemoryStreamEntry e in stream.Entries.Range(request.Start, request.End, request.Reverse))
                 {
+                    CommandBudget.Check(result.Entries.Count, token);
+                    CommandBudget.Hold(_ItemSize + (e.FieldsAndValues.Length * (long)IntPtr.Size));
                     result.Entries.Add(MemoryStreamSupport.ToEntry(e));
                     if (result.Entries.Count >= limit) break;
                 }
@@ -350,6 +354,8 @@ namespace PepperX.Core.Memory.Engine
                             foreach (MemoryStreamEntry e in stream.Entries.Range(start, StreamId.Max, false))
                             {
                                 if (read.Items.Count >= perStream || remainingCount <= 0 || remainingBytes <= 0) break;
+                                CommandBudget.Check(read.Items.Count, token);
+                                CommandBudget.Hold(_ItemSize + (e.FieldsAndValues.Length * (long)IntPtr.Size));
                                 AddReadItem(read, e, ref remainingCount, ref remainingBytes, ref anyReturned);
                             }
                         }
@@ -543,6 +549,9 @@ namespace PepperX.Core.Memory.Engine
                 long remainingBytes = request.MaxSize.HasValue ? request.MaxSize.Value : Int64.MaxValue;
                 long perStream = request.Count.HasValue ? request.Count.Value : Int64.MaxValue;
                 bool anyReturned = false;
+                // A delivery cannot be taken back, so all streams count before the first one.
+                if (CommandBudget.Current != null) HoldDeliveries(container, request, groupName, consumerName, now, token);
+                CommandBudget.BeginChange();
 
                 foreach (StreamReadPosition position in request.Positions)
                 {
@@ -1220,6 +1229,60 @@ namespace PepperX.Core.Memory.Engine
             remainingBytes -= MemoryStreamSupport.PayloadBytes(entry);
             anyReturned = true;
             return item;
+        }
+
+        // Counts what the group gets, and delivers nothing. Entries to claim count as often as their stream is named.
+        private void HoldDeliveries(MemoryContainer? container, StreamReadGroupRequest request, ByteKey groupName, ByteKey consumerName, long now, CancellationToken token)
+        {
+            long perStream = request.Count ?? Int64.MaxValue;
+            long remainingCount = request.MaxCount ?? Int64.MaxValue;
+            long remainingBytes = request.MaxSize ?? Int64.MaxValue;
+            Dictionary<string, StreamId> delivered = new Dictionary<string, StreamId>(StringComparer.Ordinal);
+            long step = 0;
+            foreach (StreamReadPosition position in request.Positions)
+            {
+                MemoryStreamValue stream = _Core.Lookup<MemoryStreamValue>(container, position.Key, out MemoryEntry? _)!;
+                MemoryStreamGroup group = stream.Groups[groupName];
+                long items = 0;
+                if (position.Kind != StreamReadStartKindEnum.Undelivered)
+                {
+                    if (!position.Id.TryIncrement(out StreamId first) || !group.Consumers.TryGetValue(consumerName, out MemoryStreamConsumer? consumer)) continue;
+                    foreach (StreamId id in consumer.PendingSet.GetViewBetween(first, StreamId.Max))
+                    {
+                        CommandBudget.Check(step++, token);
+                        if (items >= perStream || remainingCount <= 0) break;
+                        HoldItem(stream, id, ref items, ref remainingCount, ref remainingBytes);
+                    }
+                    continue;
+                }
+                if (request.ClaimMinIdleMs.HasValue)
+                {
+                    foreach (KeyValuePair<StreamId, MemoryStreamPendingEntry> pair in group.PendingMap)
+                    {
+                        CommandBudget.Check(step++, token);
+                        if (items >= perStream || remainingCount <= 0 || remainingBytes <= 0) break;
+                        if (MemoryStreamSupport.IdleEnough(now, pair.Value, request.ClaimMinIdleMs.Value) && stream.Entries.TryGet(pair.Key, out MemoryStreamEntry? _)) HoldItem(stream, pair.Key, ref items, ref remainingCount, ref remainingBytes);
+                    }
+                }
+                if (!delivered.TryGetValue(position.Key, out StreamId last)) last = group.LastDeliveredId;
+                if (!last.TryIncrement(out StreamId start)) continue;
+                foreach (MemoryStreamEntry e in stream.Entries.Range(start, StreamId.Max, false))
+                {
+                    CommandBudget.Check(step++, token);
+                    if (items >= perStream || remainingCount <= 0 || remainingBytes <= 0) break;
+                    HoldItem(stream, e.Id, ref items, ref remainingCount, ref remainingBytes);
+                    last = e.Id;
+                }
+                delivered[position.Key] = last;
+            }
+        }
+
+        private static void HoldItem(MemoryStreamValue stream, StreamId id, ref long items, ref long remainingCount, ref long remainingBytes)
+        {
+            CommandBudget.Hold(_ItemSize + (stream.Entries.TryGet(id, out MemoryStreamEntry? e) ? e.FieldsAndValues.Length * (long)IntPtr.Size : 0));
+            items++;
+            remainingCount--;
+            if (e != null) remainingBytes -= MemoryStreamSupport.PayloadBytes(e);
         }
 
         private static void ClaimIdle(

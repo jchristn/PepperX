@@ -2,7 +2,9 @@ namespace PepperX.Core.DataTypes.Rdb
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Text;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.TimeSeries;
 
     /// <summary>
@@ -44,6 +46,8 @@ namespace PepperX.Core.DataTypes.Rdb
         #region Private-Members
 
         private const int _SampleSize = 16;
+        // In the chunk, in the envelope, and in the chunk of the engine, whose lists grow.
+        private const int _SamplesSize = 4 * _SampleSize;
         private const ulong _OptionUncompressed = 1;
         private const ulong _OptionGorilla = 2;
         private const int _SizeVersion = 2;
@@ -189,6 +193,7 @@ namespace PepperX.Core.DataTypes.Rdb
                     loaded += chunkLoaded;
                 }
                 if (loaded != totalSamples) throw new RdbFormatException("totalSamples does not match the loaded chunks.");
+                envelope.Samples.Capacity = chunks.Values.Sum(c => c.Count);
                 foreach (KeyValuePair<ulong, List<TimeSeriesSample>> chunk in chunks) envelope.Samples.AddRange(chunk.Value);
                 meta.TotalSamples = (long)totalSamples;
                 meta.LastTimestamp = unchecked((long)lastTimestamp);
@@ -309,6 +314,7 @@ namespace PepperX.Core.DataTypes.Rdb
             byte[] buffer = ReadBytes(items, ref p);
             if (count > UInt64.MaxValue / _SampleSize || count * _SampleSize > size) throw new RdbFormatException("An uncompressed chunk holds more samples than its size.");
             if (size != (ulong)buffer.LongLength) throw new RdbFormatException("An uncompressed chunk's size does not match its buffer.");
+            CommandBudget.Hold((long)count * _SamplesSize);
             List<TimeSeriesSample> samples = new List<TimeSeriesSample>((int)count);
             for (int i = 0; i < (int)count; i++)
             {
@@ -341,7 +347,9 @@ namespace PepperX.Core.DataTypes.Rdb
             }
             // Redis counts the stored count; samples a corrupt chunk does not encode end its iteration early.
             loadedCount = count;
-            List<TimeSeriesSample> samples = chunk!.ReadSamples();
+            CommandBudget.Hold(chunk!.MostSamples * _SamplesSize);
+            CommandBudget.Work(chunk.MostSamples * 8);
+            List<TimeSeriesSample> samples = chunk.ReadSamples();
             first = count > 0 ? baseTimestamp : 0;
             return samples;
         }

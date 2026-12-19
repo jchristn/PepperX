@@ -9,6 +9,15 @@ namespace PepperX.Core.Scripting.Host
     /// </summary>
     internal sealed class ScriptReplyMemory
     {
+        #region Internal-Members
+
+        /// <summary>
+        /// Whether replies count now.
+        /// </summary>
+        internal bool IsCounted => Interlocked.Read(ref _Bytes) > 0;
+
+        #endregion
+
         #region Private-Members
 
         private ScriptAdmission? _Owner = null;

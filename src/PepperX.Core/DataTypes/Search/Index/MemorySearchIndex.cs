@@ -4,6 +4,7 @@ namespace PepperX.Core.DataTypes.Search.Index
     using System.Collections.Generic;
     using System.Globalization;
     using System.Text;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Search.Scoring;
 
     /// <summary>
@@ -1174,6 +1175,7 @@ namespace PepperX.Core.DataTypes.Search.Index
         private SearchEvalSet Eval(QueryNode node, MemorySearchRequest req, UInt128 mask, bool inNot, long[]? only)
         {
             UInt128 effective = node.FieldMask & mask;
+            CommandBudget.Work(WorkOf(node.Type));
             switch (node.Type)
             {
                 case QueryNodeTypeEnum.Token:
@@ -1216,6 +1218,22 @@ namespace PepperX.Core.DataTypes.Search.Index
                     return EvalVector(node, req, effective, inNot);
                 default:
                     return SearchEvalSet.Empty();
+            }
+        }
+
+        // What a node costs beyond its results: some look at every document.
+        private long WorkOf(QueryNodeTypeEnum type)
+        {
+            switch (type)
+            {
+                case QueryNodeTypeEnum.Not:
+                case QueryNodeTypeEnum.Geo:
+                case QueryNodeTypeEnum.Geometry:
+                case QueryNodeTypeEnum.Missing:
+                case QueryNodeTypeEnum.Numeric:
+                    return 8L * _Docs.Count + 64;
+                default:
+                    return 64;
             }
         }
 
@@ -1346,6 +1364,8 @@ namespace PepperX.Core.DataTypes.Search.Index
                     }
                 }
                 if (!all) continue;
+                CommandBudget.Hold(8L * kept.Count);
+                CommandBudget.Work(16L * kept.Count);
                 SearchIndexResult r = new SearchIndexResult();
                 r.Kind = SearchResultKindEnum.Intersection;
                 r.DocId = first.Key;
@@ -1734,6 +1754,7 @@ namespace PepperX.Core.DataTypes.Search.Index
                         {
                             foreach (string candidate in values.Keys)
                             {
+                                CommandBudget.Work(candidate.Length + 8L);
                                 bool match = glob ? GlobMatch(value, candidate) : AffixMatch(candidate, value, child.Prefix || !child.Suffix, child.Suffix);
                                 if (!match) continue;
                                 if (sets.Count == _MaxPrefixExpansions) break;
@@ -1794,11 +1815,12 @@ namespace PepperX.Core.DataTypes.Search.Index
             List<SearchEvalSet> children = new List<SearchEvalSet>();
             foreach (string term in _TermList)
             {
+                CommandBudget.Work(term.Length + 8L + (kind == PatternKindEnum.Fuzzy ? 0 : pattern.Length));
                 bool match;
                 switch (kind)
                 {
                     case PatternKindEnum.Fuzzy:
-                        match = term.Length > 0 && !IsSpecialTerm(term) && Levenshtein(pattern, term, node.MaxDistance) <= node.MaxDistance;
+                        match = term.Length > 0 && !IsSpecialTerm(term) && SearchEditDistance.IsWithin(pattern, term, node.MaxDistance);
                         break;
                     case PatternKindEnum.Glob:
                         match = !IsSpecialTerm(term) && GlobMatch(pattern, term);
@@ -1835,62 +1857,47 @@ namespace PepperX.Core.DataTypes.Search.Index
         /// <returns>True when it matches.</returns>
         internal static bool GlobMatch(string pattern, string text)
         {
-            return GlobAt(pattern, 0, text, 0);
-        }
-
-        private static bool GlobAt(string p, int pi, string t, int ti)
-        {
-            while (pi < p.Length)
+            int p = 0;
+            int t = 0;
+            // Where the last run began, and how much of the text it takes. Runs before it need no other try.
+            int afterRun = -1;
+            int runEnd = 0;
+            while (true)
             {
-                char c = p[pi];
-                if (c == '*')
+                if (p < pattern.Length && pattern[p] == '*')
                 {
-                    while (pi < p.Length && p[pi] == '*') pi++;
-                    if (pi == p.Length) return true;
-                    for (int k = ti; k <= t.Length; k++)
-                    {
-                        if (GlobAt(p, pi, t, k)) return true;
-                    }
-                    return false;
-                }
-                if (ti >= t.Length) return false;
-                if (c == '?')
-                {
-                    pi++;
-                    ti++;
+                    while (p < pattern.Length && pattern[p] == '*') p++;
+                    if (p == pattern.Length) return true;
+                    afterRun = p;
+                    runEnd = t;
                     continue;
                 }
-                if (c == '\\' && pi + 1 < p.Length)
+                if (t == text.Length) return p == pattern.Length;
+                bool match = false;
+                if (p < pattern.Length)
                 {
-                    pi++;
-                    c = p[pi];
+                    char c = pattern[p];
+                    if (c == '?')
+                    {
+                        match = true;
+                    }
+                    else
+                    {
+                        if (c == '\\' && p + 1 < pattern.Length) c = pattern[++p];
+                        match = c == text[t];
+                    }
                 }
-                if (c != t[ti]) return false;
-                pi++;
-                ti++;
-            }
-            return ti == t.Length;
-        }
-
-        private static int Levenshtein(string a, string b, int cap)
-        {
-            if (Math.Abs(a.Length - b.Length) > cap) return cap + 1;
-            int[] prev = new int[b.Length + 1];
-            int[] cur = new int[b.Length + 1];
-            for (int j = 0; j <= b.Length; j++) prev[j] = j;
-            for (int i = 1; i <= a.Length; i++)
-            {
-                cur[0] = i;
-                for (int j = 1; j <= b.Length; j++)
+                if (match)
                 {
-                    int cost = a[i - 1] == b[j - 1] ? 0 : 1;
-                    cur[j] = Math.Min(Math.Min(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + cost);
+                    p++;
+                    t++;
+                    continue;
                 }
-                int[] tmp = prev;
-                prev = cur;
-                cur = tmp;
+                if (afterRun < 0) return false;
+                CommandBudget.Work(1 + p - afterRun);
+                p = afterRun;
+                t = ++runEnd;
             }
-            return prev[b.Length];
         }
 
         private SearchEvalSet EvalVector(QueryNode node, MemorySearchRequest req, UInt128 mask, bool inNot)
@@ -2002,6 +2009,7 @@ namespace PepperX.Core.DataTypes.Search.Index
             if ((field.Type & SearchFieldTypeEnum.Vector) == 0) return;
             double[]? v = e.Slot(fieldIndex) as double[];
             if (v == null) return;
+            CommandBudget.Work(query.Length);
             double d = SearchVectorDistance.Compute(field.VectorDistanceMetric, query, v, f32);
             KeyValuePair<long, double> c = new KeyValuePair<long, double>(e.Metadata.DocId, d);
             if (nearest == null)

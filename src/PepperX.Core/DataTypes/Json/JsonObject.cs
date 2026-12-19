@@ -2,6 +2,7 @@ namespace PepperX.Core.DataTypes.Json
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// The ordered members of a JSON object, with RedisJSON's (ijson) ordering: a new key is appended, setting an
@@ -19,6 +20,10 @@ namespace PepperX.Core.DataTypes.Json
         #endregion
 
         #region Private-Members
+
+        // Places in the lists and the index, and the key.
+        private const int _MemberSize = 90;
+        private const int _ShortKey = 4096;
 
         private readonly List<string> _Keys = new List<string>();
         private readonly List<JsonValue> _Values = new List<JsonValue>();
@@ -105,6 +110,8 @@ namespace PepperX.Core.DataTypes.Json
                 _Values[index] = value;
                 return;
             }
+            if (key.Length < _ShortKey) CommandBudget.CountValue(_MemberSize + 2 * key.Length);
+            else CommandBudget.HoldValue(_MemberSize + 2L * key.Length);
             _Index[key] = _Keys.Count;
             _Keys.Add(key);
             _Values.Add(value);

@@ -131,7 +131,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     if (!await reader.ReadAsync(token).ConfigureAwait(false)) return null;
-                    return new ListItem(reader.GetInt64(0), (byte[])reader.GetValue(1));
+                    return new ListItem(reader.GetInt64(0), reader.GetHeldBytes(1));
                 }
             }
         }
@@ -194,7 +194,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("eid", extentId);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) results.Add((byte[])reader.GetValue(0));
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) results.Add(reader.GetHeldBytes(0));
                 }
             }
             return results;
@@ -319,7 +319,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("limit", limit);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) results.Add(new ListItem(reader.GetInt64(0), (byte[])reader.GetValue(1)));
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) results.Add(new ListItem(reader.GetInt64(0), reader.GetHeldBytes(1)));
                 }
             }
             if (fromTail) results.Sort((a, b) => b.Position.CompareTo(a.Position));
@@ -449,7 +449,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 if (limit.HasValue) cmd.Parameters.AddWithValue("limit", limit.Value);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) results.Add(new ListItem(reader.GetInt64(0), (byte[])reader.GetValue(1)));
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) results.Add(new ListItem(reader.GetInt64(0), reader.GetHeldBytes(1)));
                 }
             }
             return results;
