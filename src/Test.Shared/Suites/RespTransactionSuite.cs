@@ -794,6 +794,9 @@ a MGET {p}a {p}b {p}c
             cases.Add(new TestCaseDescriptor(SuiteId, "T-TXN-56", "T-TXN-56: A connection that fails to close after a commit costs neither the reply nor the events, and runs no command twice", CloseFailureAsync,
                 skipReason: PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"));
 
+            cases.Add(new TestCaseDescriptor(SuiteId, "T-TXN-60", "T-TXN-60: An index whose FT.CREATE in EXEC is the server's first search command follows later writes and flushes", FirstIndexInTransactionAsync,
+                skipReason: PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"));
+
             return new TestSuiteDescriptor(SuiteId, "RESP transactions (T-TXN)", cases);
         }
 
@@ -845,6 +848,23 @@ a MGET {p}a {p}b {p}c
                 if (!message.EndsWith("\r\n" + key + "\r\n", StringComparison.Ordinal)) wrong.Add("the event of " + key + ": " + message.Replace("\r\n", " ").Trim());
             }
             Check.Equal(String.Empty, String.Join("; ", wrong), "after a connection that fails to close");
+        }
+
+        private static async Task FirstIndexInTransactionAsync(CancellationToken token)
+        {
+            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, null, token).ConfigureAwait(false);
+            using RespPushClient a = await RespPushClient.ConnectAsync(server.RespPort, token).ConfigureAwait(false);
+            await a.CommandAsync("MULTI").ConfigureAwait(false);
+            await a.CommandAsync("FT.CREATE", "i", "SCHEMA", "t", "TEXT").ConfigureAwait(false);
+            await a.CommandAsync("HSET", "inside", "t", "word").ConfigureAwait(false);
+            Check.Equal("*2\r\n+OK\r\n:1\r\n", await a.CommandAsync("EXEC").ConfigureAwait(false), "EXEC");
+            await a.CommandAsync("HSET", "after", "t", "word").ConfigureAwait(false);
+
+            // No search command outside EXEC until here.
+            string found = await a.CommandAsync("FT.SEARCH", "i", "word", "NOCONTENT").ConfigureAwait(false);
+            Check.True(found.StartsWith("*3\r\n:2\r\n", StringComparison.Ordinal), "both writes are found: " + found.Replace("\r\n", " "));
+            await a.CommandAsync("FLUSHDB").ConfigureAwait(false);
+            Check.Equal("*0\r\n", await a.CommandAsync("FT._LIST").ConfigureAwait(false), "the flush drops the index");
         }
 
         private static void Parity(List<TestCaseDescriptor> cases, string id, string name, string script)
