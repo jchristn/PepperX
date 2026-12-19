@@ -23,6 +23,7 @@ namespace Test.Shared.Suites
             FtsEngineCases.Add(cases);
             AggregateLoadCases.Add(cases);
             SearchSyncCases.Add(cases);
+            SearchSkipScanCases.Add(cases);
             FtsLargeCases.Add(cases);
             return new TestSuiteDescriptor(FtsKit.Suite, "Query Engine (T-FTS)", cases);
         }

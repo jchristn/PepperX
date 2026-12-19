@@ -789,6 +789,7 @@ namespace Test.Shared.Suites.Search
                         using (PostgresqlDataTypeEngine two = node2.CreateEngine())
                         {
                             FtsEnv env = new FtsEnv(one, two, true);
+                            env.Node = node1;
                             env.ContainerId = c.Id;
                             env.ContainerName = c.Name;
                             try

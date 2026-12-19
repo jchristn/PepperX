@@ -954,7 +954,18 @@ namespace PepperX.Core.Database.Postgresql
                 @"CREATE OR REPLACE FUNCTION pepperx_search_log() RETURNS trigger LANGUAGE plpgsql AS $$
                 DECLARE
                     counted bigint := 0;
+                    indexed boolean := false;
                 BEGIN
+                    -- Snapshot files, noncurrent versions, and deleted values have rows with the same key. Only the live row is indexed.
+                    IF (TG_OP = 'INSERT' AND NEW.state <> 'Active') OR (TG_OP = 'UPDATE' AND OLD.state <> 'Active' AND NEW.state <> 'Active') THEN
+                        RETURN NULL;
+                    END IF;
+                    -- A row that becomes live is a new value of the key: of a command, of a backup, or of an earlier version.
+                    IF TG_OP = 'INSERT' THEN
+                        indexed := true;
+                    ELSIF TG_OP = 'UPDATE' THEN
+                        indexed := OLD.state <> 'Active';
+                    END IF;
                     IF TG_OP = 'INSERT' OR TG_OP = 'UPDATE' THEN
                         IF pepperx_search_indexed(NEW.container_id) THEN
                             -- A command that changes a live value bumps its version once; one that creates it inserts the row and
@@ -968,7 +979,7 @@ namespace PepperX.Core.Database.Postgresql
                             END IF;
                             INSERT INTO search_changes (container_id, object_key, xid, changed_utc, writes, value_type, indexed_xid)
                             VALUES (NEW.container_id, NEW.object_key, pg_current_xact_id(), now(), counted, NEW.value_type,
-                                CASE WHEN counted > 0 THEN pg_current_xact_id() END)
+                                CASE WHEN indexed OR counted > 0 THEN pg_current_xact_id() END)
                             ON CONFLICT (container_id, object_key) DO UPDATE SET xid = EXCLUDED.xid, changed_utc = EXCLUDED.changed_utc,
                                 writes = search_changes.writes + EXCLUDED.writes, value_type = EXCLUDED.value_type,
                                 indexed_xid = CASE WHEN NEW.state <> 'Active' THEN NULL ELSE COALESCE(EXCLUDED.indexed_xid, search_changes.indexed_xid) END;
