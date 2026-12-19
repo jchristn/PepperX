@@ -160,6 +160,8 @@ namespace Test.Shared
                     TestTarget.Retarget(RespInteropSuite.Build(), TestTargetEnum.Memory),
                     WebsocketProtocolSuite.Build(),
                     TestTarget.Retarget(WebsocketProtocolSuite.Build(), TestTargetEnum.Memory),
+                    WebsocketLimitSuite.Build(),
+                    TestTarget.Retarget(WebsocketLimitSuite.Build(), TestTargetEnum.Memory),
                     McpProtocolSuite.Build(),
                     TestTarget.Retarget(McpProtocolSuite.Build(), TestTargetEnum.Memory),
                     ObjectAttributesProtocolSuite.Build(),

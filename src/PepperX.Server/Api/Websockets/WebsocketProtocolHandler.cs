@@ -82,6 +82,9 @@ namespace PepperX.Server.Api.Websockets
         private readonly DataTypeService? _DataTypes;
 
         private WatsonWsServer? _Server;
+        // Requests that a connection may still start, for each connection.
+        private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _Places = new ConcurrentDictionary<Guid, SemaphoreSlim>();
+        private readonly CancellationTokenSource _Stopping = new CancellationTokenSource();
 
         #endregion
 
@@ -182,6 +185,7 @@ namespace PepperX.Server.Api.Websockets
                 _Analytics?.Recorder.ConnectionClosed(AnalyticsProtocolEnum.Websocket);
                 EndSubscriptions(args.Client.Guid);
                 _ForwardedClients.TryRemove(args.Client.Guid, out string? removed);
+                _Places.TryRemove(args.Client.Guid, out SemaphoreSlim? places);
             };
             _Server.Start();
         }
@@ -213,6 +217,7 @@ namespace PepperX.Server.Api.Websockets
         /// </summary>
         public void Stop()
         {
+            _Stopping.Cancel();
             foreach (Guid client in new List<Guid>(_Subscriptions.Keys)) EndSubscriptions(client);
             try { _Server?.Stop(); } catch (Exception) { }
             _Server?.Dispose();
@@ -258,11 +263,16 @@ namespace PepperX.Server.Api.Websockets
             PepperXTelemetry.WsMessageReceived();
             string? clientIp = _Analytics != null ? ClientAddress(e.Client) : null;
 
+            // A client that sends requests and does not read the responses would otherwise make the node hold all of them.
+            SemaphoreSlim places = _Places.GetOrAdd(clientGuid, _ => new SemaphoreSlim(_Settings.MaxConcurrentRequests));
+            if (!TryEnter(places)) return;
+
             _ = Task.Run(async () =>
             {
-                WsResponseEnvelope response = await HandleAsync(clientGuid, data).ConfigureAwait(false);
+                WsResponseEnvelope? response = null;
                 try
                 {
+                    response = await HandleAsync(clientGuid, data).ConfigureAwait(false);
                     string json = _Serializer.SerializeJson(response, false) ?? "{}";
                     // Analytics (M25.2): first byte when the response is serialized and the send begins; total when
                     // the send returns.
@@ -283,10 +293,27 @@ namespace PepperX.Server.Api.Websockets
                 {
                     // A subscription's notifications start only after its Subscribe reply has been sent, so a
                     // client always learns the SubscriptionId before the first event that carries it.
-                    if (response.Result is WsSubscriptionResponse started && _PendingStarts.TryRemove(started.SubscriptionId, out TaskCompletionSource<bool>? gate))
+                    if (response?.Result is WsSubscriptionResponse started && _PendingStarts.TryRemove(started.SubscriptionId, out TaskCompletionSource<bool>? gate))
                         gate.TrySetResult(true);
+                    places.Release();
                 }
             });
+        }
+
+        // Waits for a place. The library calls the handler of messages between two reads of the connection, so nothing more is read from
+        // it meanwhile, and the client's sends wait. A task is waited for, because the thread pool then adds a thread for this one.
+        private bool TryEnter(SemaphoreSlim places)
+        {
+            if (places.Wait(0)) return true;
+            try
+            {
+                places.WaitAsync(_Stopping.Token).GetAwaiter().GetResult();
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
         }
 
         private async Task<WsResponseEnvelope> HandleAsync(Guid clientGuid, byte[] data)

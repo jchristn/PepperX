@@ -62,6 +62,22 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Most requests of one connection that the node works on at once, until their responses are sent. After that the node does
+        /// not read from the connection until one is finished. Clamped to the range 1 to 10,000. Default 32.
+        /// </summary>
+        public int MaxConcurrentRequests
+        {
+            get
+            {
+                return _MaxConcurrentRequests;
+            }
+            set
+            {
+                _MaxConcurrentRequests = Math.Clamp(value, 1, 10000);
+            }
+        }
+
+        /// <summary>
         /// Keep-alive ping interval in seconds. Clamped to the range 5 to 300. Default 30.
         /// </summary>
         public int KeepAliveSeconds
@@ -103,6 +119,7 @@ namespace PepperX.Core.Settings
         private string _Hostname = "*";
         private int _Port = 8002;
         private long _MaxMessageBytes = 134217728L;
+        private int _MaxConcurrentRequests = 32;
         private int _KeepAliveSeconds = 30;
         private List<string> _TrustedProxies = new List<string>();
 
