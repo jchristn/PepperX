@@ -243,6 +243,14 @@ namespace PepperX.Core.DataTypes.Search.Engine
 
         #endregion
 
+        #region Private-Members-Query
+
+        // A hit with its row, and what the collections around it need.
+        private const long _HitSize = 320;
+        private const long _FieldSize = 112;
+
+        #endregion
+
         #region Private-Methods-Query
 
         /// <summary>
@@ -282,6 +290,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 long total;
                 List<MemorySearchHit> hits = index.Search(plan.Root, msr, out total);
                 List<SearchQueryHit> ret = new List<SearchQueryHit>(hits.Count);
+                CommandBudget.Hold(hits.Count * _HitSize);
                 foreach (MemorySearchHit h in hits)
                 {
                     SearchQueryHit hit = new SearchQueryHit
@@ -373,12 +382,14 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 docs = await LoadManyAsync(context, keys, token).ConfigureAwait(false);
             }
             List<string> lookup = new List<string>();
-            if (page.Count > 0) foreach (KeyValuePair<string, double> yv in page[0].Yields) if (!lookup.Contains(yv.Key)) lookup.Add(yv.Key);
-            if (sortField != null && !lookup.Contains(sortField.Name)) lookup.Add(sortField.Name);
-            if (sortYield != null && !lookup.Contains(sortYield)) lookup.Add(sortYield);
+            HashSet<string> inLookup = new HashSet<string>(StringComparer.Ordinal);
+            if (page.Count > 0) foreach (KeyValuePair<string, double> yv in page[0].Yields) if (inLookup.Add(yv.Key)) lookup.Add(yv.Key);
+            if (sortField != null && inLookup.Add(sortField.Name)) lookup.Add(sortField.Name);
+            if (sortYield != null && inLookup.Add(sortYield)) lookup.Add(sortYield);
             HashSet<string> highlightTerms = request.Highlight != null || request.Summarize != null ? SearchHighlighter.QueryTerms(handle, request) : new HashSet<string>(StringComparer.Ordinal);
             foreach (SearchQueryHit h in page)
             {
+                token.ThrowIfCancellationRequested();
                 SearchResultRow row = new SearchResultRow();
                 row.Key = RedisKeyCodec.Encode(h.Key);
                 row.Score = h.Score;
@@ -391,7 +402,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
                     SearchLoadedDocument? doc;
                     if (docs.TryGetValue(h.Key, out doc))
                     {
-                        row.Fields = ContentFields(def, doc, h, request, dialect, lookup);
+                        row.Fields = ContentFields(def, doc, h, request, dialect, lookup, inLookup);
                         if (request.Highlight != null || request.Summarize != null) SearchHighlighter.Apply(def, request, row.Fields, highlightTerms);
                     }
                 }
@@ -431,6 +442,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             List<SearchResultRow> all = new List<SearchResultRow>(rows.Count);
             foreach (AggregateRow r in rows)
             {
+                token.ThrowIfCancellationRequested();
                 SearchResultRow row = new SearchResultRow();
                 row.Key = r.Key != null ? RedisKeyCodec.Encode(r.Key) : null;
                 row.Score = r.Score;
@@ -539,7 +551,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// fields in the order first seen across the page (or the RETURN order), and every row lists its fields in
         /// that table order.
         /// </summary>
-        private static List<SearchResultField> ContentFields(SearchIndexDefinition def, SearchLoadedDocument doc, SearchQueryHit hit, SearchQueryRequest request, int dialect, List<string> lookup)
+        private static List<SearchResultField> ContentFields(SearchIndexDefinition def, SearchLoadedDocument doc, SearchQueryHit hit, SearchQueryRequest request, int dialect, List<string> lookup, HashSet<string> inLookup)
         {
             List<SearchResultField> fields = new List<SearchResultField>();
             Dictionary<string, SearchResultField> byName = new Dictionary<string, SearchResultField>(StringComparer.Ordinal);
@@ -556,29 +568,38 @@ namespace PepperX.Core.DataTypes.Search.Engine
                     foreach (KeyValuePair<byte[], byte[]> f in doc.Fields)
                     {
                         string name = Encoding.UTF8.GetString(f.Key);
-                        if (!lookup.Contains(name)) lookup.Add(name);
+                        if (inLookup.Add(name)) lookup.Add(name);
                         byName[name] = new SearchResultField { Name = f.Key, Value = SearchValues.Bulk(f.Value) };
                     }
                 }
                 else if (doc.Json != null)
                 {
                     string text = dialect >= 3 ? "[" + JsonFormatter.Serialize(doc.Json) + "]" : JsonFormatter.Serialize(doc.Json);
-                    if (!lookup.Contains("$")) lookup.Add("$");
+                    if (inLookup.Add("$")) lookup.Add("$");
                     byName["$"] = new SearchResultField { Name = Utf8("$"), Value = SearchValues.Bulk(text) };
                 }
             }
             else
             {
+                // A path that is returned under several names is read once.
+                Dictionary<string, SearchValue?> read = new Dictionary<string, SearchValue?>(StringComparer.Ordinal);
                 foreach (SearchReturnField rf in request.Return)
                 {
-                    if (!lookup.Contains(rf.Name)) lookup.Add(rf.Name);
+                    if (inLookup.Add(rf.Name)) lookup.Add(rf.Name);
+                    CommandBudget.Hold(_FieldSize + rf.Name.Length);
+                    CommandBudget.Work(64);
                     SearchResultField? yf;
                     if (yields.TryGetValue(rf.Path, out yf))
                     {
                         byName[rf.Name] = new SearchResultField { Name = Utf8(rf.Name), Value = yf.Value };
                         continue;
                     }
-                    SearchValue? v = ReturnValue(def, doc, rf.Path, dialect);
+                    SearchValue? v;
+                    if (!read.TryGetValue(rf.Path, out v))
+                    {
+                        v = ReturnValue(def, doc, rf.Path, dialect);
+                        read[rf.Path] = v;
+                    }
                     if (v != null) byName[rf.Name] = new SearchResultField { Name = Utf8(rf.Name), Value = v };
                 }
             }

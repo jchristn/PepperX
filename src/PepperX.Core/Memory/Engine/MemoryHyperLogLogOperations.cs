@@ -130,8 +130,12 @@ namespace PepperX.Core.Memory.Engine
             // Several keys: Redis merges them into a scratch register set and caches nothing, so the stripes are shared.
             using (MemoryMultiLock held = await _Core.LockKeysReadAsync(container, request.Keys, token).ConfigureAwait(false))
             {
+                // A key that is named again adds nothing.
+                HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
                 for (int i = 0; i < request.Keys.Count; i++)
                 {
+                    if (!seen.Add(request.Keys[i])) continue;
+                    token.ThrowIfCancellationRequested();
                     MemoryEntry? entry;
                     MemoryStringValue? value = _Core.ReadLookup<MemoryStringValue>(held.Shared, container, request.Keys[i], out entry);
                     _Core.Accessed(context, entry);
@@ -164,8 +168,11 @@ namespace PepperX.Core.Memory.Engine
             using (MemoryMultiLock held = await _Core.LockKeysAsync(container, keys, token).ConfigureAwait(false))
             {
                 // Redis merges the destination first, then every source.
+                HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
                 for (int i = 0; i < keys.Count; i++)
                 {
+                    if (!seen.Add(keys[i])) continue;
+                    token.ThrowIfCancellationRequested();
                     MemoryEntry? entry;
                     MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(container, keys[i], out entry);
                     if (value == null) continue;

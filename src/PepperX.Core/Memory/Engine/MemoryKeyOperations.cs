@@ -503,7 +503,7 @@ namespace PepperX.Core.Memory.Engine
             if (container == null) return result;
             using (MemoryMultiLock held = await _Core.LockContainerAsync(container, token).ConfigureAwait(false))
             {
-                await FlushEntriesAsync(container, "flushdb", token).ConfigureAwait(false);
+                await FlushEntriesAsync(container, "flushdb", CancellationToken.None).ConfigureAwait(false);
             }
 
             return result;
@@ -552,7 +552,7 @@ namespace PepperX.Core.Memory.Engine
 
                 foreach (MemoryContainer container in containers)
                 {
-                    await FlushEntriesAsync(container, "flushall", token).ConfigureAwait(false);
+                    await FlushEntriesAsync(container, "flushall", CancellationToken.None).ConfigureAwait(false);
                 }
             }
 
@@ -673,7 +673,7 @@ namespace PepperX.Core.Memory.Engine
                     _Core.Accessed(context, entry);
                 }
 
-                List<byte[]?> output = Sort(container, request, elements, sortedSetSource);
+                List<byte[]?> output = Sort(container, request, elements, sortedSetSource, token);
 
                 if (!store)
                 {
@@ -893,9 +893,10 @@ namespace PepperX.Core.Memory.Engine
             throw new CommandException(RedisErrors.WrongType);
         }
 
-        private List<byte[]?> Sort(MemoryContainer container, KeySortRequest request, List<byte[]> elements, bool sortedSetSource)
+        private List<byte[]?> Sort(MemoryContainer container, KeySortRequest request, List<byte[]> elements, bool sortedSetSource, CancellationToken token)
         {
             bool dontSort = request.ByPattern != null && Array.IndexOf(request.ByPattern, (byte)'*') < 0;
+            CommandBudget.Hold(elements.Count * 80L);
             List<MemorySortItem> items = new List<MemorySortItem>(elements.Count);
             foreach (byte[] element in elements) items.Add(new MemorySortItem(element));
 
@@ -903,8 +904,10 @@ namespace PepperX.Core.Memory.Engine
 
             if (!dontSort)
             {
+                long step = 0;
                 foreach (MemorySortItem item in items)
                 {
+                    CommandBudget.Check(step++, token);
                     byte[]? by = request.ByPattern != null ? LookupPattern(container, request.ByPattern, item.Element) : item.Element;
                     if (request.Alpha)
                     {
@@ -954,7 +957,10 @@ namespace PepperX.Core.Memory.Engine
                 }
 
                 foreach (byte[] pattern in request.GetPatterns)
+                {
                     output.Add(IsHashPattern(pattern) ? item.Element : LookupPattern(container, pattern, item.Element));
+                    CommandBudget.Grow(output.Count, 2 * IntPtr.Size, token);
+                }
             }
 
             return output;

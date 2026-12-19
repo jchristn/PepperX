@@ -26,6 +26,11 @@ namespace PepperX.Core.DataTypes.TimeSeries
         public long Count { get; private set; }
 
         /// <summary>
+        /// Most samples that the data can hold: each takes two bits at least, and the first none.
+        /// </summary>
+        public long MostSamples => Math.Min(Count, (Size * 4) + 1);
+
+        /// <summary>
         /// Bits used.
         /// </summary>
         public ulong Index { get; private set; }
@@ -198,7 +203,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
         /// <returns>Samples in order.</returns>
         public List<TimeSeriesSample> ReadSamples()
         {
-            List<TimeSeriesSample> samples = new List<TimeSeriesSample>();
+            List<TimeSeriesSample> samples = new List<TimeSeriesSample>((int)MostSamples);
             if (Count == 0) return samples;
             samples.Add(new TimeSeriesSample(unchecked((long)BaseTimestamp), BitConverter.Int64BitsToDouble(unchecked((long)BaseValueBits))));
             ulong idx = 0;

@@ -2,6 +2,7 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// <c>TOLIST 1 @prop</c>: the distinct non-null values (array elements added one by one). Redis returns them in
@@ -66,7 +67,11 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
         private static void AddOne(ToListState s, SearchValue v)
         {
             if (v.Kind == SearchValueKindEnum.Null) return;
-            if (s.Seen.Add(v.DistinctKey())) s.Values.Add(v);
+            string key = v.DistinctKey();
+            CommandBudget.Work(key.Length + 16L);
+            if (!s.Seen.Add(key)) return;
+            CommandBudget.Hold(64 + 2L * key.Length);
+            s.Values.Add(v);
         }
 
         #endregion

@@ -2,6 +2,7 @@ namespace PepperX.Core.DataTypes.Rdb
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// Reads the bitmaps Redis 8.12 can keep as 64-bit Roaring bitmaps (<c>bitmap-default-roaring</c>, RDB type 33):
@@ -44,6 +45,7 @@ namespace PepperX.Core.DataTypes.Rdb
         {
             if (payload == null) throw new ArgumentNullException(nameof(payload));
             if (byteLength > (ulong)MaxBytes) throw new RdbFormatException("Bitmap too large to restore as a string.");
+            CommandBudget.Hold((long)byteLength);
             byte[] result = new byte[byteLength];
             int p = 0;
             ulong buckets = ReadUInt64(payload, ref p);

@@ -106,6 +106,24 @@ namespace PepperX.Core.DataTypes.Search.Engine
         protected abstract Task CreatedAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, CancellationToken token);
 
         /// <summary>
+        /// Build an index with another definition or synonyms beside the index, and put it in the index's place when it is
+        /// complete, so that a command that stops halfway changes nothing. False where that is not done, and the caller
+        /// changes the index in place.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="handle">Index.</param>
+        /// <param name="definition">New definition.</param>
+        /// <param name="synonyms">New synonyms.</param>
+        /// <param name="order">Indexed keys in document order.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the index was replaced.</returns>
+        /// <exception cref="OperationCanceledException">The command stopped; the index is as it was.</exception>
+        protected virtual Task<bool> RebuildAsideAsync(DataTypeContext context, SearchIndexHandle handle, SearchIndexDefinition definition, SearchSynonymMap synonyms, List<string> order, CancellationToken token)
+        {
+            return Task.FromResult(false);
+        }
+
+        /// <summary>
         /// Persist an altered definition (Durable) and rebuild (keys in <paramref name="order"/> first, to keep
         /// document order).
         /// </summary>
@@ -116,6 +134,15 @@ namespace PepperX.Core.DataTypes.Search.Engine
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
         protected abstract Task AlteredAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, List<string> order, CancellationToken token);
+
+        /// <summary>
+        /// Undo what is left of <see cref="CreatedAsync"/> when it did not finish.
+        /// </summary>
+        /// <param name="context">Context.</param>
+        /// <param name="state">Container state.</param>
+        /// <param name="handle">Index. No name leads to it any more.</param>
+        /// <returns>Task.</returns>
+        protected abstract Task DiscardedAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle);
 
         /// <summary>
         /// Remove a dropped index's persisted state (Durable) and, with <c>DD</c>, delete its documents' keys.
@@ -208,7 +235,15 @@ namespace PepperX.Core.DataTypes.Search.Engine
         internal static long ApplyDocument(SearchIndexHandle handle, string key, SearchLoadedDocument? loaded)
         {
             if (loaded != null && !handle.CoversKey(key)) return 0;
-            ISearchDocument? doc = DocumentFor(handle, loaded);
+            ISearchDocument? doc;
+            try
+            {
+                doc = DocumentFor(handle, loaded);
+            }
+            catch (SearchFilterLimitException e)
+            {
+                return handle.Fail(key, e.Message);
+            }
             long delta = handle.Apply(key, doc, doc != null && loaded != null ? loaded.DueMs : 0);
             JsonSearchDocument? json = doc as JsonSearchDocument;
             if (json != null) json.Detach();
@@ -303,6 +338,22 @@ namespace PepperX.Core.DataTypes.Search.Engine
 
         private static bool PassesFilter(ApplyExpression filter, SearchIndexHandle handle, SearchLoadedDocument loaded, ISearchDocument doc)
         {
+            // A stop in here would leave the index without a value that is already stored.
+            AggregateRow row = CommandBudget.Under(null, () => FilterRow(filter, handle, loaded, doc));
+            long size = 0;
+            foreach (string name in filter.Properties) size += row.Get(name)?.Text?.Length ?? 0;
+            try
+            {
+                return CommandBudget.Under(new SearchFilterBudget(2 * size), () => filter.Evaluate(row).BoolTest());
+            }
+            catch (SearchExpressionException)
+            {
+                return false;
+            }
+        }
+
+        private static AggregateRow FilterRow(ApplyExpression filter, SearchIndexHandle handle, SearchLoadedDocument loaded, ISearchDocument doc)
+        {
             AggregateRow row = new AggregateRow();
             row.Key = loaded.Key;
             row.Set("__key", loaded.Key);
@@ -323,14 +374,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 if (v.Number.HasValue) row.Set(field.Name, v.Number.Value);
                 else if (v.Text != null) row.Set(field.Name, v.Text);
             }
-            try
-            {
-                return filter.Evaluate(row).BoolTest();
-            }
-            catch (SearchExpressionException)
-            {
-                return false;
-            }
+            return row;
         }
 
         #endregion

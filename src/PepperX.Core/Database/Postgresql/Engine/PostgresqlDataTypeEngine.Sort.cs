@@ -27,6 +27,12 @@ namespace PepperX.Core.Database.Postgresql
 
         #endregion
 
+        #region Private-Members-Sort
+
+        private const int _SortKeptBytes = 4096;
+
+        #endregion
+
         #region Private-Methods-Sort
 
         private async Task<KeySortResult> SortAsync(PostgresqlEngineSession s, DataTypeContainer container, KeySortRequest request, CancellationToken token)
@@ -68,12 +74,15 @@ namespace PepperX.Core.Database.Postgresql
             List<SortItem> items = new List<SortItem>(elements.Count);
             foreach (byte[] element in elements) items.Add(new SortItem(element));
 
+            // Strings that were long enough to be worth keeping, and are kept anyway: those in the output, and texts to sort by.
+            Dictionary<string, byte[]> values = new Dictionary<string, byte[]>(StringComparer.Ordinal);
             if (!dontSort)
             {
                 foreach (SortItem item in items)
                 {
+                    long held = CommandBudget.Held;
                     byte[]? weight = item.Element;
-                    if (request.ByPattern != null) weight = await LookupByPatternAsync(s, container, request.ByPattern, item.Element, token).ConfigureAwait(false);
+                    if (request.ByPattern != null) weight = await LookupByPatternAsync(s, container, request.ByPattern, item.Element, alpha ? values : null, token).ConfigureAwait(false);
                     if (alpha)
                     {
                         item.Text = weight;
@@ -85,6 +94,7 @@ namespace PepperX.Core.Database.Postgresql
                         double score = RedisDouble.Strtod(weight, out consumed, out erange);
                         if (consumed != weight.Length || weight.Length == 0 || erange || Double.IsNaN(score)) throw new CommandException(SortNotDouble);
                         item.Score = score;
+                        CommandBudget.ReleaseTo(held);
                     }
                 }
 
@@ -139,7 +149,8 @@ namespace PepperX.Core.Database.Postgresql
                 }
                 foreach (byte[] pattern in request.GetPatterns)
                 {
-                    output.Add(await LookupByPatternAsync(s, container, pattern, element, token).ConfigureAwait(false));
+                    output.Add(await LookupByPatternAsync(s, container, pattern, element, values, token).ConfigureAwait(false));
+                    CommandBudget.Grow(output.Count, 2 * IntPtr.Size, token);
                 }
             }
 
@@ -171,7 +182,7 @@ namespace PepperX.Core.Database.Postgresql
         /// element and the result names a string key, or, with <c>-&gt;field</c> after the star, a hash field. A
         /// pattern without a star, a missing key, or a key of another type yields null.
         /// </summary>
-        private async Task<byte[]?> LookupByPatternAsync(PostgresqlEngineSession s, DataTypeContainer container, byte[] pattern, byte[] element, CancellationToken token)
+        private async Task<byte[]?> LookupByPatternAsync(PostgresqlEngineSession s, DataTypeContainer container, byte[] pattern, byte[] element, Dictionary<string, byte[]>? values, CancellationToken token)
         {
             if (pattern.Length == 1 && pattern[0] == (byte)'#') return element;
             int star = Array.IndexOf(pattern, (byte)'*');
@@ -200,12 +211,16 @@ namespace PepperX.Core.Database.Postgresql
             Buffer.BlockCopy(pattern, star + 1, keyBytes, star + element.Length, keyEnd - star - 1);
             string key = PostgresqlEngineHelpers.KeyFromBytes(keyBytes);
 
+            byte[]? value;
+            if (field == null && values != null && values.TryGetValue(key, out value)) return value;
             Extent? target = await s.GetAsync(container, key, token).ConfigureAwait(false);
             if (target == null) return null;
             if (field == null)
             {
                 if (target.ValueType != ValueTypeEnum.String) return null;
-                return await s.ReadStringAsync(container, target, token).ConfigureAwait(false);
+                value = await s.ReadStringAsync(container, target, token).ConfigureAwait(false);
+                if (values != null && value.Length >= _SortKeptBytes) values[key] = value;
+                return value;
             }
             if (target.ValueType != ValueTypeEnum.Hash) return null;
             await using (NpgsqlCommand cmd = s.Command(EngineQueries.HashFieldValue))
@@ -213,8 +228,9 @@ namespace PepperX.Core.Database.Postgresql
                 cmd.Parameters.AddWithValue("id", target.Id);
                 cmd.Parameters.AddWithValue("field", field);
                 s.AddNow(cmd);
-                object? v = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
-                return v as byte[];
+                value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false) as byte[];
+                if (value != null) CommandBudget.Hold(value.Length + 32);
+                return value;
             }
         }
 

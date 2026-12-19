@@ -288,7 +288,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     {
                         groups.Add(new StreamGroupSnapshot
                         {
-                            Name = (byte[])reader.GetValue(0),
+                            Name = reader.GetHeldBytes(0),
                             LastDeliveredId = new StreamId(FromColumn(reader.GetInt64(1)), FromColumn(reader.GetInt64(2))),
                             EntriesRead = reader.IsDBNull(3) ? (long?)null : reader.GetInt64(3)
                         });
@@ -304,7 +304,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     cmd.Parameters.Add(Converters.ByteaParam("group", group.Name));
                     await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
-                        while (await reader.ReadAsync(token).ConfigureAwait(false)) group.Consumers.Add((byte[])reader.GetValue(0));
+                        while (await reader.ReadAsync(token).ConfigureAwait(false)) group.Consumers.Add(reader.GetHeldBytes(0));
                     }
                 }
 
@@ -408,7 +408,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         consumers.Add(new PepperX.Core.DataTypes.Rdb.RdbStreamConsumer
                         {
                             Group = group,
-                            Name = (byte[])reader.GetValue(0),
+                            Name = reader.GetHeldBytes(0),
                             SeenUnixMs = new DateTimeOffset(Converters.AsUtc(reader.GetDateTime(1))).ToUnixTimeMilliseconds(),
                             ActiveUnixMs = reader.IsDBNull(2) ? -1 : new DateTimeOffset(Converters.AsUtc(reader.GetDateTime(2))).ToUnixTimeMilliseconds()
                         });
@@ -463,7 +463,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         results.Add(new StreamPendingEntry
                         {
                             Id = new StreamId(FromColumn(reader.GetInt64(0)), FromColumn(reader.GetInt64(1))),
-                            Consumer = (byte[])reader.GetValue(2),
+                            Consumer = reader.GetHeldBytes(2),
                             DeliveredUnixMs = reader.GetInt64(3),
                             DeliveryCount = reader.GetInt64(4)
                         });
@@ -615,7 +615,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 while (await reader.ReadAsync(token).ConfigureAwait(false))
                 {
                     StreamId id = new StreamId(FromColumn(reader.GetInt64(0)), FromColumn(reader.GetInt64(1)));
-                    results.Add(new StreamEntry(id, DecodeFields((byte[])reader.GetValue(2))));
+                    results.Add(new StreamEntry(id, DecodeFields(reader.GetHeldBytes(2))));
                 }
             }
         }

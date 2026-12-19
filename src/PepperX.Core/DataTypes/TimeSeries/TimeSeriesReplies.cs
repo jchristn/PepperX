@@ -114,14 +114,12 @@ namespace PepperX.Core.DataTypes.TimeSeries
         /// <returns>Reply.</returns>
         public static CommandReply NRange(DataTypeRequest request, TimeSeriesRangeResult result, ReplyProtocolEnum protocol)
         {
-            List<CommandReply> rows = new List<CommandReply>();
-            foreach (TimeSeriesRow r in result.Rows)
+            return CommandReply.Arr(new CommandReplyList<TimeSeriesRow>(result.Rows, 1, (row, i) =>
             {
-                List<CommandReply> values = new List<CommandReply>();
-                foreach (double v in r.Values) values.Add(Value(v, protocol));
-                rows.Add(CommandReply.Arr(CommandReply.Int(r.Timestamp), CommandReply.Arr(values)));
-            }
-            return CommandReply.Arr(rows);
+                CommandReply[] values = new CommandReply[row.Values.Length];
+                for (int v = 0; v < values.Length; v++) values[v] = Value(row.Values[v], protocol);
+                return CommandReply.Arr(CommandReply.Int(row.Timestamp), CommandReply.Arr(values));
+            }));
         }
 
         /// <summary>
@@ -287,16 +285,8 @@ namespace PepperX.Core.DataTypes.TimeSeries
         /// <returns>Reply.</returns>
         public static CommandReply Rows(IReadOnlyList<TimeSeriesRow> rows, ReplyProtocolEnum protocol)
         {
-            List<CommandReply> items = new List<CommandReply>();
-            if (rows == null) return CommandReply.Arr(items);
-            foreach (TimeSeriesRow r in rows)
-            {
-                List<CommandReply> row = new List<CommandReply>(r.Values.Length + 1);
-                row.Add(CommandReply.Int(r.Timestamp));
-                foreach (double v in r.Values) row.Add(Value(v, protocol));
-                items.Add(CommandReply.Arr(row));
-            }
-            return CommandReply.Arr(items);
+            if (rows == null) return CommandReply.Arr(new List<CommandReply>());
+            return CommandReply.Arr(new CommandReplyList<TimeSeriesRow>(rows, 1, (row, i) => Row(row, protocol)));
         }
 
         /// <summary>
@@ -327,6 +317,14 @@ namespace PepperX.Core.DataTypes.TimeSeries
         #endregion
 
         #region Private-Methods
+
+        private static CommandReply Row(TimeSeriesRow row, ReplyProtocolEnum protocol)
+        {
+            CommandReply[] items = new CommandReply[row.Values.Length + 1];
+            items[0] = CommandReply.Int(row.Timestamp);
+            for (int i = 0; i < row.Values.Length; i++) items[i + 1] = Value(row.Values[i], protocol);
+            return CommandReply.Arr(items);
+        }
 
         private static CommandReply Sample(TimeSeriesSample? sample, ReplyProtocolEnum protocol)
         {

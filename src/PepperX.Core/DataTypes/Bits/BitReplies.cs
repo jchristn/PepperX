@@ -96,9 +96,7 @@ namespace PepperX.Core.DataTypes.Bits
         /// <returns>Reply.</returns>
         public static CommandReply RangeIntArray(BitRangeIntArrayRequest request, BitOffsetsResult result, ReplyProtocolEnum protocol)
         {
-            List<CommandReply> items = new List<CommandReply>(result.Offsets.Count);
-            foreach (long o in result.Offsets) items.Add(CommandReply.Int(o));
-            return CommandReply.Arr(items);
+            return CommandReply.Arr(new CommandReplyList<long>(result.Offsets, 1, static (offset, i) => CommandReply.Int(offset)));
         }
 
         #endregion

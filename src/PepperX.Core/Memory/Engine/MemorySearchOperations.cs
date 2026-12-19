@@ -2,6 +2,7 @@ namespace PepperX.Core.Memory.Engine
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -10,6 +11,7 @@ namespace PepperX.Core.Memory.Engine
     using PepperX.Core.DataTypes.Search;
     using PepperX.Core.DataTypes.Search.Engine;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
 
     /// <summary>
     /// The Memory engine's Query Engine host (M11E, D32). Indexes live on the container
@@ -24,6 +26,8 @@ namespace PepperX.Core.Memory.Engine
         #region Private-Members
 
         private readonly MemoryEngineCore _Core;
+        // Work units of a script for a millisecond, as for patterns in a JSON path.
+        private const long _UnitsPerMs = 100000;
         private readonly bool _InGate;
 
         #endregion
@@ -131,6 +135,41 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <inheritdoc/>
+        protected override Task<bool> RebuildAsideAsync(DataTypeContext context, SearchIndexHandle handle, SearchIndexDefinition definition, SearchSynonymMap synonyms, List<string> order, CancellationToken token)
+        {
+            // In a script or a transaction nothing else writes to the container, so the index beside stays current.
+            if (!_Core.InTransaction) return Task.FromResult(false);
+            MemoryContainer? container = _Core.FindContainer(context.Container);
+            if (container == null) return Task.FromResult(false);
+            SearchIndexHandle aside = handle.Aside(definition, synonyms);
+            try
+            {
+                foreach (string key in KeysToIndex(container, aside, order))
+                {
+                    token.ThrowIfCancellationRequested();
+                    long start = Stopwatch.GetTimestamp();
+                    IndexOne(container, aside, key);
+                    // The old index stays until the new one is complete: both must fit in the memory of the store.
+                    if (_Core.Store.Accountant.UsedBytes > _Core.Store.MaxMemoryBytes) throw new CommandException(RedisErrors.OutOfMemory);
+                    // Looks at the limits of the script, which an index filter does not.
+                    CommandBudget.Work((long)(Stopwatch.GetElapsedTime(start).TotalMilliseconds * _UnitsPerMs) + 1);
+                }
+                CommandBudget.BeginChange();
+            }
+            catch (Exception)
+            {
+                Release(aside);
+                throw;
+            }
+            Release(handle);
+            long charged;
+            lock (aside) charged = aside.ChargedBytes;
+            handle.Adopt(aside);
+            lock (handle) handle.ChargedBytes = charged;
+            return Task.FromResult(true);
+        }
+
+        /// <inheritdoc/>
         protected override async Task AlteredAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, List<string> order, CancellationToken token)
         {
             Release(handle);
@@ -138,9 +177,16 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <inheritdoc/>
+        protected override Task DiscardedAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle)
+        {
+            Drop(handle);
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc/>
         protected override async Task DroppedAsync(DataTypeContext context, SearchContainerState state, SearchIndexHandle handle, List<string> documentKeys, CancellationToken token)
         {
-            Release(handle);
+            Drop(handle);
             if (documentKeys.Count == 0) return;
             MemoryContainer? container = _Core.FindContainer(context.Container);
             if (container == null) return;
@@ -208,7 +254,7 @@ namespace PepperX.Core.Memory.Engine
             {
                 handle.CancelBuild();
                 state.Cursors.DropIndex(handle.Name);
-                Release(handle);
+                Drop(handle);
             }
         }
 
@@ -217,10 +263,17 @@ namespace PepperX.Core.Memory.Engine
             if (delta == 0) return;
             lock (handle)
             {
+                if (handle.IsDropped) return;
                 handle.ChargedBytes += delta;
             }
             if (delta > 0) _Core.Store.Accountant.Charge(delta);
             else _Core.Store.Accountant.Release(-delta);
+        }
+
+        private void Drop(SearchIndexHandle handle)
+        {
+            lock (handle) handle.IsDropped = true;
+            Release(handle);
         }
 
         private void Release(SearchIndexHandle handle)
@@ -339,6 +392,47 @@ namespace PepperX.Core.Memory.Engine
         {
             MemoryContainer? container = _Core.FindContainer(context.Container);
             if (container == null) return;
+            List<string> keys = KeysToIndex(container, handle, order);
+            if (keys.Count == 0) return;
+            long generation = handle.BeginBuild(keys.Count);
+            if (keys.Count <= SynchronousBuildThreshold || _Core.InTransaction)
+            {
+                try
+                {
+                    await IndexKeysAsync(context, container, _InGate, handle, keys, generation, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    handle.EndBuild(generation);
+                }
+                return;
+            }
+            DataTypeContext background = context;
+            // It goes on after the command: the limits of the command, or of its script, must not stop it halfway.
+            using (ExecutionContext.SuppressFlow())
+            {
+                _ = Task.Run(async () =>
+                {
+                    MemoryGateAudit.Detach();
+                    try
+                    {
+                        await IndexKeysAsync(background, container, false, handle, keys, generation, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception)
+                    {
+                        // A failed background build leaves the index partial; FT.INFO shows it.
+                    }
+                    finally
+                    {
+                        handle.EndBuild(generation);
+                    }
+                });
+            }
+        }
+
+        // The keys of an index, those in order first.
+        private static List<string> KeysToIndex(MemoryContainer container, SearchIndexHandle handle, List<string> order)
+        {
             List<string> keys = new List<string>(order);
             HashSet<string> seen = new HashSet<string>(order, StringComparer.Ordinal);
             ValueTypeEnum wanted = handle.Definition.Target == SearchIndexTargetEnum.Json ? ValueTypeEnum.Json : ValueTypeEnum.Hash;
@@ -347,31 +441,7 @@ namespace PepperX.Core.Memory.Engine
                 if (entry.Removed || entry.ValueType != wanted || !handle.CoversKey(entry.Key)) continue;
                 if (seen.Add(entry.Key)) keys.Add(entry.Key);
             }
-            if (keys.Count == 0) return;
-            long generation = handle.BeginBuild(keys.Count);
-            if (keys.Count <= SynchronousBuildThreshold || _Core.InTransaction)
-            {
-                await IndexKeysAsync(context, container, _InGate, handle, keys, generation, token).ConfigureAwait(false);
-                handle.EndBuild(generation);
-                return;
-            }
-            DataTypeContext background = context;
-            _ = Task.Run(async () =>
-            {
-                MemoryGateAudit.Detach();
-                try
-                {
-                    await IndexKeysAsync(background, container, false, handle, keys, generation, CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception)
-                {
-                    // A failed background build leaves the index partial; FT.INFO shows it.
-                }
-                finally
-                {
-                    handle.EndBuild(generation);
-                }
-            });
+            return keys;
         }
 
         private async Task IndexKeysAsync(DataTypeContext context, MemoryContainer container, bool inGate, SearchIndexHandle handle, List<string> keys, long generation, CancellationToken token)
@@ -381,6 +451,7 @@ namespace PepperX.Core.Memory.Engine
                 if (handle.Generation != generation) return;
                 if (_Core.InTransaction)
                 {
+                    token.ThrowIfCancellationRequested();
                     IndexOne(container, handle, key);
                 }
                 else

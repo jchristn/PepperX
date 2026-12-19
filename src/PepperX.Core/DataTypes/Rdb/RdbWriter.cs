@@ -2,6 +2,7 @@ namespace PepperX.Core.DataTypes.Rdb
 {
     using System;
     using System.IO;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// Writes RDB primitives exactly as Redis's save side does (<c>rdbSaveLen</c>, <c>rdbSaveRawString</c> with its
@@ -30,6 +31,9 @@ namespace PepperX.Core.DataTypes.Rdb
         #endregion
 
         #region Private-Members
+
+        // In a buffer that doubles when it is full, and in the payload.
+        private const int _CopiesOfText = 3;
 
         private readonly MemoryStream _Buffer = new MemoryStream();
 
@@ -109,9 +113,13 @@ namespace PepperX.Core.DataTypes.Rdb
             }
             if (Compression && s.Length > 20)
             {
+                CommandBudget.Hold(2L * s.Length);
+                CommandBudget.Work(2L * s.Length);
                 byte[]? c = LzfCodec.CompressForRdb(s);
+                CommandBudget.Release(2L * s.Length);
                 if (c != null)
                 {
+                    CommandBudget.Hold(_CopiesOfText * (long)c.Length);
                     _Buffer.WriteByte(0xC3);
                     WriteLength((ulong)c.Length);
                     WriteLength((ulong)s.Length);
@@ -119,6 +127,7 @@ namespace PepperX.Core.DataTypes.Rdb
                     return;
                 }
             }
+            CommandBudget.Hold(_CopiesOfText * (long)s.Length);
             WriteLength((ulong)s.Length);
             _Buffer.Write(s);
         }

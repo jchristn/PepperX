@@ -690,6 +690,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
                 if (prev.Count > 0) context.AddPrevBucketLastSample(prev[0].Value, prev[0].Timestamp);
             }
             IReadOnlyList<TimeSeriesSample> samples = await RangeWithRetentionAsync(meta, store, start, end, false, 0, token).ConfigureAwait(false);
+            CommandBudget.Work(samples.Count);
             foreach (TimeSeriesSample s in samples) context.Append(s.Value, s.Timestamp);
             bool empty = samples.Count == 0;
             if (twa)

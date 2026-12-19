@@ -164,6 +164,12 @@ namespace PepperX.Core.DataTypes.SortedSets
         public static CommandReply RandomMember(SortedSetRandomMemberRequest request, SortedSetEntriesResult result, ReplyProtocolEnum protocol)
         {
             if (!request.Count.HasValue) return result.Entries.Count == 0 ? CommandReply.Nil : CommandReply.Bulk(result.Entries[0].Member);
+            if (result.Draws != null)
+            {
+                if (!request.WithScores) return CommandReply.Arr(new CommandReplyList<SortedSetEntry>(result.Draws, 1, static (e, i) => CommandReply.Bulk(e.Member)));
+                if (protocol == ReplyProtocolEnum.Resp3) return CommandReply.Arr(new CommandReplyList<SortedSetEntry>(result.Draws, 1, static (e, i) => CommandReply.Arr(CommandReply.Bulk(e.Member), CommandReply.Dbl(e.Score))));
+                return CommandReply.Arr(new CommandReplyList<SortedSetEntry>(result.Draws, 2, static (e, i) => i == 0 ? CommandReply.Bulk(e.Member) : CommandReply.Dbl(e.Score)));
+            }
             return Entries(result.Entries, request.WithScores, protocol);
         }
 

@@ -3,6 +3,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
     using System;
     using System.Collections.Generic;
     using System.Threading;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Search.Aggregate;
     using PepperX.Core.DataTypes.Search.Index;
     using PepperX.Core.Memory;
@@ -130,6 +131,11 @@ namespace PepperX.Core.DataTypes.Search.Engine
         internal long ChargedBytes { get; set; } = 0;
 
         /// <summary>
+        /// The index is gone: what a build or a write still adds to it is not charged (Memory mode). Guarded by the handle.
+        /// </summary>
+        internal bool IsDropped { get; set; } = false;
+
+        /// <summary>
         /// Whether every write reads the whole hash again, and all of its values (default false). Tests compare such an index with
         /// one that keeps what did not change.
         /// </summary>
@@ -246,7 +252,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             {
                 try
                 {
-                    _Filter = ApplyExpression.Parse(Definition.Filter!);
+                    _Filter = CommandBudget.Under(null, () => ApplyExpression.Parse(Definition.Filter!));
                 }
                 catch (SearchExpressionException)
                 {
@@ -335,6 +341,35 @@ namespace PepperX.Core.DataTypes.Search.Engine
         }
 
         /// <summary>
+        /// Count a document that could not be indexed for a reason outside the index, and remove what the index had of it.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <param name="error">Error text.</param>
+        /// <returns>The change in <see cref="MemorySearchIndex.EstimatedBytes"/>.</returns>
+        internal long Fail(string key, string error)
+        {
+            long delta;
+            _Lock.EnterWriteLock();
+            try
+            {
+                long before = _Index.EstimatedBytes;
+                _Index.Remove(key);
+                ForgetDue(key);
+                Interlocked.Increment(ref _Failures);
+                _Failing.Add(key);
+                LastError = error;
+                LastErrorKey = key;
+                delta = _Index.EstimatedBytes - before;
+            }
+            finally
+            {
+                _Lock.ExitWriteLock();
+            }
+            SearchTelemetry.RecordIndexed(false);
+            return delta;
+        }
+
+        /// <summary>
         /// Keys whose expiry (of the key or a field) is due at <paramref name="nowMs"/>.
         /// </summary>
         /// <param name="nowMs">Now in Unix milliseconds.</param>
@@ -377,6 +412,56 @@ namespace PepperX.Core.DataTypes.Search.Engine
                 _Due.Clear();
                 _Failing.Clear();
                 _NextDue = Int64.MaxValue;
+            }
+            finally
+            {
+                _Lock.ExitWriteLock();
+            }
+        }
+
+        /// <summary>
+        /// An empty index beside this one, with another definition or synonyms, to fill and then <see cref="Adopt"/>.
+        /// </summary>
+        /// <param name="definition">Definition.</param>
+        /// <param name="synonyms">Synonyms.</param>
+        /// <returns>Index that no command sees.</returns>
+        internal SearchIndexHandle Aside(SearchIndexDefinition definition, SearchSynonymMap synonyms)
+        {
+            SearchIndexHandle aside = new SearchIndexHandle(Name, definition, CreateArguments);
+            aside._ReadsEverything = _ReadsEverything;
+            aside.Synonyms = synonyms;
+            aside._Index = aside.NewIndex(definition);
+            return aside;
+        }
+
+        /// <summary>
+        /// Take the definition, synonyms, documents and failures of an index that <see cref="Aside"/> made, in place of this
+        /// index's. A build of this index that still runs stops.
+        /// </summary>
+        /// <param name="aside">Filled index.</param>
+        internal void Adopt(SearchIndexHandle aside)
+        {
+            CancelBuild();
+            _Lock.EnterWriteLock();
+            try
+            {
+                Definition = aside.Definition;
+                Synonyms = aside.Synonyms;
+                _Index = aside._Index;
+                _Filter = aside._Filter;
+                _FilterParsed = aside._FilterParsed;
+                _HashFields = aside._HashFields;
+                _Due.Clear();
+                foreach (KeyValuePair<string, long> due in aside._Due) _Due[due.Key] = due.Value;
+                _NextDue = aside._NextDue;
+                _Failing.Clear();
+                _Failing.UnionWith(aside._Failing);
+                if (aside.IndexingFailures > 0)
+                {
+                    Interlocked.Add(ref _Failures, aside.IndexingFailures);
+                    LastError = aside.LastError;
+                    LastErrorKey = aside.LastErrorKey;
+                }
             }
             finally
             {

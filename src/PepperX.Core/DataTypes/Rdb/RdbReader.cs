@@ -3,6 +3,7 @@ namespace PepperX.Core.DataTypes.Rdb
     using System;
     using System.Globalization;
     using System.Text;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// Reads RDB primitives from a payload body (<c>rdb.c</c> load side): lengths, strings with their integer and
@@ -37,6 +38,9 @@ namespace PepperX.Core.DataTypes.Rdb
         #endregion
 
         #region Private-Members
+
+        // An array of bytes without its content, and what a collection needs for it.
+        private const int _StringSize = 80;
 
         private readonly byte[] _Data;
         private int _Position = 0;
@@ -158,7 +162,11 @@ namespace PepperX.Core.DataTypes.Rdb
             ulong len = ReadLength(out encoded);
             length = encoded ? 0 : (long)Math.Min(len, Int64.MaxValue);
             if (length > maxLength) return null;
-            if (!encoded) return ReadRaw((long)Math.Min(len, (ulong)Int32.MaxValue + 1));
+            if (!encoded)
+            {
+                CommandBudget.Hold(Math.Min(length, Remaining) + _StringSize);
+                return ReadRaw((long)Math.Min(len, (ulong)Int32.MaxValue + 1));
+            }
             long v;
             switch (len)
             {
@@ -187,12 +195,15 @@ namespace PepperX.Core.DataTypes.Rdb
                         if (ulen > clen * 88) throw new RdbFormatException("Invalid LZF compressed string.");
                         length = (long)ulen;
                         if (length > maxLength) return null;
+                        CommandBudget.Hold(length + _StringSize);
+                        CommandBudget.Work(length);
                         byte[] c = ReadRaw((long)clen);
                         return LzfCodec.Decompress(c, (int)ulen);
                     }
                 default:
                     throw new RdbFormatException("Unknown string encoding.");
             }
+            CommandBudget.Hold(_StringSize);
             return Encoding.ASCII.GetBytes(v.ToString(CultureInfo.InvariantCulture));
         }
 

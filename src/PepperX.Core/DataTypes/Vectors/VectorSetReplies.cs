@@ -183,6 +183,7 @@ namespace PepperX.Core.DataTypes.Vectors
         public static CommandReply RandomMember(VectorRandomMemberRequest request, VectorElementsResult result, ReplyProtocolEnum protocol)
         {
             if (!request.Count.HasValue) return CommandReply.BulkOrNil(result.Elements.Count > 0 ? result.Elements[0] : null);
+            if (result.Draws != null) return CommandReply.Arr(new CommandReplyList<byte[]>(result.Draws, 1, static (e, i) => CommandReply.Bulk(e)));
             return Elements(result);
         }
 

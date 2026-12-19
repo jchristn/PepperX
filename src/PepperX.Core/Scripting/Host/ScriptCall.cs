@@ -61,6 +61,11 @@ namespace PepperX.Core.Scripting.Host
         /// </summary>
         internal ScriptEffects? Effects { get; set; } = null;
 
+        /// <summary>
+        /// Whether a Durable mode engine runs the call. The host sets it.
+        /// </summary>
+        internal bool IsDurable { get; set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

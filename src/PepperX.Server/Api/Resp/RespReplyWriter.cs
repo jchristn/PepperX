@@ -20,6 +20,8 @@ namespace PepperX.Server.Api.Resp
         #region Private-Members
 
         private static readonly byte[] _Crlf = new byte[] { 13, 10 };
+        // A longer payload goes in pieces, so that a buffer that is sent when it is full stays small.
+        private const int _PieceBytes = 64 * 1024;
 
         #endregion
 
@@ -124,6 +126,12 @@ namespace PepperX.Server.Api.Resp
 
         private static void Raw(IBufferWriter<byte> buffer, ReadOnlySpan<byte> bytes)
         {
+            while (bytes.Length > _PieceBytes)
+            {
+                bytes.Slice(0, _PieceBytes).CopyTo(buffer.GetSpan(_PieceBytes));
+                buffer.Advance(_PieceBytes);
+                bytes = bytes.Slice(_PieceBytes);
+            }
             Span<byte> span = buffer.GetSpan(bytes.Length);
             bytes.CopyTo(span);
             buffer.Advance(bytes.Length);
@@ -162,9 +170,26 @@ namespace PepperX.Server.Api.Resp
 
         private static void Bulk(IBufferWriter<byte> buffer, byte type, byte[] payload)
         {
-            Header(buffer, type, payload.Length);
-            Raw(buffer, payload);
-            Raw(buffer, _Crlf);
+            if (payload.Length > _PieceBytes)
+            {
+                Header(buffer, type, payload.Length);
+                Raw(buffer, payload);
+                Raw(buffer, _Crlf);
+                return;
+            }
+            // Most replies are lists of short strings: ask the buffer once for each.
+            Span<byte> span = buffer.GetSpan(payload.Length + 26);
+            span[0] = type;
+            int written;
+            Utf8Formatter.TryFormat(payload.Length, span.Slice(1), out written);
+            int at = 1 + written;
+            span[at] = 13;
+            span[at + 1] = 10;
+            payload.CopyTo(span.Slice(at + 2));
+            at += 2 + payload.Length;
+            span[at] = 13;
+            span[at + 1] = 10;
+            buffer.Advance(at + 2);
         }
 
         #endregion

@@ -153,7 +153,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
                         DateTime? exp = reader.IsDBNull(2) ? (DateTime?)null : DateTime.SpecifyKind(reader.GetDateTime(2), DateTimeKind.Utc);
-                        results.Add(new HashFieldEntry((byte[])reader.GetValue(0), (byte[])reader.GetValue(1), exp));
+                        results.Add(new HashFieldEntry(reader.GetHeldBytes(0), reader.GetHeldBytes(1), exp));
                     }
                 }
             }
@@ -287,7 +287,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
                         if (includeValues) results.Add(ReadEntry(reader));
-                        else results.Add(new HashFieldEntry((byte[])reader.GetValue(0), Array.Empty<byte>()));
+                        else results.Add(new HashFieldEntry(reader.GetHeldBytes(0), Array.Empty<byte>()));
                     }
                 }
             }
@@ -316,7 +316,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
-                        results.Add(new HashFieldEntry((byte[])reader.GetValue(0), (byte[])reader.GetValue(1)));
+                        results.Add(new HashFieldEntry(reader.GetHeldBytes(0), reader.GetHeldBytes(1)));
                     }
                 }
             }
@@ -426,7 +426,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
-                        page.Entries.Add(new HashFieldEntry((byte[])reader.GetValue(0), (byte[])reader.GetValue(1)));
+                        page.Entries.Add(new HashFieldEntry(reader.GetHeldBytes(0), reader.GetHeldBytes(1)));
                         hashes.Add(reader.GetInt64(2));
                     }
                 }
@@ -446,7 +446,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
-                        page.Entries.Add(new HashFieldEntry((byte[])reader.GetValue(0), (byte[])reader.GetValue(1)));
+                        page.Entries.Add(new HashFieldEntry(reader.GetHeldBytes(0), reader.GetHeldBytes(1)));
                     }
                 }
             }
@@ -549,7 +549,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private static HashFieldEntry ReadEntry(NpgsqlDataReader reader)
         {
             DateTime? exp = reader.IsDBNull(2) ? (DateTime?)null : DateTime.SpecifyKind(reader.GetDateTime(2), DateTimeKind.Utc);
-            return new HashFieldEntry((byte[])reader.GetValue(0), (byte[])reader.GetValue(1), exp);
+            return new HashFieldEntry(reader.GetHeldBytes(0), reader.GetHeldBytes(1), exp);
         }
 
         #endregion

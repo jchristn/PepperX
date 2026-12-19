@@ -203,6 +203,8 @@ namespace PepperX.Server.Api.Resp
         // Bulk replies this large are sent from the stored bytes rather than copied into the reply buffer. Measured
         // (bench/, value-size sweep): copying wins at 16 KiB, sending directly wins from 256 KiB.
         private const int LargeReplyBytes = 64 * 1024;
+        // A shorter reply leaves in one piece.
+        private const int MaxStreamedOutputBytes = 1024 * 1024;
         private CancellationTokenSource? _Cts;
 
         #endregion
@@ -1733,9 +1735,13 @@ namespace PepperX.Server.Api.Resp
                         _Statistics.RecordBytes(0, reply.Bytes.Length);
                         output.Write(Crlf);
                     }
-                    else
+                    else if (!TryRender(state, output, reply, ref directBytes, ref analyticsWritten))
                     {
-                        RespReplyWriter.Write(output, reply, state.Resp3);
+                        // The client is gone, or the reply cannot be finished. The client may have a part of it, so nothing can follow.
+                        output.ResetWrittenCount();
+                        queue.Complete();
+                        try { _Listener?.DisconnectClientByGuid(clientGuid); } catch (Exception) { }
+                        return;
                     }
 
                     // The reply is in the output buffer, which has its own limit.
@@ -1762,6 +1768,53 @@ namespace PepperX.Server.Api.Resp
                 queue.Exit();
                 if (queue.IsEmpty || !queue.TryEnter()) return;
             }
+        }
+
+        // Sends a long reply while it is rendered: its encoded form can be many times the limit of an array. The reply of a script is
+        // rendered whole: it counts toward the memory of all scripts until then, so it must not wait for its client.
+        private bool TryRender(RespConnectionState state, ArrayBufferWriter<byte> output, CommandReply reply, ref int sent, ref int analyticsWritten)
+        {
+            if ((reply.Items == null && reply.Entries == null) || (state.ScriptReplies != null && state.ScriptReplies.IsCounted))
+            {
+                RespReplyWriter.Write(output, reply, state.Resp3);
+                return true;
+            }
+            long before = state.BytesOut;
+            int written = output.WrittenCount;
+            try
+            {
+                RespReplyWriter.Write(new RespReplyBuffer(output, MaxStreamedOutputBytes, full => SendPart(state, full)), reply, state.Resp3);
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Warn("[RespProtocolHandler] a reply could not be sent: " + ex.GetBaseException().Message);
+                return false;
+            }
+            if (state.BytesOut != before)
+            {
+                sent = (int)Math.Min(Int32.MaxValue / 2, state.BytesOut - before - written);
+                analyticsWritten = 0;
+            }
+            return true;
+        }
+
+        private void SendPart(RespConnectionState state, ArrayBufferWriter<byte> output)
+        {
+            if (state.Closing.IsCancellationRequested) throw new OperationCanceledException();
+            if (state.Outbound == null || !state.Outbound.IsQueued)
+            {
+                Flush(state, output);
+                return;
+            }
+            // Pushed messages can come between two parts, so a subscriber's reply has to stay whole. Beyond the limit of its queue
+            // the connection is closed, and the rest of the reply is of no use.
+            if (output.WrittenCount <= state.Outbound.LimitBytes) return;
+            Flush(state, output);
+            throw new OperationCanceledException();
         }
 
         private void Flush(RespConnectionState state, ArrayBufferWriter<byte> output)

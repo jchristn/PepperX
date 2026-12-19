@@ -6,6 +6,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Search;
     using PepperX.Core.DataTypes.Search.Engine;
+    using PepperX.Core.Exceptions;
 
     /// <summary>
     /// Query Engine commands (<see cref="ISearchEngine"/>, M11E) of the Durable engine; see
@@ -46,6 +47,7 @@ namespace PepperX.Core.Database.Postgresql
         public Task<OkResult> SearchCreateAsync(DataTypeContext context, SearchCreateRequest request, CancellationToken token = default)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
+            RefuseInTransaction("FT.CREATE");
             return SearchOps.SearchCreateAsync(context, request, token);
         }
 
@@ -53,6 +55,7 @@ namespace PepperX.Core.Database.Postgresql
         public Task<OkResult> SearchAlterAsync(DataTypeContext context, SearchAlterRequest request, CancellationToken token = default)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
+            RefuseInTransaction("FT.ALTER");
             return SearchOps.SearchAlterAsync(context, request, token);
         }
 
@@ -60,6 +63,7 @@ namespace PepperX.Core.Database.Postgresql
         public Task<OkResult> SearchDropIndexAsync(DataTypeContext context, SearchDropIndexRequest request, CancellationToken token = default)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
+            RefuseInTransaction("FT.DROPINDEX");
             return SearchOps.SearchDropIndexAsync(context, request, token);
         }
 
@@ -144,6 +148,7 @@ namespace PepperX.Core.Database.Postgresql
         public Task<OkResult> SearchAliasAddAsync(DataTypeContext context, SearchAliasRequest request, CancellationToken token = default)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
+            RefuseInTransaction("FT.ALIASADD");
             return SearchOps.SearchAliasAddAsync(context, request, token);
         }
 
@@ -151,6 +156,7 @@ namespace PepperX.Core.Database.Postgresql
         public Task<OkResult> SearchAliasUpdateAsync(DataTypeContext context, SearchAliasRequest request, CancellationToken token = default)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
+            RefuseInTransaction("FT.ALIASUPDATE");
             return SearchOps.SearchAliasUpdateAsync(context, request, token);
         }
 
@@ -158,6 +164,7 @@ namespace PepperX.Core.Database.Postgresql
         public Task<OkResult> SearchAliasDeleteAsync(DataTypeContext context, SearchAliasRequest request, CancellationToken token = default)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
+            RefuseInTransaction("FT.ALIASDEL");
             return SearchOps.SearchAliasDeleteAsync(context, request, token);
         }
 
@@ -186,6 +193,7 @@ namespace PepperX.Core.Database.Postgresql
         public Task<CountResult> SearchDictionaryAddAsync(DataTypeContext context, SearchDictionaryRequest request, CancellationToken token = default)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
+            RefuseInTransaction("FT.DICTADD");
             return SearchOps.SearchDictionaryAddAsync(context, request, token);
         }
 
@@ -193,6 +201,7 @@ namespace PepperX.Core.Database.Postgresql
         public Task<CountResult> SearchDictionaryDeleteAsync(DataTypeContext context, SearchDictionaryRequest request, CancellationToken token = default)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
+            RefuseInTransaction("FT.DICTDEL");
             return SearchOps.SearchDictionaryDeleteAsync(context, request, token);
         }
 
@@ -207,6 +216,7 @@ namespace PepperX.Core.Database.Postgresql
         public Task<OkResult> SearchSynonymUpdateAsync(DataTypeContext context, SearchSynonymUpdateRequest request, CancellationToken token = default)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
+            RefuseInTransaction("FT.SYNUPDATE");
             return SearchOps.SearchSynonymUpdateAsync(context, request, token);
         }
 
@@ -228,6 +238,7 @@ namespace PepperX.Core.Database.Postgresql
         public Task<SearchConfigResult> SearchConfigSetAsync(DataTypeContext context, SearchConfigRequest request, CancellationToken token = default)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
+            RefuseInTransaction("FT.CONFIG SET");
             return SearchOps.SearchConfigSetAsync(context, request, token);
         }
 
@@ -265,6 +276,20 @@ namespace PepperX.Core.Database.Postgresql
             if (context == null) throw new ArgumentNullException(nameof(context));
             return SearchOps.SearchSuggestionLengthAsync(context, request, token);
         }
+
+        #region Private-Methods-Search
+
+        // These change the catalog of the indexes in a transaction of their own, or the settings of this node, and change the indexes
+        // of this node at once, which a script or MULTI that is undone, or run again, could not undo: they are refused there before
+        // they change anything.
+        private void RefuseInTransaction(string command)
+        {
+            PostgresqlEngineSession? ambient = _Ambient.Value;
+            if (ambient != null && ReferenceEquals(ambient.Engine, this))
+                throw new CommandException("ERR " + command + " is not allowed in a script or MULTI in Durable mode: its change cannot be undone with them. Run it on its own");
+        }
+
+        #endregion
 
         #endregion
     }

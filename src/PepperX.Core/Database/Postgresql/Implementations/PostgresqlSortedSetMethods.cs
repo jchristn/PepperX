@@ -430,7 +430,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
-                        result.Entries.Add(new SortedSetEntry((byte[])reader.GetValue(0), reader.GetDouble(1)));
+                        result.Entries.Add(new SortedSetEntry(reader.GetHeldBytes(0), reader.GetDouble(1)));
                         lastHash = reader.GetInt64(2);
                         rows++;
                     }
@@ -496,7 +496,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
             {
-                while (await reader.ReadAsync(token).ConfigureAwait(false)) results.Add(new SortedSetEntry((byte[])reader.GetValue(0), reader.GetDouble(1)));
+                while (await reader.ReadAsync(token).ConfigureAwait(false)) results.Add(new SortedSetEntry(reader.GetHeldBytes(0), reader.GetDouble(1)));
             }
         }
 

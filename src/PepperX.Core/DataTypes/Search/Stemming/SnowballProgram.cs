@@ -16,7 +16,7 @@ namespace PepperX.Core.DataTypes.Search.Stemming
         /// <summary>
         /// The word being stemmed.
         /// </summary>
-        protected StringBuilder Current = new StringBuilder();
+        protected SnowballBuffer Current = new SnowballBuffer();
 
         /// <summary>
         /// Cursor.
@@ -54,8 +54,7 @@ namespace PepperX.Core.DataTypes.Search.Stemming
         /// <returns>Stem.</returns>
         public string Stem(string word)
         {
-            Current.Clear();
-            Current.Append(word);
+            Current.Set(word);
             Cursor = 0;
             Limit = Current.Length;
             LimitBackward = 0;
@@ -361,8 +360,7 @@ namespace PepperX.Core.DataTypes.Search.Stemming
         protected int ReplaceS(int cBra, int cKet, string s)
         {
             int adjustment = s.Length - (cKet - cBra);
-            Current.Remove(cBra, cKet - cBra);
-            Current.Insert(cBra, s);
+            Current.Replace(cBra, cKet, s);
             Limit += adjustment;
             if (Cursor >= cKet) Cursor += adjustment;
             else if (Cursor > cBra) Cursor = cBra;

@@ -19,6 +19,13 @@ namespace PepperX.Core.Database.Postgresql
     /// </summary>
     public sealed partial class PostgresqlDataTypeEngine
     {
+        #region Private-Members-SortedSetSupport
+
+        // A member's places in a dictionary and a list.
+        private const int _CombinedSize = 64;
+
+        #endregion
+
         #region Private-Methods-SortedSets
 
         /// <summary>
@@ -154,8 +161,16 @@ namespace PepperX.Core.Database.Postgresql
         private static async Task<List<List<SortedSetEntry>?>> ZReadInputsAsync(PostgresqlEngineSession s, DataTypeContainer container, List<string> keys, CancellationToken token)
         {
             List<List<SortedSetEntry>?> inputs = new List<List<SortedSetEntry>?>(keys.Count);
+            // A key can be there many times, with weights of its own. Its entries are read once.
+            Dictionary<string, int> positions = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (string key in keys)
             {
+                int position;
+                if (!positions.TryAdd(key, inputs.Count) && positions.TryGetValue(key, out position))
+                {
+                    inputs.Add(inputs[position]);
+                    continue;
+                }
                 Extent? extent = await s.GetAsync(container, key, token).ConfigureAwait(false);
                 if (extent == null)
                 {
@@ -188,9 +203,11 @@ namespace PepperX.Core.Database.Postgresql
         /// <param name="inputs">Inputs (null for a missing key).</param>
         /// <param name="weights">Weights, or empty for all 1.</param>
         /// <param name="aggregate">Aggregate.</param>
+        /// <param name="token">Cancellation token.</param>
         /// <returns>Entries.</returns>
-        private static List<SortedSetEntry> ZCombine(SetOperationEnum operation, List<List<SortedSetEntry>?> inputs, List<double> weights, SortedSetAggregateEnum aggregate)
+        private static List<SortedSetEntry> ZCombine(SetOperationEnum operation, List<List<SortedSetEntry>?> inputs, List<double> weights, SortedSetAggregateEnum aggregate, CancellationToken token)
         {
+            long step = 0;
             List<SortedSetEntry> result = new List<SortedSetEntry>();
             if (inputs.Count == 0) return result;
 
@@ -203,7 +220,11 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     List<SortedSetEntry>? other = inputs[i];
                     if (other == null) continue;
-                    foreach (SortedSetEntry e in other) excluded.Add(e.Member);
+                    foreach (SortedSetEntry e in other)
+                    {
+                        CommandBudget.Check(step++, token);
+                        excluded.Add(e.Member);
+                    }
                 }
                 foreach (SortedSetEntry e in first)
                 {
@@ -224,6 +245,7 @@ namespace PepperX.Core.Database.Postgresql
                     double weight = i < weights.Count ? weights[i] : 1;
                     foreach (SortedSetEntry e in input)
                     {
+                        CommandBudget.Check(step++, token);
                         double value = ZWeighted(e.Score, weight, aggregate);
                         double current;
                         if (scores.TryGetValue(e.Member, out current))
@@ -234,6 +256,7 @@ namespace PepperX.Core.Database.Postgresql
                         {
                             scores[e.Member] = value;
                             order.Add(e.Member);
+                            CommandBudget.Grow(order.Count, _CombinedSize, token);
                         }
                     }
                 }
@@ -244,11 +267,20 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     if (input == null || input.Count == 0) return result;
                 }
+                Dictionary<List<SortedSetEntry>, Dictionary<byte[], double>> known = new Dictionary<List<SortedSetEntry>, Dictionary<byte[], double>>(ReferenceEqualityComparer.Instance);
                 List<Dictionary<byte[], double>> lookups = new List<Dictionary<byte[], double>>(inputs.Count);
                 for (int i = 0; i < inputs.Count; i++)
                 {
-                    Dictionary<byte[], double> lookup = new Dictionary<byte[], double>(ByteOrder.Instance);
-                    foreach (SortedSetEntry e in inputs[i]!) lookup[e.Member] = e.Score;
+                    List<SortedSetEntry> input = inputs[i]!;
+                    Dictionary<byte[], double>? lookup;
+                    if (!known.TryGetValue(input, out lookup))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        CommandBudget.Hold((long)input.Count * _CombinedSize);
+                        lookup = new Dictionary<byte[], double>(ByteOrder.Instance);
+                        foreach (SortedSetEntry e in input) lookup[e.Member] = e.Score;
+                        known[input] = lookup;
+                    }
                     lookups.Add(lookup);
                 }
                 foreach (SortedSetEntry e in inputs[0]!)
@@ -257,6 +289,7 @@ namespace PepperX.Core.Database.Postgresql
                     bool all = true;
                     for (int i = 1; i < inputs.Count; i++)
                     {
+                        CommandBudget.Check(step++, token);
                         double other;
                         if (!lookups[i].TryGetValue(e.Member, out other))
                         {
@@ -268,6 +301,7 @@ namespace PepperX.Core.Database.Postgresql
                     if (!all) continue;
                     scores[e.Member] = value;
                     order.Add(e.Member);
+                    CommandBudget.Grow(order.Count, _CombinedSize, token);
                 }
             }
 

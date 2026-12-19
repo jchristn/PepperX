@@ -4,6 +4,8 @@ namespace PepperX.Core.DataTypes.TimeSeries
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.Exceptions;
 
     /// <summary>
     /// One aggregated range query: a port of RedisTimeSeries's <c>AggregationIterator</c> over the filtered samples
@@ -17,6 +19,13 @@ namespace PepperX.Core.DataTypes.TimeSeries
         #region Private-Members
 
         private const int _NeighborPage = 64;
+        // A row with its place in the list, and the array of its values without them.
+        private const int _RowSize = 48;
+        private const int _ValuesSize = 24;
+        // Rows between two looks at the limits.
+        private const int _Batch = 4096;
+        // Empty buckets cost nothing to ask for. More of them than this would need gigabytes.
+        private const int _MaxEmptyRows = 64 * 1024 * 1024;
 
         private readonly TimeSeriesMeta _Meta;
         private readonly ITimeSeriesSampleStore _Store;
@@ -30,6 +39,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
         private readonly bool _HasTwa;
         private readonly TimeSeriesAggregator[] _Aggs;
         private readonly bool[] _ValidPerAgg;
+        private readonly long _Limit;
         private readonly List<TimeSeriesRow> _Rows = new List<TimeSeriesRow>();
         private long _AggLast = 0;
         private long _ContextScope = 0;
@@ -50,8 +60,10 @@ namespace PepperX.Core.DataTypes.TimeSeries
         /// <param name="options">Options.</param>
         /// <param name="reverse">Newest first.</param>
         /// <param name="alignment">Bucket alignment.</param>
-        internal TimeSeriesAggregationRun(TimeSeriesMeta meta, ITimeSeriesSampleStore store, TimeSeriesRangeOptions options, bool reverse, long alignment)
+        /// <param name="count">Rows that the caller keeps, or null for all. The result can have more.</param>
+        internal TimeSeriesAggregationRun(TimeSeriesMeta meta, ITimeSeriesSampleStore store, TimeSeriesRangeOptions options, bool reverse, long alignment, long? count)
         {
+            _Limit = count ?? Int64.MaxValue;
             _Meta = meta;
             _Store = store;
             _Options = options;
@@ -110,6 +122,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
             foreach (TimeSeriesSample sample in input)
             {
                 token.ThrowIfCancellationRequested();
+                if (_Rows.Count >= _Limit) return _Rows;
                 if ((!_Reverse && UGe(sample.Timestamp, _ContextScope)) || (_Reverse && ULt(sample.Timestamp, _AggLast)))
                 {
                     await OnBoundaryAsync(sample).ConfigureAwait(false);
@@ -254,7 +267,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
             }
 
             TimeSeriesRow? row = await FinalizeBucketAsync().ConfigureAwait(false);
-            if (row != null) _Rows.Add(row);
+            if (row != null) Add(row);
 
             _AggLast = Bucket(sample.Timestamp);
             if (_Empty)
@@ -391,7 +404,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
             }
             for (int a = 0; a < _Aggs.Length; a++) _ValidPerAgg[a] = false;
             _ValidSamplesInBucket = false;
-            _Rows.Add(new TimeSeriesRow(BucketTimestamp(_AggLast), values));
+            Add(new TimeSeriesRow(BucketTimestamp(_AggLast), values));
 
             if (_Empty && !_HandledSuffix)
             {
@@ -426,6 +439,8 @@ namespace PepperX.Core.DataTypes.TimeSeries
             if (span % (ulong)_Delta != 0) return;
             ulong count = span / (ulong)_Delta + 1;
             long cur = _Reverse ? endBucket : firstBucket;
+            if (_Rows.Count >= _Limit) return;
+            count = Math.Min(count, (ulong)(_Limit - _Rows.Count));
 
             if (checkEdgeGaps)
             {
@@ -436,6 +451,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
             }
 
             await SeedLastCarryAsync(firstBucket).ConfigureAwait(false);
+            if (count > (ulong)(_MaxEmptyRows - Math.Min(_Rows.Count, _MaxEmptyRows))) throw new CommandException(RedisErrors.OutOfMemory);
 
             if (_HasTwa)
             {
@@ -444,7 +460,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
                 List<TimeSeriesSample> after = await RightAsync(ta0).ConfigureAwait(false);
                 for (ulong i = 0; i < count; i++)
                 {
-                    _Token.ThrowIfCancellationRequested();
+                    if (i % _Batch == 0) Reserve(count - i, _RowSize + _ValuesSize + _Aggs.Length * sizeof(double));
                     long ta = CalcTa(false, cur, unchecked(cur + _Delta));
                     long tb = CalcTb(false, cur, unchecked(cur + _Delta));
                     double twa = TwaEmptyValue(ta, tb, before, after);
@@ -459,14 +475,31 @@ namespace PepperX.Core.DataTypes.TimeSeries
                 return;
             }
 
+            // Nothing but the timestamp differs from one empty bucket to the next.
+            double[] empty = new double[_Aggs.Length];
+            for (int a = 0; a < _Aggs.Length; a++) empty[a] = _Aggs[a].FinalizeEmpty();
             for (ulong i = 0; i < count; i++)
             {
-                _Token.ThrowIfCancellationRequested();
-                double[] values = new double[_Aggs.Length];
-                for (int a = 0; a < _Aggs.Length; a++) values[a] = _Aggs[a].FinalizeEmpty();
-                _Rows.Add(new TimeSeriesRow(BucketTimestamp(cur), values));
+                if (i % _Batch == 0) Reserve(count - i, _RowSize);
+                _Rows.Add(new TimeSeriesRow(BucketTimestamp(cur), empty));
                 cur = _Reverse ? unchecked(cur - _Delta) : unchecked(cur + _Delta);
             }
+        }
+
+        private void Add(TimeSeriesRow row)
+        {
+            CommandBudget.Hold(_RowSize + _ValuesSize + _Aggs.Length * sizeof(double));
+            _Rows.Add(row);
+        }
+
+        // Before the next rows of a gap are made.
+        private void Reserve(ulong left, int size)
+        {
+            _Token.ThrowIfCancellationRequested();
+            int rows = (int)Math.Min(left, _Batch);
+            CommandBudget.Hold((long)rows * size);
+            // Doubling would leave a long list half empty.
+            if (_Rows.Count + rows > _Rows.Capacity) _Rows.EnsureCapacity((int)Math.Min((ulong)_Rows.Count + left, (ulong)_Rows.Count * 3 / 2 + _Batch));
         }
 
         private async Task SeedLastCarryAsync(long lowestEmptyBucketStart)

@@ -313,8 +313,62 @@ namespace Test.Shared.Suites
 
         #region Private-Methods-Errors
 
+        private static Task<string> FoundAsync(DurableNodePair n, CancellationToken token)
+        {
+            // Not under the budget of the caller.
+            using (ExecutionContext.SuppressFlow())
+            {
+                return Task.Run(() => n.RunAsync(1, token, "FT.SEARCH", "ix", "word", "LIMIT", "0", "0"), token);
+            }
+        }
+
         private static void AddErrors(List<TestCaseDescriptor> cases)
         {
+            cases.Add(DurableNodePair.Case(SuiteId, "E5.4-CanceledIndex", "FT.CREATE that is cancelled leaves no index behind on any node", async (n, ct) =>
+            {
+                for (int i = 0; i < 300; i++) Ok(await n.RunAsync(0, ct, "HSET", "d" + i.ToString(CultureInfo.InvariantCulture), "t", "word " + new string('x', 2000)));
+                int canceled = 0;
+                for (int delay = 1; delay <= 40; delay += 3)
+                {
+                    using (CancellationTokenSource cancel = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                    {
+                        Task<string> create = n.RunAsync(0, cancel.Token, "FT.CREATE", "ix", "PREFIX", "1", "d", "SCHEMA", "t", "TEXT");
+                        cancel.CancelAfter(delay);
+                        try
+                        {
+                            await create.ConfigureAwait(false);
+                            Ok(await n.RunAsync(0, ct, "FT.DROPINDEX", "ix"));
+                        }
+                        catch (Exception e) when (e is OperationCanceledException || e.InnerException is OperationCanceledException)
+                        {
+                            canceled++;
+                        }
+                    }
+                    long left = Convert.ToInt64(await DurableTestHelper.ScalarAsync(n.Stack1.Db, "SELECT count(*) FROM search_indexes WHERE container_id = @p0;", ct, n.Container.Id), CultureInfo.InvariantCulture);
+                    Check.Equal(0L, left, "stored indexes after a stop at " + delay.ToString(CultureInfo.InvariantCulture) + " ms");
+                }
+                Check.True(canceled > 0, "some were cancelled");
+            }));
+
+            cases.Add(DurableNodePair.Case(SuiteId, "E5.4-BackgroundLoad", "An index that a script loads in the background is not under the limits of the script", async (n, ct) =>
+            {
+                for (int i = 0; i < 600; i++) Ok(await n.RunAsync(0, ct, "JSON.SET", "d" + i.ToString(CultureInfo.InvariantCulture), "$", "{\"t\":\"word " + new string('x', 5000) + "\"}"));
+                Ok(await n.RunAsync(0, ct, "FT.CREATE", "ix", "ON", "JSON", "PREFIX", "1", "d", "SCHEMA", "$.t", "AS", "t", "TEXT"));
+                n.Engine(1).SearchOps.SynchronousBuildThreshold = 5;
+                StoppingBudget budget = new StoppingBudget(100, null);
+                budget.Enter();
+                try
+                {
+                    Ok(await n.RunAsync(1, ct, "FT.SEARCH", "ix", "word", "LIMIT", "0", "0"));
+                    Check.True(await TestWait.UntilAsync(async () => (await FoundAsync(n, ct)).Contains("\r\n:600\r\n", StringComparison.Ordinal), ct), "all documents are found: " + await FoundAsync(n, ct));
+                    Check.True(budget.Places < 100, "the load counted toward the script, places " + budget.Places.ToString(CultureInfo.InvariantCulture));
+                }
+                finally
+                {
+                    budget.Leave();
+                }
+            }));
+
             cases.Add(DurableNodePair.Case(SuiteId, "E5.4-ScriptError", "A script error keeps earlier writes; a failed command keeps none of its own", async (n, ct) =>
             {
                 Ok(await n.RunAsync(0, ct, "RPUSH", "list", "x"));

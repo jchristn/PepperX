@@ -255,9 +255,8 @@ namespace PepperX.Core.DataTypes.KeySpace
         public static CommandReply Sort(KeySortRequest request, KeySortResult result, ReplyProtocolEnum protocol)
         {
             if (request.Destination != null) return CommandReply.Int(result.StoredCount);
-            List<CommandReply> items = new List<CommandReply>(result.Values.Count);
-            foreach (byte[]? v in result.Values) items.Add(CommandReply.BulkOrNil(v));
-            return CommandReply.Arr(items);
+            // With many GET patterns the same few values can be there millions of times.
+            return CommandReply.Arr(new CommandReplyList<byte[]?>(result.Values, 1, static (value, i) => CommandReply.BulkOrNil(value)));
         }
 
         #endregion

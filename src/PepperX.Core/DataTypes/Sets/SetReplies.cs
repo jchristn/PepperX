@@ -100,6 +100,7 @@ namespace PepperX.Core.DataTypes.Sets
         public static CommandReply RandomMember(SetRandomMemberRequest request, SetMembersResult result, ReplyProtocolEnum protocol)
         {
             if (!request.Count.HasValue) return result.Members.Count > 0 ? CommandReply.Bulk(result.Members[0]) : CommandReply.Nil;
+            if (result.Draws != null) return CommandReply.Arr(new CommandReplyList<byte[]>(result.Draws, 1, static (m, i) => CommandReply.Bulk(m)));
             return CommandReply.Arr(Items(result.Members));
         }
 

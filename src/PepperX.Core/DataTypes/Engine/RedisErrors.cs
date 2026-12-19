@@ -25,6 +25,9 @@ namespace PepperX.Core.DataTypes.Engine
         /// <summary>An argument or stored value that is not a 64-bit integer.</summary>
         public static string NotInteger => "ERR value is not an integer or out of range";
 
+        /// <summary>A count that a reply cannot have.</summary>
+        public static string ValueOutOfRange => "ERR value is out of range";
+
         /// <summary>An argument or stored value that is not a valid float.</summary>
         public static string NotFloat => "ERR value is not a valid float";
 

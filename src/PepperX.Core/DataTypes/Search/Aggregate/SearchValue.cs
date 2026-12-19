@@ -5,6 +5,7 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
     using System.Globalization;
     using System.Text;
     using System.Text.RegularExpressions;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// A value in the aggregation pipeline (<c>RSValue</c>): number, string, null, array, or map, with RediSearch
@@ -48,6 +49,8 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
 
         #region Private-Members
 
+        private const int _Size = 96;
+
         private static readonly Regex _RustFloat = new Regex(
             @"^[+-]?((\d+\.?\d*|\.\d+)([eE][+-]?\d+)?|inf|infinity|nan)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
@@ -71,6 +74,7 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
         /// <returns>Value.</returns>
         public static SearchValue FromNumber(double number)
         {
+            CommandBudget.Hold(_Size);
             return new SearchValue(SearchValueKindEnum.Number, number, null, null, null);
         }
 
@@ -82,6 +86,7 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
         public static SearchValue FromString(string text)
         {
             if (text == null) throw new ArgumentNullException(nameof(text));
+            CommandBudget.Hold(_Size + 2L * text.Length);
             return new SearchValue(SearchValueKindEnum.String, 0, text, null, null);
         }
 
@@ -93,6 +98,7 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
         public static SearchValue FromArray(IReadOnlyList<SearchValue> items)
         {
             if (items == null) throw new ArgumentNullException(nameof(items));
+            CommandBudget.Hold(_Size + 8L * items.Count);
             return new SearchValue(SearchValueKindEnum.Array, 0, null, items, null);
         }
 
@@ -104,6 +110,7 @@ namespace PepperX.Core.DataTypes.Search.Aggregate
         public static SearchValue FromMap(IReadOnlyList<KeyValuePair<SearchValue, SearchValue>> entries)
         {
             if (entries == null) throw new ArgumentNullException(nameof(entries));
+            CommandBudget.Hold(_Size + 16L * entries.Count);
             return new SearchValue(SearchValueKindEnum.Map, 0, null, null, entries);
         }
 

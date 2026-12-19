@@ -137,7 +137,7 @@ namespace PepperX.Core.Database.Postgresql
                     {
                         groups.Add(new StreamGroupSnapshot
                         {
-                            Name = (byte[])reader.GetValue(0),
+                            Name = reader.GetHeldBytes(0),
                             LastDeliveredId = ReadId(reader, 1),
                             EntriesRead = reader.IsDBNull(3) ? (long?)null : reader.GetInt64(3)
                         });
@@ -177,7 +177,7 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
-                        byte[] name = (byte[])reader.GetValue(0);
+                        byte[] name = reader.GetHeldBytes(0);
                         if (IsNackOwner(name)) continue;
                         consumers.Add(new StreamConsumerFullInfo
                         {
@@ -255,7 +255,7 @@ namespace PepperX.Core.Database.Postgresql
                         results.Add(new StreamPendingEntry
                         {
                             Id = ReadId(reader, 0),
-                            Consumer = (byte[])reader.GetValue(2),
+                            Consumer = reader.GetHeldBytes(2),
                             DeliveredUnixMs = reader.GetInt64(3),
                             DeliveryCount = reader.GetInt64(4)
                         });
@@ -286,7 +286,7 @@ namespace PepperX.Core.Database.Postgresql
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
-                        results.Add(new StreamPendingConsumer { Consumer = (byte[])reader.GetValue(0), Count = reader.GetInt64(1) });
+                        results.Add(new StreamPendingConsumer { Consumer = reader.GetHeldBytes(0), Count = reader.GetInt64(1) });
                     }
                 }
             }
@@ -384,6 +384,7 @@ namespace PepperX.Core.Database.Postgresql
             StreamId cursor = StreamId.Min;
             while (true)
             {
+                long held = CommandBudget.Held;
                 List<StreamEntry> page = await Pg.Streams.RangeAsync(s.Connection, s.Transaction, extent.Id, cursor, StreamId.Max, _TrimPageSize, false, token).ConfigureAwait(false);
                 foreach (StreamEntry e in page)
                 {
@@ -395,6 +396,7 @@ namespace PepperX.Core.Database.Postgresql
                     inNode++;
                     nodeLast = e.Id;
                 }
+                CommandBudget.ReleaseTo(held);
                 if (page.Count < _TrimPageSize || !page[page.Count - 1].Id.TryIncrement(out cursor)) break;
             }
             if (inNode > 0) TakeTrimNode(spec, byMinId, max, limit, inNode, nodeLast, ref removed, ref remaining);

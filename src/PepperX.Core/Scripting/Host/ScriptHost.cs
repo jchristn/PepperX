@@ -215,6 +215,7 @@ namespace PepperX.Core.Scripting.Host
             int attempts = 0;
             bool durable = engine.Mode == ServerModeEnum.Durable;
             ScriptEffects? effects = null;
+            request.IsDurable = durable;
             if (durable && request.Effects == null)
             {
                 effects = new ScriptEffects();
@@ -338,6 +339,7 @@ namespace PepperX.Core.Scripting.Host
             bool reusable = false;
             bool restarts = false;
             state.GlobalState.HostData = run;
+            run.CommandBudget.Enter();
             try
             {
                 // The budget stops Lua code. This stops a command that waits, such as one on a database lock.
@@ -405,6 +407,7 @@ namespace PepperX.Core.Scripting.Host
             }
             finally
             {
+                run.CommandBudget.Leave();
                 session.Memory?.Leave();
                 // Cleaning up must not run into the limits of the run. A state that is not used again needs none.
                 state.Budget.End();

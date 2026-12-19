@@ -288,7 +288,9 @@ namespace PepperX.Core.Database.Postgresql
                                 byte[] bytes = reader.GetFieldValue<byte[]>(0);
                                 after = bytes;
                                 read++;
-                                if (all || GlobPattern.IsMatch(request.Pattern, bytes)) result.Keys.Add(RedisKeyCodec.Decode(bytes));
+                                if (!all && !GlobPattern.IsMatch(request.Pattern, bytes)) continue;
+                                CommandBudget.Hold(2 * bytes.Length + 32);
+                                result.Keys.Add(RedisKeyCodec.Decode(bytes));
                             }
                         }
                     }

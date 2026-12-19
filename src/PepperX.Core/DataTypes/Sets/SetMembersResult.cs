@@ -17,7 +17,33 @@ namespace PepperX.Core.DataTypes.Sets
         /// <summary>
         /// Members, in no contractual order.
         /// </summary>
-        public List<byte[]> Members { get; set; } = new List<byte[]>();
+        public List<byte[]> Members
+        {
+            get
+            {
+                if (_Members == null) _Members = Draws == null ? new List<byte[]>() : Draws.ToList();
+                return _Members;
+            }
+            set
+            {
+                _Members = value;
+            }
+        }
+
+        #endregion
+
+        #region Internal-Members
+
+        /// <summary>
+        /// For a negative count, what was drawn. <see cref="Members"/> then takes its items from here.
+        /// </summary>
+        internal RandomDraws<byte[]>? Draws { get; set; } = null;
+
+        #endregion
+
+        #region Private-Members
+
+        private List<byte[]>? _Members = null;
 
         #endregion
     }

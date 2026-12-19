@@ -2,6 +2,7 @@ namespace PepperX.Core.DataTypes.Rdb
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// Redis's intset (<c>intset.c</c>): a sorted array of distinct integers in the narrowest width (2, 4, or 8
@@ -56,6 +57,8 @@ namespace PepperX.Core.DataTypes.Rdb
             uint count = ReadUInt32(blob, 4);
             if (width != 2 && width != 4 && width != 8) throw new RdbFormatException("Invalid intset encoding.");
             if ((ulong)blob.Length != 8 + (ulong)count * width) throw new RdbFormatException("Intset size mismatch.");
+            // The numbers, and the members that they become.
+            CommandBudget.Hold(count * 80L);
             List<long> values = new List<long>((int)count);
             for (int i = 0; i < count; i++)
             {

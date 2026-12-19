@@ -4,6 +4,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// Reference implementation of the multi-series time series commands over <see cref="ITimeSeriesKeyspace"/>
@@ -85,13 +86,13 @@ namespace PepperX.Core.DataTypes.TimeSeries
                     groups[value] = members;
                 }
                 members.Add(key);
-                rowsByKey[key] = await TimeSeriesOperations.QuerySeriesAsync(ks, h, request.Options, false, token).ConfigureAwait(false);
+                rowsByKey[key] = await TimeSeriesOperations.QuerySeriesAsync(ks, h, request.Options, false, request.Reverse ? null : request.Options.Count, token).ConfigureAwait(false);
             }
             foreach (KeyValuePair<string, List<string>> group in groups)
             {
                 List<List<TimeSeriesRow>> inputs = new List<List<TimeSeriesRow>>();
                 foreach (string key in group.Value) inputs.Add(rowsByKey[key]);
-                List<TimeSeriesRow> reduced = Reduce(inputs, request.Reducer);
+                List<TimeSeriesRow> reduced = Reduce(inputs, request.Reducer, token);
                 if (request.Reverse) reduced.Reverse();
                 List<TimeSeriesLabel> groupLabels = new List<TimeSeriesLabel>
                 {
@@ -177,7 +178,7 @@ namespace PepperX.Core.DataTypes.TimeSeries
             {
                 TimeSeriesRangeOptions o = CloneOptions(request.Options);
                 if (i < request.KeyAggregations.Count) o.Aggregations = new List<TimeSeriesAggregationEnum>(request.KeyAggregations[i]);
-                perKey.Add(await TimeSeriesOperations.QuerySeriesAsync(ks, handles[i], o, request.Reverse, token).ConfigureAwait(false));
+                perKey.Add(await TimeSeriesOperations.QuerySeriesAsync(ks, handles[i], o, request.Reverse, o.Count, token).ConfigureAwait(false));
                 widths.Add(Math.Max(1, o.Aggregations.Count));
             }
             int width = 0;
@@ -200,6 +201,8 @@ namespace PepperX.Core.DataTypes.TimeSeries
                     }
                 }
                 if (!found) break;
+                token.ThrowIfCancellationRequested();
+                CommandBudget.Hold(80 + width * sizeof(double));
                 double[] values = new double[width];
                 int offset = 0;
                 for (int i = 0; i < perKey.Count; i++)
@@ -261,8 +264,9 @@ namespace PepperX.Core.DataTypes.TimeSeries
         /// </summary>
         /// <param name="inputs">Rows per series, oldest first.</param>
         /// <param name="reducer">Reducer.</param>
+        /// <param name="token">Cancellation token.</param>
         /// <returns>Reduced rows, oldest first.</returns>
-        public static List<TimeSeriesRow> Reduce(List<List<TimeSeriesRow>> inputs, TimeSeriesAggregationEnum reducer)
+        public static List<TimeSeriesRow> Reduce(List<List<TimeSeriesRow>> inputs, TimeSeriesAggregationEnum reducer, CancellationToken token = default)
         {
             if (inputs == null) throw new ArgumentNullException(nameof(inputs));
             List<TimeSeriesSample> merged = new List<TimeSeriesSample>();
@@ -276,6 +280,8 @@ namespace PepperX.Core.DataTypes.TimeSeries
                     if (best < 0 || (ulong)inputs[i][pos[i]].Timestamp < (ulong)inputs[best][pos[best]].Timestamp) best = i;
                 }
                 if (best < 0) break;
+                // A merged sample, and the row that can come of it.
+                CommandBudget.Grow(merged.Count, 24 + 80, token);
                 TimeSeriesRow row = inputs[best][pos[best]];
                 merged.Add(new TimeSeriesSample(row.Timestamp, row.Values.Length > 0 ? row.Values[0] : Double.NaN));
                 pos[best]++;

@@ -1,6 +1,7 @@
 namespace PepperX.Core.Database.Postgresql
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes;
@@ -73,8 +74,13 @@ namespace PepperX.Core.Database.Postgresql
                 }
 
                 byte[] max = new byte[HyperLogLog.Registers];
+                // A key that is named again adds nothing.
+                HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+                long held = CommandBudget.Held;
                 foreach (string key in request.Keys)
                 {
+                    CommandBudget.ReleaseTo(held);
+                    if (!seen.Add(key)) continue;
                     Extent? e = await s.GetTypedAsync(context.Container, key, ValueTypeEnum.String, token).ConfigureAwait(false);
                     if (e == null) continue;
                     byte[] hll = await ReadHyperLogLogAsync(s, context, e, token).ConfigureAwait(false);
@@ -95,9 +101,11 @@ namespace PepperX.Core.Database.Postgresql
                 byte[]? destinationHll = null;
 
                 // Redis merges the destination itself first, then each source.
+                HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
                 for (int i = -1; i < request.Sources.Count; i++)
                 {
                     string key = i < 0 ? request.Destination : request.Sources[i];
+                    if (!seen.Add(key)) continue;
                     Extent? e = await s.GetTypedAsync(context.Container, key, ValueTypeEnum.String, token).ConfigureAwait(false);
                     if (e == null) continue;
                     byte[] hll = await ReadHyperLogLogAsync(s, context, e, token).ConfigureAwait(false);
@@ -108,6 +116,7 @@ namespace PepperX.Core.Database.Postgresql
                     }
                     if (hll[4] == 0) useDense = true;
                     if (!HyperLogLog.Merge(max, hll)) throw new CommandException(RedisErrors.CorruptHyperLogLog);
+                    if (i >= 0) CommandBudget.Release(hll.Length);
                 }
 
                 byte[] target = destinationHll != null ? (byte[])destinationHll.Clone() : HyperLogLog.Create();
@@ -128,6 +137,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             byte[] value = await s.ReadStringAsync(context.Container, e, token).ConfigureAwait(false);
             if (!HyperLogLog.IsValid(value)) throw new CommandException(RedisErrors.NotHyperLogLog);
+            CommandBudget.Hold(value.Length);
             // A copy, so in-place register changes never touch a cached or staged buffer.
             return (byte[])value.Clone();
         }

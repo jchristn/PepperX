@@ -18,7 +18,33 @@ namespace PepperX.Core.DataTypes.Hashes
         /// Entries in the hash's iteration order (Memory: insertion order of the dictionary; Durable: field
         /// bytes). Order is not part of the contract.
         /// </summary>
-        public List<HashFieldEntry> Entries { get; set; } = new List<HashFieldEntry>();
+        public List<HashFieldEntry> Entries
+        {
+            get
+            {
+                if (_Entries == null) _Entries = Draws == null ? new List<HashFieldEntry>() : Draws.ToList();
+                return _Entries;
+            }
+            set
+            {
+                _Entries = value;
+            }
+        }
+
+        #endregion
+
+        #region Internal-Members
+
+        /// <summary>
+        /// For a negative count, what was drawn. <see cref="Entries"/> then takes its items from here.
+        /// </summary>
+        internal RandomDraws<HashFieldEntry>? Draws { get; set; } = null;
+
+        #endregion
+
+        #region Private-Members
+
+        private List<HashFieldEntry>? _Entries = null;
 
         #endregion
     }

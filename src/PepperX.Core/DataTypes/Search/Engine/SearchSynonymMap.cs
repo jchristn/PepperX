@@ -35,6 +35,19 @@ namespace PepperX.Core.DataTypes.Search.Engine
         #region Internal-Methods
 
         /// <summary>
+        /// A copy, to change without changing this map.
+        /// </summary>
+        /// <returns>Copy.</returns>
+        internal SearchSynonymMap Copy()
+        {
+            SearchSynonymMap copy = new SearchSynonymMap();
+            foreach (KeyValuePair<string, List<string>> kv in _Groups) copy._Groups[kv.Key] = new List<string>(kv.Value);
+            foreach (KeyValuePair<string, List<string>> kv in _ByTerm) copy._ByTerm[kv.Key] = new List<string>(kv.Value);
+            copy._TermOrder.AddRange(_TermOrder);
+            return copy;
+        }
+
+        /// <summary>
         /// Add terms to a group.
         /// </summary>
         /// <param name="groupId">Group id.</param>

@@ -4,6 +4,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
     using System.Collections.Generic;
     using System.Globalization;
     using System.Text;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.DataTypes.Json;
     using PepperX.Core.DataTypes.Search.Aggregate;
     using PepperX.Core.Enums;
@@ -182,7 +183,15 @@ namespace PepperX.Core.DataTypes.Search.Engine
                                 ApplyExpression e = ApplyExpression.Parse(step.Expression);
                                 foreach (string p in e.Properties) Ensure(p, _UseExpression, rows);
                                 string alias = step.Alias ?? step.Expression;
-                                foreach (AggregateRow r in rows) r.Set(alias, e.Evaluate(r));
+                                foreach (AggregateRow r in rows)
+                                {
+                                    long held = CommandBudget.Held;
+                                    AggValue made = e.Evaluate(r);
+                                    // What the expression made on the way is gone.
+                                    CommandBudget.ReleaseTo(held);
+                                    CommandBudget.Hold(_ValueSize + 2L * (made.Text?.Length ?? 0) + ItemsSize(made));
+                                    r.Set(alias, made);
+                                }
                                 AddName(alias);
                                 break;
                             }
@@ -191,7 +200,12 @@ namespace PepperX.Core.DataTypes.Search.Engine
                                 ApplyExpression e = ApplyExpression.Parse(step.Expression);
                                 foreach (string p in e.Properties) Ensure(p, _UseExpression, rows);
                                 List<AggregateRow> kept = new List<AggregateRow>();
-                                foreach (AggregateRow r in rows) if (e.Evaluate(r).BoolTest()) kept.Add(r);
+                                foreach (AggregateRow r in rows)
+                                {
+                                    long held = CommandBudget.Held;
+                                    if (e.Evaluate(r).BoolTest()) kept.Add(r);
+                                    CommandBudget.ReleaseTo(held);
+                                }
                                 Total -= rows.Count - kept.Count;
                                 rows = kept;
                                 break;
@@ -221,6 +235,7 @@ namespace PepperX.Core.DataTypes.Search.Engine
             {
                 AggValue? v = row.Get(name);
                 if (v == null) continue;
+                CommandBudget.Hold(_ValueSize + name.Length);
                 fields.Add(new SearchResultField { Name = Encoding.UTF8.GetBytes(name), Value = SearchValues.FromAggregate(v) });
             }
             return fields;
@@ -230,10 +245,23 @@ namespace PepperX.Core.DataTypes.Search.Engine
 
         #region Private-Methods
 
+        // A value and its place in the row, and a group with its row and collections.
+        private const long _ValueSize = 96;
+        private const long _GroupSize = 320;
         private const int _UseExpression = 0;
         private const int _UseGroup = 1;
+        // MAX_AGGREGATE_GROUPS of Redis 8.12.1, for the groups of a step and for those of one row.
+        private const int _MaxGroups = 1000000;
         private const int _UseReducer = 2;
         private const int _UseSort = 3;
+
+        private static long ItemsSize(AggValue value)
+        {
+            if (value.Items == null) return 0;
+            long size = 0;
+            foreach (AggValue i in value.Items) size += _ValueSize + 8 + 2L * (i.Text?.Length ?? 0);
+            return size;
+        }
 
         private void AddName(string name)
         {
@@ -494,6 +522,12 @@ namespace PepperX.Core.DataTypes.Search.Engine
                     AddToGroup(groups, order, sb.ToString(), fields, values, reducers, row);
                     continue;
                 }
+                long combinations = 1;
+                foreach (AggValue v in values)
+                {
+                    if (v.Kind == PepperX.Core.DataTypes.Search.Aggregate.SearchValueKindEnum.Array) combinations *= Math.Max(1, v.Items!.Count);
+                    if (combinations > _MaxGroups) throw TooManyGroups();
+                }
                 List<List<AggValue>> combos = new List<List<AggValue>>();
                 combos.Add(new List<AggValue>());
                 foreach (AggValue v in values)
@@ -506,6 +540,8 @@ namespace PepperX.Core.DataTypes.Search.Engine
                     {
                         foreach (AggValue ch in choices)
                         {
+                            CommandBudget.Hold(_ValueSize + 8L * c.Count);
+                            CommandBudget.Work(32);
                             List<AggValue> n = new List<AggValue>(c);
                             n.Add(ch);
                             next.Add(n);
@@ -533,11 +569,18 @@ namespace PepperX.Core.DataTypes.Search.Engine
             return ret;
         }
 
+        private static CommandException TooManyGroups()
+        {
+            return new CommandException("SEARCH_LIMIT_OVER Aggregate GROUPBY exceeded MAX_AGGREGATE_GROUPS limit of " + _MaxGroups.ToString(CultureInfo.InvariantCulture) + " groups");
+        }
+
         private static void AddToGroup(Dictionary<string, KeyValuePair<AggregateRow, object[]>> groups, List<string> order, string key, List<string> fields, IReadOnlyList<AggValue> combo, List<AggReducer> reducers, AggregateRow row)
         {
             KeyValuePair<AggregateRow, object[]> g;
             if (!groups.TryGetValue(key, out g))
             {
+                if (groups.Count >= _MaxGroups) throw TooManyGroups();
+                CommandBudget.Hold(_GroupSize + 2L * key.Length + _ValueSize * (fields.Count + (long)reducers.Count));
                 AggregateRow outRow = new AggregateRow();
                 for (int i = 0; i < fields.Count; i++) outRow.Set(fields[i], combo[i]);
                 object[] states = new object[reducers.Count];

@@ -14,6 +14,10 @@ namespace PepperX.Core.DataTypes.Rdb
         #region Private-Members
 
         private static readonly int _HashLog = 16;
+        [ThreadStatic]
+        private static int[]? _Table;
+        [ThreadStatic]
+        private static int _TableBase;
         private static readonly int _MaxLiteral = 1 << 5;
         private static readonly int _MaxOffset = 1 << 13;
         private static readonly int _MaxReference = (1 << 8) + (1 << 3);
@@ -35,7 +39,16 @@ namespace PepperX.Core.DataTypes.Rdb
             if (inLen == 0 || outLen == 0) return 0;
 
             int hashSize = 1 << _HashLog;
-            int[] htab = new int[hashSize];
+            // A new table for each of many short strings would cost far more than the strings. An entry of an earlier input is below
+            // the base, and so counts as empty.
+            int[] htab = _Table ??= new int[hashSize];
+            if (_TableBase > Int32.MaxValue - inLen - 1)
+            {
+                Array.Clear(htab);
+                _TableBase = 0;
+            }
+            int first = _TableBase;
+            _TableBase += inLen + 1;
             byte[] op = new byte[outLen + 8];
             int ip = 0;
             int o = 0;
@@ -47,8 +60,8 @@ namespace PepperX.Core.DataTypes.Rdb
             {
                 hval = unchecked((hval << 8) | input[ip + 2]);
                 int slot = Index(hval, hashSize);
-                int refPos = htab[slot] - 1;
-                htab[slot] = ip + 1;
+                int refPos = htab[slot] - first - 1;
+                htab[slot] = first + ip + 1;
 
                 long off = refPos >= 0 ? (long)ip - refPos - 1 : Int64.MaxValue;
                 if (refPos >= 0
@@ -122,10 +135,10 @@ namespace PepperX.Core.DataTypes.Rdb
                     ip -= 2;
                     hval = (uint)((input[ip] << 8) | input[ip + 1]);
                     hval = unchecked((hval << 8) | input[ip + 2]);
-                    htab[Index(hval, hashSize)] = ip + 1;
+                    htab[Index(hval, hashSize)] = first + ip + 1;
                     ip++;
                     hval = unchecked((hval << 8) | input[ip + 2]);
-                    htab[Index(hval, hashSize)] = ip + 1;
+                    htab[Index(hval, hashSize)] = first + ip + 1;
                     ip++;
                 }
                 else

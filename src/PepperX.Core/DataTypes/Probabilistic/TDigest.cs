@@ -3,6 +3,7 @@ namespace PepperX.Core.DataTypes.Probabilistic
     using System;
     using System.Collections.Generic;
     using System.Text.Json;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -265,6 +266,7 @@ namespace PepperX.Core.DataTypes.Probabilistic
             if (Compress() != 0) return 33;
             if (from.Compress() != 0) return 33;
             int pos = from.MergedNodes + from.UnmergedNodes;
+            CommandBudget.Work(64L * pos);
             for (int i = 0; i < pos; i++)
             {
                 if (Add(from.GetMean(i), from.GetWeight(i)) != 0) return 33;

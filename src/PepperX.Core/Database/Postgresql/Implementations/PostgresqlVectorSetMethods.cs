@@ -226,7 +226,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.Add(new NpgsqlParameter("limit", NpgsqlDbType.Bigint) { Value = request.Count >= 0 ? request.Count : DBNull.Value });
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) elements.Add((byte[])reader.GetValue(0));
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) elements.Add(reader.GetHeldBytes(0));
                 }
             }
             return elements;

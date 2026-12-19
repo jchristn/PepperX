@@ -4,6 +4,7 @@ namespace PepperX.Core.DataTypes
     using System.Collections.Generic;
     using System.Globalization;
     using System.Text;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -71,10 +72,20 @@ namespace PepperX.Core.DataTypes
 
         #endregion
 
+        #region Private-Members
+
+        // A reply with its place in a list, and an array of bytes without its content.
+        private const int _Size = 96;
+        private const int _BytesSize = 32;
+        private const int _SmallText = 4096;
+
+        #endregion
+
         #region Constructors-and-Factories
 
         private CommandReply(CommandReplyKindEnum kind, byte[]? bytes)
         {
+            CommandBudget.Count(_Size);
             Kind = kind;
             Bytes = bytes;
         }
@@ -257,6 +268,8 @@ namespace PepperX.Core.DataTypes
         // holding escaped bytes goes through the codec so a binary key replies with its own bytes (M24 R1).
         private static byte[] TextBytes(string text)
         {
+            if (text.Length < _SmallText) CommandBudget.Count(_BytesSize + text.Length);
+            else CommandBudget.Hold(_BytesSize + text.Length);
             if (text.AsSpan().IndexOfAnyInRange(RedisKeyCodec.EscapeFirst, RedisKeyCodec.EscapeLast) < 0) return Encoding.UTF8.GetBytes(text);
             return RedisKeyCodec.Encode(text);
         }

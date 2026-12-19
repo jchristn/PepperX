@@ -329,11 +329,9 @@ namespace PepperX.Core.Database.Postgresql
                     return result;
                 }
 
-                long picks = count == Int64.MinValue ? Int64.MaxValue : -count;
                 List<SortedSetEntry> all = await rows.ReadAllAsync(s.Connection, s.Transaction, extent.Id, token).ConfigureAwait(false);
                 if (all.Count == 0) return result;
-                result.Entries = new List<SortedSetEntry>((int)Math.Min(picks, 1024));
-                for (long i = 0; i < picks; i++) result.Entries.Add(all[Random.Shared.Next(all.Count)]);
+                result.Draws = new RandomDraws<SortedSetEntry>(all, count);
                 return result;
             }, token);
         }
@@ -345,7 +343,7 @@ namespace PepperX.Core.Database.Postgresql
             return RunAsync(context, request.GetKeys(), async s =>
             {
                 List<List<SortedSetEntry>?> inputs = await ZReadInputsAsync(s, context.Container, request.Keys, token).ConfigureAwait(false);
-                return new SortedSetEntriesResult { Entries = ZCombine(request.Operation, inputs, request.Weights, request.Aggregate) };
+                return new SortedSetEntriesResult { Entries = ZCombine(request.Operation, inputs, request.Weights, request.Aggregate, token) };
             }, token);
         }
 
@@ -356,7 +354,7 @@ namespace PepperX.Core.Database.Postgresql
             return RunAsync(context, request.GetKeys(), async s =>
             {
                 List<List<SortedSetEntry>?> inputs = await ZReadInputsAsync(s, context.Container, request.Keys, token).ConfigureAwait(false);
-                List<SortedSetEntry> entries = ZCombine(request.Operation, inputs, request.Weights, request.Aggregate);
+                List<SortedSetEntry> entries = ZCombine(request.Operation, inputs, request.Weights, request.Aggregate, token);
                 string command = request.Operation == SetOperationEnum.Union ? "zunionstore" : request.Operation == SetOperationEnum.Intersect ? "zinterstore" : "zdiffstore";
                 long count = await ZStoreAsync(s, context.Container, request.Destination, entries, command, token).ConfigureAwait(false);
                 return new CountResult { Count = count };
@@ -378,9 +376,12 @@ namespace PepperX.Core.Database.Postgresql
                     if (input == null || input.Count == 0) return new CountResult { Count = 0 };
                     if (smallest == null || input.Count < smallest.Count) smallest = input;
                 }
+                HashSet<List<SortedSetEntry>> known = new HashSet<List<SortedSetEntry>>(ReferenceEqualityComparer.Instance);
                 foreach (List<SortedSetEntry>? input in inputs)
                 {
-                    if (ReferenceEquals(input, smallest) || input == null) continue;
+                    if (ReferenceEquals(input, smallest) || input == null || !known.Add(input)) continue;
+                    token.ThrowIfCancellationRequested();
+                    CommandBudget.Hold((long)input.Count * _CombinedSize);
                     HashSet<byte[]> set = new HashSet<byte[]>(ByteOrder.Instance);
                     foreach (SortedSetEntry e in input) set.Add(e.Member);
                     others.Add(set);

@@ -143,7 +143,7 @@ namespace PepperX.Core.Scripting.Host
 
             CommandReply reply = await run.ExecuteAsync(args, token).ConfigureAwait(false);
             budget.Release(held);
-            LuaValue value = ScriptReplies.ToLua(reply, run.Resp3, budget);
+            LuaValue value = ScriptReplies.ToLua(reply, run.Resp3, context.State, run.CommandBudget);
             if (!reply.IsError) return context.Return(value);
             value.Read<LuaTable>()["ignore_error_stats_update"] = true;
             if (raise) throw new LuaRuntimeException(context.State, value, 0);

@@ -385,9 +385,7 @@ namespace PepperX.Core.Memory.Engine
                 if (count == 0) return result;
                 if (count < 0)
                 {
-                    long repeats = -count;
-                    if (repeats > Int32.MaxValue) throw new CommandException("ERR value is out of range");
-                    for (long i = 0; i < repeats; i++) result.Entries.Add(all[Random.Shared.Next(all.Count)]);
+                    result.Draws = new RandomDraws<HashFieldEntry>(all, count);
                     return result;
                 }
 

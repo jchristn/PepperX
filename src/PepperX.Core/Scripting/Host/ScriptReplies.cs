@@ -28,64 +28,32 @@ namespace PepperX.Core.Scripting.Host
         private const int _ReplySize = 112;
         private const int _ListSize = 64;
         private const int _BytesSize = 32;
+        // From here on it matters that a reply shrinks while it is converted.
+        private const int _LargeBytes = 1024 * 1024;
 
         #endregion
 
         #region Internal-Methods
 
         /// <summary>
-        /// Convert the reply of a command for a script.
+        /// Convert the reply of a command for a script. What the reply holds counts until it is converted, and a long reply loses its
+        /// items on the way.
         /// </summary>
         /// <param name="reply">Reply.</param>
         /// <param name="resp3">Whether the script chose RESP3 with <c>redis.setresp(3)</c>.</param>
-        /// <param name="budget">Pays for the values.</param>
+        /// <param name="state">The script's state. Its budget pays for the values.</param>
+        /// <param name="held">What the command holds. Afterwards it holds nothing.</param>
         /// <returns>Lua value.</returns>
-        internal static LuaValue ToLua(CommandReply reply, bool resp3, LuaBudget budget)
+        internal static LuaValue ToLua(CommandReply reply, bool resp3, LuaState state, ScriptCommandBudget held)
         {
-            budget.Spend(1);
-            switch (RespReplyShape.WireKind(reply, resp3))
-            {
-                case CommandReplyKindEnum.Integer:
-                    return (double)reply.AsInteger();
-                case CommandReplyKindEnum.BulkString:
-                    return Text(RespReplyShape.Text(reply), budget);
-                case CommandReplyKindEnum.SimpleString:
-                    return Single("ok", Text(reply.Bytes!, budget), budget);
-                case CommandReplyKindEnum.Error:
-                    return Single("err", Text(reply.Bytes!, budget), budget);
-                case CommandReplyKindEnum.Null:
-                    return resp3 ? LuaValue.Nil : false;
-                case CommandReplyKindEnum.Boolean:
-                    return reply.Boolean;
-                case CommandReplyKindEnum.Double:
-                    return Single("double", reply.Double, budget);
-                case CommandReplyKindEnum.BigNumber:
-                    return Single("big_number", Text(reply.Bytes!, budget), budget);
-                case CommandReplyKindEnum.Verbatim:
-                    LuaTable verbatim = new LuaTable(0, 2, budget);
-                    verbatim["string"] = Text(reply.Bytes!, budget);
-                    verbatim["format"] = reply.VerbatimFormat!;
-                    return Single("verbatim_string", verbatim, budget);
-                case CommandReplyKindEnum.Map:
-                    LuaTable map = new LuaTable(0, reply.Entries!.Count, budget);
-                    foreach (KeyValuePair<CommandReply, CommandReply> entry in reply.Entries!) Set(map, ToLua(entry.Key, resp3, budget), ToLua(entry.Value, resp3, budget));
-                    return Single("map", map, budget);
-                case CommandReplyKindEnum.Set:
-                    LuaTable set = new LuaTable(0, reply.Items!.Count, budget);
-                    foreach (CommandReply member in reply.Items!) Set(set, ToLua(member, resp3, budget), true);
-                    return Single("set", set, budget);
-                case CommandReplyKindEnum.Array when reply.Kind == CommandReplyKindEnum.Map:
-                    LuaTable pairs = new LuaTable(reply.Entries!.Count * 2, 0, budget);
-                    int position = 1;
-                    foreach (KeyValuePair<CommandReply, CommandReply> entry in reply.Entries!)
-                    {
-                        pairs[position++] = ToLua(entry.Key, resp3, budget);
-                        pairs[position++] = ToLua(entry.Value, resp3, budget);
-                    }
-                    return pairs;
-                default:
-                    return Array(reply.Items!, resp3, budget);
-            }
+            int height = state.Stack.Count;
+            LuaValue value;
+            if (held.HeldBytes >= _LargeBytes && reply.Kind == CommandReplyKindEnum.Array && reply.Items!.Count > 1 && reply.Items is IList<CommandReply> items && !items.IsReadOnly)
+                value = LargeArray(items, resp3, state, held);
+            else value = ToLua(reply, resp3, state);
+            state.Stack.PopUntil(height);
+            held.Drop(Int64.MaxValue);
+            return value;
         }
 
         /// <summary>
@@ -199,30 +167,112 @@ namespace PepperX.Core.Scripting.Host
 
         #region Private-Methods
 
+        private static LuaValue ToLua(CommandReply reply, bool resp3, LuaState state)
+        {
+            LuaBudget budget = state.Budget;
+            budget.Spend(1);
+            switch (RespReplyShape.WireKind(reply, resp3))
+            {
+                case CommandReplyKindEnum.Integer:
+                    return (double)reply.AsInteger();
+                case CommandReplyKindEnum.BulkString:
+                    return Text(RespReplyShape.Text(reply), budget);
+                case CommandReplyKindEnum.SimpleString:
+                    return Single("ok", Text(reply.Bytes!, budget), budget);
+                case CommandReplyKindEnum.Error:
+                    return Single("err", Text(reply.Bytes!, budget), budget);
+                case CommandReplyKindEnum.Null:
+                    return resp3 ? LuaValue.Nil : false;
+                case CommandReplyKindEnum.Boolean:
+                    return reply.Boolean;
+                case CommandReplyKindEnum.Double:
+                    return Single("double", reply.Double, budget);
+                case CommandReplyKindEnum.BigNumber:
+                    return Single("big_number", Text(reply.Bytes!, budget), budget);
+                case CommandReplyKindEnum.Verbatim:
+                    LuaTable verbatim = new LuaTable(0, 2, budget);
+                    verbatim["string"] = Text(reply.Bytes!, budget);
+                    verbatim["format"] = reply.VerbatimFormat!;
+                    return Single("verbatim_string", verbatim, budget);
+                case CommandReplyKindEnum.Map:
+                    LuaTable map = Open(0, reply.Entries!.Count, state);
+                    foreach (KeyValuePair<CommandReply, CommandReply> entry in reply.Entries!)
+                    {
+                        LuaValue key = ToLua(entry.Key, resp3, state);
+                        state.Stack.Push(key);
+                        Set(map, key, ToLua(entry.Value, resp3, state));
+                        state.Stack.Pop();
+                    }
+                    return Single("map", Close(map, state), budget);
+                case CommandReplyKindEnum.Set:
+                    LuaTable set = Open(0, reply.Items!.Count, state);
+                    foreach (CommandReply member in reply.Items!) Set(set, ToLua(member, resp3, state), true);
+                    return Single("set", Close(set, state), budget);
+                case CommandReplyKindEnum.Array when reply.Kind == CommandReplyKindEnum.Map:
+                    LuaTable pairs = Open(reply.Entries!.Count * 2, 0, state);
+                    int position = 1;
+                    foreach (KeyValuePair<CommandReply, CommandReply> entry in reply.Entries!)
+                    {
+                        pairs[position++] = ToLua(entry.Key, resp3, state);
+                        pairs[position++] = ToLua(entry.Value, resp3, state);
+                    }
+                    return Close(pairs, state);
+                default:
+                    IReadOnlyList<CommandReply> items = reply.Items!;
+                    LuaTable table = Open(Capacity(items, resp3), 0, state);
+                    for (int i = 0; i < items.Count; i++)
+                    {
+                        LuaValue value = ToLua(items[i], resp3, state);
+                        if (value.Type != LuaValueType.Nil) table[i + 1] = value;
+                    }
+                    return Close(table, state);
+            }
+        }
+
+        // The items of a reply and their Lua values together would need three times the memory of the values alone.
+        private static LuaTable LargeArray(IList<CommandReply> items, bool resp3, LuaState state, ScriptCommandBudget held)
+        {
+            LuaTable table = Open(Capacity((IReadOnlyList<CommandReply>)items, resp3), 0, state);
+            long share = held.HeldBytes / items.Count;
+            for (int i = 0; i < items.Count; i++)
+            {
+                LuaValue value = ToLua(items[i], resp3, state);
+                if (value.Type != LuaValueType.Nil) table[i + 1] = value;
+                items[i] = CommandReply.Nil;
+                held.Drop(share);
+            }
+            return Close(table, state);
+        }
+
+        // On the Lua stack the budget finds the table, with all it has so far, when it measures the script's memory.
+        private static LuaTable Open(int items, int pairs, LuaState state)
+        {
+            LuaTable table = new LuaTable(items, pairs, state.Budget);
+            state.Stack.Push(table);
+            return table;
+        }
+
+        private static LuaTable Close(LuaTable table, LuaState state)
+        {
+            state.Stack.Pop();
+            return table;
+        }
+
+        private static int Capacity(IReadOnlyList<CommandReply> items, bool resp3)
+        {
+            if (!resp3) return items.Count;
+            foreach (CommandReply item in items)
+            {
+                // Redis adds the items one at a time, so the length of a table that lacks some depends on how it grew.
+                if (item.Kind == CommandReplyKindEnum.Null) return 0;
+            }
+            return items.Count;
+        }
+
         private static LuaValue Text(byte[] bytes, LuaBudget budget)
         {
             budget.ChargeString(bytes.Length);
             return Encoding.Latin1.GetString(bytes);
-        }
-
-        private static LuaTable Array(IReadOnlyList<CommandReply> items, bool resp3, LuaBudget budget)
-        {
-            bool complete = true;
-            if (resp3)
-            {
-                foreach (CommandReply item in items)
-                {
-                    if (item.Kind == CommandReplyKindEnum.Null) complete = false;
-                }
-            }
-            // Redis adds the items one at a time, so the length of a table that lacks some depends on how it grew.
-            LuaTable table = new LuaTable(complete ? items.Count : 0, 0, budget);
-            for (int i = 0; i < items.Count; i++)
-            {
-                LuaValue value = ToLua(items[i], resp3, budget);
-                if (value.Type != LuaValueType.Nil) table[i + 1] = value;
-            }
-            return table;
         }
 
         private static void Set(LuaTable table, LuaValue key, LuaValue value)

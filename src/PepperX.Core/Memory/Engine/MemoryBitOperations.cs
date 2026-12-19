@@ -158,16 +158,21 @@ namespace PepperX.Core.Memory.Engine
             keys.AddRange(request.Sources);
             using (MemoryMultiLock held = await _Core.LockKeysAsync(container, keys, token).ConfigureAwait(false))
             {
-                List<byte[]> sources = new List<byte[]>(request.Sources.Count);
-                for (int i = 0; i < request.Sources.Count; i++)
+                BitOpAccumulator combined = new BitOpAccumulator(request.Operation);
+                foreach (KeyValuePair<string, int> source in BitOpAccumulator.Plan(request.Operation, request.Sources))
                 {
+                    token.ThrowIfCancellationRequested();
                     MemoryEntry? entry;
-                    MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(container, request.Sources[i], out entry);
+                    MemoryStringValue? value = _Core.Lookup<MemoryStringValue>(container, source.Key, out entry);
                     _Core.Accessed(context, entry);
-                    sources.Add(value != null ? MemoryEngineCore.StringBytes(value) : Array.Empty<byte>());
+                    long bytes = CommandBudget.Held;
+                    byte[] content = value != null ? MemoryEngineCore.StringBytes(value) : Array.Empty<byte>();
+                    bytes = CommandBudget.Held - bytes;
+                    combined.Add(content, source.Value);
+                    CommandBudget.Release(bytes);
                 }
 
-                byte[] output = RedisBitOperations.BitOp(request.Operation, sources);
+                byte[] output = combined.Finish();
                 MemoryEntry? destination = _Core.Lookup(container, request.Destination);
                 if (output.Length > 0)
                 {
@@ -295,6 +300,7 @@ namespace PepperX.Core.Memory.Engine
                 // In BYTE units Redis finishes the byte of the last match before stopping.
                 while (bit <= lastBit && (result.Offsets.Count < limit || (!request.BitUnit && (bit & 7) != 0)))
                 {
+                    CommandBudget.Check(bit, token);
                     int b = bytes[bit >> 3];
                     if ((bit & 7) == 0 && b == skip && bit + 7 <= lastBit)
                     {
@@ -302,7 +308,11 @@ namespace PepperX.Core.Memory.Engine
                         continue;
                     }
 
-                    if (((b >> (7 - (int)(bit & 7))) & 1) == want) result.Offsets.Add(bit);
+                    if (((b >> (7 - (int)(bit & 7))) & 1) == want)
+                    {
+                        result.Offsets.Add(bit);
+                        CommandBudget.Grow(result.Offsets.Count, 2 * sizeof(long), token);
+                    }
                     bit++;
                 }
             }

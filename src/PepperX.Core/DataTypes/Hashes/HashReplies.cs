@@ -186,6 +186,12 @@ namespace PepperX.Core.DataTypes.Hashes
         public static CommandReply RandomField(HashRandomFieldRequest request, HashEntriesResult result, ReplyProtocolEnum protocol)
         {
             if (!request.Count.HasValue) return result.Entries.Count > 0 ? CommandReply.Bulk(result.Entries[0].Field) : CommandReply.Nil;
+            if (result.Draws != null)
+            {
+                if (!request.WithValues) return CommandReply.Arr(new CommandReplyList<HashFieldEntry>(result.Draws, 1, static (e, i) => CommandReply.Bulk(e.Field)));
+                if (protocol == ReplyProtocolEnum.Resp3) return CommandReply.Arr(new CommandReplyList<HashFieldEntry>(result.Draws, 1, static (e, i) => CommandReply.Arr(CommandReply.Bulk(e.Field), CommandReply.Bulk(e.Value))));
+                return CommandReply.Arr(new CommandReplyList<HashFieldEntry>(result.Draws, 2, static (e, i) => CommandReply.Bulk(i == 0 ? e.Field : e.Value)));
+            }
             List<CommandReply> items = new List<CommandReply>(result.Entries.Count * 2);
             foreach (HashFieldEntry e in result.Entries)
             {

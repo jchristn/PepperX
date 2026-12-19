@@ -863,6 +863,21 @@ the same distance may come back in a different order when `COUNT` cuts the resul
   (`No longer supported, use FT.SYNUPDATE`).
 - `FT.*` commands publish no keyspace events of their own. `FT.DROPINDEX ... DD` publishes `del` for
   each document it deletes.
+- **Memory mode, in a script or `MULTI`:** `FT.ALTER` and `FT.SYNUPDATE` build the new index beside the old one and put it in
+  place when it is complete. A script that reaches its time limit, or `SCRIPT KILL`, stops them with the index as it was. Both
+  indexes must fit in `maxmemory` while the new one is built; when they do not, the command fails with
+  `OOM command not allowed when used memory > 'maxmemory'.` and the index is as it was. Outside a script a large index is built
+  again in the background, as before.
+- **Durable mode, in a script or `MULTI`:** the `FT` commands that change indexes, aliases, dictionaries, or settings
+  (`FT.CREATE`, `FT.DROPINDEX`, `FT.ALTER`, `FT.ALIASADD`, `FT.ALIASUPDATE`, `FT.ALIASDEL`, `FT.SYNUPDATE`, `FT.DICTADD`,
+  `FT.DICTDEL`, `FT.CONFIG SET`) are refused with
+  `ERR FT.CREATE is not allowed in a script or MULTI in Durable mode: its change cannot be undone with them. Run it on its own`
+  (with the name of the command), and nothing of them is done. They change PostgreSQL in a transaction of their own, or the
+  settings of the node, so a script that stopped or ran again could not undo them. Redis runs them in a script. Send them on
+  their own. In Memory mode they run in a script or `MULTI`, as in Redis, where a script is not undone either.
+- The `FILTER` of an index may use, for one document, 64 MiB plus 16 times the size of the fields that it reads. A document that
+  needs more is not indexed and counts as an indexing failure: `FT.INFO` shows it in `hash_indexing_failures` and
+  `last indexing error`. Redis has no such limit. Only a filter that copies a field many times, such as with `format`, reaches it.
 
 Index types, query syntax, scoring, vector search, Durable consistency, and the full list of
 differences from Redis are in [`SEARCH.md`](SEARCH.md).
@@ -1175,6 +1190,9 @@ Other limits have no setting:
 - In Durable mode one script can lock half as many keys as PostgreSQL has room for (`max_locks_per_transaction` times the sum of
   `max_connections` and `max_prepared_transactions`), and all scripts of a node three quarters. With PostgreSQL's defaults that is
   3,200 and 4,800 keys. A script that wants more is undone and gets an error. Raise `max_locks_per_transaction` for larger scripts.
+- A command that a script calls is stopped while it builds its result, not afterwards: the memory that it needs on the way and its
+  reply count toward `MaxMemoryBytes`, and its loops look at `MaxDurationMs`. A small command can ask for a lot, such as
+  `SRANDMEMBER key -50000000`, `MGET` with one large key many times, or `TS.RANGE ... EMPTY`.
 - A script can log 50 messages with `redis.log`, and all scripts of a node 100 in a second. The log says how many were dropped.
 - `INFO errorstats` counts the error codes that scripts make up, such as `MYERR`, up to 128 different codes. Other codes, and first
   words that are no code (32 characters at most: capital letters, digits, and `_`), are counted as `OTHER`.
@@ -1274,6 +1292,11 @@ Both modes:
 - `SPOP` and `SRANDMEMBER` with a count are O(set size).
 - `SUNIONCARD ... APPROX` counts exactly; Redis estimates.
 - Geo results can differ in the last digit off Linux; equal-distance ties may reorder under `COUNT`.
+- `TS.RANGE`, `TS.REVRANGE`, `TS.MRANGE`, and `TS.MREVRANGE` with `EMPTY` make at most 67,108,864 rows for empty buckets of one
+  series. More is refused with `OOM command not allowed when used memory > 'maxmemory'.`; Redis tries, and runs out of memory.
+  `COUNT` bounds the rows.
+- `SRANDMEMBER`, `HRANDFIELD`, `ZRANDMEMBER`, and `VRANDMEMBER` refuse a count below -1,073,741,823 with `ERR value is out of range`.
+  Redis does that for some of these counts, and stops responding for others.
 - `VSIM` ties may reorder; `NOQUANT` scores may differ by one unit in the last place.
 - `CF.COMPACT` is saved and versioned although Redis flags it read-only.
 - `RESTORE` drops a stream's `IDMP` state and refuses a Top-K decay outside (0, 1].

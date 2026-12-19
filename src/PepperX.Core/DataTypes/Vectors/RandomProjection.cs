@@ -2,6 +2,7 @@ namespace PepperX.Core.DataTypes.Vectors
 {
     using System;
     using System.Buffers.Binary;
+    using PepperX.Core.DataTypes.Engine;
 
     /// <summary>
     /// The dimension reduction of <c>VADD ... REDUCE</c>, exactly as Redis 8.12.1 builds and applies it
@@ -9,7 +10,7 @@ namespace PepperX.Core.DataTypes.Vectors
     /// matrix is not random: entry <c>(i, j)</c> is <c>+1</c> when <c>popcount(i &amp; j)</c> is even and <c>-1</c>
     /// otherwise (a Hadamard sign pattern), scaled by <c>1 / sqrt(input dimension)</c>. It is therefore a pure
     /// function of the two dimensions, the same on every node and in Redis, so PepperX stores only the dimensions
-    /// and rebuilds the matrix when needed. Redis also saves the matrix in its RDB, which
+    /// and computes the entries when needed. Redis also saves the matrix in its RDB, which
     /// <see cref="FromBytes"/> accepts.
     /// </summary>
     public sealed class RandomProjection
@@ -29,23 +30,26 @@ namespace PepperX.Core.DataTypes.Vectors
         /// <summary>
         /// The matrix, row-major, <see cref="OutputDimension"/> rows of <see cref="InputDimension"/> entries.
         /// </summary>
-        public ReadOnlyMemory<float> Matrix => _Matrix;
+        public ReadOnlyMemory<float> Matrix => _Matrix ?? Build();
 
         #endregion
 
         #region Private-Members
 
-        private readonly float[] _Matrix;
+        // Null for a matrix of the formula above, which would take 4 bytes for each pair of an input and an output component.
+        private readonly float[]? _Matrix;
+        private readonly float _Scale;
 
         #endregion
 
         #region Constructors-and-Factories
 
-        private RandomProjection(int input, int output, float[] matrix)
+        private RandomProjection(int input, int output, float[]? matrix)
         {
             InputDimension = input;
             OutputDimension = output;
             _Matrix = matrix;
+            _Scale = (float)(1.0 / Math.Sqrt(input));
         }
 
         /// <summary>
@@ -59,17 +63,7 @@ namespace PepperX.Core.DataTypes.Vectors
             if (inputDimension < 1) throw new ArgumentOutOfRangeException(nameof(inputDimension));
             if (outputDimension < 1 || outputDimension > inputDimension) throw new ArgumentOutOfRangeException(nameof(outputDimension));
 
-            float[] matrix = new float[(long)inputDimension * outputDimension];
-            float scale = (float)(1.0 / Math.Sqrt(inputDimension));
-            for (int i = 0; i < outputDimension; i++)
-            {
-                for (int j = 0; j < inputDimension; j++)
-                {
-                    int value = (System.Numerics.BitOperations.PopCount((uint)(i & j)) % 2 == 0) ? 1 : -1;
-                    matrix[(long)i * inputDimension + j] = value * scale;
-                }
-            }
-            return new RandomProjection(inputDimension, outputDimension, matrix);
+            return new RandomProjection(inputDimension, outputDimension, null);
         }
 
         /// <summary>
@@ -105,9 +99,17 @@ namespace PepperX.Core.DataTypes.Vectors
             float[] output = new float[OutputDimension];
             for (int i = 0; i < OutputDimension; i++)
             {
-                ReadOnlySpan<float> row = _Matrix.AsSpan(i * InputDimension, InputDimension);
+                CommandBudget.Work(InputDimension);
                 float sum = 0.0f;
-                for (int j = 0; j < InputDimension; j++) sum = sum + row[j] * input[j];
+                if (_Matrix == null)
+                {
+                    for (int j = 0; j < input.Length; j++) sum = sum + Entry(i, j) * input[j];
+                }
+                else
+                {
+                    ReadOnlySpan<float> row = _Matrix.AsSpan(i * InputDimension, InputDimension);
+                    for (int j = 0; j < InputDimension; j++) sum = sum + row[j] * input[j];
+                }
                 output[i] = sum;
             }
             return output;
@@ -119,9 +121,31 @@ namespace PepperX.Core.DataTypes.Vectors
         /// <returns>Bytes.</returns>
         public byte[] ToBytes()
         {
-            byte[] bytes = new byte[_Matrix.Length * 4];
-            for (int k = 0; k < _Matrix.Length; k++) BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(k * 4), _Matrix[k]);
+            long length = 4L * InputDimension * OutputDimension;
+            CommandBudget.Hold(length);
+            byte[] bytes = new byte[length];
+            for (int k = 0; k < bytes.Length / 4; k++)
+            {
+                float entry = _Matrix != null ? _Matrix[k] : Entry(k / InputDimension, k % InputDimension);
+                BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(k * 4), entry);
+            }
             return bytes;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private float Entry(int output, int input)
+        {
+            return (System.Numerics.BitOperations.PopCount((uint)(output & input)) & 1) == 0 ? _Scale : -_Scale;
+        }
+
+        private float[] Build()
+        {
+            float[] matrix = new float[(long)InputDimension * OutputDimension];
+            for (int k = 0; k < matrix.Length; k++) matrix[k] = Entry(k / InputDimension, k % InputDimension);
+            return matrix;
         }
 
         #endregion

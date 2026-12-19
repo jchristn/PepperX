@@ -288,7 +288,11 @@ namespace PepperX.Core.Memory
                 if (!_Background.IsCompleted) return _Background;
                 if (_Stop.IsCancellationRequested) return _Background;
                 CancellationToken token = _Stop.Token;
-                _Background = Task.Run(() => RunBackgroundAsync(token), token);
+                // Not under the limits of the command or the script that has written.
+                using (ExecutionContext.SuppressFlow())
+                {
+                    _Background = Task.Run(() => RunBackgroundAsync(token), token);
+                }
                 return _Background;
             }
         }

@@ -1027,6 +1027,7 @@ namespace PepperX.Core.Memory.Engine
         /// <returns>The entry.</returns>
         internal MemoryEntry Insert(MemoryContainer container, string key, MemoryValue value, DateTime? expiresUtc, long reservedBytes = 0)
         {
+            CommandBudget.BeginChange();
             Extent metadata = NewExtent(container, key, value.ValueType, SizeOf(value), expiresUtc);
             MemoryEntry entry = Store.PrepareEntry(metadata, value, 0, reservedBytes, Scope);
             if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
@@ -1051,6 +1052,7 @@ namespace PepperX.Core.Memory.Engine
         /// <returns>The entry.</returns>
         internal MemoryEntry Replace(MemoryContainer container, MemoryEntry? old, string key, MemoryValue value, DateTime? expiresUtc, long reservedBytes = 0, Extent? labelsAndTagsFrom = null)
         {
+            CommandBudget.BeginChange();
             Extent metadata = NewExtent(container, key, value.ValueType, SizeOf(value), expiresUtc);
             if (labelsAndTagsFrom != null)
             {
@@ -1087,6 +1089,7 @@ namespace PepperX.Core.Memory.Engine
         /// <returns>The entry.</returns>
         internal MemoryEntry ReplaceChanged(MemoryContainer container, MemoryEntry old, string key, MemoryValue value, DateTime? expiresUtc)
         {
+            CommandBudget.BeginChange();
             Extent metadata = NewExtent(container, key, value.ValueType, SizeOf(value), expiresUtc);
             Extent prior = old.Metadata;
             if (prior.LabelsIfAny != null) metadata.Labels = new List<string>(prior.LabelsIfAny);
@@ -1114,6 +1117,7 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="value">New value.</param>
         internal void SwapValue(MemoryContainer container, MemoryEntry entry, MemoryValue value)
         {
+            CommandBudget.BeginChange();
             long growth = value.ValueBytes - entry.ChargedValueBytes;
             long reserved = growth > 0 ? Store.ReserveBytes(growth, Scope) : 0;
             long oldSize = entry.Metadata.SizeBytes;
@@ -1221,6 +1225,7 @@ namespace PepperX.Core.Memory.Engine
 
         private bool SettleCore(MemoryContainer container, MemoryEntry entry, long reservedBytes, bool keepEmpty, bool versioned)
         {
+            CommandBudget.BeginChange();
             Store.ApplyEntryDelta(entry, reservedBytes, versioned);
             long oldSize = entry.Metadata.SizeBytes;
             long newSize = SizeOf(entry.Value);
@@ -1244,6 +1249,7 @@ namespace PepperX.Core.Memory.Engine
         /// <returns>True when removed by this call.</returns>
         internal bool Remove(MemoryContainer container, MemoryEntry entry)
         {
+            CommandBudget.BeginChange();
             // A delete without a version ID: in a versioned container it leaves a delete marker (D2).
             return Store.DeleteEntry(container, entry, MemoryRemovalReasonEnum.Deleted);
         }
@@ -1255,6 +1261,7 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="expiresUtc">Expiry, or null.</param>
         internal void SetExpiry(MemoryEntry entry, DateTime? expiresUtc)
         {
+            CommandBudget.BeginChange();
             Store.SetEntryExpiry(entry, expiresUtc);
         }
 
@@ -1301,6 +1308,7 @@ namespace PepperX.Core.Memory.Engine
                     return segment.Array;
             }
 
+            CommandBudget.Hold(payload.Length);
             return payload.ToArray();
         }
 
