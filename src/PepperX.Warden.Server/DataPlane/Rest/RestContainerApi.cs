@@ -290,6 +290,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         {
             ArgumentNullException.ThrowIfNull(result);
             if (result.Outcome == ContainerOperationResultEnum.Denied && result.Decision != null) return _Surface.Denied(state, context, scope, result.Decision);
+            if (result.Error == ContainerProvisioningService.ProtectionNotAllowed) _Surface.RecordDenial(context, scope, result.Message);
             if (result.Container != null) state.Touch(result.Container, result.RespIndex);
             string? nodeBody = result.Backend?.Body;
             if (result.Outcome == ContainerOperationResultEnum.BackendRejected && !String.IsNullOrEmpty(nodeBody))

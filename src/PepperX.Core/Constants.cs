@@ -9,6 +9,11 @@ namespace PepperX.Core
         #region Identity
 
         /// <summary>
+        /// Objects of this size and more are never copied in place of being erasure coded, whatever the policy says, because a write has to hold them in memory to know their size.
+        /// </summary>
+        public const int MaxSmallObjectBytes = 16777216;
+
+        /// <summary>
         /// Product name.
         /// </summary>
         public const string ProductName = "PepperX";
@@ -16,7 +21,7 @@ namespace PepperX.Core
         /// <summary>
         /// Product version.
         /// </summary>
-        public const string ProductVersion = "0.4.0";
+        public const string ProductVersion = "0.5.0";
 
         #endregion
 
@@ -71,6 +76,31 @@ namespace PepperX.Core
         /// Backup identifier prefix.
         /// </summary>
         public const string BackupIdPrefix = "bkp_";
+
+        /// <summary>
+        /// Protection policy identifier prefix.
+        /// </summary>
+        public const string ProtectionPolicyIdPrefix = "pol_";
+
+        /// <summary>
+        /// Storage job identifier prefix.
+        /// </summary>
+        public const string StorageJobIdPrefix = "job_";
+
+        /// <summary>
+        /// Rebalance plan identifier prefix.
+        /// </summary>
+        public const string RebalancePlanIdPrefix = "rbp_";
+
+        /// <summary>
+        /// Rebalance move identifier prefix.
+        /// </summary>
+        public const string RebalanceMoveIdPrefix = "rbm_";
+
+        /// <summary>
+        /// Identifier of the protection policy that exists from the start.
+        /// </summary>
+        public const string DefaultProtectionPolicyId = "pol_default";
 
         /// <summary>
         /// Total length, including prefix, of generated identifiers.

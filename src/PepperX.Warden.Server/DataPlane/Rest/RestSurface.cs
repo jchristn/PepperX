@@ -380,13 +380,22 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// <param name="state">Request state.</param>
         /// <param name="statusCode">The node's status code, or null when not observed.</param>
         /// <exception cref="ArgumentNullException"><paramref name="state"/> is null.</exception>
-        public void AuditVersionDelete(RestRequestState state, int? statusCode)
+        public void AuditAccepted(RestRequestState state, int? statusCode)
         {
             ArgumentNullException.ThrowIfNull(state);
-            RequestContext? context = state.VersionDeleteContext;
             AuditService? audit = Audit;
-            if (context == null || audit == null) return;
+            if (audit == null) return;
             if (statusCode != null && (statusCode.Value < 200 || statusCode.Value >= 300)) return;
+            AuditRecord? accepted = state.AcceptedAudit;
+            if (accepted != null)
+            {
+                state.AcceptedAudit = null;
+                accepted.StatusCode = statusCode;
+                audit.Post(accepted);
+            }
+
+            RequestContext? context = state.VersionDeleteContext;
+            if (context == null) return;
             state.VersionDeleteContext = null;
             AuditRecord record = VersionDeleteAudit.Record(context, context.TenantId, state.Target?.Id, statusCode);
             audit.Post(record);

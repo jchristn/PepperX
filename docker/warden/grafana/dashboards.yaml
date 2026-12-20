@@ -29,8 +29,9 @@ providers:
 
   - name: PepperX
     orgId: 1
+    # No folderUid: the alert rules (provisioning/alerting/pepperx-storage.yaml) are loaded first and create this
+    # folder with an ID of Grafana's choice. With another ID here the dashboards would not load.
     folder: PepperX
-    folderUid: pepperx
     type: file
     disableDeletion: false
     allowUiUpdates: true

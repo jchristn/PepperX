@@ -37,6 +37,8 @@ class ApiError(str, Enum):
     NO_SUCH_VERSION = "NoSuchVersion"
     METHOD_NOT_ALLOWED = "MethodNotAllowed"
     PRECONDITION_FAILED = "PreconditionFailed"
+    STORAGE_UNAVAILABLE = "StorageUnavailable"
+    POLICY_UNSATISFIABLE = "PolicyUnsatisfiable"
 
     @staticmethod
     def parse(value: str | None) -> ApiError:
@@ -269,7 +271,11 @@ class EnumerationQuery:
 
 @dataclass
 class Container:
-    """A container: the top-level scope that holds objects."""
+    """A container: the top-level scope that holds objects.
+
+    ``protection_policy_id`` is the protection policy of its own, or None when it follows the default policy.
+    ``volatile`` says whether its data may live in RAM alone, where a restart loses it.
+    """
 
     id: str = ""
     name: str = ""
@@ -286,6 +292,8 @@ class Container:
     noncurrent_version_count: int = 0
     noncurrent_bytes: int = 0
     delete_marker_count: int = 0
+    protection_policy_id: str | None = None
+    volatile: bool = False
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> Container:
@@ -306,6 +314,8 @@ class Container:
             noncurrent_version_count=data.get("NoncurrentVersionCount", 0),
             noncurrent_bytes=data.get("NoncurrentBytes", 0),
             delete_marker_count=data.get("DeleteMarkerCount", 0),
+            protection_policy_id=data.get("ProtectionPolicyId"),
+            volatile=data.get("Volatile", False),
         )
 
 
@@ -739,6 +749,8 @@ class Statistics:
     containers: list[ContainerStatistics] = field(default_factory=list)
     storage_total_bytes: int = 0
     storage_free_bytes: int = 0
+    storage_raw_total_bytes: int = 0
+    storage_raw_free_bytes: int = 0
     database_size_bytes: int = 0
     nodes: list[Node] = field(default_factory=list)
     mode: ServerMode = ServerMode.DURABLE
@@ -768,6 +780,8 @@ class Statistics:
             ],
             storage_total_bytes=data.get("StorageTotalBytes", 0),
             storage_free_bytes=data.get("StorageFreeBytes", 0),
+            storage_raw_total_bytes=data.get("StorageRawTotalBytes", 0),
+            storage_raw_free_bytes=data.get("StorageRawFreeBytes", 0),
             database_size_bytes=data.get("DatabaseSizeBytes", 0),
             nodes=[Node.from_wire(n) for n in (data.get("Nodes") or [])],
             mode=_parse_mode(data.get("Mode")),
@@ -1303,13 +1317,169 @@ class ScriptingSettings:
 
 
 @dataclass
+class DistributedStorageSettings:
+    """The ``Distributed`` block of the settings response: how the controller that answered stores data on storage
+    nodes. ``seeds`` is empty when the controller runs a storage node itself; the cluster key is never shown."""
+
+    seeds: list[str] = field(default_factory=list)
+    cluster_key_set: bool = False
+    ca_certificate_file: str | None = None
+    write_timeout_ms: int = 0
+    hedge_after_ms: int = 0
+    storage_node_health_interval_seconds: int = 0
+    storage_node_suspect_after_seconds: int = 0
+    storage_node_down_after_seconds: int = 0
+    repair_delay_seconds: int = 0
+    repair_concurrency: int = 0
+    repair_bytes_per_second: int = 0
+    orphan_grace_seconds: int = 0
+    rebalance_tolerance_percent: int = 0
+    volume_error_limit: int = 0
+    run_background_jobs: bool = False
+    scrub_interval_hours: int = 0
+    scrub_bytes_per_second: int = 0
+    in_process_volumes: list[str] = field(default_factory=list)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> DistributedStorageSettings:
+        """Build from the server's JSON representation."""
+        return DistributedStorageSettings(
+            seeds=list(data.get("Seeds") or []),
+            cluster_key_set=data.get("ClusterKeySet", False),
+            ca_certificate_file=data.get("CaCertificateFile"),
+            write_timeout_ms=data.get("WriteTimeoutMs", 0),
+            hedge_after_ms=data.get("HedgeAfterMs", 0),
+            storage_node_health_interval_seconds=data.get("StorageNodeHealthIntervalSeconds", 0),
+            storage_node_suspect_after_seconds=data.get("StorageNodeSuspectAfterSeconds", 0),
+            storage_node_down_after_seconds=data.get("StorageNodeDownAfterSeconds", 0),
+            repair_delay_seconds=data.get("RepairDelaySeconds", 0),
+            repair_concurrency=data.get("RepairConcurrency", 0),
+            repair_bytes_per_second=data.get("RepairBytesPerSecond", 0),
+            orphan_grace_seconds=data.get("OrphanGraceSeconds", 0),
+            rebalance_tolerance_percent=data.get("RebalanceTolerancePercent", 0),
+            volume_error_limit=data.get("VolumeErrorLimit", 0),
+            run_background_jobs=data.get("RunBackgroundJobs", False),
+            scrub_interval_hours=data.get("ScrubIntervalHours", 0),
+            scrub_bytes_per_second=data.get("ScrubBytesPerSecond", 0),
+            in_process_volumes=list(data.get("InProcessVolumes") or []),
+        )
+
+
+class SettingsState(str, Enum):
+    """Whether a controller or a storage node uses the settings of the cluster.
+
+    - ``APPLIED``: It uses them.
+    - ``PENDING``: It does not use the latest revision yet.
+    - ``FAILED``: It could not apply them and keeps its own values. It tries again.
+    - ``OFFLINE``: It does not answer. It gets them when it returns.
+    """
+
+    APPLIED = "Applied"
+    PENDING = "Pending"
+    FAILED = "Failed"
+    OFFLINE = "Offline"
+
+
+@dataclass
+class ControllerSettingsState:
+    """A controller and the settings of the cluster.
+
+    - ``node_id``: Identifier of the controller.
+    - ``hostname``: Its host name.
+    - ``state``: Whether it uses the latest revision. A state that the SDK does not know stays its string.
+    - ``restart_required``: Settings, by their path in the settings file, that it uses only after its next start.
+    - ``error``: Why it could not apply them, with the state ``FAILED``. None otherwise.
+    """
+
+    node_id: str = ""
+    hostname: str = ""
+    state: SettingsState | str = SettingsState.PENDING
+    restart_required: list[str] = field(default_factory=list)
+    error: str | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> ControllerSettingsState:
+        """Build from the server's JSON representation."""
+        return ControllerSettingsState(
+            node_id=data.get("NodeId", ""),
+            hostname=data.get("Hostname", ""),
+            state=_parse_lenient(SettingsState, data.get("State")) or SettingsState.PENDING,
+            restart_required=list(data.get("RestartRequired") or []),
+            error=data.get("Error"),
+        )
+
+
+@dataclass
+class StorageNodeSettingsState:
+    """A separate storage node and the settings of the cluster that concern storage nodes.
+
+    - ``storage_node_id``: Identifier of the storage node.
+    - ``hostname``: Its host name.
+    - ``state``: Whether it uses them. A state that the SDK does not know stays its string.
+    - ``error``: Why it did not take them, with the state ``FAILED``. None otherwise.
+    """
+
+    storage_node_id: str = ""
+    hostname: str = ""
+    state: SettingsState | str = SettingsState.PENDING
+    error: str | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> StorageNodeSettingsState:
+        """Build from the server's JSON representation."""
+        return StorageNodeSettingsState(
+            storage_node_id=data.get("StorageNodeId", ""),
+            hostname=data.get("Hostname", ""),
+            state=_parse_lenient(SettingsState, data.get("State")) or SettingsState.PENDING,
+            error=data.get("Error"),
+        )
+
+
+@dataclass
+class ClusterSettings:
+    """The settings that have one value for the whole cluster, and which controllers and storage nodes use them
+    (``GET /v1.0/admin/settings/cluster``).
+
+    - ``revision``: Grows by one with every change. 0 when nothing was ever set for the cluster.
+    - ``settings``: Values by setting name, as the server spells it (``DistributedRepairConcurrency``).
+    - ``updated_utc``: When they last changed. None when nothing was ever set.
+    - ``updated_by``: Controller that took the last change. None when nothing was ever set.
+    - ``controllers``: The controllers.
+    - ``storage_nodes``: The separate storage nodes, when the interval or the speed of scrubbing is set. Those are the
+      only settings that they get.
+    """
+
+    revision: int = 0
+    settings: dict[str, Any] = field(default_factory=dict)
+    updated_utc: datetime | None = None
+    updated_by: str | None = None
+    controllers: list[ControllerSettingsState] = field(default_factory=list)
+    storage_nodes: list[StorageNodeSettingsState] = field(default_factory=list)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> ClusterSettings:
+        """Build from the server's JSON representation."""
+        return ClusterSettings(
+            revision=data.get("Revision", 0),
+            settings=dict(data.get("Settings") or {}),
+            updated_utc=_parse_optional_datetime(data.get("UpdatedUtc")),
+            updated_by=data.get("UpdatedBy"),
+            controllers=[ControllerSettingsState.from_wire(c) for c in (data.get("Controllers") or [])],
+            storage_nodes=[StorageNodeSettingsState.from_wire(n) for n in (data.get("StorageNodes") or [])],
+        )
+
+
+@dataclass
 class ServerSettings:
     """Node settings from ``GET`` and ``PUT /v1.0/admin/settings``.
 
     ``mode`` is the mode in the settings file, which applies at the next start. After an update,
     ``applied_live`` names the settings that took effect at once (by settings-file path, for example
     ``Storage.Memory.EvictionPolicy``), ``restart_required`` the ones that wait for the next start, and
-    ``warnings`` carries only mode-switch data-loss notices.
+    ``warnings`` carries only mode-switch data-loss notices. ``set_for_cluster`` names the settings that have
+    one value for the whole cluster, as the server spells them; this controller alone cannot change them.
+    ``cluster`` has those settings, and which controllers use them, after ``update_cluster_settings``, and is
+    None otherwise.
     """
 
     protocols: list[ProtocolSettings] = field(default_factory=list)
@@ -1333,10 +1503,13 @@ class ServerSettings:
     structured_values: StructuredValueSettings = field(default_factory=StructuredValueSettings)
     resp_data_types: RespDataTypeSettings = field(default_factory=RespDataTypeSettings)
     scripting: ScriptingSettings = field(default_factory=ScriptingSettings)
+    distributed: DistributedStorageSettings = field(default_factory=DistributedStorageSettings)
     analytics: AnalyticsSettings = field(default_factory=AnalyticsSettings)
     applied_live: list[str] = field(default_factory=list)
     restart_required: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    set_for_cluster: list[str] = field(default_factory=list)
+    cluster: ClusterSettings | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ServerSettings:
@@ -1363,10 +1536,13 @@ class ServerSettings:
             structured_values=StructuredValueSettings.from_wire(data.get("StructuredValues") or {}),
             resp_data_types=RespDataTypeSettings.from_wire(data.get("RespDataTypes") or {}),
             scripting=ScriptingSettings.from_wire(data.get("Scripting") or {}),
+            distributed=DistributedStorageSettings.from_wire(data.get("Distributed") or {}),
             analytics=AnalyticsSettings.from_wire(data.get("Analytics")),
             applied_live=list(data.get("AppliedLive") or []),
             restart_required=list(data.get("RestartRequired") or []),
             warnings=list(data.get("Warnings") or []),
+            set_for_cluster=list(data.get("SetForCluster") or []),
+            cluster=ClusterSettings.from_wire(data["Cluster"]) if data.get("Cluster") else None,
         )
 
 
@@ -1411,6 +1587,21 @@ _SETTINGS_UPDATE_FIELDS = {
     "scripting_allow_on_command_interface": "ScriptingAllowOnCommandInterface",
     "scripting_allow_on_mcp": "ScriptingAllowOnMcp",
     "scripting_shared_path_enabled": "ScriptingSharedPathEnabled",
+    "distributed_seeds": "DistributedSeeds",
+    "distributed_write_timeout_ms": "DistributedWriteTimeoutMs",
+    "distributed_hedge_after_ms": "DistributedHedgeAfterMs",
+    "distributed_storage_node_health_interval_seconds": "DistributedStorageNodeHealthIntervalSeconds",
+    "distributed_storage_node_suspect_after_seconds": "DistributedStorageNodeSuspectAfterSeconds",
+    "distributed_storage_node_down_after_seconds": "DistributedStorageNodeDownAfterSeconds",
+    "distributed_repair_delay_seconds": "DistributedRepairDelaySeconds",
+    "distributed_repair_concurrency": "DistributedRepairConcurrency",
+    "distributed_repair_bytes_per_second": "DistributedRepairBytesPerSecond",
+    "distributed_orphan_grace_seconds": "DistributedOrphanGraceSeconds",
+    "distributed_rebalance_tolerance_percent": "DistributedRebalanceTolerancePercent",
+    "distributed_volume_error_limit": "DistributedVolumeErrorLimit",
+    "distributed_run_background_jobs": "DistributedRunBackgroundJobs",
+    "distributed_scrub_interval_hours": "DistributedScrubIntervalHours",
+    "distributed_scrub_bytes_per_second": "DistributedScrubBytesPerSecond",
     **ANALYTICS_SETTINGS_UPDATE_FIELDS,
 }
 
@@ -1463,6 +1654,22 @@ class SettingsUpdateRequest:
     scripting_allow_on_command_interface: bool | None = None
     scripting_allow_on_mcp: bool | None = None
     scripting_shared_path_enabled: bool | None = None
+    # Distributed storage: the flat Distributed* fields of the settings API.
+    distributed_seeds: list[str] | None = None
+    distributed_write_timeout_ms: int | None = None
+    distributed_hedge_after_ms: int | None = None
+    distributed_storage_node_health_interval_seconds: int | None = None
+    distributed_storage_node_suspect_after_seconds: int | None = None
+    distributed_storage_node_down_after_seconds: int | None = None
+    distributed_repair_delay_seconds: int | None = None
+    distributed_repair_concurrency: int | None = None
+    distributed_repair_bytes_per_second: int | None = None
+    distributed_orphan_grace_seconds: int | None = None
+    distributed_rebalance_tolerance_percent: int | None = None
+    distributed_volume_error_limit: int | None = None
+    distributed_run_background_jobs: bool | None = None
+    distributed_scrub_interval_hours: int | None = None
+    distributed_scrub_bytes_per_second: int | None = None
     # Analytics (M25.8): the flat Analytics* fields of the settings API.
     analytics_enabled: bool | None = None
     analytics_flush_interval_seconds: int | None = None
@@ -1769,3 +1976,1401 @@ class RestoreVersionResult:
             source_version_id=data.get("SourceVersionId") or NULL_VERSION_ID,
             version_id=data.get("VersionId") or NULL_VERSION_ID,
         )
+
+
+# ---------------------------------------------------------------- storage administration
+
+
+class NodeRole(str, Enum):
+    """What a member of the cluster does."""
+
+    # Serves clients and owns no data.
+    CONTROLLER = "Controller"
+    # Keeps shards.
+    STORAGE_NODE = "StorageNode"
+
+
+class StorageNodeState(str, Enum):
+    """State of a storage node. When several apply, the one that says most about the data wins: Retired, Drained,
+    Down, Suspect, Draining, Healthy."""
+
+    # It answers, and takes new shards.
+    HEALTHY = "Healthy"
+    # It has not answered for a short time. Nothing is written to it, and reads prefer others.
+    SUSPECT = "Suspect"
+    # It has not answered for longer. Its shards count as unavailable, and are rebuilt elsewhere after a delay.
+    DOWN = "Down"
+    # Its shards are moving to other storage nodes. It takes no new ones.
+    DRAINING = "Draining"
+    # It holds no shards and can be retired.
+    DRAINED = "Drained"
+    # It left the cluster for good.
+    RETIRED = "Retired"
+
+
+class StorageVolumeState(str, Enum):
+    """What an operator wants of a volume."""
+
+    # It takes new shards.
+    ACTIVE = "Active"
+    # Its shards are moving to other volumes. It takes no new ones.
+    DRAINING = "Draining"
+    # It holds no shards and can be retired.
+    DRAINED = "Drained"
+    # It is no longer used.
+    RETIRED = "Retired"
+
+
+class VolumeHealth(str, Enum):
+    """Whether a volume can be used."""
+
+    # Reads and writes work.
+    HEALTHY = "Healthy"
+    # A write failed. The volume still serves reads.
+    READ_ONLY = "ReadOnly"
+    # The volume cannot be used.
+    FAILED = "Failed"
+
+
+class StorageBackend(str, Enum):
+    """Where a storage node keeps its shards."""
+
+    # Files on the node's volumes, flushed before a write is confirmed.
+    DISK = "Disk"
+    # Process memory. Everything is lost when the process ends.
+    MEMORY = "Memory"
+
+
+class ProtectionScheme(str, Enum):
+    """How a protection policy keeps extents safe."""
+
+    # Whole copies.
+    REPLICATION = "Replication"
+    # Data shards and parity shards.
+    ERASURE_CODING = "ErasureCoding"
+
+
+class FailureDomainLevel(str, Enum):
+    """What two shards of an extent never share."""
+
+    # A zone.
+    ZONE = "Zone"
+    # A rack.
+    RACK = "Rack"
+    # A host.
+    HOST = "Host"
+
+
+class StorageHealthStatus(str, Enum):
+    """Whether the data is safe."""
+
+    # Every extent has all its shards.
+    HEALTHY = "Healthy"
+    # An extent misses a shard and can still lose one, or a storage node or volume does not work.
+    DEGRADED = "Degraded"
+    # An extent that should survive a loss no longer can.
+    AT_RISK = "AtRisk"
+    # An extent cannot be read.
+    UNAVAILABLE = "Unavailable"
+
+
+class StorageJobKind(str, Enum):
+    """What a storage job does."""
+
+    # Rebuilds shards that are missing, damaged, or on a storage node that is down.
+    REPAIR = "Repair"
+    # Moves every shard off a storage node or volume.
+    DRAIN = "Drain"
+    # Rewrites extents with the protection policy their container has now.
+    REPROTECT = "Reprotect"
+    # Moves shards from full volumes to empty ones.
+    REBALANCE = "Rebalance"
+    # Deletes files that no database row names.
+    ORPHAN_PURGE = "OrphanPurge"
+
+
+class StorageJobState(str, Enum):
+    """State of a storage job."""
+
+    # It waits for a controller.
+    QUEUED = "Queued"
+    # A controller works on it.
+    RUNNING = "Running"
+    # It is done.
+    COMPLETED = "Completed"
+    # It gave up. It can be retried.
+    FAILED = "Failed"
+    # An operator stopped it.
+    CANCELLED = "Cancelled"
+
+
+class StorageJobReason(str, Enum):
+    """Why a storage job exists."""
+
+    # A storage node or volume is gone.
+    STORAGE_NODE_DOWN = "StorageNodeDown"
+    # A write landed on fewer storage nodes than its policy asks for.
+    DEGRADED_WRITE = "DegradedWrite"
+    # A checksum failed.
+    CORRUPT_SHARD = "CorruptShard"
+    # A storage node does not have a shard that it should have.
+    MISSING_SHARD = "MissingShard"
+    # An operator asked for it.
+    OPERATOR_REQUEST = "OperatorRequest"
+
+
+class RebalancePlanState(str, Enum):
+    """State of a rebalance plan."""
+
+    # Its moves are being worked out.
+    PLANNING = "Planning"
+    # Its moves are known, and none has started.
+    READY = "Ready"
+    # Shards are moving.
+    RUNNING = "Running"
+    # An operator paused it.
+    PAUSED = "Paused"
+    # Every move has been tried.
+    COMPLETED = "Completed"
+    # An operator stopped it.
+    CANCELLED = "Cancelled"
+    # It could not be planned, or it gave up.
+    FAILED = "Failed"
+
+
+class RebalanceMoveState(str, Enum):
+    """State of one move of a rebalance plan."""
+
+    # It waits.
+    PENDING = "Pending"
+    # The shard is being copied.
+    RUNNING = "Running"
+    # The shard has moved.
+    COMPLETED = "Completed"
+    # The shard stayed where it was.
+    FAILED = "Failed"
+    # The extent changed or went away before its turn.
+    SKIPPED = "Skipped"
+
+
+class ClusterKeyMatch(str, Enum):
+    """Which cluster key a request was signed with."""
+
+    # The current key.
+    CURRENT = "Current"
+    # The previous key, during a rotation.
+    PREVIOUS = "Previous"
+
+
+@dataclass
+class FailureDomain:
+    """Where a storage node is. Shards of one extent go to different domains, so that one failure takes at most one
+    of them.
+
+    - ``zone``: Zone, such as a data center or an availability zone.
+    - ``rack``: Rack within the zone.
+    - ``host``: Machine. None means the host name of the operating system.
+    """
+
+    zone: str = ""
+    rack: str = ""
+    host: str | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FailureDomain:
+        """Build from the server's JSON representation."""
+        return FailureDomain(
+            zone=data.get("Zone", ""),
+            rack=data.get("Rack", ""),
+            host=data.get("Host"),
+        )
+
+
+@dataclass
+class StorageNode:
+    """A storage node as the cluster knows it.
+
+    - ``id``: Identifier, prefix ``stn_``. The storage node keeps it in the labels of its volumes.
+    - ``hostname``: Host name that the storage node reports.
+    - ``address``: Where controllers reach it. in-process when it runs inside a controller.
+    - ``is_in_process``: Whether it runs inside a controller.
+    - ``backend``: Where it keeps shards.
+    - ``version``: Version of its software.
+    - ``protocol_version``: Version of the protocol that it speaks.
+    - ``failure_domain``: Where it is.
+    - ``state``: State.
+    - ``repair_starts_utc``: When the shards of a storage node that is down start to be rebuilt. None while it is not
+      down.
+    - ``repair_started_utc``: When that rebuild started. None while it has not.
+    - ``cluster_key_match``: Which of its cluster keys the controllers use.
+    - ``last_seen_utc``: When a controller last had an answer from it.
+    - ``last_error``: Why it does not answer, or why it is not used.
+    - ``last_error_code``: Why, as a code: the error that the storage node gave, or Unavailable.
+    - ``drain_job_id``: The job that empties it.
+    - ``volume_count``: Volumes that it has.
+    - ``shard_count``: Shards that it holds.
+    - ``total_bytes``: Size of its volumes.
+    - ``used_bytes``: Bytes in use on them.
+    - ``free_bytes``: Bytes that shards can still take.
+    - ``error_count``: Damaged and unreadable shards found on it.
+    - ``created_utc``: When the cluster first saw it.
+    - ``last_update_utc``: When this record last changed.
+    """
+
+    id: str = ""
+    hostname: str = ""
+    address: str = ""
+    is_in_process: bool = False
+    backend: StorageBackend = StorageBackend.DISK
+    version: str = ""
+    protocol_version: str = ""
+    failure_domain: FailureDomain = field(default_factory=FailureDomain)
+    state: StorageNodeState = StorageNodeState.HEALTHY
+    repair_starts_utc: datetime | None = None
+    repair_started_utc: datetime | None = None
+    cluster_key_match: ClusterKeyMatch = ClusterKeyMatch.CURRENT
+    last_seen_utc: datetime | None = None
+    last_error: str | None = None
+    last_error_code: str | None = None
+    drain_job_id: str | None = None
+    volume_count: int = 0
+    shard_count: int = 0
+    total_bytes: int = 0
+    used_bytes: int = 0
+    free_bytes: int = 0
+    error_count: int = 0
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> StorageNode:
+        """Build from the server's JSON representation."""
+        return StorageNode(
+            id=data.get("Id", ""),
+            hostname=data.get("Hostname", ""),
+            address=data.get("Address", ""),
+            is_in_process=data.get("IsInProcess", False),
+            backend=_parse_lenient(StorageBackend, data.get("Backend")) or StorageBackend.DISK,
+            version=data.get("Version", ""),
+            protocol_version=data.get("ProtocolVersion", ""),
+            failure_domain=FailureDomain.from_wire(data.get("FailureDomain") or {}),
+            state=_parse_lenient(StorageNodeState, data.get("State")) or StorageNodeState.HEALTHY,
+            repair_starts_utc=_parse_optional_datetime(data.get("RepairStartsUtc")),
+            repair_started_utc=_parse_optional_datetime(data.get("RepairStartedUtc")),
+            cluster_key_match=_parse_lenient(ClusterKeyMatch, data.get("ClusterKeyMatch")) or ClusterKeyMatch.CURRENT,
+            last_seen_utc=_parse_optional_datetime(data.get("LastSeenUtc")),
+            last_error=data.get("LastError"),
+            last_error_code=data.get("LastErrorCode"),
+            drain_job_id=data.get("DrainJobId"),
+            volume_count=data.get("VolumeCount", 0),
+            shard_count=data.get("ShardCount", 0),
+            total_bytes=data.get("TotalBytes", 0),
+            used_bytes=data.get("UsedBytes", 0),
+            free_bytes=data.get("FreeBytes", 0),
+            error_count=data.get("ErrorCount", 0),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+        )
+
+
+@dataclass
+class StorageVolume:
+    """A volume of a storage node as the cluster knows it.
+
+    - ``id``: Identifier, prefix ``vol_``.
+    - ``storage_node_id``: The storage node that has it.
+    - ``path``: Directory on the storage node.
+    - ``state``: What an operator wants of it.
+    - ``drained_by_errors``: Whether it was drained because it had too many errors, and not by an operator.
+    - ``health``: What the storage node last said about it.
+    - ``last_error``: Why it is not healthy.
+    - ``drain_job_id``: The job that empties it.
+    - ``shard_count``: Shards that it holds.
+    - ``total_bytes``: Size.
+    - ``used_bytes``: Bytes in use.
+    - ``free_bytes``: Bytes that shards can still take.
+    - ``reserved_bytes``: Bytes that shards never take.
+    - ``fill_percent``: Share of the size that is in use.
+    - ``error_count``: Damaged and unreadable shards found on it.
+    - ``last_scrub_completed_utc``: When all its shards were last read.
+    - ``scrub_bytes_verified``: Bytes read by the scrub in progress or the last one.
+    - ``scrub_bytes_total``: Bytes that the scrub reads in all.
+    - ``created_utc``: When the cluster first saw it.
+    - ``last_update_utc``: When this record last changed.
+    """
+
+    id: str = ""
+    storage_node_id: str = ""
+    path: str = ""
+    state: StorageVolumeState = StorageVolumeState.ACTIVE
+    drained_by_errors: bool = False
+    health: VolumeHealth = VolumeHealth.HEALTHY
+    last_error: str | None = None
+    drain_job_id: str | None = None
+    shard_count: int = 0
+    total_bytes: int = 0
+    used_bytes: int = 0
+    free_bytes: int = 0
+    reserved_bytes: int = 0
+    fill_percent: float = 0.0
+    error_count: int = 0
+    last_scrub_completed_utc: datetime | None = None
+    scrub_bytes_verified: int = 0
+    scrub_bytes_total: int = 0
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> StorageVolume:
+        """Build from the server's JSON representation."""
+        return StorageVolume(
+            id=data.get("Id", ""),
+            storage_node_id=data.get("StorageNodeId", ""),
+            path=data.get("Path", ""),
+            state=_parse_lenient(StorageVolumeState, data.get("State")) or StorageVolumeState.ACTIVE,
+            drained_by_errors=data.get("DrainedByErrors", False),
+            health=_parse_lenient(VolumeHealth, data.get("Health")) or VolumeHealth.HEALTHY,
+            last_error=data.get("LastError"),
+            drain_job_id=data.get("DrainJobId"),
+            shard_count=data.get("ShardCount", 0),
+            total_bytes=data.get("TotalBytes", 0),
+            used_bytes=data.get("UsedBytes", 0),
+            free_bytes=data.get("FreeBytes", 0),
+            reserved_bytes=data.get("ReservedBytes", 0),
+            fill_percent=data.get("FillPercent", 0.0),
+            error_count=data.get("ErrorCount", 0),
+            last_scrub_completed_utc=_parse_optional_datetime(data.get("LastScrubCompletedUtc")),
+            scrub_bytes_verified=data.get("ScrubBytesVerified", 0),
+            scrub_bytes_total=data.get("ScrubBytesTotal", 0),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+        )
+
+
+@dataclass
+class ClusterControllerInfo:
+    """What only a controller has to say about itself.
+
+    - ``started_utc``: When it started.
+    - ``heartbeat_age_seconds``: Time since its last sign of life.
+    - ``run_background_jobs``: Whether it takes part in repair, drains, and rebalancing.
+    - ``protocols``: Protocols that it listens on.
+    - ``in_process_storage_node_id``: Storage node that it runs itself, or None.
+    - ``storage_settings``: The settings for storage nodes and repair that it uses, by name. They should be the same on
+      every controller.
+    """
+
+    started_utc: datetime = field(default_factory=lambda: datetime.min)
+    heartbeat_age_seconds: float = 0.0
+    run_background_jobs: bool = False
+    protocols: list[str] = field(default_factory=list)
+    in_process_storage_node_id: str | None = None
+    storage_settings: dict[str, int] = field(default_factory=dict)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> ClusterControllerInfo:
+        """Build from the server's JSON representation."""
+        return ClusterControllerInfo(
+            started_utc=_parse_datetime(data.get("StartedUtc")),
+            heartbeat_age_seconds=data.get("HeartbeatAgeSeconds", 0.0),
+            run_background_jobs=data.get("RunBackgroundJobs", False),
+            protocols=data.get("Protocols") or [],
+            in_process_storage_node_id=data.get("InProcessStorageNodeId"),
+            storage_settings=data.get("StorageSettings") or {},
+        )
+
+
+@dataclass
+class ClusterMember:
+    """A member of the cluster: a controller, which serves clients, or a storage node, which holds their data.
+
+    - ``id``: Identifier.
+    - ``role``: What it does.
+    - ``hostname``: Name of its host.
+    - ``version``: Software version.
+    - ``is_healthy``: Whether it was heard of lately. A storage node that is being drained is healthy.
+    - ``last_seen_utc``: When it was last heard of.
+    - ``created_utc``: When it joined.
+    - ``controller``: With a controller: more about it.
+    - ``storage_node``: With a storage node: its record.
+    """
+
+    id: str = ""
+    role: NodeRole = NodeRole.CONTROLLER
+    hostname: str = ""
+    version: str = ""
+    is_healthy: bool = True
+    last_seen_utc: datetime | None = None
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    controller: ClusterControllerInfo | None = None
+    storage_node: StorageNode | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> ClusterMember:
+        """Build from the server's JSON representation."""
+        return ClusterMember(
+            id=data.get("Id", ""),
+            role=_parse_lenient(NodeRole, data.get("Role")) or NodeRole.CONTROLLER,
+            hostname=data.get("Hostname", ""),
+            version=data.get("Version", ""),
+            is_healthy=data.get("IsHealthy", True),
+            last_seen_utc=_parse_optional_datetime(data.get("LastSeenUtc")),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            controller=ClusterControllerInfo.from_wire(data["Controller"]) if data.get("Controller") else None,
+            storage_node=StorageNode.from_wire(data["StorageNode"]) if data.get("StorageNode") else None,
+        )
+
+
+@dataclass
+class StorageHealthNodes:
+    """Storage nodes by state.
+
+    - ``total``: All but the retired ones.
+    - ``healthy``: Those that work.
+    - ``suspect``: Those that have not answered for a short time.
+    - ``down``: Those that are down.
+    - ``draining``: Those that are being emptied, or are empty.
+    """
+
+    total: int = 0
+    healthy: int = 0
+    suspect: int = 0
+    down: int = 0
+    draining: int = 0
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> StorageHealthNodes:
+        """Build from the server's JSON representation."""
+        return StorageHealthNodes(
+            total=data.get("Total", 0),
+            healthy=data.get("Healthy", 0),
+            suspect=data.get("Suspect", 0),
+            down=data.get("Down", 0),
+            draining=data.get("Draining", 0),
+        )
+
+
+@dataclass
+class StorageHealthExtents:
+    """Extents by how safe they are. The classes do not overlap.
+
+    - ``total``: All extents, those of the system included.
+    - ``fully_protected``: Extents with all their shards.
+    - ``degraded``: Extents that miss a shard and can still lose one.
+    - ``at_risk``: Extents that should survive a loss and no longer can.
+    - ``unavailable``: Extents that cannot be read now.
+    - ``single_copy``: Extents that are kept once, because their policy says so.
+    - ``older_layout``: Extents that were written with another policy, or another version of it, than their container
+      has now.
+    - ``degraded_bytes``: Size of the extents that are not fully protected.
+    - ``at_risk_bytes``: Size of the extents at risk.
+    - ``unavailable_bytes``: Size of the extents that cannot be read.
+    - ``lost``, ``lost_bytes``: Those of the unavailable extents that no storage node can bring back.
+    - ``pending_shard_deletes``: Shards that wait to be removed from their storage nodes.
+    - ``corrupt_shards``: Shards found damaged and not repaired yet.
+    """
+
+    total: int = 0
+    fully_protected: int = 0
+    degraded: int = 0
+    at_risk: int = 0
+    unavailable: int = 0
+    single_copy: int = 0
+    older_layout: int = 0
+    degraded_bytes: int = 0
+    at_risk_bytes: int = 0
+    unavailable_bytes: int = 0
+    lost: int = 0
+    lost_bytes: int = 0
+    pending_shard_deletes: int = 0
+    corrupt_shards: int = 0
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> StorageHealthExtents:
+        """Build from the server's JSON representation."""
+        return StorageHealthExtents(
+            total=data.get("Total", 0),
+            fully_protected=data.get("FullyProtected", 0),
+            degraded=data.get("Degraded", 0),
+            at_risk=data.get("AtRisk", 0),
+            unavailable=data.get("Unavailable", 0),
+            single_copy=data.get("SingleCopy", 0),
+            older_layout=data.get("OlderLayout", 0),
+            degraded_bytes=data.get("DegradedBytes", 0),
+            at_risk_bytes=data.get("AtRiskBytes", 0),
+            unavailable_bytes=data.get("UnavailableBytes", 0),
+            lost=data.get("Lost", 0),
+            lost_bytes=data.get("LostBytes", 0),
+            pending_shard_deletes=data.get("PendingShardDeletes", 0),
+            corrupt_shards=data.get("CorruptShards", 0),
+        )
+
+
+@dataclass
+class StorageHealthRepair:
+    """What is being rebuilt.
+
+    - ``starts_utc``: When the shards of a storage node that is down start to be rebuilt.
+    - ``paused_reason``: Why nothing is rebuilt automatically.
+    - ``blocked_reason``: Why extents that miss a shard cannot be repaired now, as a code: PolicyUnsatisfiable,
+      InsufficientStorage, SourceUnavailable, or the last error.
+    - ``blocked_context``: Numbers that belong to PolicyUnsatisfiable: PolicyName, FailureDomainLevel,
+      RequiredDomains, AvailableDomains.
+    - ``active_jobs``: Extents being repaired now.
+    - ``extents_remaining``: Extents that miss a shard.
+    - ``bytes_remaining``: Size of those extents.
+    - ``bytes_per_second``: Bytes repaired per second, over the last minute.
+    - ``estimated_completion_utc``: When the repair ends at that rate.
+    """
+
+    starts_utc: datetime | None = None
+    paused_reason: str | None = None
+    blocked_reason: str | None = None
+    blocked_context: dict[str, Any] | None = None
+    active_jobs: int = 0
+    extents_remaining: int = 0
+    bytes_remaining: int = 0
+    bytes_per_second: int = 0
+    estimated_completion_utc: datetime | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> StorageHealthRepair:
+        """Build from the server's JSON representation."""
+        return StorageHealthRepair(
+            starts_utc=_parse_optional_datetime(data.get("StartsUtc")),
+            paused_reason=data.get("PausedReason"),
+            blocked_reason=data.get("BlockedReason"),
+            blocked_context=data.get("BlockedContext"),
+            active_jobs=data.get("ActiveJobs", 0),
+            extents_remaining=data.get("ExtentsRemaining", 0),
+            bytes_remaining=data.get("BytesRemaining", 0),
+            bytes_per_second=data.get("BytesPerSecond", 0),
+            estimated_completion_utc=_parse_optional_datetime(data.get("EstimatedCompletionUtc")),
+        )
+
+
+@dataclass
+class StorageHealthScrub:
+    """How far the search for damage is.
+
+    - ``oldest_completed_utc``: When the volume that has waited longest was last read in full.
+    - ``bytes_verified``: Bytes read by the scrubs in progress.
+    - ``bytes_total``: Bytes that they read in all.
+    - ``unresolved_findings``: Damaged and missing shards that are not repaired yet.
+    """
+
+    oldest_completed_utc: datetime | None = None
+    bytes_verified: int = 0
+    bytes_total: int = 0
+    unresolved_findings: int = 0
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> StorageHealthScrub:
+        """Build from the server's JSON representation."""
+        return StorageHealthScrub(
+            oldest_completed_utc=_parse_optional_datetime(data.get("OldestCompletedUtc")),
+            bytes_verified=data.get("BytesVerified", 0),
+            bytes_total=data.get("BytesTotal", 0),
+            unresolved_findings=data.get("UnresolvedFindings", 0),
+        )
+
+
+@dataclass
+class StorageHealthCapacity:
+    """Space of the cluster.
+
+    - ``raw_total_bytes``: Size of all volumes.
+    - ``raw_free_bytes``: Bytes that shards can still take.
+    - ``usable_total_bytes``: Data that the volumes hold with the default policy.
+    - ``usable_free_bytes``: Data that still fits with the default policy.
+    """
+
+    raw_total_bytes: int = 0
+    raw_free_bytes: int = 0
+    usable_total_bytes: int = 0
+    usable_free_bytes: int = 0
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> StorageHealthCapacity:
+        """Build from the server's JSON representation."""
+        return StorageHealthCapacity(
+            raw_total_bytes=data.get("RawTotalBytes", 0),
+            raw_free_bytes=data.get("RawFreeBytes", 0),
+            usable_total_bytes=data.get("UsableTotalBytes", 0),
+            usable_free_bytes=data.get("UsableFreeBytes", 0),
+        )
+
+
+@dataclass
+class StorageHealth:
+    """Whether the data is safe, and the numbers behind the answer.
+
+    - ``status``: The answer.
+    - ``summary``: The answer in words.
+    - ``mode``: Mode of the cluster.
+    - ``computed_utc``: When the numbers were counted.
+    - ``storage_nodes``: Storage nodes by state.
+    - ``extents``: Extents by how safe they are.
+    - ``repair``: What is being rebuilt.
+    - ``scrub``: How far the search for damage is.
+    - ``orphan_shards``: Files that no database row names.
+    - ``orphan_bytes``: Size of those files.
+    - ``capacity``: Space.
+    """
+
+    status: StorageHealthStatus = StorageHealthStatus.HEALTHY
+    summary: str = ""
+    mode: ServerMode = ServerMode.DURABLE
+    computed_utc: datetime = field(default_factory=lambda: datetime.min)
+    storage_nodes: StorageHealthNodes = field(default_factory=StorageHealthNodes)
+    extents: StorageHealthExtents = field(default_factory=StorageHealthExtents)
+    repair: StorageHealthRepair = field(default_factory=StorageHealthRepair)
+    scrub: StorageHealthScrub = field(default_factory=StorageHealthScrub)
+    orphan_shards: int = 0
+    orphan_bytes: int = 0
+    capacity: StorageHealthCapacity = field(default_factory=StorageHealthCapacity)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> StorageHealth:
+        """Build from the server's JSON representation."""
+        return StorageHealth(
+            status=_parse_lenient(StorageHealthStatus, data.get("Status")) or StorageHealthStatus.HEALTHY,
+            summary=data.get("Summary", ""),
+            mode=_parse_mode(data.get("Mode")),
+            computed_utc=_parse_datetime(data.get("ComputedUtc")),
+            storage_nodes=StorageHealthNodes.from_wire(data.get("StorageNodes") or {}),
+            extents=StorageHealthExtents.from_wire(data.get("Extents") or {}),
+            repair=StorageHealthRepair.from_wire(data.get("Repair") or {}),
+            scrub=StorageHealthScrub.from_wire(data.get("Scrub") or {}),
+            orphan_shards=data.get("OrphanShards", 0),
+            orphan_bytes=data.get("OrphanBytes", 0),
+            capacity=StorageHealthCapacity.from_wire(data.get("Capacity") or {}),
+        )
+
+
+@dataclass
+class UnreadableObject:
+    """An object, or other stored data, that cannot be read because too few of its shards are available.
+
+    - ``extent_id``: The extent that holds the data.
+    - ``kind``: ``Object``, or what PepperX keeps there for itself, such as ``BackupExport`` or ``Part``.
+    - ``container``: Container of the object. None for anything else.
+    - ``key``: Key of the object. None for anything else, and for a binary key, which ``key_base64`` carries.
+    - ``key_base64``: The bytes of the key in base64 when it is not valid UTF-8. Otherwise None.
+    - ``version_id``: Version of the object. None for anything else.
+    - ``is_current``: Whether it is the current version of the object.
+    - ``name``: What the data belongs to when it is not an object.
+    - ``size_bytes``: Size.
+    - ``is_lost``: Whether it is lost, because too few shards are left on storage that can return.
+    - ``readable_shards``: Shards that can be read now.
+    - ``needed_shards``: Shards that reading it takes.
+    - ``created_utc``: When it was written.
+    """
+
+    extent_id: str = ""
+    kind: str = "Object"
+    container: str | None = None
+    key: str | None = None
+    key_base64: str | None = None
+    version_id: str | None = None
+    is_current: bool = True
+    name: str | None = None
+    size_bytes: int = 0
+    is_lost: bool = False
+    readable_shards: int = 0
+    needed_shards: int = 1
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> UnreadableObject:
+        """Build from the server's JSON representation."""
+        return UnreadableObject(
+            extent_id=data.get("ExtentId", ""),
+            kind=data.get("Kind", "Object"),
+            container=data.get("Container"),
+            key=data.get("Key"),
+            key_base64=data.get("KeyBase64"),
+            version_id=data.get("VersionId"),
+            is_current=data.get("IsCurrent", True),
+            name=data.get("Name"),
+            size_bytes=data.get("SizeBytes", 0),
+            is_lost=data.get("IsLost", False),
+            readable_shards=data.get("ReadableShards", 0),
+            needed_shards=data.get("NeededShards", 1),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+        )
+
+
+@dataclass
+class OrphanShard:
+    """A shard file that no database row names.
+
+    - ``storage_node_id``: The storage node that has it.
+    - ``volume_id``: The volume that it is on.
+    - ``extent_id``: The extent that it says it belongs to.
+    - ``shard_index``: Index of the shard.
+    - ``generation``: Generation of the shard.
+    - ``size_bytes``: Size of the file.
+    - ``last_write_utc``: When the file was written.
+    """
+
+    storage_node_id: str = ""
+    volume_id: str = ""
+    extent_id: str = ""
+    shard_index: int = 0
+    generation: int = 0
+    size_bytes: int = 0
+    last_write_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> OrphanShard:
+        """Build from the server's JSON representation."""
+        return OrphanShard(
+            storage_node_id=data.get("StorageNodeId", ""),
+            volume_id=data.get("VolumeId", ""),
+            extent_id=data.get("ExtentId", ""),
+            shard_index=data.get("ShardIndex", 0),
+            generation=data.get("Generation", 0),
+            size_bytes=data.get("SizeBytes", 0),
+            last_write_utc=_parse_datetime(data.get("LastWriteUtc")),
+        )
+
+
+@dataclass
+class ProtectionPolicy:
+    """How the extents of a container are kept safe.
+
+    - ``id``: Identifier, prefix pol_. The one that exists from the start is pol_default.
+    - ``name``: Name, unique, 1 to 64 characters.
+    - ``scheme``: Copies, or data and parity shards.
+    - ``copies``: Copies of each extent. None with erasure coding.
+    - ``data_shards``: Data shards of each extent. None with replication.
+    - ``parity_shards``: Parity shards of each extent. None with replication.
+    - ``min_write_shards``: Shards that must be safe before a write is acknowledged.
+    - ``failure_domain_level``: What two shards of an extent never share.
+    - ``chunk_bytes``: Bytes with a checksum of their own.
+    - ``small_object_replication_below_bytes``: With erasure coding, extents smaller than this are kept as copies.
+      None with replication.
+    - ``is_default``: Whether containers without a policy of their own use it.
+    - ``is_satisfiable``: Whether the storage nodes of now can hold all its shards.
+    - ``storage_overhead``: Bytes stored for each byte of data.
+    - ``container_count``: Containers that name it.
+    - ``extent_count``: Extents written with it.
+    - ``extent_bytes``: Bytes of those extents, before copies and parity.
+    - ``outdated_extent_count``: Extents that should follow this policy and are still stored another way.
+      Re-protecting brings it to 0.
+    - ``reprotect_job_id``: The job that rewrites existing extents with it.
+    - ``created_utc``: When it was created.
+    - ``last_update_utc``: When it last changed.
+    """
+
+    id: str = ""
+    name: str = ""
+    scheme: ProtectionScheme = ProtectionScheme.REPLICATION
+    copies: int | None = None
+    data_shards: int | None = None
+    parity_shards: int | None = None
+    min_write_shards: int = 0
+    failure_domain_level: FailureDomainLevel = FailureDomainLevel.HOST
+    chunk_bytes: int = 0
+    small_object_replication_below_bytes: int | None = None
+    is_default: bool = False
+    is_satisfiable: bool = True
+    storage_overhead: float = 0.0
+    container_count: int = 0
+    extent_count: int = 0
+    extent_bytes: int = 0
+    outdated_extent_count: int = 0
+    reprotect_job_id: str | None = None
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> ProtectionPolicy:
+        """Build from the server's JSON representation."""
+        return ProtectionPolicy(
+            id=data.get("Id", ""),
+            name=data.get("Name", ""),
+            scheme=_parse_lenient(ProtectionScheme, data.get("Scheme")) or ProtectionScheme.REPLICATION,
+            copies=data.get("Copies"),
+            data_shards=data.get("DataShards"),
+            parity_shards=data.get("ParityShards"),
+            min_write_shards=data.get("MinWriteShards", 0),
+            failure_domain_level=_parse_lenient(FailureDomainLevel, data.get("FailureDomainLevel"))
+            or FailureDomainLevel.HOST,
+            chunk_bytes=data.get("ChunkBytes", 0),
+            small_object_replication_below_bytes=data.get("SmallObjectReplicationBelowBytes"),
+            is_default=data.get("IsDefault", False),
+            is_satisfiable=data.get("IsSatisfiable", True),
+            storage_overhead=data.get("StorageOverhead", 0.0),
+            container_count=data.get("ContainerCount", 0),
+            extent_count=data.get("ExtentCount", 0),
+            extent_bytes=data.get("ExtentBytes", 0),
+            outdated_extent_count=data.get("OutdatedExtentCount", 0),
+            reprotect_job_id=data.get("ReprotectJobId"),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+        )
+
+
+@dataclass
+class ContainerProtection:
+    """How the data of a container is protected.
+
+    - ``policy_id``: Policy that new objects follow.
+    - ``policy_name``: Its name.
+    - ``is_inherited``: Whether that is the default policy, because the container has none of its own.
+    - ``volatile``: Whether data may live in RAM alone, where a restart loses it.
+    - ``reprotect_job_id``: Job that rewrites existing objects with the policy, while it runs.
+    - ``extent_count``: Extents in the container, those of older versions and backups included.
+    - ``extent_bytes``: Size of those extents, before copies and parity.
+    - ``outdated_extent_count``: Extents stored another way than the policy says. Re-protecting brings it to 0.
+    """
+
+    policy_id: str = ""
+    policy_name: str = ""
+    is_inherited: bool = True
+    volatile: bool = False
+    reprotect_job_id: str | None = None
+    extent_count: int = 0
+    extent_bytes: int = 0
+    outdated_extent_count: int = 0
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> ContainerProtection:
+        """Build from the server's JSON representation."""
+        return ContainerProtection(
+            policy_id=data.get("PolicyId", ""),
+            policy_name=data.get("PolicyName", ""),
+            is_inherited=data.get("IsInherited", True),
+            volatile=data.get("Volatile", False),
+            reprotect_job_id=data.get("ReprotectJobId"),
+            extent_count=data.get("ExtentCount", 0),
+            extent_bytes=data.get("ExtentBytes", 0),
+            outdated_extent_count=data.get("OutdatedExtentCount", 0),
+        )
+
+
+@dataclass
+class StorageJob:
+    """Work that controllers share out among them to keep the data safe.
+
+    - ``id``: Identifier, prefix job_.
+    - ``parent_job_id``: The job that this one is a part of.
+    - ``kind``: What it does.
+    - ``reason``: Why it exists.
+    - ``state``: State.
+    - ``priority``: Work with a lower number goes first. For a repair, the shards that the extent can still lose.
+    - ``storage_node_id``: The storage node that it is about.
+    - ``volume_id``: The volume that it is about.
+    - ``container_name``: The container that it is about.
+    - ``policy_id``: The policy that it applies.
+    - ``rebalance_plan_id``: The plan that it executes.
+    - ``extent_id``: The extent that it is about.
+    - ``node_id``: The controller that works on it, or last did.
+    - ``total_extents``: Extents to handle.
+    - ``completed_extents``: Extents done.
+    - ``failed_extents``: Extents given up.
+    - ``total_bytes``: Bytes to handle.
+    - ``completed_bytes``: Bytes done.
+    - ``progress``: Share that is done, 0 to 100.
+    - ``attempts``: Times that it was tried.
+    - ``error``: Why it failed, or why it waits.
+    - ``error_code``: Why it failed, as a code: PolicyUnsatisfiable, InsufficientStorage, SourceUnavailable,
+      ExtentCorrupt, InternalError, or the error that a storage node gave.
+    - ``error_context``: Numbers that belong to the code: PolicyName, FailureDomainLevel, RequiredDomains,
+      AvailableDomains.
+    - ``next_attempt_utc``: When it is tried again.
+    - ``created_utc``: When it was created.
+    - ``started_utc``: When a controller first took it.
+    - ``completed_utc``: When it ended.
+    - ``last_update_utc``: When it last changed.
+    """
+
+    id: str = ""
+    parent_job_id: str | None = None
+    kind: StorageJobKind = StorageJobKind.REPAIR
+    reason: StorageJobReason = StorageJobReason.OPERATOR_REQUEST
+    state: StorageJobState = StorageJobState.QUEUED
+    priority: int = 0
+    storage_node_id: str | None = None
+    volume_id: str | None = None
+    container_name: str | None = None
+    policy_id: str | None = None
+    rebalance_plan_id: str | None = None
+    extent_id: str | None = None
+    node_id: str | None = None
+    total_extents: int = 0
+    completed_extents: int = 0
+    failed_extents: int = 0
+    total_bytes: int = 0
+    completed_bytes: int = 0
+    progress: float = 0.0
+    attempts: int = 0
+    error: str | None = None
+    error_code: str | None = None
+    error_context: dict[str, Any] | None = None
+    next_attempt_utc: datetime | None = None
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    started_utc: datetime | None = None
+    completed_utc: datetime | None = None
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> StorageJob:
+        """Build from the server's JSON representation."""
+        return StorageJob(
+            id=data.get("Id", ""),
+            parent_job_id=data.get("ParentJobId"),
+            kind=_parse_lenient(StorageJobKind, data.get("Kind")) or StorageJobKind.REPAIR,
+            reason=_parse_lenient(StorageJobReason, data.get("Reason")) or StorageJobReason.OPERATOR_REQUEST,
+            state=_parse_lenient(StorageJobState, data.get("State")) or StorageJobState.QUEUED,
+            priority=data.get("Priority", 0),
+            storage_node_id=data.get("StorageNodeId"),
+            volume_id=data.get("VolumeId"),
+            container_name=data.get("ContainerName"),
+            policy_id=data.get("PolicyId"),
+            rebalance_plan_id=data.get("RebalancePlanId"),
+            extent_id=data.get("ExtentId"),
+            node_id=data.get("NodeId"),
+            total_extents=data.get("TotalExtents", 0),
+            completed_extents=data.get("CompletedExtents", 0),
+            failed_extents=data.get("FailedExtents", 0),
+            total_bytes=data.get("TotalBytes", 0),
+            completed_bytes=data.get("CompletedBytes", 0),
+            progress=data.get("Progress", 0.0),
+            attempts=data.get("Attempts", 0),
+            error=data.get("Error"),
+            error_code=data.get("ErrorCode"),
+            error_context=data.get("ErrorContext"),
+            next_attempt_utc=_parse_optional_datetime(data.get("NextAttemptUtc")),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            started_utc=_parse_optional_datetime(data.get("StartedUtc")),
+            completed_utc=_parse_optional_datetime(data.get("CompletedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+        )
+
+
+@dataclass
+class RebalancePlan:
+    """Moves that bring every volume near the mean fill.
+
+    - ``id``: Identifier, prefix rbp_.
+    - ``state``: State.
+    - ``tolerance_percent``: How far from the mean fill a volume may be.
+    - ``fill_before_min_percent``: Fill of the emptiest volume before.
+    - ``fill_before_max_percent``: Fill of the fullest volume before.
+    - ``fill_after_min_percent``: Fill of the emptiest volume after every move.
+    - ``fill_after_max_percent``: Fill of the fullest volume after every move.
+    - ``total_moves``: Moves in all.
+    - ``completed_moves``: Moves done.
+    - ``failed_moves``: Moves that failed.
+    - ``total_bytes``: Bytes to move.
+    - ``completed_bytes``: Bytes moved.
+    - ``progress``: Share that is done, 0 to 100.
+    - ``job_id``: The job that executes it.
+    - ``error``: Why it failed.
+    - ``created_utc``: When it was created.
+    - ``started_utc``: When it started to move shards.
+    - ``completed_utc``: When it ended.
+    - ``last_update_utc``: When it last changed.
+    """
+
+    id: str = ""
+    state: RebalancePlanState = RebalancePlanState.PLANNING
+    tolerance_percent: int = 0
+    fill_before_min_percent: float = 0.0
+    fill_before_max_percent: float = 0.0
+    fill_after_min_percent: float = 0.0
+    fill_after_max_percent: float = 0.0
+    total_moves: int = 0
+    completed_moves: int = 0
+    failed_moves: int = 0
+    total_bytes: int = 0
+    completed_bytes: int = 0
+    progress: float = 0.0
+    job_id: str | None = None
+    error: str | None = None
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    started_utc: datetime | None = None
+    completed_utc: datetime | None = None
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> RebalancePlan:
+        """Build from the server's JSON representation."""
+        return RebalancePlan(
+            id=data.get("Id", ""),
+            state=_parse_lenient(RebalancePlanState, data.get("State")) or RebalancePlanState.PLANNING,
+            tolerance_percent=data.get("TolerancePercent", 0),
+            fill_before_min_percent=data.get("FillBeforeMinPercent", 0.0),
+            fill_before_max_percent=data.get("FillBeforeMaxPercent", 0.0),
+            fill_after_min_percent=data.get("FillAfterMinPercent", 0.0),
+            fill_after_max_percent=data.get("FillAfterMaxPercent", 0.0),
+            total_moves=data.get("TotalMoves", 0),
+            completed_moves=data.get("CompletedMoves", 0),
+            failed_moves=data.get("FailedMoves", 0),
+            total_bytes=data.get("TotalBytes", 0),
+            completed_bytes=data.get("CompletedBytes", 0),
+            progress=data.get("Progress", 0.0),
+            job_id=data.get("JobId"),
+            error=data.get("Error"),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            started_utc=_parse_optional_datetime(data.get("StartedUtc")),
+            completed_utc=_parse_optional_datetime(data.get("CompletedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+        )
+
+
+@dataclass
+class RebalanceMove:
+    """One shard that a rebalance plan moves.
+
+    - ``id``: Identifier, prefix rbm_.
+    - ``plan_id``: The plan.
+    - ``extent_id``: The extent.
+    - ``shard_index``: Index of the shard.
+    - ``source_volume_id``: Where it is.
+    - ``destination_volume_id``: Where it goes.
+    - ``size_bytes``: Size of the shard.
+    - ``state``: State.
+    - ``error``: Why it failed.
+    - ``error_code``: Why it failed, as a code: PolicyUnsatisfiable, InsufficientStorage, SourceUnavailable,
+      ExtentCorrupt, InternalError, or the error that a storage node gave.
+    - ``error_context``: Numbers that belong to the code: PolicyName, FailureDomainLevel, RequiredDomains,
+      AvailableDomains.
+    - ``created_utc``: When it was planned.
+    - ``last_update_utc``: When it last changed.
+    """
+
+    id: str = ""
+    plan_id: str = ""
+    extent_id: str = ""
+    shard_index: int = 0
+    source_volume_id: str = ""
+    destination_volume_id: str = ""
+    size_bytes: int = 0
+    state: RebalanceMoveState = RebalanceMoveState.PENDING
+    error: str | None = None
+    error_code: str | None = None
+    error_context: dict[str, Any] | None = None
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> RebalanceMove:
+        """Build from the server's JSON representation."""
+        return RebalanceMove(
+            id=data.get("Id", ""),
+            plan_id=data.get("PlanId", ""),
+            extent_id=data.get("ExtentId", ""),
+            shard_index=data.get("ShardIndex", 0),
+            source_volume_id=data.get("SourceVolumeId", ""),
+            destination_volume_id=data.get("DestinationVolumeId", ""),
+            size_bytes=data.get("SizeBytes", 0),
+            state=_parse_lenient(RebalanceMoveState, data.get("State")) or RebalanceMoveState.PENDING,
+            error=data.get("Error"),
+            error_code=data.get("ErrorCode"),
+            error_context=data.get("ErrorContext"),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+        )
+
+
+def _compact(body: dict[str, Any]) -> dict[str, Any]:
+    """A body without the fields that have no value, with enumerations by name."""
+    return {
+        name: value.value if isinstance(value, Enum) else value for name, value in body.items() if value is not None
+    }
+
+
+@dataclass
+class OrphanPurgeRequest:
+    """Which files without a database row to delete.
+
+    - ``storage_node_id``: Storage node, or None for all of them.
+    - ``older_than_hours``: Only files last written longer ago than this. At least the orphan grace period of the node
+      (24 hours by default).
+    - ``confirm``: Must be true. Otherwise nothing is deleted, and the answer says how many files there are.
+    """
+
+    storage_node_id: str | None = None
+    older_than_hours: int | None = None
+    confirm: bool = False
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        return _compact(
+            {
+                "StorageNodeId": self.storage_node_id,
+                "OlderThanHours": self.older_than_hours,
+                "Confirm": self.confirm,
+            }
+        )
+
+
+@dataclass
+class ProtectionPolicyRequest:
+    """A policy to create, or the fields of a policy to change. A field that is left out gets its default or stays as
+    it is.
+
+    - ``name``: Name, 1 to 64 characters, unique. Required when creating.
+    - ``scheme``: Copies or erasure coding.
+    - ``copies``: Copies, 1 to 8. Replication only.
+    - ``data_shards``: Data shards, 2 to 16. Erasure coding only.
+    - ``parity_shards``: Parity shards, 1 to 4: how many may be lost. Erasure coding only.
+    - ``min_write_shards``: Shards that must be safe before a write succeeds.
+    - ``failure_domain_level``: What two shards of one extent never share.
+    - ``chunk_bytes``: Length of a chunk, 65536 to 16777216.
+    - ``small_object_replication_below_bytes``: Smaller objects are copied instead of coded; 0 turns that off, at most
+      1073741824. Erasure coding only.
+    - ``is_default``: Whether containers without a policy of their own follow it.
+    - ``reprotect``: Also rewrite the extents that should follow it. Only when updating.
+    """
+
+    name: str | None = None
+    scheme: ProtectionScheme | None = None
+    copies: int | None = None
+    data_shards: int | None = None
+    parity_shards: int | None = None
+    min_write_shards: int | None = None
+    failure_domain_level: FailureDomainLevel | None = None
+    chunk_bytes: int | None = None
+    small_object_replication_below_bytes: int | None = None
+    is_default: bool | None = None
+    reprotect: bool | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        return _compact(
+            {
+                "Name": self.name,
+                "Scheme": self.scheme,
+                "Copies": self.copies,
+                "DataShards": self.data_shards,
+                "ParityShards": self.parity_shards,
+                "MinWriteShards": self.min_write_shards,
+                "FailureDomainLevel": self.failure_domain_level,
+                "ChunkBytes": self.chunk_bytes,
+                "SmallObjectReplicationBelowBytes": self.small_object_replication_below_bytes,
+                "IsDefault": self.is_default,
+                "Reprotect": self.reprotect,
+            }
+        )
+
+
+@dataclass
+class ContainerProtectionRequest:
+    """How a container should be protected. It replaces what was set before.
+
+    - ``policy_id``: Policy, or None to follow the default policy.
+    - ``volatile``: Accept policies whose copies may all be in RAM, where a restart loses them.
+    - ``reprotect``: Also rewrite the objects that are there.
+    """
+
+    policy_id: str | None = None
+    volatile: bool = False
+    reprotect: bool = False
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        return {"PolicyId": self.policy_id, "Volatile": self.volatile, "Reprotect": self.reprotect}
+
+
+@dataclass
+class ClusterQuery(EnumerationQuery):
+    """Which members of the cluster to list. Filters that are None match everything.
+
+    - ``role``: Only members with this role.
+    """
+
+    role: NodeRole | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(_compact({"Role": self.role}))
+        return body
+
+
+@dataclass
+class StorageNodeQuery(EnumerationQuery):
+    """Which storage nodes to list. Retired ones are left out unless asked for. Filters that are None match
+    everything.
+
+    - ``state``: State.
+    - ``zone``: Zone.
+    """
+
+    state: StorageNodeState | None = None
+    zone: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(_compact({"State": self.state, "Zone": self.zone}))
+        return body
+
+
+@dataclass
+class StorageVolumeQuery(EnumerationQuery):
+    """Which volumes to list. Retired ones are left out unless asked for. Filters that are None match everything.
+
+    - ``storage_node_id``: Storage node.
+    - ``state``: State that operators set.
+    - ``health``: Health that its storage node measured.
+    - ``min_fill_percent``: Only volumes that are at least this full.
+    - ``fullest_first``: List the fullest first, instead of by ``ordering``.
+    """
+
+    storage_node_id: str | None = None
+    state: StorageVolumeState | None = None
+    health: VolumeHealth | None = None
+    min_fill_percent: float | None = None
+    fullest_first: bool = False
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(
+            _compact(
+                {
+                    "StorageNodeId": self.storage_node_id,
+                    "State": self.state,
+                    "Health": self.health,
+                    "MinFillPercent": self.min_fill_percent,
+                    "FullestFirst": self.fullest_first,
+                }
+            )
+        )
+        return body
+
+
+@dataclass
+class ProtectionPolicyQuery(EnumerationQuery):
+    """Which protection policies to list. Filters that are None match everything.
+
+    - ``scheme``: Scheme.
+    - ``is_default``: Whether it is the default policy.
+    """
+
+    scheme: ProtectionScheme | None = None
+    is_default: bool | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(_compact({"Scheme": self.scheme, "IsDefault": self.is_default}))
+        return body
+
+
+@dataclass
+class StorageJobQuery(EnumerationQuery):
+    """Which storage jobs to list. Filters that are None match everything.
+
+    - ``kind``: Kind of the work.
+    - ``state``: State.
+    - ``storage_node_id``: Storage node that the work is about.
+    - ``container``: Name of the container that the work is about.
+    - ``parent_job_id``: List the single extents of this job. Null: jobs that belong to no other job.
+    """
+
+    kind: StorageJobKind | None = None
+    state: StorageJobState | None = None
+    storage_node_id: str | None = None
+    container: str | None = None
+    parent_job_id: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(
+            _compact(
+                {
+                    "Kind": self.kind,
+                    "State": self.state,
+                    "StorageNodeId": self.storage_node_id,
+                    "Container": self.container,
+                    "ParentJobId": self.parent_job_id,
+                }
+            )
+        )
+        return body
+
+
+@dataclass
+class RebalancePlanQuery(EnumerationQuery):
+    """Which rebalance plans to list. Filters that are None match everything.
+
+    - ``state``: State.
+    """
+
+    state: RebalancePlanState | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(_compact({"State": self.state}))
+        return body
+
+
+@dataclass
+class RebalanceMoveQuery(EnumerationQuery):
+    """Which moves of a rebalance plan to list. Filters that are None match everything.
+
+    - ``state``: State.
+    """
+
+    state: RebalanceMoveState | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(_compact({"State": self.state}))
+        return body
+
+
+@dataclass
+class UnreadableObjectQuery(EnumerationQuery):
+    """Which unreadable objects to list. Filters that are None match everything.
+
+    - ``container``: Name of the container.
+    - ``is_lost``: True for what is lost, False for what can be read again when storage returns.
+    """
+
+    container: str | None = None
+    is_lost: bool | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(_compact({"Container": self.container, "IsLost": self.is_lost}))
+        return body
+
+
+@dataclass
+class OrphanShardQuery(EnumerationQuery):
+    """Which files without a row to list. Filters that are None match everything.
+
+    - ``storage_node_id``: Storage node that has the file.
+    - ``volume_id``: Volume that has the file.
+    - ``extent_id``: Extent that the file says it belongs to.
+    """
+
+    storage_node_id: str | None = None
+    volume_id: str | None = None
+    extent_id: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(
+            _compact(
+                {
+                    "StorageNodeId": self.storage_node_id,
+                    "VolumeId": self.volume_id,
+                    "ExtentId": self.extent_id,
+                }
+            )
+        )
+        return body

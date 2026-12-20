@@ -7,8 +7,8 @@
 # pepperx-rest@<address>; the node's other instances (S3, WebSockets, MCP over HTTP and TCP, RESP) are paired
 # with it by address through HealthFrom and drain with it.
 #
-#   ./rolling-restart.sh                      # defaults: management on localhost:9000, compose project pepperx
-#   SB=http://localhost:19000 PROJECT=pepperx-test ./rolling-restart.sh
+#   ./rolling-restart.sh                      # defaults: management on 127.0.0.1:9000, compose project pepperx
+#   SB=http://127.0.0.1:19000 PROJECT=pepperx-test ./rolling-restart.sh
 #
 # Waits until no HTTP request or WebSocket is in flight and affinity pins have moved (or MAX_WAIT seconds), then
 # restarts the container. Long-lived TCP connections (RESP subscribers, BLPOP, MCP over TCP) are cut by the
@@ -17,7 +17,7 @@
 # Switchboard instances run the drain against each of them.
 #
 set -euo pipefail
-SB="${SB:-http://localhost:9000}/_sb/v1.0"
+SB="${SB:-http://127.0.0.1:9000}/_sb/v1.0"
 AUTH="Authorization: Bearer ${SB_TOKEN:-sbadmin}"
 PROJECT="${PROJECT:-pepperx}"
 MAX_WAIT="${MAX_WAIT:-120}"

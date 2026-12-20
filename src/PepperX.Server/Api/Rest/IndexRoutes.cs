@@ -185,7 +185,7 @@ namespace PepperX.Server.Api.Rest
             byte[] json;
             using (MemoryStream ms = new MemoryStream())
             {
-                using (Utf8JsonWriter w = new Utf8JsonWriter(ms))
+                using (Utf8JsonWriter w = new Utf8JsonWriter(ms, new JsonWriterOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
                 {
                     if (property != null)
                     {

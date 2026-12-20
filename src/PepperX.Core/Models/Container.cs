@@ -96,6 +96,16 @@ namespace PepperX.Core.Models
         }
 
         /// <summary>
+        /// Protection policy of its own, or null to follow the default policy.
+        /// </summary>
+        public string? ProtectionPolicyId { get; set; } = null;
+
+        /// <summary>
+        /// Whether its data may live in RAM alone, where a restart loses it.
+        /// </summary>
+        public bool Volatile { get; set; } = false;
+
+        /// <summary>
         /// Optional RESP (Redis) database index this container answers to. When set, a Redis client that
         /// issues <c>SELECT n</c> with this index addresses this container instead of the default
         /// <c>resp{n}</c>. Null means the container is not reachable over RESP by an explicit index.

@@ -1,7 +1,7 @@
 @echo off
 if "%~1"=="" (
     echo Usage: build-all.bat [version-tag]
-    echo Example: build-all.bat v0.4.0
+    echo Example: build-all.bat v0.5.0
     exit /b 1
 )
 
@@ -23,6 +23,12 @@ if errorlevel 1 (
 )
 
 call "%~dp0build-server.bat" "%VERSION_TAG%"
+if errorlevel 1 (
+    popd
+    exit /b %errorlevel%
+)
+
+call "%~dp0build-storage.bat" "%VERSION_TAG%"
 if errorlevel 1 (
     popd
     exit /b %errorlevel%

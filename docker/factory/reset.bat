@@ -1,28 +1,30 @@
 @echo off
 rem
-rem Factory reset: destroy the stack, its database, and its extents, then bring it back up empty and
-rem optionally seed it.
+rem Factory reset: destroy a stack, its database, and the data of every storage node, then bring it back up
+rem empty and optionally seed it.
 rem
 rem This deletes every object in the deployment. It is meant for development and demos.
 rem
-rem   reset.bat                   reset the Durable stack (compose.yaml) and seed it
-rem   reset.bat --empty           reset the Durable stack and leave it empty
-rem   reset.bat --memory          reset the Memory-mode stack (compose.memory.yaml) and seed it
-rem   reset.bat --memory --empty  reset the Memory-mode stack and leave it empty
-rem   reset.bat --warden          reset the Warden stack (compose.warden.yaml) and seed it
-rem   reset.bat --warden --empty  reset the Warden stack and leave it empty
+rem   reset.bat            reset the scale-out stack (compose.yaml) and seed it
+rem   reset.bat --single   reset the single-node stack (compose.single.yaml) and seed it
+rem   reset.bat --memory   reset the Memory-mode stack (compose.memory.yaml) and seed it
+rem   reset.bat --warden   reset the Warden stack (compose.warden.yaml) and seed it
+rem
+rem Add --empty to any of them to leave the stack empty.
 rem
 setlocal enabledelayedexpansion
 
 set "SCRIPT_DIR=%~dp0"
 set "COMPOSE_DIR=%SCRIPT_DIR%.."
 set "SEED=1"
+set "SINGLE=0"
 set "MEMORY=0"
 set "WARDEN=0"
 
 :args
 if "%~1"=="" goto :argsdone
 if /I "%~1"=="--empty" (set "SEED=0" & shift & goto :args)
+if /I "%~1"=="--single" (set "SINGLE=1" & shift & goto :args)
 if /I "%~1"=="--memory" (set "MEMORY=1" & shift & goto :args)
 if /I "%~1"=="--warden" (set "WARDEN=1" & shift & goto :args)
 if /I "%~1"=="-h" goto :usage
@@ -31,8 +33,9 @@ echo Unknown option: %~1 1>&2
 exit /b 1
 :argsdone
 
-if "%MEMORY%%WARDEN%"=="11" (
-    echo --memory and --warden reset different stacks; pass one of them. 1>&2
+set /a PICKED=SINGLE+MEMORY+WARDEN
+if %PICKED% GTR 1 (
+    echo --single, --memory, and --warden reset different stacks; pass one of them. 1>&2
     exit /b 1
 )
 
@@ -42,28 +45,39 @@ if "%WARDEN%"=="1" goto :warden
 
 rem Ports come from docker\.env unless already set in the environment (compose honors both), so a
 rem stack running on shifted ports is reset and seeded on the ports it actually uses.
-for %%V in (PEPPERX_REST_PORT PEPPERX_S3_PORT PEPPERX_RESP_PORT PEPPERX_MANAGEMENT_PORT PEPPERX_DASHBOARD_PORT PEPPERX_MEMORY_REST_PORT PEPPERX_MEMORY_S3_PORT PEPPERX_MEMORY_RESP_PORT PEPPERX_MEMORY_DASHBOARD_PORT) do (
+for %%V in (PEPPERX_PROJECT_NAME PEPPERX_REST_PORT PEPPERX_S3_PORT PEPPERX_RESP_PORT PEPPERX_MANAGEMENT_PORT PEPPERX_DASHBOARD_PORT PEPPERX_SINGLE_REST_PORT PEPPERX_SINGLE_S3_PORT PEPPERX_SINGLE_RESP_PORT PEPPERX_SINGLE_DASHBOARD_PORT PEPPERX_MEMORY_REST_PORT PEPPERX_MEMORY_S3_PORT PEPPERX_MEMORY_RESP_PORT PEPPERX_MEMORY_DASHBOARD_PORT) do (
     if not defined %%V if exist .env (
         for /f "usebackq tokens=1,* delims==" %%A in (".env") do if /I "%%A"=="%%V" set "%%V=%%B"
     )
 )
+if not defined PEPPERX_PROJECT_NAME set "PEPPERX_PROJECT_NAME=pepperx"
 if not defined PEPPERX_REST_PORT set "PEPPERX_REST_PORT=8000"
 if not defined PEPPERX_S3_PORT set "PEPPERX_S3_PORT=8001"
 if not defined PEPPERX_RESP_PORT set "PEPPERX_RESP_PORT=6379"
 if not defined PEPPERX_MANAGEMENT_PORT set "PEPPERX_MANAGEMENT_PORT=9000"
 if not defined PEPPERX_DASHBOARD_PORT set "PEPPERX_DASHBOARD_PORT=3000"
+if not defined PEPPERX_SINGLE_REST_PORT set "PEPPERX_SINGLE_REST_PORT=8200"
+if not defined PEPPERX_SINGLE_S3_PORT set "PEPPERX_SINGLE_S3_PORT=8201"
+if not defined PEPPERX_SINGLE_RESP_PORT set "PEPPERX_SINGLE_RESP_PORT=6382"
+if not defined PEPPERX_SINGLE_DASHBOARD_PORT set "PEPPERX_SINGLE_DASHBOARD_PORT=3020"
 if not defined PEPPERX_MEMORY_REST_PORT set "PEPPERX_MEMORY_REST_PORT=8100"
 if not defined PEPPERX_MEMORY_S3_PORT set "PEPPERX_MEMORY_S3_PORT=8101"
 if not defined PEPPERX_MEMORY_RESP_PORT set "PEPPERX_MEMORY_RESP_PORT=6381"
 if not defined PEPPERX_MEMORY_DASHBOARD_PORT set "PEPPERX_MEMORY_DASHBOARD_PORT=3010"
 
-rem Memory mode: one node, its own compose file and ports (see compose.memory.yaml). The rest of the
-rem script uses the same names for whichever stack is being reset.
+rem Single node and Memory mode: one controller, its own compose file and ports (see compose.single.yaml and
+rem compose.memory.yaml). The rest of the script uses the same names for whichever stack is being reset.
 set "COMPOSE_FILE_ARG="
 set "NODE=node"
+if "%SINGLE%"=="1" (
+    set "COMPOSE_FILE_ARG=-f compose.single.yaml"
+    set "PEPPERX_REST_PORT=!PEPPERX_SINGLE_REST_PORT!"
+    set "PEPPERX_S3_PORT=!PEPPERX_SINGLE_S3_PORT!"
+    set "PEPPERX_RESP_PORT=!PEPPERX_SINGLE_RESP_PORT!"
+    set "PEPPERX_DASHBOARD_PORT=!PEPPERX_SINGLE_DASHBOARD_PORT!"
+)
 if "%MEMORY%"=="1" (
     set "COMPOSE_FILE_ARG=-f compose.memory.yaml"
-    set "NODE=node"
     set "PEPPERX_REST_PORT=!PEPPERX_MEMORY_REST_PORT!"
     set "PEPPERX_S3_PORT=!PEPPERX_MEMORY_S3_PORT!"
     set "PEPPERX_RESP_PORT=!PEPPERX_MEMORY_RESP_PORT!"
@@ -73,11 +87,14 @@ set "HEALTH_URL=http://127.0.0.1:%PEPPERX_REST_PORT%/v1.0/api/health"
 
 echo ==^> Stopping the stack and removing its volumes
 rem -v is what makes this a factory reset rather than a restart: without it the Postgres data and the
-rem extent files survive, and the node would come back up describing objects you meant to destroy. A
+rem storage volumes survive, and the stack would come back with the objects you meant to destroy. A
 rem Memory-mode node keeps no data volume (its data dies with the process); -v there clears the bundled
 rem telemetry history so the reset is complete.
 docker compose %COMPOSE_FILE_ARG% down -v --remove-orphans
 if errorlevel 1 goto :fail
+rem Versions before distributed storage kept the objects on a volume named extent-data. The compose files no
+rem longer know it, so "down -v" leaves it behind.
+if not defined COMPOSE_FILE_ARG docker volume rm "%PEPPERX_PROJECT_NAME%_extent-data" >NUL 2>&1
 
 echo ==^> Starting a clean stack
 docker compose %COMPOSE_FILE_ARG% up -d
@@ -119,13 +136,9 @@ if "%SEED%"=="1" (
 echo.
 echo Ready.
 echo   Dashboard  http://127.0.0.1:%PEPPERX_DASHBOARD_PORT%  (connect to http://127.0.0.1:%PEPPERX_REST_PORT%^)
-if "%MEMORY%"=="1" (
-    echo   node REST  http://127.0.0.1:%PEPPERX_REST_PORT%
-    echo   Memory mode keeps nothing: restarting the node container empties it.
-) else (
-    echo   REST       http://127.0.0.1:%PEPPERX_REST_PORT% ^(Switchboard, every node^)
-    echo   Switchboard management  http://127.0.0.1:%PEPPERX_MANAGEMENT_PORT%
-)
+echo   REST       http://127.0.0.1:%PEPPERX_REST_PORT%
+if "%MEMORY%"=="1" echo   Memory mode keeps nothing: restarting the node container empties it.
+if not defined COMPOSE_FILE_ARG echo   Switchboard management  http://127.0.0.1:%PEPPERX_MANAGEMENT_PORT%
 echo   S3         http://127.0.0.1:%PEPPERX_S3_PORT%    RESP  127.0.0.1:%PEPPERX_RESP_PORT%
 popd
 exit /b 0
@@ -133,11 +146,12 @@ exit /b 0
 :warden
 rem The Warden stack: the edge Switchboard in front of the Warden replicas in front of the nodes.
 rem Every port below is an edge listener; each comes from docker\.env unless set in the environment.
-for %%V in (WARDEN_REST_PORT WARDEN_S3_PORT WARDEN_RESP_PORT WARDEN_MANAGEMENT_PORT WARDEN_EDGE_MANAGEMENT_PORT WARDEN_GRAFANA_PORT WARDEN_DASHBOARD_PORT) do (
+for %%V in (WARDEN_PROJECT_NAME WARDEN_REST_PORT WARDEN_S3_PORT WARDEN_RESP_PORT WARDEN_MANAGEMENT_PORT WARDEN_EDGE_MANAGEMENT_PORT WARDEN_GRAFANA_PORT WARDEN_DASHBOARD_PORT) do (
     if not defined %%V if exist .env (
         for /f "usebackq tokens=1,* delims==" %%A in (".env") do if /I "%%A"=="%%V" set "%%V=%%B"
     )
 )
+if not defined WARDEN_PROJECT_NAME set "WARDEN_PROJECT_NAME=pepperx-warden"
 if not defined WARDEN_REST_PORT set "WARDEN_REST_PORT=8000"
 if not defined WARDEN_S3_PORT set "WARDEN_S3_PORT=8001"
 if not defined WARDEN_RESP_PORT set "WARDEN_RESP_PORT=6379"
@@ -151,10 +165,11 @@ rem database and at least one healthy node.
 set "READY_URL=http://127.0.0.1:%WARDEN_REST_PORT%/v1.0/api/ready"
 
 echo ==^> Stopping the Warden stack and removing its volumes
-rem -v removes PostgreSQL (the pepperx, warden, and edge databases), the extents, and the telemetry
-rem history: tenants, users, credentials, audit, and every object are gone.
+rem -v removes PostgreSQL (the pepperx, warden, and edge databases), the storage nodes' volumes, and the
+rem telemetry history: tenants, users, credentials, audit, and every object are gone.
 docker compose -f compose.warden.yaml down -v --remove-orphans
 if errorlevel 1 goto :fail
+docker volume rm "%WARDEN_PROJECT_NAME%_extent-data" >NUL 2>&1
 
 echo ==^> Starting a clean Warden stack
 docker compose -f compose.warden.yaml up -d
@@ -198,9 +213,11 @@ popd
 exit /b 0
 
 :usage
-echo Usage: reset.bat [--memory ^| --warden] [--empty]
-echo   --memory  reset the Memory-mode stack (compose.memory.yaml) instead of the Durable stack
-echo   --warden  reset the Warden stack (compose.warden.yaml) instead of the Durable stack
+echo Usage: reset.bat [--single ^| --memory ^| --warden] [--empty]
+echo   no option resets the scale-out stack (compose.yaml)
+echo   --single  reset the single-node stack (compose.single.yaml) instead
+echo   --memory  reset the Memory-mode stack (compose.memory.yaml) instead
+echo   --warden  reset the Warden stack (compose.warden.yaml) instead
 echo   --empty   reset without seeding sample data
 exit /b 0
 

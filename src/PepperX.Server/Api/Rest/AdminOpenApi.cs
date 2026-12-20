@@ -59,6 +59,8 @@ namespace PepperX.Server.Api.Rest
                 Backups = new { Applicable = true, BackupCount = 1, CompletedBackups = 1, RetainedExtents = 12, RetainedBytes = 1048576 },
                 StorageTotalBytes = 500107862016L,
                 StorageFreeBytes = 312450000000L,
+                StorageRawTotalBytes = 1500323586048L,
+                StorageRawFreeBytes = 937350000000L,
                 DatabaseSizeBytes = 21004288
             });
             Add(s, typeof(MemoryStatisticsResponse), "Memory report of a Memory-mode node (GET /v1.0/admin/memory, and the Memory section of the statistics). Applicable is false on a Durable node.", new
@@ -114,6 +116,7 @@ namespace PepperX.Server.Api.Rest
                 DatabaseType = "Memory",
                 MaxKeyBytes = 1024,
                 Memory = new { MaxMemoryBytes = 2147483648L, EvictionPolicy = "allkeys-lfu", EvictionSampleSize = 5, MaxObjectBytes = 536870912L, ActiveExpiryIntervalMs = 100, ActiveExpirySampleSize = 20, LockStripes = 4096 },
+                Distributed = new { Seeds = new string[] { "storage-1", "storage-2", "storage-3" }, ClusterKeySet = true, WriteTimeoutMs = 30000, HedgeAfterMs = 0, StorageNodeHealthIntervalSeconds = 5, StorageNodeSuspectAfterSeconds = 15, StorageNodeDownAfterSeconds = 60, RepairDelaySeconds = 600, RepairConcurrency = 4, RepairBytesPerSecond = 104857600L, OrphanGraceSeconds = 86400, RebalanceTolerancePercent = 10, VolumeErrorLimit = 10, RunBackgroundJobs = true },
                 StructuredValues = new { StructuredSnapshotDelaySeconds = 5, MaxStructuredWriteBytes = 67108864L, MaxRenderMembers = 100000, MaxJsonDocumentBytes = 67108864L, VectorExactScanThreshold = 1000 },
                 RespDataTypes = new { NotifyKeyspaceEvents = "KEA", MaxTransactionCommands = 10000, MaxSubscriptionsPerConnection = 10000, PubSubOutputBufferBytes = 33554432L, StreamNodeMaxEntries = 100, StreamNodeMaxBytes = 4096L },
                 Scripting = new { Enabled = true, BusyReplyThresholdMs = 5000, MaxDurationMs = 30000, MaxMemoryBytes = 67108864L, MaxTotalMemoryBytes = 536870912L, MaxConcurrent = 0, MaxCommandsPerScript = 100000, MaxScriptBytes = 1048576, MaxReplyDepth = 128, MaxCachedScripts = 500, MaxCacheBytes = 67108864L, AllowOnCommandInterface = false, AllowOnMcp = false, SharedPathEnabled = false, FunctionDirectory = "" },
@@ -122,9 +125,55 @@ namespace PepperX.Server.Api.Rest
                 RestartRequired = new string[] { "Storage.Memory.LockStripes" },
                 Warnings = new string[0]
             });
+            Add(s, typeof(ClusterSettingsResponse), "Settings with one value for the whole cluster, and which controllers and storage nodes use them.", new
+            {
+                Revision = 3,
+                Settings = new { DistributedRepairConcurrency = 8, LogMinimumSeverity = "Info" },
+                UpdatedUtc = "2026-12-19T10:15:00Z",
+                UpdatedBy = "node_1",
+                Controllers = new object[]
+                {
+                    new { NodeId = "node_1", Hostname = "controller-1", State = "Applied", RestartRequired = new string[0], Error = (string?)null },
+                    new { NodeId = "node_2", Hostname = "controller-2", State = "Offline", RestartRequired = new string[0], Error = (string?)null }
+                },
+                StorageNodes = new object[0]
+            });
             Add(s, typeof(UpdateSettingsRequest), "A partial settings update (PUT /v1.0/admin/settings). Every field is optional; out-of-range values are refused with 400 naming the field.", new { MemoryEvictionPolicy = "allkeys-lru", MemoryMaxMemoryBytes = 1073741824L, RespNotifyKeyspaceEvents = "KEA", StructuredSnapshotDelaySeconds = 2 });
             Add(s, typeof(RehydrationRequest), "A rehydration request (POST /v1.0/admin/rehydrate).", new { Mode = "Verify" });
             Add(s, typeof(NodeResponse), "A cluster node and its liveness.", null);
+            Add(s, typeof(ClusterMember), "A controller, which serves clients, or a storage node, which holds their data.", null);
+            Add(s, typeof(StorageHealth), "Whether stored data is safe. Status is Healthy, Degraded (a shard is missing and another can still be lost), AtRisk (some data can lose no more), or Unavailable (some data cannot be read).", null);
+            Add(s, typeof(StorageNodeRecord), "A storage node.", null, "StorageNode");
+            Add(s, typeof(StorageVolumeRecord), "A volume of a storage node. State is set by operators, Health is measured.", null, "StorageVolume");
+            Add(s, typeof(UnreadableObject), "Data that cannot be read, and the object that it belongs to.", null);
+            Add(s, typeof(OrphanShard), "A file on a storage node that no database row names.", null);
+            Add(s, typeof(ProtectionPolicy), "A protection policy: how many copies, or data and parity shards, and what they must not share.", null);
+            Add(s, typeof(ContainerProtection), "Which policy a container follows, and how much of it is stored that way.", null);
+            Add(s, typeof(StorageJob), "Background work on stored data. Progress runs from 0 to 100.", null);
+            Add(s, typeof(RebalancePlan), "A plan to even out volumes.", null);
+            Add(s, typeof(RebalanceMove), "One move of a rebalance plan.", null);
+            Add(s, typeof(EnumerationResult<ClusterMember>), "A page of cluster members.", null, "ClusterMemberList");
+            Add(s, typeof(EnumerationResult<StorageNodeRecord>), "A page of storage nodes.", null, "StorageNodeList");
+            Add(s, typeof(EnumerationResult<StorageVolumeRecord>), "A page of volumes.", null, "StorageVolumeList");
+            Add(s, typeof(EnumerationResult<UnreadableObject>), "A page of objects that cannot be read.", null, "UnreadableObjectList");
+            Add(s, typeof(EnumerationResult<OrphanShard>), "A page of files without a database row.", null, "OrphanShardList");
+            Add(s, typeof(EnumerationResult<ProtectionPolicy>), "A page of protection policies.", null, "ProtectionPolicyList");
+            Add(s, typeof(EnumerationResult<StorageJob>), "A page of storage jobs.", null, "StorageJobList");
+            Add(s, typeof(EnumerationResult<RebalancePlan>), "A page of rebalance plans.", null, "RebalancePlanList");
+            Add(s, typeof(EnumerationResult<RebalanceMove>), "A page of rebalance moves.", null, "RebalanceMoveList");
+            Add(s, typeof(ClusterQuery), "A query of cluster members.", new { Role = "StorageNode", MaxResults = 100 });
+            Add(s, typeof(StorageNodeQuery), "A query of storage nodes.", new { State = "Down", MaxResults = 100 });
+            Add(s, typeof(StorageVolumeQuery), "A query of volumes.", new { MinFillPercent = 80, FullestFirst = true });
+            Add(s, typeof(UnreadableObjectQuery), "A query of objects that cannot be read.", new { IsLost = true });
+            Add(s, typeof(OrphanShardQuery), "A query of files without a database row.", new { MaxResults = 100 });
+            Add(s, typeof(ProtectionPolicyQuery), "A query of protection policies.", new { Scheme = "ErasureCoding" });
+            Add(s, typeof(StorageJobQuery), "A query of storage jobs.", new { Kind = "Repair", State = "Running" });
+            Add(s, typeof(RebalancePlanQuery), "A query of rebalance plans.", new { State = "Ready" });
+            Add(s, typeof(RebalanceMoveQuery), "A query of rebalance moves.", new { State = "Failed" });
+            Add(s, typeof(OrphanPurgeRequest), "Which files without a database row to delete. OlderThanHours is required; without Confirm true nothing is deleted.", new { OlderThanHours = 48, Confirm = true });
+            Add(s, typeof(ProtectionPolicyRequest), "A protection policy to create, or the fields to change.", new { Name = "archive", Scheme = "ErasureCoding", DataShards = 4, ParityShards = 2, FailureDomainLevel = "Host" });
+            Add(s, typeof(ContainerProtectionRequest), "What replaces the protection of a container.", new { PolicyId = "pol_default", Volatile = false, Reprotect = true });
+            Add(s, typeof(RebalancePlanRequest), "How even the volumes should become.", new { TolerancePercent = 5 });
             Add(s, typeof(ContainerCacheResponse), "A container's cache settings and statistics. Applicable is false in Memory mode, where values already live in memory (D21).", null);
             Add(s, typeof(Backup), "A backup (D37).", new { Id = "bkp_01JEXAMPLE", Name = "nightly", ContainerName = "orders", State = "Completed", ObjectCount = 1520, TotalBytes = 48230400L, ExtentCount = 1520 });
             Add(s, typeof(BackupCreateRequest), "A backup request: a container (Container) or the whole node. IncludeVersions true keeps every version and delete marker of a versioned container (default false: current objects only).", new { Name = "nightly", Container = "orders", RetentionDays = 7, IncludeVersions = false });

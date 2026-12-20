@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Durable mode crash test: no acknowledged write may be lost (docs/REDIS_PERFORMANCE_COMPARISON.md, gate G5).
 
-Starts PostgreSQL and two PepperX nodes in containers of its own, on random loopback ports, and writes through both
-nodes while it kills them with SIGKILL. Every write a node acknowledged is logged here, and afterwards each one is
-read back from restarted nodes (so nothing is answered from a cache). Then the metadata is rebuilt from the extent
-files alone, and the strings, objects, and structured values are compared with what they were before the rebuild.
+Starts PostgreSQL, three storage nodes, and two controllers (called nodes here) in containers of its own, on random
+loopback ports, and writes through both controllers while it kills them with SIGKILL. Every write a node acknowledged is logged here, and afterwards each one is
+read back from restarted nodes (so nothing is answered from a cache). Then the metadata is rebuilt from the storage
+nodes alone, and the strings, objects, and structured values are compared with what they were before the rebuild.
 
     docker build -f docker/server/Dockerfile -t pepperx-server:local .
-    python3 docker/smoke/durability.py --image pepperx-server:local
+    docker build -f docker/storage/Dockerfile -t pepperx-storage:local .
+    python3 docker/smoke/durability.py --image pepperx-server:local --storage-image pepperx-storage:local
 
 Needs Docker and Python 3.9 or later, nothing else. Takes about two minutes. Removes everything it starts, and exits 1
 when a check fails.
@@ -88,11 +89,15 @@ class Resp:
 
 
 class Stack:
-    """PostgreSQL and two nodes on a network and volumes of their own."""
+    """PostgreSQL, three storage nodes, and two controllers on a network and volumes of their own."""
 
-    def __init__(self, image):
+    CLUSTER_KEY = "pepperx-crash-test-cluster-key-not-for-production"
+
+    def __init__(self, image, storage_image):
         self.id = "pepperx-crash-" + uuid.uuid4().hex[:8]
         self.image = image
+        self.storage_image = storage_image
+        self.storage = [f"{self.id}-storage{i}" for i in (1, 2, 3)]
         self.pg = self.id + "-pg"
         self.nodes = [self.id + "-node1", self.id + "-node2"]
         self.ports = {}
@@ -101,16 +106,22 @@ class Stack:
     def up(self):
         docker("network", "create", self.id)
         docker("volume", "create", self.id + "-pg")
-        docker("volume", "create", self.id + "-fs")
+        for name in self.storage:
+            docker("volume", "create", name)
+            docker("run", "-d", "--restart", "unless-stopped", "--name", name, "--network", self.id, "-v", name + ":/data/volume1",
+                   "-e", "PEPPERX_STORAGE_NODE_CLUSTER_KEY=" + self.CLUSTER_KEY, "-e", "PEPPERX_STORAGE_NODE_HOST=" + name, self.storage_image)
         # PostgreSQL's default of 100 connections on purpose: two nodes at their default pool sizes must not need more
         # under this load.
         docker("run", "-d", "--name", self.pg, "--network", self.id, "--network-alias", "postgres",
                "-v", self.id + "-pg:/var/lib/postgresql/data", "-e", "POSTGRES_USER=pepperx",
                "-e", "POSTGRES_PASSWORD=pepperx", "-e", "POSTGRES_DB=pepperx", "postgres:17")
         self.wait_postgres()
+        for name in self.storage:
+            self.wait_storage(name)
         with open(os.path.join(HERE, "..", "config", "node.json"), encoding="utf-8") as f:
             settings = json.load(f)
         settings.setdefault("Storage", {})["StructuredSnapshotDelaySeconds"] = 1
+        settings["Storage"]["Distributed"] = {"Seeds": self.storage, "ClusterKey": self.CLUSTER_KEY}
         path = os.path.join(self.dir, "node.json")
         with open(path, "w", encoding="utf-8") as f:
             json.dump(settings, f)
@@ -118,13 +129,13 @@ class Stack:
         # Restarted like the stacks' nodes: one that starts while PostgreSQL is still recovering exits and tries again.
         for node in self.nodes:
             docker("run", "-d", "--restart", "unless-stopped", "--name", node, "--network", self.id, "-v", path + ":/app/pepperx.json",
-                   "-v", self.id + "-fs:/app/data/extents", "-p", "127.0.0.1::8000", "-p", "127.0.0.1::6379", self.image)
+                   "-p", "127.0.0.1::8000", "-p", "127.0.0.1::6379", self.image)
         for node in self.nodes:
             self.wait_node(node)
 
     def down(self):
-        docker("rm", "-f", "-v", *self.nodes, self.pg, check=False)
-        docker("volume", "rm", self.id + "-pg", self.id + "-fs", check=False)
+        docker("rm", "-f", "-v", *self.nodes, *self.storage, self.pg, check=False)
+        docker("volume", "rm", self.id + "-pg", *self.storage, check=False)
         docker("network", "rm", self.id, check=False)
         try:
             os.remove(os.path.join(self.dir, "node.json"))
@@ -144,6 +155,15 @@ class Stack:
                 return
             time.sleep(0.2)
         raise RuntimeError("PostgreSQL did not start")
+
+    def wait_storage(self, name):
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            p = subprocess.run(["docker", "exec", name, "curl", "-fs", "http://127.0.0.1:8010/v1.0/api/health"], capture_output=True)
+            if p.returncode == 0:
+                return
+            time.sleep(0.2)
+        raise RuntimeError(f"{name} did not start")
 
     def wait_node(self, node):
         """Wait until a node is healthy. A restarted container gets new host ports."""
@@ -333,13 +353,14 @@ def state(stack, node):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--image", default="pepperx-server:local", help="node image to test")
+    ap.add_argument("--image", default="pepperx-server:local", help="controller image to test")
+    ap.add_argument("--storage-image", default="pepperx-storage:local", help="storage node image to test")
     ap.add_argument("--writers", type=int, default=16, help="writer threads (default 16)")
     ap.add_argument("--pause", type=float, default=5, help="seconds of load around each kill (default 5)")
     ap.add_argument("--keep", action="store_true", help="leave the containers running")
     a = ap.parse_args()
 
-    stack, check, stop = Stack(a.image), Checks(), threading.Event()
+    stack, check, stop = Stack(a.image, a.storage_image), Checks(), threading.Event()
     try:
         stack.up()
         print(f"{stack.id}: up, {a.writers} writers", flush=True)
@@ -389,7 +410,7 @@ def main():
                         "(SELECT count(*) n, sum(size_bytes) b FROM extents WHERE container_id = (SELECT id FROM containers WHERE name = 'resp0') AND state = 'Active') e;")
         check(row.startswith("t|"), "container counters match the live rows", row)
 
-        print("rebuild the metadata from the extent files alone", flush=True)
+        print("rebuild the metadata from the storage nodes alone", flush=True)
         deadline = time.time() + 60
         while time.time() < deadline and stack.sql(
                 "SELECT count(*) FROM extents e WHERE state = 'Active' AND value_type <> 0 AND NOT EXISTS "
@@ -404,6 +425,11 @@ def main():
         unknown = set().union(*(w.unknown_keys for w in writers))
         found = report.get("Drift") or []
         left = [d for d in found if any(f"({k.decode()})" in d and "present in storage" in d for k in unknown)]
+        # Its shards on the storage nodes are reported too, without a key: at most one extent for each failed write. A write
+        # that was cut off before enough shards were on disk is reported as not restored.
+        shards = [d for d in found if "present on storage nodes but missing" in d or "so it is not restored" in d]
+        if len(shards) <= len(unknown):
+            left += shards
         drift = [d for d in found if d not in left and not (left and f"counters drift: count {len(left)}," in d)]
         check(status == 200 and not drift, "Verify finds no drift", str(drift or report)[:400])
         if report.get("Drift"):

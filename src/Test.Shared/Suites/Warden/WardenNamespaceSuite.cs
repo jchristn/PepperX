@@ -272,6 +272,12 @@ namespace Test.Shared.Suites.Warden
             Check.Equal(ContainerOperationResultEnum.Reserved, (await f.Provisioning.CreateAsync(admin, "admin").ConfigureAwait(false)).Outcome, "configured reserved name");
             Check.Equal(ContainerOperationResultEnum.Reserved, (await f.Provisioning.CreateAsync(admin, "legacy-reserved").ConfigureAwait(false)).Outcome, "configured reserved name, case-insensitive");
 
+            foreach (string body in new string[] { "{\"ProtectionPolicyId\":\"pol_default\"}", "{\"volatile\":true}" })
+            {
+                ContainerOperationResult protection = await f.Provisioning.CreateAsync(admin, "protected", body).ConfigureAwait(false);
+                Check.Equal("403 ProtectionNotAllowed", protection.StatusCode + " " + protection.Error, "a tenant does not choose its protection: " + body);
+            }
+
             ContainerOperationResult denied = await f.Provisioning.CreateAsync(WardenNamespaceFixture.Member(f.TenantA), "photos").ConfigureAwait(false);
             Check.Equal(ContainerOperationResultEnum.Denied, denied.Outcome, "member without Container:Create denied (D17)");
             Check.Equal(403, denied.StatusCode, "403");
@@ -281,7 +287,7 @@ namespace Test.Shared.Suites.Warden
             Check.Equal(401, (await f.Provisioning.CreateAsync(noTenant, "photos").ConfigureAwait(false)).StatusCode, "no tenant");
             Check.Equal(0, f.Fake!.CreateCalls, "nothing reached the node");
 
-            ContainerOperationResult ok = await f.Provisioning.CreateAsync(admin, "photos", "{\"Tags\":{\"k\":\"v\"},\"RespDatabaseIndex\":2}").ConfigureAwait(false);
+            ContainerOperationResult ok = await f.Provisioning.CreateAsync(admin, "photos", "{\"Tags\":{\"k\":\"v\"},\"RespDatabaseIndex\":2,\"ProtectionPolicyId\":null,\"Volatile\":false}").ConfigureAwait(false);
             Check.True(ok.IsSuccess, "created: " + ok);
             JsonObject sent = JsonNode.Parse(f.Fake.LastCreateBody!)!.AsObject();
             Check.Equal(ok.Container!.BackendName, sent["Name"]!.GetValue<string>(), "the node got the backend name");

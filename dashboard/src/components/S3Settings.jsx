@@ -9,10 +9,13 @@ import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
+import { useSettingsScope } from '@context/SettingsScope.jsx';
+import { withSavedWhere } from '@utils/clusterSettings.js';
 import { DEFAULT_CHECKSUM_CHOICES, MAX_USER_METADATA_BYTES_LIMIT, S3_FIELDS, parseBaseDomains, s3Update, toS3Draft, validateS3Draft } from '@utils/s3Settings.js';
 import { Card } from './PageHeader.jsx';
-import { Field } from './FilterBar.jsx';
 import { Badge } from './Badges.jsx';
+import KeepFocusButton from './KeepFocusButton.jsx';
+import { ScopeOutcome, ScopedField, useLockProps, useSaveLabel } from './SettingsScope.jsx';
 
 function LiveBadge({ live }) {
   const { t } = useTranslation();
@@ -21,14 +24,21 @@ function LiveBadge({ live }) {
 
 const LIVE = Object.fromEntries(S3_FIELDS.map((field) => [field.name, field.live]));
 
+/** The names of the fields in the API. */
+const SENT_AS = Object.fromEntries(S3_FIELDS.map((field) => [field.name, field.update]));
+
 export default function S3Settings({ settings, onSaved }) {
   const { t } = useTranslation();
-  const { client, notify } = useApp();
+  const { notify } = useApp();
+  const scope = useSettingsScope();
+  const lockProps = useLockProps();
 
-  const [draft, setDraft] = useState(() => toS3Draft(settings));
+  const [edited, setDraft] = useState(() => toS3Draft(settings));
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [report, setReport] = useState(null);
+  const saveLabel = useSaveLabel(saving);
+  const draft = withSavedWhere((name) => scope.lockOf(SENT_AS[name]), edited, toS3Draft(settings));
 
   useEffect(() => {
     setDraft(toS3Draft(settings));
@@ -53,9 +63,8 @@ export default function S3Settings({ settings, onSaved }) {
     if (Object.keys(found).length > 0 || !changed) return;
     setSaving(true);
     try {
-      const result = await client.updateServerSettings(update);
-      setReport({ live: result?.AppliedLive ?? [], restart: result?.RestartRequired ?? [] });
-      notify(t('settings.s3Saved'), 'success');
+      const result = await scope.save('s3', update, { saved: t('settings.s3Saved') });
+      setReport(result?.Cluster ? null : { live: result?.AppliedLive ?? [], restart: result?.RestartRequired ?? [] });
       onSaved?.(result);
     } catch (caught) {
       notify(caught.message, 'danger');
@@ -77,9 +86,9 @@ export default function S3Settings({ settings, onSaved }) {
       title={t('settings.s3Section')}
       help={t('settings.s3SectionHint')}
       actions={
-        <button type="button" className="button-primary" onClick={() => void save()} disabled={saving || !changed}>
-          {saving ? t('common.loading') : t('common.save')}
-        </button>
+        <KeepFocusButton className="button-primary" onClick={() => void save()} disabled={saving || !changed || !scope.isReady}>
+          {saveLabel}
+        </KeepFocusButton>
       }
     >
       <dl className="detail-grid card-padded">
@@ -94,7 +103,7 @@ export default function S3Settings({ settings, onSaved }) {
       </dl>
 
       <div className="settings-form">
-        <Field id="s3-BaseDomains" label={label('BaseDomains')} hint={t('settings.s3Hint.BaseDomains')} error={errorText('BaseDomains')}>
+        <ScopedField name={SENT_AS.BaseDomains} id="s3-BaseDomains" label={label('BaseDomains')} hint={t('settings.s3Hint.BaseDomains')} error={errorText('BaseDomains')}>
           <textarea
             id="s3-BaseDomains"
             rows={3}
@@ -102,53 +111,56 @@ export default function S3Settings({ settings, onSaved }) {
             placeholder="s3.example.com"
             value={draft.BaseDomains}
             onChange={(event) => set('BaseDomains', event.target.value)}
+            {...lockProps(SENT_AS.BaseDomains)}
           />
-        </Field>
+        </ScopedField>
         {domains.length && !errors.BaseDomains ? (
           <p className="field-hint">{t('settings.s3VirtualHostExample', { host: `my-bucket.${domains[0]}` })}</p>
         ) : null}
 
-        <Field id="s3-DefaultChecksumAlgorithm" label={label('DefaultChecksumAlgorithm')} hint={t('settings.s3Hint.DefaultChecksumAlgorithm')} error={errorText('DefaultChecksumAlgorithm')}>
-          <select id="s3-DefaultChecksumAlgorithm" value={draft.DefaultChecksumAlgorithm} onChange={(event) => set('DefaultChecksumAlgorithm', event.target.value)}>
+        <ScopedField name={SENT_AS.DefaultChecksumAlgorithm} id="s3-DefaultChecksumAlgorithm" label={label('DefaultChecksumAlgorithm')} hint={t('settings.s3Hint.DefaultChecksumAlgorithm')} error={errorText('DefaultChecksumAlgorithm')}>
+          <select id="s3-DefaultChecksumAlgorithm" value={draft.DefaultChecksumAlgorithm} onChange={(event) => set('DefaultChecksumAlgorithm', event.target.value)} {...lockProps(SENT_AS.DefaultChecksumAlgorithm)}>
             {DEFAULT_CHECKSUM_CHOICES.map((choice) => (
               <option key={choice} value={choice}>
                 {t(`settings.s3Checksum.${choice}`)}
               </option>
             ))}
           </select>
-        </Field>
+        </ScopedField>
 
-        <Field id="s3-VerifyChunkSignatures" label={label('VerifyChunkSignatures')} hint={t('settings.s3Hint.VerifyChunkSignatures')}>
+        <ScopedField name={SENT_AS.VerifyChunkSignatures} id="s3-VerifyChunkSignatures" label={label('VerifyChunkSignatures')} hint={t('settings.s3Hint.VerifyChunkSignatures')}>
           <label className="checkbox-row" htmlFor="s3-VerifyChunkSignatures-input">
             <input
               id="s3-VerifyChunkSignatures-input"
               type="checkbox"
               checked={draft.VerifyChunkSignatures}
               onChange={(event) => set('VerifyChunkSignatures', event.target.checked)}
+              {...lockProps(SENT_AS.VerifyChunkSignatures)}
             />
             <span>{t('common.yes')}</span>
           </label>
-        </Field>
+        </ScopedField>
         {s3.AllowAnonymous ? <p className="field-hint">{t('settings.s3ChunkAnonymous')}</p> : null}
 
-        <Field id="s3-AttestEncryptionAtRest" label={label('AttestEncryptionAtRest')} hint={t('settings.s3Hint.AttestEncryptionAtRest')}>
+        <ScopedField name={SENT_AS.AttestEncryptionAtRest} id="s3-AttestEncryptionAtRest" label={label('AttestEncryptionAtRest')} hint={t('settings.s3Hint.AttestEncryptionAtRest')}>
           <label className="checkbox-row" htmlFor="s3-AttestEncryptionAtRest-input">
             <input
               id="s3-AttestEncryptionAtRest-input"
               type="checkbox"
               checked={draft.AttestEncryptionAtRest}
               onChange={(event) => set('AttestEncryptionAtRest', event.target.checked)}
+              {...lockProps(SENT_AS.AttestEncryptionAtRest)}
             />
             <span>{t('common.yes')}</span>
           </label>
-        </Field>
+        </ScopedField>
         {draft.AttestEncryptionAtRest && !s3.AttestEncryptionAtRest ? (
           <p className="banner banner-warning" role="alert">
             {t('settings.s3AttestWarning')}
           </p>
         ) : null}
 
-        <Field id="s3-MaxUserMetadataBytes" label={label('MaxUserMetadataBytes')} hint={t('settings.s3Hint.MaxUserMetadataBytes')} error={errorText('MaxUserMetadataBytes')}>
+        <ScopedField name={SENT_AS.MaxUserMetadataBytes} id="s3-MaxUserMetadataBytes" label={label('MaxUserMetadataBytes')} hint={t('settings.s3Hint.MaxUserMetadataBytes')} error={errorText('MaxUserMetadataBytes')}>
           <input
             id="s3-MaxUserMetadataBytes"
             type="number"
@@ -157,10 +169,12 @@ export default function S3Settings({ settings, onSaved }) {
             step="1"
             value={draft.MaxUserMetadataBytes}
             onChange={(event) => set('MaxUserMetadataBytes', event.target.value)}
+            {...lockProps(SENT_AS.MaxUserMetadataBytes)}
           />
-        </Field>
+        </ScopedField>
       </div>
 
+      <ScopeOutcome section="s3" />
       {report ? (
         <div className="card-padded settings-report" role="status">
           {report.live.length ? (

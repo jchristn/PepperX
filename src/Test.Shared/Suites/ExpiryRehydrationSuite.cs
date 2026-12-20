@@ -10,7 +10,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
     using PepperX.Core.Services;
-    using PepperX.Core.Storage.Disk;
+    using PepperX.Core.Storage.Distributed;
     using Touchstone.Core;
 
     /// <summary>
@@ -72,8 +72,7 @@ namespace Test.Shared.Suites
 
                             await using (IMetadataDatabaseDriver target = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(targetDb), null, ct))
                             {
-                                DiskExtentStorageDriver storage = new DiskExtentStorageDriver(new PepperX.Core.Settings.DiskStorageSettings { RootDirectory = root });
-                                await storage.InitializeAsync(ct);
+                                await using DistributedExtentStorageDriver storage = await TestStorage.StartDriverAsync(target, root, "rebuild", null, ct);
                                 RehydrationService rehydration = new RehydrationService(target, storage);
                                 RehydrationReport report = await rehydration.RehydrateAsync(RehydrationModeEnum.Rebuild, ct);
 
@@ -123,12 +122,12 @@ namespace Test.Shared.Suites
                         await ExpiryTestHelper.ExpireNowAsync(stack, c, "k", ct);
 
                         // Simulate a lost row: remove it from the database, keeping the file.
-                        await driver.Extents.PurgeAsync(extent!.Id, ct);
+                        await driver.Shards!.ForgetAsync(new string[] { extent!.Id }, true, ct);
 
                         RehydrationService rehydration = new RehydrationService(driver, stack.Storage);
                         RehydrationReport verify = await rehydration.RehydrateAsync(RehydrationModeEnum.Verify, ct);
                         Check.Equal(0L, verify.RowsAdded, "verify adds nothing");
-                        Check.Equal(1L, verify.ExpiredRemoved, "verify counts the expired extent");
+                        Check.Equal(1L, verify.UnreferencedFiles, "verify counts its file");
                         Check.True(verify.Drift.Exists(d => d.Contains(extent.Id)), "verify reports it as drift");
                         Check.True(File.Exists(ExpiryTestHelper.ExtentPath(stack.Settings.Storage.Disk.RootDirectory, extent.StorageLocation)), "verify leaves the file");
 

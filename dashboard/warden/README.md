@@ -31,6 +31,12 @@ presigned URLs, and presigned POSTs; the same dialog opens from "S3 connection" 
 Settings has an S3 card for `dataPlane.s3Protocol`. `src/warden/s3.js` holds the snippets, endpoints, and the S3
 request types and status codes the Audit and Request history filters offer.
 
+Storage (ST18, ST24): system administrators get Cluster (controllers and storage nodes) and Storage (overview, volumes,
+policies, jobs, rebalance), the PepperX pages through Warden's data plane. Storage > Policies also publishes a protection
+policy to no tenant, to all, or to chosen ones. Whoever may update a container chooses its protection on Data > Containers,
+among the policies published to the tenant; a container keeps a policy that is withdrawn later. "Drain" on System > Proxy
+stops client traffic to a controller and moves no data; on Cluster it empties a storage node.
+
 ## Where things are
 
 - `ROUTES.md`: the route inventory (every page, its group, who sees it, the API routes it calls, and its status).
@@ -47,15 +53,18 @@ request types and status codes the Audit and Request history filters offer.
   (`admin/resources.jsx` configures each record table; `admin/AdminViews.jsx` adds the special pages).
 - `src/i18n/warden/<locale>.json`: Warden's strings, merged under the `warden` key, in English, Spanish, French,
   German, Simplified Chinese, and Japanese.
-- `qa/warden-smoke.mjs`: a Playwright smoke test against a mocked API, and `qa/warden-live.mjs`, a visual sweep
-  against a live Warden (instructions in each file). The other `qa/` scripts are described in
+- `src/warden/protection.js` and `src/warden/components/PublishPolicyDialog.jsx`: what a tenant may choose, and the dialog
+  that decides it.
+- `qa/warden-smoke.mjs`: a Playwright smoke test against a mocked API; `qa/warden-live.mjs`, a visual sweep against a live
+  Warden; and `qa/warden-storage.mjs`, the storage pages and the choice of a policy against a live Warden with storage nodes
+  (instructions in each file). The other `qa/` scripts are described in
   [`qa/README.md`](qa/README.md).
 
 ## Conventions
 
 - A route the server does not answer (an older Warden, say) shows "Not available on this server yet" with the
   route and plan item, detected from Warden's 404 "No route matches" answer, rather than an error.
-- The sidebar is short: related pages are tabs inside one entry (Data, Tenants, Access, Activity, Node, System), each
+- The sidebar is short: related pages are tabs inside one entry (Data, Tenants, Access, Activity, Storage, Controller, System), each
   tab with its own URL (`/dashboard/access/users`), so back and bookmarks work. `src/warden/navigation.js` is the one
   table for the sidebar, the routes, the tabs, titles, and the tour; `ROUTES.md` lists the entries and tabs. Old page
   URLs (`/dashboard/users`) redirect to their tabs.

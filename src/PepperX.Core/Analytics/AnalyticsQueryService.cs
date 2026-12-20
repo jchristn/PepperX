@@ -389,9 +389,8 @@ namespace PepperX.Core.Analytics
                 if (capacityMetric.HasValue && IsCapacityGauge(row.Metric)) capacityRows.Add(row);
                 if (!wanted.Contains(row.Metric)) continue;
 
-                // Disk gauges are per node and never summed; other node-scope gauges are summed across nodes unless
-                // grouped by node.
-                bool byNode = groupBy == AnalyticsGroupByEnum.Node || row.Metric == AnalyticsGaugeEnum.DiskFreeBytes || row.Metric == AnalyticsGaugeEnum.DiskTotalBytes;
+                // Gauges of a node are summed across nodes unless grouped by node.
+                bool byNode = groupBy == AnalyticsGroupByEnum.Node;
                 bool byDimension = groupBy == AnalyticsGroupByEnum.Protocol || groupBy == AnalyticsGroupByEnum.Container || groupBy == AnalyticsGroupByEnum.ValueType;
                 string dimension = byDimension ? row.Dimension : String.Empty;
                 string node = byNode ? row.ScopeNodeId : String.Empty;
@@ -1415,7 +1414,7 @@ namespace PepperX.Core.Analytics
 
         private AnalyticsCapacityProjection Project(List<AnalyticsSampleRow> rows, AnalyticsGaugeEnum asked, Window w, DateTime now)
         {
-            // Used bytes per bucket: disk total minus free (Durable, the node with the least free space), or memory
+            // Used bytes per bucket: disk total minus free (Durable), or memory
             // used against its limit (Memory), or the database size with no capacity (rate only).
             bool memory = asked == AnalyticsGaugeEnum.MemoryUsedBytes || asked == AnalyticsGaugeEnum.MemoryLimitBytes;
             bool database = asked == AnalyticsGaugeEnum.DatabaseBytes;

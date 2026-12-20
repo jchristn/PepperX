@@ -744,7 +744,7 @@ namespace Test.Shared.Suites
                     {
                         PepperXSettings settings = new PepperXSettings();
                         settings.Database = TestEnvironment.SettingsFor(cluster._DatabaseName);
-                        settings.Storage.Disk.RootDirectory = cluster._Root;
+                        await TestStorage.ShareAsync(settings, cluster._Root, ct).ConfigureAwait(false);
                         settings.Cluster.NodeId = "s3-node-" + i;
                         settings.Cluster.HeartbeatIntervalSeconds = 60;
                         settings.Cluster.JanitorIntervalSeconds = 3600;

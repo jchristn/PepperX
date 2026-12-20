@@ -34,6 +34,7 @@ import ConfirmModal from './ConfirmModal.jsx';
 import { CopyableId } from './CopyButton.jsx';
 import DataTable from './DataTable.jsx';
 import { Field } from './FilterBar.jsx';
+import KeepFocusButton from './KeepFocusButton.jsx';
 import KeyLabel from './KeyLabel.jsx';
 import Modal from './Modal.jsx';
 
@@ -288,9 +289,9 @@ export function ContainerVersioningSection({ container, editable = false, onChan
             </label>
           </Field>
           <div className="row">
-            <button type="button" className="button-secondary" onClick={() => void saveRetention()} disabled={saving}>
+            <KeepFocusButton className="button-secondary" onClick={() => void saveRetention()} disabled={saving}>
               {saving ? t('common.loading') : t('versioning.saveRetention')}
-            </button>
+            </KeepFocusButton>
           </div>
         </>
       ) : (

@@ -1,6 +1,7 @@
 namespace PepperX.Core.Exceptions
 {
     using System;
+    using System.Collections.Generic;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -20,6 +21,11 @@ namespace PepperX.Core.Exceptions
         /// HTTP status code associated with the error.
         /// </summary>
         public int StatusCode { get; }
+
+        /// <summary>
+        /// Machine-readable details for the caller, or null.
+        /// </summary>
+        public Dictionary<string, object>? Context { get; protected set; } = null;
 
         #endregion
 

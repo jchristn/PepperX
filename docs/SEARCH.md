@@ -1,6 +1,6 @@
 # PepperX Search (Query Engine)
 
-PepperX 0.4.0 (alpha) includes the Redis Query Engine: the `FT.*` commands that index hashes and JSON
+PepperX 0.5.0 (alpha) includes the Redis Query Engine: the `FT.*` commands that index hashes and JSON
 documents and search them by text, tag, number, location, shape, and vector. The commands, their
 arguments, their errors, and their replies follow Redis 8.12.1, and the parity suites compare
 PepperX's replies with a live Redis 8.12.1 in RESP2 and RESP3.
@@ -29,7 +29,7 @@ the command interface), [`RESP_API.md`](RESP_API.md), [`REST_API.md`](REST_API.m
 - [Aliases, dictionaries, synonyms, and spell checking](#aliases-dictionaries-synonyms-and-spell-checking)
 - [Configuration (`FT.CONFIG`)](#configuration-ftconfig)
 - [Using search from REST, WebSockets, and MCP](#using-search-from-rest-websockets-and-mcp)
-- [Consistency across Durable nodes](#consistency-across-durable-nodes)
+- [Consistency across Durable controllers](#consistency-across-durable-controllers)
 - [Events and keyspace notifications](#events-and-keyspace-notifications)
 - [Telemetry](#telemetry)
 - [Limits](#limits)
@@ -50,7 +50,7 @@ the command interface), [`RESP_API.md`](RESP_API.md), [`REST_API.md`](REST_API.m
 - Both modes run the same query parser, scorers, and aggregation pipeline. They differ in where the
   index lives and how it is kept current; see [When the index is updated](#when-the-index-is-updated).
 - Index definitions, aliases, synonyms, and dictionaries are stored in PostgreSQL in Durable mode,
-  so they survive a restart and every node sees them. In Memory mode they live in the process and
+  so they survive a restart and every controller sees them. In Memory mode they live in the process and
   are lost when it stops, like the data.
 
 ---
@@ -174,23 +174,23 @@ bytes are charged to the memory accountant, so they count against `Storage.Memor
 (see [`MEMORY_MODE.md`](MEMORY_MODE.md)).
 
 **Durable mode.** Index definitions, aliases, synonyms, and dictionaries are rows in PostgreSQL.
-The index data itself is held in memory on each node; it is not stored in PostgreSQL tables. A
+The index data itself is held in memory on each controller; it is not stored in PostgreSQL tables. A
 trigger on the `extents` table writes a row to a change log (`search_changes`) when the writing
 transaction commits, for each hash or JSON key it changed in a container that has an index. Before
-every search, a node reads the change log rows that were not visible in its last read and applies
-them to its in-memory index. So the change becomes visible with the write's commit, and a search on any node
-sees every committed write. The first use of an index on a node, a node whose last catch-up is
+every search, a controller reads the change log rows that were not visible in its last read and applies
+them to its in-memory index. So the change becomes visible with the write's commit, and a search on any controller
+sees every committed write. The first use of an index on a controller, a controller whose last catch-up is
 older than the change-log retention (one hour), and any catalog change (`FT.CREATE`, `FT.ALTER`,
 `FT.DROPINDEX`, alias, synonym, or dictionary changes, which bump a per-container catalog version)
-make the node load the index whole from the data. A node applies each change once, whatever other
-transactions are open on the PostgreSQL server. Documents with equal scores come in the order the node
-applied them, so two nodes can order the documents of transactions that overlapped differently.
+make the controller load the index whole from the data. A controller applies each change once, whatever other
+transactions are open on the PostgreSQL server. Documents with equal scores come in the order the controller
+applied them, so two controllers can order the documents of transactions that overlapped differently.
 
 **Writes that are open while `FT.CREATE` runs.** A transaction that wrote a key before `FT.CREATE`
 and commits after it is logged as any other: the trigger looks for an index when the transaction
 commits. A committing writer that finds no index takes a lock that `FT.CREATE` holds until it
 commits, and looks again. So `FT.CREATE` waits only for writers of its own container that are
-committing at that moment, not for open transactions, and every node finds such a write at its
+committing at that moment, not for open transactions, and every controller finds such a write at its
 next search after the commit.
 
 **Existing keys.** `FT.CREATE` and `FT.ALTER` index the keys that already exist under the
@@ -302,9 +302,9 @@ functions `log`, `abs`, `ceil`, `floor`, `sqrt`, `exp`, `lower`, `upper`, `strle
 **Cursors.** `WITHCURSOR` returns the first batch and a cursor id; `FT.CURSOR READ <index> <id>
 [COUNT n]` reads the next batch and `FT.CURSOR DEL <index> <id>` releases it. A cursor idle longer
 than `MAXIDLE` (default and upper bound `CURSOR_MAX_IDLE`, 300,000 ms) is discarded. At most
-`INDEX_CURSOR_LIMIT` (128) cursors are open per index. Cursors are held in the memory of the node
-that opened them; in Durable mode, read a cursor on the same node (over RESP, the same connection's
-node).
+`INDEX_CURSOR_LIMIT` (128) cursors are open per index. Cursors are held in the memory of the controller
+that opened them; in Durable mode, read a cursor on the same controller (over RESP, the same connection's
+controller).
 
 ---
 
@@ -392,7 +392,7 @@ read them work; they have no effect. Options Redis marks as not modifiable at ru
 `Not modifiable at runtime`.
 
 `FT.CONFIG` values are held in the process. They are not persisted, they reset on restart, and in
-Durable mode each node has its own values; set them on every node.
+Durable mode each controller has its own values; set them on every controller.
 
 ---
 
@@ -439,17 +439,17 @@ They do not create the container. Indexes are created and changed only with `FT.
 
 ---
 
-## Consistency across Durable nodes
+## Consistency across Durable controllers
 
-- A write's index change commits with the write, and every node catches up from the change log
-  before it searches, so a search on any node sees every write committed before it started.
-- Index definitions, aliases, dictionaries, and synonyms are shared rows; a change on one node is
+- A write's index change commits with the write, and every controller catches up from the change log
+  before it searches, so a search on any controller sees every write committed before it started.
+- Index definitions, aliases, dictionaries, and synonyms are shared rows; a change on one controller is
   picked up by the others at their next command on that container.
-- Not shared: aggregation cursors (node memory), `FT.CONFIG` values (per node), and `FT.PROFILE`
-  timings. Background indexing after `FT.CREATE` runs on the node that created the index; another
-  node loads the index whole on first use.
-- `FT.SYNUPDATE ... SKIPINITIALSCAN` can leave nodes with different results for existing documents,
-  because a node that loads the index whole applies the synonyms to every document. See
+- Not shared: aggregation cursors (controller memory), `FT.CONFIG` values (per controller), and `FT.PROFILE`
+  timings. Background indexing after `FT.CREATE` runs on the controller that created the index; another
+  controller loads the index whole on first use.
+- `FT.SYNUPDATE ... SKIPINITIALSCAN` can leave controllers with different results for existing documents,
+  because a controller that loads the index whole applies the synonyms to every document. See
   [differences](#differences-from-redis).
 
 ---
@@ -464,7 +464,7 @@ and a `Deleted` event, as a `DEL` would. Writes to indexed keys publish their us
 
 ## Telemetry
 
-With telemetry on, the node exports four Query Engine instruments, in both modes and for `FT.*`
+With telemetry on, the controller exports four Query Engine instruments, in both modes and for `FT.*`
 commands on every protocol:
 
 | Instrument | Meaning |
@@ -472,9 +472,9 @@ commands on every protocol:
 | `pepperx.search.queries` | Queries (`FT.SEARCH`, `FT.AGGREGATE`, `FT.CURSOR`, `FT.PROFILE`, `FT.HYBRID`), by command and status |
 | `pepperx.search.query.duration` | Query duration in seconds, by command and status |
 | `pepperx.search.indexing` | Documents added to or updated in an index, by status (`error` for a document the index refused) |
-| `pepperx.search.indexes` | Index count: this node's Memory-mode indexes, or the cluster-wide count in Durable mode |
+| `pepperx.search.indexes` | Index count: this controller's Memory-mode indexes, or the cluster-wide count in Durable mode |
 
-In a Durable cluster each node counts the indexing it did, so one write is counted on every node that
+In a Durable cluster each controller counts the indexing it did, so one write is counted on every controller that
 holds the index. Labels and dashboard panels are in [`TELEMETRY.md`](TELEMETRY.md).
 
 ---
@@ -486,7 +486,7 @@ holds the index. Labels and dashboard panels are in [`TELEMETRY.md`](TELEMETRY.m
 - Dialects 1 to 4.
 - 128 open cursors per index.
 - In Memory mode, index memory counts against `Storage.Memory.MaxMemoryBytes`.
-- In Durable mode each node keeps every index it uses in its own process memory, sized like the
+- In Durable mode each controller keeps every index it uses in its own process memory, sized like the
   Memory-mode index for the same documents.
 - Query `TIMEOUT` and the `TIMEOUT` and `ON_TIMEOUT` options are accepted but queries are not cut
   off; a long query runs to completion.
@@ -517,27 +517,27 @@ read.
 
 ## Differences from Redis
 
-These are the known differences in 0.4.0. Everything not listed here is intended to match Redis
+These are the known differences in 0.5.0. Everything not listed here is intended to match Redis
 8.12.1, and the parity suites check it.
 
 - **Indexes are per container.** Redis indexes are server-wide and cover database 0. In PepperX an
   index belongs to the container it was created in. `FT.CREATE` is refused in a container mapped to
   a RESP database other than 0, as in Redis, but `FT.SEARCH` from another RESP database does not
   see database 0's indexes (Redis would find them).
-- **Durable storage.** Durable mode does not keep postings in PostgreSQL. Each node holds the index
+- **Durable storage.** Durable mode does not keep postings in PostgreSQL. Each controller holds the index
   in memory and keeps it current from a trigger-fed change log, reloading it whole when the catalog
-  version changes or the node falls more than an hour behind. The `search_terms`, `search_numeric`,
+  version changes or the controller falls more than an hour behind. The `search_terms`, `search_numeric`,
   `search_tags`, `search_geo`, and `search_vectors` tables exist in the schema but are not used.
 - **`SKIPINITIALSCAN`** in Durable mode holds the keys that a write after `FT.CREATE` indexed, as in
-  Redis, on every node and for as long as the key lives: a change of the expiry alone (`EXPIRE`,
+  Redis, on every controller and for as long as the key lives: a change of the expiry alone (`EXPIRE`,
   `PERSIST`, `HPERSIST`) does not bring in an older key. The change log keeps a row for each such key.
   Hashes that a backup restores, and versions made current again, count as written. Unlike in Redis,
   `RENAME` of an older key to a name that the index covers brings it into the index, and so do `HEXPIRE`
   and `HGETEX ... EX` of one of its fields.
-  An index created by 0.3.0 images from before 2026-12-18 indexes the existing documents when a node loads it.
-- **`FT.SYNUPDATE ... SKIPINITIALSCAN`** can diverge between Durable nodes: a node that loads the
+  An index created by 0.3.0 images from before 2026-12-18 indexes the existing documents when a controller loads it.
+- **`FT.SYNUPDATE ... SKIPINITIALSCAN`** can diverge between Durable controllers: a controller that loads the
   index whole applies the synonyms to the existing documents.
-- **`FT.INFO` in Durable mode** reports the same figures on every node for the same writes.
+- **`FT.INFO` in Durable mode** reports the same figures on every controller for the same writes.
   `max_doc_id` is counted from the change log: the documents at `FT.CREATE`, then one for each
   command that changed a covered key (`EXPIRE`, `PERSIST`, `HPERSIST`, `DEL`, and the `HDEL` that
   deletes a hash's last field take none), as in Redis. Unlike Redis, a write whose document fails to

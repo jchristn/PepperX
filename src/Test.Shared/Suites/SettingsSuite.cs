@@ -4,8 +4,8 @@ namespace Test.Shared.Suites
     using System.Collections.Generic;
     using System.IO;
     using System.Threading.Tasks;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Settings;
-    using PepperX.Core.Storage.Disk;
     using Touchstone.Core;
 
     /// <summary>

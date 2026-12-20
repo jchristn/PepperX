@@ -19,6 +19,7 @@ namespace PepperX.Server
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
+    using PepperX.Core.Storage.Distributed;
     using PepperX.Core.Telemetry;
     using PepperX.Server.Analytics;
     using PepperX.Server.Api;
@@ -172,6 +173,11 @@ namespace PepperX.Server
         public BackupService? Backups { get; private set; }
 
         /// <summary>
+        /// Storage administration, available after start.
+        /// </summary>
+        public StorageAdminServices? StorageAdmin { get; private set; } = null;
+
+        /// <summary>
         /// The pub/sub broker (D18), available after start when RESP is enabled: in-process in Memory mode,
         /// cluster-wide through PostgreSQL in Durable mode.
         /// </summary>
@@ -210,6 +216,11 @@ namespace PepperX.Server
         public SettingsUpdateService? SettingsUpdates { get; private set; }
 
         /// <summary>
+        /// Settings with one value for the whole cluster. Null until started, and in Memory mode.
+        /// </summary>
+        public ClusterSettingsService? ClusterWideSettings { get; private set; }
+
+        /// <summary>
         /// The watcher behind the rate-limited memory log lines and the Durable keyspace gauge (M15-05). Null until
         /// started.
         /// </summary>
@@ -242,6 +253,7 @@ namespace PepperX.Server
         private ContainerCacheManager? _Cache;
         private NodeHeartbeatService? _Heartbeat;
         private JanitorService? _Janitor;
+        private StorageMaintenance? _Maintenance;
         private StructuredSnapshotWriter? _Snapshots;
         private ExpirySweeperService? _Sweeper;
         private VersionRetentionService? _Retention;
@@ -311,7 +323,9 @@ namespace PepperX.Server
             else
             {
                 _Db = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _Logging, token).ConfigureAwait(false);
-                _Storage = await ExtentStorageDriverFactory.CreateAndInitializeAsync(_Settings.Storage, token).ConfigureAwait(false);
+                // Before anything reads the settings, so that also those that only a start can change have the values of the cluster.
+                if (_Db.ClusterSettings != null) new SettingsUpdateService(_Settings, _NodeId, _Logging, null).ApplyCluster(await _Db.ClusterSettings.ReadAsync(token).ConfigureAwait(false));
+                _Storage = await ExtentStorageDriverFactory.CreateDistributedAsync(_Settings.Storage, _Db, _NodeId, _Logging, token).ConfigureAwait(false);
             }
 
             _LocalLocks = new LocalLockRegistry();
@@ -337,11 +351,19 @@ namespace PepperX.Server
             RehydrationService rehydration = new RehydrationService(_Db, _Storage, _Logging);
             MultipartUploadService multipart = new MultipartUploadService(_Db, _Storage, writes, reads, _Settings.S3, _Logging);
 
-            _Heartbeat = new NodeHeartbeatService(_Db, _Settings, _NodeId, Environment.MachineName, _Logging);
+            _Heartbeat = new NodeHeartbeatService(_Db, _Settings, _NodeId, Environment.MachineName, _Logging, (_Storage as DistributedExtentStorageDriver)?.Cluster.InProcessNode?.StorageNodeId);
             await _Heartbeat.StartAsync(token).ConfigureAwait(false);
 
             _Janitor = new JanitorService(_Db, _Storage, deletes, _Settings, _Logging);
             _Janitor.Start();
+
+            if (_Storage is DistributedExtentStorageDriver distributed)
+            {
+                // Repair, drains, rebalancing, and deletes of shards. One controller plans, and all of them work.
+                _Maintenance = new StorageMaintenance(distributed, _Db, _Settings.Storage, _Settings.Cluster, _Logging);
+                _Maintenance.Start();
+            }
+            StorageAdmin = new StorageAdminServices(_Db, _Storage, _Settings, _NodeId, containers, _Maintenance, _MemoryStore, _Logging);
 
             // Object version retention (V4) runs in both modes; in Durable mode one node runs each pass.
             _Retention = new VersionRetentionService(_Db, deletes, _Settings, _Logging);
@@ -400,6 +422,12 @@ namespace PepperX.Server
             SettingsUpdates.AnalyticsApplied = analyticsHost.ApplySettings;
             _Janitor.AnalyticsMaintenance = analyticsHost.PruneAsync;
 
+            if (_Db.ClusterSettings != null)
+            {
+                ClusterWideSettings = new ClusterSettingsService(_Db.ClusterSettings, _Db.Nodes, SettingsUpdates, (_Storage as DistributedExtentStorageDriver)?.Cluster, _Settings.Cluster, _NodeId, _Logging);
+                await ClusterWideSettings.StartAsync(token).ConfigureAwait(false);
+            }
+
             // The command interface and structured values on the object protocols (D12, D13) share one service
             // over the mode's engine.
             DataTypeService? dataTypeService = _DataTypes != null ? new DataTypeService(_DataTypes, _Db, containers, writes, _Settings) : null;
@@ -433,6 +461,7 @@ namespace PepperX.Server
                 KeyspaceNotifier = new RespKeyspaceNotifier(_Settings.Resp, PubSub, _Events, _Db, _Logging);
                 _RespHandler = new RespProtocolHandler(containers, _Db, _Settings, _DataTypes, _MemoryStore, _Logging, _NodeId, PubSub, Blocking, _Storage);
                 _RespHandler.AttachAnalytics(analyticsHost);
+                _RespHandler.SettingsUpdates = SettingsUpdates;
                 _AnalyticsGauges.Resp = _RespHandler;
                 await _RespHandler.LoadFunctionDirectoryAsync(token).ConfigureAwait(false);
                 _RespHandler.Start();
@@ -445,6 +474,7 @@ namespace PepperX.Server
             {
                 _WsHandler = new WebsocketProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Events, _Settings.Websocket, _Settings.Notifications, _Logging, dataTypeService);
                 _WsHandler.Backups = Backups;
+                _WsHandler.Storage = StorageAdmin;
                 _WsHandler.Memory = MemoryAdmin;
                 _WsHandler.Mode = _Mode;
                 _WsHandler.AttachAnalytics(analyticsHost);
@@ -457,6 +487,7 @@ namespace PepperX.Server
             {
                 _McpHandler = new McpProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Settings.Mcp, _Logging, dataTypeService);
                 _McpHandler.Backups = Backups;
+                _McpHandler.Storage = StorageAdmin;
                 _McpHandler.Memory = MemoryAdmin;
                 _McpHandler.AttachAnalytics(analyticsHost);
                 _AnalyticsGauges.Mcp = _McpHandler;
@@ -530,6 +561,12 @@ namespace PepperX.Server
             _Sweeper?.Dispose();
             _Retention?.Dispose();
             _Janitor?.Dispose();
+            if (StorageAdmin != null) await StorageAdmin.DisposeAsync().ConfigureAwait(false);
+            if (_Maintenance != null)
+            {
+                await _Maintenance.DisposeAsync().ConfigureAwait(false);
+                _Maintenance = null;
+            }
             TelemetryMonitor?.Dispose();
             UnregisterTelemetry();
 
@@ -559,10 +596,12 @@ namespace PepperX.Server
                 }
                 _Snapshots.Dispose();
             }
+            if (ClusterWideSettings != null) await ClusterWideSettings.DisposeAsync().ConfigureAwait(false);
             _Heartbeat?.Dispose();
             _Events?.Dispose();
             _Cache?.Dispose();
             _LocalLocks?.Dispose();
+            if (_Storage is IAsyncDisposable storage) await storage.DisposeAsync().ConfigureAwait(false);
 
             if (_MemoryStore != null)
             {
@@ -603,6 +642,9 @@ namespace PepperX.Server
                 _Settings.Cluster.DeleteCoordinationMode = DeleteCoordinationModeEnum.Local;
                 Warn("Memory mode: Cluster.DeleteCoordinationMode forced to Local (a Memory-mode node has no peers)");
             }
+
+            if (_Settings.Storage.Distributed.Seeds.Count > 0)
+                Warn("Memory mode: Storage.Distributed.Seeds is ignored (a Memory-mode node keeps its data in its own memory)");
 
             if (_Settings.Notifications.ClusterFanout)
             {
@@ -698,8 +740,9 @@ namespace PepperX.Server
             new CommandRoutes(dataTypes).Register(_RestServer);
             new SearchRoutes(search).Register(_RestServer);
             new IndexRoutes(dataTypes).Register(_RestServer);
-            new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)) { Backups = Backups, SettingsUpdates = SettingsUpdates, MemoryAdmin = MemoryAdmin, DataTypes = dataTypes }.Register(_RestServer);
+            new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)) { Backups = Backups, SettingsUpdates = SettingsUpdates, ClusterWideSettings = ClusterWideSettings, MemoryAdmin = MemoryAdmin, DataTypes = dataTypes }.Register(_RestServer);
             if (Backups != null) new BackupRoutes(Backups).Register(_RestServer);
+            if (StorageAdmin != null) new StorageRoutes(StorageAdmin).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
             if (Analytics != null) new AnalyticsRoutes(Analytics).Register(_RestServer);
 

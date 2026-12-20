@@ -418,7 +418,8 @@ namespace Test.Shared.Suites
             {
                 ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
                 Extent e = await RowAsync(rig, (await WriteAsync(rig, c.Name, "k", "rowless", ct)).ExtentId, ct);
-                await DurableTestHelper.ExecAsync(rig.Stack.Db, "DELETE FROM extents WHERE id = @p0;", ct, e.Id);
+                // As if the row were lost: deleting it would give up the file too.
+                await DurableTestHelper.ExecAsync(rig.Stack.Db, "BEGIN; SET LOCAL session_replication_role = replica; DELETE FROM extents WHERE id = '" + e.Id + "'; COMMIT;", ct);
                 rig.Stack.Janitor.OrphanMinimumAge = TimeSpan.Zero;
                 UnreferencedFilesReport report = await rig.Stack.Janitor.ReportUnreferencedFilesAsync(ct);
                 Check.Equal(1L, report.Files, "one file reported");
@@ -427,7 +428,7 @@ namespace Test.Shared.Suites
                 await rig.Stack.Janitor.RunOnceAsync(ct);
                 Check.True(await rig.Stack.Storage.ExistsAsync(e.StorageLocation, ct), "kept");
                 RehydrationReport verify = await rig.Stack.Rehydration.RehydrateAsync(RehydrationModeEnum.Verify, ct);
-                Check.True(verify.UnreferencedLocations.Contains(e.StorageLocation), "Verify lists it");
+                Check.True(verify.UnreferencedLocations.Exists(location => rig.Stack.Storage.ExtentIdOf(location) == e.Id), "Verify lists it");
             });
 
             yield return Fresh("T-BKP-21", "Restoring an older database over newer storage reports the newer files, deletes none, and restores the backup", async (rig, ct) =>
@@ -442,15 +443,15 @@ namespace Test.Shared.Suites
 
                 await WithOlderDatabaseAsync(rig, async older =>
                 {
-                    older.Stack.Janitor.OrphanMinimumAge = TimeSpan.Zero;
-                    UnreferencedFilesReport before = await older.Stack.Janitor.ReportUnreferencedFilesAsync(ct);
-                    Check.Equal(3L, before.Files, "every newer file reported");
+                    RehydrationReport before = await older.Stack.Rehydration.RehydrateAsync(RehydrationModeEnum.Verify, ct);
+                    Check.Equal(3L, before.UnreferencedFiles, "every newer file reported");
                     await older.Stack.Janitor.RunOnceAsync(ct);
                     foreach (string f in files) Check.True(File.Exists(f), "kept " + Path.GetFileName(f));
 
                     BackupRestoreResult restored = await older.Backups.RestoreAsync(backup.Id, null, ct);
                     Check.True(restored.Registered, "registered from its export");
                     Check.Equal("one", await ReadTextAsync(older.Stack, c.Name, "k1", ct), "as of the backup");
+                    older.Stack.Janitor.OrphanMinimumAge = TimeSpan.Zero;
                     UnreferencedFilesReport after = await older.Stack.Janitor.ReportUnreferencedFilesAsync(ct);
                     Check.Equal(2L, after.Files, "the backup's file is no longer unreferenced");
                     foreach (string f in files) Check.True(File.Exists(f), "still kept " + Path.GetFileName(f));
@@ -545,9 +546,10 @@ namespace Test.Shared.Suites
                 {
                     PepperXSettings settings = new PepperXSettings();
                     settings.Database = TestEnvironment.SettingsFor(dbName);
-                    settings.Storage.Disk.RootDirectory = rig.Root;
+                    TestStorage.HostInProcess(settings, rig.Root);
                     settings.Logging.FileLogging = false;
                     settings.Logging.ConsoleLogging = false;
+                    TestStorage.Close(rig.Root);
                     int code = await RunCliAsync(settings, new string[] { "rehydrate", "--from-backup", backup.Id }, ct);
                     Check.Equal(0, code, "exit code");
 
@@ -1179,22 +1181,25 @@ namespace Test.Shared.Suites
                 try
                 {
                     await using (IMetadataDatabaseDriver driver = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(dbName), null, ct))
-                    using (ServiceStack stack = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, null, ct))
-                    using (Rig rig = new Rig(stack, root))
                     {
-                        Check.Equal(0L, await CountAsync(rig, "SELECT count(*) FROM backups;"), "no backups");
-                        Check.Equal(0L, await CountAsync(rig, "SELECT count(*) FROM backup_extents;"), "no references");
-                        Check.Equal((long)V014Fixture.ActiveExtentCount, await driver.Extents.CountActiveAsync(null, ct), "every object still active");
-                        Check.Equal(0L, await CountAsync(rig, "SELECT count(*) FROM extents WHERE state IN ('Pending', 'Retained', 'Snapshot');"), "no new states on old rows");
-                        await rig.Stack.Janitor.RunOnceAsync(ct);
-                        Check.Equal((long)V014Fixture.ActiveExtentCount, await driver.Extents.CountActiveAsync(null, ct), "janitor kept every object");
+                        await V014Fixture.ConvertAsync(driver, root, ct);
+                        using (ServiceStack stack = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, null, ct))
+                        using (Rig rig = new Rig(stack, root))
+                        {
+                            Check.Equal(0L, await CountAsync(rig, "SELECT count(*) FROM backups;"), "no backups");
+                            Check.Equal(0L, await CountAsync(rig, "SELECT count(*) FROM backup_extents;"), "no references");
+                            Check.Equal((long)V014Fixture.ActiveExtentCount, await driver.Extents.CountActiveAsync(null, ct), "every object still active");
+                            Check.Equal(0L, await CountAsync(rig, "SELECT count(*) FROM extents WHERE state IN ('Pending', 'Retained', 'Snapshot');"), "no new states on old rows");
+                            await rig.Stack.Janitor.RunOnceAsync(ct);
+                            Check.Equal((long)V014Fixture.ActiveExtentCount, await driver.Extents.CountActiveAsync(null, ct), "janitor kept every object");
 
-                        Backup backup = await rig.Backups.CreateAsync(new BackupCreateRequest(), ct);
-                        Check.Equal((long)V014Fixture.ActiveExtentCount, backup.ObjectCount, "every fixture object backed up");
-                        string target = DbTest.NewContainerName();
-                        BackupRestoreResult restored = await rig.Backups.RestoreAsync(backup.Id, new BackupRestoreRequest { SourceContainer = V014Fixture.DocsContainerName, TargetContainer = target }, ct);
-                        Check.Equal(0L, restored.Failed, "no failures");
-                        Check.Equal("first quarter report (revised)", await ReadTextAsync(stack, target, "reports/2026/q1.txt", ct), "fixture object restored");
+                            Backup backup = await rig.Backups.CreateAsync(new BackupCreateRequest(), ct);
+                            Check.Equal((long)V014Fixture.ActiveExtentCount, backup.ObjectCount, "every fixture object backed up");
+                            string target = DbTest.NewContainerName();
+                            BackupRestoreResult restored = await rig.Backups.RestoreAsync(backup.Id, new BackupRestoreRequest { SourceContainer = V014Fixture.DocsContainerName, TargetContainer = target }, ct);
+                            Check.Equal(0L, restored.Failed, "no failures");
+                            Check.Equal("first quarter report (revised)", await ReadTextAsync(stack, target, "reports/2026/q1.txt", ct), "fixture object restored");
+                        }
                     }
                 }
                 finally
@@ -1419,7 +1424,7 @@ namespace Test.Shared.Suites
 
         private static List<string> ExtentFiles(string root)
         {
-            return Directory.EnumerateFiles(root, "*.pxe", SearchOption.AllDirectories).ToList();
+            return TestStorage.FilesOf(root).ToList();
         }
 
         private static StreamEnvelope Stream(int n)

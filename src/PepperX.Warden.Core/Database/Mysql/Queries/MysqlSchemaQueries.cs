@@ -24,7 +24,19 @@ namespace PepperX.Warden.Core.Database.Mysql.Queries
             return new List<SchemaMigration>
             {
                 new SchemaMigration(1, "Initial schema: identity, RBAC, audit, request history, containers, sessions, leases", Version1()),
-                new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2())
+                new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2()),
+                new SchemaMigration(3, "Protection policies published to tenants", Version3())
+            };
+        }
+
+        private static List<string> Version3()
+        {
+            return new List<string>
+            {
+                "CREATE TABLE IF NOT EXISTS protectionpolicypublications (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    policyguid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_ppp_guid ON protectionpolicypublications (guid)",
+                "CREATE UNIQUE INDEX ux_ppp_policy_tenant ON protectionpolicypublications (policyguid, tenantguid)",
+                "CREATE INDEX ix_ppp_tenant ON protectionpolicypublications (tenantguid, policyguid)"
             };
         }
 

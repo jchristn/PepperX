@@ -182,6 +182,181 @@ namespace PepperX.Server.Api.Websockets
         /// Copy version <c>VersionId</c> of <c>Key</c> to a new current version (<c>POST .../object/restore</c>).
         /// Result: <c>{ "Key", "SourceVersionId", "VersionId" }</c>.
         /// </summary>
-        ObjectVersionRestore
+        ObjectVersionRestore,
+
+        /// <summary>
+        /// List controllers and storage nodes (<c>POST /v1.0/admin/cluster/enumerate</c>). Body (optional): the query.
+        /// </summary>
+        AdminCluster,
+
+        /// <summary>
+        /// Read whether stored data is safe (<c>GET /v1.0/admin/storage/health</c>).
+        /// </summary>
+        StorageHealth,
+
+        /// <summary>
+        /// List objects that cannot be read (<c>POST .../unreadable/enumerate</c>). Body (optional): the query.
+        /// </summary>
+        UnreadableObjectList,
+
+        /// <summary>
+        /// List files that no database row names (<c>POST .../orphans/enumerate</c>). Body (optional): the query.
+        /// </summary>
+        OrphanShardList,
+
+        /// <summary>
+        /// Delete files that no database row names (<c>POST .../orphans/purge</c>). Body: <c>OlderThanHours</c>, <c>StorageNodeId</c>, <c>Confirm</c>. Result: the job, 202.
+        /// </summary>
+        OrphanShardPurge,
+
+        /// <summary>
+        /// List storage nodes (<c>POST .../nodes/enumerate</c>). Body (optional): the query.
+        /// </summary>
+        StorageNodeList,
+
+        /// <summary>
+        /// Read storage node <c>Key</c> (<c>GET .../nodes/{id}</c>).
+        /// </summary>
+        StorageNodeRead,
+
+        /// <summary>
+        /// Move the data of storage node <c>Key</c> to others (<c>POST .../nodes/{id}/drain</c>). Result: the job, 202.
+        /// </summary>
+        StorageNodeDrain,
+
+        /// <summary>
+        /// Take storage node <c>Key</c> back into use (<c>POST .../nodes/{id}/undrain</c>).
+        /// </summary>
+        StorageNodeUndrain,
+
+        /// <summary>
+        /// Remove storage node <c>Key</c> for good (<c>POST .../nodes/{id}/retire</c>). Body (optional): <c>ConfirmDataLoss</c>.
+        /// </summary>
+        StorageNodeRetire,
+
+        /// <summary>
+        /// List volumes (<c>POST .../volumes/enumerate</c>). Body (optional): the query.
+        /// </summary>
+        StorageVolumeList,
+
+        /// <summary>
+        /// Read volume <c>Key</c> (<c>GET .../volumes/{id}</c>).
+        /// </summary>
+        StorageVolumeRead,
+
+        /// <summary>
+        /// Move the data of volume <c>Key</c> to others (<c>POST .../volumes/{id}/drain</c>). Result: the job, 202.
+        /// </summary>
+        StorageVolumeDrain,
+
+        /// <summary>
+        /// Take volume <c>Key</c> back into use (<c>POST .../volumes/{id}/undrain</c>).
+        /// </summary>
+        StorageVolumeUndrain,
+
+        /// <summary>
+        /// Remove volume <c>Key</c> for good (<c>POST .../volumes/{id}/retire</c>). Body (optional): <c>ConfirmDataLoss</c>.
+        /// </summary>
+        StorageVolumeRetire,
+
+        /// <summary>
+        /// List protection policies (<c>POST .../policies/enumerate</c>). Body (optional): the query.
+        /// </summary>
+        ProtectionPolicyList,
+
+        /// <summary>
+        /// Create a protection policy (<c>POST .../policies</c>). Body: its fields. Result: the policy, 201.
+        /// </summary>
+        ProtectionPolicyCreate,
+
+        /// <summary>
+        /// Read protection policy <c>Key</c> (<c>GET .../policies/{id}</c>).
+        /// </summary>
+        ProtectionPolicyRead,
+
+        /// <summary>
+        /// Delete protection policy <c>Key</c> (<c>DELETE .../policies/{id}</c>). 204.
+        /// </summary>
+        ProtectionPolicyDelete,
+
+        /// <summary>
+        /// Change protection policy <c>Key</c> (<c>PUT .../policies/{id}</c>). Body: the fields to change.
+        /// </summary>
+        ProtectionPolicyUpdate,
+
+        /// <summary>
+        /// Read which policy a container follows (<c>GET /v1.0/containers/{container}/protection</c>).
+        /// </summary>
+        ContainerProtectionRead,
+
+        /// <summary>
+        /// Replace the protection of a container (<c>PUT /v1.0/containers/{container}/protection</c>). Body: <c>PolicyId</c>, <c>Volatile</c>, <c>Reprotect</c>.
+        /// </summary>
+        ContainerProtectionUpdate,
+
+        /// <summary>
+        /// List storage jobs (<c>POST .../jobs/enumerate</c>). Body (optional): the query.
+        /// </summary>
+        StorageJobList,
+
+        /// <summary>
+        /// Read storage job <c>Key</c> (<c>GET .../jobs/{id}</c>).
+        /// </summary>
+        StorageJobRead,
+
+        /// <summary>
+        /// Queue again what storage job <c>Key</c> did not finish (<c>POST .../jobs/{id}/retry</c>). 202.
+        /// </summary>
+        StorageJobRetry,
+
+        /// <summary>
+        /// Stop storage job <c>Key</c> (<c>POST .../jobs/{id}/cancel</c>).
+        /// </summary>
+        StorageJobCancel,
+
+        /// <summary>
+        /// Work out a rebalance plan (<c>POST .../rebalance/plans</c>). Body (optional): <c>TolerancePercent</c>. Result: the plan, 202.
+        /// </summary>
+        RebalancePlanCreate,
+
+        /// <summary>
+        /// List rebalance plans (<c>POST .../rebalance/plans/enumerate</c>). Body (optional): the query.
+        /// </summary>
+        RebalancePlanList,
+
+        /// <summary>
+        /// Read rebalance plan <c>Key</c> (<c>GET .../rebalance/plans/{id}</c>).
+        /// </summary>
+        RebalancePlanRead,
+
+        /// <summary>
+        /// Start rebalance plan <c>Key</c> (<c>POST .../rebalance/plans/{id}/execute</c>). 202.
+        /// </summary>
+        RebalancePlanExecute,
+
+        /// <summary>
+        /// Pause rebalance plan <c>Key</c> (<c>POST .../rebalance/plans/{id}/pause</c>).
+        /// </summary>
+        RebalancePlanPause,
+
+        /// <summary>
+        /// Go on with rebalance plan <c>Key</c> (<c>POST .../rebalance/plans/{id}/resume</c>). 202.
+        /// </summary>
+        RebalancePlanResume,
+
+        /// <summary>
+        /// Give up rebalance plan <c>Key</c> (<c>POST .../rebalance/plans/{id}/cancel</c>).
+        /// </summary>
+        RebalancePlanCancel,
+
+        /// <summary>
+        /// Try the failed moves of rebalance plan <c>Key</c> again (<c>POST .../rebalance/plans/{id}/retry</c>). 202.
+        /// </summary>
+        RebalancePlanRetry,
+
+        /// <summary>
+        /// List the moves of rebalance plan <c>Key</c> (<c>POST .../rebalance/plans/{id}/moves/enumerate</c>). Body (optional): the query.
+        /// </summary>
+        RebalanceMoveList
     }
 }

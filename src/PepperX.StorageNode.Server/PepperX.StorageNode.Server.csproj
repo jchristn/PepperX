@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>PepperX storage node process: serves shards to controllers over HTTP.</Description>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Radiant" Version="0.1.4" />
+    <PackageReference Include="SyslogLogging" Version="2.4.2" />
+    <PackageReference Include="Watson" Version="8.1.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Test.Shared" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PepperX.StorageNode.Core\PepperX.StorageNode.Core.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -7,10 +7,13 @@ import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
+import { useSettingsScope } from '@context/SettingsScope.jsx';
+import { withSavedWhere } from '@utils/clusterSettings.js';
 import { SCRIPTING_FIELDS, scriptingUpdate, toScriptingDraft, validateScriptingDraft } from '@utils/scripts.js';
 import { Card } from './PageHeader.jsx';
-import { Field } from './FilterBar.jsx';
 import { Badge } from './Badges.jsx';
+import KeepFocusButton from './KeepFocusButton.jsx';
+import { ScopeOutcome, ScopedField, useLockProps, useSaveLabel } from './SettingsScope.jsx';
 
 function LiveBadge({ live }) {
   const { t } = useTranslation();
@@ -19,12 +22,16 @@ function LiveBadge({ live }) {
 
 export default function ScriptingSettings({ settings, onSaved }) {
   const { t } = useTranslation();
-  const { client, notify } = useApp();
+  const { notify } = useApp();
+  const scope = useSettingsScope();
+  const lockProps = useLockProps();
 
-  const [draft, setDraft] = useState(() => toScriptingDraft(settings));
+  const [edited, setDraft] = useState(() => toScriptingDraft(settings));
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [report, setReport] = useState(null);
+  const saveLabel = useSaveLabel(saving);
+  const draft = withSavedWhere((name) => scope.lockOf(`Scripting${name}`), edited, toScriptingDraft(settings));
 
   useEffect(() => {
     setDraft(toScriptingDraft(settings));
@@ -48,9 +55,8 @@ export default function ScriptingSettings({ settings, onSaved }) {
     if (Object.keys(found).length > 0 || !changed) return;
     setSaving(true);
     try {
-      const result = await client.updateServerSettings(update);
-      setReport({ live: result?.AppliedLive ?? [], restart: result?.RestartRequired ?? [] });
-      notify(t('settings.scriptingSaved'), 'success');
+      const result = await scope.save('scripting', update, { saved: t('settings.scriptingSaved') });
+      setReport(result?.Cluster ? null : { live: result?.AppliedLive ?? [], restart: result?.RestartRequired ?? [] });
       onSaved?.(result);
     } catch (caught) {
       notify(caught.message, 'danger');
@@ -64,9 +70,9 @@ export default function ScriptingSettings({ settings, onSaved }) {
       title={t('settings.scriptingSection')}
       help={t('settings.scriptingSectionHint')}
       actions={
-        <button type="button" className="button-primary" onClick={() => void save()} disabled={saving || !changed}>
-          {saving ? t('common.loading') : t('common.save')}
-        </button>
+        <KeepFocusButton className="button-primary" onClick={() => void save()} disabled={saving || !changed || !scope.isReady}>
+          {saveLabel}
+        </KeepFocusButton>
       }
     >
       <dl className="detail-grid card-padded">
@@ -78,8 +84,9 @@ export default function ScriptingSettings({ settings, onSaved }) {
         {SCRIPTING_FIELDS.map((field) => {
           const id = `scripting-${field.name}`;
           return (
-            <Field
+            <ScopedField
               key={field.name}
+              name={`Scripting${field.name}`}
               id={field.kind === 'bool' ? `${id}-field` : id}
               label={
                 <>
@@ -97,6 +104,7 @@ export default function ScriptingSettings({ settings, onSaved }) {
                     aria-label={t(`settings.scriptingField.${field.name}`)}
                     checked={draft[field.name]}
                     onChange={(event) => set(field.name, event.target.checked)}
+                    {...lockProps(`Scripting${field.name}`)}
                   />
                   <span>{t('common.yes')}</span>
                 </label>
@@ -109,9 +117,10 @@ export default function ScriptingSettings({ settings, onSaved }) {
                   step="1"
                   value={draft[field.name]}
                   onChange={(event) => set(field.name, event.target.value)}
+                  {...lockProps(`Scripting${field.name}`)}
                 />
               )}
-            </Field>
+            </ScopedField>
           );
         })}
       </div>
@@ -122,6 +131,7 @@ export default function ScriptingSettings({ settings, onSaved }) {
         </p>
       ) : null}
 
+      <ScopeOutcome section="scripting" />
       {report ? (
         <div className="card-padded settings-report" role="status">
           {report.live.length ? (

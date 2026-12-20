@@ -1,10 +1,10 @@
 # PepperX REST API
 
-The native REST surface of PepperX 0.4.0 (alpha). It is the most complete of the five protocols: every
+The native REST surface of PepperX 0.5.0 (alpha). It is the most complete of the five protocols: every
 capability PepperX has is reachable here, and the other four expose subsets shaped by their own
 conventions.
 
-A running node serves interactive documentation generated from the same route definitions:
+A running controller serves interactive documentation generated from the same route definitions:
 
 - Swagger UI: `http://127.0.0.1:8000/swagger`
 - OpenAPI document: `http://127.0.0.1:8000/openapi.json`
@@ -34,6 +34,7 @@ and so on) looks like when you read or write it is described once, in
 - [Search indexes](#search-indexes)
 - [Backups](#backups)
 - [Admin](#admin)
+- [Storage](#storage)
 - [Memory (Memory mode)](#memory-memory-mode)
 - [Request history](#request-history)
 - [Analytics](#analytics)
@@ -48,7 +49,7 @@ and so on) looks like when you read or write it is described once, in
 
 There is none. PepperX is backend infrastructure meant to sit behind a service that performs its own
 access control. Every endpoint below is reachable by anyone who can reach the port, including the
-destructive ones. Do not expose a node to an untrusted network.
+destructive ones. Do not expose a controller to an untrusted network.
 
 ### Object keys travel as a query parameter
 
@@ -126,6 +127,11 @@ Request and response bodies use `PascalCase` property names, matching the .NET t
 from. Query parameters are `camelCase`. Many responses leave out a property whose value is null (a
 container with no `RespDatabaseIndex`, for example), so treat a missing property and `null` alike.
 
+### Text in JSON
+
+Answers are UTF-8. Apostrophes and letters outside ASCII are sent as they are, not as `\u0027`. Emoji and other characters beyond U+FFFF are still
+escaped. `<` and `&` are not escaped either, so escape the text yourself before you put it into HTML.
+
 ### Timestamps
 
 All timestamps are UTC, ISO 8601, and named with a `Utc` suffix (`CreatedUtc`, `LastHeartbeatUtc`).
@@ -172,10 +178,10 @@ Health check for monitors and orchestrators.
 ```
 
 This is the endpoint the Docker healthcheck uses. It reports process liveness. It does not probe the
-database or storage, so a Durable node can report healthy while PostgreSQL is down. Use
-`GET /v1.0/admin/stats` if you need to know whether the node's dependencies are reachable.
+database or storage, so a Durable controller can report healthy while PostgreSQL is down. Use
+`GET /v1.0/admin/stats` if you need to know whether the controller's dependencies are reachable.
 
-A node records its health checks like any other request: they appear in
+A controller records its health checks like any other request: they appear in
 [request history](#request-history) and in [analytics](#analytics) (as the operation
 `GET /v1.0/api/health`). A load balancer probing every few seconds adds a steady stream of them; leave
 them out of analytics with `Analytics.ExcludePaths`. (Warden's own request history skips health and
@@ -208,6 +214,8 @@ curl -X PUT http://127.0.0.1:8000/v1.0/containers \
 | `RespDatabaseIndex` | int | no | Claim a [RESP database index](#put-v10containerscontainerresp-index) for this container. Must be unique across containers; a conflict fails with `409` |
 | `MultipartUploadExpiryDays` | int | no | Per-container [multipart-upload expiry](#put-v10containerscontainermultipart-expiry) in days, `1` to `365`. When omitted or `null`, the container inherits the system-wide `S3.MultipartUploadExpiryDays` default |
 | `DefaultTtlSeconds` | long | no | [Default object time-to-live](#put-v10containerscontainerdefault-ttl) in seconds for writes that give no expiry of their own. Omitted or `null`: objects never expire unless a write says so |
+| `ProtectionPolicyId` | string | no | Durable mode. The [protection policy](#protection-policies) for this container's objects. Omitted or `null`: the default policy. `404` when there is no such policy. [Change it later](#container-protection) |
+| `Volatile` | bool | no | Durable mode. `true` accepts policies whose copies could all be in RAM, where a restart loses them. Default `false` |
 
 `201` with the container on success. `400 BadRequest` if the name breaks the naming rules, `409 Conflict`
 if the name is taken.
@@ -295,7 +303,7 @@ curl -X PUT http://127.0.0.1:8000/v1.0/containers/telemetry/tags \
 
 ### `GET /v1.0/containers/{container}/cache`
 
-Read a container's cache configuration together with this node's live cache statistics. `404` if the
+Read a container's cache configuration together with this controller's live cache statistics. `404` if the
 container does not exist.
 
 ```json
@@ -316,10 +324,10 @@ container does not exist.
 }
 ```
 
-Statistics are per node: each node maintains its own cache, so `HitCount`, `CurrentCount`, and the
-rest reflect only the node that answered the request.
+Statistics are per controller: each controller maintains its own cache, so `HitCount`, `CurrentCount`, and the
+rest reflect only the controller that answered the request.
 
-`Applicable` says whether the cache does anything on this node. In Durable mode it is `true`, and the
+`Applicable` says whether the cache does anything on this controller. In Durable mode it is `true`, and the
 cache holds strings only: structured values bypass it, because their reads are member queries rather
 than extent reads. In Memory mode it is `false`: no cache is built, and cache settings are accepted,
 stored, and ignored. See [`CACHING.md`](CACHING.md).
@@ -351,8 +359,8 @@ rejected with `400`; `404` if the container does not exist.
 and served from memory with no read lease, so it is cheaper than a miss. A miss (or a stale entry)
 falls through to storage and, on a full read of a within-ceiling object, hydrates the cache. Writes
 are write-through: the object lands in both storage and cache before the write is acknowledged.
-Deletes evict from the cache first, then tombstone storage. Coherence across nodes is maintained by
-the active-extent check, so a replace or delete on one node is never served stale from another node's
+Deletes evict from the cache first, then tombstone storage. Coherence across controllers is maintained by
+the active-extent check, so a replace or delete on one controller is never served stale from another controller's
 cache. Range reads slice a cached full payload, but a range miss streams straight through without
 hydrating.
 
@@ -445,7 +453,7 @@ Large objects can be uploaded in parts and assembled server-side into a single o
 lifecycle (initiate, upload parts, complete) is available over REST, and mirrored on the
 [S3 protocol](S3_API.md#multipart-upload). Parts stage on shared storage and assemble into one
 immutable object on completion, so a completed multipart object is indistinguishable from one written
-in a single `PUT`, and any node can complete an upload started on another. A multipart upload always
+in a single `PUT`, and any controller can complete an upload started on another. A multipart upload always
 produces a string, never a structured value. Every part except the last must be at least
 `S3.MultipartMinPartBytes` (default 5 MiB); an upload may have up to `S3.MultipartMaxParts` parts
 (default 10000). An upload that is never completed or aborted is reclaimed after the container's
@@ -905,7 +913,7 @@ Delete an object of any type. `204` on success. In a versioned container the del
 marker instead, and `versionId` removes one version permanently: see [Deleting](#deleting).
 
 In Durable mode deletion of a string is not instantaneous by design. The extent is tombstoned first,
-which makes it invisible to new reads; the node then waits for any in-flight read leases across the
+which makes it invisible to new reads; the controller then waits for any in-flight read leases across the
 cluster to drain before the payload is destroyed. This is why a delete can take a moment under load,
 and why a read issued before the delete still returns data rather than a truncated stream. If a
 [backup](BACKUPS.md) references the extent, it is kept in state `Retained` instead of destroyed.
@@ -1108,15 +1116,15 @@ individually; that is set over RESP or the [command interface](#command-interfac
   `EXPIRE`/`SET EX`, [WebSockets](WEBSOCKETS_API.md#object-expiry), and [MCP](MCP_API.md).
 - **Reading it.** `ExpiresUtc` in object metadata, enumeration results, and write responses, and the
   `x-pepperx-expires-utc` header on `GET` and `HEAD`.
-- **When it passes.** The object is gone at once, on every protocol and every node: `GET`, `HEAD`,
+- **When it passes.** The object is gone at once, on every protocol and every controller: `GET`, `HEAD`,
   metadata, and `DELETE` answer `404`, enumeration and search skip it, and the key is free for a new
   write (including one with `nooverwrite`). This does not wait for cleanup.
 - **Clock.** In Durable mode expiry is evaluated against the PostgreSQL server's clock, which all
-  nodes share, so nodes never disagree about it. In Memory mode it is evaluated against the node's
+  controllers share, so controllers never disagree about it. In Memory mode it is evaluated against the controller's
   own UTC clock with millisecond precision.
-- **Cleanup.** In Durable mode a background sweeper on every node (`Expiry.SweepIntervalSeconds`,
+- **Cleanup.** In Durable mode a background sweeper on every controller (`Expiry.SweepIntervalSeconds`,
   default 10; `Expiry.SweepBatchSize`, default 500) deletes expired objects, expired hash fields and
-  set members, and time-series samples past retention. Nodes claim work with `FOR UPDATE SKIP LOCKED`,
+  set members, and time-series samples past retention. Controllers claim work with `FOR UPDATE SKIP LOCKED`,
   so any number can sweep at once without removing anything twice. A read that was already streaming
   an object when it expired finishes normally. In Memory mode expired keys are removed lazily on
   access and by an active sampler every `Storage.Memory.ActiveExpiryIntervalMs` (default 100).
@@ -1440,7 +1448,7 @@ and engine as RESP, so a command behaves and replies exactly as it does there. T
 including the reply-mapping table, are in [`DATA_TYPES.md`](DATA_TYPES.md#the-command-interface).
 
 Both routes create the container if it does not exist, as RESP does. Both answer `501 NotImplemented`
-on a node without a data-type engine.
+on a controller without a data-type engine.
 
 ### `POST /v1.0/containers/{container}/command?key={key}`
 
@@ -1536,7 +1544,7 @@ string in the reply is not valid UTF-8, every string in it is base64 and the res
 | Server | `CONFIG`, `INFO`, `TIME`, `LASTSAVE`, `FLUSHALL`, `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `SHUTDOWN`, `DEBUG`, `MONITOR`, `SWAPDB`, `REPLICAOF`, `SLAVEOF`, `CLUSTER`, `FAILOVER`, `WAIT`, `WAITAOF`, `ACL`, `MODULE`, `SLOWLOG`, `LATENCY`, `LOLWUT`, `ROLE`, `SYNC`, `PSYNC`, `MIGRATE` |
 | Transaction control | `MULTI`, `EXEC`, `DISCARD`, `WATCH`, `UNWATCH` (use [`/transaction`](#post-v10containerscontainertransaction)) |
 | Pub/sub | `SUBSCRIBE`, `UNSUBSCRIBE`, `PSUBSCRIBE`, `PUNSUBSCRIBE`, `SSUBSCRIBE`, `SUNSUBSCRIBE`, `PUBLISH`, `SPUBLISH`, `PUBSUB` |
-| Scripting | `SCRIPT` and `FUNCTION` always; `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `FCALL`, and `FCALL_RO` unless the node allows them ([Lua scripts](#lua-scripts)) |
+| Scripting | `SCRIPT` and `FUNCTION` always; `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `FCALL`, and `FCALL_RO` unless the controller allows them ([Lua scripts](#lua-scripts)) |
 | Blocking | `BLPOP`, `BRPOP`, `BLMOVE`, `BRPOPLPUSH`, `BLMPOP`, `BZPOPMIN`, `BZPOPMAX`, `BZMPOP`, and `XREAD`/`XREADGROUP` with `BLOCK` (without `BLOCK` they are allowed) |
 
 Every other command the server parses is allowed: strings, bits, HyperLogLog, keys, hashes and hash
@@ -1586,7 +1594,7 @@ Outcomes:
   key.
 
 In Memory mode the transaction holds the lock stripes of every key it touches; in Durable mode it runs
-in one PostgreSQL transaction holding every key's advisory lock, so it is atomic across nodes. See
+in one PostgreSQL transaction holding every key's advisory lock, so it is atomic across controllers. See
 [`DATA_TYPES.md`](DATA_TYPES.md#transactions).
 
 ### Lua scripts
@@ -1620,9 +1628,9 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/shop/command' \
 - Through PepperX.Warden, scripts over REST and WebSockets also need Warden's own setting and the caller's permissions
   ([WARDEN.md](WARDEN.md#scripts-over-rest-and-websockets)). Warden refuses them over MCP.
 
-Turning the setting on lets everyone who can reach the REST or WebSocket port run Lua on the node, within the limits. To turn it on
-while the node runs, send `{"ScriptingAllowOnCommandInterface":true}` to [`PUT /v1.0/admin/settings`](#put-v10adminsettings). With
-several nodes, restart the others so that they read the file again. [SCRIPTING.md](SCRIPTING.md) is a guide to scripts for
+Turning the setting on lets everyone who can reach the REST or WebSocket port run Lua on the controller, within the limits. To turn it on
+while the controller runs, send `{"ScriptingAllowOnCommandInterface":true}` to [`PUT /v1.0/admin/settings`](#put-v10adminsettings). With
+several controllers, restart the others so that they read the file again. [SCRIPTING.md](SCRIPTING.md) is a guide to scripts for
 application developers.
 
 #### Rules from a proxy (`ScriptContext`)
@@ -1643,12 +1651,12 @@ the script with the request, as PepperX.Warden does. The request then needs both
 }
 ```
 
-A node that does not know these rules answers that the command is unknown, so no script runs without them. A node that
+A controller that does not know these rules answers that the command is unknown, so no script runs without them. A controller that
 does know them refuses the prefix without the property, the property without the prefix, and the property inside an entry
 of `Commands`. The rules come on top of the limits above: the script still reaches only the container of its request.
 
 The response has the header `x-pepperx-script-denials` with the commands that the rules refused, as a JSON array. It is
-`[]` when nothing was refused, also present on errors, and missing only when the node did not accept the rules:
+`[]` when nothing was refused, also present on errors, and missing only when the controller did not accept the rules:
 
 ```
 x-pepperx-script-denials: [{"Command":"del","Script":"a42059b3...","Count":2}]
@@ -1656,7 +1664,7 @@ x-pepperx-script-denials: [{"Command":"del","Script":"a42059b3...","Count":2}]
 
 Over WebSockets the same array is the `ScriptDenials` property of the response. MCP does not accept `ScriptContext`.
 
-The node trusts whoever sends the rules, so a proxy has to remove or refuse `ScriptContext` and `PEPPERX.*` commands from
+The controller trusts whoever sends the rules, so a proxy has to remove or refuse `ScriptContext` and `PEPPERX.*` commands from
 its own clients.
 
 ---
@@ -1704,7 +1712,7 @@ database the container maps to.
 
 ## Backups
 
-Durable mode only. A backup records which extents every object in a container (or on the whole node)
+Durable mode only. A backup records which extents every object in a container (or in all containers)
 uses at one moment; no payload is copied, and an extent a backup references is never destroyed until
 the backup is deleted. In Memory mode every backup route answers `409 NotSupportedInMode`. The model,
 retention, the extent states, and the `rehydrate --from-backup` command are described in
@@ -1712,15 +1720,15 @@ retention, the extent states, and the `rehydrate --from-backup` command are desc
 
 | Route | Purpose |
 |---|---|
-| `POST /v1.0/backups` | Take a backup. Body (all optional): `Name`, `Container` (omit for the whole node), `RetentionDays`, `IncludeVersions` (`true` keeps every version and delete marker of a versioned container; by default only current objects). `201` with the completed record, or with `?async=true`, `202` at once with the record in state `Creating`. `404` if the container does not exist |
+| `POST /v1.0/backups` | Take a backup. Body (all optional): `Name`, `Container` (omit for all containers), `RetentionDays`, `IncludeVersions` (`true` keeps every version and delete marker of a versioned container; by default only current objects). `201` with the completed record, or with `?async=true`, `202` at once with the record in state `Creating`. `404` if the container does not exist |
 | `GET /v1.0/backups` | List backups, newest first. Query: `maxResults` (1 to 1000, default 100), `continuationToken`, `container`, `containers` (names, comma-separated, at most 1000: only backups of those containers) |
 | `POST /v1.0/backups/enumerate` | The same list with the query in a JSON body: `MaxResults`, `ContinuationToken`, `Container`, `Containers` (an array of at most 1000 names). Use it when the container list is too long for a URL |
 | `GET /v1.0/backups/{id}` | Read one backup, with its state (`Creating`, `Completed`, `Failed`) and progress (`PlannedObjects`, `ProcessedObjects`). `404` if unknown |
 | `DELETE /v1.0/backups/{id}` | Delete a backup and release its references; extents nothing else uses are reclaimed. `204`; `409` while it is still being taken |
-| `POST /v1.0/backups/{id}/restore` | Restore it. Body (all optional): `TargetContainer` (created when missing; omit to restore into the original containers), `SourceContainer` (one container of a node backup), `ClearTarget`. Restored objects share the backup's extents. `200` with the restore result; `409` if the backup is not completed |
+| `POST /v1.0/backups/{id}/restore` | Restore it. Body (all optional): `TargetContainer` (created when missing; omit to restore into the original containers), `SourceContainer` (one container of a backup of all containers), `ClearTarget`. Restored objects share the backup's extents. `200` with the restore result; `409` if the backup is not completed |
 
-Every container backup records the container's id and name (`ContainerId`, `ContainerName`); a node
-backup has neither. `container` and `containers` match on the name, and when both are given both
+Every container backup records the container's id and name (`ContainerId`, `ContainerName`); a backup
+of all containers has neither. `container` and `containers` match on the name, and when both are given both
 apply. A name with no backups matches nothing. More than 1000 names is a `400`.
 
 ```bash
@@ -1741,7 +1749,7 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/backups/bkp_mxb0f1x2_Q8sLr2PzV1a/restor
 ### `GET /v1.0/admin/stats`
 
 Aggregate statistics: the server mode, container and object counts, bytes stored, keys by type,
-per-container rollups, volume capacity, metadata database size, cluster nodes, and the memory,
+per-container rollups, volume capacity, metadata database size, controllers, and the memory,
 snapshot, and backup sections.
 
 ```json
@@ -1780,6 +1788,8 @@ snapshot, and backup sections.
   "Containers": [ { "Id": "ctr_...", "Name": "telemetry", "ObjectCount": 3, "TotalBytes": 4812, "NoncurrentVersionCount": 0, "NoncurrentBytes": 0, "DeleteMarkerCount": 0 } ],
   "StorageTotalBytes": 1081101176832,
   "StorageFreeBytes": 577659994112,
+  "StorageRawTotalBytes": 3243303530496,
+  "StorageRawFreeBytes": 1732979982336,
   "DatabaseSizeBytes": 8912896,
   "Nodes": [ ]
 }
@@ -1796,7 +1806,7 @@ snapshot, and backup sections.
 
 ### `GET /v1.0/admin/nodes`
 
-Cluster membership and liveness. A Memory-mode node lists only itself.
+Membership and liveness of the controllers. [`GET /v1.0/admin/cluster`](#cluster) lists them together with the storage nodes. A Memory-mode controller lists only itself.
 
 ```json
 [
@@ -1811,14 +1821,14 @@ Cluster membership and liveness. A Memory-mode node lists only itself.
 ]
 ```
 
-A node is considered dead after `Cluster.NodeDeadAfterSeconds` without a heartbeat (60 by default).
-Dead nodes stay listed until the janitor reaps them, which is deliberate: a node that vanished is
+A controller is considered dead after `Cluster.NodeDeadAfterSeconds` without a heartbeat (60 by default).
+Dead controllers stay listed until the janitor reaps them, which is deliberate: a controller that vanished is
 something an operator should see, not something that should silently disappear.
 
 ### `GET /v1.0/admin/settings`
 
-A non-secret view of the node's configuration: protocol listeners, storage driver and directory,
-database location, node identity, mode, request-history retention, and the 0.2.0 blocks.
+A non-secret view of the controller's configuration: protocol listeners, storage driver and directory,
+database location, controller identity, mode, request-history retention, and the 0.2.0 blocks.
 
 ```json
 {
@@ -1838,6 +1848,27 @@ database location, node identity, mode, request-history retention, and the 0.2.0
     "ActiveExpiryIntervalMs": 100,
     "ActiveExpirySampleSize": 20,
     "LockStripes": 4096
+  },
+  "Distributed": {
+    "Seeds": [ "storage-1", "storage-2", "storage-3" ],
+    "ClusterKeySet": true,
+    "CaCertificateFile": null,
+    "WriteTimeoutMs": 30000,
+    "HedgeAfterMs": 0,
+    "StorageNodeHealthIntervalSeconds": 5,
+    "StorageNodeSuspectAfterSeconds": 15,
+    "StorageNodeDownAfterSeconds": 60,
+    "RepairDelaySeconds": 600,
+    "RepairConcurrency": 4,
+    "RepairBytesPerSecond": 104857600,
+    "OrphanGraceSeconds": 86400,
+    "RebalanceTolerancePercent": 10,
+    "VolumeErrorLimit": 10,
+    "RunBackgroundJobs": true,
+    "InProcessVolumes": [ "./data/storage" ],
+    "InProcessFailureDomain": { "Zone": "default", "Rack": "default", "Host": "pepperx-1" },
+    "ScrubIntervalHours": 168,
+    "ScrubBytesPerSecond": 52428800
   },
   "StructuredValues": {
     "StructuredSnapshotDelaySeconds": 5,
@@ -1906,8 +1937,9 @@ from it would turn a configuration display into a credential leak.
 
 ### `PUT /v1.0/admin/settings`
 
-Apply a partial settings update and save it to the node's settings file. Every field is optional;
-only the ones supplied change.
+Apply a partial settings update and save it to the controller's settings file. Every field is optional;
+only the ones supplied change. A name that is neither below nor in the answer of `GET` is refused with `400`, so a misspelled
+setting is not taken for a success.
 
 ```bash
 curl -X PUT http://127.0.0.1:8000/v1.0/admin/settings \
@@ -1917,7 +1949,7 @@ curl -X PUT http://127.0.0.1:8000/v1.0/admin/settings \
 
 | Field | Setting | Range | Applies |
 |---|---|---|---|
-| `LogMinimumSeverity` | `Logging.MinimumSeverity` | Debug, Info, Warn, Error, Alert, Critical, Emergency | Restart |
+| `LogMinimumSeverity` | `Logging.MinimumSeverity` | Debug, Info, Warn, Error, Alert, Critical, Emergency | Live |
 | `VerifyChecksumOnRead` | `Storage.VerifyChecksumOnRead` | bool | Restart |
 | `DeleteCoordinationMode` | `Cluster.DeleteCoordinationMode` | `Cluster` or `Local` | Restart |
 | `RequestHistoryEnabled` | `RequestHistory.Enabled` | bool | Live |
@@ -1958,6 +1990,21 @@ curl -X PUT http://127.0.0.1:8000/v1.0/admin/settings \
 | `ScriptingAllowOnCommandInterface` | `Resp.Scripting.AllowOnCommandInterface` | bool | Live |
 | `ScriptingAllowOnMcp` | `Resp.Scripting.AllowOnMcp` | bool | Live |
 | `ScriptingSharedPathEnabled` | `Resp.Scripting.SharedPathEnabled` | bool; Memory mode | Live |
+| `DistributedSeeds` | `Storage.Distributed.Seeds` | List of `host`, `host:port`, or URLs of storage nodes | Live between two lists that are not empty; otherwise restart |
+| `DistributedWriteTimeoutMs` | `Storage.Distributed.WriteTimeoutMs` | 1,000 to 600,000 | Live |
+| `DistributedHedgeAfterMs` | `Storage.Distributed.HedgeAfterMs` | 0 to 10,000 | Live |
+| `DistributedStorageNodeHealthIntervalSeconds` | `Storage.Distributed.StorageNodeHealthIntervalSeconds` | 1 to 60 | Live |
+| `DistributedStorageNodeSuspectAfterSeconds` | `Storage.Distributed.StorageNodeSuspectAfterSeconds` | 5 to 600 | Live |
+| `DistributedStorageNodeDownAfterSeconds` | `Storage.Distributed.StorageNodeDownAfterSeconds` | 10 to 3,600 | Live |
+| `DistributedRepairDelaySeconds` | `Storage.Distributed.RepairDelaySeconds` | 0 to 86,400 | Live |
+| `DistributedRepairConcurrency` | `Storage.Distributed.RepairConcurrency` | 1 to 256 | Live |
+| `DistributedRepairBytesPerSecond` | `Storage.Distributed.RepairBytesPerSecond` | 1,048,576 to 10,737,418,240 | Live |
+| `DistributedOrphanGraceSeconds` | `Storage.Distributed.OrphanGraceSeconds` | 3,600 to 2,592,000 | Live |
+| `DistributedRebalanceTolerancePercent` | `Storage.Distributed.RebalanceTolerancePercent` | 1 to 50 | Live |
+| `DistributedVolumeErrorLimit` | `Storage.Distributed.VolumeErrorLimit` | 1 to 10,000 | Live |
+| `DistributedRunBackgroundJobs` | `Storage.Distributed.RunBackgroundJobs` | bool | Live |
+| `DistributedScrubIntervalHours` | `Storage.Distributed.InProcessStorageNode.Scrub.IntervalHours` | 1 to 8,760 | Live; only with an in-process storage node |
+| `DistributedScrubBytesPerSecond` | `Storage.Distributed.InProcessStorageNode.Scrub.BytesPerSecond` | 1,048,576 to 10,737,418,240 | Live; only with an in-process storage node |
 | `S3BaseDomains` | `S3.BaseDomains` | List of domain names (no scheme, port, path, or IP address), replacing the current list; `[]` turns virtual-hosted-style addressing off | Restart |
 | `S3DefaultChecksumAlgorithm` | `S3.DefaultChecksumAlgorithm` | `Crc64Nvme` or `None` | Live |
 | `S3VerifyChunkSignatures` | `S3.VerifyChunkSignatures` | bool | Live |
@@ -1976,7 +2023,7 @@ filled in:
 |---|---|
 | `AppliedLive` | Settings, by their file path (`Storage.Memory.EvictionPolicy`), that took effect at once |
 | `RestartRequired` | Settings that were saved and apply at the next start |
-| `Warnings` | Data-loss notices only. A `Mode` change in either direction adds one: Memory to Durable discards every key the node holds in memory, and Durable to Memory starts the node empty and persists nothing |
+| `Warnings` | Data-loss notices only. A `Mode` change in either direction adds one: Memory to Durable discards every key the controller holds in memory, and Durable to Memory starts the controller empty and persists nothing |
 
 ```json
 {
@@ -1987,8 +2034,29 @@ filled in:
 }
 ```
 
+#### For every controller: `?scope=cluster`
+
+Without `scope`, or with `scope=controller`, the change is for the controller that answers. With `scope=cluster` the settings get
+one value for the whole cluster:
+
+```bash
+curl -X PUT 'http://127.0.0.1:8000/v1.0/admin/settings?scope=cluster' \
+  -H 'Content-Type: application/json' \
+  -d '{"DistributedRepairConcurrency":8,"RequestHistoryRetentionDays":14}'
+```
+
+- The database keeps the values. Every running controller uses them within moments, and one that starts, returns, or joins later
+  uses them from its start, in place of those in its settings file and environment. Each also saves them to its settings file.
+- The answer waits up to 5 seconds for the controllers, and `Cluster` in it says what became of the change on each, as
+  [`GET /v1.0/admin/settings/cluster`](#get-v10adminsettingscluster) does. `AppliedLive` and `RestartRequired` are those of the controller that answers.
+- From then on, one controller alone cannot give these settings another value. `PUT` without `scope=cluster`, `PUT /v1.0/admin/settings/raw`, and
+  RESP `CONFIG SET` answer with an error (`409 Conflict` over REST) that names the setting. `SetForCluster` in the answer of `GET` and `PUT` lists the names.
+- [Release](#delete-v10adminsettingsclustername) a setting to let controllers have their own value again.
+- `DistributedScrubIntervalHours` and `DistributedScrubBytesPerSecond` also reach separate storage nodes, which no controller's own settings do.
+- `Mode` cannot be set this way (`400`). Memory mode answers `409 NotSupportedInMode`, because such a server works alone.
+
 The editable surface is narrow: ports, hostnames, and database details are not here, because a wrong
-value would leave the node unable to start after the restart that applies it. Settings with no field
+value would leave the controller unable to start after the restart that applies it. Settings with no field
 here (for example `Storage.PendingExtentTimeoutSeconds`, `Backups.RetentionDays`,
 `Backups.MaxBackups`, `Backups.StaleCreatingSeconds`) are changed in the settings file; see
 [`BACKUPS.md`](BACKUPS.md) and [`MEMORY_MODE.md`](MEMORY_MODE.md#configuration).
@@ -2008,25 +2076,58 @@ The function libraries that `FCALL` finds, sorted by name. Read-only: libraries 
 }
 ```
 
-`Enabled` is `false`, with no libraries, on a node that runs no scripts.
+`Enabled` is `false`, with no libraries, on a controller that runs no scripts.
+
+### `GET /v1.0/admin/settings/cluster`
+
+The settings that have one value for the whole cluster, and who uses them.
+
+```json
+{
+  "Revision": 2,
+  "Settings": { "DistributedRepairConcurrency": 8, "RequestHistoryRetentionDays": 14 },
+  "UpdatedUtc": "2026-12-19T10:15:00Z",
+  "UpdatedBy": "node_1",
+  "Controllers": [
+    { "NodeId": "node_1", "Hostname": "controller-1", "State": "Applied", "RestartRequired": [ "RequestHistory.RetentionDays" ], "Error": null },
+    { "NodeId": "node_2", "Hostname": "controller-2", "State": "Offline", "RestartRequired": [], "Error": null }
+  ],
+  "StorageNodes": []
+}
+```
+
+| Field | Notes |
+|---|---|
+| `Revision` | Grows by one with every change. `0` when nothing was ever set |
+| `Settings` | Values by their name in `PUT /v1.0/admin/settings` |
+| `Controllers[].State` | `Applied`, `Pending` (it does not use the latest revision yet), `Failed` (`Error` says why; it keeps its own values and tries again every 10 seconds), or `Offline` (it gets them when it starts) |
+| `Controllers[].RestartRequired` | Settings that this controller uses only after its next start |
+| `StorageNodes` | Separate storage nodes with the same states, when the interval or the speed of scrubbing is set. Those are the only settings that they get |
+
+### `DELETE /v1.0/admin/settings/cluster/{name}`
+
+Release one setting. Every controller keeps the value that it has, and can be given its own from then on. Storage nodes keep theirs until they start
+again. Answers what the cluster still has, as the `GET` above, and `404` when the setting is not set for the cluster.
+`{name}` is spelled as in `PUT /v1.0/admin/settings`, and upper and lower case matter. Memory mode answers this and the `GET` with `409 NotSupportedInMode`.
 
 ### `GET /v1.0/admin/settings/raw`
 
 The complete settings file, every field, for full editing. This includes the database password and
-the S3 keys: there is no authentication on the node, and full editability was the requirement.
+the S3 keys: there is no authentication on the controller, and full editability was the requirement.
 Request history never captures this body.
 
 ### `PUT /v1.0/admin/settings/raw`
 
 Replace the entire settings file with the body, which must be a complete settings document. A body
 that does not parse is refused with `400` before anything is written. Returns `{ "Saved": true }`.
-Changes take effect after a restart. Request history never captures this body.
+Changes take effect after a restart. Request history never captures this body. It changes one controller: a file that gives a setting of the
+[whole cluster](#for-every-controller-scopecluster) another value is refused with `409`.
 
 ### `POST /v1.0/admin/restart`
 
 Exit the process so a container restart policy (`restart: unless-stopped` or `always`) brings it back
 up on the current settings file. Returns `202` with `{ "Restarting": true }`; the connection drops as
-the node exits.
+the controller exits.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/v1.0/admin/restart
@@ -2037,9 +2138,9 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/admin/restart?confirmDataLoss=true'
 
 | Parameter | Type | Notes |
 |---|---|---|
-| `confirmDataLoss` | bool | Memory mode: required. Without it the node answers `409 DataLossConfirmationRequired`, naming how many keys and bytes it would discard, and does not restart. Ignored in Durable mode |
+| `confirmDataLoss` | bool | Memory mode: required. Without it the controller answers `409 DataLossConfirmationRequired`, naming how many keys and bytes it would discard, and does not restart. Ignored in Durable mode |
 
-This has no effect when the node is not run under a restart policy: a bare `dotnet run` stops.
+This has no effect when the controller is not run under a restart policy: a bare `dotnet run` stops.
 Paired with `PUT /v1.0/admin/settings`, it is how the dashboard applies a settings change: save, then
 restart.
 
@@ -2064,8 +2165,8 @@ curl -X POST http://127.0.0.1:8000/v1.0/admin/rehydrate \
 | `Repair` | Adds rows for extents found in storage, removes rows for extents that are gone |
 | `Rebuild` | As `Repair`. Run on an empty database, it reconstructs the metadata from storage, including structured values as of their last snapshot. It does not empty the database first. When storage still holds a replaced value next to the one that replaced it, the newer is restored and the older file is kept and reported |
 
-This works because extents are self-describing: every `.pxe` file carries its own key, labels, tags,
-metadata object, value type, and checksum in a header ahead of the payload, and a structured value's
+This works because extents are self-describing: every shard file on a storage node carries the key, labels, tags,
+metadata object, value type, and checksum of its extent, and a structured value's
 snapshot carries its members. Strings are restored exactly; a structured value is restored as of its
 last snapshot, which is at most `Storage.StructuredSnapshotDelaySeconds` behind its last change.
 
@@ -2085,14 +2186,510 @@ last snapshot, which is at most `Storage.StructuredSnapshotDelaySeconds` behind 
 Run `Verify` first. `Rebuild` on a large deployment reads every extent header on disk. A storage-only
 `Rebuild` does not recover `Retained` objects; restore those with `FromBackup`.
 
-In Memory mode this route answers `409 NotSupportedInMode`: a Memory-mode node has no extent files or
+In Memory mode this route answers `409 NotSupportedInMode`: a Memory-mode controller has no extent files or
 database to rebuild from.
+
+---
+
+## Storage
+
+These routes answer whether stored data is safe, and manage where it lives: the controllers and storage nodes of the
+cluster, their volumes, the protection policies, the background jobs, and rebalance plans. Controllers serve clients.
+Storage nodes hold the bytes of objects, as shards: copies, or the data and parity pieces of erasure coding. A controller
+without separate storage nodes runs one inside its own process.
+
+In Memory mode every read below works and describes the one in-process storage node. Every change is `409 NotSupportedInMode`.
+
+Members and query parameters that these routes do not know are refused with `400`, and the message names the ones there are.
+
+| Route | Answers |
+|---|---|
+| `GET /v1.0/admin/cluster`, `POST .../enumerate` | [Cluster members](#cluster) |
+| `GET /v1.0/admin/storage/health` | [Storage health](#storage-health) |
+| `GET /v1.0/admin/storage/nodes`, `POST .../enumerate` | [Storage nodes](#storage-nodes-and-volumes) |
+| `GET /v1.0/admin/storage/nodes/{id}` | One storage node |
+| `POST /v1.0/admin/storage/nodes/{id}/drain` | `202` with the job that empties it |
+| `POST /v1.0/admin/storage/nodes/{id}/undrain`, `/retire` | The storage node |
+| `GET /v1.0/admin/storage/volumes`, `POST .../enumerate` | [Volumes](#storage-nodes-and-volumes) |
+| `GET /v1.0/admin/storage/volumes/{id}` | One volume |
+| `POST /v1.0/admin/storage/volumes/{id}/drain` | `202` with the job that empties it |
+| `POST /v1.0/admin/storage/volumes/{id}/undrain`, `/retire` | The volume |
+| `GET /v1.0/admin/storage/policies`, `POST .../enumerate` | [Protection policies](#protection-policies) |
+| `POST /v1.0/admin/storage/policies` | `201` with the policy |
+| `GET`, `PUT`, `DELETE /v1.0/admin/storage/policies/{id}` | The policy; `204` for `DELETE` |
+| `GET`, `PUT /v1.0/containers/{container}/protection` | [The protection of a container](#container-protection) |
+| `GET /v1.0/admin/storage/jobs`, `POST .../enumerate` | [Storage jobs](#storage-jobs) |
+| `GET /v1.0/admin/storage/jobs/{id}` | One job |
+| `POST /v1.0/admin/storage/jobs/{id}/retry`, `/cancel` | `202`, `200`; the job |
+| `GET /v1.0/admin/storage/unreadable`, `POST .../enumerate` | [Objects that cannot be read](#unreadable-objects) |
+| `GET /v1.0/admin/storage/orphans`, `POST .../enumerate` | [Files without a database row](#orphan-shards) |
+| `POST /v1.0/admin/storage/orphans/purge` | `202` with the job that deletes them |
+| `GET /v1.0/admin/storage/rebalance/plans`, `POST .../enumerate` | [Rebalance plans](#rebalancing) |
+| `POST /v1.0/admin/storage/rebalance/plans` | `202` with the plan |
+| `GET /v1.0/admin/storage/rebalance/plans/{id}` | One plan |
+| `POST /v1.0/admin/storage/rebalance/plans/{id}/execute`, `/pause`, `/resume`, `/cancel`, `/retry` | The plan; `202` for `execute`, `resume`, and `retry`, otherwise `200` |
+| `GET /v1.0/admin/storage/rebalance/plans/{id}/moves`, `POST .../moves/enumerate` | The moves of a plan |
+
+An unknown ID is `404 NotFound`. Work that takes time answers `202` with a record to poll. Asking again for a drain that is
+running returns the same job. The C#, Python, and JavaScript clients have a method for each route, plus helpers that wait for a job and
+that read every page ([`sdk/README.md`](../sdk/README.md)).
+
+### Listing and paging
+
+Each collection has a `GET` with query parameters and a `POST .../enumerate` that takes the same names in PascalCase as a JSON
+body. Both return the [enumeration response](#response).
+
+| Parameter | Meaning |
+|---|---|
+| `maxResults` | Records on a page, clamped to 1 to 1000. Default 100 |
+| `skip` | Records to skip. Not together with `continuationToken` |
+| `continuationToken` | The token of the page before. Only with the creation orderings |
+| `ordering` | `CreatedDescending` (default), `CreatedAscending`, `KeyAscending`, `KeyDescending`. The `Key` orderings sort by `Hostname` for cluster members and storage nodes, `Path` for volumes, and `Name` for policies. The other collections have no name and refuse them |
+| `createdAfterUtc`, `createdBeforeUtc` | Only records created in that time |
+| `prefix`, `suffix` | Match the name that the `Key` orderings sort by; refused where there is none |
+
+| Collection | Filters |
+|---|---|
+| `cluster` | `role`: `Controller`, `StorageNode` |
+| `storage/nodes` | `state`, `zone`. Retired ones are left out unless `state=Retired` |
+| `storage/volumes` | `storageNodeId`, `state`, `health`, `minFillPercent` (0 to 100), and `fullestFirst` (bool), which replaces `ordering`. Retired ones are left out unless `state=Retired` |
+| `storage/policies` | `scheme`, `isDefault` |
+| `storage/jobs` | `kind`, `state`, `storageNodeId`, `container`, `parentJobId` |
+| `storage/unreadable` | `container`, `isLost` |
+| `storage/orphans` | `storageNodeId`, `volumeId`, `extentId`. The creation filters and orderings apply to `LastWriteUtc` |
+| `storage/rebalance/plans` | `state` |
+| `storage/rebalance/plans/{id}/moves` | `state` |
+
+To read every page, repeat the request with the `ContinuationToken` of the answer until `EndOfResults` is true. With a `Key`
+ordering, or with `fullestFirst`, there is no token: add the records you have to `skip` instead. The filters for objects (`labels`,
+`tags`, `containers`, `names`, `valueTypes`) are `400` here, not ignored.
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/admin/storage/volumes?fullestFirst=true&minFillPercent=80&maxResults=10'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/jobs/enumerate' -H 'Content-Type: application/json' \
+  -d '{"Kind":"Repair","State":"Running","MaxResults":100}'
+```
+
+### Cluster
+
+`GET /v1.0/admin/cluster` lists controllers and storage nodes together. [`GET /v1.0/admin/nodes`](#get-v10adminnodes) lists
+controllers only.
+
+```json
+{
+  "Id": "nod_mz1k4b8x_8Dnwa5RlgVv",
+  "Role": "Controller",
+  "Hostname": "pepperx-node-1",
+  "Version": "0.4.0",
+  "IsHealthy": true,
+  "LastSeenUtc": "2026-12-19T15:04:02.000000Z",
+  "CreatedUtc": "2026-12-19T09:00:00.000000Z",
+  "Controller": {
+    "StartedUtc": "2026-12-19T09:00:00.000000Z",
+    "HeartbeatAgeSeconds": 3.1,
+    "RunBackgroundJobs": true,
+    "Protocols": ["REST", "S3", "RESP", "WebSockets", "MCP"]
+  }
+}
+```
+
+`Controller.StorageSettings` has the settings for storage nodes and repair that the controller uses, by name, such as
+`RepairDelaySeconds`. Each controller has its own copy of them; where two controllers differ, set them to the same value. A controller
+that runs its own storage node has `Controller.InProcessStorageNodeId`. A member with `Role` `StorageNode` has
+`StorageNode` in place of `Controller`: the [complete record](#storage-nodes-and-volumes). `IsHealthy` says whether the member
+was heard of lately, so a storage node that is being drained is healthy.
+
+### Storage health
+
+`GET /v1.0/admin/storage/health` answers "is my data safe" in two fields, `Status` and `Summary`, and gives the numbers behind
+them. A controller computes it at most once per `Storage.Distributed.StorageNodeHealthIntervalSeconds`; `ComputedUtc` says when.
+
+```json
+{
+  "Status": "Degraded",
+  "Summary": "All data is readable. 1 of 6 storage nodes is down, and 48211 extents are missing a shard. Repair starts at 2026-12-19T15:14:05Z.",
+  "Mode": "Durable",
+  "ComputedUtc": "2026-12-19T15:04:05.000000Z",
+  "StorageNodes": { "Total": 6, "Healthy": 5, "Suspect": 0, "Down": 1, "Draining": 0 },
+  "Extents": {
+    "Total": 1042133,
+    "FullyProtected": 993922,
+    "Degraded": 48211,
+    "AtRisk": 0,
+    "Unavailable": 0,
+    "SingleCopy": 0,
+    "OlderLayout": 0,
+    "DegradedBytes": 50589597696,
+    "AtRiskBytes": 0,
+    "UnavailableBytes": 0,
+    "Lost": 0,
+    "LostBytes": 0,
+    "PendingShardDeletes": 312,
+    "CorruptShards": 0
+  },
+  "Repair": {
+    "StartsUtc": "2026-12-19T15:14:05.000000Z",
+    "ActiveJobs": 0,
+    "ExtentsRemaining": 48211,
+    "BytesRemaining": 50589597696,
+    "BytesPerSecond": 0
+  },
+  "Scrub": {
+    "OldestCompletedUtc": "2026-12-14T02:11:40.000000Z",
+    "BytesVerified": 1099511627776,
+    "BytesTotal": 3298534883328,
+    "UnresolvedFindings": 0
+  },
+  "OrphanShards": 0,
+  "OrphanBytes": 0,
+  "Capacity": {
+    "RawTotalBytes": 6597069766656,
+    "RawFreeBytes": 3298534883328,
+    "UsableTotalBytes": 2199023255552,
+    "UsableFreeBytes": 1099511627776
+  }
+}
+```
+
+`Status` is the first row that holds:
+
+| `Status` | When |
+|---|---|
+| `Unavailable` | An extent has too few readable shards to be read |
+| `AtRisk` | An extent whose policy tolerates a loss can lose no more shards |
+| `Degraded` | An extent misses a shard but can still lose one, or a storage node is `Suspect` or `Down`, or a volume is `Failed` |
+| `Healthy` | None of the above |
+
+- `FullyProtected`, `Degraded`, `AtRisk`, and `Unavailable` do not overlap and add up to `Total`.
+- `SingleCopy` counts extents that a one-copy policy keeps once. They do not change the status, because the policy asks for it,
+  but losing their disk loses them.
+- `OlderLayout` counts extents written with another policy, or another version of it, than their container has now.
+- `Repair.PausedReason` is set while nothing is rebuilt automatically, because more than half of the storage nodes are down.
+- `Repair.BlockedReason` says why extents that miss a shard cannot be repaired now, as a code: `PolicyUnsatisfiable`,
+  `InsufficientStorage`, `SourceUnavailable`, or the last error. With `PolicyUnsatisfiable`, `Repair.BlockedContext` has
+  `PolicyName`, `FailureDomainLevel`, `RequiredDomains`, and `AvailableDomains`.
+- `Capacity.Usable...` is the room for data under the default policy.
+
+### Storage nodes and volumes
+
+A storage node:
+
+```json
+{
+  "Id": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+  "Hostname": "storage-1",
+  "Address": "http://172.18.0.11:8010",
+  "IsInProcess": false,
+  "Backend": "Disk",
+  "Version": "0.4.0",
+  "ProtocolVersion": "1.0",
+  "FailureDomain": { "Zone": "a", "Rack": "default", "Host": "storage-1" },
+  "State": "Healthy",
+  "ClusterKeyMatch": "Current",
+  "LastSeenUtc": "2026-12-19T15:04:03.000000Z",
+  "VolumeCount": 2,
+  "ShardCount": 521066,
+  "TotalBytes": 1099511627776,
+  "UsedBytes": 549755813888,
+  "FreeBytes": 549755813888,
+  "ErrorCount": 0,
+  "CreatedUtc": "2026-12-19T09:00:04.000000Z",
+  "LastUpdateUtc": "2026-12-19T15:04:03.000000Z"
+}
+```
+
+| Field | Notes |
+|---|---|
+| `State` | `Healthy`, `Suspect` (has not answered for a short time), `Down`, `Draining`, `Drained`, `Retired` |
+| `RepairStartsUtc`, `RepairStartedUtc` | While `Down`: when its shards start to be rebuilt elsewhere, and when that started |
+| `LastError`, `LastErrorCode` | Why it does not answer or is not used, as text and as a code |
+| `DrainJobId` | The job that empties it |
+| `ClusterKeyMatch` | `Previous` while it still uses the cluster key that is being replaced |
+
+A volume:
+
+```json
+{
+  "Id": "vol_mz1k4c7m_Wb3Kp8RtZ5f",
+  "StorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+  "Path": "/data/volume1",
+  "State": "Active",
+  "DrainedByErrors": false,
+  "Health": "Healthy",
+  "ShardCount": 260533,
+  "TotalBytes": 549755813888,
+  "UsedBytes": 274877906944,
+  "FreeBytes": 273804165120,
+  "ReservedBytes": 1073741824,
+  "FillPercent": 50,
+  "ErrorCount": 0,
+  "LastScrubCompletedUtc": "2026-12-14T02:11:40.000000Z",
+  "ScrubBytesVerified": 91625968981,
+  "ScrubBytesTotal": 274877906944,
+  "CreatedUtc": "2026-12-19T09:00:04.000000Z",
+  "LastUpdateUtc": "2026-12-19T15:04:03.000000Z"
+}
+```
+
+`State` is what an operator wants (`Active`, `Draining`, `Drained`, `Retired`), and `Health` is what the storage node measured
+(`Healthy`, `ReadOnly` after a failed write, `Failed`). `DrainedByErrors` is true when PepperX drained the volume itself because it had
+too many errors. `LastError` and `DrainJobId` appear when they are set. `UsedBytes` is what the shards take, while `FillPercent` is the share
+of the disk that is in use by anything, shards or not.
+
+The same three actions work on a storage node and on a volume:
+
+| Action | Effect |
+|---|---|
+| `drain` | Places nothing new on it and moves its shards to others. When the job completes, `State` is `Drained`. `409 PolicyUnsatisfiable` when the others could not hold the policies in use |
+| `undrain` | Takes it back into use and cancels the drain. Shards that moved stay where they are |
+| `retire` | Removes it for good. It must be `Drained`, or lost: a storage node that is `Down`, or a volume that is `Failed`. When shards on it are not rebuilt elsewhere, the answer is `409 DataLossConfirmationRequired`, with `UnrebuiltShards`, `LostExtents`, and `LostBytes` in `Context`, until the call is repeated with `?confirmDataLoss=true` |
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/nodes/stn_mz1k4c2a_Qh7Tn2LxV9d/drain'
+curl 'http://127.0.0.1:8000/v1.0/admin/storage/jobs/job_mz1k9x0b_R4tYw8NcJ2s'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/nodes/stn_mz1k4c2a_Qh7Tn2LxV9d/retire'
+```
+
+The ID of a retired storage node is never accepted again. To reuse the machine, empty its volumes, so that it makes a new one.
+
+### Protection policies
+
+A policy says how the extents of a container are kept safe: as whole copies, or as data and parity shards.
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/policies' -H 'Content-Type: application/json' \
+  -d '{"Name":"archive","Scheme":"ErasureCoding","DataShards":4,"ParityShards":2,"FailureDomainLevel":"Host"}'
+```
+
+```json
+{
+  "Id": "pol_mz1kb03e_Jx6Vd9MqC1s",
+  "Name": "archive",
+  "Scheme": "ErasureCoding",
+  "DataShards": 4,
+  "ParityShards": 2,
+  "MinWriteShards": 5,
+  "FailureDomainLevel": "Host",
+  "ChunkBytes": 1048576,
+  "SmallObjectReplicationBelowBytes": 1048576,
+  "IsDefault": false,
+  "IsSatisfiable": true,
+  "StorageOverhead": 1.5,
+  "ContainerCount": 0,
+  "ExtentCount": 0,
+  "ExtentBytes": 0,
+  "OutdatedExtentCount": 0,
+  "CreatedUtc": "2026-12-19T15:10:00.000000Z",
+  "LastUpdateUtc": "2026-12-19T15:10:00.000000Z"
+}
+```
+
+| Request field | Range | Default on create |
+|---|---|---|
+| `Name` | 1 to 64 characters, unique | required |
+| `Scheme` | `Replication`, `ErasureCoding` | `Replication` |
+| `Copies` | 1 to 8; `Replication` only | 3 |
+| `DataShards` | 2 to 16; `ErasureCoding` only | required there |
+| `ParityShards` | 1 to 4; `ErasureCoding` only: how many shards may be lost | required there |
+| `MinWriteShards` | Shards that must be safe before a write succeeds. Replication: 2 to `Copies`, and 1 only when `Copies` is 1. Erasure coding: `DataShards + 1` to `DataShards + ParityShards` | Replication: `Copies / 2 + 1`, rounded down. Erasure coding: `DataShards + 1` |
+| `FailureDomainLevel` | `Zone`, `Rack`, `Host`: what two shards of an extent never share | `Host` |
+| `ChunkBytes` | 65536 to 16777216: bytes with a checksum of their own | 1048576 |
+| `SmallObjectReplicationBelowBytes` | 0 (off) to 1073741824; `ErasureCoding` only. Smaller objects are kept as copies | 1048576 |
+| `IsDefault` | `true` makes it the policy of every container without one of its own | `false` |
+| `Reprotect` | Update only: also rewrite the extents that should follow the policy | `false` |
+
+`PUT` changes only the fields it is given. New writes follow the change at once. Existing extents keep the protection they were written with
+unless `Reprotect` is true; then `ReprotectJobId` in the answer names the job that rewrites them. `OutdatedExtentCount` counts the
+extents that should follow the policy and are still stored another way. `IsSatisfiable` says whether the storage nodes there are
+now can hold all its shards.
+
+Exactly one policy is the default; `pol_default` exists from the start. To move the default, set `IsDefault` to true on another policy.
+`DELETE` is `409 Conflict` for the default and for a policy that a container or an extent still uses. A policy that needs more failure
+domains than there are is `409 PolicyUnsatisfiable`.
+
+### Container protection
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/containers/reports/protection'
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/reports/protection' -H 'Content-Type: application/json' \
+  -d '{"PolicyId":"pol_mz1kb03e_Jx6Vd9MqC1s","Reprotect":true}'
+```
+
+```json
+{
+  "PolicyId": "pol_mz1kb03e_Jx6Vd9MqC1s",
+  "PolicyName": "archive",
+  "IsInherited": false,
+  "Volatile": false,
+  "ReprotectJobId": "job_mz1kb9qp_Ue4Hn7YwB2k",
+  "ExtentCount": 1204,
+  "ExtentBytes": 5368709120,
+  "OutdatedExtentCount": 1204
+}
+```
+
+`PUT` replaces what was set. Without a `PolicyId` the container follows the default policy (`IsInherited` true). `Volatile` (default
+`false`) accepts policies whose copies could all be in RAM, where a restart loses them. `Reprotect` (default `false`) also rewrites the
+objects that are there. `ReprotectJobId` is present while such a job runs. [`PUT /v1.0/containers`](#put-v10containers) takes
+`ProtectionPolicyId` and `Volatile` when it creates a container.
+
+### Storage jobs
+
+```json
+{
+  "Id": "job_mz1k9x0b_R4tYw8NcJ2s",
+  "Kind": "Repair",
+  "Reason": "StorageNodeDown",
+  "State": "Running",
+  "Priority": 1,
+  "StorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+  "NodeId": "nod_mz1k4b8x_8Dnwa5RlgVv",
+  "TotalExtents": 48211,
+  "CompletedExtents": 12050,
+  "FailedExtents": 0,
+  "TotalBytes": 50589597696,
+  "CompletedBytes": 12644777984,
+  "Progress": 24.9,
+  "Attempts": 1,
+  "CreatedUtc": "2026-12-19T15:14:05.000000Z",
+  "StartedUtc": "2026-12-19T15:14:06.000000Z",
+  "LastUpdateUtc": "2026-12-19T15:16:11.000000Z"
+}
+```
+
+| Field | Values |
+|---|---|
+| `Kind` | `Repair`, `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge` |
+| `Reason` | `StorageNodeDown`, `DegradedWrite`, `CorruptShard`, `MissingShard`, `OperatorRequest` |
+| `State` | `Queued`, `Running`, `Completed`, `Failed`, `Cancelled` |
+| `StorageNodeId`, `VolumeId`, `ContainerName`, `PolicyId`, `RebalancePlanId`, `ExtentId` | What the job is about, when it applies |
+| `NodeId` | The controller that works on it, or last did |
+| `Progress` | 0 to 100 |
+| `Error`, `ErrorCode`, `ErrorContext` | Why it failed or waits: as text, as a code (`PolicyUnsatisfiable`, `InsufficientStorage`, `SourceUnavailable`, `ExtentCorrupt`, `ExtentLost`, `InternalError`, or the error that a storage node gave), and the numbers that belong to `PolicyUnsatisfiable` |
+| `NextAttemptUtc` | When it is tried again |
+
+A list without `parentJobId` gives jobs that belong to no other one: one per lost storage node, drain, re-protection, purge, or
+rebalance. Their single extents are jobs too, listed with `parentJobId`.
+
+`retry` queues what a `Failed` or `Cancelled` job did not finish. `cancel` stops a `Reprotect` or `OrphanPurge` job. A drain is
+stopped with `undrain`, a rebalance through its plan, and a repair cannot be cancelled; those are `409 Conflict`.
+
+### Unreadable objects
+
+`GET /v1.0/admin/storage/unreadable` names the data behind `Extents.Unavailable` and `Extents.Lost` of the
+[storage health](#storage-health). It reads the rows of all extents with a missing shard, so on a large cluster with a storage node
+down it takes a while.
+
+```json
+{
+  "ExtentId": "ext_mz1k9x0b_R4tYw8NcJ2s",
+  "Kind": "Object",
+  "Container": "photos",
+  "Key": "2026/12/a.jpg",
+  "VersionId": "null",
+  "IsCurrent": true,
+  "SizeBytes": 48213,
+  "IsLost": true,
+  "ReadableShards": 1,
+  "NeededShards": 4,
+  "CreatedUtc": "2026-12-17T08:12:44.000000Z"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Kind` | `Object`, or what PepperX keeps for itself: `Part` of a multipart upload, `BackupExport`, `ContainerManifest`, `FunctionManifest`, `ExpiryRecord`. Those have `Name` in place of `Container`, `Key`, and `VersionId` |
+| `Key`, `KeyBase64` | The key; `Key` is null and `KeyBase64` has its bytes when it is not valid UTF-8 |
+| `IsCurrent` | False for an older version |
+| `IsLost` | False: it can be read again when storage that holds it returns. True: it cannot, because too few shards are left on storage nodes and volumes that are not retired. Restore the object from a copy, or delete it |
+| `ReadableShards`, `NeededShards` | Shards that can be read now, and how many reading takes |
+
+A controller that has such an object in its read cache still serves it. Repair of an extent that is lost ends as `Failed` with `ErrorCode` `ExtentLost`, and is not started again.
+
+### Orphan shards
+
+An orphan is a shard file on a storage node that no database row names. PepperX does not delete one by itself: after the database is
+restored from a backup, such files may be the only copies of newer objects. A file younger than
+`Storage.Distributed.OrphanGraceSeconds` is not listed.
+
+```json
+{
+  "StorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+  "VolumeId": "vol_mz1k4c7m_Wb3Kp8RtZ5f",
+  "ExtentId": "ext_mz1k9x0b_R4tYw8NcJ2s",
+  "ShardIndex": 0,
+  "Generation": 1,
+  "SizeBytes": 1263,
+  "LastWriteUtc": "2026-12-17T08:12:44.000000Z"
+}
+```
+
+**After a database restore, run [`POST /v1.0/admin/rehydrate`](#post-v10adminrehydrate) with Mode `Repair` before you purge.** It
+brings back the objects that these files belong to. A purge cannot be undone.
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/orphans/purge' -H 'Content-Type: application/json' \
+  -d '{"StorageNodeId":"stn_mz1k4c2a_Qh7Tn2LxV9d","OlderThanHours":48,"Confirm":true}'
+```
+
+| Request field | Meaning |
+|---|---|
+| `StorageNodeId` | Only this storage node; all of them when absent |
+| `OlderThanHours` | Required. Only files last written longer ago. At least `OrphanGraceSeconds`, rounded up to hours (24 by default), and at most 87600 |
+| `Confirm` | Must be `true`. Otherwise the answer is `409 DataLossConfirmationRequired`, with `Files` and `Bytes` in `Context`, and nothing is deleted |
+
+One purge runs at a time; a second is `409 Conflict`.
+
+### Rebalancing
+
+A plan works out which shards to move so that the volumes are about equally full. Creating one moves nothing: the answer is a
+plan in state `Planning`. Read it until it is `Ready`, look at `FillAfter...` and `TotalBytes`, and execute it. The body is optional;
+`TolerancePercent` (1 to 50) defaults to `Storage.Distributed.RebalanceTolerancePercent`. While a plan with the same tolerance is being
+worked out, the same plan is returned.
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/rebalance/plans' -H 'Content-Type: application/json' -d '{"TolerancePercent":5}'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/rebalance/plans/rbp_mz1kc5ta_Gm2Xs6FvE8h/execute'
+curl 'http://127.0.0.1:8000/v1.0/admin/storage/rebalance/plans/rbp_mz1kc5ta_Gm2Xs6FvE8h/moves?state=Failed'
+```
+
+```json
+{
+  "Id": "rbp_mz1kc5ta_Gm2Xs6FvE8h",
+  "State": "Ready",
+  "TolerancePercent": 5,
+  "FillBeforeMinPercent": 2,
+  "FillBeforeMaxPercent": 61.4,
+  "FillAfterMinPercent": 38.8,
+  "FillAfterMaxPercent": 42.9,
+  "TotalMoves": 18804,
+  "CompletedMoves": 0,
+  "FailedMoves": 0,
+  "TotalBytes": 19717423104,
+  "CompletedBytes": 0,
+  "Progress": 0,
+  "CreatedUtc": "2026-12-19T16:00:00.000000Z",
+  "LastUpdateUtc": "2026-12-19T16:00:09.000000Z"
+}
+```
+
+| Action | From | To |
+|---|---|---|
+| `execute` | `Ready` | `Running`; `JobId` names the job |
+| `pause` | `Running` | `Paused`; moves in progress finish |
+| `resume` | `Paused` | `Running` |
+| `cancel` | `Planning`, `Ready`, `Running`, `Paused` | `Cancelled`; completed moves stay |
+| `retry` | `Completed` or `Failed` with failed moves | `Running`, for those moves only |
+
+Only one plan may be `Running` or `Paused` at a time. A move has `Id`, `PlanId`, `ExtentId`, `ShardIndex`, `SourceVolumeId`,
+`DestinationVolumeId`, `SizeBytes`, `State` (`Pending`, `Running`, `Completed`, `Failed`, `Skipped`), and after a failure `Error`,
+`ErrorCode`, and `ErrorContext`, as a job has.
 
 ---
 
 ## Memory (Memory mode)
 
-These routes report and tune a Memory-mode node. On a Durable node the two `GET` routes answer `200`
+These routes report and tune a Memory-mode controller. On a Durable controller the two `GET` routes answer `200`
 with `"Applicable": false` (Durable mode has no memory limit), and `PUT` answers
 `409 NotSupportedInMode`. See [`MEMORY_MODE.md`](MEMORY_MODE.md).
 
@@ -2189,7 +2786,7 @@ once.
 
 ## Request history
 
-Every REST request the node serves is captured, subject to `RequestHistory` settings. This is what
+Every REST request the controller serves is captured, subject to `RequestHistory` settings. This is what
 backs the dashboard's Request History view. The command, transaction, index, backup, and memory routes
 are captured like any other. In Memory mode history is kept in a ring buffer of
 `RequestHistory.MemoryMaxEntries` entries (default 10,000) that is lost on restart.
@@ -2225,7 +2822,7 @@ would be unusable.
 
 `SourceIp` is the request's peer address. Behind a reverse proxy or load balancer that is the proxy's
 address unless the proxy is listed in `Rest.TrustedProxies` (environment `PEPPERX_REST_TRUSTED_PROXIES`,
-a comma-separated list of addresses or CIDR ranges; empty by default). From a listed peer, the node
+a comma-separated list of addresses or CIDR ranges; empty by default). From a listed peer, the controller
 takes the client address from `X-Forwarded-For` instead, reading it right to left and skipping entries
 that are themselves trusted proxies; from any other peer the header is ignored, so a client cannot claim
 another address. The same address is the `Client` of an analytics slow request (the analytics `client`
@@ -2289,7 +2886,7 @@ deleted. With no filter, this deletes all retained history.
 ## Analytics
 
 Request counts, errors, throughput, latency (time to first byte and total), payload sizes, gauges
-(connections, multipart uploads, capacity), and hot spots, for every protocol, from rollups the node
+(connections, multipart uploads, capacity), and hot spots, for every protocol, from rollups the controller
 keeps itself. The full reference, including what time to first byte means on each protocol, tiers and
 retention, percentile accuracy, privacy, and cluster aggregation, is [`ANALYTICS.md`](ANALYTICS.md).
 This section lists the routes.
@@ -2331,10 +2928,10 @@ Container filters, in short (the full rules, and what each view does with the li
   `protocol`, `container`, or `node`.
 - The single `container` filter refuses the same `operation` filter, groupings, and histogram measures
   with a `400`; `groupBy` of `statusCode`, `client`, `errorKind`, or `scriptCommand` with it is a `400` rather than an
-  answer counted across the whole node. A `container` that does not exist is a `400` ("The container
+  answer counted across the whole controller. A `container` that does not exist is a `400` ("The container
   'name' does not exist.").
 - Status codes, error kinds, clients, RESP command families, and request and response sizes are
-  therefore node-wide only: ask for them without a container filter.
+  therefore controller-wide only: ask for them without a container filter.
 
 ```bash
 curl 'http://127.0.0.1:8000/v1.0/admin/analytics/series?metric=latency&range=day&latency=ttfb&groupBy=protocol'
@@ -2358,7 +2955,7 @@ takes the same values as flat fields prefixed with `Analytics` (`AnalyticsEnable
 and `RestartRequired`. Only `RecorderStripes` needs a restart. Defaults and ranges are in
 [`ANALYTICS.md`](ANALYTICS.md#settings).
 
-On a Memory node, `GET /v1.0/admin/memory` also reports `AnalyticsBytes` and `AnalyticsMaxBytes`.
+On a Memory controller, `GET /v1.0/admin/memory` also reports `AnalyticsBytes` and `AnalyticsMaxBytes`.
 Analytics memory is bounded by `Analytics.MemoryMaxBytes` and is not counted against
 `MaxMemoryBytes`.
 
@@ -2376,41 +2973,45 @@ Failures return a typed JSON body:
 }
 ```
 
+Some errors also have `Context`, an object with the values behind the message.
+
 | `Error` | HTTP | Meaning |
 |---|---|---|
 | `BadRequest` | 400 | Malformed request or failed validation, including key sources that name different keys, invalid base64, and the empty key on an object route ("The empty key is reachable only over RESP and the command interface.") |
 | `InvalidValueEnvelope` | 400 | A structured-value envelope is malformed: bad JSON, an unknown `Type`, duplicate hash fields or set members, decreasing stream ids, bad base64, a non-numeric score. The message names the problem and the JSON path |
 | `CommandError` | 400 | A command on the command interface returned a Redis error; the message is the Redis text verbatim (`WRONGTYPE ...`, `ERR syntax error`, `EXECABORT ...`) |
-| `CommandNotAllowed` | 400 | The command does not run on the command interface (blocking, pub/sub, connection, server, or transaction control, or scripting that the node does not allow) |
+| `CommandNotAllowed` | 400 | The command does not run on the command interface (blocking, pub/sub, connection, server, or transaction control, or scripting that the controller does not allow) |
 | `InvalidVersioningTransition` | 400 | A container that has been versioned was asked to return to `Unversioned` |
 | `NotFound` | 404 | No such container, object, index, backup, or record, or no such route |
 | `NoSuchVersion` | 404 | The key has no version with the `versionId` given |
 | `MethodNotAllowed` | 405 | `versionId` names a delete marker, which has no content to read or restore (`x-pepperx-delete-marker: true`) |
 | `Conflict` | 409 | Already exists, or a concurrent modification conflict (including a [conditional write](#conditional-writes) whose key changed before it committed) |
 | `NotEmpty` | 409 | Container still holds objects and `force` was not set |
-| `NotSupportedInMode` | 409 | Not available in this server mode: rehydrate and backups in Memory mode, `PUT /v1.0/admin/memory` in Durable mode |
-| `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode node without `?confirmDataLoss=true` |
+| `NotSupportedInMode` | 409 | Not available in this server mode: rehydrate, backups, and every [storage](#storage) change in Memory mode, `PUT /v1.0/admin/memory` in Durable mode |
+| `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode controller, or retiring a storage node or volume whose shards are not rebuilt, without `?confirmDataLoss=true`; or purging [orphan shards](#orphan-shards) without `Confirm`. For storage, `Context` has the numbers |
+| `PolicyUnsatisfiable` | 409 | A [protection policy](#protection-policies) needs more failure domains than there are. `Context` has `PolicyName`, `FailureDomainLevel`, `RequiredDomains`, and `AvailableDomains` |
 | `Deleting` | 410 | The extent is being deleted and is no longer readable |
 | `PreconditionFailed` | 412 | A read's `If-Match` or `If-Unmodified-Since` did not hold ([Conditional reads](#conditional-reads)), or a write's `If-None-Match: *` or `If-Match` did not hold for the key's current object, and nothing was written ([Conditional writes](#conditional-writes)) |
 | `TooLarge` | 413 | Payload, envelope, or user metadata exceeded a configured limit (`Storage.MaxObjectBytes`, `Storage.Memory.MaxObjectBytes`, `Storage.MaxStructuredWriteBytes`, `Storage.MaxUserMetadataBytes`) |
 | `InternalError` | 500 | Unexpected server-side failure |
-| `NotImplemented` | 501 | Not available on this protocol surface, the node has no data-type engine, or a write sent `If-None-Match` with an ETag rather than `*` |
-| `InsufficientStorage` | 507 | Memory mode: the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted (always the case under `noeviction`) |
+| `NotImplemented` | 501 | Not available on this protocol surface, the controller has no data-type engine, or a write sent `If-None-Match` with an ETag rather than `*` |
+| `StorageUnavailable` | 503 | Too few storage nodes could be reached to read the data, or to write it safely. Nothing was committed. For a read, the message names the object: `Cannot read object 'a.jpg' in container 'photos': ...`. The response has `Retry-After: 5` |
+| `InsufficientStorage` | 507 | No volume has room for the write; or, in Memory mode, the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted (always the case under `noeviction`) |
 
-A method and path the node does not serve (an unknown route, or a known path with a method it does not
+A method and path the controller does not serve (an unknown route, or a known path with a method it does not
 take, such as `POST /v1.0/containers`) is `404` with
 `{"Error":"NotFound","Message":"No matching route.","StatusCode":404}`. A request cancelled by the
 client while it is being handled is recorded with status `499`.
 
 Clients should branch on `Error` rather than the status code where the two are not one-to-one.
-`Conflict`, `NotEmpty`, `NotSupportedInMode`, and `DataLossConfirmationRequired` all return 409 but
-call for different handling, and `Deleting` (410) is retryable in a way `NotFound` (404) is not.
+`Conflict`, `NotEmpty`, `NotSupportedInMode`, `DataLossConfirmationRequired`, and `PolicyUnsatisfiable` all
+return 409 but call for different handling, and `Deleting` (410) is retryable in a way `NotFound` (404) is not.
 
 ---
 
 ## Through Warden
 
-PepperX.Warden ([`WARDEN.md`](WARDEN.md)) serves this API on its REST data port, in front of the PepperX nodes,
+PepperX.Warden ([`WARDEN.md`](WARDEN.md)) serves this API on its REST data port, in front of the PepperX controllers,
 for many tenants at once. The routes, bodies, and responses are the ones in this file. What changes:
 
 **Every request is authenticated.** Send a session token (`Authorization: Bearer ...` or `x-token`, from
@@ -2418,7 +3019,7 @@ for many tenants at once. The routes, bodies, and responses are the ones in this
 `security.allowSecretsWithoutTls` is set) or a signed request (`x-signature`, `x-date`, `x-nonce`,
 `x-content-sha256`). Only `GET /`, `HEAD /`, `GET /v1.0/api/health`, `GET /v1.0/api/ready`, `/openapi.json`,
 `/swagger`, and `POST /v1.0/token` are anonymous; the other token routes and `GET /v1.0/whoami` take the session
-token. Credential headers are removed before the request reaches a node. A request without credentials to any
+token. Credential headers are removed before the request reaches a controller. A request without credentials to any
 other path, known or not, is `401` with `error` `NotAuthorized`.
 
 On a first run Warden creates the administrator `admin@pepperx` with the password `password` (public development
@@ -2434,14 +3035,14 @@ curl -H "Authorization: Bearer $TOKEN" -H "x-tenant-guid: default" "http://127.0
 See [First run](WARDEN.md#first-run).
 
 `GET /v1.0/api/health` and `GET /v1.0/api/ready` on the data port are Warden's own (camelCase bodies, `"product":
-"PepperX.Warden"`), not the node's, and Warden's request history skips them unless
-`requestHistory.captureHealthChecks` is true. `GET /` and `HEAD /` are forwarded to a node.
+"PepperX.Warden"`), not the controller's, and Warden's request history skips them unless
+`requestHistory.captureHealthChecks` is true. `GET /` and `HEAD /` are forwarded to a controller.
 
 **Container names are your tenant's own.** Tenant A's `images` and tenant B's `images` are different containers;
 neither tenant can name, list, search, copy from, back up, or see analytics for the other's. Names are rewritten in
 both directions, in paths, query strings, JSON bodies, `x-pepperx-copy-source`, response headers, and error
 messages. Container `Id` values, and the `ContainerId` of object records (an object write's reply included), are
-Warden's (`wct_...`), never the node's `ctr_...`, and `RespDatabaseIndex` is your tenant's own index.
+Warden's (`wct_...`), never the controller's `ctr_...`, and `RespDatabaseIndex` is your tenant's own index.
 
 **Every operation is authorized.** Each route needs a permission on the container it names (the OpenAPI document
 lists it as `x-warden-permission`, for example `object:read`). `/command` and `/transaction` are classified from the
@@ -2453,48 +3054,52 @@ authenticated caller, audited and never forwarded. Every route PepperX serves is
 caller lacks the permission, never that Warden does not know the route.
 
 **Lists are filtered.** `GET /v1.0/containers` and `POST /v1.0/containers/enumerate` are answered by Warden from
-its own records, showing only the containers you can read (counts and sizes come from the node); `names=` and
+its own records, showing only the containers you can read (counts and sizes come from the controller); `names=` and
 `Names` select among them by your own names, up to 1000 (more is `400`). Cross-container search
 (`POST /v1.0/objects/enumerate`) searches only the containers you can read: an empty `Containers` means all of
 them, and naming none you can read is `403`. Analytics views take `container` and `containers` the same way:
-without either, Warden sends the node every container you can read analytics for (`analytics:read`, granted by
+without either, Warden sends the controller every container you can read analytics for (`analytics:read`, granted by
 `TenantAdmin` and `ContainerAdmin`, not `Viewer`), so another tenant's traffic is never counted or shown; a
 `container` your tenant does not have is `404`, and a `containers` list is narrowed to your own names (none left is
-`403`). A tenant with no containers yet gets the node's empty answer (`200`) on every view and grouping, never
-`403`, as long as the caller may read the tenant's analytics; Warden still sends the node a container filter (one
-that matches nothing), so the node never answers unscoped. Because the node always receives `containers`, a tenant
-that has containers gets the node's `400` for what its per-container rollups do not keep (`groupBy` of `operation`,
+`403`). A tenant with no containers yet gets the controller's empty answer (`200`) on every view and grouping, never
+`403`, as long as the caller may read the tenant's analytics; Warden still sends the controller a container filter (one
+that matches nothing), so the controller never answers unscoped. Because the controller always receives `containers`, a tenant
+that has containers gets the controller's `400` for what its per-container rollups do not keep (`groupBy` of `operation`,
 `statusClass`, `statusCode`, `commandFamily`, `client`, `errorKind`, or `scriptCommand`, the `operation` filter, `excludeStatus`, and
 a histogram `measure` other than `total`); see [Analytics](#analytics) and
-[Restricting to a set of containers](ANALYTICS.md#restricting-to-a-set-of-containers). Those figures are node-wide
+[Restricting to a set of containers](ANALYTICS.md#restricting-to-a-set-of-containers). Those figures are controller-wide
 only. A system administrator who sends `x-tenant-guid` sees that tenant's containers on these views, as its
-principals do; the node-wide views below are the whole node. Backup lists (`GET /v1.0/backups`, including
+principals do; the controller-wide views below are the whole controller. Backup lists (`GET /v1.0/backups`, including
 `container` and `containers=`, and `POST /v1.0/backups/enumerate`) show only the backups of containers you can read
 backups for.
 
 **Routes Warden answers itself.** Container create, delete, list, and `PUT .../resp-index` go through Warden's
-container namespace and never reach a node as-is: a create picks a fresh backend name, and a RESP index changes
+container namespace and never reach a controller as-is: a create picks a fresh backend name, and a RESP index changes
 only your tenant's mapping. A `/command` write to a container that does not exist creates it, as on PepperX; a read
 answers `404`. `OPTIONS` is answered by Warden for CORS preflight. Warden applies the management port's
 CORS policy (`management.corsOrigins`) to the preflight and to every answer it builds itself (container routes,
-token and health routes, and every refusal). On a response forwarded from a node, the node's own CORS headers are
-replaced by Warden's, so a browser sees one set; the headers the node exposes (`ETag`, `x-pepperx-*`, and the
+token and health routes, and every refusal). On a response forwarded from a controller, the controller's own CORS headers are
+replaced by Warden's, so a browser sees one set; the headers the controller exposes (`ETag`, `x-pepperx-*`, and the
 rest) stay exposed.
 
-**System administrators only.** The `/v1.0/admin/*` routes (stats, nodes, settings, functions, memory, restart, rehydrate,
-node-wide analytics: `gauges`, `live`, `catalog`, and clearing analytics), request history
+**System administrators only.** The `/v1.0/admin/*` routes (stats, nodes, cluster, storage, settings, functions, memory, restart, rehydrate,
+controller-wide analytics: `gauges`, `live`, `catalog`, and clearing analytics), request history
 (`/v1.0/api/request-history`), and a backup without a `Container` are for Warden's system administrators; they are
 forwarded unchanged and show backend names. The per-container analytics views (`series`, `breakdown`, `histogram`,
 `slow-requests`, `top-keys`) are open to tenants with `Analytics:Read`. A system administrator calling a tenant
 route sends `x-tenant-guid` (or gets `400 TenantRequired`).
 
-**Limits.** Bodies Warden inspects (container create, enumerations, commands, transactions, backups) are limited to
+**Protection.** A tenant may create a container with a `ProtectionPolicyId` that is published to it, and change it later
+with `PUT /v1.0/containers/{name}/protection`. `Volatile` and `Reprotect` are for system administrators. See
+[Protection of a tenant's containers](WARDEN.md#protection-of-a-tenants-containers).
+
+**Limits.** Bodies Warden inspects (container create, protection, enumerations, commands, transactions, backups) are limited to
 `dataPlane.restProtocol.decisionBodyLimitBytes` (1 MiB by default; over it is `413`) and must carry a
 `Content-Length` (`411` otherwise). Object uploads and downloads stream through without a limit. A list page is at
 most `maxListResults` (1000) rows.
 
 **Errors** that Warden raises itself use Warden's error body (`error`, `message`, `requestId`, `traceId`, and on a
-denial `details`) rather than PepperX's; errors from a node keep PepperX's shape with names rewritten.
+denial `details`) rather than PepperX's; errors from a controller keep PepperX's shape with names rewritten.
 
 ```json
 { "error": "NotFound", "message": "No route matches GET /v1.0/nope.", "requestId": "f3c596f3-...", "traceId": "4c2fc9ff..." }

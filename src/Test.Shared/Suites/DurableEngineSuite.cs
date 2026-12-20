@@ -176,7 +176,7 @@ namespace Test.Shared.Suites
 
                         UnreferencedFilesReport report = await stack.Janitor.ReportUnreferencedFilesAsync(ct);
                         Check.Equal(2L, report.Files, "two files reported");
-                        Check.True(report.Locations.Contains(orphan) && report.Locations.Contains(foreignFile.Location), "both listed");
+                        Check.True(report.Locations.Exists(location => location.EndsWith("/" + foreign.ExtentId, StringComparison.Ordinal)) && report.Locations.Exists(location => location.EndsWith("/" + stack.Storage.ExtentIdOf(orphan), StringComparison.Ordinal)), "both listed");
                         Check.False(report.Locations.Contains(liveLocation), "live file not reported");
                         Check.Equal(2L, PepperX.Core.Telemetry.BackupTelemetry.UnreferencedFiles(), "gauge published");
                         await stack.Janitor.RunOnceAsync(ct);
@@ -246,15 +246,14 @@ namespace Test.Shared.Suites
             ContainerResponse c = await DurableTestHelper.NewContainerAsync(stack, ct);
             ObjectWriteResponse written = await stack.Writes.WriteAsync(c.Name, "orphan", new MemoryStream(Encoding.UTF8.GetBytes("orphan")), "text/plain", null, null, null, false, ct);
             Extent row = (await stack.Db.Extents.ReadByIdAsync(written.ExtentId, ct))!;
-            await DurableTestHelper.ExecAsync(stack.Db, "DELETE FROM extents WHERE id = @p0;", ct, row.Id);
+            await DurableTestHelper.ExecAsync(stack.Db, "BEGIN; SET LOCAL session_replication_role = replica; DELETE FROM extents WHERE id = @p0; COMMIT;", ct, row.Id);
             Check.True(await stack.Storage.ExistsAsync(row.StorageLocation, ct), "orphan file present");
             return row.StorageLocation;
         }
 
         private static void Age(ServiceStack stack, string location)
         {
-            string path = Path.Combine(stack.Settings.Storage.Disk.RootDirectory, location.Replace('/', Path.DirectorySeparatorChar));
-            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddHours(-2));
+            DurableTestHelper.ExecAsync(stack.Db, "UPDATE extent_shards SET created_utc = now() - interval '2 hours' WHERE extent_id = @p0;", CancellationToken.None, stack.Storage.ExtentIdOf(location)).GetAwaiter().GetResult();
         }
 
         #endregion

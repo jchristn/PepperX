@@ -8,6 +8,20 @@
  */
 
 export const SECTIONS = {
+  storage: {
+    id: 'storage',
+    path: '/storage',
+    labelKey: 'nav.storage',
+    // These pages never lived at the top level, so they have no old paths to redirect.
+    legacy: false,
+    tabs: [
+      { id: 'overview', labelKey: 'nav.storageOverview' },
+      { id: 'volumes', labelKey: 'nav.storageVolumes' },
+      { id: 'policies', labelKey: 'nav.storagePolicies' },
+      { id: 'jobs', labelKey: 'nav.storageJobs' },
+      { id: 'rebalance', labelKey: 'nav.storageRebalance' },
+    ],
+  },
   data: {
     id: 'data',
     path: '/data',
@@ -40,5 +54,7 @@ export function tabPath(sectionId, tabId) {
 
 /** Old top-level page paths and the tab each one moved to. */
 export const LEGACY_PATHS = Object.fromEntries(
-  Object.values(SECTIONS).flatMap((section) => section.tabs.map((tab) => [`/${tab.id}`, `${section.path}/${tab.id}`])),
+  Object.values(SECTIONS)
+    .filter((section) => section.legacy !== false)
+    .flatMap((section) => section.tabs.map((tab) => [`/${tab.id}`, `${section.path}/${tab.id}`])),
 );

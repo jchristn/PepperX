@@ -5,7 +5,7 @@ many small operations and would otherwise pay connection setup on each one, and 
 several requests in flight at once without a connection pool. It also carries the data-type command
 interface, backups, the Memory-mode report, and pushed change notifications.
 
-This document describes PepperX 0.4.0, which is alpha software.
+This document describes PepperX 0.5.0, which is alpha software.
 
 Default port: **8002** (`Websocket.Port`). Endpoint: `ws://127.0.0.1:8002/`.
 
@@ -14,9 +14,9 @@ interface and accepts a handshake whatever its `Host` header names. With a speci
 that address only, and the handshake's `Host` must name it. The listener is built on `HttpListener`
 (through WatsonWebsocket), which matches the `Host` header against its bound names and answers `404`
 otherwise. Neither offers a way to bind one address while accepting any `Host`, so with `127.0.0.1`
-a handshake that names the node by any other name is refused. REST and S3 accept any `Host` in both cases. A client
+a handshake that names the controller by any other name is refused. REST and S3 accept any `Host` in both cases. A client
 that must connect through another name (a container reaching the host as `host.docker.internal`,
-say) either uses a node with `Hostname` `*` or sends the bound name in its handshake (websocat's
+say) either uses a controller with `Hostname` `*` or sends the bound name in its handshake (websocat's
 `--ws-c-uri`).
 
 **Behind an HTTP reverse proxy.** `Websocket.TrustedProxies` lists the proxies or load balancers in front of
@@ -40,6 +40,7 @@ list is empty by default. See
 - [Versioning](#versioning)
 - [Memory mode](#memory-mode)
 - [Analytics](#analytics)
+- [Storage administration](#storage-administration)
 - [Notifications](#notifications)
 - [Binary payloads](#binary-payloads)
 - [Examples](#examples)
@@ -125,7 +126,7 @@ Keys are byte strings, as in Redis. The rules are the REST ones
 | `Error` | object | `{ Error, Message, StatusCode }` on failure, absent otherwise |
 | `DataBase64` | string | String payload for `ObjectRead`, absent otherwise |
 
-A PepperX node leaves out fields that are null; a client should treat an absent field and `null` alike
+A PepperX controller leaves out fields that are null; a client should treat an absent field and `null` alike
 (Warden, for one, may send them as `null`).
 
 The status code is carried explicitly so a client can reuse the REST error handling it already has
@@ -142,8 +143,8 @@ Match responses to requests by `RequestId`. Generate one per request; the server
 opaque string and only echoes it. A request sent without a `RequestId` still gets a response, but with
 several in flight you will not be able to tell which one it belongs to.
 
-The node works on at most `Websocket.MaxConcurrentRequests` (32) requests of one connection at once. A request counts until its
-response is sent. When that many are in progress, the node does not read from the connection until one is finished: nothing is
+The controller works on at most `Websocket.MaxConcurrentRequests` (32) requests of one connection at once. A request counts until its
+response is sent. When that many are in progress, the controller does not read from the connection until one is finished: nothing is
 refused or lost, and later requests wait. So read the responses while you send. A client that sends without reading ends up with
 its own sends waiting. Notifications of subscriptions do not count, and other connections are not affected. `Unsubscribe` is a
 request and waits like the others; closing the connection ends its subscriptions.
@@ -194,6 +195,41 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `ContainerRetentionUpdate` | yes | | `{ NoncurrentVersionExpirationDays, NewerNoncurrentVersions, ExpiredObjectDeleteMarkerCleanup }` | `PUT /v1.0/containers/{c}/retention` |
 | `ObjectVersionList` | yes | optional | `{ Prefix, Delimiter, KeyMarker, VersionIdMarker, MaxResults }` | `POST /v1.0/containers/{c}/versions/enumerate` |
 | `ObjectVersionRestore` | yes | yes | (the envelope's `VersionId`) | `POST .../object/restore` |
+| `AdminCluster` | | | enumeration query; `Role` | `POST /v1.0/admin/cluster/enumerate` |
+| `StorageHealth` | | | | `GET /v1.0/admin/storage/health` |
+| `UnreadableObjectList` | | | enumeration query; `Container`, `IsLost` | `POST /v1.0/admin/storage/unreadable/enumerate` |
+| `OrphanShardList` | | | enumeration query; `StorageNodeId`, `VolumeId`, `ExtentId` | `POST /v1.0/admin/storage/orphans/enumerate` |
+| `OrphanShardPurge` | | | `{ StorageNodeId, OlderThanHours, Confirm }` | `POST /v1.0/admin/storage/orphans/purge` |
+| `StorageNodeList` | | | enumeration query; `State`, `Zone` | `POST /v1.0/admin/storage/nodes/enumerate` |
+| `StorageNodeRead` | | storage node id | | `GET /v1.0/admin/storage/nodes/{id}` |
+| `StorageNodeDrain` | | storage node id | | `POST /v1.0/admin/storage/nodes/{id}/drain` |
+| `StorageNodeUndrain` | | storage node id | | `POST /v1.0/admin/storage/nodes/{id}/undrain` |
+| `StorageNodeRetire` | | storage node id | `{ ConfirmDataLoss }` | `POST /v1.0/admin/storage/nodes/{id}/retire` |
+| `StorageVolumeList` | | | enumeration query; `StorageNodeId`, `State`, `Health`, `MinFillPercent`, `FullestFirst` | `POST /v1.0/admin/storage/volumes/enumerate` |
+| `StorageVolumeRead` | | volume id | | `GET /v1.0/admin/storage/volumes/{id}` |
+| `StorageVolumeDrain` | | volume id | | `POST /v1.0/admin/storage/volumes/{id}/drain` |
+| `StorageVolumeUndrain` | | volume id | | `POST /v1.0/admin/storage/volumes/{id}/undrain` |
+| `StorageVolumeRetire` | | volume id | `{ ConfirmDataLoss }` | `POST /v1.0/admin/storage/volumes/{id}/retire` |
+| `ProtectionPolicyList` | | | enumeration query; `Scheme`, `IsDefault` | `POST /v1.0/admin/storage/policies/enumerate` |
+| `ProtectionPolicyCreate` | | | policy fields | `POST /v1.0/admin/storage/policies` |
+| `ProtectionPolicyRead` | | policy id | | `GET /v1.0/admin/storage/policies/{id}` |
+| `ProtectionPolicyUpdate` | | policy id | the policy fields to change, `Reprotect` | `PUT /v1.0/admin/storage/policies/{id}` |
+| `ProtectionPolicyDelete` | | policy id | | `DELETE /v1.0/admin/storage/policies/{id}` |
+| `ContainerProtectionRead` | yes | | | `GET /v1.0/containers/{c}/protection` |
+| `ContainerProtectionUpdate` | yes | | `{ PolicyId, Volatile, Reprotect }` | `PUT /v1.0/containers/{c}/protection` |
+| `StorageJobList` | | | enumeration query; `Kind`, `State`, `StorageNodeId`, `Container`, `ParentJobId` | `POST /v1.0/admin/storage/jobs/enumerate` |
+| `StorageJobRead` | | job id | | `GET /v1.0/admin/storage/jobs/{id}` |
+| `StorageJobRetry` | | job id | | `POST /v1.0/admin/storage/jobs/{id}/retry` |
+| `StorageJobCancel` | | job id | | `POST /v1.0/admin/storage/jobs/{id}/cancel` |
+| `RebalancePlanCreate` | | | `{ TolerancePercent }`, optional | `POST /v1.0/admin/storage/rebalance/plans` |
+| `RebalancePlanList` | | | enumeration query; `State` | `POST /v1.0/admin/storage/rebalance/plans/enumerate` |
+| `RebalancePlanRead` | | plan id | | `GET /v1.0/admin/storage/rebalance/plans/{id}` |
+| `RebalancePlanExecute` | | plan id | | `POST /v1.0/admin/storage/rebalance/plans/{id}/execute` |
+| `RebalancePlanPause` | | plan id | | `POST /v1.0/admin/storage/rebalance/plans/{id}/pause` |
+| `RebalancePlanResume` | | plan id | | `POST /v1.0/admin/storage/rebalance/plans/{id}/resume` |
+| `RebalancePlanCancel` | | plan id | | `POST /v1.0/admin/storage/rebalance/plans/{id}/cancel` |
+| `RebalancePlanRetry` | | plan id | | `POST /v1.0/admin/storage/rebalance/plans/{id}/retry` |
+| `RebalanceMoveList` | | plan id | enumeration query; `State` | `POST /v1.0/admin/storage/rebalance/plans/{id}/moves/enumerate` |
 | `Subscribe` | | | event filter | (WebSocket only) |
 | `Unsubscribe` | | | `{ SubscriptionId }` | (WebSocket only) |
 
@@ -355,7 +391,7 @@ with a `CommandError` whose message starts with `EXECABORT`. The number of comma
 `Resp.MaxTransactionCommands`. See [`DATA_TYPES.md`](DATA_TYPES.md#transactions).
 
 Blocking commands, pub/sub, connection, server, and `MULTI`/`EXEC`/`WATCH` are refused with
-`CommandNotAllowed`. So are Lua scripts and functions, unless the node's `Resp.Scripting.AllowOnCommandInterface` is
+`CommandNotAllowed`. So are Lua scripts and functions, unless the controller's `Resp.Scripting.AllowOnCommandInterface` is
 `true`; then they work as [on REST](REST_API.md#lua-scripts): no `Key`, and the script, the number of keys, the keys, and
 the other arguments in `Arguments`. A proxy can send [rules for the script](REST_API.md#rules-from-a-proxy-scriptcontext) in
 `ScriptContext`, and the response then has the refused commands in `ScriptDenials`. A body with a property given twice is a `BadRequest`. A Redis error reply becomes a failed response with `StatusCode` `400`, `Error`
@@ -394,7 +430,7 @@ explains what a backup is and what restoring does. The backup id travels in `Key
 
 | Operation | Result |
 |---|---|
-| `BackupCreate` | The completed backup (`StatusCode` `201`). `Body.Container`, or the envelope's `Container`, scopes it to one container; with neither, the whole node is backed up. The operation waits for the backup to finish |
+| `BackupCreate` | The completed backup (`StatusCode` `201`). `Body.Container`, or the envelope's `Container`, scopes it to one container; with neither, all containers are backed up. The operation waits for the backup to finish |
 | `BackupList` | One page of backups: `MaxResults` from 1 to 1000 (default 100), `ContinuationToken`, an optional `Container` filter, and an optional `Containers` array (at most 1000 names; more is a `400`) for the backups of several containers |
 | `BackupRead` | The backup record, with `State` (`Creating`, `Completed`, `Failed`) and `Progress` |
 | `BackupDelete` | `{ "Deleted": true }` with `StatusCode` `204`; extents only this backup kept are reclaimed |
@@ -403,7 +439,7 @@ explains what a backup is and what restoring does. The backup id travels in `Key
 A backup record carries `Id`, `Name`, `Scope`, `ContainerId`, `ContainerName`, `State`, `NodeId`,
 `CreatedUtc`, `CompletedUtc`, `ExpiresUtc`, `ObjectCount`, `TotalBytes`, `ExtentCount`,
 `PlannedObjects`, `ProcessedObjects`, `Progress`, `ExportLocation`, `Error`, and `LastUpdateUtc`. An
-unknown id fails with `404 NotFound`. A Memory-mode node refuses every backup operation with `409
+unknown id fails with `404 NotFound`. A Memory-mode controller refuses every backup operation with `409
 NotSupportedInMode`. `Body.IncludeVersions: true` keeps every version and delete marker of a versioned
 container; by default a backup holds current objects only.
 
@@ -451,8 +487,8 @@ An unknown `VersionId` is `404 NoSuchVersion`; a delete marker's `VersionId` on 
 
 ## Memory mode
 
-`Memory`, `MemoryTopKeys`, and `MemoryUpdate` report on and tune a Memory-mode node. What the fields
-mean, and how to size and configure the node, is in [`MEMORY_MODE.md`](MEMORY_MODE.md#configuration).
+`Memory`, `MemoryTopKeys`, and `MemoryUpdate` report on and tune a Memory-mode controller. What the fields
+mean, and how to size and configure the controller, is in [`MEMORY_MODE.md`](MEMORY_MODE.md#configuration).
 
 | Operation | Memory mode | Durable mode |
 |---|---|---|
@@ -469,7 +505,7 @@ MiB to 1 TiB), `EvictionPolicy` (one of Redis's eight names, such as `allkeys-lr
 { "RequestId": "m1", "Operation": "MemoryUpdate", "Body": { "MaxMemoryBytes": 1073741824, "EvictionPolicy": "allkeys-lru" } }
 ```
 
-`Health` reports the node's `Mode` (`Durable` or `Memory`), and `AdminStats` carries `Mode`,
+`Health` reports the controller's `Mode` (`Durable` or `Memory`), and `AdminStats` carries `Mode`,
 `KeysByType`, the `Memory` section in Memory mode, and the `Snapshots` and `Backups` sections.
 
 ---
@@ -512,10 +548,35 @@ is REST only. `Analytics` requests are not themselves recorded in analytics.
 
 ---
 
+## Storage administration
+
+The operations from `AdminCluster` to `RebalanceMoveList` are the WebSocket form of the REST [storage](REST_API.md#storage) routes, with
+the same JSON in `Body` and `Result`. The ID of a storage node, volume, policy, job, or plan travels in `Key`; without it the answer is
+`400`. The container of `ContainerProtectionRead` and `ContainerProtectionUpdate` travels in the envelope's `Container`.
+
+```json
+{ "RequestId": "s1", "Operation": "StorageHealth" }
+{ "RequestId": "s2", "Operation": "StorageNodeDrain", "Key": "stn_mz1k4c2a_Qh7Tn2LxV9d" }
+{ "RequestId": "s3", "Operation": "StorageJobRead", "Key": "job_mz1k9x0b_R4tYw8NcJ2s" }
+{ "RequestId": "s4", "Operation": "StorageJobList", "Body": { "State": "Running", "MaxResults": 100 } }
+{ "RequestId": "s5", "Operation": "ContainerProtectionUpdate", "Container": "reports", "Body": { "PolicyId": "pol_mz1kb03e_Jx6Vd9MqC1s", "Reprotect": true } }
+```
+
+`StatusCode` is the one REST gives: `201` for `ProtectionPolicyCreate`, `202` for work that goes on after the answer
+(`OrphanShardPurge`, `StorageNodeDrain`, `StorageVolumeDrain`, `StorageJobRetry`, `RebalancePlanCreate`, `RebalancePlanExecute`,
+`RebalancePlanResume`, `RebalancePlanRetry`), and `204` for `ProtectionPolicyDelete`, whose `Result` is `{ "Deleted": true }`.
+
+The lists return one page. Repeat the request with the `ContinuationToken` of the answer until `EndOfResults` is true; with a `Key`
+ordering or `FullestFirst` there is no token, so use `Skip`. [Listing and paging](REST_API.md#listing-and-paging) has the filters.
+
+A Memory-mode controller answers the reads and refuses every change with `409 NotSupportedInMode`.
+
+---
+
 ## Notifications
 
 A connection can subscribe to changes to objects and have them pushed as they happen. In Durable mode
-that includes changes made on every node in the cluster; a Memory-mode node is a single node and
+that includes changes made on every controller in the cluster; a Memory-mode controller is a single node and
 delivers its own events only.
 
 ### Subscribing
@@ -542,7 +603,7 @@ The reply (`StatusCode` `201`) carries the subscription:
 ```
 
 A connection may hold several subscriptions (32 by default, `Notifications.MaxSubscriptionsPerConnection`),
-each with its own filter. `Subscribe` fails with `400` when the node has notifications disabled. The
+each with its own filter. `Subscribe` fails with `400` when the controller has notifications disabled. The
 reply always arrives before the first notification for that subscription. `ClusterWide` is `false` in
 Memory mode, which forces `Notifications.ClusterFanout` off.
 
@@ -581,7 +642,7 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 | `Deleted` | A key is deleted, including by container deletion, `FLUSHDB`, `FLUSHALL`, a command that empties a value, and Memory-mode eviction (`Reason` `Evicted`) |
 | `ExpiryChanged` | An expiry is set, changed, or cleared after the write (`ExpiresUtc` is the new value, absent when cleared). Not raised when a condition was not met |
 | `Expired` | An expired key was removed. The key became invisible at its expiry time; this event reports its removal |
-| `BackupCreated`, `BackupDeleted`, `BackupRestored` | A backup was taken, deleted, or restored. `BackupId` and `Key` are the backup id, `ContainerName` the container (empty for a whole node), and `SizeBytes` the bytes captured or restored. Each restored object also raises `Written` |
+| `BackupCreated`, `BackupDeleted`, `BackupRestored` | A backup was taken, deleted, or restored. `BackupId` and `Key` are the backup id, `ContainerName` the container (empty for a backup of all containers), and `SizeBytes` the bytes captured or restored. Each restored object also raises `Written` |
 
 | Field | Notes |
 |---|---|
@@ -591,7 +652,7 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 | `Version` | The key's version after the change, when known |
 | `Created` | `true` on the first event of a new key |
 | `BackupId` | Set on backup events only |
-| `NodeId` | The node that made the change |
+| `NodeId` | The controller that made the change |
 
 For a key that is not valid UTF-8, `Key` is null and `KeyBase64` holds the key bytes; an event for
 the empty key has `"Key": ""`. The `KeyPrefix` filter is text and matches the key's UTF-8 bytes.
@@ -604,7 +665,7 @@ the empty key has `"Key": ""`. The `KeyPrefix` filter is text and matches the ke
 - **At most once, no replay.** Events are not persisted. A connection only sees events that happen
   while it is subscribed, and nothing is redelivered after a reconnect. Treat notifications as a
   signal to look, not as a log; on (re)connect, list what you care about and then rely on events.
-- **Ordering** is preserved per subscription for events from one node. Events from different nodes
+- **Ordering** is preserved per subscription for events from one controller. Events from different controllers
   may interleave in either order.
 - **Bounded queue.** Each subscription buffers up to `Notifications.SubscriberQueueSize` (1000)
   events. A client that reads too slowly loses events beyond that instead of growing server memory,
@@ -615,8 +676,8 @@ the empty key has `"Key": ""`. The `KeyPrefix` filter is text and matches the ke
   ```
 
   After an `Overflow`, resynchronize (re-list) before trusting your view again.
-- **Cluster-wide in Durable mode.** Nodes share events through PostgreSQL `LISTEN`/`NOTIFY`, so a
-  subscriber on any node sees changes made on every node (`ClusterWide` in the reply). If a node loses
+- **Cluster-wide in Durable mode.** Controllers share events through PostgreSQL `LISTEN`/`NOTIFY`, so a
+  subscriber on any controller sees changes made on every controller (`ClusterWide` in the reply). If a controller loses
   its database listener connection it reconnects automatically; events published elsewhere while it
   was disconnected are not delivered to its subscribers.
 
@@ -738,11 +799,14 @@ A failed operation returns a response envelope, not a closed connection:
 | `Error` | `StatusCode` | When |
 |---|---|---|
 | `CommandError` | 400 | A command returned a Redis error (the message is the Redis text, for example `WRONGTYPE Operation against a key holding the wrong kind of value`), or a transaction was cancelled with `EXECABORT` |
-| `CommandNotAllowed` | 400 | `Command` or `Transaction` named a blocking, pub/sub, connection, server, or transaction-control command, or a script that the node does not allow, or reached a key in another database |
+| `CommandNotAllowed` | 400 | `Command` or `Transaction` named a blocking, pub/sub, connection, server, or transaction-control command, or a script that the controller does not allow, or reached a key in another database |
 | `InvalidValueEnvelope` | 400 | A structured write's envelope is malformed; the message names the problem and its JSON path |
 | `TooLarge` | 413 | A payload over the object size limit, an envelope larger than `Storage.MaxStructuredWriteBytes`, or user metadata over `Storage.MaxUserMetadataBytes` |
-| `InsufficientStorage` | 507 | Memory mode: the write would exceed `Storage.Memory.MaxMemoryBytes` and nothing can be evicted |
-| `NotSupportedInMode` | 409 | A backup operation on a Memory-mode node, or `MemoryUpdate` on a Durable node |
+| `StorageUnavailable` | 503 | Too few storage nodes could be reached to read the data, or to write it safely. Try again |
+| `PolicyUnsatisfiable` | 409 | A protection policy needs more failure domains than there are |
+| `DataLossConfirmationRequired` | 409 | `StorageNodeRetire` or `StorageVolumeRetire` without `ConfirmDataLoss` while shards are not rebuilt, or `OrphanShardPurge` without `Confirm` |
+| `InsufficientStorage` | 507 | No volume has room for the write; or, in Memory mode, it would exceed `Storage.Memory.MaxMemoryBytes` and nothing can be evicted |
+| `NotSupportedInMode` | 409 | A backup operation or a storage change on a Memory-mode controller, or `MemoryUpdate` on a Durable controller |
 | `InvalidVersioningTransition` | 400 | `ContainerVersioningUpdate` asked a versioned container to return to `Unversioned` |
 | `NoSuchVersion` | 404 | The key has no version with the `VersionId` given |
 | `MethodNotAllowed` | 405 | `VersionId` names a delete marker, which has no content |
@@ -761,31 +825,31 @@ learns at once. A body of the wrong shape (an unknown enum name, a string where 
 ## Through Warden
 
 PepperX.Warden ([`WARDEN.md`](WARDEN.md)) serves this protocol on its WebSocket data port, in front of the PepperX
-nodes, for many tenants at once. The envelopes, operations, and notifications are the ones in this file. What
+controllers, for many tenants at once. The envelopes, operations, and notifications are the ones in this file. What
 changes:
 
 **The upgrade is authenticated.** Send a session token (`Authorization: Bearer ...` or `x-token`, from
 `POST /v1.0/token` on the REST data port), a credential's `x-access-key` with `x-secret-key`, or a signed upgrade
 (`x-signature`, `x-date`, `x-nonce`, `x-content-sha256`; the C# SDK signs it for you). Browsers, which cannot set
-headers on a WebSocket, send the session token as `?access_token=...`; Warden removes it before the node and
+headers on a WebSocket, send the session token as `?access_token=...`; Warden removes it before the controller and
 records it as `access_token=REDACTED` in audit and history. Sending `access_token` and credential headers together
 is `400`. A system administrator sends `x-tenant-guid` too (or gets `400 TenantRequired` while
 `security.requireTenantHeaderForAdmins` is on, the default), for example `default`, the tenant Warden creates on
 first run with an `example` container holding `hello.txt`; `x-tenant-guid` may accompany `access_token`. An upgrade that fails is
-refused with the HTTP status of the failure (`401`, `400`, `429`) and never reaches a node; a plain HTTP request on
+refused with the HTTP status of the failure (`401`, `400`, `429`) and never reaches a controller; a plain HTTP request on
 the port is `426`. `dataPlane.websocketProtocol.allowQueryToken: false` turns `access_token` off.
 
 **Container names are your tenant's own.** Tenant A's `images` and tenant B's `images` are different containers;
 neither tenant can name, list, search, subscribe to, or see the events of the other's. Names are rewritten in both
 directions: in `Container`, in bodies (`Containers` filters, backups, analytics), in results, in error messages,
 and in every notification's `ContainerName`. `RequestId` values are your own; Warden numbers what it sends to the
-node and gives your ID back on the response.
+controller and gives your ID back on the response.
 
 **Every message is authorized.** Each operation needs a permission (the same operation scope map as REST):
 `ObjectRead` needs `Object:Read` on the container, `ObjectWrite` needs `Object:Update`, `ContainerCreate` needs
 `Container:Create` on the tenant, and so on. `Command` and `Transaction` are classified from the body, command by
 command, with PepperX's command catalog; a command Warden does not know is refused. Lua scripts and functions need
-Warden's `scripting.enabled` and the node's `Resp.Scripting.AllowOnCommandInterface`
+Warden's `scripting.enabled` and the controller's `Resp.Scripting.AllowOnCommandInterface`
 ([WARDEN.md](WARDEN.md#scripts-over-rest-and-websockets)). An operation Warden has no row
 for (anything not in the [Operations](#operations) table) is refused with `403`. A denial is an error envelope
 with your `RequestId` and `StatusCode` `403`, and an audit record; the connection stays open. A container your
@@ -804,13 +868,14 @@ can read **when you subscribe** (`403` when you can read none): a snapshot, so a
 it up. Events for any other container are dropped, and when your permissions change Warden narrows every open
 subscription to the containers you can still read. `Overflow` messages pass through for your own subscriptions.
 
-**System administrators only.** `AdminStats`, `AdminNodes`, `Memory`, `MemoryTopKeys`, `MemoryUpdate`, and the
-node-wide analytics views (`gauges`, `live`, `catalog`) are for Warden's system administrators; their results are
-node-wide and show backend names. The per-container analytics views (`Series`, `Breakdown`, `Histogram`,
+**System administrators only.** `AdminStats`, `AdminNodes`, `Memory`, `MemoryTopKeys`, `MemoryUpdate`,
+the [storage operations](#storage-administration) (but not `ContainerProtectionRead`), and the controller-wide
+analytics views (`gauges`, `live`, `catalog`) are for Warden's system administrators; their results are
+controller-wide and show backend names. The per-container analytics views (`Series`, `Breakdown`, `Histogram`,
 `SlowRequests`, `TopKeys`) are open to tenants with `Analytics:Read`, and `Container` and `Containers` are narrowed
 to the containers you may read analytics for: naming only containers you cannot read is `403`, and with none named
-and none readable (a tenant with no containers yet) a caller with the tenant's `Analytics:Read` gets the node's
-empty answer, not `403`. Because Warden always sends the node a container filter, the per-container limits of
+and none readable (a tenant with no containers yet) a caller with the tenant's `Analytics:Read` gets the controller's
+empty answer, not `403`. Because Warden always sends the controller a container filter, the per-container limits of
 [`Containers`](ANALYTICS.md#restricting-to-a-set-of-containers) apply: `Breakdown` needs `GroupBy` of `protocol`,
 `container`, or `node` (its default, `operation`, is a `400`). An unknown `View` is `403` here, not `400`.
 `BackupList` takes `Container` and `Containers` and shows only backups of containers you can read backups for;
@@ -821,9 +886,9 @@ user, role, or tenant changed) and every `dataPlane.websocketProtocol.recheckInt
 Warden checks each connection's credentials again. A connection whose session expired or was revoked, or whose
 credential, user, or tenant was deactivated, is closed with **4401**. With
 `dataPlane.websocketProtocol.closeAfterDenials` set above zero, the connection is closed with **4403** at that many
-denials. A connection Warden cannot attach its authentication to is closed with **1008**. When a node is drained,
+denials. A connection Warden cannot attach its authentication to is closed with **1008**. When a controller is drained,
 or a Warden replica stops, the WebSockets still open at the drain deadline (`shutdown.drainTimeoutMs`) are closed
-with **1001** (going away); reconnect, and Warden sends the new connection to another node.
+with **1001** (going away); reconnect, and Warden sends the new connection to another controller.
 
 **Limits.** A message is at most `dataPlane.websocketProtocol.maxMessageBytes` (128 MiB by default and at most,
 matching PepperX's own `Websocket.MaxMessageBytes`; larger frames close the connection with `1009`). A message
@@ -833,7 +898,7 @@ connection closes with `1013` (try again later). At most `dataPlane.websocketPro
 spellings (`Container` and `container`) is `400`, as is a message that is not one JSON object; a message whose
 `RequestId` cannot be read is answered with `RequestId` `null`.
 
-**Errors** keep this protocol's shape (`Success`, `StatusCode`, `Error`) whether Warden or the node raised them.
+**Errors** keep this protocol's shape (`Success`, `StatusCode`, `Error`) whether Warden or the controller raised them.
 
 ---
 

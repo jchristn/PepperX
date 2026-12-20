@@ -11,7 +11,7 @@ server's `ApiErrorEnum` classification and HTTP status code, so you branch on va
 parsing message text.
 
 PepperX is unauthenticated by design. It is backend infrastructure, and access control belongs to
-the application in front of it. Against a bare node there are no credentials to configure; to reach
+the application in front of it. Against a bare controller there are no credentials to configure; to reach
 PepperX through PepperX.Warden, see [Authenticating through Warden](#authenticating-through-warden).
 
 ## Install
@@ -50,7 +50,7 @@ using (PepperXRestClient client = new PepperXRestClient("http://127.0.0.1:8000")
 }
 ```
 
-A REST read also returns the object's `ETag` (quoted, the value S3 reports) and `LastModifiedUtc`; the node honors
+A REST read also returns the object's `ETag` (quoted, the value S3 reports) and `LastModifiedUtc`; the controller honors
 `If-Match`, `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` on its object routes (`docs/REST_API.md`,
 Conditional reads), and a failed `If-Match` is a `PepperXException` with `ApiErrorEnum.PreconditionFailed` (412).
 
@@ -228,7 +228,7 @@ Console.WriteLine(metadata!.ChecksumAlgorithm + " " + metadata.ChecksumValue + "
   with a version ID returns that version's.
 - **Strings only.** The server refuses them on a structured value with `400`; `WriteValueAsync` refuses them with
   `ArgumentException` before sending.
-- **Checksums.** Every string written over REST, WebSockets, or S3 gets a full-object CRC64NVME unless the node's
+- **Checksums.** Every string written over REST, WebSockets, or S3 gets a full-object CRC64NVME unless the controller's
   `S3.DefaultChecksumAlgorithm` is `None`; an S3 upload that sends its own checksum keeps that one.
 
 ### Conditional writes
@@ -372,10 +372,10 @@ await using (PepperXWebsocketClient client = new PepperXWebsocketClient("ws://12
 Event types are `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, and `Expired`. A few
 things to know:
 
-- Delivery is at-most-once with no replay, and events fan out across every node in the cluster.
+- Delivery is at-most-once with no replay, and events fan out across every controller in the cluster.
 - `SubscribeAsync` returns before the subscription's first notification arrives.
 - Subscriptions end when the connection closes. A connection holds at most 32 subscriptions by
-  default, and `SubscribeAsync` throws a `BadRequest` when notifications are disabled on the node.
+  default, and `SubscribeAsync` throws a `BadRequest` when notifications are disabled on the controller.
 - `UnsubscribeAsync` returns the number of subscriptions ended, and zero for an unknown identifier.
 - Handlers run one at a time, in arrival order, on a background task separate from the receive loop,
   so a handler can await other calls on the same client. An exception thrown by a handler is caught
@@ -652,17 +652,17 @@ CommandReply reply = await client.EvalAsync("app", "return redis.call('incrby', 
 Console.WriteLine(reply.AsInteger());
 ```
 
-`EvalAsync` sends the SHA-1 of the script and, when the node does not know it, the source. `EvalShaAsync` sends only the SHA-1
+`EvalAsync` sends the SHA-1 of the script and, when the controller does not know it, the source. `EvalShaAsync` sends only the SHA-1
 (from `PepperXScriptExtensions.ScriptSha1`); an unknown script throws a `CommandErrorException` whose `IsNoScript` is true.
 `FCallAsync` calls a function of a library loaded over RESP. All three take `readOnly: true` for the `_RO` commands and work on both
 clients. Keys and arguments are text or numbers; for binary data, send a `CommandRequest` with `ArgumentEncoding`.
 
-The node refuses scripts with `CommandNotAllowedException` unless its setting `Resp.Scripting.AllowOnCommandInterface` is on. See
+The controller refuses scripts with `CommandNotAllowedException` unless its setting `Resp.Scripting.AllowOnCommandInterface` is on. See
 [REST_API.md](../../docs/REST_API.md#lua-scripts).
 
 ## Backups
 
-On a Durable node, a backup records the extents of every object at one point in time, so no payload
+On a Durable controller, a backup records the extents of every object at one point in time, so no payload
 is copied. Restoring shares those extents with the backup.
 
 ```csharp
@@ -677,13 +677,86 @@ Pass `runAsync: true` to `CreateBackupAsync` to return at once in state `Creatin
 `ReadBackupAsync`. `BackupRestoreResult.StructuredRestored` counts the structured values among
 `ObjectsRestored`; it is part of that total, not added to it. The WebSocket client has the same
 methods, except that `CreateBackupAsync` always waits. Backups raise `NotSupportedInModeException`
-on a Memory node.
+on a Memory controller.
+
+## Storage administration
+
+Both clients manage where object bytes live: the cluster's controllers and storage nodes, volumes, protection policies, storage
+jobs, and rebalance plans. [REST_API.md](../../docs/REST_API.md#storage) explains each of them. In Memory mode the reads work and every
+change throws `NotSupportedInModeException`.
+
+```csharp
+StorageHealth health = await client.StorageHealthAsync();
+Console.WriteLine(health.Status + ": " + health.Summary);
+
+await foreach (StorageNode node in client.AllStorageNodesAsync())
+    Console.WriteLine(node.Hostname + " " + node.State);
+
+StorageJob drain = await client.DrainStorageNodeAsync("stn_mz1k4c2a_Qh7Tn2LxV9d");
+Progress<StorageJob> progress = new Progress<StorageJob>(job => Console.WriteLine(job.Progress + "%"));
+StorageJob done = await client.WaitForStorageJobAsync(drain.Id, progress: progress);
+Console.WriteLine(done.State == StorageJobStateEnum.Completed ? "drained" : "stopped: " + done.Error);
+```
+
+`WaitForStorageJobAsync` asks every two seconds unless you give a `pollInterval`, and returns the finished job whatever its state, so
+check `State`. It throws `TimeoutException` after `timeout`, when you give one.
+
+`Enumerate...Async` methods return one page and take a query (`StorageNodeQuery`, `StorageVolumeQuery`, `StorageJobQuery`, ...).
+`AllStorageNodesAsync`, `AllStorageVolumesAsync`, `AllStorageJobsAsync`, `AllRebalanceMovesAsync`, `AllUnreadableObjectsAsync`, and `AllOrphanShardsAsync` read every page.
+
+```csharp
+StorageVolumeQuery full = new StorageVolumeQuery { MinFillPercent = 80, FullestFirst = true };
+await foreach (StorageVolume volume in client.AllStorageVolumesAsync(full))
+    Console.WriteLine(volume.Path + " " + volume.FillPercent + "%");
+```
+
+A protection policy says how a container's objects are kept safe. Give a container one when you create it, or later:
+
+```csharp
+try
+{
+    ProtectionPolicy policy = await client.CreateProtectionPolicyAsync(new ProtectionPolicyRequest
+    {
+        Name = "archive",
+        Scheme = ProtectionSchemeEnum.ErasureCoding,
+        DataShards = 4,
+        ParityShards = 2
+    });
+    await client.CreateContainerAsync(new ContainerCreateRequest { Name = "scans", ProtectionPolicyId = policy.Id });
+    ContainerProtection protection = await client.SetContainerProtectionAsync("reports",
+        new ContainerProtectionRequest { PolicyId = policy.Id, Reprotect = true });
+    if (protection.ReprotectJobId != null) await client.WaitForStorageJobAsync(protection.ReprotectJobId);
+}
+catch (PolicyUnsatisfiableException ex)
+{
+    Console.WriteLine(ex.Message);
+    Console.WriteLine("needs " + ex.RequiredDomains + ", has " + ex.AvailableDomains);
+}
+```
+
+A rebalance plan moves nothing until you execute it:
+
+```csharp
+RebalancePlan plan = await client.CreateRebalancePlanAsync(tolerancePercent: 5);
+while (plan.State == RebalancePlanStateEnum.Planning)
+{
+    await Task.Delay(1000);
+    plan = (await client.ReadRebalancePlanAsync(plan.Id))!;
+}
+if (plan.State == RebalancePlanStateEnum.Ready && plan.TotalMoves > 0) await client.ExecuteRebalancePlanAsync(plan.Id);
+```
+
+Two calls can lose data and need a confirmation: `RetireStorageNodeAsync` and `RetireStorageVolumeAsync` (`confirmDataLoss: true`) when shards
+on them were not rebuilt elsewhere, and `PurgeOrphanShardsAsync` (`Confirm = true`). Without it they throw
+`DataLossConfirmationRequiredException`. After a database restore, rehydrate before you purge.
+
+`Read...Async` methods return null and `DeleteProtectionPolicyAsync` returns false for an ID that does not exist; the others throw.
 
 ## Server mode and memory
 
-A node runs in Durable mode (PostgreSQL and disk) or Memory mode (RAM only, nothing survives a
+A controller runs in Durable mode (PostgreSQL and disk) or Memory mode (RAM only, nothing survives a
 restart). `ServerModeAsync()` and `HealthInfoAsync()` report it, and `StatisticsAsync()` adds a
-`Memory` section on a Memory node.
+`Memory` section on a Memory controller.
 
 ```csharp
 if (await client.ServerModeAsync() == ServerModeEnum.Memory)
@@ -693,18 +766,18 @@ if (await client.ServerModeAsync() == ServerModeEnum.Memory)
 }
 ```
 
-`RestartAsync(confirmDataLoss)` asks the node to restart onto its current settings file. A Memory
-node refuses with `DataLossConfirmationRequiredException` unless `confirmDataLoss` is true.
+`RestartAsync(confirmDataLoss)` asks the controller to restart onto its current settings file. A Memory
+controller refuses with `DataLossConfirmationRequiredException` unless `confirmDataLoss` is true.
 
 `MemoryStatisticsAsync` and `TopKeysAsync` (REST, `GET /v1.0/admin/memory` and
 `GET /v1.0/admin/memory/top-keys`) and the WebSocket `MemoryStatisticsAsync` (the `Memory` operation)
-work in either mode. A Durable node answers without an error: the result has `Applicable` false,
+work in either mode. A Durable controller answers without an error: the result has `Applicable` false,
 zero counters, and no keys, because Durable mode has no memory limit. Check `Applicable` before
 reading the numbers. `TopKeysAsync(count, container, valueType)` filters by value type, and the
 WebSocket client has `TopKeysAsync` too (the `MemoryTopKeys` operation).
 
-`UpdateMemoryAsync` changes a Memory node's limit, eviction policy, or sampling at once, as Redis
-`CONFIG SET` does (REST `PUT /v1.0/admin/memory`, WebSocket `MemoryUpdate`). A Durable node refuses it
+`UpdateMemoryAsync` changes a Memory controller's limit, eviction policy, or sampling at once, as Redis
+`CONFIG SET` does (REST `PUT /v1.0/admin/memory`, WebSocket `MemoryUpdate`). A Durable controller refuses it
 with `NotSupportedInModeException`.
 
 ```csharp
@@ -713,13 +786,13 @@ MemoryStatistics after = await client.UpdateMemoryAsync(new MemoryUpdateRequest 
 
 ### Settings
 
-`ReadSettingsAsync` returns the node's settings, including the `Memory`, `StructuredValues`, and
-`RespDataTypes` blocks. `UpdateSettingsAsync` applies a partial update and saves it to the node's
+`ReadSettingsAsync` returns the controller's settings, including the `Memory`, `StructuredValues`, and
+`RespDataTypes` blocks. `UpdateSettingsAsync` applies a partial update and saves it to the controller's
 settings file; only the properties you set are sent. The result lists what took effect at once in
 `AppliedLive` and what waits for the next start in `RestartRequired` (both by settings-file path,
 such as `Storage.Memory.EvictionPolicy`). `Warnings` carries only the data-loss notice of a mode
 switch. `ServerSettings.Mode` is the mode in the settings file, which can differ from the running mode
-until the node restarts.
+until the controller restarts.
 
 ```csharp
 ServerSettings updated = await client.UpdateSettingsAsync(new SettingsUpdateRequest
@@ -730,8 +803,28 @@ ServerSettings updated = await client.UpdateSettingsAsync(new SettingsUpdateRequ
 // updated.AppliedLive: Resp.NotifyKeyspaceEvents; updated.RestartRequired: Storage.Memory.LockStripes
 ```
 
+#### For the whole cluster
+
+`UpdateClusterSettingsAsync` gives settings one value for every controller, also for those that start later. `Cluster` in
+the result says what became of the change on each. `ReadClusterSettingsAsync` returns the same `ClusterSettings` later, with
+the values as `JsonElement` by setting name. `ReleaseClusterSettingAsync` lets each controller have its own value again, and returns
+null when the setting was not set for the cluster. Until then `UpdateSettingsAsync` with another value throws a
+`PepperXException` with `ErrorType` `Conflict`; `ServerSettings.SetForCluster` lists the names. A Memory controller throws
+`NotSupportedInModeException`. A state that the SDK does not know reads as `Unknown`.
+
+```csharp
+ServerSettings result = await client.UpdateClusterSettingsAsync(new SettingsUpdateRequest { DistributedRepairConcurrency = 8 });
+foreach (ControllerSettingsState controller in result.Cluster!.Controllers)
+    Console.WriteLine(controller.Hostname + ": " + controller.State + " " + controller.Error);
+
+ClusterSettings cluster = await client.ReadClusterSettingsAsync();
+int value = cluster.Settings["DistributedRepairConcurrency"].GetInt32();
+
+await client.ReleaseClusterSettingAsync(nameof(SettingsUpdateRequest.DistributedRepairConcurrency));
+```
+
 `StatisticsAsync` also reports `KeysByType` and a `Snapshots` section (structured-value snapshot lag
-and counters; `Applicable` is false on a Memory node).
+and counters; `Applicable` is false on a Memory controller).
 
 ## Errors for data types
 
@@ -740,11 +833,13 @@ Each of these derives from `PepperXException`, so existing `catch` blocks still 
 | Exception | When |
 |---|---|
 | `CommandErrorException` | The command returned a Redis error. `RedisMessage` is the Redis text verbatim and `ErrorCode` its first word, such as `WRONGTYPE`. |
-| `CommandNotAllowedException` | The command is refused on the command interface: blocking, pub/sub, connection, server, and transaction-control commands run only over RESP. Also a script, on a node that does not allow scripts here. |
+| `CommandNotAllowedException` | The command is refused on the command interface: blocking, pub/sub, connection, server, and transaction-control commands run only over RESP. Also a script, on a controller that does not allow scripts here. |
 | `InvalidValueEnvelopeException` | A written envelope is malformed. `JsonPath` points at the offending member, such as `$.Value[0].Score`. |
-| `InsufficientStorageException` | A Memory node reached its memory limit (507). |
-| `NotSupportedInModeException` | The operation does not apply in this node's mode (409): backups or rehydrate on a Memory node, or changing memory settings (`PUT /v1.0/admin/memory`) on a Durable node. |
-| `DataLossConfirmationRequiredException` | Restarting a Memory node without confirming data loss. |
+| `InsufficientStorageException` | A Memory controller reached its memory limit, or no volume has room (507). |
+| `StorageUnavailableException` | Too few storage nodes can be reached to read or write the object now (503). Try again later. |
+| `PolicyUnsatisfiableException` | A protection policy needs more failure domains than there are (409). `PolicyName`, `FailureDomainLevel`, `RequiredDomains`, and `AvailableDomains` say what is missing. |
+| `NotSupportedInModeException` | The operation does not apply in this controller's mode (409): backups, rehydrate, or a storage change on a Memory controller, or changing memory settings (`PUT /v1.0/admin/memory`) on a Durable controller. |
+| `DataLossConfirmationRequiredException` | Restarting a Memory controller, retiring a storage node or volume whose data is not rebuilt, or purging orphan shards, without confirming data loss. |
 
 Change notifications also report in-place changes: a command that modifies a value raises an event
 with `EventType == ObjectEventTypeEnum.Modified`, plus `ValueType`, `Command`, and `Version`. Event
@@ -752,7 +847,7 @@ types this SDK does not know map to `Unknown` instead of failing.
 
 ## Analytics
 
-The node's built-in analytics (see [ANALYTICS.md](../../docs/ANALYTICS.md)): request counts, errors,
+The controller's built-in analytics (see [ANALYTICS.md](../../docs/ANALYTICS.md)): request counts, errors,
 throughput, and latency split into time to first byte and total, for every protocol, plus gauges,
 slow requests, and top keys. `PepperXRestClient` has `AnalyticsSeriesAsync`,
 `AnalyticsBreakdownAsync`, `AnalyticsHistogramAsync`, `AnalyticsGaugesAsync`, `AnalyticsLiveAsync`,
@@ -879,7 +974,7 @@ The tenant scope has `Users` (with `NukeAsync`, `RevokeSessionsAsync`, and `Perm
 `BuiltInAsync` and `CloneAsync`), `Permissions`, `RolePermissionMaps`, `UserRoleAssignments`,
 `UserRoleMaps`, `CredentialScopeAssignments`, `Audit`, and `Containers` (with `AdoptAsync`, `ReleaseAsync`,
 and `SetRespIndexAsync`). The client also has `ListContainerFindingsAsync`, `GetSettingsAsync`,
-`UpdateSettingsAsync`, `RestartAsync`, and the token helpers listed above. Node status and drain
+`UpdateSettingsAsync`, `RestartAsync`, and the token helpers listed above. Controller status and drain
 (`/v1.0/proxy/...`) are not wrapped yet; call them over HTTP as `docs/WARDEN_REST_API.md` shows.
 
 ### Paging
@@ -961,7 +1056,7 @@ WardenCredentialSecret rotated = await acme.Credentials.RotateAsync(key.Credenti
 
 ### Nukes
 
-`Tenants.NukeAsync` deletes a tenant with its containers on the node, users, credentials, sessions,
+`Tenants.NukeAsync` deletes a tenant with its containers on the controller, users, credentials, sessions,
 roles, assignments, request history, and audit records; one system audit record survives. It takes the
 tenant ID again as an explicit confirmation, never filled in for you, and is for system administrators
 only. A plain tenant delete is refused with 409 `TenantHasContainers` while containers exist.
@@ -1045,11 +1140,11 @@ string url = await s3.GetPreSignedURLAsync(new GetPreSignedUrlRequest
 });
 ```
 
-- **Credentials.** A bare node takes its `S3.StaticAccessKey` and `S3.StaticSecretKey` (or any keys when
+- **Credentials.** A bare controller takes its `S3.StaticAccessKey` and `S3.StaticSecretKey` (or any keys when
   `S3.AllowAnonymous` is true). Through Warden, use a credential's access key and secret key; the credential needs
   a scope assignment, and its user a role, that permit the operations.
 - **Addressing.** Path-style (`ForcePathStyle = true`) always works. For virtual-hosted addressing set
-  `ForcePathStyle = false` and point `ServiceURL` at a base domain the server knows: the node's `S3.BaseDomains` or
+  `ForcePathStyle = false` and point `ServiceURL` at a base domain the server knows: the controller's `S3.BaseDomains` or
   Warden's `dataPlane.s3Protocol.baseDomains`. `s3.localhost` works locally because `*.localhost` resolves to the
   loopback address.
 - **Checksums.** Uploads at the SDK's default checksum setting (CRC32) and uploads with an explicit
@@ -1061,7 +1156,7 @@ string url = await s3.GetPreSignedURLAsync(new GetPreSignedUrlRequest
 Run the example with `dotnet run --project src/Sdk.ConsoleApp -- s3`. It reads `PEPPERX_S3_URL` (default
 `http://127.0.0.1:8001`), `PEPPERX_S3_ACCESS_KEY` and `PEPPERX_S3_SECRET_KEY` (default `PEPPERX_ACCESS_KEY` and
 `PEPPERX_SECRET_KEY`), `PEPPERX_S3_REGION` (default `us-west-1`), and `PEPPERX_S3_ADDRESSING` (`virtual` for
-virtual-hosted, otherwise path-style). When the REST node at `PEPPERX_URL` answers (with `PEPPERX_ACCESS_KEY`,
+virtual-hosted, otherwise path-style). When the controller at `PEPPERX_URL` answers over REST (with `PEPPERX_ACCESS_KEY`,
 `PEPPERX_SECRET_KEY`, and `PEPPERX_TENANT` if set), it also reads the S3-written object back over REST.
 
 ## Other protocols
@@ -1071,7 +1166,7 @@ SDK has no MCP client. See the protocol references in the [repository root](../.
 
 ## Running the tests and the walkthrough
 
-Both need a running node:
+Both need a running controller:
 
 ```bash
 export PEPPERX_URL=http://127.0.0.1:8000
@@ -1087,42 +1182,45 @@ dotnet run --project src/Sdk.ConsoleApp -- s3          # the S3 example with AWS
 
 The data types walkthrough builds a leaderboard, a session hash with field expiry, a job queue on a
 stream with a consumer group, an atomic transfer, a JSON document, a Bloom filter, a time series,
-vector similarity search, and a backup and restore (skipped on a Memory node). The `SdkUnit` and
-`SdkKeys` suites need no node. The `SdkKeysLive` suite (binary keys and the empty key) runs only when
+vector similarity search, and a backup and restore (skipped on a Memory controller). The `SdkUnit` and
+`SdkKeys` suites need no controller. The `SdkKeysLive` suite (binary keys and the empty key) runs only when
 `PEPPERX_M24=1` is set, against a server with binary and empty key support. The `SdkVersioning` suite
-needs no node; `SdkVersioningLive` runs only when `PEPPERX_VERSIONING=1` is set, against a server with
+needs no controller; `SdkVersioningLive` runs only when `PEPPERX_VERSIONING=1` is set, against a server with
 the versioning engine. The `SdkObjectAttributes` suite (user metadata, content headers, conditions, Warden S3
-settings, from the shared fixtures) needs no node; `SdkObjectAttributesLive` runs against the node, its per-version
+settings, from the shared fixtures) needs no controller; `SdkObjectAttributesLive` runs against the controller, its per-version
 case only with `PEPPERX_VERSIONING=1`. `SdkS3Live` runs the S3 example against `PEPPERX_S3_URL` and skips when
-nothing answers there. Run the live suites once
-against a Durable node and once against a Memory node.
+nothing answers there. The `SdkStorageUnit` suite (storage
+administration, from the shared fixture) needs no controller; `SdkStorage` runs against the controller, and its drain case runs only when `PEPPERX_STORAGE_CLUSTER=1` is set, against a Durable controller with at least four
+storage nodes whose data may be lost. `SdkClusterSettingsUnit` (settings for the whole cluster, from the shared fixture) needs
+no controller; `SdkClusterSettings` needs a Durable one, and releases what it sets. Run the live suites once
+against a Durable controller and once against a Memory controller.
 
-The test suites skip rather than fail when no node is reachable. The live suites run only when the
-node answers and serves data-plane requests: before running them the runner lists containers with the
+The test suites skip rather than fail when no controller is reachable. The live suites run only when the
+controller answers and serves data-plane requests: before running them the runner lists containers with the
 configured credentials (none by default). When the server answers 401 or 403, as PepperX.Warden does
 without credentials, the live suites skip with that reason (printed at the top of the run, for example
 "the server at http://127.0.0.1:8000 requires authentication") instead of failing. Point `PEPPERX_URL` and
-`PEPPERX_WS_URL` at a bare node, or set credentials to run them through Warden:
+`PEPPERX_WS_URL` at a bare controller, or set credentials to run them through Warden:
 
 | Variable | Effect |
 |---|---|
-| `PEPPERX_URL`, `PEPPERX_WS_URL` | The node under test. Default `http://127.0.0.1:8000` and `ws://127.0.0.1:8002/`. |
+| `PEPPERX_URL`, `PEPPERX_WS_URL` | The controller under test. Default `http://127.0.0.1:8000` and `ws://127.0.0.1:8002/`. |
 | `PEPPERX_TOKEN` | Send this bearer token (a Warden session token) on every live request. |
 | `PEPPERX_EMAIL`, `PEPPERX_PASSWORD` | Sign in for a Warden session, refreshed as needed. Used when `PEPPERX_TOKEN` is unset. |
 | `PEPPERX_ACCESS_KEY`, `PEPPERX_SECRET_KEY` | Send a Warden credential's keys directly. Used when neither of the above is set. |
 | `PEPPERX_TENANT` | Tenant GUID sent with the credentials above (`x-tenant-guid`), for example `default`. |
 | `PEPPERX_S3_URL` | The S3 endpoint for `SdkS3Live` and the `s3` example. Default `http://127.0.0.1:8001`. |
-| `PEPPERX_S3_ACCESS_KEY`, `PEPPERX_S3_SECRET_KEY` | S3 signing keys. Default `PEPPERX_ACCESS_KEY` and `PEPPERX_SECRET_KEY`, else placeholders for a node with `S3.AllowAnonymous`. |
+| `PEPPERX_S3_ACCESS_KEY`, `PEPPERX_S3_SECRET_KEY` | S3 signing keys. Default `PEPPERX_ACCESS_KEY` and `PEPPERX_SECRET_KEY`, else placeholders for a controller with `S3.AllowAnonymous`. |
 | `PEPPERX_S3_REGION` | S3 signing region. Default `us-west-1`. |
 | `PEPPERX_S3_ADDRESSING` | `virtual` for virtual-hosted addressing (point `PEPPERX_S3_URL` at a base domain, for example `http://s3.localhost:8001`); otherwise path-style. |
 
 Through Warden, use a tenant administrator (or a user with equivalent roles) in the tenant named by
-`PEPPERX_TENANT`. Node administration calls (statistics, nodes, memory, settings) and the node's own
+`PEPPERX_TENANT`. Controller administration calls (statistics, nodes, memory, settings) and the controller's own
 health fields are not served to tenant users on Warden's data plane. The suite detects that from the
-server (health without the node's `Status`, or 403/404 on `GET /v1.0/admin/statistics`) and skips the
-node-admin tests with that reason; run them against a bare node.
+server (health without the controller's `Status`, or 403/404 on `GET /v1.0/admin/statistics`) and skips the
+controller-admin tests with that reason; run them against a bare controller.
 
-The `SdkWarden` suite needs no running node: it starts its own Memory-mode PepperX node and Warden on
+The `SdkWarden` suite needs no running controller: it starts its own Memory-mode PepperX controller and Warden on
 free ports on 127.0.0.1 (SQLite, temporary directories, S3 enabled on both with Warden's base domain
 `s3.localhost`) and stops them afterwards. It runs the S3 example through Warden path-style and virtual-hosted. It builds
 `src/PepperX.Server` and `src/PepperX.Warden.Server` first. These variables change that:

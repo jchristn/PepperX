@@ -7,6 +7,12 @@ namespace Test.Shared
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
+    using PepperX.Core.Caching;
+    using PepperX.Core.Database;
+    using PepperX.Core.Services;
+    using PepperX.Core.Settings;
+    using PepperX.Core.Storage.Conversion;
+    using PepperX.Core.Storage.Distributed;
 
     /// <summary>
     /// The committed v0.1.4 fixture (<c>Fixtures/v014</c>): a <c>pg_dump --inserts</c> of a database written by a
@@ -85,6 +91,23 @@ namespace Test.Shared
                 }
             }
             return root;
+        }
+
+        /// <summary>
+        /// Convert the fixture's extent files to a storage node below the same root.
+        /// </summary>
+        /// <param name="driver">Database.</param>
+        /// <param name="root">Storage root.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public static async Task ConvertAsync(IMetadataDatabaseDriver driver, string root, CancellationToken token = default)
+        {
+            await using (DistributedExtentStorageDriver storage = await TestStorage.StartDriverAsync(driver, root, "convert", null, token).ConfigureAwait(false))
+            {
+                ObjectDeleteService deletes = new ObjectDeleteService(driver, storage, new PepperXSettings(), new LocalLockRegistry(), new ContainerCacheManager());
+                ConversionReport report = await new StorageConverter(driver, new LegacyDiskReader(root), storage, deletes).ConvertAsync(false, token).ConfigureAwait(false);
+                if (report.Damaged.Count > 0) throw new InvalidDataException(report.Damaged[0].Reason);
+            }
         }
 
         /// <summary>

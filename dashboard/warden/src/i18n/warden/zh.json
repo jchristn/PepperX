@@ -100,7 +100,7 @@
     "explorer": "API 浏览器",
     "proxy": "代理",
     "settings": "设置",
-    "nodeSettings": "节点设置",
+    "nodeSettings": "控制器设置",
     "server": "服务器",
     "setup": "设置向导",
     "section": {
@@ -108,10 +108,17 @@
       "tenancy": "租户",
       "access": "访问控制",
       "activity": "活动",
-      "node": "节点",
-      "system": "系统"
+      "node": "控制器",
+      "system": "系统",
+      "storage": "存储"
     },
-    "connect": "连接"
+    "connect": "连接",
+    "cluster": "集群",
+    "storageOverview": "概览",
+    "storageVolumes": "卷",
+    "storagePolicies": "策略",
+    "storageJobs": "作业",
+    "storageRebalance": "重新平衡"
   },
   "auth": {
     "restoring": "正在恢复你的会话",
@@ -230,9 +237,9 @@
     "releaseMessage": "{{name}} 将从 Warden 的注册表中移除。其在 PepperX 中的数据会保留。",
     "pruneTitle": "清理审计记录？",
     "pruneMessage": "早于 {{days}} 天的审计记录将从此租户中删除。",
-    "drainTitle": "排空节点？",
-    "drainMessage": "{{node}} 将停止接收新请求和新连接。正在处理的请求会完成。",
-    "undrainTitle": "恢复节点？",
+    "drainTitle": "排空控制器？",
+    "drainMessage": "{{node}} 将停止接收新请求和新连接。正在处理的请求会完成。不会移动任何数据。",
+    "undrainTitle": "恢复控制器？",
     "undrainMessage": "{{node}} 将重新接收请求。"
   },
   "toasts": {
@@ -315,7 +322,6 @@
     "requiredPermission": "所需权限",
     "requestId": "请求 ID",
     "correlationId": "关联 ID",
-    "node": "节点",
     "health": "健康状况",
     "draining": "排空中",
     "instance": "实例",
@@ -397,7 +403,7 @@
       "backup": "备份",
       "analytics": "分析",
       "requestHistory": "请求历史",
-      "node": "节点",
+      "node": "控制器",
       "proxy": "代理",
       "settings": "设置"
     },
@@ -508,7 +514,12 @@
       "tenantNukeIncomplete": "租户清除未完成",
       "userNuked": "用户已彻底清除",
       "objectVersionDeleted": "对象版本已永久删除",
-      "scriptManaged": "脚本或函数库已更改"
+      "scriptManaged": "脚本或函数库已更改",
+      "nodeDrained": "已排空控制器",
+      "nodeUndrained": "已恢复控制器",
+      "containerPolicyChanged": "已更改保护策略",
+      "protectionPolicyPublished": "已发布保护策略",
+      "storageNodeStateChanged": "已更改存储节点状态"
     }
   },
   "pages": {
@@ -644,10 +655,10 @@
       "summary": "使用你的会话试用任意管理 API 操作。"
     },
     "proxy": {
-      "summary": "位于 Warden 之后的 PepperX 节点，以及共享其数据库的 Warden 副本。仅限系统管理员。",
-      "nodes": "PepperX 节点",
-      "nodesHelp": "Warden 代理所看到的健康和排空状态。排空中的节点会完成其请求，且不再接收新请求；排空在每个副本上生效。",
-      "noNodes": "节点主机名未解析到任何 PepperX 节点。",
+      "summary": "Warden 后面的控制器，以及共享其数据库的 Warden 副本。仅限系统管理员。",
+      "nodes": "控制器",
+      "nodesHelp": "Warden 代理所看到的健康和排空状态。排空中的控制器会完成其请求，且不再接收新请求；排空在每个副本上生效。",
+      "noNodes": "控制器主机名未解析到任何控制器。",
       "instances": "Warden 副本",
       "instancesHelp": "共享此数据库的副本，来自每个副本每 10 秒续订一次的心跳。未正常关闭就停止的副本会在最后一次心跳 30 秒后显示为已过期，再过一分钟后从列表中移除。",
       "noInstances": "没有 Warden 副本上报。",
@@ -675,26 +686,29 @@
       "idle": "空闲",
       "deadlinePassed": "已过",
       "detailsFor": "{{node}} 的详情",
-      "detailsTitle": "节点 {{node}}",
+      "detailsTitle": "控制器 {{node}}",
       "drainNode": "排空 {{node}}",
       "undrainNode": "恢复 {{node}}",
       "jsonFor": "查看 {{name}} 的 JSON",
       "self": "此副本",
-      "selfHelp": "应答上方节点列表的副本；进行中的计数属于它自己。",
+      "selfHelp": "应答上方控制器列表的副本；进行中的计数属于它自己。",
       "alive": "存活",
       "expired": "已过期",
       "shuttingDown": "正在关闭",
-      "shuttingDownHelp": "该副本正在关闭：它报告未就绪并完成手头的工作。这不是节点排空。",
+      "shuttingDownHelp": "该副本正在关闭：它报告未就绪并完成手头的工作。这不是控制器排空。",
       "versionUnknown": "此副本运行的版本不会发布其版本号。",
       "lastError": "上次健康检查错误：{{error}}",
-      "surfacesHelp": "此节点上每个接口的源。计数属于 {{instance}}。",
-      "drainDetail": "10 秒内在每个 Warden 副本上生效。到节点的 TCP 会话和 WebSocket 在排空截止时间关闭。请等节点空闲后再停止它。",
-      "undrainDetail": "每个 Warden 副本会在 10 秒内让该节点重新进入轮换。",
-      "undrainGoneDetail": "该节点已无法解析，因此恢复会删除其排空记录。",
+      "surfacesHelp": "此控制器上每个接口的源。计数属于 {{instance}}。",
+      "drainDetail": "10 秒内在每个 Warden 副本上生效。到控制器的 TCP 会话和 WebSocket 在排空截止时间关闭。请等控制器空闲后再停止它。",
+      "undrainDetail": "每个 Warden 副本会在 10 秒内让该控制器重新进入轮换。",
+      "undrainGoneDetail": "该控制器已无法解析，因此恢复会删除其排空记录。",
       "drained": "{{node}} 正在排空。",
       "undrained": "{{node}} 已重新进入轮换。",
       "checked": "检查于 {{when}}",
-      "heartbeatExpires": "到期 {{when}}"
+      "heartbeatExpires": "到期 {{when}}",
+      "storageNodesHelp": "仅供参考。代理从不将客户端发往存储节点，因此这里没有可停止的流量。排空存储节点会移动其数据，需在集群页面进行。",
+      "clusterLink": "在集群页面查看存储节点",
+      "address": "地址"
     },
     "settings": {
       "summary": "Warden 的配置。部分更改会立即生效，其他更改需要重启。"
@@ -828,7 +842,7 @@
       "scripting": "脚本"
     },
     "sectionHelp": {
-      "scripting": "通过 RESP 使用的 Lua 脚本和函数，以及通过 REST 和 WebSocket 的脚本和函数调用；后者还需要节点的设置 Resp.Scripting.AllowOnCommandInterface。MCP 不运行脚本。enabled 关闭时，Warden 拒绝所有脚本命令。此处所有字段立即生效。maxConcurrentPerTenant 或 maxDurationMs 为 0 表示使用节点自身的限制。"
+      "scripting": "通过 RESP 使用的 Lua 脚本和函数，以及通过 REST 和 WebSocket 的脚本和函数调用；后者还需要控制器的设置 Resp.Scripting.AllowOnCommandInterface。MCP 不运行脚本。enabled 关闭时，Warden 拒绝所有脚本命令。此处所有字段立即生效。maxConcurrentPerTenant 或 maxDurationMs 为 0 表示使用控制器自身的限制。"
     },
     "notPersisted": "已应用到正在运行的服务器，但无法写入设置文件；重启后此更改会丢失。",
     "s3": {
@@ -860,7 +874,7 @@
     "retry": "再次运行",
     "completed": "完成。下面列出的内容均已删除。保留了此操作的一条审计记录。",
     "incompleteTitle": "未完成。",
-    "scriptFailures": "无法从以下节点删除脚本和函数库：",
+    "scriptFailures": "无法从以下控制器删除脚本和函数库：",
     "incompleteMessage_one": "有 {{count}} 个后端容器无法删除。该租户已被禁用并保留；请再次运行清除以完成。",
     "incompleteMessage_other": "有 {{count}} 个后端容器无法删除。该租户已被禁用并保留；请再次运行清除以完成。",
     "irreversible": "此操作无法撤消，也没有备份。",
@@ -897,11 +911,11 @@
   },
   "dataPlane": {
     "unavailableTitle": "数据平面不可用",
-    "unreachable": "Warden 位于 {{url}} 的 REST 数据平面没有响应。请检查登录页上的数据平面 URL，以及 Warden 是否能连接到 PepperX 节点。",
+    "unreachable": "Warden 位于 {{url}} 的 REST 数据平面没有响应。请检查登录页上的数据平面 URL，以及 Warden 是否能连接到 PepperX 控制器。",
     "failed": "Warden 位于 {{url}} 的 REST 数据平面返回 {{status}}：{{message}}"
   },
   "scripts": {
-    "notAllowed": "Warden 或节点拒绝了该脚本。脚本需要 Script 权限、Warden 的设置 scripting.enabled，以及节点的设置 Resp.Scripting.AllowOnCommandInterface。"
+    "notAllowed": "Warden 或控制器拒绝了该脚本。脚本需要 Script 权限、Warden 的设置 scripting.enabled，以及控制器的设置 Resp.Scripting.AllowOnCommandInterface。"
   },
   "setup": {
     "progress": "设置进度",
@@ -916,7 +930,7 @@
       "tenant": "其余所有内容都在此租户中创建。",
       "user": "登录 Warden 并拥有凭据的人员。将其设为租户管理员即可让其管理该租户。",
       "credential": "应用程序通过 Warden 调用 PepperX 时使用的访问密钥和秘密密钥。秘密密钥只显示一次。",
-      "container": "容器用于存放对象。它通过 Warden 的数据平面在 PepperX 节点上创建。",
+      "container": "容器用于存放对象。它通过 Warden 的数据平面在 PepperX 中创建。",
       "done": "以下是向导创建的内容。跳过的步骤可以随时在对应页面中完成。"
     },
     "tenantNew": "创建新租户",
@@ -954,7 +968,7 @@
       "start": "首页汇总流量和最近的拒绝记录。设置向导会引导你创建第一个租户、用户、凭据和容器。",
       "data": "所选租户的 PepperX 页面，经由 Warden 的数据平面访问。“数据”以标签页汇集容器、对象、上传、搜索、查询、容器注册表和备份；“分析”以图表展示流量。",
       "govern": "有哪些主体，以及各自可以做什么。“租户”包含租户和账户；“访问控制”包含用户、凭据、角色、权限、分配和有效权限；“活动”包含请求历史、审计记录和会话。",
-      "system": "Warden 后面的 PepperX 节点（容量、客户端连接及其设置）、Warden 本身（其设置、代理、管理员以及服务器的版本和健康状况），以及一个可直接调用 API 的浏览器。"
+      "system": "Warden 后面的集群（控制器、存储节点以及数据是否安全）、单个控制器的容量、客户端连接和设置、Warden 本身，以及一个可直接调用 API 的浏览器。"
     },
     "finishTitle": "导览结束",
     "finish": "可以随时从首页重新开始导览。",
@@ -963,28 +977,31 @@
     "tabs": "侧边栏中的一个条目可以包含多个页面。它们以标签页的形式显示在页面顶部，每个标签页都有自己的地址，因此后退按钮和书签都能正常使用。您只会看到您的角色可以使用的标签页。"
   },
   "backups": {
-    "notSupportedTitle": "此节点不保留备份",
-    "notSupportedMessage": "以上是节点经由 Warden 给出的回答。Memory 模式的节点不保留数据段，因此无法创建、列出或恢复备份。备份需要 Durable 模式的节点。"
+    "notSupportedTitle": "此控制器不保留备份",
+    "notSupportedMessage": "以上是控制器经由 Warden 给出的回答。Memory 模式的控制器不保留数据段，因此无法创建、列出或恢复备份。备份需要 Durable 模式的控制器。"
   },
   "analytics": {
-    "tenantNote": "仅此租户容器的分析。Warden 只向节点请求您可以读取分析的容器，因此不会统计其他租户的流量。节点按协议而不是按操作或状态保存每个容器的数据，需要这些数据的图表不会向节点请求，而是说明原因。节点范围的视图（连接、上传、容量、清单、键空间以及节点的请求历史）仅供系统管理员使用。",
-    "systemNote": "流量、延迟、错误和热点视图显示顶栏中选择的租户，由 Warden 像对待其自己的用户一样进行限定。连接、上传、容量、清单、键空间和请求历史是节点自身的视图，涵盖所有租户，容器以后端名称显示。"
+    "tenantNote": "仅此租户容器的分析。Warden 只向控制器请求您可以读取分析的容器，因此不会统计其他租户的流量。控制器按协议而不是按操作或状态保存每个容器的数据，需要这些数据的图表不会向控制器请求，而是说明原因。整个 PepperX 的视图（连接、上传、容量、清单、键空间以及请求历史）仅供系统管理员使用。",
+    "systemNote": "流量、延迟、错误和热点视图显示顶栏中选择的租户，由 Warden 像对待其自己的用户一样进行限定。连接、上传、容量、清单、键空间和请求历史是整个 PepperX 的视图，涵盖所有租户，容器以后端名称显示。"
   },
   "nodePages": {
     "answeredBy": "{{name}} {{version}}，{{mode}} 模式，经由 {{url}} 上的 Warden 数据平面。",
-    "clientsNote": "下面的监听器是节点自己报告的。在 Warden 部署中节点不公开任何端口：客户端改为连接 Warden 的数据平面端口，并使用 Warden 凭据（访问密钥和密钥，或会话令牌）登录。REST 示例已经使用 Warden 的数据平面。",
-    "settingsNote": "这些是 PepperX 节点的设置，通过 Warden 转发给系统管理员的管理路由读取和保存。更改在节点重启后生效。Warden 自身的设置在别处：",
-    "wardenSettingsLink": "Warden 设置"
+    "clientsNote": "下面的监听器是控制器自己报告的。在 Warden 部署中控制器不公开任何端口：客户端改为连接 Warden 的数据平面端口，并使用 Warden 凭据（访问密钥和密钥，或会话令牌）登录。REST 示例已经使用 Warden 的数据平面。",
+    "settingsNote": "这些是 PepperX 控制器的设置，通过 Warden 转发给系统管理员的管理路由读取和保存。更改在控制器重启后生效。Warden 自身的设置在别处：",
+    "wardenSettingsLink": "Warden 设置",
+    "clusterNote": "Warden 后面的控制器和存储节点，由所有租户共用。要停止客户端到某个控制器的流量，请使用代理页面：",
+    "storageNote": "所有租户共用存储。此处的更改会影响所有租户。",
+    "proxyLink": "代理"
   },
   "capacity": {
-    "nodeNote": "这些数据是整个节点、所有租户的数据，容器以后端名称（wx-）显示。“租户”视图显示 Warden 为顶栏中所选租户统计的数据。",
+    "nodeNote": "这些数据是整个 PepperX、所有租户的数据，容器以后端名称（wx-）显示。“租户”视图显示 Warden 为顶栏中所选租户统计的数据。",
     "tenantSubtitle": "Warden 能为 {{tenant}} 统计的内容：其容器以及每个容器中的对象。",
     "objectsIncomplete": "最多只统计 {{count}} 个容器，或某次统计失败",
     "noTenantBytes": "不按租户报告",
-    "byContainerHelp": "对象数来自数据平面，逐个容器统计。节点只报告整个节点的大小，因此大小显示为 -。",
+    "byContainerHelp": "对象数来自数据平面，逐个容器统计。PepperX 只报告所有容器合计的大小，因此大小显示为 -。",
     "containersLimited": "显示 {{total}} 个容器中的 {{shown}} 个。",
     "views": {
-      "node": "节点",
+      "node": "PepperX",
       "tenant": "租户"
     }
   },
@@ -1029,5 +1046,40 @@
     },
     "dialogTitleTenant": "{{name}} 的 S3 连接",
     "dialogTitleCredential": "使用 {{name}} 的 S3 连接"
+  },
+  "policies": {
+    "publishedTo": "发布范围",
+    "notPublished": "未发布",
+    "allTenants": "所有租户",
+    "tenants_one": "{{count, number}} 个租户",
+    "tenants_other": "{{count, number}} 个租户",
+    "unknown": "无法加载",
+    "publish": "发布给租户",
+    "publishTitle": "将 {{name}} 发布给租户",
+    "publishMessage": "您选择的租户可以将此策略用于自己的容器。",
+    "allTenantsOption": "所有租户，包括以后新建的",
+    "chosenTenants": "指定的租户",
+    "searchTenants": "搜索租户",
+    "chosenCount_one": "已选择 {{count, number}} 个租户",
+    "chosenCount_other": "已选择 {{count, number}} 个租户",
+    "noTenantMatches": "没有匹配的租户。",
+    "chooseOne": "请至少选择一个租户，或选择“未发布”。",
+    "tooMany": "一个策略最多可以发布给 {{max, number}} 个指定的租户。请减少数量，或选择所有租户。",
+    "unpublishHint": "停止发布后，已经使用该策略的容器会继续使用它。",
+    "gone": "此策略已不存在。",
+    "noAnswer": "PepperX 没有响应，因此未做任何更改。请重试。",
+    "saved": "已保存 {{name}} 的发布设置。",
+    "removeTenant": "移除 {{name}}"
+  },
+  "protection": {
+    "onlyDefault": "新数据遵循集群默认策略。没有向您的租户提供其他保护策略。",
+    "newDataOnly": "更改适用于此后写入的数据。只有系统管理员可以重新保护已存储的数据。",
+    "optionUnavailable": "{{name}}（目前不可用）",
+    "optionWithdrawn": "{{name}}（不再提供）",
+    "withdrawn": "不再提供",
+    "withdrawnHint": "该容器可以继续使用此策略。一旦改用其他策略，就无法再选择它。",
+    "notAllowed": "没有向您的租户提供此策略。请选择其他策略。",
+    "notAvailable": "存储目前无法按此策略保存数据。请选择其他策略，或稍后重试。",
+    "loadFailed": "无法加载向您的租户提供的策略。"
   }
 }

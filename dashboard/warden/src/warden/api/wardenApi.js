@@ -427,6 +427,25 @@ import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
  * @property {string|null} expiresUtc When the heartbeat lease expires.
  * @property {string[]} leases Singleton leases held now (`maintenance`, `reconciler`).
  *
+ * @typedef {object} PolicyPublication `GET` and `PUT /v1.0/protection-policies/{policyId}/publication` (ST18.2).
+ * @property {string} policyId
+ * @property {string} policyName
+ * @property {'none'|'all'|'tenants'} scope
+ * @property {string[]} tenantIds The chosen tenants, 1 to 1000; empty for the other scopes.
+ *
+ * @typedef {object} TenantProtectionPolicy `GET /v1.0/tenants/{tenantGuid}/protection-policies` (paged, ST18.2): a
+ *   policy published to the tenant. It tells nothing about the storage nodes behind it.
+ * @property {string} id
+ * @property {string} name
+ * @property {'replication'|'erasureCoding'} scheme
+ * @property {number} copies
+ * @property {number} dataShards
+ * @property {number} parityShards
+ * @property {'host'|'rack'|'zone'} failureDomainLevel
+ * @property {number} storageOverhead Bytes on disk for every byte stored.
+ * @property {boolean} isDefault
+ * @property {boolean} available The cluster can hold data under it now.
+ *
  * @typedef {object} SettingsUpdateResult `PUT /v1.0/settings`. A 400 `InvalidSettings` changes nothing and carries
  *   the per-field errors, `[{ field, message }]`, as `ErrorResponse.details`.
  * @property {object} settings The redacted settings after the update.
@@ -502,6 +521,12 @@ export const WARDEN_ROUTES = Object.freeze({
   proxyInstances: { method: 'GET', path: '/v1.0/proxy/instances', source: 'W14', assumed: false, returns: 'EnumerationResult<WardenInstance>' },
   proxyDrain: { method: 'POST', path: '/v1.0/proxy/nodes/{nodeId}/drain', source: 'W14', assumed: false, returns: 'ProxyNode; 404 NotFound (unknown node), 503 DataPlaneUnavailable' },
   proxyUndrain: { method: 'POST', path: '/v1.0/proxy/nodes/{nodeId}/undrain', source: 'W14', assumed: false, returns: 'ProxyNode; 404 NotFound (unknown node), 503 DataPlaneUnavailable' },
+
+  // ST18.2 which tenants may choose a protection policy: system administrators. What a tenant may choose: its readers.
+  policyPublicationRead: { method: 'GET', path: '/v1.0/protection-policies/{policyId}/publication', source: 'ST18', assumed: false, returns: 'PolicyPublication; 404 NotFound, 503 BackendUnavailable' },
+  policyPublicationUpdate: { method: 'PUT', path: '/v1.0/protection-policies/{policyId}/publication', source: 'ST18', assumed: false, returns: 'PolicyPublication; 400 BadRequest, 404 NotFound, 503 BackendUnavailable' },
+  tenantPolicyList: { method: 'GET', path: `${T}/protection-policies`, source: 'ST18', assumed: false, returns: 'EnumerationResult<TenantProtectionPolicy>' },
+  tenantPolicyEnumerate: { method: 'POST', path: `${T}/protection-policies/enumerate`, source: 'ST18', assumed: false, returns: 'EnumerationResult<TenantProtectionPolicy>' },
 
   // Tenant-scoped (W15).
   userList: { method: 'GET', path: `${T}/users`, source: 'W15', assumed: false, returns: 'EnumerationResult<User>' },
@@ -602,6 +627,7 @@ export const COLLECTIONS = Object.freeze({
   auditAll: { scope: 'system', idParam: 'auditGuid', routes: { list: 'auditListAll', enumerate: 'auditEnumerateAll', read: 'auditReadAll', remove: 'auditDeleteAll' } },
   registry: { scope: 'tenant', idParam: 'containerGuid', routes: { list: 'registryList', enumerate: 'registryEnumerate', read: 'registryRead' } },
   findings: { scope: 'system', idParam: 'id', routes: { list: 'containerFindings' } },
+  protectionPolicies: { scope: 'tenant', idParam: 'policyId', routes: { list: 'tenantPolicyList', enumerate: 'tenantPolicyEnumerate' } },
   proxyNodes: { scope: 'system', idParam: 'nodeId', routes: { list: 'proxyNodes' } },
   proxyInstances: { scope: 'system', idParam: 'id', routes: { list: 'proxyInstances' } },
 });
@@ -895,6 +921,30 @@ export default class WardenApi {
   /** @returns {Promise<ProxyNode>} */
   undrainNode(nodeId) {
     return this.drainNode(nodeId, false);
+  }
+
+  /** @returns {Promise<PolicyPublication>} */
+  policyPublication(policyId) {
+    return this.call('policyPublicationRead', { params: { policyId } });
+  }
+
+  /**
+   * Publish a protection policy to no tenant, all tenants, or chosen ones. `tenantIds` is sent for `tenants` only: the
+   * server refuses it otherwise.
+   * @param {string} policyId
+   * @param {{scope: 'none'|'all'|'tenants', tenantIds?: string[]}} publication
+   * @returns {Promise<PolicyPublication>}
+   */
+  publishPolicy(policyId, { scope, tenantIds = [] }) {
+    return this.call('policyPublicationUpdate', { params: { policyId }, body: scope === 'tenants' ? { scope, tenantIds } : { scope } });
+  }
+
+  /**
+   * Every protection policy published to a tenant.
+   * @returns {Promise<TenantProtectionPolicy[]>}
+   */
+  offeredPolicies(tenantId) {
+    return listAll(this.collection('protectionPolicies', tenantId).list);
   }
 
   /** @returns {Promise<object>} Redacted settings; secrets read `[redacted]`. */

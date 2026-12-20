@@ -102,6 +102,16 @@ namespace PepperX.Core.Enums
         /// delete's <c>If-Match</c> or <c>If-None-Match</c> does not hold for the key's current object
         /// (S3_IMPROVEMENTS_PLAN.md S12.5, S13; S3 <c>PreconditionFailed</c>). Maps to HTTP 412.
         /// </summary>
-        PreconditionFailed
+        PreconditionFailed,
+
+        /// <summary>
+        /// Too few storage nodes answer to write, or to read, this object now. Maps to HTTP 503; retrying may work.
+        /// </summary>
+        StorageUnavailable,
+
+        /// <summary>
+        /// The storage nodes that exist cannot hold a protection policy. Maps to HTTP 409; retrying does not help.
+        /// </summary>
+        PolicyUnsatisfiable
     }
 }

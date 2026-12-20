@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 
 import { CopyableId } from '@components/CopyButton.jsx';
 import DataTable from '@components/DataTable.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import Modal from '@components/Modal.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import { FailureState } from './UnavailableState.jsx';
@@ -129,9 +130,9 @@ function NukeDialog({ title, warning, confirmValue, confirmLabel, actionLabel, r
       <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
         {started ? t('warden.common.close') : t('warden.common.cancel')}
       </button>
-      <button type="button" className="button-danger" onClick={() => void execute()} disabled={busy || (!started && typed !== confirmValue)}>
+      <KeepFocusButton className="button-danger" onClick={() => void execute()} disabled={busy || (!started && typed !== confirmValue)}>
         {busy ? t('warden.nuke.running') : incomplete ? t('warden.nuke.retry') : actionLabel}
-      </button>
+      </KeepFocusButton>
     </>
   );
 
@@ -291,9 +292,9 @@ export function PromptDialog({ title, help, label, initialValue = '', type = 'te
           <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
             {t('warden.common.cancel')}
           </button>
-          <button type="submit" form="warden-prompt-form" className="button-primary" disabled={busy || empty}>
+          <KeepFocusButton type="submit" form="warden-prompt-form" className="button-primary" disabled={busy || empty}>
             {busy ? t('warden.common.saving') : actionLabel}
-          </button>
+          </KeepFocusButton>
         </>
       }
     >

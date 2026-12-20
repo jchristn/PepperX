@@ -1,7 +1,5 @@
 /**
- * Capacity history. Durable: disk used and free for one node or, under "All nodes", the sum over every
- * node (owner decision; two nodes may share a volume, which the help text says), with a node selector
- * that writes the same `node` URL parameter as the toolbar's Node filter, so the two never disagree;
+ * Capacity history. Durable: space used and free over all storage nodes, counted once for the whole cluster;
  * database size, logical bytes by container, and the projected
  * full date (extra E8). Memory: used memory against the limit (a reference line) and RSS, bytes by
  * container, and the analytics store's own size, which never counts against `MaxMemoryBytes`.
@@ -18,7 +16,6 @@ import MultiLineChart from '@components/analytics/MultiLineChart.jsx';
 import StackedAreaChart from '@components/analytics/StackedAreaChart.jsx';
 import { frameState, useAnalytics, useAnalyticsData } from '@components/analytics/AnalyticsContext.jsx';
 import { styleForSeries } from '@utils/analytics.js';
-import { nodeOptions } from '@components/analytics/AnalyticsToolbar.jsx';
 import {
   KpiRow,
   PanelGrid,
@@ -35,31 +32,15 @@ import {
   useGaugeNote,
 } from './panelKit.jsx';
 
-/**
- * Per-bucket sum over node series, for "All nodes". A node without a reading in a bucket (for example a
- * node that is not live) adds nothing; a bucket is a gap only when no node has a reading.
- */
-export function sumByBucket(valueLists) {
-  const length = Math.max(0, ...valueLists.map((values) => values.length));
-  return Array.from({ length }, (_, index) => {
-    const present = valueLists.map((values) => values[index]).filter((value) => value !== null && value !== undefined);
-    return present.length ? present.reduce((sum, value) => sum + value, 0) : null;
-  });
-}
-
-/** Used and free per node from a `DiskTotalBytes,DiskFreeBytes` gauge response grouped by node. */
-export function diskByNode(data) {
-  return gaugeSeries(data, 'DiskTotalBytes').map((total) => {
-    const id = total.NodeId ?? total.Dimension ?? '';
-    const free = gaugeSeries(data, 'DiskFreeBytes').find((item) => (item.NodeId ?? item.Dimension) === id);
-    const totalValues = gaugeValues(total);
-    const freeValues = gaugeValues(free);
-    return {
-      node: id,
-      used: totalValues.map((value, index) => (value === null || freeValues[index] === null || freeValues[index] === undefined ? null : value - freeValues[index])),
-      free: freeValues,
-    };
-  });
+/** Used and free from a `DiskTotalBytes,DiskFreeBytes` gauge response. A bucket without both readings is a gap. */
+export function diskValues(data) {
+  const total = gaugeValues(gaugeSeries(data, 'DiskTotalBytes')[0]);
+  const free = gaugeValues(gaugeSeries(data, 'DiskFreeBytes')[0]);
+  const isMissing = (index) => [total[index], free[index]].some((value) => value === null || value === undefined);
+  return {
+    used: total.map((value, index) => (isMissing(index) ? null : value - free[index])),
+    free: total.map((value, index) => (isMissing(index) ? null : free[index])),
+  };
 }
 
 export default function CapacityPanel() {
@@ -105,9 +86,8 @@ function ByContainer({ result, windowText, note = null }) {
 function DurableCapacity() {
   const { t } = useTranslation();
   const formatters = useFormatters();
-  const { catalog, params, setFilter } = useAnalytics();
-  // The toolbar's `node` filter and this chart's selector are the same URL parameter.
-  const disk = useGauges(['DiskTotalBytes', 'DiskFreeBytes'], { groupBy: 'node' });
+  const { catalog } = useAnalytics();
+  const disk = useGauges(['DiskTotalBytes', 'DiskFreeBytes']);
   const databaseNote = useGaugeNote(['DatabaseBytes']);
   const containersNote = useGaugeNote(['ContainerBytes']);
   const database = useGauges(['DatabaseBytes']);
@@ -119,15 +99,12 @@ function DurableCapacity() {
   const capacity = live.data?.Capacity;
   const projection = disk.data?.Projection ?? database.data?.Projection ?? containers.data?.Projection ?? null;
 
-  const options = nodeOptions(catalog, t);
-  const selectedNode = params.node || '';
-  const nodeName = selectedNode ? options.find((option) => option.value === selectedNode)?.label ?? selectedNode : t('analytics.charts.allNodes');
-  const perNode = diskByNode(disk.data).filter((item) => !selectedNode || item.node === selectedNode);
+  const { used, free } = diskValues(disk.data);
   const diskSeries = [
-    { key: 'used', label: t('analytics.metrics.used'), color: 'var(--color-chart-1)', values: sumByBucket(perNode.map((item) => item.used)) },
-    { key: 'free', label: t('analytics.metrics.free'), color: 'var(--color-chart-2)', values: sumByBucket(perNode.map((item) => item.free)) },
+    { key: 'used', label: t('analytics.metrics.used'), color: 'var(--color-chart-1)', values: used },
+    { key: 'free', label: t('analytics.metrics.free'), color: 'var(--color-chart-2)', values: free },
   ];
-  const diskTitle = t('analytics.charts.diskUsedFree', { node: nodeName });
+  const diskTitle = t('analytics.charts.disk');
   const lastOf = (values) => values.filter((value) => value !== null).pop() ?? 0;
   const dbTimes = gaugeTimes(database.data);
   const dbSeries = [{ key: 'db', label: t('analytics.metrics.databaseBytes'), color: 'var(--color-chart-3)', values: gaugeValues(gaugeSeries(database.data, 'DatabaseBytes')[0]) }];
@@ -149,27 +126,11 @@ function DurableCapacity() {
       <ChartFrame
         title={diskTitle}
         exportName="disk"
-        help={selectedNode ? t('analytics.charts.diskNodeHelp') : t('analytics.charts.diskAllHelp')}
+        help={t('analytics.charts.diskHelp')}
         legend={diskSeries.map((item) => ({ key: item.key, label: item.label, color: item.color, area: true }))}
         state={frameState(disk, catalog, noReadings)}
         summary={sentence(diskTitle, windowText, diskSeries.map((item) => `${item.label} ${formatters.bytes(lastOf(item.values))}`))}
         table={timeTable(times, diskSeries, formatters.bytes, t, formatters)}
-        actions={
-          <label className="analytics-filter" htmlFor="analytics-disk-node">
-            <span className="analytics-filter-label" id="analytics-disk-node-label">
-              {t('analytics.filters.node')}
-            </span>
-            <select id="analytics-disk-node" aria-labelledby="analytics-disk-node-label" value={selectedNode} onChange={(event) => setFilter('node', event.target.value)}>
-              <option value="">{t('analytics.charts.allNodes')}</option>
-              {selectedNode && !options.some((option) => option.value === selectedNode) ? <option value={selectedNode}>{selectedNode}</option> : null}
-              {options.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        }
       >
         <StackedAreaChart times={times} series={diskSeries} formatValue={formatters.bytes} onSelect={select} ariaLabel={diskTitle} />
       </ChartFrame>

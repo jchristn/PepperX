@@ -45,11 +45,13 @@ from .errors import (
 )
 from .keys import KeyLike, key_query, key_text, key_to_bytes
 from .models import (
+    _SETTINGS_UPDATE_FIELDS,
     ApiError,
     Backup,
     BackupCreateRequest,
     BackupRestoreRequest,
     BackupRestoreResult,
+    ClusterSettings,
     Container,
     ContainerRetention,
     EnumerationQuery,
@@ -79,6 +81,7 @@ from .models import (
     _parse_optional_datetime,
     format_expiry,
 )
+from .storage import AsyncStorageMethods, StorageMethods, _StorageRequest
 from .values import (
     VALUE_CONTENT_TYPE,
     Argument,
@@ -161,13 +164,30 @@ def _index_path(container: str, name: str) -> str:
     return f"/v1.0/containers/{quote(container, safe='')}/indexes/{quote(name, safe='')}"
 
 
-def _container_create_body(name: str, tags: dict[str, str] | None, default_ttl_seconds: int | None) -> dict[str, Any]:
+def _cluster_setting_path(name: str) -> str:
+    """Build the route that releases a setting of the cluster, from its server name or its field name."""
+    if not name:
+        raise ValueError("name is required")
+    return f"/v1.0/admin/settings/cluster/{quote(_SETTINGS_UPDATE_FIELDS.get(name, name), safe='')}"
+
+
+def _container_create_body(
+    name: str,
+    tags: dict[str, str] | None,
+    default_ttl_seconds: int | None,
+    protection_policy_id: str | None = None,
+    volatile: bool = False,
+) -> dict[str, Any]:
     """Build the container-create request body."""
     body: dict[str, Any] = {"Name": name}
     if tags:
         body["Tags"] = tags
     if default_ttl_seconds is not None:
         body["DefaultTtlSeconds"] = default_ttl_seconds
+    if protection_policy_id is not None:
+        body["ProtectionPolicyId"] = protection_policy_id
+    if volatile:
+        body["Volatile"] = True
     return body
 
 
@@ -633,7 +653,7 @@ def _top_keys_params(
     return params
 
 
-class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
+class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods):
     """Synchronous client for the PepperX native REST API.
 
     Use as a context manager, or call :meth:`close` when finished.
@@ -730,17 +750,31 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
 
     # -------------------------------------------------------------- containers
 
+    def _storage(self, request: _StorageRequest, missing: bool = False) -> Any:
+        response = self._http.request(request.method, request.path, json=request.body)
+        if missing and response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return response.json() if response.content else {}
+
     def create_container(
         self,
         name: str,
         tags: dict[str, str] | None = None,
         default_ttl_seconds: int | None = None,
+        protection_policy_id: str | None = None,
+        volatile: bool = False,
     ) -> Container:
         """Create a container. Raises :class:`PepperXError` when the name is taken.
 
-        ``default_ttl_seconds`` gives objects written without an explicit expiry a TTL.
+        ``default_ttl_seconds`` gives objects written without an explicit expiry a TTL. ``protection_policy_id`` names a
+        protection policy instead of the default one, and ``volatile`` accepts policies whose copies may all be in RAM;
+        both need Durable mode.
         """
-        response = self._http.put("/v1.0/containers", json=_container_create_body(name, tags, default_ttl_seconds))
+        response = self._http.put(
+            "/v1.0/containers",
+            json=_container_create_body(name, tags, default_ttl_seconds, protection_policy_id, volatile),
+        )
         _raise_for_status(response)
         return Container.from_wire(response.json())
 
@@ -1191,11 +1225,51 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         """Apply a partial settings update (``PUT /v1.0/admin/settings``) and save it to the settings file.
 
         ``applied_live`` names what took effect at once and ``restart_required`` what waits for the
-        next start; a mode switch adds a data-loss notice to ``warnings``.
+        next start; a mode switch adds a data-loss notice to ``warnings``. A setting that has another
+        value for the whole cluster raises a 409 ``CONFLICT``: change it with
+        :meth:`update_cluster_settings`, or release it first with :meth:`release_cluster_setting`.
         """
         response = self._http.put("/v1.0/admin/settings", json=update.to_wire())
         _raise_for_status(response)
         return ServerSettings.from_wire(response.json())
+
+    def update_cluster_settings(self, update: SettingsUpdateRequest) -> ServerSettings:
+        """Give settings one value for the whole cluster (``PUT /v1.0/admin/settings?scope=cluster``).
+
+        Every running controller uses them within moments, and one that starts later uses them from its
+        start. One controller alone cannot change them until they are released with
+        :meth:`release_cluster_setting`. The controller waits up to 5 seconds for the others. Returns the
+        settings of the controller that answers; ``cluster`` says what became of the change on each.
+        ``mode`` cannot be set for the cluster. Raises :class:`~pepperx.NotSupportedInModeError` in Memory
+        mode.
+        """
+        response = self._http.put("/v1.0/admin/settings?scope=cluster", json=update.to_wire())
+        _raise_for_status(response)
+        return ServerSettings.from_wire(response.json())
+
+    def read_cluster_settings(self) -> ClusterSettings:
+        """Read the settings that have one value for the whole cluster, and which controllers use them
+        (``GET /v1.0/admin/settings/cluster``). Raises :class:`~pepperx.NotSupportedInModeError` in
+        Memory mode."""
+        response = self._http.get("/v1.0/admin/settings/cluster")
+        _raise_for_status(response)
+        return ClusterSettings.from_wire(response.json())
+
+    def release_cluster_setting(self, name: str) -> ClusterSettings | None:
+        """Let each controller have its own value of a setting again
+        (``DELETE /v1.0/admin/settings/cluster/{name}``).
+
+        Each keeps the value that it has until it is given another. ``name`` is the field of
+        :class:`~pepperx.SettingsUpdateRequest` (``distributed_repair_concurrency``) or the name as
+        ``ClusterSettings.settings`` has it (``DistributedRepairConcurrency``). Returns what the cluster
+        still has, or None when the setting was not set for the cluster. Raises
+        :class:`~pepperx.NotSupportedInModeError` in Memory mode.
+        """
+        response = self._http.delete(_cluster_setting_path(name))
+        if response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return ClusterSettings.from_wire(response.json())
 
     def read_index_info(self, container: str, name: str) -> SearchIndexInfo | None:
         """Read a search index's definition and statistics through the REST index route
@@ -1362,7 +1436,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods):
         return BackupRestoreResult.from_wire(response.json())
 
 
-class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
+class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods, AsyncStorageMethods):
     """Asynchronous client for the PepperX native REST API.
 
     Mirrors :class:`PepperXClient`. Use as an async context manager, or await :meth:`close`.
@@ -1448,15 +1522,25 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         except httpx.HTTPError:
             return False
 
+    async def _storage(self, request: _StorageRequest, missing: bool = False) -> Any:
+        response = await self._http.request(request.method, request.path, json=request.body)
+        if missing and response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return response.json() if response.content else {}
+
     async def create_container(
         self,
         name: str,
         tags: dict[str, str] | None = None,
         default_ttl_seconds: int | None = None,
+        protection_policy_id: str | None = None,
+        volatile: bool = False,
     ) -> Container:
-        """Create a container, optionally with a default TTL for objects written into it."""
+        """Create a container, optionally with a default TTL for objects written into it and a protection policy."""
         response = await self._http.put(
-            "/v1.0/containers", json=_container_create_body(name, tags, default_ttl_seconds)
+            "/v1.0/containers",
+            json=_container_create_body(name, tags, default_ttl_seconds, protection_policy_id, volatile),
         )
         _raise_for_status(response)
         return Container.from_wire(response.json())
@@ -1795,11 +1879,51 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods):
         """Apply a partial settings update (``PUT /v1.0/admin/settings``) and save it to the settings file.
 
         ``applied_live`` names what took effect at once and ``restart_required`` what waits for the
-        next start; a mode switch adds a data-loss notice to ``warnings``.
+        next start; a mode switch adds a data-loss notice to ``warnings``. A setting that has another
+        value for the whole cluster raises a 409 ``CONFLICT``: change it with
+        :meth:`update_cluster_settings`, or release it first with :meth:`release_cluster_setting`.
         """
         response = await self._http.put("/v1.0/admin/settings", json=update.to_wire())
         _raise_for_status(response)
         return ServerSettings.from_wire(response.json())
+
+    async def update_cluster_settings(self, update: SettingsUpdateRequest) -> ServerSettings:
+        """Give settings one value for the whole cluster (``PUT /v1.0/admin/settings?scope=cluster``).
+
+        Every running controller uses them within moments, and one that starts later uses them from its
+        start. One controller alone cannot change them until they are released with
+        :meth:`release_cluster_setting`. The controller waits up to 5 seconds for the others. Returns the
+        settings of the controller that answers; ``cluster`` says what became of the change on each.
+        ``mode`` cannot be set for the cluster. Raises :class:`~pepperx.NotSupportedInModeError` in Memory
+        mode.
+        """
+        response = await self._http.put("/v1.0/admin/settings?scope=cluster", json=update.to_wire())
+        _raise_for_status(response)
+        return ServerSettings.from_wire(response.json())
+
+    async def read_cluster_settings(self) -> ClusterSettings:
+        """Read the settings that have one value for the whole cluster, and which controllers use them
+        (``GET /v1.0/admin/settings/cluster``). Raises :class:`~pepperx.NotSupportedInModeError` in
+        Memory mode."""
+        response = await self._http.get("/v1.0/admin/settings/cluster")
+        _raise_for_status(response)
+        return ClusterSettings.from_wire(response.json())
+
+    async def release_cluster_setting(self, name: str) -> ClusterSettings | None:
+        """Let each controller have its own value of a setting again
+        (``DELETE /v1.0/admin/settings/cluster/{name}``).
+
+        Each keeps the value that it has until it is given another. ``name`` is the field of
+        :class:`~pepperx.SettingsUpdateRequest` (``distributed_repair_concurrency``) or the name as
+        ``ClusterSettings.settings`` has it (``DistributedRepairConcurrency``). Returns what the cluster
+        still has, or None when the setting was not set for the cluster. Raises
+        :class:`~pepperx.NotSupportedInModeError` in Memory mode.
+        """
+        response = await self._http.delete(_cluster_setting_path(name))
+        if response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return ClusterSettings.from_wire(response.json())
 
     async def read_index_info(self, container: str, name: str) -> SearchIndexInfo | None:
         """Read a search index's definition and statistics through the REST index route

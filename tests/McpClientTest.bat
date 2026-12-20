@@ -158,8 +158,8 @@ set "EXP=[]"
 call "%PXLIB%" :eq "tools/list hides the system administrator tools"
 goto tools_done
 :tools_all
-set "EXP=29"
-call "%PXLIB%" :eq "tools/list returns 29 tools"
+set "EXP=37"
+call "%PXLIB%" :eq "tools/list returns 37 tools"
 :tools_done
 > f.jq echo [.result.tools[].name] ^| index("pepperx_command") != null
 call :jb -r

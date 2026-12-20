@@ -12,7 +12,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
     using PepperX.Core.Services;
-    using PepperX.Core.Storage.Disk;
+    using PepperX.Core.Storage.Distributed;
     using Touchstone.Core;
 
     /// <summary>
@@ -39,7 +39,7 @@ namespace Test.Shared.Suites
                         string targetDb = await PostgresTestFixture.CreateDatabaseAsync(ct);
                         try
                         {
-                            ServiceStack stack = await ServiceStack.CreateAsync(source, root, DeleteCoordinationModeEnum.Cluster, "srcnode", ct);
+                            using ServiceStack stack = await ServiceStack.CreateAsync(source, root, DeleteCoordinationModeEnum.Cluster, "srcnode", ct);
                             string cA = await NewContainerAsync(stack, ct);
                             string cB = await NewContainerAsync(stack, ct);
                             // A container with a distinctive, non-default cache config to confirm a Rebuild
@@ -62,8 +62,7 @@ namespace Test.Shared.Suites
 
                             await using (IMetadataDatabaseDriver target = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(targetDb), null, ct))
                             {
-                                DiskExtentStorageDriver targetStorage = new DiskExtentStorageDriver(new PepperX.Core.Settings.DiskStorageSettings { RootDirectory = root });
-                                await targetStorage.InitializeAsync(ct);
+                                await using DistributedExtentStorageDriver targetStorage = await TestStorage.StartDriverAsync(target, root, "rebuild", null, ct);
                                 RehydrationService rehydration = new RehydrationService(target, targetStorage);
 
                                 RehydrationReport report = await rehydration.RehydrateAsync(RehydrationModeEnum.Rebuild, ct);
@@ -112,7 +111,8 @@ namespace Test.Shared.Suites
                             for (int i = 0; i < keys; i++)
                             {
                                 await Write(stack, c, "k" + i, "old", null, null, null, ct);
-                                string old = Path.Combine(root, (await stack.Db.Extents.ReadActiveAsync(id, "k" + i, ct))!.StorageLocation!);
+                                string oldId = (await stack.Db.Extents.ReadActiveAsync(id, "k" + i, ct))!.Id;
+                                string old = TestStorage.FilesOf(root, oldId)[0];
                                 byte[] file = await File.ReadAllBytesAsync(old, ct);
                                 await Task.Delay(5, ct);
                                 await Write(stack, c, "k" + i, "newer", null, null, null, ct);
@@ -123,7 +123,12 @@ namespace Test.Shared.Suites
 
                             await DurableTestHelper.WithFreshDriverAsync(async target =>
                             {
-                                RehydrationReport report = await new RehydrationService(target, stack.Storage).RehydrateAsync(RehydrationModeEnum.Rebuild, ct);
+                                // The storage node reads its volume when it starts, and finds the files that were put back.
+                                TestStorage.Close(root);
+                                await using DistributedExtentStorageDriver storage = await TestStorage.StartDriverAsync(target, root, "rebuild", null, ct);
+                                RehydrationReport report = await new RehydrationService(target, storage).RehydrateAsync(RehydrationModeEnum.Rebuild, ct);
+                                await storage.DeleteDueShardsAsync(ct);
+                                Check.Equal(2 * keys, TestStorage.FilesOf(root).Length, "no file is deleted");
                                 Check.Equal((long)keys, report.RowsAdded, "one row per key");
                                 Check.Equal((long)keys, report.UnreferencedFiles, "every older file is kept and reported");
                                 for (int i = 0; i < keys; i++)
@@ -167,15 +172,14 @@ namespace Test.Shared.Suites
                         {
                             await using (IMetadataDatabaseDriver driver = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(dbName), null, ct))
                             {
-                                ServiceStack stack = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, "driftnode", ct);
+                                using ServiceStack stack = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, "driftnode", ct);
                                 string container = await NewContainerAsync(stack, ct);
                                 await Write(stack, container, "keep", "x", null, null, null, ct);
                                 await Write(stack, container, "orphan", "y", null, null, null, ct);
 
                                 Container? c = await driver.Containers.ReadByNameAsync(container, ct);
                                 Extent? orphan = await driver.Extents.ReadActiveAsync(c!.Id, "orphan", ct);
-                                string absolute = Path.Combine(root, orphan!.StorageLocation.Replace('/', Path.DirectorySeparatorChar));
-                                File.Delete(absolute);
+                                File.Delete(TestStorage.FilesOf(root, orphan!.Id)[0]);
 
                                 RehydrationService rehydration = new RehydrationService(driver, stack.Storage);
                                 RehydrationReport verify = await rehydration.RehydrateAsync(RehydrationModeEnum.Verify, ct);

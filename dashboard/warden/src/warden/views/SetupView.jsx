@@ -11,16 +11,26 @@ import { useTranslation } from 'react-i18next';
 
 import { CopyableId } from '@components/CopyButton.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
+import ProtectionFields, { offeredChoices } from '@components/storage/ContainerProtection.jsx';
+import { errorText } from '@utils/storage.js';
+import { nodeMode } from '@utils/valueTypes.js';
 import WardenDataClient from '../api/dataPlaneClient.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import SecretDialog from '../components/SecretDialog.jsx';
 import { useTour } from '../components/Tour.jsx';
 import { pathFor } from '../navigation.js';
+import { offeredPolicies } from '../protection.js';
 
 export const SETUP_STEPS = ['tenant', 'user', 'credential', 'container', 'done'];
 
+const NO_PROTECTION = { PolicyId: null, Volatile: false, Reprotect: false };
+
+/** Refusals of a container's protection policy, which have a text of their own. */
+const POLICY_REFUSALS = ['ProtectionNotAllowed', 'PolicyUnsatisfiable'];
+
 /** The message to show for a failed call: the server's, or a generic one. */
 function messageOf(error, t) {
+  if (POLICY_REFUSALS.includes(error?.errorType)) return errorText(t, error);
   return error?.message || t('warden.setup.failed');
 }
 
@@ -41,6 +51,8 @@ export default function SetupView() {
   const [userForm, setUserForm] = useState({ email: '', password: '', firstName: '', lastName: '', isTenantAdmin: false });
   const [credentialForm, setCredentialForm] = useState({ name: '', userId: '' });
   const [containerForm, setContainerForm] = useState({ name: '' });
+  const [protection, setProtection] = useState(NO_PROTECTION);
+  const [policies, setPolicies] = useState([]);
 
   // A system administrator's selected tenant comes with an id only; read its name for the wizard's text.
   const [selectedName, setSelectedName] = useState(null);
@@ -64,6 +76,23 @@ export default function SetupView() {
     () => (dataUrl && activeTenant ? new WardenDataClient(dataUrl, { getToken, getTenantId: () => activeTenant }) : null),
     [dataUrl, activeTenant, getToken],
   );
+
+  // The policies published to the tenant. Most tenants have none, and then the step asks for the name alone; a node in
+  // Memory mode keeps one copy whatever a policy says.
+  const asksContainer = SETUP_STEPS[step] === 'container';
+  useEffect(() => {
+    setPolicies([]);
+    setProtection(NO_PROTECTION);
+    if (!asksContainer || !dataClient || !activeTenant) return undefined;
+    let alive = true;
+    Promise.all([offeredPolicies(api, activeTenant), dataClient.serverInfo()]).then(
+      ([offered, info]) => alive && nodeMode(info) !== 'Memory' && setPolicies(offered),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [api, asksContainer, dataClient, activeTenant]);
 
   const run = async (action) => {
     setBusy(true);
@@ -128,7 +157,7 @@ export default function SetupView() {
     event.preventDefault();
     void run(async () => {
       if (!dataClient) throw new Error(t('warden.setup.noDataPlane'));
-      await dataClient.createContainer(containerForm.name.trim());
+      await dataClient.createContainer(containerForm.name.trim(), null, null, null, null, null, protection);
       setMade((previous) => ({ ...previous, container: { name: containerForm.name.trim() } }));
     });
   };
@@ -278,6 +307,7 @@ export default function SetupView() {
               <label htmlFor="setup-container-name">{t('warden.fields.name')}</label>
               <input id="setup-container-name" required value={containerForm.name} onChange={(event) => setContainerForm({ name: event.target.value })} />
             </div>
+            {policies.length ? <ProtectionFields idPrefix="setup" choices={offeredChoices(policies)} draft={protection} onChange={setProtection} /> : null}
             <div className="row">
               {back}
               {skip}

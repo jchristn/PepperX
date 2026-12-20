@@ -20,7 +20,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             routes["PUT"] = new List<string>
             {
                 "/v1.0/containers",
-                "/v1.0/containers/{container}/resp-index"
+                "/v1.0/containers/{container}/resp-index",
+                "/v1.0/containers/{container}/protection"
             };
             routes["POST"] = new List<string>
             {
@@ -48,6 +49,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             {
                 case "ContainerCreate":
                 case "ContainerUpdateRespIndex":
+                case "ContainerProtectionUpdate":
                 case "ContainerEnumerate":
                 case "ObjectEnumerate":
                 case "ObjectVersionEnumerate":

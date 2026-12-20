@@ -229,12 +229,14 @@ namespace Test.Shared.Suites
                     Check.True(json.Contains("\"volatile-lru\"", StringComparison.Ordinal), "Redis name in JSON");
                 }),
 
-                Case("T-SET-19", "Disk storage with a PostgreSQL database is Durable mode", () =>
+                Case("T-SET-19", "Distributed storage with a PostgreSQL database is Durable mode, and Disk is refused naming the conversion", () =>
                 {
-                    PepperXSettings s = Pair(StorageDriverTypeEnum.Disk, DatabaseTypeEnum.Postgresql);
+                    PepperXSettings s = Pair(StorageDriverTypeEnum.Distributed, DatabaseTypeEnum.Postgresql);
                     string? error;
                     Check.True(s.ValidateMode(out error), "valid");
                     Check.Equal(ServerModeEnum.Durable, s.GetMode(), "Durable");
+                    Check.False(Pair(StorageDriverTypeEnum.Disk, DatabaseTypeEnum.Postgresql).ValidateMode(out error), "Disk");
+                    Check.True(error!.Contains("convert-storage", StringComparison.Ordinal), "names the conversion: " + error);
                 }),
 
                 Case("T-SET-20", "Memory storage with a Memory database is Memory mode", () =>
@@ -253,9 +255,9 @@ namespace Test.Shared.Suites
                     Check.True(error != null && !error.Contains('\n') && error.Contains("PEPPERX_MODE", StringComparison.Ordinal), "one line naming the fix: " + error);
                 }),
 
-                Case("T-SET-22", "Disk storage with a Memory database is refused", () =>
+                Case("T-SET-22", "Distributed storage with a Memory database is refused", () =>
                 {
-                    PepperXSettings s = Pair(StorageDriverTypeEnum.Disk, DatabaseTypeEnum.Memory);
+                    PepperXSettings s = Pair(StorageDriverTypeEnum.Distributed, DatabaseTypeEnum.Memory);
                     string? error;
                     Check.False(s.Validate(out error), "invalid");
                     Check.True(error != null && error.Contains("Database.Type is Memory", StringComparison.Ordinal), "names both fields: " + error);
@@ -279,7 +281,7 @@ namespace Test.Shared.Suites
                     {
                         PepperXSettings s = Pair(StorageDriverTypeEnum.Memory, DatabaseTypeEnum.Memory);
                         SettingsManager.ApplyEnvironmentOverrides(s);
-                        Check.Equal(StorageDriverTypeEnum.Disk, s.Storage.Driver, "driver");
+                        Check.Equal(StorageDriverTypeEnum.Distributed, s.Storage.Driver, "driver");
                         Check.Equal(DatabaseTypeEnum.Postgresql, s.Database.Type, "database");
                     });
                 }),
@@ -380,13 +382,33 @@ namespace Test.Shared.Suites
                     }
                 }),
 
-                Case("T-SET-33", "A v0.1.4 settings file loads as Durable mode with every new setting at its default", () =>
+                Case("UnreadableFile", "A settings file that does not parse is refused with its name and the place", () =>
+                {
+                    string path = TempFile("{ \"Storage\": { \"Driver\": \"Tape\" } }");
+                    try
+                    {
+                        SettingsManager.Load(path);
+                        throw new Exception("it was accepted");
+                    }
+                    catch (ArgumentException e)
+                    {
+                        Check.True(e.Message.Contains(path, StringComparison.Ordinal) && e.Message.Contains("Storage.Driver", StringComparison.Ordinal), e.Message);
+                    }
+                    finally
+                    {
+                        File.Delete(path);
+                    }
+                }),
+
+                Case("T-SET-33", "A v0.1.4 settings file loads as Durable mode with every new setting at its default, and starts once its driver is Distributed", () =>
                 {
                     string path = TempFile("{ \"Database\": { \"Type\": \"Postgresql\", \"Hostname\": \"db\" }, \"Storage\": { \"Driver\": \"Disk\", \"Disk\": { \"RootDirectory\": \"./data/extents\" }, \"MaxObjectBytes\": 5368709120 }, \"Resp\": { \"Port\": 6379, \"CasRetryCount\": 8 } }");
                     try
                     {
                         PepperXSettings s = SettingsManager.Load(path);
                         string? error;
+                        Check.False(s.Validate(out error), "Disk is refused");
+                        s.Storage.Driver = StorageDriverTypeEnum.Distributed;
                         Check.True(s.Validate(out error), "valid: " + error);
                         Check.Equal(ServerModeEnum.Durable, s.GetMode(), "Durable");
                         Check.Equal(5, s.Storage.StructuredSnapshotDelaySeconds, "snapshot default");
@@ -547,6 +569,48 @@ namespace Test.Shared.Suites
                     using (IMetadataDatabaseDriver owned = MetadataDatabaseDriverFactory.Create(s.Database))
                     {
                         Check.Equal(DatabaseTypeEnum.Memory, owned.DatabaseType, "metadata without a store");
+                    }
+                }),
+
+                Case("FileProblems", "Misspelled names and values out of range in the settings file are named with the value that is used, and the process starts", () =>
+                {
+                    string path = TempFile("{ \"Databse\": { \"Password\": \"hunter2\" }, \"_Note\": 1, \"Rest\": { \"port\": 99999, \"Hostname\": \"127.0.0.1\" }, \"Storage\": { \"Distributed\": { \"RepairConcurrency\": 1000, \"Wibble\": true } }, \"Mcp\": { \"HttpPort\": 8103 } }");
+                    string written = TempFile("{}");
+                    try
+                    {
+                        List<string> problems = new List<string>();
+                        PepperXSettings s = SettingsManager.Load(path, problems);
+                        Check.Equal("Databse in the settings file is not a setting and is ignored. Did you mean Database?"
+                            + "|Rest.port is 99999 in the settings file, which is not allowed. " + s.Rest.Port + " is used."
+                            + "|Storage.Distributed.RepairConcurrency is 1000 in the settings file, which is not allowed. " + s.Storage.Distributed.RepairConcurrency + " is used."
+                            + "|Storage.Distributed.Wibble in the settings file is not a setting and is ignored.", String.Join("|", problems), "problems");
+
+                        File.Delete(written);
+                        SettingsManager.Load(written);
+                        problems.Clear();
+                        SettingsManager.Load(written, problems);
+                        Check.Equal(String.Empty, String.Join("|", problems), "the file with the defaults");
+                    }
+                    finally
+                    {
+                        File.Delete(path);
+                        File.Delete(written);
+                    }
+                }),
+
+                Case("McpHostname", "MCP listens on 127.0.0.1 by default, and PEPPERX_MCP_HOSTNAME changes it", () =>
+                {
+                    string path = TempFile("{ }");
+                    try
+                    {
+                        Check.Equal("127.0.0.1", SettingsManager.Load(path).Mcp.Hostname, "default");
+                        Environment.SetEnvironmentVariable("PEPPERX_MCP_HOSTNAME", "*");
+                        Check.Equal("*", SettingsManager.Load(path).Mcp.Hostname, "variable");
+                    }
+                    finally
+                    {
+                        Environment.SetEnvironmentVariable("PEPPERX_MCP_HOSTNAME", null);
+                        File.Delete(path);
                     }
                 }),
 

@@ -7,8 +7,8 @@ namespace Test.Shared
     using PepperX.Core.Helpers;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
-    using PepperX.Core.Storage.Disk;
     using PepperX.Core.Storage.Format;
+    using Test.Shared.Legacy;
 
     /// <summary>
     /// Helpers for exercising the extent storage layer against a throwaway temporary root.
@@ -97,6 +97,7 @@ namespace Test.Shared
         /// <param name="root">Root directory.</param>
         public static void Cleanup(string root)
         {
+            TestStorage.Release(root);
             try
             {
                 if (Directory.Exists(root)) Directory.Delete(root, true);

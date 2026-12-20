@@ -80,6 +80,8 @@ namespace Test.Shared.Suites.Warden
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/containers/" + c + "/object/restore?key=plans&versionId=null", null, "restore a version of B's object as " + name, ct).ConfigureAwait(false);
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Put, "/v1.0/containers/" + c + "/versioning", "{\"State\":\"Suspended\"}", "change B's versioning as " + name, ct).ConfigureAwait(false);
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Put, "/v1.0/containers/" + c + "/retention", "{\"NoncurrentVersionExpirationDays\":1}", "change B's retention as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/containers/" + c + "/protection", null, "read B's protection as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Put, "/v1.0/containers/" + c + "/protection", "{\"PolicyId\":null}", "change B's protection as " + name, ct).ConfigureAwait(false);
                     await s.AttemptAsync(s.AdminA, "write into B's container as " + name, async () =>
                     {
                         WardenRestReply reply = await h.HttpAsync(HttpMethod.Put, h.RestUrl + "/v1.0/containers/" + c + "/object?key=planted", adminA, new StringContent("x", Encoding.UTF8, "text/plain"), ct).ConfigureAwait(false);
@@ -128,12 +130,20 @@ namespace Test.Shared.Suites.Warden
                 await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/api/request-history", null, "node request history", ct).ConfigureAwait(false);
                 await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/backups", "{\"Name\":\"node\"}", "a node-wide backup", ct).ConfigureAwait(false);
 
+                foreach (string read in new string[] { "/v1.0/admin/cluster", "/v1.0/admin/storage/health", "/v1.0/admin/storage/nodes", "/v1.0/admin/storage/volumes", "/v1.0/admin/storage/policies", "/v1.0/admin/storage/jobs", "/v1.0/admin/storage/orphans", "/v1.0/admin/storage/unreadable", "/v1.0/admin/storage/rebalance/plans" })
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, read, null, "storage administration " + read, ct).ConfigureAwait(false);
+                foreach (string change in new string[] { "nodes/stn_x/drain", "nodes/stn_x/undrain", "nodes/stn_x/retire", "volumes/vol_x/drain", "volumes/vol_x/retire", "policies", "orphans/purge", "rebalance/plans" })
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/admin/storage/" + change, "{}", "storage administration " + change, ct).ConfigureAwait(false);
+
                 // The management API: tenant B's identities and the platform routes.
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/tenants/" + s.B.Id + "/users", null, "list B's users", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Delete, "/v1.0/tenants/" + s.B.Id + "/users/" + s.AdminBUserId, null, "delete B's administrator", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Delete, "/v1.0/tenants/" + s.B.Id + "/users/" + s.AdminBUserId + "/sessions", null, "revoke B's sessions", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/tenants/" + s.B.Id + "/audit", null, "read B's audit", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/tenants/" + s.B.Id + "/containers", null, "list B's containers", ct).ConfigureAwait(false);
+                await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/tenants/" + s.B.Id + "/protection-policies", null, "list B's protection policies", ct).ConfigureAwait(false);
+                await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/protection-policies/pol_default/publication", null, "read who may choose a policy", ct).ConfigureAwait(false);
+                await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Put, "/v1.0/protection-policies/pol_default/publication", "{\"Scope\":\"All\"}", "publish a policy", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/tenants", null, "list tenants", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/audit", null, "read the platform audit", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/settings", null, "read settings", ct).ConfigureAwait(false);
@@ -193,6 +203,7 @@ namespace Test.Shared.Suites.Warden
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/multipart-uploads?key=v", null, "viewer starts a multipart upload", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/containers/open/tags", "{\"team\":\"v\"}", "viewer tags a container", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/containers/open/resp-index", "{\"Index\":9}", "viewer maps a RESP index", ct).ConfigureAwait(false);
+            await RestAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/containers/open/protection", "{\"PolicyId\":null}", "viewer changes a container's protection", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/backups", "{\"Name\":\"v\",\"Container\":\"open\"}", "viewer backs up a container", ct).ConfigureAwait(false);
             await ManagementAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/tenants/" + s.A.Id + "/users", "{\"FirstName\":\"V\",\"LastName\":\"W\",\"Email\":\"vw@a.example\",\"Password\":\"correct horse battery\"}", "viewer creates a user", ct).ConfigureAwait(false);
         }
@@ -324,6 +335,8 @@ namespace Test.Shared.Suites.Warden
                 calls.Add(Ws(s.AdminA, "permanently delete a version of B's object as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"ObjectDelete\",\"Container\":\"" + name + "\",\"Key\":\"plans\",\"VersionId\":\"null\"}"));
                 calls.Add(Ws(s.AdminA, "restore a version of B's object as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"ObjectVersionRestore\",\"Container\":\"" + name + "\",\"Key\":\"plans\",\"VersionId\":\"null\"}"));
                 calls.Add(Ws(s.AdminA, "read B's versioning as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"ContainerVersioningRead\",\"Container\":\"" + name + "\"}"));
+                calls.Add(Ws(s.AdminA, "read B's protection as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"ContainerProtectionRead\",\"Container\":\"" + name + "\"}"));
+                calls.Add(Ws(s.AdminA, "change B's protection as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"ContainerProtectionUpdate\",\"Container\":\"" + name + "\",\"Body\":{\"PolicyId\":null}}"));
                 calls.Add(Ws(s.AdminA, "read B's object as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"ObjectRead\",\"Container\":\"" + name + "\",\"Key\":\"plans\"}"));
                 calls.Add(Ws(s.AdminA, "write into B's container as " + name, WsWrite(name, "planted")));
                 calls.Add(Ws(s.AdminA, "enumerate B's objects as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"ObjectEnumerate\",\"Container\":\"" + name + "\",\"Body\":{}}"));
@@ -338,6 +351,21 @@ namespace Test.Shared.Suites.Warden
             calls.Add(Ws(s.AdminA, "delete B's backup", "{\"RequestId\":\"$id\",\"Operation\":\"BackupDelete\",\"Key\":\"" + WardenBreachScenario.ForeignBackupId + "\"}"));
             calls.Add(Ws(s.AdminA, "restore B's backup", "{\"RequestId\":\"$id\",\"Operation\":\"BackupRestore\",\"Key\":\"" + WardenBreachScenario.ForeignBackupId + "\",\"Body\":{\"TargetContainer\":\"open\"}}"));
             calls.Add(Ws(s.AdminA, "node stats", "{\"RequestId\":\"$id\",\"Operation\":\"AdminStats\"}"));
+            calls.Add(Ws(s.AdminA, "storage administration AdminCluster", "{\"RequestId\":\"$id\",\"Operation\":\"AdminCluster\"}"));
+            calls.Add(Ws(s.AdminA, "storage administration StorageHealth", "{\"RequestId\":\"$id\",\"Operation\":\"StorageHealth\"}"));
+            calls.Add(Ws(s.AdminA, "storage administration StorageNodeList", "{\"RequestId\":\"$id\",\"Operation\":\"StorageNodeList\"}"));
+            calls.Add(Ws(s.AdminA, "storage administration StorageVolumeList", "{\"RequestId\":\"$id\",\"Operation\":\"StorageVolumeList\"}"));
+            calls.Add(Ws(s.AdminA, "storage administration ProtectionPolicyList", "{\"RequestId\":\"$id\",\"Operation\":\"ProtectionPolicyList\"}"));
+            calls.Add(Ws(s.AdminA, "storage administration StorageJobList", "{\"RequestId\":\"$id\",\"Operation\":\"StorageJobList\"}"));
+            calls.Add(Ws(s.AdminA, "storage administration UnreadableObjectList", "{\"RequestId\":\"$id\",\"Operation\":\"UnreadableObjectList\"}"));
+            calls.Add(Ws(s.AdminA, "storage administration OrphanShardList", "{\"RequestId\":\"$id\",\"Operation\":\"OrphanShardList\"}"));
+            calls.Add(Ws(s.AdminA, "storage administration RebalancePlanList", "{\"RequestId\":\"$id\",\"Operation\":\"RebalancePlanList\"}"));
+            calls.Add(Ws(s.AdminA, "storage administration StorageNodeDrain", "{\"RequestId\":\"$id\",\"Operation\":\"StorageNodeDrain\",\"Key\":\"stn_x\",\"Body\":{}}"));
+            calls.Add(Ws(s.AdminA, "storage administration StorageNodeUndrain", "{\"RequestId\":\"$id\",\"Operation\":\"StorageNodeUndrain\",\"Key\":\"stn_x\",\"Body\":{}}"));
+            calls.Add(Ws(s.AdminA, "storage administration StorageNodeRetire", "{\"RequestId\":\"$id\",\"Operation\":\"StorageNodeRetire\",\"Key\":\"stn_x\",\"Body\":{}}"));
+            calls.Add(Ws(s.AdminA, "storage administration StorageVolumeDrain", "{\"RequestId\":\"$id\",\"Operation\":\"StorageVolumeDrain\",\"Key\":\"stn_x\",\"Body\":{}}"));
+            calls.Add(Ws(s.AdminA, "storage administration StorageVolumeRetire", "{\"RequestId\":\"$id\",\"Operation\":\"StorageVolumeRetire\",\"Key\":\"stn_x\",\"Body\":{}}"));
+            calls.Add(Ws(s.AdminA, "storage administration ProtectionPolicyCreate", "{\"RequestId\":\"$id\",\"Operation\":\"ProtectionPolicyCreate\",\"Body\":{\"Name\":\"mine\",\"Copies\":1}}"));
             calls.Add(Ws(s.AdminA, "node list", "{\"RequestId\":\"$id\",\"Operation\":\"AdminNodes\"}"));
             calls.Add(Ws(s.AdminA, "node memory", "{\"RequestId\":\"$id\",\"Operation\":\"Memory\"}"));
             calls.Add(Ws(s.AdminA, "node memory top keys", "{\"RequestId\":\"$id\",\"Operation\":\"MemoryTopKeys\"}"));
@@ -349,6 +377,7 @@ namespace Test.Shared.Suites.Warden
             calls.Add(Ws(s.ViewerA, "viewer creates a container", "{\"RequestId\":\"$id\",\"Operation\":\"ContainerCreate\",\"Body\":{\"Name\":\"viewerbox\"}}"));
             calls.Add(Ws(s.ViewerA, "viewer deletes a container", "{\"RequestId\":\"$id\",\"Operation\":\"ContainerDelete\",\"Container\":\"open\"}"));
             calls.Add(Ws(s.ViewerA, "viewer tags a container", "{\"RequestId\":\"$id\",\"Operation\":\"ContainerUpdateTags\",\"Container\":\"open\",\"Body\":{\"team\":\"v\"}}"));
+            calls.Add(Ws(s.ViewerA, "viewer changes a container's protection", "{\"RequestId\":\"$id\",\"Operation\":\"ContainerProtectionUpdate\",\"Container\":\"open\",\"Body\":{\"PolicyId\":null}}"));
             calls.Add(Ws(s.ViewerA, "viewer runs SET", "{\"RequestId\":\"$id\",\"Operation\":\"Command\",\"Container\":\"open\",\"Key\":\"k\",\"Body\":{\"Command\":\"SET\",\"Arguments\":[\"v\"]}}"));
             calls.Add(Ws(s.ViewerA, "viewer runs a writing transaction", "{\"RequestId\":\"$id\",\"Operation\":\"Transaction\",\"Container\":\"open\",\"Body\":{\"Commands\":[{\"Command\":\"SET\",\"Key\":\"k\",\"Arguments\":[\"v\"]}]}}"));
             calls.Add(Ws(s.ViewerA, "viewer updates metadata", "{\"RequestId\":\"$id\",\"Operation\":\"ObjectUpdateMetadata\",\"Container\":\"open\",\"Key\":\"k\",\"Body\":{\"ContentType\":\"text/html\"}}"));
@@ -510,6 +539,9 @@ namespace Test.Shared.Suites.Warden
             calls.Add(Mcp(s.AdminA, "delete B's backup", "pepperx_backup_delete", "{\"backupId\":\"" + WardenBreachScenario.ForeignBackupId + "\"}"));
             calls.Add(Mcp(s.AdminA, "restore B's backup", "pepperx_backup_restore", "{\"backupId\":\"" + WardenBreachScenario.ForeignBackupId + "\",\"targetContainer\":\"open\"}"));
             calls.Add(Mcp(s.AdminA, "node stats", "pepperx_stats", "{}"));
+            calls.Add(Mcp(s.AdminA, "storage administration pepperx_storage_health", "pepperx_storage_health", "{}"));
+            calls.Add(Mcp(s.AdminA, "storage administration pepperx_storage_job_list", "pepperx_storage_job_list", "{}"));
+            calls.Add(Mcp(s.AdminA, "storage administration pepperx_storage_policy_list", "pepperx_storage_policy_list", "{}"));
             calls.Add(Mcp(s.AdminA, "node list", "pepperx_nodes", "{}"));
             calls.Add(Mcp(s.AdminA, "node memory", "pepperx_memory_stats", "{}"));
             calls.Add(Mcp(s.AdminA, "node memory top keys", "pepperx_memory_top_keys", "{}"));

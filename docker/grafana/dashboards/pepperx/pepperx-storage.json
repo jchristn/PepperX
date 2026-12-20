@@ -89,7 +89,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * sum(pepperx_storage_capacity_used_bytes) / clamp_min(sum(pepperx_storage_capacity_total_bytes),1)",
+          "expr": "100 * max(pepperx_storage_capacity_used_bytes) / clamp_min(max(pepperx_storage_capacity_total_bytes),1)",
           "legendFormat": "used %"
         }
       ],
@@ -155,7 +155,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(pepperx_storage_capacity_total_bytes)",
+          "expr": "max(pepperx_storage_capacity_total_bytes)",
           "legendFormat": "total"
         }
       ],
@@ -213,7 +213,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(pepperx_storage_capacity_used_bytes)",
+          "expr": "max(pepperx_storage_capacity_used_bytes)",
           "legendFormat": "used"
         }
       ],
@@ -271,7 +271,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(pepperx_storage_capacity_free_bytes)",
+          "expr": "max(pepperx_storage_capacity_free_bytes)",
           "legendFormat": "free"
         }
       ],
@@ -518,7 +518,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(pepperx_storage_capacity_used_bytes)",
+          "expr": "max(pepperx_storage_capacity_used_bytes)",
           "legendFormat": "used"
         },
         {
@@ -527,7 +527,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(pepperx_storage_capacity_free_bytes)",
+          "expr": "max(pepperx_storage_capacity_free_bytes)",
           "legendFormat": "free"
         },
         {
@@ -536,7 +536,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(pepperx_storage_capacity_total_bytes)",
+          "expr": "max(pepperx_storage_capacity_total_bytes)",
           "legendFormat": "total"
         }
       ],
@@ -826,6 +826,281 @@
           "url": "/d/pepperx-data-types?${__url_time_range}&${instance:queryparam}"
         }
       ]
+    },
+    {
+      "id": 14,
+      "type": "row",
+      "title": "Distributed writes and reads",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 27
+      },
+      "panels": []
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Where a write spends its time (p95)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 28
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, pepperx_stage) (rate(pepperx_storage_write_stage_duration_bucket{service_instance_id=~\"$instance\"}[$__rate_interval])))",
+          "legendFormat": "{{pepperx_stage}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisPlacement": "auto",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "plan chooses volumes, encode computes parity, shards sends them, finish waits until a quorum is durable."
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Writes by outcome",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 28
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (pepperx_outcome) (rate(pepperx_storage_writes{service_instance_id=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{pepperx_outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisPlacement": "auto",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "degraded: enough shards for the policy, but not all. Repair adds the rest. refused: too few."
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Reads that needed another shard",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 36
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (pepperx_reason) (rate(pepperx_storage_read_failovers{service_instance_id=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{pepperx_reason}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (pepperx_outcome) (rate(pepperx_storage_read_hedges{service_instance_id=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "hedged, {{pepperx_outcome}} was faster"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(pepperx_storage_write_retries{service_instance_id=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "shards written elsewhere"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisPlacement": "auto",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": ""
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Stripes rebuilt for readers (p95)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 36
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(pepperx_storage_read_decode_duration_bucket{service_instance_id=~\"$instance\"}[$__rate_interval])))",
+          "legendFormat": "p95"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisPlacement": "auto",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": ""
     }
   ]
 }

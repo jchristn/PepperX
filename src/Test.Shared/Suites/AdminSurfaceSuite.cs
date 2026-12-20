@@ -357,6 +357,37 @@ namespace Test.Shared.Suites
                     }
                 }),
 
+                Case("T-API-62", "Settings PUT changes distributed storage live in Durable mode, and hides the cluster key", skip, async ct =>
+                {
+                    await using (RestTestServer server = await StartAsync(null, ct))
+                    {
+                        JsonElement after = await SendJsonAsync(server, HttpMethod.Put, "/v1.0/admin/settings",
+                            "{\"DistributedRepairConcurrency\":9,\"DistributedRunBackgroundJobs\":false,\"DistributedScrubIntervalHours\":24,\"DistributedStorageNodeSuspectAfterSeconds\":20}", 200, ct);
+                        List<string> names = Names(after.GetProperty(IsMemory() ? "RestartRequired" : "AppliedLive"));
+                        foreach (string name in new string[] { "RepairConcurrency", "RunBackgroundJobs", "InProcessStorageNode.Scrub.IntervalHours", "StorageNodeSuspectAfterSeconds" })
+                            Check.True(names.Contains("Storage.Distributed." + name), name);
+                        JsonElement block = (await GetJsonAsync(server, "/v1.0/admin/settings", 200, ct)).GetProperty("Distributed");
+                        Check.Equal(9, block.GetProperty("RepairConcurrency").GetInt32(), "concurrency");
+                        Check.Equal(24, block.GetProperty("ScrubIntervalHours").GetInt32(), "interval");
+                        Check.False(block.GetProperty("RunBackgroundJobs").GetBoolean(), "jobs");
+                        Check.False(block.TryGetProperty("ClusterKey", out _), "no key");
+                        foreach (KeyValuePair<string, string> pair in new Dictionary<string, string>
+                        {
+                            { "DistributedRepairConcurrency", "0" },
+                            { "DistributedHedgeAfterMs", "10001" },
+                            { "DistributedRepairBytesPerSecond", "1" },
+                            { "DistributedScrubBytesPerSecond", "1" },
+                            { "DistributedStorageNodeDownAfterSeconds", "20" },
+                            { "DistributedSeeds", "[\"storage-1:99999\"]" }
+                        })
+                        {
+                            await ExpectErrorAsync(server, HttpMethod.Put, "/v1.0/admin/settings", "{\"" + pair.Key + "\":" + pair.Value + "}", 400, "BadRequest", pair.Key, ct);
+                        }
+                        JsonElement error = await SendJsonAsync(server, HttpMethod.Put, "/v1.0/admin/settings", "{\"DistributedSeeds\":[\"storage-1\"]}", 400, ct);
+                        Check.True(error.GetProperty("Message").GetString()!.Contains("ClusterKey", StringComparison.Ordinal), "seeds need a key");
+                    }
+                }),
+
                 Case("T-API-22", "A settings PUT is saved to the settings file", skip, async ct =>
                 {
                     await using (RestTestServer server = await StartAsync(null, ct))

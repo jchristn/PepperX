@@ -22,7 +22,7 @@ namespace PepperX.Server.Api.Rest
     {
         #region Private-Members
 
-        private static readonly PepperXSerializer _Serializer = new PepperXSerializer();
+        private static readonly PepperXSerializer _Serializer = new PepperXSerializer(true);
 
         #endregion
 
@@ -65,7 +65,8 @@ namespace PepperX.Server.Api.Rest
                     request.Http.Response.Headers.Add(ObjectVersions.DeleteMarkerHeader, "true");
                     request.Http.Response.Headers.Add(ObjectVersions.VersionIdHeader, version.VersionId);
                 }
-                return new ApiErrorResponse(ex.ErrorType, ex.Message, ex.StatusCode);
+                if (ex is StorageUnavailableException) request.Http.Response.Headers.Add("Retry-After", "5");
+                return new ApiErrorResponse(ex.ErrorType, MessageOf(ex), ex.StatusCode) { Context = ex.Context };
             }
             catch (NotSupportedException ex)
             {
@@ -101,6 +102,18 @@ namespace PepperX.Server.Api.Rest
             {
                 activity?.Dispose();
             }
+        }
+
+        /// <summary>
+        /// Message of an error for a client that knows its container by name.
+        /// </summary>
+        /// <param name="ex">Error.</param>
+        /// <returns>Message.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="ex"/> is null.</exception>
+        public static string MessageOf(PepperXException ex)
+        {
+            ArgumentNullException.ThrowIfNull(ex);
+            return ex is StorageUnavailableException unavailable ? unavailable.MessageWithContainer : ex.Message;
         }
 
         /// <summary>

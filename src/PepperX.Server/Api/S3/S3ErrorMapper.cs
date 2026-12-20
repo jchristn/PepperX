@@ -18,6 +18,11 @@ namespace PepperX.Server.Api.S3
         public const string InvalidPartMessage = "One or more of the specified parts could not be found.  The part may not have been uploaded, or the specified entity tag may not match the part's entity tag.";
 
         /// <summary>
+        /// Message when too few storage nodes answer.
+        /// </summary>
+        public const string StorageUnavailableMessage = "Storage is not available at the moment. Please try again.";
+
+        /// <summary>
         /// Amazon S3's message for <c>409 ConditionalRequestConflict</c> (S13).
         /// </summary>
         public const string ConditionalConflictMessage = "A conflicting operation occurred. If using PutObject you can retry the request. If using multipart upload you should initiate another CreateMultipartUpload request and re-upload each part.";
@@ -112,6 +117,14 @@ namespace PepperX.Server.Api.S3
                 return new S3Exception(limit);
             }
 
+            // The library's text for this code asks for fewer requests, which would not help.
+            if (ex is StorageUnavailableException)
+            {
+                Error unavailable = new Error(ErrorCode.ServiceUnavailable, S3KeyRules.XmlSafe(key));
+                unavailable.Message = StorageUnavailableMessage;
+                return new S3Exception(unavailable);
+            }
+
             ErrorCode code = ErrorCode.InternalError;
 
             if (ex is ContainerNotFoundException) code = ErrorCode.NoSuchBucket;
@@ -141,6 +154,8 @@ namespace PepperX.Server.Api.S3
                     ApiErrorEnum.BadRequest => ErrorCode.InvalidArgument,
                     ApiErrorEnum.TooLarge => ErrorCode.EntityTooLarge,
                     ApiErrorEnum.InsufficientStorage => ErrorCode.SlowDown,
+                    ApiErrorEnum.StorageUnavailable => ErrorCode.ServiceUnavailable,
+                    ApiErrorEnum.PolicyUnsatisfiable => ErrorCode.InvalidArgument,
                     ApiErrorEnum.InvalidValueEnvelope => ErrorCode.InvalidArgument,
                     ApiErrorEnum.CommandError => ErrorCode.InvalidArgument,
                     _ => ErrorCode.InternalError

@@ -56,6 +56,8 @@ export function collectReferences(texts) {
     for (const match of text.matchAll(/['"`]([A-Za-z][\w-]*(?:\.[\w-]+)+)['"`]/g)) literals.add(match[1]);
     for (const match of text.matchAll(/`([A-Za-z][\w-]*\.[\w.-]*)\$\{/g)) prefixes.add(match[1]);
     for (const match of text.matchAll(/['"]([A-Za-z][\w-]*\.[\w.-]*)['"]\s*\+/g)) prefixes.add(match[1]);
+    // `wireText(t, 'cluster.backendName', value)` (utils/storage.js) appends the value of the API to the prefix.
+    for (const match of text.matchAll(/\bwireText\(\s*t,\s*['"]([\w.-]+)['"]/g)) prefixes.add(`${match[1]}.`);
   }
   return { literals, prefixes };
 }

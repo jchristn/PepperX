@@ -29,7 +29,7 @@ namespace PepperX.Server.Api.Rest
         private readonly PepperXSettings _Settings;
         private readonly string _NodeId;
         private readonly LoggingModule _Logging;
-        private readonly PepperXSerializer _Serializer = new PepperXSerializer();
+        private readonly PepperXSerializer _Serializer = new PepperXSerializer(true);
         private readonly string _Header = "[AdminRoutes] ";
         private readonly ServerModeEnum _Mode;
         private readonly MemoryStore? _MemoryStore;
@@ -48,6 +48,11 @@ namespace PepperX.Server.Api.Rest
         /// Settings update service (M13-04). When null, one is created over the node settings on first use.
         /// </summary>
         public SettingsUpdateService? SettingsUpdates { get; set; } = null;
+
+        /// <summary>
+        /// Settings with one value for the whole cluster. Null in Memory mode.
+        /// </summary>
+        public ClusterSettingsService? ClusterWideSettings { get; set; } = null;
 
         /// <summary>
         /// Memory surface (M13-03). When null, one is created over the Memory store (or none) on first use.
@@ -153,10 +158,24 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(200, DataTypeOpenApi.Json("Settings", "ServerSettingsResponse")));
 
             server.Put<UpdateSettingsRequest>("/v1.0/admin/settings", UpdateSettingsAsync, openApi => openApi
-                .WithTag("Admin").WithDescription("Apply a partial settings update and save it to the settings file. AppliedLive lists the settings that took effect at once (eviction policy, memory limit and sampling, active expiry, keyspace notification flags, snapshot delay, structured-value caps); RestartRequired lists the ones that apply at the next start. A change of Mode carries a data-loss warning (D14). Out-of-range values are refused with 400 naming the field.")
+                .WithTag("Admin").WithDescription("Apply a partial settings update and save it to the settings file. AppliedLive lists the settings that took effect at once (eviction policy, memory limit and sampling, active expiry, keyspace notification flags, snapshot delay, structured-value caps); RestartRequired lists the ones that apply at the next start. A change of Mode carries a data-loss warning (D14). Out-of-range values are refused with 400 naming the field. With scope=cluster the settings get one value for the whole cluster: every controller uses them at once, when it starts, and when it returns, and the answer lists the controllers under Cluster. One controller alone cannot change such a setting (409) until it is released.")
+                .WithParameter(OpenApiParameterMetadata.Query("scope", "controller (default): this controller only. cluster: every controller", false))
                 .WithRequestBody(AdminOpenApi.Body("UpdateSettingsRequest", "Settings update; every field optional"))
                 .WithResponse(200, DataTypeOpenApi.Json("Settings after the update", "ServerSettingsResponse"))
-                .WithResponse(400, DataTypeOpenApi.Error("A field is out of range or invalid (BadRequest)")));
+                .WithResponse(400, DataTypeOpenApi.Error("A field is out of range or invalid, or scope is (BadRequest)"))
+                .WithResponse(409, DataTypeOpenApi.Error("A field is set for the whole cluster (Conflict), or scope=cluster in Memory mode (NotSupportedInMode)")));
+
+            server.Get("/v1.0/admin/settings/cluster", ClusterSettingsAsync, openApi => openApi
+                .WithTag("Admin").WithDescription("The settings that have one value for the whole cluster, and which controllers use them: Applied, Pending, Failed with the reason, or Offline. RestartRequired lists what a controller uses only after its next start. StorageNodes shows the separate storage nodes when the interval or the speed of scrubbing is set.")
+                .WithResponse(200, DataTypeOpenApi.Json("Settings of the cluster", "ClusterSettingsResponse"))
+                .WithResponse(409, DataTypeOpenApi.Error("Memory mode (NotSupportedInMode)")));
+
+            server.Delete("/v1.0/admin/settings/cluster/{name}", ReleaseSettingAsync, openApi => openApi
+                .WithTag("Admin").WithDescription("Release a setting, so that each controller can have its own value again. Each keeps the value that it has until it is changed there.")
+                .WithParameter(OpenApiParameterMetadata.Path("name", "Name of the setting, as PUT /v1.0/admin/settings spells it"))
+                .WithResponse(200, DataTypeOpenApi.Json("Settings that the cluster still has", "ClusterSettingsResponse"))
+                .WithResponse(404, DataTypeOpenApi.Error("The setting is not set for the whole cluster (NotFound)"))
+                .WithResponse(409, DataTypeOpenApi.Error("Memory mode (NotSupportedInMode)")));
 
             server.Get("/v1.0/admin/settings/raw", RawSettingsAsync, openApi => openApi
                 .WithTag("Admin").WithDescription("The complete settings file, every field, for full editing. Includes credentials -- there is no authentication on this node. Request history never captures this body.")
@@ -166,7 +185,8 @@ namespace PepperX.Server.Api.Rest
                 .WithTag("Admin").WithDescription("Replace the entire settings file. The body is a complete settings document. Changes take effect after a restart. Request history never captures this body.")
                 .WithRequestBody(OpenApiRequestBodyMetadata.Json(null, "Complete settings document", true))
                 .WithResponse(200, OpenApiResponseMetadata.Create("Saved"))
-                .WithResponse(400, DataTypeOpenApi.Error("The body is empty or not a settings document (BadRequest)")));
+                .WithResponse(400, DataTypeOpenApi.Error("The body is empty or not a settings document (BadRequest)"))
+                .WithResponse(409, DataTypeOpenApi.Error("It changes a setting that is set for the whole cluster (Conflict)")));
 
             server.Post("/v1.0/admin/restart", RestartAsync, openApi => openApi
                 .WithTag("Admin").WithDescription("Exit the process so a container restart policy brings it back up on the current settings file. No effect when not run under such a policy. A Memory-mode node keeps nothing across a restart, so it requires ?confirmDataLoss=true and otherwise answers 409 DataLossConfirmationRequired with the keys and bytes it would discard (D14).")
@@ -275,11 +295,29 @@ namespace PepperX.Server.Api.Rest
 
         private Task<object> UpdateSettingsAsync(ApiRequest request)
         {
-            return RouteHelpers.HandleAsync(request, () =>
+            return RouteHelpers.HandleAsync(request, async () =>
             {
                 UpdateSettingsRequest body = request.GetData<UpdateSettingsRequest>() ?? new UpdateSettingsRequest();
-                return Task.FromResult<object>(Updates().Apply(body));
+                string scope = RouteHelpers.OptionalQuery(request, "scope") ?? "controller";
+                if (String.Equals(scope, "cluster", StringComparison.OrdinalIgnoreCase)) return await ClusterWide().UpdateAsync(body, request.CancellationToken).ConfigureAwait(false);
+                if (!String.Equals(scope, "controller", StringComparison.OrdinalIgnoreCase)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "scope must be controller (this controller only) or cluster (every controller).");
+                return Updates().Apply(body);
             });
+        }
+
+        private ClusterSettingsService ClusterWide()
+        {
+            return ClusterWideSettings ?? throw new NotSupportedInModeException(_Mode, "Settings for the whole cluster are not supported in Memory mode: such a server works alone. Leave out scope=cluster.");
+        }
+
+        private Task<object> ClusterSettingsAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () => await ClusterWide().ReadAsync(request.CancellationToken).ConfigureAwait(false));
+        }
+
+        private Task<object> ReleaseSettingAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () => await ClusterWide().ReleaseAsync(request.Parameters["name"] ?? String.Empty, request.CancellationToken).ConfigureAwait(false));
         }
 
         private Task<object> RawSettingsAsync(ApiRequest request)
@@ -327,6 +365,7 @@ namespace PepperX.Server.Api.Rest
                 }
 
                 string path = SettingsManager.ResolveSettingsPath();
+                Updates().CheckFile(incoming);
                 SettingsManager.Save(incoming, path);
                 _Logging.Info(_Header + "full settings document persisted to " + path + " (restart required to apply)");
 

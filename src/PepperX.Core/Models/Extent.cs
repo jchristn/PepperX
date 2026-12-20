@@ -119,9 +119,9 @@ namespace PepperX.Core.Models
         public string? ContentType { get; set; } = null;
 
         /// <summary>
-        /// Storage driver that holds the payload. Default <see cref="StorageDriverTypeEnum.Disk"/>.
+        /// Storage driver that holds the payload. Default <see cref="StorageDriverTypeEnum.Distributed"/>.
         /// </summary>
-        public StorageDriverTypeEnum StorageDriver { get; set; } = StorageDriverTypeEnum.Disk;
+        public StorageDriverTypeEnum StorageDriver { get; set; } = StorageDriverTypeEnum.Distributed;
 
         /// <summary>
         /// Driver-relative location of the payload. Never null or empty for a persisted extent.

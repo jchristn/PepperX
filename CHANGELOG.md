@@ -4,6 +4,80 @@ All notable changes to PepperX are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-20
+
+Durable mode gets a storage backend of its own. Objects are kept on **storage nodes**, as copies or with erasure coding, instead of as
+files in one directory that every server shares. A disk or a machine can fail without losing data, and the server processes, now called
+**controllers**, need no shared file system. A single server still works without any storage node beside it. `docs/STORAGE.md` describes it all.
+
+**Upgrading needs an offline conversion.** Servers with this change do not start on data of 0.4.0 or earlier. See the upgrade notes.
+
+### Upgrade notes
+
+- **Convert the data.** Stop every node, wait a minute, and run `dotnet PepperX.Server.dll convert-storage`. It copies every extent from the old
+  `.pxe` files to the storage nodes, with their default protection policy, and checks each one. It can be stopped and run again, `--verify-only` changes nothing,
+  and the old files stay until `--delete-old-files`. There has to be room for both. The steps, also for the Docker stack, are in
+  `docs/OPERATIONS.md`, "Converting the storage of 0.4.0 or earlier".
+- **Copy the database and the extent volume before that.** Migrations run at the first start, and there is no downgrade.
+- **Decide on storage nodes.** More than one server needs separate storage nodes (`jchristn77/pepperx-storage`), `Storage.Distributed.Seeds`, and a cluster key. One
+  server keeps the data itself in `./data/storage`, as a single copy, and can move to separate storage nodes later without copying.
+- **`Storage.Driver` `Disk` is refused**, with a message that names the command. Set it to `Distributed`, which is the default now, or remove it.
+  `Storage.Disk.RootDirectory` (`PEPPERX_STORAGE_ROOT`) only tells the conversion where the old files are.
+- **The Docker stack has changed.** `docker/compose.yaml` has three controllers and six storage nodes, and no volume `extent-data`. A single Durable node
+  has its own file, `docker/compose.single.yaml`. Change `PEPPERX_STORAGE_CLUSTER_KEY` before you keep anything in it.
+- **Free space means something else.** The capacity figures in `GET /v1.0/admin/stats`, the metrics, and analytics are what clients can store after copies or
+  parity. The space of the disks is in fields of its own. `DiskTotalBytes` and `DiskFreeBytes` in analytics are one series for the cluster, not one for each node.
+- Memory mode has nothing to convert.
+
+### Added
+
+- **Storage nodes**, a process and an image of their own. Each keeps shards on one or more volumes, flushes them before it answers, and checks all of them
+  regularly. Requests from controllers are signed with a cluster key, which can be changed without a failed request, and can use TLS. `docs/STORAGE_NODE_API.md`
+  describes the protocol.
+- **Protection policies**: two or more copies, or erasure coding with 2 to 16 data and 1 to 4 parity shards, across hosts, racks, or zones. One is the default, and
+  containers can have their own. `Reprotect` rewrites stored objects after a change. A container marked `Volatile` may be kept in RAM by storage nodes that do so; no other data ever is.
+- **Repair without an operator.** A read that meets a damaged or missing shard goes on with another one. Damaged shards are replaced, and the shards of a storage node that stays away for
+  10 minutes are rebuilt on others. Repair pauses while more than half of the storage nodes are down.
+- **Storage administration** over REST, WebSockets, and MCP, and in the SDKs: storage nodes, volumes, policies, jobs, drains, retiring, rebalance plans, a health answer in plain words, and one
+  list of all processes (`GET /v1.0/admin/cluster`). What would lose data needs `confirmDataLoss`.
+- **Objects that cannot be read** are listed by name (`GET /v1.0/admin/storage/unreadable`), and the list says which of them cannot return.
+- **Files without a database record** are counted and listed. Nothing deletes them but an operator's purge.
+- **Settings for the whole cluster.** `PUT /v1.0/admin/settings?scope=cluster` gives settings one value for every controller: they use it at once, and when they start or join later. The
+  interval and the speed of scrubbing reach separate storage nodes as well. `GET /v1.0/admin/settings/cluster` shows who uses them, and `DELETE /v1.0/admin/settings/cluster/{name}` releases
+  one. Until then one controller alone cannot change it (`409`). `LogMinimumSeverity` now applies without a restart.
+- **Faster small writes.** On Linux (ext4, XFS, Btrfs) storage nodes flush small shards through a journal, and on macOS one flush answers for all writes that wait. 1 KiB writes with three copies
+  were about 1.6 times as fast on Linux and 2 to 5 times on macOS in short checks. Nothing is confirmed before it is on the disk. `SmallWriteJournal` switches the journal off.
+- **Shorter pauses when a storage node vanishes.** With no spare storage node, every write waited 3 seconds for it until it counted as `Suspect`. Now only the first writes do, and again every few seconds.
+- **Cluster and Storage pages in the dashboard**, in six languages: health, storage nodes, volumes, policies, jobs, rebalancing, and the protection of each container.
+- **Policies for tenants** in PepperX.Warden: a system administrator publishes policies, and tenants choose among them for their containers.
+- **Metrics, Grafana dashboards, and alerts** for storage nodes, repair, and protection.
+- `convert-storage`, as above.
+
+### Changed
+
+- An object whose data cannot be read at the moment is `503 StorageUnavailable`, never `404`. Over S3 it is `503 ServiceUnavailable`.
+- Every read checks the CRC32C of what it returns. Large reads of a single node from the page cache were 17 to 19% slower than before in a short check. 1 MiB writes were
+  faster. `docs/STORAGE.md`, "Performance checks", has the results, including the targets that were missed.
+- Backups write their export to the storage nodes. `ExportLocation` is `backups/<backup id>`.
+- **Misspelled names are refused** with `400` in `PUT /v1.0/admin/settings` and the storage routes, instead of being ignored. A WebSocket message without `Operation` is also `400`;
+  it used to be answered like `Health`.
+- **MCP listens on `127.0.0.1` by default**, not on `localhost`, which on macOS could be the IPv6 address only. A settings file that says `localhost` keeps it. `PEPPERX_MCP_HOSTNAME` sets it.
+- JSON in REST answers carries apostrophes and letters outside ASCII as they are, not as `\u0027`. Both forms mean the same to a JSON parser.
+- A controller or storage node logs a warning at the start for each name in its settings file that is not a setting, and for each number out of range, with the value that it uses instead.
+- Watson 8.1.2. It no longer closes a connection after a request body that was read as a stream (8.1.1): in short checks on one machine, 1 KiB uploads over REST were about 20%
+  faster and 1 MiB uploads 5 to 10%. It fixes HTTP/1.1 request smuggling through trailer fields and through a `Transfer-Encoding` that does not end in `chunked`, which mattered
+  behind a proxy or load balancer. And a stopped node, controller, or Warden no longer answers on a connection that a client kept open, so a node that is taken out is out at once.
+- Documents say controller for a server process. The API, the settings, and the database table still say node.
+
+### Fixed
+
+- Snapshots of hashes, lists, sets, sorted sets, and streams could wait for each other for a database connection until every request that needed one timed out. It took a small
+  `Database.MaxPoolSize` or a pool that was nearly used up. The claims of the snapshot writer have connections of their own now.
+
+### Removed
+
+- The shared extent directory of Durable mode. Only `convert-storage` reads it.
+
 ## [0.4.0] - 2026-12-18
 
 PepperX 0.4.0 adds **Lua scripting and functions** (`EVAL`, `EVALSHA`, `SCRIPT`, `FCALL`, `FUNCTION`) over RESP, in
@@ -2243,6 +2317,7 @@ All five share one namespace: an object written over any protocol is readable ov
 PepperX is unauthenticated by design. It is backend infrastructure meant to sit behind a service
 that performs its own access control. See [Security](README.md#security) before deploying.
 
+[0.5.0]: https://github.com/jchristn/PepperX/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jchristn/PepperX/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jchristn/PepperX/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jchristn/PepperX/compare/v0.1.4...v0.2.0

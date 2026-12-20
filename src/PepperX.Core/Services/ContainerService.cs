@@ -31,6 +31,16 @@ namespace PepperX.Core.Services
         /// </summary>
         public event Action<string?>? MappingChanged;
 
+        /// <summary>
+        /// Checks that the protection of a new container exists and fits the storage nodes, or null when the node sets no protection.
+        /// </summary>
+        public Func<Container, CancellationToken, Task>? CheckProtection { get; set; } = null;
+
+        /// <summary>
+        /// Called when the protection of a container was stored.
+        /// </summary>
+        public Func<CancellationToken, Task>? ProtectionChanged { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -107,7 +117,17 @@ namespace PepperX.Core.Services
                 // null (no default) and clamps to ten years.
                 container.DefaultTtlSeconds = request.DefaultTtlSeconds;
 
+                container.ProtectionPolicyId = String.IsNullOrEmpty(request.ProtectionPolicyId) ? null : request.ProtectionPolicyId;
+                container.Volatile = request.Volatile;
+                bool hasProtection = container.ProtectionPolicyId != null || container.Volatile;
+                if (hasProtection)
+                {
+                    if (CheckProtection == null) throw new NotSupportedException("This node sets no protection policies.");
+                    await CheckProtection(container, token).ConfigureAwait(false);
+                }
+
                 await _Db.Containers.CreateAsync(container, token).ConfigureAwait(false);
+                if (hasProtection && ProtectionChanged != null) await ProtectionChanged(token).ConfigureAwait(false);
                 await _Storage.WriteContainerManifestAsync(ToManifest(container), token).ConfigureAwait(false);
                 _Cache.Configure(container.Id, container.Cache);
 
@@ -655,6 +675,18 @@ namespace PepperX.Core.Services
             return container;
         }
 
+        /// <summary>
+        /// Set the protection of a container that was checked to fit.
+        /// </summary>
+        internal async Task SetProtectionAsync(Container container, string? policyId, bool isVolatile, CancellationToken token)
+        {
+            if (!await _Db.StorageCluster!.SetContainerProtectionAsync(container.Id, policyId, isVolatile, token).ConfigureAwait(false)) throw new ContainerNotFoundException(container.Name);
+            if (ProtectionChanged != null) await ProtectionChanged(token).ConfigureAwait(false);
+            container.ProtectionPolicyId = policyId;
+            container.Volatile = isVolatile;
+            await _Storage.WriteContainerManifestAsync(ToManifest(container), token).ConfigureAwait(false);
+        }
+
         #endregion
 
         #region Private-Methods
@@ -667,6 +699,8 @@ namespace PepperX.Core.Services
                 Name = container.Name,
                 Tags = new Dictionary<string, string>(container.Tags),
                 CreatedUtc = container.CreatedUtc,
+                ProtectionPolicyId = container.ProtectionPolicyId,
+                Volatile = container.Volatile,
                 RespDatabaseIndex = container.RespDatabaseIndex,
                 MultipartUploadExpiryDays = container.MultipartUploadExpiryDays,
                 DefaultTtlSeconds = container.DefaultTtlSeconds,

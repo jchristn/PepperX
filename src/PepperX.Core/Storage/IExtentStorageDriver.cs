@@ -28,6 +28,13 @@ namespace PepperX.Core.Storage
         /// </summary>
         string Name { get; }
 
+        /// <summary>
+        /// Whether what is stored for an extent is given up with its row, in the same transaction. Nothing is then deleted before the
+        /// transaction commits, and <see cref="ExtentsDeleted"/> says that there is something to remove. The default is false: the
+        /// payload is deleted with <see cref="DeleteAsync"/>, before the row.
+        /// </summary>
+        bool DeletesWithRow => false;
+
         #endregion
 
         #region Public-Methods
@@ -112,6 +119,13 @@ namespace PepperX.Core.Storage
         Task<bool> DeleteAsync(string location, CancellationToken token = default);
 
         /// <summary>
+        /// Rows of extents were deleted, and the transaction committed. Only a hint to a driver that removes payloads afterwards.
+        /// </summary>
+        void ExtentsDeleted()
+        {
+        }
+
+        /// <summary>
         /// Persist the current expiry of an extent in a sidecar next to it, atomically replacing any earlier
         /// sidecar. Used when an expiry is changed after the immutable extent was written, so a database
         /// rebuilt from storage honours the change. Deleting the extent deletes its sidecar.
@@ -164,6 +178,20 @@ namespace PepperX.Core.Storage
         }
 
         /// <summary>
+        /// The extent that a location belongs to. The default takes the last segment of the location, without an extension.
+        /// </summary>
+        /// <param name="location">Driver-relative location.</param>
+        /// <returns>Extent identifier, or an empty string when the location names none.</returns>
+        string ExtentIdOf(string location)
+        {
+            if (String.IsNullOrEmpty(location)) return String.Empty;
+            int slash = location.LastIndexOfAny(new char[] { '/', '\\' });
+            string name = slash >= 0 ? location.Substring(slash + 1) : location;
+            int dot = name.IndexOf('.');
+            return dot > 0 ? name.Substring(0, dot) : name;
+        }
+
+        /// <summary>
         /// Write a backup's metadata export (D37), replacing any previous one. The default refuses: only drivers
         /// that keep files hold backups. Added in v0.2.0 with a default implementation.
         /// </summary>
@@ -197,6 +225,18 @@ namespace PepperX.Core.Storage
         Task<bool> DeleteBackupExportAsync(string backupId, CancellationToken token = default)
         {
             return Task.FromResult(false);
+        }
+
+        /// <summary>
+        /// Find again what the database should know about where extents are: after it was lost, or restored from an older copy. The default does
+        /// nothing, for a driver that keeps no such rows.
+        /// </summary>
+        /// <param name="mutate">True to write the rows, false to only look.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What was found.</returns>
+        Task<StorageRebuildResult> RebuildAsync(bool mutate, CancellationToken token = default)
+        {
+            return Task.FromResult(new StorageRebuildResult());
         }
 
         /// <summary>

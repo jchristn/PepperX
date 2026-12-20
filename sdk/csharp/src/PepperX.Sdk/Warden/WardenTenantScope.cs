@@ -70,6 +70,11 @@ namespace PepperX.Sdk.Warden
         /// </summary>
         public WardenContainerCollection Containers { get; }
 
+        /// <summary>
+        /// The protection policies the tenant may choose for its containers.
+        /// </summary>
+        public WardenProtectionPolicyCollection ProtectionPolicies { get; }
+
         #endregion
 
         #region Constructors-and-Factories
@@ -90,6 +95,7 @@ namespace PepperX.Sdk.Warden
             CredentialScopeAssignments = new WardenCollection<WardenCredentialScopeAssignment, WardenCredentialScopeAssignmentRequest>(transport, path + "/credentialscopeassignments");
             Audit = new WardenAuditCollection(transport, path + "/audit");
             Containers = new WardenContainerCollection(transport, path);
+            ProtectionPolicies = new WardenProtectionPolicyCollection(transport, path);
         }
 
         #endregion

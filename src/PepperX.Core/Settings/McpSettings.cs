@@ -17,7 +17,7 @@ namespace PepperX.Core.Settings
 
         /// <summary>
         /// Host name the Streamable HTTP listener binds. Clients must address the server by this name, so it
-        /// must match how callers reach the node. Default "localhost".
+        /// must match how callers reach the node. Default "127.0.0.1".
         /// </summary>
         public string Hostname
         {
@@ -129,7 +129,7 @@ namespace PepperX.Core.Settings
 
         #region Private-Members
 
-        private string _Hostname = "localhost";
+        private string _Hostname = "127.0.0.1";
         private int _HttpPort = 8003;
         private int _TcpPort = 8004;
         private int _MaxInlineBytes = 8388608;

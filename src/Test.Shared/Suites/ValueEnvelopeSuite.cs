@@ -15,6 +15,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.Storage;
     using PepperX.Core.Storage.Format;
     using Touchstone.Core;
+    using Test.Shared.Legacy;
 
     /// <summary>
     /// T-ENV: the structured-value JSON envelope (writer, pager, reader), the binary snapshot codec, and PXE1

@@ -351,6 +351,81 @@ namespace PepperX.Core.Requests
         public int? MaxUserMetadataBytes { get; set; } = null;
 
         /// <summary>
+        /// <c>Storage.Distributed.Seeds</c>: host names of the separate storage nodes. Live between two lists that are not empty; otherwise at the next start.
+        /// </summary>
+        public List<string>? DistributedSeeds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Distributed.WriteTimeoutMs</c>: milliseconds that writing a shard may take without progress. 1000 to 600000. Live.
+        /// </summary>
+        public int? DistributedWriteTimeoutMs { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Distributed.HedgeAfterMs</c>: milliseconds before a slow read of a shard is tried on another storage node as well; 0 for never. 0 to 10000. Live.
+        /// </summary>
+        public int? DistributedHedgeAfterMs { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Distributed.StorageNodeHealthIntervalSeconds</c>: seconds between two checks of every storage node. 1 to 60. Live.
+        /// </summary>
+        public int? DistributedStorageNodeHealthIntervalSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Distributed.StorageNodeSuspectAfterSeconds</c>: seconds without an answer until a storage node is Suspect. 5 to 600. Live.
+        /// </summary>
+        public int? DistributedStorageNodeSuspectAfterSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Distributed.StorageNodeDownAfterSeconds</c>: seconds without an answer until a storage node is Down; more than StorageNodeSuspectAfterSeconds. 10 to 3600. Live.
+        /// </summary>
+        public int? DistributedStorageNodeDownAfterSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Distributed.RepairDelaySeconds</c>: seconds a storage node must be Down before its data is rebuilt elsewhere. 0 to 86400. Live.
+        /// </summary>
+        public int? DistributedRepairDelaySeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Distributed.RepairConcurrency</c>: extents that this controller repairs or moves at once. 1 to 256. Live.
+        /// </summary>
+        public int? DistributedRepairConcurrency { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Distributed.RepairBytesPerSecond</c>: bytes per second that this controller reads for repair and moves. 1048576 to 10737418240. Live.
+        /// </summary>
+        public long? DistributedRepairBytesPerSecond { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Distributed.OrphanGraceSeconds</c>: seconds a file without a record must be known before it is reported. 3600 to 2592000. Live.
+        /// </summary>
+        public int? DistributedOrphanGraceSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Distributed.RebalanceTolerancePercent</c>: percentage points that the fill of a volume may differ from the mean after a rebalance. 1 to 50. Live.
+        /// </summary>
+        public int? DistributedRebalanceTolerancePercent { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Distributed.VolumeErrorLimit</c>: errors of a volume in an hour before it is drained. 1 to 10000. Live.
+        /// </summary>
+        public int? DistributedVolumeErrorLimit { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Distributed.RunBackgroundJobs</c>: whether this controller deletes, repairs, drains, and rebalances. Live.
+        /// </summary>
+        public bool? DistributedRunBackgroundJobs { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Distributed.InProcessStorageNode.Scrub.IntervalHours</c>: hours between two checks of all stored bytes of the in-process storage node. 1 to 8760. Live.
+        /// </summary>
+        public int? DistributedScrubIntervalHours { get; set; } = null;
+
+        /// <summary>
+        /// <c>Storage.Distributed.InProcessStorageNode.Scrub.BytesPerSecond</c>: bytes per second that the in-process storage node reads for that check. 1048576 to 10737418240. Live.
+        /// </summary>
+        public long? DistributedScrubBytesPerSecond { get; set; } = null;
+
+        /// <summary>
         /// Whether the request changes any analytics setting.
         /// </summary>
         /// <returns>True when an Analytics field is supplied.</returns>
@@ -471,6 +546,23 @@ namespace PepperX.Core.Requests
             if (S3VerifyChunkSignatures.HasValue) settings.S3.VerifyChunkSignatures = S3VerifyChunkSignatures.Value;
             if (S3AttestEncryptionAtRest.HasValue) settings.S3.AttestEncryptionAtRest = S3AttestEncryptionAtRest.Value;
             if (MaxUserMetadataBytes.HasValue) settings.Storage.MaxUserMetadataBytes = MaxUserMetadataBytes.Value;
+
+            Settings.DistributedStorageSettings distributed = settings.Storage.Distributed;
+            if (DistributedSeeds != null) distributed.Seeds = DistributedSeeds.ConvertAll(seed => seed.Trim());
+            if (DistributedWriteTimeoutMs.HasValue) distributed.WriteTimeoutMs = DistributedWriteTimeoutMs.Value;
+            if (DistributedHedgeAfterMs.HasValue) distributed.HedgeAfterMs = DistributedHedgeAfterMs.Value;
+            if (DistributedStorageNodeHealthIntervalSeconds.HasValue) distributed.StorageNodeHealthIntervalSeconds = DistributedStorageNodeHealthIntervalSeconds.Value;
+            if (DistributedStorageNodeSuspectAfterSeconds.HasValue) distributed.StorageNodeSuspectAfterSeconds = DistributedStorageNodeSuspectAfterSeconds.Value;
+            if (DistributedStorageNodeDownAfterSeconds.HasValue) distributed.StorageNodeDownAfterSeconds = DistributedStorageNodeDownAfterSeconds.Value;
+            if (DistributedRepairDelaySeconds.HasValue) distributed.RepairDelaySeconds = DistributedRepairDelaySeconds.Value;
+            if (DistributedRepairConcurrency.HasValue) distributed.RepairConcurrency = DistributedRepairConcurrency.Value;
+            if (DistributedRepairBytesPerSecond.HasValue) distributed.RepairBytesPerSecond = DistributedRepairBytesPerSecond.Value;
+            if (DistributedOrphanGraceSeconds.HasValue) distributed.OrphanGraceSeconds = DistributedOrphanGraceSeconds.Value;
+            if (DistributedRebalanceTolerancePercent.HasValue) distributed.RebalanceTolerancePercent = DistributedRebalanceTolerancePercent.Value;
+            if (DistributedVolumeErrorLimit.HasValue) distributed.VolumeErrorLimit = DistributedVolumeErrorLimit.Value;
+            if (DistributedRunBackgroundJobs.HasValue) distributed.RunBackgroundJobs = DistributedRunBackgroundJobs.Value;
+            if (DistributedScrubIntervalHours.HasValue) distributed.InProcessStorageNode.Scrub.IntervalHours = DistributedScrubIntervalHours.Value;
+            if (DistributedScrubBytesPerSecond.HasValue) distributed.InProcessStorageNode.Scrub.BytesPerSecond = DistributedScrubBytesPerSecond.Value;
         }
 
         /// <summary>

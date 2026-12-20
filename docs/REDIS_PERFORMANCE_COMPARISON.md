@@ -62,9 +62,9 @@ workload and one correctness check.
 | # | Use case | Mode | Redis features it relies on | PepperX-only value | Workloads |
 |---|---|---|---|---|---|
 | U1 | **Cache** (look-aside, with TTL and eviction) | Memory, Durable + read cache | `GET`/`SET`/`EX`, `maxmemory`, eviction policies | Same keys reachable over REST and S3, with labels and tags on each key | `get-set-small`, `set-large`, `cache-eviction`, `pipeline-16`, value-size sweep |
-| U2 | **Session store** | Memory, Durable | Hashes, `HEXPIRE`, `EXPIRE` | Sessions are durable and shared across nodes in Durable mode | `hash-session`, `hash-field-ttl` |
-| U3 | **Rate limiter and counters** | Memory, Durable | `INCR`, `INCRBY`, `EXPIRE`, `MULTI`/`EXEC` | Exact counts across nodes in Durable mode | `incr-hot-key`, `multi-exec`, new `rate-limit-window` |
-| U4 | **Job queue** | Memory, Durable | Lists with `BLPOP`/`BRPOP`, streams with consumer groups | A blocked pop on one node is served by a push on another | `list-queue`, `stream-consumer-group` |
+| U2 | **Session store** | Memory, Durable | Hashes, `HEXPIRE`, `EXPIRE` | Sessions are durable and shared across controllers in Durable mode | `hash-session`, `hash-field-ttl` |
+| U3 | **Rate limiter and counters** | Memory, Durable | `INCR`, `INCRBY`, `EXPIRE`, `MULTI`/`EXEC` | Exact counts across controllers in Durable mode | `incr-hot-key`, `multi-exec`, new `rate-limit-window` |
+| U4 | **Job queue** | Memory, Durable | Lists with `BLPOP`/`BRPOP`, streams with consumer groups | A blocked pop on one controller is served by a push on another | `list-queue`, `stream-consumer-group` |
 | U5 | **Leaderboard** | Memory | Sorted sets | | `zset-leaderboard` |
 | U6 | **Real-time fan-out** | Memory, Durable | Pub/sub, keyspace notifications | WebSocket change notifications | `pubsub-fanout`, new `keyspace-notify` |
 | U7 | **Document store with search** | Memory, Durable | JSON, `FT.SEARCH`, `FT.AGGREGATE` | Label, tag, and metadata search across containers | `json-get-set`, `json-numincrby`, `ft-search-text`, `ft-search-hybrid`, `ft-aggregate` |
@@ -89,12 +89,12 @@ S1 and S2 are in scope for this round. S3 to S6 (Durable mode) are deferred.
 
 | ID | PepperX | Redis baseline | Why it is a fair pair | Main questions |
 |---|---|---|---|---|
-| **S1** | Memory mode, 1 node | Redis 8.12.1, `save ""`, `appendonly no` | Both in memory, both single node, neither persists | Throughput ratio, latency, memory per key, CPU per operation |
-| **S2** | Memory mode, 1 node | Redis 8.12.1 with `io-threads 4` | PepperX uses every core, and Redis can too for I/O | Does the gap change when Redis gets more cores? |
-| **S3** | Durable mode, 1 node + PostgreSQL | Redis, `appendonly yes`, `appendfsync everysec` | The most common "durable Redis" setup | Cost of persistence. Note that Redis everysec can lose about 1 s of writes, while PepperX loses none |
-| **S4** | Durable mode, 1 node + PostgreSQL | Redis, `appendonly yes`, `appendfsync always` | Same guarantee: a write is on disk before the reply | The honest durable-to-durable comparison |
-| **S5** | Durable mode, 2 to 4 nodes behind Switchboard | Redis primary + 1 replica + 3 Sentinels, AOF everysec, client reads from the primary | The usual HA Redis deployment | Scale-out, failover time, and lost writes on failover |
-| **S6** | Durable mode, N nodes | Redis Cluster, 3 shards | Write scale-out | Linear scaling vs sharding. PepperX should not need resharding, but PostgreSQL is a shared bottleneck |
+| **S1** | Memory mode, 1 controller | Redis 8.12.1, `save ""`, `appendonly no` | Both in memory, both single node, neither persists | Throughput ratio, latency, memory per key, CPU per operation |
+| **S2** | Memory mode, 1 controller | Redis 8.12.1 with `io-threads 4` | PepperX uses every core, and Redis can too for I/O | Does the gap change when Redis gets more cores? |
+| **S3** | Durable mode, 1 controller + PostgreSQL | Redis, `appendonly yes`, `appendfsync everysec` | The most common "durable Redis" setup | Cost of persistence. Note that Redis everysec can lose about 1 s of writes, while PepperX loses none |
+| **S4** | Durable mode, 1 controller + PostgreSQL | Redis, `appendonly yes`, `appendfsync always` | Same guarantee: a write is on disk before the reply | The honest durable-to-durable comparison |
+| **S5** | Durable mode, 2 to 4 controllers behind Switchboard | Redis primary + 1 replica + 3 Sentinels, AOF everysec, client reads from the primary | The usual HA Redis deployment | Scale-out, failover time, and lost writes on failover |
+| **S6** | Durable mode, N controllers | Redis Cluster, 3 shards | Write scale-out | Linear scaling vs sharding. PepperX should not need resharding, but PostgreSQL is a shared bottleneck |
 
 ### 3.2 PepperX-only scenarios (absolute numbers, with a composite baseline where useful)
 
@@ -116,8 +116,8 @@ comparison because people choose a store on capability first.
 | JSON, Bloom, Cuckoo, CMS, Top-K, t-digest, TS, vector sets | yes | yes | yes | |
 | Query Engine (`FT.*`) | yes | yes | yes | |
 | Transactions (`MULTI`/`EXEC`/`WATCH`) | yes | yes | yes | |
-| Pub/sub, keyspace notifications, blocking commands | yes | yes | yes, across nodes | |
-| Lua scripting and functions | yes | yes | yes, across nodes | Since 0.4.0 ([SCRIPTING.md](SCRIPTING.md)) |
+| Pub/sub, keyspace notifications, blocking commands | yes | yes | yes, across controllers | |
+| Lua scripting and functions | yes | yes | yes, across controllers | Since 0.4.0 ([SCRIPTING.md](SCRIPTING.md)) |
 | Persistence of an in-memory dataset (RDB or AOF) | yes | no | n/a (always durable) | Gap G-C2 |
 | Replication, `WAIT` | yes | no | n/a (shared storage) | |
 | Redis Cluster protocol | yes | no | no | Gap G-C3 |
@@ -159,7 +159,7 @@ real ratio was 0.61, not 2.74. Every number from here on must follow the rules b
    the servers do not use.
 3. **Equal CPU and memory budgets.** Each server gets the same cpuset (`--cpuset-cpus`) and memory
    limit. Run at **1, 2, 4, and 8 cores**. Redis's main thread uses one core and PepperX uses all of
-   them, so one core count alone would mislead. Report throughput **per node** and **per core
+   them, so one core count alone would mislead. Report throughput **per controller** and **per core
    used**, measured from cgroup CPU time.
 4. **Equal durability.** Each durable pair (S3, S4) gives the same guarantee, and the table states
    that guarantee. PostgreSQL runs on the same class of disk as Redis's AOF, with
@@ -283,10 +283,10 @@ criteria: no upward trend in p99 or RSS after the first 5 minutes, and no single
 
 At 50% load on `hash-session`, with the write log on:
 
-1. Kill one PepperX node, or the Redis primary.
+1. Kill one PepperX controller, or the Redis primary.
 2. Measure: time until error-free throughput is back, number of failed requests, and **acknowledged
    writes lost** (compare the client's acknowledged log with the final state).
-3. Restart the node and measure time to rejoin and the latency impact.
+3. Restart the controller and measure time to rejoin and the latency impact.
 4. Run a rolling restart (`docker/switchboard/rolling-restart.sh`) under load. Expect zero failed
    requests.
 
@@ -326,7 +326,7 @@ Redis without its modules, and the section 6.2 workloads). The harness rejects u
 
 1. **External-target mode for Memory.** `--mode memory --resp host:port --rest url` must work the
    way Durable's external mode does, so PepperX runs in a container with the same network path as
-   Redis. Retire the in-process node from comparison runs (it stays for quick profiling).
+   Redis. Retire the in-process controller from comparison runs (it stays for quick profiling).
 2. **Open-loop mode.** `--rate N` sends at a fixed schedule and records latency from the scheduled
    send time, not the actual one.
 3. **Default `--pick median`** with `--runs 5`, and store min and max in the row.
@@ -412,7 +412,7 @@ workloads, which are still informative.
 
 Also recorded: `get-set-small` allocated **3,323 bytes per operation** against a target of 256, and
 the harness process RSS was 1.45 GB against Redis's 97 MB. The RSS figure includes the harness and
-the in-process node, so it is not a server-only number.
+the in-process controller, so it is not a server-only number.
 
 **Durable mode, absolute (`m21-durable.json`, 50 connections; `m21-durable-4conn.json`, 4 connections)**
 
@@ -576,7 +576,7 @@ its modules, which answered every module command with an error; those rows were 
 
 *Out of scope for this round* (Durable mode).
 
-| Nodes | PepperX ops/s (`hash-session`) | p99 ms | Redis primary+replica ops/s | Redis Cluster (3 shards) ops/s | PostgreSQL CPU % |
+| Controllers | PepperX ops/s (`hash-session`) | p99 ms | Redis primary+replica ops/s | Redis Cluster (3 shards) ops/s | PostgreSQL CPU % |
 |---:|---:|---:|---:|---:|---:|
 | 1 | | | | | |
 | 2 | | | | | |
@@ -643,7 +643,7 @@ memory against 30 to 420 MiB). Its **p99.9 is 1.5 to 3 ms** on simple commands a
 
 So on equal cores PepperX gives more throughput, but per core it gives about a third of Redis's. On 1 or 2 cores
 the ratio will be well below 1 (the core sweep, section 7.3, has not been run). Where the bottleneck is the
-CPU budget, not one node's throughput, this is the gap that matters most. Its likely sources, from the profiles
+CPU budget, not one controller's throughput, this is the gap that matters most. Its likely sources, from the profiles
 taken this round:
 
 - Per-command async state machines and task scheduling on the thread pool (idle-worker spinning shows up as
@@ -734,7 +734,7 @@ from 0.97x to 0.86x); a hash-backed result map for search evaluation (no gain).
 *Done on 2026-12-16, without a Redis comparison: the comparison covers Memory mode only. Most latency targets are still
 missed.*
 
-Durable mode before and after, 50 connections (`incr-hot-key` 200), 5 seconds, one node and PostgreSQL on one Mac:
+Durable mode before and after, 50 connections (`incr-hot-key` 200), 5 seconds, one controller and PostgreSQL on one Mac:
 
 | Workload | Before, ops/s | After, ops/s | p99 after | p99 under 15 ms |
 |---|---:|---:|---:|---|
@@ -761,7 +761,7 @@ Scaling and failover results are in [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#
 | P3-1 | String write path (A3.1) | Trace a `SET` end to end and attribute time to file create, fsync, checksum, PostgreSQL transaction, and invalidation. Candidates: an inline-small-value threshold (values under N KiB stored in PostgreSQL, not as an extent), group commit for extent fsyncs, preallocated extent files | `get-set-small` p99 under 15 ms at 50 connections and ≥ 0.5x of Redis `appendfsync always` throughput |
 | P3-2 | Hot-key contention (A3.2) | Make `INCR` and similar a single `UPDATE ... RETURNING` statement with no read-then-write round trip. Keep `MULTI`/`EXEC` in one transaction with one round trip per batch | `incr-hot-key` and `multi-exec` p99 under 15 ms at 50 connections, exact results unchanged |
 | P3-3 | Concurrency collapse on blob-style structures (A3.3) | Check PostgreSQL pool size and wait times during the run. Move Bloom, HLL, and Top-K to member-level or page-level storage, or batch per-key updates in memory with a short write-behind window that still meets the durability contract | `bf-add-exists`, `pfadd-pfcount`, `zset-leaderboard` p99 under 15 ms at 50 connections |
-| P3-4 | Scale-out (S5, S6) | Measure throughput by node count and PostgreSQL CPU. If PostgreSQL saturates first, document the ceiling and evaluate read replicas for read-heavy paths | A scaling curve published, with the bottleneck named |
+| P3-4 | Scale-out (S5, S6) | Measure throughput by controller count and PostgreSQL CPU. If PostgreSQL saturates first, document the ceiling and evaluate read replicas for read-heavy paths | A scaling curve published, with the bottleneck named |
 | P3-5 | Failover (section 7.6) | Run the failover tests, fix any lost acknowledged writes or stuck clients found | Zero acknowledged writes lost, recovery time published |
 
 ### Phase 4: Capability gaps (decide, then build or document)

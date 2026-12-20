@@ -80,6 +80,13 @@ namespace PepperX.Core.Models
         public string StorageLocation { get; set; } = String.Empty;
 
         /// <summary>
+        /// Storage driver that holds the file. Null in a backup taken before storage nodes existed: the driver that new extents are
+        /// written with.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public StorageDriverTypeEnum? StorageDriver { get; set; } = null;
+
+        /// <summary>
         /// Value type.
         /// </summary>
         public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;
@@ -252,6 +259,7 @@ namespace PepperX.Core.Models
                 ExtentId = extent.Id,
                 FileExtentId = extent.FileExtentId ?? extent.Id,
                 StorageLocation = extent.StorageLocation,
+                StorageDriver = extent.StorageDriver,
                 ValueType = extent.ValueType,
                 SizeBytes = extent.SizeBytes,
                 FileBytes = extent.SizeBytes,

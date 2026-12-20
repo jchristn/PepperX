@@ -31,6 +31,16 @@ namespace PepperX.Core.Storage
             }
         }
 
+        /// <summary>
+        /// Bytes that the volumes have, before copies or parity are paid for.
+        /// </summary>
+        public long RawTotalBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Bytes that are free on the volumes, before copies or parity are paid for.
+        /// </summary>
+        public long RawFreeBytes { get; set; } = 0;
+
         #endregion
 
         #region Private-Members
@@ -54,6 +64,8 @@ namespace PepperX.Core.Storage
             if (freeBytes < 0) throw new ArgumentOutOfRangeException(nameof(freeBytes));
             _TotalBytes = totalBytes;
             _FreeBytes = freeBytes;
+            RawTotalBytes = totalBytes;
+            RawFreeBytes = freeBytes;
         }
 
         #endregion

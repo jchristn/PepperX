@@ -27,6 +27,7 @@ export default function useFormatters() {
       dateTimeShort: (value) => format.formatDateTimeShort(value, locale),
       relative: (value) => format.formatRelativeTime(value, locale),
       duration: (value) => format.formatDuration(value, locale),
+      approximate: (value) => format.formatApproximateDuration(value, locale),
       bytes: (value) => format.formatBytes(value, locale),
       percent: (value, digits) => format.formatPercent(value, locale, digits),
       list: (items, type) => format.formatList(items, locale, type),

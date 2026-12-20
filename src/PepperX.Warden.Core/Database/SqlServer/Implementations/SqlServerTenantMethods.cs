@@ -97,6 +97,7 @@ namespace PepperX.Warden.Core.Database.SqlServer.Implementations
             batch.Add(new SqlStatement(SqlServerTenantQueries.Purge1).With("guid", tenantId));
             batch.Add(new SqlStatement(SqlServerTenantQueries.Purge2).With("guid", tenantId));
             batch.Add(new SqlStatement(SqlServerTenantQueries.Purge3).With("guid", tenantId));
+            batch.Add(new SqlStatement(SqlServerTenantQueries.Purge4).With("guid", tenantId));
             await _Database.ExecuteAsync(batch, true, token).ConfigureAwait(false);
         }
 

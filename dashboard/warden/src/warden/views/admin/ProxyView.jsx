@@ -1,5 +1,5 @@
 /**
- * Proxy (W14.5): the PepperX nodes as the embedded Switchboard of the Warden replica that answered sees them, the
+ * Proxy (W14.5): the PepperX controllers as the embedded Switchboard of the Warden replica that answered sees them, the
  * Warden replicas sharing the database, and node drain and undrain. System administrators only; the server answers
  * 403 to anyone else.
  *
@@ -10,9 +10,14 @@
  * replica, so the instances' own `self` flag can name another replica than the one whose counts are shown. The page
  * therefore takes the answering replica from one response (see `answeredBy`) and uses it for both the banner and the
  * "This replica" mark.
+ *
+ * The storage nodes have a card of their own (ST24.3): read-only, from PepperX's admin API, because the proxy never
+ * sends clients to them. "Drain" on a controller stops client traffic and moves no data; on a storage node it moves
+ * its data, and is done on the Cluster page.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@components/Badges.jsx';
@@ -24,11 +29,16 @@ import { InfoIcon, RefreshIcon } from '@components/Icons.jsx';
 import JsonViewer from '@components/JsonViewer.jsx';
 import Modal from '@components/Modal.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
+import { StateBadge, When } from '@components/storage/Meters.jsx';
+import { allNodes } from '@components/storage/loaders.js';
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
+import { nodeLabels, plainAddress } from '@utils/storage.js';
+import WardenDataClient from '../../api/dataPlaneClient.js';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { EyeIcon } from '../../components/WardenIcons.jsx';
 import { FailureState } from '../../components/UnavailableState.jsx';
+import { pathFor } from '../../navigation.js';
 
 /** How often the page refreshes itself while a node is draining, so the counts and the deadline stay current. */
 export const DRAIN_POLL_MS = 5000;
@@ -62,7 +72,7 @@ export function answeredBy(nodes, instances) {
   return (instances || []).find((instance) => instance.self)?.id || null;
 }
 
-const STATE_TONES ={ inRotation: 'success', draining: 'warning', drainPending: 'warning', leaving: 'warning', notResolving: 'neutral' };
+const STATE_TONES = { inRotation: 'success', draining: 'warning', drainPending: 'warning', leaving: 'warning', notResolving: 'neutral' };
 
 /** The ID the drain routes take: the node's address. */
 const nodeKey = (node) => node?.id || node?.hostname || '';
@@ -71,6 +81,56 @@ function Count({ value }) {
   const formatters = useFormatters();
   const number = Number(value) || 0;
   return <span className={number ? undefined : 'muted'}>{formatters.number(number)}</span>;
+}
+
+/** The storage nodes, read-only. They do not depend on the proxy's answer, so a failure here leaves the rest as it is. */
+function StorageNodes({ reloadKey }) {
+  const { t } = useTranslation();
+  const { dataUrl, getToken } = useAuth();
+  const client = useMemo(() => new WardenDataClient(dataUrl, { getToken, getTenantId: () => null, nodeScope: true, systemAdmin: true }), [dataUrl, getToken]);
+  const [state, setState] = useState({ loaded: false, items: [], error: null });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    allNodes(client).then(
+      (items) => alive && setState({ loaded: true, items, error: null }),
+      (error) => alive && setState({ loaded: true, items: [], error }),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [client, reloadKey, attempt]);
+
+  const labels = useMemo(() => nodeLabels(state.items), [state.items]);
+  const sorted = useMemo(() => [...state.items].sort((a, b) => labels.get(a.Id).localeCompare(labels.get(b.Id), undefined, { numeric: true })), [state.items, labels]);
+  const columns = [
+    {
+      key: 'id',
+      label: t('cluster.columns.storageNode'),
+      render: (node) => (
+        <span className="warden-stack-cell">
+          <Link to={`${pathFor('cluster')}/storage-nodes/${encodeURIComponent(node.Id)}`}>{labels.get(node.Id)}</Link>
+          <CopyableId value={node.Id} />
+        </span>
+      ),
+    },
+    { key: 'state', label: t('cluster.columns.state'), render: (node) => <StateBadge group="nodeState" value={node.State} /> },
+    {
+      key: 'address',
+      label: t('warden.pages.proxy.address'),
+      cellClass: 'mono',
+      render: (node) => (node.IsInProcess ? <Badge title={t('cluster.inProcessHint')}>{t('cluster.inProcess')}</Badge> : plainAddress(node.Address)),
+    },
+    { key: 'lastSeen', label: t('cluster.columns.lastSeen'), render: (node) => <When value={node.LastSeenUtc} missing={t('warden.common.none')} /> },
+  ];
+
+  return (
+    <Card title={t('cluster.storageNodes')} help={t('warden.pages.proxy.storageNodesHelp')} actions={<Link to={pathFor('cluster')}>{t('warden.pages.proxy.clusterLink')}</Link>}>
+      {state.error ? <FailureState error={state.error} onRetry={() => setAttempt((previous) => previous + 1)} /> : null}
+      {!state.loaded ? <LoadingState /> : state.error ? null : <DataTable columns={columns} items={sorted} rowId={(node) => node.Id} emptyMessage={t('warden.common.none')} />}
+    </Card>
+  );
 }
 
 export default function ProxyView() {
@@ -83,6 +143,7 @@ export default function ProxyView() {
   const [details, setDetails] = useState(null);
   const [json, setJson] = useState(null);
   const [drain, setDrain] = useState(null);
+  const [reloads, setReloads] = useState(0);
   const mounted = useRef(true);
 
   const load = useCallback(async () => {
@@ -132,7 +193,7 @@ export default function ProxyView() {
   const nodeColumns = [
     {
       key: 'id',
-      label: t('warden.fields.node'),
+      label: t('cluster.columns.controller'),
       render: (node) => (
         <span className="warden-stack-cell warden-node-cell">
           <CopyableId value={`${nodeKey(node)}${node.port ? `:${node.port}` : ''}`} />
@@ -304,7 +365,16 @@ export default function ProxyView() {
   };
 
   const refresh = (
-    <button type="button" className="button-icon" onClick={() => void load()} title={t('warden.common.refresh')} aria-label={t('warden.common.refresh')}>
+    <button
+      type="button"
+      className="button-icon"
+      onClick={() => {
+        setReloads((previous) => previous + 1);
+        void load();
+      }}
+      title={t('warden.common.refresh')}
+      aria-label={t('warden.common.refresh')}
+    >
       <RefreshIcon size={16} />
     </button>
   );
@@ -330,6 +400,7 @@ export default function ProxyView() {
             {nodes.error ? <FailureState error={nodes.error} onRetry={() => void load()} /> : null}
             <DataTable columns={nodeColumns} items={nodes.items} rowId={nodeKey} emptyMessage={nodes.error ? t('warden.common.none') : t('warden.pages.proxy.noNodes')} />
           </Card>
+          <StorageNodes reloadKey={reloads} />
           <Card title={t('warden.pages.proxy.instances')} help={t('warden.pages.proxy.instancesHelp')}>
             {instances.error ? <FailureState error={instances.error} onRetry={() => void load()} /> : null}
             <DataTable

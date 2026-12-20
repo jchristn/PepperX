@@ -7,14 +7,14 @@ variables, profiles, factory reset, updates, backups, and troubleshooting.
 | Path | Contents |
 |---|---|
 | `warden.json` | Warden settings, shared by every replica (mounted at `/app/warden.json`) |
-| `node.json` | PepperX settings, shared by every node: `config/node.json` plus trust for Warden on the compose network |
+| `node.json` | PepperX settings, shared by every controller: `config/node.json` with this stack's three storage nodes in `Storage.Distributed.Seeds`, plus trust for Warden on the compose network |
 | `edge/sb.json` | The edge Switchboard: listeners, origins (the `warden` service), endpoints, TCP endpoints with PROXY v2 |
 | `postgres-init/10-warden.sql` | Creates the `warden` and `edge` roles and databases on a fresh PostgreSQL volume |
 | `grafana/dashboards.yaml` | Grafana dashboard providers for this stack: `PepperX.Warden`, `PepperX`, and the `Switchboard` folders |
 | `bench/sb.json` | The vanilla Switchboard of the `bench` profile, for `bench/warden.sh` |
 | `server/Dockerfile` | The `pepperx-warden` image |
 | `dashboard/Dockerfile`, `dashboard/entrypoint.sh`, `dashboard/nginx.conf` | The `pepperx-warden-dashboard` image: nginx with `/health`, and `config.json` written at start from `WARDEN_MANAGEMENT_URL` and `WARDEN_DATA_URL` |
-| `rolling-restart.sh` | Restarts every node, then every Warden replica, one at a time with drains (see below) |
+| `rolling-restart.sh` | Restarts every controller, then every Warden replica, one at a time with drains (see below) |
 
 `seed/credentials.local.json` is written by `docker/factory/seed_warden.py` (run by `factory/reset.sh --warden`):
 the seeded users' passwords and every seeded credential's access and secret key. It is git-ignored and readable
@@ -39,14 +39,16 @@ Restarts the stack's containers one at a time without failing requests that are 
 ./warden/rolling-restart.sh --nodes-only     # or --wardens-only
 ```
 
-- Each node is drained through Warden's management API (`POST /v1.0/proxy/nodes/{address}/drain` with
+- The storage nodes are not restarted. Restart them one at a time, waiting for `Healthy` in between
+  ([Storage nodes](../README.md#storage-nodes)).
+- Each controller is drained through Warden's management API (`POST /v1.0/proxy/nodes/{address}/drain` with
   `WARDEN_ADMIN_API_KEY`). Every replica applies the drain within about 10 seconds; the script reads each replica's
-  own view with `docker exec <replica> curl` until every one shows the node draining with nothing in flight, restarts
+  own view with `docker exec <replica> curl` until every one shows the controller draining with nothing in flight, restarts
   the container, waits for its healthcheck and for every replica to see it healthy again, and undrains it.
 - Each Warden replica is drained on the edge (`POST /_sb/v1.0/origins/warden-rest@<address>/drain` with the edge
   admin token), restarted once the edge has nothing in flight to it, and undrained after an edge health check made
   after the restart passes.
-- It refuses to drain the last node or replica in rotation unless `--force` is given. TCP sessions and WebSockets
+- It refuses to drain the last controller or replica in rotation unless `--force` is given. TCP sessions and WebSockets
   are closed at Warden's drain deadline (`Shutdown.DrainTimeoutMs`) or by the restart and reconnect elsewhere;
   `WAIT_TCP=1` waits for them too. The header of the script lists every environment variable.
 
@@ -60,9 +62,9 @@ Defaults are documented in `src/PepperX.Warden.Server/Settings/`. What this file
 - The HTTP data-plane listeners trust `X-Forwarded-For` from the compose network (the edge). The RESP and MCP
   over TCP listeners require a PROXY v2 header from the compose network; the edge sends one.
 - `database` is the stack's PostgreSQL, database `warden`, role `warden` / `warden`. `maxPoolSize` is 50 (the
-  default is 100), so each replica opens at most 50 connections. The nodes (`node.json`, `Database.MaxPoolSize`
+  default is 100), so each replica opens at most 50 connections. The controllers (`node.json`, `Database.MaxPoolSize`
   100 each), the replicas, and the edge share one PostgreSQL, whose `max_connections` is raised to 600 in
-  `compose.warden.yaml`; the comment there shows the sizing. Raise it when scaling past three nodes and three
+  `compose.warden.yaml`; the comment there shows the sizing. Raise it when scaling past three controllers and three
   replicas.
 - `security.allowSecretsWithoutTls` is `true`: passwords and credential secrets cross the edge and the compose
   network without TLS. Put TLS on the edge before the stack is reachable by anyone else.
@@ -111,7 +113,7 @@ recreated. Once it exists, only the dashboard or the management API changes its 
 is `default`.
 
 On the first start the default tenant also gets an example container, `example`, holding `hello.txt`, which says
-how to fetch it. One replica seeds it, once the nodes are healthy, and it is never created again once deleted. To
+how to fetch it. One replica seeds it, once the controllers are healthy, and it is never created again once deleted. To
 start without it, set `"exampleData": false` in the `bootstrap` section of `warden.json`, or
 `PEPPERX_WARDEN_BOOTSTRAP_EXAMPLE_DATA=false` in the Warden service's environment, before the first start. See
 [Example data](../../docs/WARDEN.md#example-data).
@@ -137,7 +139,7 @@ Built from `switchboard/sb.json` with these differences:
 - The S3 endpoint copies the client's `Content-Type` into `X-Forwarded-Content-Type` (a request `HeaderRules`
   entry). Switchboard before 7.2.2 forwards a request without a body without its `Content-Type`, so a
   `CreateMultipartUpload`, an empty `PutObject`, or a `CopyObject` that replaces metadata, signed with
-  `content-type`, failed authentication; Warden now checks such a request against the forwarded value. The node
+  `content-type`, failed authentication; Warden now checks such a request against the forwarded value. The controller
   still stores those objects as `application/octet-stream` until the edge runs Switchboard 7.2.2 or later
   ([S3_API.md](../../docs/S3_API.md#through-warden)).
 - The same endpoints set `Timeouts.ConnectTimeoutMs` to 2000: a replica that dies without closing its

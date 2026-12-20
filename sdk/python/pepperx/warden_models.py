@@ -28,6 +28,7 @@ from .warden_enums import (
     WardenPermissionType,
     WardenPrincipalType,
     WardenProtocol,
+    WardenPublicationScope,
     WardenReconcileFindingKind,
     WardenResourceScope,
     WardenResourceType,
@@ -820,6 +821,39 @@ class WardenContainer(_WireRecord):
 
 
 @dataclass
+class WardenTenantProtectionPolicy(_WireRecord):
+    """A protection policy that a tenant may choose for its containers.
+
+    ``scheme`` is ``replication`` (with ``copies``) or ``erasureCoding`` (with ``data_shards`` and ``parity_shards``).
+    ``storage_overhead`` is the number of bytes stored for each byte of data. ``available`` is False while the storage
+    cannot hold the policy.
+    """
+
+    id: str = ""
+    name: str = ""
+    scheme: str = ""
+    copies: int | None = None
+    data_shards: int | None = None
+    parity_shards: int | None = None
+    failure_domain_level: str = ""
+    storage_overhead: float = 1.0
+    is_default: bool = False
+    available: bool = True
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenProtectionPolicyPublication(_WireRecord):
+    """Which tenants may choose a protection policy; ``tenant_ids`` is filled when ``scope`` is ``tenants``."""
+
+    policy_id: str = ""
+    policy_name: str = ""
+    scope: WardenPublicationScope | str = field(default="", metadata=_parse_with(_enum_or_raw(WardenPublicationScope)))
+    tenant_ids: list[str] = field(default_factory=list)
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
 class WardenPermissionSummary(_WireRecord):
     """One effective grant."""
 
@@ -924,6 +958,14 @@ class WardenRoleRequest(_WireRequest):
     name: str | None = None
     description: str | None = None
     active: bool | None = None
+
+
+@dataclass
+class WardenProtectionPolicyPublicationRequest(_WireRequest):
+    """Replace which tenants may choose a protection policy; ``tenant_ids`` (1 to 1000) goes with ``tenants`` only."""
+
+    scope: WardenPublicationScope | str | None = None
+    tenant_ids: list[str] | None = None
 
 
 @dataclass

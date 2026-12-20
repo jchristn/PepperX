@@ -5,9 +5,11 @@ namespace PepperX.Core.Settings
     using System.Globalization;
     using System.IO;
     using System.Linq;
+    using System.Text.Json;
     using PepperX.Core.Enums;
     using PepperX.Core.Serialization;
-    using PepperX.Core.Storage.Disk;
+    using PepperX.Core.Helpers;
+    using PepperX.StorageNode.Core.Settings;
 
     /// <summary>
     /// Loads, persists, and environment-overrides <see cref="PepperXSettings"/>. Loading order is: JSON file
@@ -35,13 +37,35 @@ namespace PepperX.Core.Settings
         /// <returns>Loaded and overridden settings.</returns>
         public static PepperXSettings Load(string? path = null)
         {
+            return Load(path, new List<string>());
+        }
+
+        /// <summary>
+        /// Load the settings, and say what is in the file but has no effect.
+        /// </summary>
+        /// <param name="path">Settings file path, or null as in <see cref="Load(string?)"/>.</param>
+        /// <param name="problems">Gets one sentence for each name that is not a setting, and each number that is out of range.</param>
+        /// <returns>Settings.</returns>
+        /// <exception cref="ArgumentException">The file cannot be read, or an environment variable is not valid.</exception>
+        public static PepperXSettings Load(string? path, List<string> problems)
+        {
+            ArgumentNullException.ThrowIfNull(problems);
             string resolved = ResolvePath(path);
 
             PepperXSettings settings;
             if (File.Exists(resolved))
             {
                 string json = File.ReadAllText(resolved);
-                settings = _Serializer.DeserializeJson<PepperXSettings>(json) ?? new PepperXSettings();
+                try
+                {
+                    settings = _Serializer.DeserializeJson<PepperXSettings>(json) ?? new PepperXSettings();
+                    problems.AddRange(SettingsFileCheck.Find(json, settings));
+                }
+                catch (JsonException e)
+                {
+                    string place = (e.Path == null || e.Path == "$" ? String.Empty : " at " + e.Path) + (e.LineNumber.HasValue ? ", line " + (e.LineNumber + 1) : String.Empty);
+                    throw new ArgumentException("the settings file '" + resolved + "' cannot be read" + place + ": " + FirstSentenceOf(e.Message), e);
+                }
             }
             else
             {
@@ -164,6 +188,8 @@ namespace PepperX.Core.Settings
             string? storageRoot = Environment.GetEnvironmentVariable("PEPPERX_STORAGE_ROOT");
             if (!String.IsNullOrEmpty(storageRoot)) settings.Storage.Disk.RootDirectory = storageRoot;
 
+            ApplyDistributedOverrides(settings.Storage.Distributed);
+
             string? nodeId = Environment.GetEnvironmentVariable("PEPPERX_NODE_ID");
             if (!String.IsNullOrEmpty(nodeId)) settings.Cluster.NodeId = nodeId;
 
@@ -171,6 +197,8 @@ namespace PepperX.Core.Settings
             settings.S3.Port = OverridePort("PEPPERX_S3_PORT", settings.S3.Port);
             settings.Resp.Port = OverridePort("PEPPERX_RESP_PORT", settings.Resp.Port);
             settings.Websocket.Port = OverridePort("PEPPERX_WS_PORT", settings.Websocket.Port);
+            string? mcpHostname = Environment.GetEnvironmentVariable("PEPPERX_MCP_HOSTNAME");
+            if (!String.IsNullOrWhiteSpace(mcpHostname)) settings.Mcp.Hostname = mcpHostname.Trim();
             settings.Mcp.HttpPort = OverridePort("PEPPERX_MCP_HTTP_PORT", settings.Mcp.HttpPort);
             settings.Mcp.TcpPort = OverridePort("PEPPERX_MCP_TCP_PORT", settings.Mcp.TcpPort);
 
@@ -254,7 +282,7 @@ namespace PepperX.Core.Settings
         #endregion
 
         /// <summary>
-        /// Resolve the settings file path the same way <see cref="Load"/> does.
+        /// Resolve the settings file path the same way <see cref="Load(string?)"/> does.
         /// <para>
         /// Exposed so the admin surface can persist edits to exactly the file the next startup will
         /// read, rather than guessing at the path.
@@ -268,6 +296,61 @@ namespace PepperX.Core.Settings
         }
 
         #region Private-Methods
+
+        private static string FirstSentenceOf(string message)
+        {
+            // The parser appends the path and line, which are given already.
+            int end = message.IndexOf(" Path: ", StringComparison.Ordinal);
+            return end < 0 ? message : message.Substring(0, end);
+        }
+
+        private static void ApplyDistributedOverrides(DistributedStorageSettings distributed)
+        {
+            distributed.Seeds = OverrideList("PEPPERX_STORAGE_SEEDS", distributed.Seeds);
+            string? clusterKey = Environment.GetEnvironmentVariable("PEPPERX_STORAGE_CLUSTER_KEY");
+            if (!String.IsNullOrEmpty(clusterKey)) distributed.ClusterKey = clusterKey;
+            string? caFile = Environment.GetEnvironmentVariable("PEPPERX_STORAGE_CA_CERTIFICATE_FILE");
+            if (!String.IsNullOrEmpty(caFile)) distributed.CaCertificateFile = caFile;
+            distributed.WriteTimeoutMs = (int)OverrideStrict("PEPPERX_STORAGE_WRITE_TIMEOUT_MS", distributed.WriteTimeoutMs, 1000, 600000);
+            distributed.HedgeAfterMs = (int)OverrideStrict("PEPPERX_STORAGE_HEDGE_AFTER_MS", distributed.HedgeAfterMs, 0, 10000);
+            distributed.StorageNodeHealthIntervalSeconds = (int)OverrideStrict("PEPPERX_STORAGE_HEALTH_INTERVAL_SECONDS", distributed.StorageNodeHealthIntervalSeconds, 1, 60);
+            distributed.StorageNodeSuspectAfterSeconds = (int)OverrideStrict("PEPPERX_STORAGE_SUSPECT_AFTER_SECONDS", distributed.StorageNodeSuspectAfterSeconds, 5, 600);
+            distributed.StorageNodeDownAfterSeconds = (int)OverrideStrict("PEPPERX_STORAGE_DOWN_AFTER_SECONDS", distributed.StorageNodeDownAfterSeconds, 10, 3600);
+            distributed.RepairDelaySeconds = (int)OverrideStrict("PEPPERX_STORAGE_REPAIR_DELAY_SECONDS", distributed.RepairDelaySeconds, 0, 86400);
+            distributed.RepairConcurrency = (int)OverrideStrict("PEPPERX_STORAGE_REPAIR_CONCURRENCY", distributed.RepairConcurrency, 1, 256);
+            distributed.RepairBytesPerSecond = OverrideStrict("PEPPERX_STORAGE_REPAIR_BYTES_PER_SECOND", distributed.RepairBytesPerSecond, 1048576, 10737418240);
+            distributed.OrphanGraceSeconds = (int)OverrideStrict("PEPPERX_STORAGE_ORPHAN_GRACE_SECONDS", distributed.OrphanGraceSeconds, 3600, 2592000);
+            distributed.RebalanceTolerancePercent = (int)OverrideStrict("PEPPERX_STORAGE_REBALANCE_TOLERANCE_PERCENT", distributed.RebalanceTolerancePercent, 1, 50);
+            distributed.VolumeErrorLimit = (int)OverrideStrict("PEPPERX_STORAGE_VOLUME_ERROR_LIMIT", distributed.VolumeErrorLimit, 1, 10000);
+            distributed.RunBackgroundJobs = OverrideBool("PEPPERX_STORAGE_RUN_BACKGROUND_JOBS", distributed.RunBackgroundJobs);
+
+            InProcessStorageNodeSettings inProcess = distributed.InProcessStorageNode;
+            distributed.InProcessStorageNode.SmallWriteJournal = OverrideBool("PEPPERX_STORAGE_SMALL_WRITE_JOURNAL", distributed.InProcessStorageNode.SmallWriteJournal);
+            string? storageNodeId = Environment.GetEnvironmentVariable("PEPPERX_STORAGE_IN_PROCESS_STORAGE_NODE_ID");
+            if (!String.IsNullOrEmpty(storageNodeId)) inProcess.StorageNodeId = storageNodeId;
+            List<string> paths = OverridePaths("PEPPERX_STORAGE_VOLUMES");
+            if (paths.Count > 0) inProcess.Volumes = paths.ConvertAll(path => inProcess.Volumes.Find(volume => volume.Path == path) ?? new StorageVolumeSettings { Path = path });
+            foreach (string path in OverridePaths("PEPPERX_STORAGE_INITIALIZE_VOLUMES"))
+            {
+                StorageVolumeSettings? volume = inProcess.Volumes.Find(candidate => candidate.Path == path);
+                if (volume == null) throw new ArgumentException("PEPPERX_STORAGE_INITIALIZE_VOLUMES '" + path + "' is not valid: use paths that are in Storage.Distributed.InProcessStorageNode.Volumes.");
+                volume.Initialize = true;
+            }
+        }
+
+        private static List<string> OverridePaths(string variable)
+        {
+            string value = Environment.GetEnvironmentVariable(variable) ?? String.Empty;
+            return value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        }
+
+        private static long OverrideStrict(string variable, long current, long minimum, long maximum)
+        {
+            string? value = Environment.GetEnvironmentVariable(variable)?.Trim();
+            if (String.IsNullOrEmpty(value)) return current;
+            if (Int64.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long parsed) && parsed >= minimum && parsed <= maximum) return parsed;
+            throw new ArgumentException(variable + " '" + value + "' is not valid: use a whole number from " + minimum + " to " + maximum + ".");
+        }
 
         private static string ResolvePath(string? path)
         {

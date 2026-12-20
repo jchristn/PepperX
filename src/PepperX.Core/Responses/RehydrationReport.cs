@@ -135,5 +135,10 @@ namespace PepperX.Core.Responses
         }
 
         #endregion
+
+        /// <summary>
+        /// Every extent in <see cref="UnreferencedFiles"/>, which <see cref="UnreferencedLocations"/> may cut short.
+        /// </summary>
+        internal List<string> UnreferencedExtentIds { get; } = new List<string>();
     }
 }

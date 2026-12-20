@@ -115,7 +115,8 @@ namespace Test.Shared.Scripting
             start.Environment["PEPPERX_DB_DATABASE"] = peer.Database.DatabaseName;
             start.Environment["PEPPERX_DB_USERNAME"] = peer.Database.Username;
             start.Environment["PEPPERX_DB_PASSWORD"] = peer.Database.Password;
-            start.Environment["PEPPERX_STORAGE_ROOT"] = Path.GetFullPath(peer.Storage.Disk.RootDirectory);
+            start.Environment["PEPPERX_STORAGE_SEEDS"] = String.Join(",", peer.Storage.Distributed.Seeds);
+            start.Environment["PEPPERX_STORAGE_CLUSTER_KEY"] = peer.Storage.Distributed.ClusterKey;
             start.Environment["PEPPERX_NODE_ID"] = "node-killed";
             start.Environment["PEPPERX_RESP_SCRIPTING_MAX_DURATION_MS"] = "120000";
             start.Environment["PEPPERX_RESP_PORT"] = respPort.ToString(CultureInfo.InvariantCulture);

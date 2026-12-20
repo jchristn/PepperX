@@ -96,7 +96,7 @@ export default function ProtocolsPanel() {
           { key: 'count', label: t('analytics.metrics.requests'), value: formatters.count(totals?.Count) },
           { key: 'peak', label: t('analytics.metrics.peakRate'), value: formatters.rate(totals?.PeakRequestsPerSecond), note: totals?.PeakBucketStartUtc ? formatters.dateTimeShort(totals.PeakBucketStartUtc) : null },
           { key: 'errors', label: t('analytics.metrics.errorRate'), value: formatters.percentOne(totals?.ErrorRate), tone: totals?.ErrorRate > 0.05 ? 'danger' : null },
-          { key: 'bytes', label: t('analytics.metrics.bytesInOut'), value: totals ? `${formatters.bytes(totals.BytesIn)} / ${formatters.bytes(totals.BytesOut)}` : '\u2014' },
+          { key: 'bytes', label: t('analytics.metrics.bytesInOut'), value: totals ? `${formatters.bytes(totals.BytesIn)} / ${formatters.bytes(totals.BytesOut)}` : '-' },
         ]}
       />
 

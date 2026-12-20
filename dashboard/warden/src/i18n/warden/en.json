@@ -100,7 +100,7 @@
     "explorer": "API Explorer",
     "proxy": "Proxy",
     "settings": "Settings",
-    "nodeSettings": "Node settings",
+    "nodeSettings": "Controller settings",
     "server": "Server",
     "setup": "Setup wizard",
     "section": {
@@ -108,10 +108,17 @@
       "tenancy": "Tenants",
       "access": "Access",
       "activity": "Activity",
-      "node": "Node",
-      "system": "System"
+      "node": "Controller",
+      "system": "System",
+      "storage": "Storage"
     },
-    "connect": "Connect"
+    "connect": "Connect",
+    "cluster": "Cluster",
+    "storageOverview": "Overview",
+    "storageVolumes": "Volumes",
+    "storagePolicies": "Policies",
+    "storageJobs": "Jobs",
+    "storageRebalance": "Rebalance"
   },
   "auth": {
     "restoring": "Restoring your session",
@@ -230,9 +237,9 @@
     "releaseMessage": "{{name}} is removed from Warden's registry. Its data in PepperX is kept.",
     "pruneTitle": "Prune audit records?",
     "pruneMessage": "Audit records older than {{days}} days are deleted from this tenant.",
-    "drainTitle": "Drain node?",
-    "drainMessage": "{{node}} stops receiving new requests and connections. Requests in flight complete.",
-    "undrainTitle": "Resume node?",
+    "drainTitle": "Drain controller?",
+    "drainMessage": "{{node}} stops receiving new requests and connections. Requests in flight complete. No data moves.",
+    "undrainTitle": "Resume controller?",
     "undrainMessage": "{{node}} receives requests again."
   },
   "toasts": {
@@ -315,7 +322,6 @@
     "requiredPermission": "Required permission",
     "requestId": "Request ID",
     "correlationId": "Correlation ID",
-    "node": "Node",
     "health": "Health",
     "draining": "Draining",
     "instance": "Instance",
@@ -397,7 +403,7 @@
       "backup": "Backup",
       "analytics": "Analytics",
       "requestHistory": "Request history",
-      "node": "Node",
+      "node": "Controller",
       "proxy": "Proxy",
       "settings": "Settings"
     },
@@ -508,7 +514,12 @@
       "tenantNukeIncomplete": "Tenant nuke incomplete",
       "userNuked": "User nuked",
       "objectVersionDeleted": "Object version permanently deleted",
-      "scriptManaged": "Script or function library changed"
+      "scriptManaged": "Script or function library changed",
+      "nodeDrained": "Controller drained",
+      "nodeUndrained": "Controller resumed",
+      "containerPolicyChanged": "Protection policy changed",
+      "protectionPolicyPublished": "Protection policy published",
+      "storageNodeStateChanged": "Storage node state changed"
     }
   },
   "pages": {
@@ -644,10 +655,10 @@
       "summary": "Try any management API operation with your session."
     },
     "proxy": {
-      "summary": "PepperX nodes behind Warden, and the Warden replicas sharing its database. System administrators only.",
-      "nodes": "PepperX nodes",
-      "nodesHelp": "Health and drain state as Warden's proxy sees them. A draining node finishes its requests and takes no new ones; drains apply on every replica.",
-      "noNodes": "No PepperX nodes resolve from the node host name.",
+      "summary": "Controllers behind Warden, and the Warden replicas sharing its database. System administrators only.",
+      "nodes": "Controllers",
+      "nodesHelp": "Health and drain state as Warden's proxy sees them. A draining controller finishes its requests and takes no new ones; drains apply on every replica.",
+      "noNodes": "No controllers resolve from the controller host name.",
       "instances": "Warden replicas",
       "instancesHelp": "Replicas sharing this database, from the heartbeat each renews every 10 seconds. A replica that stops without shutting down shows as Expired 30 seconds after its last heartbeat and leaves the list a minute later.",
       "noInstances": "No Warden replicas have reported in.",
@@ -675,26 +686,29 @@
       "idle": "Idle",
       "deadlinePassed": "Passed",
       "detailsFor": "Details for {{node}}",
-      "detailsTitle": "Node {{node}}",
+      "detailsTitle": "Controller {{node}}",
       "drainNode": "Drain {{node}}",
       "undrainNode": "Resume {{node}}",
       "jsonFor": "View JSON for {{name}}",
       "self": "This replica",
-      "selfHelp": "The replica that answered the node list above; the in-flight counts are its own.",
+      "selfHelp": "The replica that answered the controller list above; the in-flight counts are its own.",
       "alive": "Alive",
       "expired": "Expired",
       "shuttingDown": "Shutting down",
-      "shuttingDownHelp": "The replica is shutting down: it reports not ready and finishes its work. This is not a node drain.",
+      "shuttingDownHelp": "The replica is shutting down: it reports not ready and finishes its work. This is not a controller drain.",
       "versionUnknown": "This replica runs a build that does not publish its version.",
       "lastError": "Last health check error: {{error}}",
-      "surfacesHelp": "Each surface's origin on this node. Counts are for {{instance}}.",
-      "drainDetail": "Applies on every Warden replica within 10 seconds. TCP sessions and WebSockets to the node are closed at the drain deadline. Wait until the node is idle before you stop it.",
-      "undrainDetail": "Every Warden replica puts the node back in rotation within 10 seconds.",
-      "undrainGoneDetail": "The node no longer resolves, so resuming removes its drain record.",
+      "surfacesHelp": "Each surface's origin on this controller. Counts are for {{instance}}.",
+      "drainDetail": "Applies on every Warden replica within 10 seconds. TCP sessions and WebSockets to the controller are closed at the drain deadline. Wait until the controller is idle before you stop it.",
+      "undrainDetail": "Every Warden replica puts the controller back in rotation within 10 seconds.",
+      "undrainGoneDetail": "The controller no longer resolves, so resuming removes its drain record.",
       "drained": "{{node}} is draining.",
       "undrained": "{{node}} is back in rotation.",
       "checked": "checked {{when}}",
-      "heartbeatExpires": "expires {{when}}"
+      "heartbeatExpires": "expires {{when}}",
+      "storageNodesHelp": "For reference only. The proxy never sends clients to a storage node, so there is no traffic to stop here. Draining one moves its data, and is done on the Cluster page.",
+      "clusterLink": "See storage nodes on the Cluster page",
+      "address": "Address"
     },
     "settings": {
       "summary": "Warden's configuration. Some changes apply live; others need a restart."
@@ -828,7 +842,7 @@
       "scripting": "Scripts"
     },
     "sectionHelp": {
-      "scripting": "Lua scripts and functions over RESP, and scripts and function calls over REST and WebSockets, which also need the node's setting Resp.Scripting.AllowOnCommandInterface. MCP runs no scripts. While enabled is off, Warden denies every script command. Every field here applies live. 0 in maxConcurrentPerTenant or maxDurationMs means the node's own limit."
+      "scripting": "Lua scripts and functions over RESP, and scripts and function calls over REST and WebSockets, which also need the controller's setting Resp.Scripting.AllowOnCommandInterface. MCP runs no scripts. While enabled is off, Warden denies every script command. Every field here applies live. 0 in maxConcurrentPerTenant or maxDurationMs means the controller's own limit."
     },
     "notPersisted": "Applied to the running server, but the settings file could not be written; the change is lost on restart.",
     "s3": {
@@ -860,7 +874,7 @@
     "retry": "Run again",
     "completed": "Done. Everything listed below was deleted. One audit record of this action is kept.",
     "incompleteTitle": "Not finished.",
-    "scriptFailures": "Scripts and function libraries could not be removed from these nodes:",
+    "scriptFailures": "Scripts and function libraries could not be removed from these controllers:",
     "incompleteMessage_one": "{{count}} backend container could not be deleted. The tenant is disabled and kept; run the nuke again to finish.",
     "incompleteMessage_other": "{{count}} backend containers could not be deleted. The tenant is disabled and kept; run the nuke again to finish.",
     "irreversible": "This cannot be undone and there is no backup.",
@@ -897,11 +911,11 @@
   },
   "dataPlane": {
     "unavailableTitle": "Data plane not available",
-    "unreachable": "Warden's REST data plane at {{url}} did not answer. Check the data plane URL on the login page, and that Warden reaches a PepperX node.",
+    "unreachable": "Warden's REST data plane at {{url}} did not answer. Check the data plane URL on the login page, and that Warden reaches a PepperX controller.",
     "failed": "Warden's REST data plane at {{url}} answered {{status}}: {{message}}"
   },
   "scripts": {
-    "notAllowed": "Warden or the node refused the script. Scripts need the Script permission, Warden's setting scripting.enabled, and the node's setting Resp.Scripting.AllowOnCommandInterface."
+    "notAllowed": "Warden or the controller refused the script. Scripts need the Script permission, Warden's setting scripting.enabled, and the controller's setting Resp.Scripting.AllowOnCommandInterface."
   },
   "setup": {
     "progress": "Setup progress",
@@ -916,7 +930,7 @@
       "tenant": "Everything else is created inside this tenant.",
       "user": "A person who signs in to Warden and owns credentials. Make them a tenant administrator to let them manage the tenant.",
       "credential": "An access key and secret key that applications use to call PepperX through Warden. The secret key is shown once.",
-      "container": "A container holds objects. It is created on a PepperX node through Warden's data plane.",
+      "container": "A container holds objects. It is created in PepperX through Warden's data plane.",
       "done": "Here is what the wizard created. Skipped steps can be done from their pages at any time."
     },
     "tenantNew": "Create a new tenant",
@@ -954,7 +968,7 @@
       "start": "Home summarizes traffic and recent denials. The setup wizard walks through a first tenant, user, credential, and container.",
       "data": "The PepperX pages for the selected tenant, through Warden's data plane. Data holds containers, objects, uploads, search, query, the container registry, and backups as tabs; Analytics charts the traffic.",
       "govern": "Who exists and what each may do. Tenants holds tenants and accounts; Access holds users, credentials, roles, permissions, assignments, and effective permissions; Activity holds request history, the audit trail, and sessions.",
-      "system": "The PepperX node behind Warden (capacity, client connections, and its settings), Warden itself (its settings, the proxy, administrators, and the server's version and health), and an explorer to call the API directly."
+      "system": "The cluster behind Warden (its controllers, storage nodes, and whether data is safe), one controller's capacity, client connections, and settings, Warden itself, and an explorer to call the API directly."
     },
     "finishTitle": "That's the tour",
     "finish": "Replay it any time from Home.",
@@ -963,28 +977,31 @@
     "tabs": "A sidebar entry can hold several pages. They appear as tabs across the top of the page, each with its own address, so the back button and bookmarks work. You see only the tabs your role can use."
   },
   "backups": {
-    "notSupportedTitle": "This node does not keep backups",
-    "notSupportedMessage": "The node answered above through Warden. A node in Memory mode keeps no extents, so it cannot take, list, or restore backups. Backups need a node in Durable mode."
+    "notSupportedTitle": "This controller does not keep backups",
+    "notSupportedMessage": "The controller answered above through Warden. A controller in Memory mode keeps no extents, so it cannot take, list, or restore backups. Backups need a controller in Durable mode."
   },
   "analytics": {
-    "tenantNote": "Analytics for this tenant's containers only. Warden asks the node for the containers you can read analytics for, so no other tenant's traffic is counted. The node keeps per-container figures by protocol, not by operation or status, so charts that need those say why instead of asking the node. Node-wide views (connections, uploads, capacity, inventory, keyspace, and the node's request history) are for system administrators.",
-    "systemNote": "Traffic, latency, error, and hotspot views show the tenant chosen in the topbar, narrowed by Warden as for its own users. Connections, uploads, capacity, inventory, keyspace, and request history are the node's own views and cover every tenant, with containers named by their backend names."
+    "tenantNote": "Analytics for this tenant's containers only. Warden asks the controller for the containers you can read analytics for, so no other tenant's traffic is counted. The controller keeps per-container figures by protocol, not by operation or status, so charts that need those say why instead of asking the controller. Views of PepperX as a whole (connections, uploads, capacity, inventory, keyspace, and the request history) are for system administrators.",
+    "systemNote": "Traffic, latency, error, and hotspot views show the tenant chosen in the topbar, narrowed by Warden as for its own users. Connections, uploads, capacity, inventory, keyspace, and request history are views of PepperX as a whole and cover every tenant, with containers named by their backend names."
   },
   "nodePages": {
     "answeredBy": "{{name}} {{version}} in {{mode}} mode, through the Warden data plane at {{url}}.",
-    "clientsNote": "The listeners below are the node's own, as the node reports them. In a Warden deployment nodes publish no port: clients connect to Warden's data plane ports instead and sign in with a Warden credential (an access key and secret, or a session token). The REST examples already use Warden's data plane.",
-    "settingsNote": "These are the PepperX node's settings, read and saved through the admin routes Warden forwards to system administrators. A change takes effect when the node restarts. Warden's own settings are elsewhere:",
-    "wardenSettingsLink": "Warden settings"
+    "clientsNote": "The listeners below are the controller's own, as the controller reports them. In a Warden deployment controllers publish no port: clients connect to Warden's data plane ports instead and sign in with a Warden credential (an access key and secret, or a session token). The REST examples already use Warden's data plane.",
+    "settingsNote": "These are the PepperX controller's settings, read and saved through the admin routes Warden forwards to system administrators. A change takes effect when the controller restarts. Warden's own settings are elsewhere:",
+    "wardenSettingsLink": "Warden settings",
+    "clusterNote": "The controllers and storage nodes behind Warden, across every tenant. To stop client traffic to a controller, use the Proxy page:",
+    "storageNote": "Storage is shared by every tenant. Changes here affect all of them.",
+    "proxyLink": "Proxy"
   },
   "capacity": {
-    "nodeNote": "These figures are the whole node's, across every tenant, and name containers by their backend (wx-) names. The Tenant view shows what Warden counts for the tenant chosen in the topbar.",
+    "nodeNote": "These figures are for all of PepperX, across every tenant, and name containers by their backend (wx-) names. The Tenant view shows what Warden counts for the tenant chosen in the topbar.",
     "tenantSubtitle": "What Warden can count for {{tenant}}: its containers and the objects in each.",
     "objectsIncomplete": "Counted only up to {{count}} containers, or a count failed",
     "noTenantBytes": "Not reported per tenant",
-    "byContainerHelp": "Object counts come from the data plane, one container at a time. The node reports sizes only for the whole node, so sizes show -.",
+    "byContainerHelp": "Object counts come from the data plane, one container at a time. PepperX reports sizes only for all containers together, so sizes show -.",
     "containersLimited": "Showing {{shown}} of {{total}} containers.",
     "views": {
-      "node": "Node",
+      "node": "PepperX",
       "tenant": "Tenant"
     }
   },
@@ -1029,5 +1046,40 @@
     },
     "dialogTitleTenant": "S3 connection for {{name}}",
     "dialogTitleCredential": "S3 connection with {{name}}"
+  },
+  "policies": {
+    "publishedTo": "Published to",
+    "notPublished": "Not published",
+    "allTenants": "All tenants",
+    "tenants_one": "{{count, number}} tenant",
+    "tenants_other": "{{count, number}} tenants",
+    "unknown": "Could not be loaded",
+    "publish": "Publish to tenants",
+    "publishTitle": "Publish {{name}} to tenants",
+    "publishMessage": "Tenants you choose can use this policy for their containers.",
+    "allTenantsOption": "All tenants, including new ones",
+    "chosenTenants": "Chosen tenants",
+    "searchTenants": "Search tenants",
+    "chosenCount_one": "{{count, number}} tenant chosen",
+    "chosenCount_other": "{{count, number}} tenants chosen",
+    "noTenantMatches": "No tenant matches.",
+    "chooseOne": "Choose at least one tenant, or choose Not published.",
+    "tooMany": "A policy can be published to at most {{max, number}} chosen tenants. Choose fewer, or choose all tenants.",
+    "unpublishHint": "Containers that already use the policy keep it when you stop publishing it.",
+    "gone": "This policy no longer exists.",
+    "noAnswer": "PepperX did not answer, so nothing was changed. Try again.",
+    "saved": "Publishing of {{name}} saved.",
+    "removeTenant": "Remove {{name}}"
+  },
+  "protection": {
+    "onlyDefault": "New data follows the cluster default. Your tenant is not offered any other protection policy.",
+    "newDataOnly": "A change applies to data written from now on. Only a system administrator can re-protect data already stored.",
+    "optionUnavailable": "{{name}} (not available right now)",
+    "optionWithdrawn": "{{name}} (no longer offered)",
+    "withdrawn": "No longer offered",
+    "withdrawnHint": "The container can keep this policy. Once you move it to another one, you cannot choose this one again.",
+    "notAllowed": "This policy is not offered to your tenant. Choose another one.",
+    "notAvailable": "The storage cannot hold data under this policy right now. Choose another one, or try again later.",
+    "loadFailed": "The policies offered to your tenant could not be loaded."
   }
 }

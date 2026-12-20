@@ -47,6 +47,11 @@ namespace PepperX.Server.Api.Websockets
         public BackupService? Backups { get; set; } = null;
 
         /// <summary>
+        /// Storage administration, set by the host.
+        /// </summary>
+        public StorageAdminServices? Storage { get; set; } = null;
+
+        /// <summary>
         /// Memory surface for the <c>Memory</c>, <c>MemoryTopKeys</c>, and <c>MemoryUpdate</c> operations (M14-02),
         /// set by the host before <c>Start</c>; null answers them with 501.
         /// </summary>
@@ -61,7 +66,7 @@ namespace PepperX.Server.Api.Websockets
 
         #region Private-Members
 
-        private readonly PepperXSerializer _Serializer = new PepperXSerializer();
+        private readonly PepperXSerializer _Serializer = new PepperXSerializer(true);
         private readonly ContainerService _Containers;
         private readonly ObjectWriteService _Writes;
         private readonly ObjectReadService _Reads;
@@ -343,7 +348,7 @@ namespace PepperX.Server.Api.Websockets
                 string? unknownOperation;
                 ReadEnvelopeIds(data, out requestId, out unknownOperation);
                 WsResponseEnvelope malformed = unknownOperation != null
-                    ? Malformed("Unsupported operation '" + unknownOperation + "'.")
+                    ? Malformed(unknownOperation.Length == 0 ? "Operation is required." : "Unsupported operation '" + unknownOperation + "'.")
                     : Malformed("Unparseable request: " + ex.Message);
                 malformed.RequestId = requestId;
                 return malformed;
@@ -365,7 +370,8 @@ namespace PepperX.Server.Api.Websockets
             {
                 ok = false;
                 if (ex.StatusCode >= 500) PepperXTelemetry.RecordException(activity, ex);
-                response = Fail(request.RequestId, ex.ErrorType, ex.StatusCode, ex.Message);
+                response = Fail(request.RequestId, ex.ErrorType, ex.StatusCode, Rest.RouteHelpers.MessageOf(ex));
+                response.Error!.Context = ex.Context;
             }
             catch (NotSupportedException ex)
             {
@@ -612,8 +618,131 @@ namespace PepperX.Server.Api.Websockets
                 }
 
                 default:
+                    return await DispatchStorageAsync(request, ct).ConfigureAwait(false);
+            }
+        }
+
+        private async Task<WsResponseEnvelope> DispatchStorageAsync(WsRequestEnvelope request, CancellationToken ct)
+        {
+            if (request.Operation < WsOperationEnum.AdminCluster || request.Operation > WsOperationEnum.RebalanceMoveList) return Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, "Unsupported operation.");
+            StorageAdminServices storage = Storage ?? throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Storage administration is not wired on this listener.");
+            switch (request.Operation)
+            {
+                case WsOperationEnum.AdminCluster:
+                    return Ok(request, await storage.Topology.EnumerateMembersAsync(Bind<ClusterQuery>(request.Body) ?? new ClusterQuery(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.StorageHealth:
+                    return Ok(request, await storage.Health.ReadAsync(ct).ConfigureAwait(false));
+
+                case WsOperationEnum.UnreadableObjectList:
+                    return Ok(request, await storage.Health.EnumerateUnreadableAsync(Bind<UnreadableObjectQuery>(request.Body) ?? new UnreadableObjectQuery(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.OrphanShardList:
+                    return Ok(request, await storage.Jobs.EnumerateOrphansAsync(Bind<OrphanShardQuery>(request.Body) ?? new OrphanShardQuery(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.OrphanShardPurge:
+                    return Ok(request, await storage.Jobs.PurgeOrphansAsync(Bind<OrphanPurgeRequest>(request.Body) ?? new OrphanPurgeRequest(), ct).ConfigureAwait(false), 202);
+
+                case WsOperationEnum.StorageNodeList:
+                    return Ok(request, await storage.Topology.EnumerateStorageNodesAsync(Bind<StorageNodeQuery>(request.Body) ?? new StorageNodeQuery(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.StorageNodeRead:
+                    return Ok(request, await storage.Topology.ReadStorageNodeAsync(RequireStorageId(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.StorageNodeDrain:
+                    return Ok(request, await storage.Topology.DrainStorageNodeAsync(RequireStorageId(request), ct).ConfigureAwait(false), 202);
+
+                case WsOperationEnum.StorageNodeUndrain:
+                    return Ok(request, await storage.Topology.UndrainStorageNodeAsync(RequireStorageId(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.StorageNodeRetire:
+                    return Ok(request, await storage.Topology.RetireStorageNodeAsync(RequireStorageId(request), (Bind<StorageRetireRequest>(request.Body) ?? new StorageRetireRequest()).ConfirmDataLoss, ct).ConfigureAwait(false));
+
+                case WsOperationEnum.StorageVolumeList:
+                    return Ok(request, await storage.Topology.EnumerateVolumesAsync(Bind<StorageVolumeQuery>(request.Body) ?? new StorageVolumeQuery(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.StorageVolumeRead:
+                    return Ok(request, await storage.Topology.ReadVolumeAsync(RequireStorageId(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.StorageVolumeDrain:
+                    return Ok(request, await storage.Topology.DrainVolumeAsync(RequireStorageId(request), ct).ConfigureAwait(false), 202);
+
+                case WsOperationEnum.StorageVolumeUndrain:
+                    return Ok(request, await storage.Topology.UndrainVolumeAsync(RequireStorageId(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.StorageVolumeRetire:
+                    return Ok(request, await storage.Topology.RetireVolumeAsync(RequireStorageId(request), (Bind<StorageRetireRequest>(request.Body) ?? new StorageRetireRequest()).ConfirmDataLoss, ct).ConfigureAwait(false));
+
+                case WsOperationEnum.ProtectionPolicyList:
+                    return Ok(request, await storage.Policies.EnumerateAsync(Bind<ProtectionPolicyQuery>(request.Body) ?? new ProtectionPolicyQuery(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.ProtectionPolicyCreate:
+                    return Ok(request, await storage.Policies.CreateAsync(Bind<ProtectionPolicyRequest>(request.Body) ?? new ProtectionPolicyRequest(), ct).ConfigureAwait(false), 201);
+
+                case WsOperationEnum.ProtectionPolicyRead:
+                    return Ok(request, await storage.Policies.ReadAsync(RequireStorageId(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.ProtectionPolicyDelete:
+                    await storage.Policies.DeleteAsync(RequireStorageId(request), ct).ConfigureAwait(false);
+                    return Ok(request, new { Deleted = true }, 204);
+
+                case WsOperationEnum.ProtectionPolicyUpdate:
+                    return Ok(request, await storage.Policies.UpdateAsync(RequireStorageId(request), Bind<ProtectionPolicyRequest>(request.Body) ?? new ProtectionPolicyRequest(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.ContainerProtectionRead:
+                    return Ok(request, await storage.Policies.ReadContainerAsync(RequireContainer(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.ContainerProtectionUpdate:
+                    return Ok(request, await storage.Policies.SetContainerAsync(RequireContainer(request), Bind<ContainerProtectionRequest>(request.Body) ?? throw new ArgumentException(ProtectionPolicyService.ContainerBodyRequired), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.StorageJobList:
+                    return Ok(request, await storage.Jobs.EnumerateAsync(Bind<StorageJobQuery>(request.Body) ?? new StorageJobQuery(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.StorageJobRead:
+                    return Ok(request, await storage.Jobs.ReadAsync(RequireStorageId(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.StorageJobRetry:
+                    return Ok(request, await storage.Jobs.RetryAsync(RequireStorageId(request), ct).ConfigureAwait(false), 202);
+
+                case WsOperationEnum.StorageJobCancel:
+                    return Ok(request, await storage.Jobs.CancelAsync(RequireStorageId(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.RebalancePlanCreate:
+                    return Ok(request, await storage.Jobs.CreatePlanAsync(Bind<RebalancePlanRequest>(request.Body) ?? new RebalancePlanRequest(), ct).ConfigureAwait(false), 202);
+
+                case WsOperationEnum.RebalancePlanList:
+                    return Ok(request, await storage.Jobs.EnumeratePlansAsync(Bind<RebalancePlanQuery>(request.Body) ?? new RebalancePlanQuery(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.RebalancePlanRead:
+                    return Ok(request, await storage.Jobs.ReadPlanAsync(RequireStorageId(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.RebalancePlanExecute:
+                    return Ok(request, await storage.Jobs.ExecutePlanAsync(RequireStorageId(request), ct).ConfigureAwait(false), 202);
+
+                case WsOperationEnum.RebalancePlanPause:
+                    return Ok(request, await storage.Jobs.PausePlanAsync(RequireStorageId(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.RebalancePlanResume:
+                    return Ok(request, await storage.Jobs.ResumePlanAsync(RequireStorageId(request), ct).ConfigureAwait(false), 202);
+
+                case WsOperationEnum.RebalancePlanCancel:
+                    return Ok(request, await storage.Jobs.CancelPlanAsync(RequireStorageId(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.RebalancePlanRetry:
+                    return Ok(request, await storage.Jobs.RetryPlanAsync(RequireStorageId(request), ct).ConfigureAwait(false), 202);
+
+                case WsOperationEnum.RebalanceMoveList:
+                    return Ok(request, await storage.Jobs.EnumerateMovesAsync(RequireStorageId(request), Bind<RebalanceMoveQuery>(request.Body) ?? new RebalanceMoveQuery(), ct).ConfigureAwait(false));
+
+                default:
                     return Fail(request.RequestId, ApiErrorEnum.BadRequest, 400, "Unsupported operation.");
             }
+        }
+
+        private static string RequireStorageId(WsRequestEnvelope request)
+        {
+            if (String.IsNullOrEmpty(request.Key)) throw new ArgumentException("Key is required: the identifier.");
+            return request.Key;
         }
 
         private async Task<WsResponseEnvelope> ObjectWriteAsync(WsRequestEnvelope request, CancellationToken ct)
@@ -822,7 +951,11 @@ namespace PepperX.Server.Api.Websockets
 
         private T? Bind<T>(object? body) where T : class
         {
-            return Bind(body, json => _Serializer.DeserializeJson<T>(json));
+            return Bind(body, json =>
+            {
+                StrictJson.Check(json, typeof(T));
+                return _Serializer.DeserializeJson<T>(json);
+            });
         }
 
         private T? BindCommand<T>(object? body) where T : class
@@ -962,17 +1095,21 @@ namespace PepperX.Server.Api.Websockets
                 using (System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(data))
                 {
                     if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return;
+                    bool hasOperation = false;
                     foreach (System.Text.Json.JsonProperty p in doc.RootElement.EnumerateObject())
                     {
                         if (String.Equals(p.Name, "RequestId", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == System.Text.Json.JsonValueKind.String)
                             requestId = p.Value.GetString();
-                        if (String.Equals(p.Name, "Operation", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == System.Text.Json.JsonValueKind.String)
+                        if (!String.Equals(p.Name, "Operation", StringComparison.OrdinalIgnoreCase)) continue;
+                        hasOperation = true;
+                        if (p.Value.ValueKind == System.Text.Json.JsonValueKind.String)
                         {
                             string name = p.Value.GetString() ?? String.Empty;
                             WsOperationEnum known;
                             if (!Enum.TryParse(name, true, out known) || !Enum.IsDefined(known)) unknownOperation = name;
                         }
                     }
+                    if (!hasOperation) unknownOperation = String.Empty;
                 }
             }
             catch (System.Text.Json.JsonException)

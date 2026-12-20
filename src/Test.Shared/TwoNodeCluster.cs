@@ -95,6 +95,8 @@ namespace Test.Shared
             {
                 PepperXSettings settingsA = Settings(dbName, root, "node-a");
                 PepperXSettings settingsB = Settings(dbName, root, "node-b");
+                await TestStorage.ShareAsync(settingsA, root, token).ConfigureAwait(false);
+                await TestStorage.ShareAsync(settingsB, root, token).ConfigureAwait(false);
                 configure?.Invoke(settingsA);
                 configure?.Invoke(settingsB);
                 a = new PepperXServer(settingsA, logging);
@@ -149,8 +151,7 @@ namespace Test.Shared
         {
             PepperXSettings settings = new PepperXSettings();
             settings.Database = TestEnvironment.SettingsFor(dbName);
-            settings.Storage.Disk.RootDirectory = root;
-            settings.Cluster.NodeId = nodeId;
+                        settings.Cluster.NodeId = nodeId;
             settings.Cluster.HeartbeatIntervalSeconds = 60;
             settings.Cluster.JanitorIntervalSeconds = 3600;
             settings.Rest.Hostname = "127.0.0.1";

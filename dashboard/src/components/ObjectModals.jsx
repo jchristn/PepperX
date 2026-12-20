@@ -17,6 +17,7 @@ import { CopyableId } from './CopyButton.jsx';
 import { ChipInput, Field, TagEditor, cleanTags } from './FilterBar.jsx';
 import { DownloadIcon } from './Icons.jsx';
 import { Badge } from './Badges.jsx';
+import KeepFocusButton from './KeepFocusButton.jsx';
 import KeyLabel from './KeyLabel.jsx';
 import { ObjectAttributesDetail } from './ObjectAttributes.jsx';
 import { emptyKeyGate, formatKeyRef, keyId, objectKeyOf } from '@utils/keys.js';
@@ -153,12 +154,12 @@ export function ObjectExpiryEditor({ container, objectKey, currentExpiresUtc = n
       </div>
 
       <div className="row">
-        <button type="button" className="button-primary" onClick={() => void apply(mode)} disabled={busy || gate.disabled} title={gate.title}>
+        <KeepFocusButton className="button-primary" onClick={() => void apply(mode)} disabled={busy || gate.disabled} title={gate.title}>
           {t('expiry.set')}
-        </button>
-        <button type="button" className="button-secondary" onClick={() => void apply('never')} disabled={busy || gate.disabled} title={gate.title}>
+        </KeepFocusButton>
+        <KeepFocusButton className="button-secondary" onClick={() => void apply('never')} disabled={busy || gate.disabled} title={gate.title}>
           {t('expiry.clear')}
-        </button>
+        </KeepFocusButton>
       </div>
       {gate.disabled ? <p className="field-hint">{t('keys.emptyActionHint')}</p> : null}
     </div>
@@ -357,9 +358,9 @@ export function EditMetadataModal({ target, container, onClose, onSaved }) {
           <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
             {t('common.cancel')}
           </button>
-          <button type="button" className="button-primary" onClick={submit} disabled={busy}>
+          <KeepFocusButton className="button-primary" onClick={submit} disabled={busy}>
             {t('common.save')}
-          </button>
+          </KeepFocusButton>
         </>
       }
     >

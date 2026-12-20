@@ -15,6 +15,7 @@ import Modal from '../Modal.jsx';
 import { Field } from '../FilterBar.jsx';
 import { formatKeyRef } from '@utils/keys.js';
 import { useValueTypeLabel } from '../DataTypePanels.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 
 /** Types the editor offers as templates; strings are uploaded as payloads instead. */
 const EDITABLE_TYPES = VALUE_TYPES.filter((type) => type !== 'String');
@@ -85,9 +86,9 @@ export default function EnvelopeEditor({ open, container, objectKey = null, enve
           <button type="button" className="button-secondary" onClick={() => setIssues(validateEnvelope(text))} disabled={busy}>
             {t('editor.validate')}
           </button>
-          <button type="button" className="button-primary" onClick={() => void save()} disabled={busy || !key.trim()}>
+          <KeepFocusButton className="button-primary" onClick={() => void save()} disabled={busy || !key.trim()}>
             {busy ? t('common.loading') : replacing ? t('editor.replace') : t('common.create')}
-          </button>
+          </KeepFocusButton>
         </>
       }
     >

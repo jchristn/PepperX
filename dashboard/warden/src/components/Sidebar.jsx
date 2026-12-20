@@ -2,7 +2,8 @@
  * Primary navigation.
  *
  * Short and grouped: related pages sit under one entry as tabs (`utils/navigation.js`), so Data holds containers,
- * objects, uploads, search, query, and backups, and Node holds capacity, clients, and settings. An entry stays
+ * objects, uploads, search, query, and backups, Storage holds the pages about how safe the data is, and Node holds
+ * capacity, clients, and settings. Cluster lists controllers and storage nodes on one page. An entry stays
  * active on every tab and detail page under it.
  */
 
@@ -12,12 +13,14 @@ import { useTranslation } from 'react-i18next';
 
 import {
   AnalyticsIcon,
+  CapacityIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ContainerIcon,
   ExplorerIcon,
   HomeIcon,
   NodeIcon,
+  SettingsIcon,
 } from './Icons.jsx';
 
 const GROUPS = [
@@ -38,7 +41,11 @@ const GROUPS = [
   },
   {
     labelKey: 'nav.groupSystem',
-    items: [{ to: '/node', labelKey: 'nav.node', Icon: NodeIcon }],
+    items: [
+      { to: '/cluster', labelKey: 'nav.cluster', Icon: NodeIcon },
+      { to: '/storage', labelKey: 'nav.storage', Icon: CapacityIcon },
+      { to: '/node', labelKey: 'nav.node', Icon: SettingsIcon },
+    ],
   },
 ];
 

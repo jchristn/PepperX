@@ -351,7 +351,7 @@ namespace Test.Shared.Suites
                 Same("-32601", Str(McpBody(await McpPostAsync(c, session, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"pepperx_stats\"}")).GetProperty("error"), "code"), "a tool name as the method is -32601");
             });
 
-            add("T-EXT-47", "curl+jq: MCP tools/list returns exactly the 28 documented tools", curlJq, async c =>
+            add("T-EXT-47", "curl+jq: MCP tools/list returns exactly the 37 documented tools", curlJq, async c =>
             {
                 string session = await McpSessionAsync(c);
                 HttpReply list = await McpPostAsync(c, session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
@@ -359,12 +359,13 @@ namespace Test.Shared.Suites
                 Same(String.Join(",", new string[]
                 {
                     "pepperx_analytics", "pepperx_backup_create", "pepperx_backup_delete", "pepperx_backup_list", "pepperx_backup_read", "pepperx_backup_restore",
-                    "pepperx_command", "pepperx_container_create", "pepperx_container_delete", "pepperx_container_enumerate", "pepperx_container_list",
+                    "pepperx_cluster", "pepperx_command", "pepperx_container_create", "pepperx_container_delete", "pepperx_container_enumerate", "pepperx_container_list",
                     "pepperx_container_read", "pepperx_container_set_default_ttl", "pepperx_container_set_retention", "pepperx_container_set_versioning",
                     "pepperx_container_update_tags", "pepperx_memory_stats",
                     "pepperx_memory_top_keys", "pepperx_memory_update", "pepperx_nodes", "pepperx_object_delete", "pepperx_object_enumerate",
                     "pepperx_object_exists", "pepperx_object_read", "pepperx_object_read_metadata", "pepperx_object_restore_version", "pepperx_object_set_expiry",
-                    "pepperx_object_update_metadata", "pepperx_object_versions", "pepperx_object_write", "pepperx_search", "pepperx_stats", "pepperx_transaction"
+                    "pepperx_object_update_metadata", "pepperx_object_versions", "pepperx_object_write", "pepperx_search", "pepperx_stats",
+                    "pepperx_storage_health", "pepperx_storage_job_list", "pepperx_storage_policy_list", "pepperx_transaction"
                 }) + "\n", names, "tool names");
                 Same("true\n", await JqAsync(c, "[.result.tools[] | .inputSchema.type == \"object\" and (.description | length) > 0] | all", McpBody(list).GetRawText()), "every tool has a schema and a description");
             });

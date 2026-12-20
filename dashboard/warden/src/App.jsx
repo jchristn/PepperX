@@ -42,7 +42,16 @@ import AnalyticsPage from './warden/views/dataPlane/AnalyticsPage.jsx';
 import BackupsPage from './warden/views/dataPlane/BackupsPage.jsx';
 import CapacityPage from './warden/views/dataPlane/CapacityPage.jsx';
 import ClientsPage from './warden/views/dataPlane/ClientsPage.jsx';
+import { ClusterPage, StorageNodePage } from './warden/views/dataPlane/ClusterPages.jsx';
 import NodeSettingsPage from './warden/views/dataPlane/NodeSettingsPage.jsx';
+import {
+  StorageJobsPage,
+  StorageOverviewPage,
+  StoragePoliciesPage,
+  StorageRebalancePage,
+  StorageRebalancePlanPage,
+  StorageVolumesPage,
+} from './warden/views/dataPlane/StoragePages.jsx';
 import {
   AccountsView,
   AdministratorsView,
@@ -91,6 +100,12 @@ export const PAGES = {
   requests: RequestHistoryView,
   analytics: AnalyticsPage,
   capacity: CapacityPage,
+  cluster: ClusterPage,
+  storageOverview: StorageOverviewPage,
+  storageVolumes: StorageVolumesPage,
+  storagePolicies: StoragePoliciesPage,
+  storageJobs: StorageJobsPage,
+  storageRebalance: StorageRebalancePage,
   explorer: ApiExplorerView,
   proxy: ProxyView,
   settings: SettingsView,
@@ -138,6 +153,7 @@ function entryRoute(entry) {
         <Route key={item.id} path={item.path} element={<Gate item={navItem(item.id)} />} />
       ))}
       {entry.id === 'data' ? <Route path="containers/:container" element={<Gate item={navItem('containers')} page={DataObjects} />} /> : null}
+      {entry.id === 'storage' ? <Route path="rebalance/:id" element={<Gate item={navItem('storageRebalance')} page={StorageRebalancePlanPage} />} /> : null}
       <Route path="*" element={<SectionIndex entry={entry} />} />
     </Route>
   );
@@ -157,6 +173,8 @@ export default function App() {
             <Route index element={<Navigate to="home" replace />} />
             {NAV_ENTRIES.map(entryRoute)}
             <Route path="analytics/:tab" element={<Gate item={navItem('analytics')} />} />
+            <Route path="cluster/storage-nodes/:id" element={<Gate item={navItem('cluster')} page={StorageNodePage} />} />
+            <Route path="cluster/*" element={<Navigate to={pathFor('cluster')} replace />} />
             {Object.entries(LEGACY_PATHS).map(([from, to]) => (
               <Route key={from} path={from} element={<RedirectKeepingSearch to={`${DASHBOARD}/${to}`} />} />
             ))}
@@ -171,6 +189,8 @@ export default function App() {
           <Route path="/containers/:container" element={<LegacyContainerRedirect />} />
           <Route path="/data/*" element={<ContainerRedirect />} />
           <Route path="/node/*" element={<ContainerRedirect />} />
+          <Route path="/cluster/*" element={<ContainerRedirect />} />
+          <Route path="/storage/*" element={<ContainerRedirect />} />
           <Route path="/analytics" element={<ContainerRedirect />} />
           <Route path="/analytics/:tab" element={<ContainerRedirect />} />
           <Route path="*" element={<Navigate to="/" replace />} />

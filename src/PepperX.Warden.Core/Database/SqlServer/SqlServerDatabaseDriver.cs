@@ -75,6 +75,7 @@ namespace PepperX.Warden.Core.Database.SqlServer
             RequestHistory = new SqlServerRequestHistoryMethods(this);
             Containers = new SqlServerFrontendContainerMethods(this);
             ContainerRespIndexes = new SqlServerContainerRespIndexMethods(this);
+            ProtectionPolicyPublications = new SqlServerProtectionPolicyPublicationMethods(this);
         }
 
         /// <inheritdoc />

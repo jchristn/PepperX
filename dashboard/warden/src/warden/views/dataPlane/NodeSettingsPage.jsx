@@ -1,6 +1,6 @@
 /**
  * Node settings (W16.6, Q9), for system administrators: the copied PepperX `SettingsView` through the node routes
- * Warden forwards to system administrators unchanged (`GET` and `PUT /v1.0/admin/settings` and `/settings/raw`,
+ * Warden forwards to system administrators unchanged (`GET` and `PUT /v1.0/admin/settings`, `/settings/cluster`, and `/settings/raw`,
  * `POST /v1.0/admin/restart`, the analytics settings and reset). It edits the PepperX node, not Warden: Warden's own
  * settings are on the Settings page. Theme and language are in the topbar, so the copied view's Appearance card is
  * left out here (PARITY.md).

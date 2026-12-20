@@ -355,7 +355,7 @@ namespace Test.Shared.Suites.Search
 
         private static string RowSql(string id, string state)
         {
-            return "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location, value_type, member_count) VALUES ('" + id + "', 'c0', convert_to('live', 'UTF8'), '" + state + "', 0, '', 'Disk', '', 1, 1);";
+            return "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location, value_type, member_count) VALUES ('" + id + "', 'c0', convert_to('live', 'UTF8'), '" + state + "', 0, '', 'Distributed', '', 1, 1);";
         }
 
         private static async Task<NpgsqlConnection> OpenAsync(string database, CancellationToken token)

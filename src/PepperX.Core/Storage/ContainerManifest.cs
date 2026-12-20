@@ -45,6 +45,21 @@ namespace PepperX.Core.Storage
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
 
         /// <summary>
+        /// Protection policy of its own, or null.
+        /// </summary>
+        public string? ProtectionPolicyId { get; set; } = null;
+
+        /// <summary>
+        /// That policy as it was when the manifest was written, so that a lost database gets it back.
+        /// </summary>
+        public ProtectionPolicy? ProtectionPolicy { get; set; } = null;
+
+        /// <summary>
+        /// Whether its data may live in RAM alone.
+        /// </summary>
+        public bool Volatile { get; set; } = false;
+
+        /// <summary>
         /// Optional RESP database index, mirrored here so a full rebuild can restore it. Null when unset.
         /// </summary>
         public int? RespDatabaseIndex { get; set; } = null;

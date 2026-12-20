@@ -1,12 +1,12 @@
 # PepperX.Warden: authentication, RBAC, and multitenancy in front of PepperX, highly available.
-# An edge Switchboard in front of two Warden replicas, in front of two PepperX nodes, with PostgreSQL
-# and an observability stack.
+# An edge Switchboard in front of two Warden replicas, in front of two PepperX controllers with three
+# storage nodes, with PostgreSQL and an observability stack.
 #
 #   cd docker && docker compose -f compose.warden.yaml up -d
 #   curl http://127.0.0.1:8000/v1.0/api/ready
 #
-# Only the edge publishes ports, and the edge reaches only Warden. The nodes publish nothing: in this
-# stack a PepperX node is reachable only through Warden (archive/WARDEN_PLAN.md D12).
+# Only the edge publishes ports, and the edge reaches only Warden. The controllers and the storage nodes
+# publish nothing: in this stack PepperX is reachable only through Warden (archive/WARDEN_PLAN.md D12).
 #
 #   8000  REST                     8004  MCP over TCP             3000  Warden dashboard
 #   8001  S3                       6379  RESP                     3001  Grafana (telemetry profile)
@@ -19,9 +19,13 @@
 #                                  |                      L4 with PROXY v2 for RESP and MCP over TCP
 #                 warden (WARDEN_REPLICAS, 2 by default)  authenticate, resolve the tenant, authorize,
 #                                  |                      rewrite names, account (embedded Switchboard)
-#                  node (WARDEN_NODES, 2 by default)      PepperX, Durable mode, no ports published
+#                  node (WARDEN_NODES, 2 by default)      PepperX controllers, no ports published
 #                                  |
-#        postgres (databases pepperx, warden, edge)   extent-data volume (shared by the nodes)
+#        postgres (databases pepperx, warden, edge)   storage-1, storage-2, storage-3 (a volume each)
+#
+# The default policy keeps three copies, one on each storage node, and a write needs two of them, so any one
+# storage node can stop. With three there is no fourth to rebuild the third copy on until it returns;
+# compose.yaml has six.
 #
 # "warden" and "node" are scalable services. The edge resolves the name "warden" into one origin
 # instance per replica, and each Warden replica resolves "node" the same way, so
@@ -42,6 +46,35 @@
 
 name: ${WARDEN_PROJECT_NAME:-pepperx-warden}
 
+# What every storage node has in common. Each one differs in its failure domain and its volume.
+x-storage-environment: &storage-environment
+  # Signs every request between controllers and storage nodes. The controllers get the same key.
+  PEPPERX_STORAGE_NODE_CLUSTER_KEY: "${PEPPERX_STORAGE_CLUSTER_KEY:-pepperx-storage-dev-cluster-key-not-for-production}"
+  # Accepted as well while the key is being changed (docker/README.md, "Changing the cluster key").
+  PEPPERX_STORAGE_NODE_PREVIOUS_CLUSTER_KEY: "${PEPPERX_STORAGE_PREVIOUS_CLUSTER_KEY:-}"
+  PEPPERX_STORAGE_NODE_VOLUMES: /data/volume1
+  PEPPERX_STORAGE_NODE_TELEMETRY_ENABLED: "${PEPPERX_TELEMETRY_ENABLED:-true}"
+  PEPPERX_STORAGE_NODE_TELEMETRY_OTLP_ENDPOINT: "${PEPPERX_OTLP_ENDPOINT:-http://otel-collector:4317}"
+  PEPPERX_STORAGE_NODE_TELEMETRY_OTLP_PROTOCOL: "${PEPPERX_OTLP_PROTOCOL:-grpc}"
+
+x-storage-node: &storage-node
+  image: ${WARDEN_STORAGE_IMAGE:-jchristn77/pepperx-storage}:${WARDEN_NODE_VERSION:-v0.5.0}
+  restart: unless-stopped
+  depends_on:
+    otel-collector:
+      condition: service_started
+      required: false
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  healthcheck:
+    test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8010/v1.0/api/health"]
+    interval: 5s
+    timeout: 5s
+    start_period: 20s
+    retries: 2
+  networks:
+    - pepperx-warden
+
 services:
 
   # PostgreSQL: PepperX's metadata (database pepperx), Warden's identity, audit, request history, and
@@ -54,7 +87,7 @@ services:
     restart: unless-stopped
     # Every process in the stack pools connections to this one server, and PostgreSQL's default limit of 100 ran
     # out under load ("53300: sorry, too many clients already", the node answering 500). Sizing, at most:
-    #   nodes    WARDEN_NODES (2) x 125: Database.MaxPoolSize 100 (warden/node.json)
+    #   nodes    (controllers; storage nodes have no database connection) WARDEN_NODES (2) x 125: Database.MaxPoolSize 100 (warden/node.json)
     #            and a quarter of it again for write intents                         250
     #   Warden   WARDEN_REPLICAS (2) x database.maxPoolSize 50 (warden/warden.json)  100
     #   edge     Switchboard's pool, the provider default of 100                    100
@@ -77,21 +110,66 @@ services:
     networks:
       - pepperx-warden
 
-  # PepperX nodes (Durable mode), reachable only by Warden. Container names are chosen by compose:
+  # Storage nodes, reachable only by the controllers. A container's host name is its own, so the host of the
+  # failure domain is given here: the name of the machine, when each runs on one. To add one, copy a service and
+  # its volume, and add its name to Seeds in warden/node.json.
+  storage-1:
+    <<: *storage-node
+    container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-storage-1
+    environment:
+      <<: *storage-environment
+      PEPPERX_STORAGE_NODE_ZONE: a
+      PEPPERX_STORAGE_NODE_HOST: storage-1
+    volumes:
+      - storage-1-data:/data/volume1
+
+  storage-2:
+    <<: *storage-node
+    container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-storage-2
+    environment:
+      <<: *storage-environment
+      PEPPERX_STORAGE_NODE_ZONE: b
+      PEPPERX_STORAGE_NODE_HOST: storage-2
+    volumes:
+      - storage-2-data:/data/volume1
+
+  storage-3:
+    <<: *storage-node
+    container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-storage-3
+    environment:
+      <<: *storage-environment
+      PEPPERX_STORAGE_NODE_ZONE: c
+      PEPPERX_STORAGE_NODE_HOST: storage-3
+    volumes:
+      - storage-3-data:/data/volume1
+
+  # Controllers (PepperX in Durable mode), reachable only by Warden. Container names are chosen by compose:
   # <project>-node-<n>. Warden needs a PepperX server with archive/WARDEN_PLAN.md P1 to P6 (0.3.0 or later):
   # container selection by name over RESP, and PROXY v2 and forwarded addresses from Warden.
   node:
-    image: ${WARDEN_NODE_IMAGE:-jchristn77/pepperx-server}:${WARDEN_NODE_VERSION:-v0.4.0}
+    image: ${WARDEN_NODE_IMAGE:-jchristn77/pepperx-server}:${WARDEN_NODE_VERSION:-v0.5.0}
     restart: unless-stopped
     deploy:
       replicas: ${WARDEN_NODES:-2}
     depends_on:
       postgres:
         condition: service_healthy
+      # A storage node that cannot start does not hold the controllers back: they work without it.
+      storage-1:
+        condition: service_healthy
+        required: false
+      storage-2:
+        condition: service_healthy
+        required: false
+      storage-3:
+        condition: service_healthy
+        required: false
       otel-collector:
         condition: service_started
         required: false
     environment:
+      # The names of the storage nodes are in Storage.Distributed.Seeds of warden/node.json; the key is here.
+      PEPPERX_STORAGE_CLUSTER_KEY: "${PEPPERX_STORAGE_CLUSTER_KEY:-pepperx-storage-dev-cluster-key-not-for-production}"
       PEPPERX_TELEMETRY_ENABLED: "${PEPPERX_TELEMETRY_ENABLED:-true}"
       PEPPERX_TELEMETRY_OTLP_ENDPOINT: "${PEPPERX_OTLP_ENDPOINT:-http://otel-collector:4317}"
       PEPPERX_TELEMETRY_OTLP_PROTOCOL: "${PEPPERX_OTLP_PROTOCOL:-grpc}"
@@ -99,8 +177,6 @@ services:
       # One settings file for every node: config/node.json plus trust for Warden's forwarded client
       # addresses (HTTP) and PROXY v2 headers (RESP, MCP over TCP) from the compose network.
       - ./warden/node.json:/app/pepperx.json
-      # Every node mounts the same extent volume: any node must be able to serve any object.
-      - extent-data:/app/data/extents
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
@@ -117,7 +193,7 @@ services:
   # reads the same settings file and shares the token and secret keys (from .env), so a token issued
   # by one replica is accepted by the other. Singleton jobs are coordinated with database leases.
   warden:
-    image: ${WARDEN_IMAGE:-jchristn77/pepperx-warden}:${WARDEN_VERSION:-v0.4.0}
+    image: ${WARDEN_IMAGE:-jchristn77/pepperx-warden}:${WARDEN_VERSION:-v0.5.0}
     restart: unless-stopped
     # A stopping replica reports not ready for shutdown.readinessGraceMs (5 s), so the edge moves traffic
     # away, then gives open sessions shutdown.drainTimeoutMs (30 s). Without a grace period of its own the
@@ -216,7 +292,7 @@ services:
   # The Warden dashboard, served through the edge on 3000. A static app: the browser calls Warden's
   # management API (9000) and REST data port (8000) through the edge itself.
   warden-dashboard:
-    image: ${WARDEN_DASHBOARD_IMAGE:-jchristn77/pepperx-warden-dashboard}:${WARDEN_VERSION:-v0.4.0}
+    image: ${WARDEN_DASHBOARD_IMAGE:-jchristn77/pepperx-warden-dashboard}:${WARDEN_VERSION:-v0.5.0}
     container_name: ${WARDEN_PROJECT_NAME:-pepperx-warden}-dashboard
     restart: unless-stopped
     environment:
@@ -279,8 +355,8 @@ services:
       - pepperx-warden
 
   # ---------------------------------------------------------------------------------------------------
-  # Observability (the "telemetry" profile), pinned to the versions compose.yaml uses. The nodes, the
-  # Warden replicas, and the edge push OTLP to the collector, which feeds metrics to Prometheus, traces
+  # Observability (the "telemetry" profile), pinned to the versions compose.yaml uses. The controllers,
+  # storage nodes, Warden replicas, and the edge push OTLP to the collector, which feeds metrics to Prometheus, traces
   # to Tempo, and logs to Loki. Grafana is served through the edge on 3001 with the PepperX.Warden,
   # PepperX, and Switchboard folders. None of these publish ports. The collector image has no shell, so
   # it has no healthcheck; the services that export to it wait for it to start.
@@ -391,6 +467,7 @@ services:
       # the PepperX and Switchboard folders compose.yaml provisions.
       - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./warden/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ./grafana/provisioning/alerting:/etc/grafana/provisioning/alerting:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
     depends_on:
@@ -411,7 +488,9 @@ services:
 
 volumes:
   postgres-data:
-  extent-data:
+  storage-1-data:
+  storage-2-data:
+  storage-3-data:
   edge-logs:
   prometheus-data:
   tempo-data:

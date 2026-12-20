@@ -24,6 +24,7 @@ import { Field } from '@components/FilterBar.jsx';
 import { Badge } from '@components/Badges.jsx';
 import ScriptEditor from '@components/values/ScriptEditor.jsx';
 import { ContainerIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon } from '@components/Icons.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import { isIndexDbZeroError, isUnknownCommandError } from '@utils/api.js';
 import { parseAggregateReply, parseSearchReply } from '@utils/valueTypes.js';
 import {
@@ -346,9 +347,9 @@ export function CreateIndexModal({ open, container, indexable, database, onClose
           <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
             {t('common.cancel')}
           </button>
-          <button type="button" className="button-primary" onClick={() => void submit()} disabled={busy}>
+          <KeepFocusButton className="button-primary" onClick={() => void submit()} disabled={busy}>
             {busy ? t('common.loading') : t('query.createIndex')}
-          </button>
+          </KeepFocusButton>
         </>
       }
     >

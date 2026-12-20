@@ -13,6 +13,16 @@ export const TenantIcon = (props) => (
   </Icon>
 );
 
+/** Three machines joined together. */
+export const ClusterIcon = (props) => (
+  <Icon {...props}>
+    <rect x="8" y="3" width="8" height="6" rx="1" />
+    <rect x="2" y="15" width="8" height="6" rx="1" />
+    <rect x="14" y="15" width="8" height="6" rx="1" />
+    <path d="M12 9v3M6 15v-3h12v3" />
+  </Icon>
+);
+
 export const AccountIcon = (props) => (
   <Icon {...props}>
     <rect x="3" y="4" width="18" height="16" rx="2" />

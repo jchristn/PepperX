@@ -34,7 +34,7 @@ namespace PepperX.Core.Responses
         public string StorageDriver { get; set; } = String.Empty;
 
         /// <summary>
-        /// Root directory for disk storage, when the disk driver is in use.
+        /// Path of the first volume, when this controller hosts its storage node in-process. Null otherwise.
         /// </summary>
         public string? StorageDirectory { get; set; } = null;
 
@@ -182,6 +182,11 @@ namespace PepperX.Core.Responses
         }
 
         /// <summary>
+        /// The <c>Storage.Distributed</c> settings of this controller, without the cluster key.
+        /// </summary>
+        public DistributedStorageSettingsView Distributed { get; set; } = new DistributedStorageSettingsView();
+
+        /// <summary>
         /// The <c>Resp.Scripting</c> settings: Lua scripts and functions.
         /// </summary>
         public ScriptingSettingsView Scripting
@@ -261,11 +266,32 @@ namespace PepperX.Core.Responses
             }
         }
 
+        /// <summary>
+        /// Names of the settings that have one value for the whole cluster, as <c>PUT /v1.0/admin/settings</c> spells them. This controller alone cannot change them.
+        /// </summary>
+        public List<string> SetForCluster
+        {
+            get
+            {
+                return _SetForCluster;
+            }
+            set
+            {
+                _SetForCluster = value ?? new List<string>();
+            }
+        }
+
+        /// <summary>
+        /// After an update with <c>scope=cluster</c>: the settings of the cluster, and which controllers use them. Null otherwise.
+        /// </summary>
+        public ClusterSettingsResponse? Cluster { get; set; } = null;
+
         #endregion
 
         #region Private-Members
 
         private List<ProtocolEndpoint> _Protocols = new List<ProtocolEndpoint>();
+        private List<string> _SetForCluster = new List<string>();
         private List<string> _Warnings = new List<string>();
         private List<string> _AppliedLive = new List<string>();
         private List<string> _RestartRequired = new List<string>();
@@ -301,7 +327,7 @@ namespace PepperX.Core.Responses
             ServerSettingsResponse ret = new ServerSettingsResponse
             {
                 StorageDriver = settings.Storage.Driver.ToString(),
-                StorageDirectory = settings.Storage.Disk.RootDirectory,
+                StorageDirectory = settings.GetMode() == PepperX.Core.Enums.ServerModeEnum.Durable && settings.Storage.Distributed.Seeds.Count == 0 && settings.Storage.Distributed.InProcessStorageNode.Volumes.Count > 0 ? settings.Storage.Distributed.InProcessStorageNode.Volumes[0].Path : null,
                 VerifyChecksumOnRead = settings.Storage.VerifyChecksumOnRead,
                 MaxKeyBytes = settings.Storage.MaxKeyBytes,
                 DatabaseType = settings.Database.Type.ToString(),
@@ -319,6 +345,7 @@ namespace PepperX.Core.Responses
                 RequestHistoryMaxResponseBodyBytes = settings.RequestHistory.MaxResponseBodyBytes,
                 LogMinimumSeverity = settings.Logging.MinimumSeverity,
                 Memory = settings.Storage.Memory.Clone(),
+                Distributed = DistributedStorageSettingsView.FromSettings(settings.Storage.Distributed),
                 StructuredValues = StructuredValueSettingsView.FromSettings(settings.Storage),
                 RespDataTypes = RespDataTypeSettingsView.FromSettings(settings.Resp),
                 Scripting = ScriptingSettingsView.FromSettings(settings.Resp.Scripting),

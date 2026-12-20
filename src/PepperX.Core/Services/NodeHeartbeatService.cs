@@ -1,10 +1,12 @@
 namespace PepperX.Core.Services
 {
     using System;
+    using System.Collections.Generic;
     using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database;
+    using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
@@ -21,6 +23,7 @@ namespace PepperX.Core.Services
         private readonly string _Header = "[NodeHeartbeatService] ";
         private readonly IMetadataDatabaseDriver _Db;
         private readonly ClusterSettings _Cluster;
+        private readonly DistributedStorageSettings? _Storage;
         private readonly LoggingModule? _Logging;
         private readonly NodeRecord _Node;
         private Timer? _Timer;
@@ -38,19 +41,28 @@ namespace PepperX.Core.Services
         /// <param name="nodeId">This node's identifier.</param>
         /// <param name="hostname">This node's host name.</param>
         /// <param name="logging">Optional logging module.</param>
+        /// <param name="inProcessStorageNodeId">Storage node that this controller runs itself, or null.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public NodeHeartbeatService(IMetadataDatabaseDriver db, PepperXSettings settings, string nodeId, string? hostname, LoggingModule? logging = null)
+        public NodeHeartbeatService(IMetadataDatabaseDriver db, PepperXSettings settings, string nodeId, string? hostname, LoggingModule? logging = null, string? inProcessStorageNodeId = null)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Cluster = settings.Cluster;
+            _Storage = settings.GetMode() == ServerModeEnum.Durable ? settings.Storage.Distributed : null;
             _Logging = logging;
             _Node = new NodeRecord
             {
                 Id = String.IsNullOrEmpty(nodeId) ? throw new ArgumentNullException(nameof(nodeId)) : nodeId,
                 Hostname = hostname,
-                StartedUtc = DateTime.UtcNow
+                StartedUtc = DateTime.UtcNow,
+                Version = Constants.ProductVersion,
+                InProcessStorageNodeId = inProcessStorageNodeId
             };
+            if (settings.Rest.Enabled) _Node.Protocols.Add("REST");
+            if (settings.S3.Enabled) _Node.Protocols.Add("S3");
+            if (settings.Resp.Enabled) _Node.Protocols.Add("RESP");
+            if (settings.Websocket.Enabled) _Node.Protocols.Add("WebSockets");
+            if (settings.Mcp.Enabled) _Node.Protocols.Add("MCP");
         }
 
         #endregion
@@ -105,6 +117,21 @@ namespace PepperX.Core.Services
             try
             {
                 _Node.LastHeartbeatUtc = DateTime.UtcNow;
+                _Node.RunsBackgroundJobs = _Storage != null && _Storage.RunBackgroundJobs;
+                if (_Storage != null)
+                {
+                    _Node.StorageSettings = new Dictionary<string, long>
+                    {
+                        [nameof(_Storage.StorageNodeSuspectAfterSeconds)] = _Storage.StorageNodeSuspectAfterSeconds,
+                        [nameof(_Storage.StorageNodeDownAfterSeconds)] = _Storage.StorageNodeDownAfterSeconds,
+                        [nameof(_Storage.RepairDelaySeconds)] = _Storage.RepairDelaySeconds,
+                        [nameof(_Storage.RepairConcurrency)] = _Storage.RepairConcurrency,
+                        [nameof(_Storage.RepairBytesPerSecond)] = _Storage.RepairBytesPerSecond,
+                        [nameof(_Storage.RebalanceTolerancePercent)] = _Storage.RebalanceTolerancePercent,
+                        [nameof(_Storage.VolumeErrorLimit)] = _Storage.VolumeErrorLimit,
+                        [nameof(_Storage.OrphanGraceSeconds)] = _Storage.OrphanGraceSeconds
+                    };
+                }
                 await _Db.Nodes.UpsertHeartbeatAsync(_Node, token).ConfigureAwait(false);
                 PepperXTelemetry.RecordHeartbeat(true);
             }

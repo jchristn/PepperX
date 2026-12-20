@@ -46,7 +46,7 @@ namespace PepperX.Core.Telemetry
             PepperXTelemetry.Meter.CreateObservableGauge<long>("pepperx.backup.count", () => Interlocked.Read(ref _BackupCount), null, "Backups.");
             PepperXTelemetry.Meter.CreateObservableGauge<long>("pepperx.storage.retained_extents", () => Interlocked.Read(ref _RetainedExtents), null, "Extents kept only because a backup or a restored object references them.");
             PepperXTelemetry.Meter.CreateObservableGauge<long>("pepperx.storage.retained_bytes", () => Interlocked.Read(ref _RetainedBytes), "By", "Bytes of retained extents.");
-            PepperXTelemetry.Meter.CreateObservableGauge<long>("pepperx.storage.unreferenced_files", () => Interlocked.Read(ref _UnreferencedFiles), null, "Extent files no database row names (reported, never deleted).");
+            PepperXTelemetry.Meter.CreateObservableGauge<long>("pepperx.storage.unreferenced_files", () => Interlocked.Read(ref _UnreferencedFiles), null, "Extents with shards that belong to nothing (reported, never deleted).");
             PepperXTelemetry.Meter.CreateObservableGauge<long>("pepperx.storage.unreferenced_bytes", () => Interlocked.Read(ref _UnreferencedBytes), "By", "Bytes of unreferenced extent files.");
         }
 

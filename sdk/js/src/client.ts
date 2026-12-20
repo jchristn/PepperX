@@ -74,7 +74,9 @@ import {
   versionQueryToWire,
   toExpiryResult,
   memoryUpdateToWire,
+  settingWireName,
   settingsUpdateToWire,
+  toClusterSettings,
   toMemoryStatistics,
   toNode,
   toObjectMetadata,
@@ -88,11 +90,13 @@ import {
   toWireTime,
   toWriteResult,
 } from './mappers.js';
+import { PepperXStorageClient, type StorageRequest } from './storage.js';
 import type {
   Backup,
   BackupCreateRequest,
   BackupRestoreRequest,
   BackupRestoreResult,
+  ClusterSettings,
   Container,
   CreateContainerOptions,
   EnumerationQuery,
@@ -277,7 +281,7 @@ export function backupRestoreToWire(request: BackupRestoreRequest): Record<strin
  * Every method returns a typed object. Failures raise {@link PepperXError} (or one of its
  * subclasses); reads of missing resources resolve to `null` instead.
  */
-export class PepperXClient extends PepperXDataTypeClient {
+export class PepperXClient extends PepperXStorageClient {
   /** Base URL of the target node. */
   readonly baseUrl: string;
 
@@ -401,6 +405,8 @@ export class PepperXClient extends PepperXDataTypeClient {
     const body: Record<string, unknown> = { Name: name };
     if (tags) body.Tags = tags;
     if (options.defaultTtlSeconds != null) body.DefaultTtlSeconds = options.defaultTtlSeconds;
+    if (options.protectionPolicyId != null) body.ProtectionPolicyId = options.protectionPolicyId;
+    if (options.volatile) body.Volatile = true;
     const response = await this.send('PUT', '/v1.0/containers', { json: body });
     await this.throwIfError(response);
     return toContainer(await response.json());
@@ -988,11 +994,54 @@ export class PepperXClient extends PepperXDataTypeClient {
    * Apply a partial settings update (`PUT /v1.0/admin/settings`) and save it to the settings file.
    * `appliedLive` names what took effect at once and `restartRequired` what waits for the next start;
    * a mode switch adds a data-loss notice to `warnings`.
+   * @throws {PepperXError} 409 `Conflict` when a setting has another value for the whole cluster: change it with
+   * {@link updateClusterSettings}, or release it first with {@link releaseClusterSetting}.
    */
   async updateSettings(update: SettingsUpdateRequest): Promise<ServerSettings> {
     const response = await this.send('PUT', '/v1.0/admin/settings', { json: settingsUpdateToWire(update) });
     await this.throwIfError(response);
     return toServerSettings(await response.json());
+  }
+
+  /**
+   * Give settings one value for the whole cluster (`PUT /v1.0/admin/settings?scope=cluster`). Every running controller
+   * uses them within moments, and one that starts later uses them from its start. One controller alone cannot change
+   * them until they are released with {@link releaseClusterSetting}. The controller waits up to 5 seconds for the
+   * others. The answer has the settings of the controller that answers, and `cluster` says what became of the change on
+   * each. `mode` cannot be set for the cluster.
+   * @throws {NotSupportedInModeError} In Memory mode.
+   */
+  async updateClusterSettings(update: SettingsUpdateRequest): Promise<ServerSettings> {
+    const response = await this.send('PUT', '/v1.0/admin/settings?scope=cluster', { json: settingsUpdateToWire(update) });
+    await this.throwIfError(response);
+    return toServerSettings(await response.json());
+  }
+
+  /**
+   * Read the settings that have one value for the whole cluster, and which controllers use them
+   * (`GET /v1.0/admin/settings/cluster`).
+   * @throws {NotSupportedInModeError} In Memory mode.
+   */
+  async readClusterSettings(): Promise<ClusterSettings> {
+    const response = await this.send('GET', '/v1.0/admin/settings/cluster');
+    await this.throwIfError(response);
+    return toClusterSettings(await response.json());
+  }
+
+  /**
+   * Let each controller have its own value of a setting again (`DELETE /v1.0/admin/settings/cluster/{name}`). Each keeps
+   * the value that it has until it is given another. Resolves what the cluster still has, or null when the setting was
+   * not set for the cluster.
+   * @param name The field of {@link SettingsUpdateRequest} (`distributedRepairConcurrency`), or the name as
+   * `ClusterSettings.settings` has it (`DistributedRepairConcurrency`).
+   * @throws {NotSupportedInModeError} In Memory mode.
+   */
+  async releaseClusterSetting(name: string): Promise<ClusterSettings | null> {
+    if (!name) throw new Error('name is required');
+    const response = await this.send('DELETE', `/v1.0/admin/settings/cluster/${encodeURIComponent(settingWireName(name))}`);
+    if (response.status === 404) return null;
+    await this.throwIfError(response);
+    return toClusterSettings(await response.json());
   }
 
   /**
@@ -1142,6 +1191,13 @@ export class PepperXClient extends PepperXDataTypeClient {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  protected async sendStorage(request: StorageRequest, nullWhenMissing = false): Promise<Record<string, any> | null> {
+    const response = await this.send(request.method, request.path, { json: request.body });
+    if (nullWhenMissing && response.status === 404) return null;
+    await this.throwIfError(response);
+    return response.status === 204 ? {} : await response.json();
   }
 
   private tokenRoutes(): TokenRoutes {

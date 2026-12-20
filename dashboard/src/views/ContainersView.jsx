@@ -22,9 +22,18 @@ import { ErrorBanner } from '@components/EmptyState.jsx';
 import { JsonViewerModal } from '@components/JsonViewer.jsx';
 import { Field, TagEditor, cleanTags } from '@components/FilterBar.jsx';
 import { PlusIcon } from '@components/Icons.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import { UploadChecksum } from '@components/ObjectAttributes.jsx';
 import { ContainerVersioningSection, VersioningBadge } from '@components/Versioning.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
+import ProtectionFields, {
+  ProtectionCell,
+  ProtectionDetails,
+  hasProtectionChoice,
+  reprotectOffer,
+  useProtectionChoices,
+} from '@components/storage/ContainerProtection.jsx';
+import { errorText } from '@utils/storage.js';
 import {
   MAX_DEFAULT_TTL_SECONDS,
   defaultTtlToDraft,
@@ -53,6 +62,8 @@ const CACHE_POLICIES = ['LRU', 'FIFO'];
 // RESP addresses databases by integer only, 0..DatabaseCount-1 (16 by default), so the index is a
 // bounded choice rather than free text. "None" (an empty draft) leaves the container unreachable over RESP.
 const RESP_DATABASE_INDICES = Array.from({ length: 16 }, (_, i) => i);
+
+const NO_PROTECTION = { PolicyId: null, Volatile: false, Reprotect: true };
 
 /** Pull cache settings out of a response (or container) into editable form state. */
 function cacheToDraft(cache) {
@@ -342,6 +353,8 @@ export default function ContainersView() {
   const [newRespIndex, setNewRespIndex] = useState('');
   const [newMultipartExpiry, setNewMultipartExpiry] = useState('');
   const [newDefaultTtl, setNewDefaultTtl] = useState('');
+  const [newProtection, setNewProtection] = useState(NO_PROTECTION);
+  const [policyError, setPolicyError] = useState(null);
   const [nameError, setNameError] = useState(null);
   const [cacheError, setCacheError] = useState(null);
   const [respError, setRespError] = useState(null);
@@ -352,6 +365,7 @@ export default function ContainersView() {
   // One modal renders both View and Edit; `detailMode` decides whether the tags are editable.
   const [detailTarget, setDetailTarget] = useState(null);
   const [detailMode, setDetailMode] = useState('view');
+  const choices = useProtectionChoices();
   const [jsonTarget, setJsonTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
 
@@ -396,6 +410,8 @@ export default function ContainersView() {
     setNewRespIndex('');
     setNewMultipartExpiry('');
     setNewDefaultTtl('');
+    setNewProtection(NO_PROTECTION);
+    setPolicyError(null);
     setNameError(null);
     setCacheError(null);
     setRespError(null);
@@ -444,6 +460,7 @@ export default function ContainersView() {
         respIndexToRequest(newRespIndex),
         expiryToRequest(newMultipartExpiry),
         defaultTtlToRequest(newDefaultTtl),
+        newProtection,
       );
       setCreateOpen(false);
       notify(t('containers.create'), 'success');
@@ -453,7 +470,9 @@ export default function ContainersView() {
     } catch (caught) {
       // A create can 409 on a duplicate name or on an already-claimed RESP index; when the operator
       // supplied an index, attribute the conflict to it and surface it beside that field.
-      if (caught.status === 409 && respIndexToRequest(newRespIndex) !== null) {
+      if (caught.errorType === 'PolicyUnsatisfiable') {
+        setPolicyError(errorText(t, caught));
+      } else if (caught.status === 409 && respIndexToRequest(newRespIndex) !== null) {
         setRespError(caught.message || t('resp.conflict'));
       } else if (caught.status === 409) {
         setNameError(t('containers.nameTaken'));
@@ -509,6 +528,9 @@ export default function ContainersView() {
       render: (item) =>
         item.VersioningState === undefined ? <span className="muted">-</span> : <VersioningBadge state={item.VersioningState} />,
     },
+    ...(choices?.shape === 'ScaleOut'
+      ? [{ key: 'Protection', label: t('containers.protection'), render: (item) => <ProtectionCell container={item} choices={choices} /> }]
+      : []),
     {
       key: 'Tags',
       label: t('containers.tags'),
@@ -538,6 +560,7 @@ export default function ContainersView() {
       style: { width: '48px' },
       render: (item) => (
         <ActionMenu
+          label={t('containers.actionsFor', { name: item.Name })}
           items={[
             { key: 'view', label: t('common.view'), onClick: () => openDetail(item, 'view') },
             { key: 'edit', label: t('common.edit'), onClick: () => openDetail(item, 'edit') },
@@ -620,9 +643,9 @@ export default function ContainersView() {
             <button type="button" className="button-secondary" onClick={() => setCreateOpen(false)} disabled={saving}>
               {t('common.cancel')}
             </button>
-            <button type="button" className="button-primary" onClick={submitCreate} disabled={saving}>
+            <KeepFocusButton className="button-primary" onClick={submitCreate} disabled={saving}>
               {t('common.create')}
-            </button>
+            </KeepFocusButton>
           </>
         }
       >
@@ -652,6 +675,22 @@ export default function ContainersView() {
             addLabel={t('containers.addTag')}
           />
         </Field>
+
+        {hasProtectionChoice(choices) ? (
+          <>
+            <h3 className="detail-heading">{t('containers.protection')}</h3>
+            <ProtectionFields
+              idPrefix="create"
+              choices={choices}
+              draft={newProtection}
+              error={policyError}
+              onChange={(next) => {
+                setNewProtection(next);
+                setPolicyError(null);
+              }}
+            />
+          </>
+        ) : null}
 
         <h3 className="detail-heading">{t('cache.section')}</h3>
         {mode === 'Memory' ? (
@@ -703,6 +742,7 @@ export default function ContainersView() {
       <ContainerDetailModal
         container={detailTarget}
         mode={detailMode}
+        choices={choices}
         onClose={() => setDetailTarget(null)}
         onSaved={async () => {
           setDetailTarget(null);
@@ -747,7 +787,7 @@ export default function ContainersView() {
  * ID, counts, and dates are derived or immutable, so they are read-only in both; the only thing a
  * container has that can change is its tags.
  */
-function ContainerDetailModal({ container, mode, onClose, onSaved, onChanged = null }) {
+function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onChanged = null }) {
   const { t } = useTranslation();
   const { client, notify, mode: serverMode, mayDelete } = useApp();
   const formatters = useFormatters();
@@ -774,6 +814,32 @@ function ContainerDetailModal({ container, mode, onClose, onSaved, onChanged = n
   // The container's default object TTL, edited alongside the cache settings.
   const [ttlDraft, setTtlDraft] = useState('');
   const [ttlError, setTtlError] = useState(null);
+
+  // What the container's data is protected with, and the edited copy. Ticking Volatile on a container with data asks first.
+  const [protection, setProtection] = useState(null);
+  const [protectionDraft, setProtectionDraft] = useState(NO_PROTECTION);
+  const [policyError, setPolicyError] = useState(null);
+  const [confirmVolatile, setConfirmVolatile] = useState(false);
+  const hasChoices = Boolean(choices);
+
+  useEffect(() => {
+    setProtection(null);
+    setPolicyError(null);
+    setConfirmVolatile(false);
+    if (!container || !hasChoices) return undefined;
+    let active = true;
+    client.containerProtection(container.Name).then(
+      (loaded) => {
+        if (!active) return;
+        setProtection(loaded);
+        setProtectionDraft({ PolicyId: loaded.IsInherited ? null : loaded.PolicyId, Volatile: loaded.Volatile, Reprotect: true });
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [container, client, hasChoices]);
 
   // The container's in-progress multipart uploads, read-only. `abortTarget` drives the confirm modal.
   const [uploads, setUploads] = useState([]);
@@ -863,9 +929,18 @@ function ContainerDetailModal({ container, mode, onClose, onSaved, onChanged = n
     }
 
     // Which update is in flight, so a 400 lands beside the field that caused it.
-    let stage = 'other';
+    let stage = 'policy';
     setBusy(true);
     try {
+      const policyChanged = protection && protectionDraft.PolicyId !== (protection.IsInherited ? null : protection.PolicyId);
+      const offer = protection ? reprotectOffer(choices, protection, protectionDraft) : null;
+      const reprotects = Boolean(offer?.isPossible && protectionDraft.Reprotect);
+      if (protection && (policyChanged || reprotects || protectionDraft.Volatile !== protection.Volatile)) {
+        const saved = await client.updateContainerProtection(container.Name, { ...protectionDraft, Reprotect: reprotects });
+        setProtection(saved);
+        if (policyChanged) notify(t(reprotects ? 'containers.policyChangedReprotecting' : 'containers.policyChanged', { container: container.Name, policy: saved.PolicyName }), 'success');
+      }
+      stage = 'other';
       await client.updateContainerTags(container.Name, cleanTags(tags));
       // A Memory-mode node has no extent cache (M16-07), so its settings are left alone there.
       if (serverMode !== 'Memory') {
@@ -892,8 +967,9 @@ function ContainerDetailModal({ container, mode, onClose, onSaved, onChanged = n
       notify(t('cache.saved'), 'success');
       await onSaved();
     } catch (caught) {
-      // Only the RESP-index update can 409 (its index is unique across containers).
-      if (caught.status === 409) setRespError(caught.message || t('resp.conflict'));
+      if (stage === 'policy') setPolicyError(errorText(t, caught, { conflict: t('storage.reason.conflict') }));
+      // Of the rest, only the RESP-index update can 409 (its index is unique across containers).
+      else if (caught.status === 409) setRespError(caught.message || t('resp.conflict'));
       else if (caught.status === 400 && stage === 'defaultTtl') setTtlError(caught.message);
       else if (caught.status === 400) setCacheError(caught.message);
       else notify(caught.message, 'danger');
@@ -969,9 +1045,9 @@ function ContainerDetailModal({ container, mode, onClose, onSaved, onChanged = n
             <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
               {t('common.cancel')}
             </button>
-            <button type="button" className="button-primary" onClick={submit} disabled={busy}>
+            <KeepFocusButton className="button-primary" onClick={submit} disabled={busy}>
               {t('common.save')}
-            </button>
+            </KeepFocusButton>
           </>
         ) : (
           <button type="button" className="button-secondary" onClick={onClose}>
@@ -994,6 +1070,28 @@ function ContainerDetailModal({ container, mode, onClose, onSaved, onChanged = n
         <dt>{t('containers.updated')}</dt>
         <dd title={formatters.dateTime(container.LastUpdateUtc)}>{formatters.dateTime(container.LastUpdateUtc)}</dd>
       </dl>
+
+      {choices && protection ? (
+        <>
+          <h3 className="detail-heading">{t('containers.protection')}</h3>
+          {editable && hasProtectionChoice(choices, protection) ? (
+            <ProtectionFields
+              idPrefix="edit"
+              choices={choices}
+              protection={protection}
+              draft={protectionDraft}
+              error={policyError}
+              onChange={(next) => {
+                setPolicyError(null);
+                if (next.Volatile && !protectionDraft.Volatile && container.ObjectCount > 0) setConfirmVolatile(true);
+                else setProtectionDraft(next);
+              }}
+            />
+          ) : (
+            <ProtectionDetails protection={protection} choices={choices} />
+          )}
+        </>
+      ) : null}
 
       <h3 className="detail-heading">{t('containers.tags')}</h3>
       {editable ? (
@@ -1175,6 +1273,19 @@ function ContainerDetailModal({ container, mode, onClose, onSaved, onChanged = n
       confirmLabel={t('multipart.abort')}
       onConfirm={submitAbort}
       onCancel={() => setAbortTarget(null)}
+    />
+
+    <ConfirmModal
+      open={confirmVolatile}
+      danger
+      title={t('containers.volatileTitle', { container: container.Name })}
+      message={t('containers.volatileMessage')}
+      confirmLabel={t('containers.volatileConfirm')}
+      onConfirm={() => {
+        setProtectionDraft((previous) => ({ ...previous, Volatile: true }));
+        setConfirmVolatile(false);
+      }}
+      onCancel={() => setConfirmVolatile(false)}
     />
     </>
   );

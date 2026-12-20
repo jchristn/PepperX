@@ -9,6 +9,7 @@ namespace Test.Shared
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Telemetry;
+    using PepperX.StorageNode.Core.Telemetry;
 
     /// <summary>
     /// Records every measurement and span of the PepperX meter and activity source while alive, with instrument
@@ -50,7 +51,7 @@ namespace Test.Shared
         {
             _Listener.InstrumentPublished = (instrument, listener) =>
             {
-                if (!String.Equals(instrument.Meter.Name, PepperXTelemetry.SourceName, StringComparison.Ordinal)) return;
+                if (!IsOurs(instrument.Meter.Name)) return;
                 _Instruments[instrument.Name] = instrument;
                 listener.EnableMeasurementEvents(instrument);
             };
@@ -61,7 +62,7 @@ namespace Test.Shared
 
             _Activities = new ActivityListener
             {
-                ShouldListenTo = source => String.Equals(source.Name, PepperXTelemetry.SourceName, StringComparison.Ordinal),
+                ShouldListenTo = source => IsOurs(source.Name),
                 Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
                 ActivityStopped = activity => _Spans.Enqueue(activity)
             };
@@ -166,5 +167,10 @@ namespace Test.Shared
         }
 
         #endregion
+
+        private static bool IsOurs(string name)
+        {
+            return name == PepperXTelemetry.SourceName || name == StorageNodeTelemetry.SourceName;
+        }
     }
 }

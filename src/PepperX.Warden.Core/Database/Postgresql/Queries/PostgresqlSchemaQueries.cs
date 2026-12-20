@@ -22,7 +22,19 @@ namespace PepperX.Warden.Core.Database.Postgresql.Queries
             return new List<SchemaMigration>
             {
                 new SchemaMigration(1, "Initial schema: identity, RBAC, audit, request history, containers, sessions, leases", Version1()),
-                new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2())
+                new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2()),
+                new SchemaMigration(3, "Protection policies published to tenants", Version3())
+            };
+        }
+
+        private static List<string> Version3()
+        {
+            return new List<string>
+            {
+                "CREATE TABLE IF NOT EXISTS protectionpolicypublications (\n    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    policyguid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    active BOOLEAN NOT NULL DEFAULT TRUE,\n    createdutc TIMESTAMP NOT NULL,\n    lastupdateutc TIMESTAMP NOT NULL\n)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_ppp_guid ON protectionpolicypublications (guid)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_ppp_policy_tenant ON protectionpolicypublications (policyguid, tenantguid)",
+                "CREATE INDEX IF NOT EXISTS ix_ppp_tenant ON protectionpolicypublications (tenantguid, policyguid)"
             };
         }
 

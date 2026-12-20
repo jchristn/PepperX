@@ -201,9 +201,7 @@ namespace Test.Shared
         /// <returns>Number of extent files.</returns>
         public static int CountExtentFiles(string root, string containerId)
         {
-            string dir = Path.Combine(root, containerId);
-            if (!Directory.Exists(dir)) return 0;
-            return Directory.GetFiles(dir, "*.pxe", SearchOption.AllDirectories).Length;
+            return TestStorage.FilesOf(root).Length;
         }
 
         /// <summary>
@@ -214,7 +212,7 @@ namespace Test.Shared
         /// <returns>Absolute path.</returns>
         public static string ExtentPath(string root, string location)
         {
-            return Path.Combine(root, location.Replace('/', Path.DirectorySeparatorChar));
+            return TestStorage.PathOf(root, location);
         }
 
         /// <summary>

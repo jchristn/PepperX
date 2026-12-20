@@ -19,7 +19,7 @@ export function Field({ id, label, hint = null, error = null, children, span = 1
         {label}
       </label>
       {children}
-      {error ? <p className="field-error">{error}</p> : null}
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
       {hint && !error ? <p className="field-hint">{hint}</p> : null}
     </div>
   );

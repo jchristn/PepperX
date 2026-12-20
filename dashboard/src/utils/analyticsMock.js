@@ -618,7 +618,7 @@ function gaugesResponse(params, mode, scenario, now) {
   const gapEnd = window.buckets[Math.min(window.buckets.length - 1, Math.floor(window.buckets.length / 3) + 2)];
   for (const metric of metrics) {
     if ((mode === 'Durable' && MEMORY_ONLY.has(metric)) || (mode === 'Memory' && DURABLE_ONLY.has(metric))) continue;
-    const perNode = params.groupBy === 'node' || ['DiskTotalBytes', 'DiskFreeBytes'].includes(metric);
+    const perNode = params.groupBy === 'node';
     let dimensions = perNode ? nodesFor(mode).filter(keepNode).map((node) => [node, 1]) : gaugeDimensions(metric, params.groupBy, mode);
     if (!perNode && params.groupBy === 'container' && params.container) {
       const found = dimensions.find(([name]) => name === params.container);

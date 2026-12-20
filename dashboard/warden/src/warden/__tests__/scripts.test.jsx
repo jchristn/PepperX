@@ -13,7 +13,7 @@ import CommandConsole from '../../components/values/CommandConsole.jsx';
 import ScriptEditor from '../../components/values/ScriptEditor.jsx';
 import QueryView from '../../views/QueryView.jsx';
 
-const REFUSED = /Warden or the node refused the script/;
+const REFUSED = /Warden or the controller refused the script/;
 const locales = import.meta.glob('../../i18n/warden/*.json', { eager: true, import: 'default' });
 const denied = () => Promise.reject(new ApiError(403, 'AuthorizationDenied', 'Access denied.'));
 

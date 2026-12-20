@@ -19,6 +19,7 @@ import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
 import { ErrorBanner } from '@components/EmptyState.jsx';
 import { AlertIcon } from '@components/Icons.jsx';
 import { MemoryGauge, TypeCountGrid } from '@components/DataTypePanels.jsx';
+import { ClusterMetric, StorageBanner, loadStorageGlance, storageAttention } from '@components/storage/HomeStorage.jsx';
 import { hitRate, memoryLevel } from '@utils/valueTypes.js';
 
 export default function HomeView() {
@@ -30,6 +31,7 @@ export default function HomeView() {
   const [rangeId, setRangeId] = useState('day');
   const [stats, setStats] = useState(null);
   const [summary, setSummary] = useState(null);
+  const [glance, setGlance] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -39,17 +41,19 @@ export default function HomeView() {
       setLoading(true);
 
       const window = rangeWindow(nextRangeId);
-      const [statsResult, summaryResult] = await Promise.allSettled([
+      const [statsResult, summaryResult, glanceResult] = await Promise.allSettled([
         client.statistics(),
         client.requestHistorySummary({
           fromUtc: window.from.toISOString(),
           toUtc: window.to.toISOString(),
           bucketMinutes: getTimeRange(nextRangeId).bucketMinutes,
         }),
+        loadStorageGlance(client),
       ]);
 
       setStats(statsResult.status === 'fulfilled' ? statsResult.value : null);
       setSummary(summaryResult.status === 'fulfilled' ? summaryResult.value : null);
+      setGlance(glanceResult.status === 'fulfilled' ? glanceResult.value : null);
       setError(statsResult.status === 'rejected' ? statsResult.reason : null);
       setLoading(false);
     },
@@ -61,9 +65,9 @@ export default function HomeView() {
   }, [load, rangeId]);
 
   const nodes = stats?.Nodes ?? [];
-  const aliveNodes = nodes.filter((node) => node.IsAlive).length;
   const successRate = summary?.TotalCount > 0 ? summary.TotalSuccess / summary.TotalCount : null;
 
+  const storageLines = mode === 'Memory' ? [] : storageAttention(t, formatters, glance);
   const attention = [];
   for (const node of nodes) {
     if (!node.IsAlive) {
@@ -73,10 +77,11 @@ export default function HomeView() {
           id: node.Id,
           age: formatters.duration(node.HeartbeatAgeSeconds * 1000),
         }),
-        to: '/node/capacity',
+        to: '/cluster',
       });
     }
   }
+  attention.push(...storageLines);
   if (summary?.TotalFailure > 0) {
     attention.push({
       key: 'failures',
@@ -111,6 +116,8 @@ export default function HomeView() {
 
       <ErrorBanner error={error} onRetry={() => void load()} />
 
+      {mode === 'Memory' ? null : <StorageBanner glance={glance} />}
+
       <div className="metric-grid">
         <Metric
           label={t('home.containers')}
@@ -128,7 +135,7 @@ export default function HomeView() {
           <Metric
             label={t('home.stored')}
             value={stats ? formatters.bytes(stats.TotalBytes) : '—'}
-            note={stats?.StorageFreeBytes > 0 ? `${formatters.bytes(stats.StorageFreeBytes)} ${t('capacity.storageFree').toLowerCase()}` : null}
+            note={stats?.StorageFreeBytes > 0 ? `${t('capacity.storageFree')}: ${formatters.bytes(stats.StorageFreeBytes)}` : null}
           />
         )}
         <Metric
@@ -137,12 +144,7 @@ export default function HomeView() {
           note={successRate === null ? null : `${t('home.successRate')}: ${formatters.percent(successRate)}`}
           tone={summary?.TotalFailure > 0 ? 'warning' : null}
         />
-        <Metric
-          label={t('home.nodes')}
-          value={formatters.number(nodes.length)}
-          note={t('home.nodesAlive', { alive: aliveNodes, total: nodes.length })}
-          tone={aliveNodes < nodes.length ? 'danger' : null}
-        />
+        <ClusterMetric glance={glance} statNodes={nodes} />
       </div>
 
       <div className="split-grid">

@@ -32,6 +32,8 @@ import type {
   WardenPermission,
   WardenPermissionRequest,
   WardenReadiness,
+  WardenProtectionPolicyPublication,
+  WardenProtectionPolicyPublicationRequest,
   WardenReconcileFinding,
   WardenRequestHistoryEntry,
   WardenRequestHistoryFilter,
@@ -48,6 +50,7 @@ import type {
   WardenSettingsUpdateResult,
   WardenTenant,
   WardenTenantNukeResult,
+  WardenTenantProtectionPolicy,
   WardenTenantRequest,
   WardenUser,
   WardenUserNukeResult,
@@ -497,6 +500,9 @@ export class WardenContainerCollection extends WardenReadCollection<WardenContai
   }
 }
 
+/** The protection policies a tenant may choose (`/v1.0/tenants/{id}/protection-policies`). */
+export class WardenProtectionPolicyCollection extends WardenListCollection<WardenTenantProtectionPolicy> {}
+
 /** Request history (`/v1.0/api/request-history`). */
 export class WardenRequestHistoryCollection {
   /** The collection's path. */
@@ -577,6 +583,8 @@ export class WardenTenantScope {
   readonly audit: WardenAuditCollection;
   /** The tenant's containers in Warden's registry. */
   readonly containers: WardenContainerCollection;
+  /** The protection policies the tenant may choose for its containers. */
+  readonly protectionPolicies: WardenProtectionPolicyCollection;
 
   /** @internal */
   constructor(
@@ -596,6 +604,7 @@ export class WardenTenantScope {
     this.credentialScopeAssignments = new WardenCollection(transport, base + '/credentialscopeassignments');
     this.audit = new WardenAuditCollection(transport, base + '/audit');
     this.containers = new WardenContainerCollection(transport, base + '/containers');
+    this.protectionPolicies = new WardenProtectionPolicyCollection(transport, base + '/protection-policies');
   }
 }
 
@@ -766,6 +775,16 @@ export class WardenManagementClient {
       first = false;
       return page;
     }, query ?? {});
+  }
+
+  /** Which tenants may choose a protection policy (`GET /v1.0/protection-policies/{id}/publication`); system administrators. */
+  getPolicyPublication(policyId: string): Promise<WardenProtectionPolicyPublication> {
+    return this.transport.json('GET', `/v1.0/protection-policies/${enc(policyId)}/publication`);
+  }
+
+  /** Replace which tenants may choose a protection policy; system administrators. Containers that follow it keep it. */
+  publishPolicy(policyId: string, request: WardenProtectionPolicyPublicationRequest): Promise<WardenProtectionPolicyPublication> {
+    return this.transport.json('PUT', `/v1.0/protection-policies/${enc(policyId)}/publication`, wardenRequestBody(request));
   }
 
   /** Warden's settings (`GET /v1.0/settings`), secrets masked, as raw JSON. */

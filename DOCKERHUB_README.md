@@ -16,12 +16,13 @@
 
 | Image | What it is | Ports |
 |---|---|---|
-| [`jchristn77/pepperx-server`](https://hub.docker.com/r/jchristn77/pepperx-server) | A PepperX node | REST 8000, S3 8001, WebSockets 8002, MCP 8003 (HTTP) and 8004 (TCP), RESP 6379 |
+| [`jchristn77/pepperx-server`](https://hub.docker.com/r/jchristn77/pepperx-server) | A PepperX server, called a controller | REST 8000, S3 8001, WebSockets 8002, MCP 8003 (HTTP) and 8004 (TCP), RESP 6379 |
+| [`jchristn77/pepperx-storage`](https://hub.docker.com/r/jchristn77/pepperx-storage) | A storage node, which keeps objects on its own disks for several controllers | 8010, internal |
 | [`jchristn77/pepperx-dashboard`](https://hub.docker.com/r/jchristn77/pepperx-dashboard) | The PepperX admin dashboard (React, served by nginx) | 80 |
 
-The current release is **v0.4.0 (alpha)**, which adds Lua scripts and functions (`EVAL`, `EVALSHA`, `SCRIPT`, `FCALL`,
-`FUNCTION`) in both modes. It changes the database schema, so stop every Durable node before the first v0.4.0 node
-starts, and read the [upgrade notes](https://github.com/jchristn/PepperX/blob/main/CHANGELOG.md#040---2026-12-18) first. The release is covered by
+The current release is **v0.5.0 (alpha)**, which keeps Durable objects on storage nodes, as copies or erasure coded, instead of on a
+volume that every controller shares. Stop every Durable controller before the first v0.5.0 controller starts, and read the
+[upgrade notes](https://github.com/jchristn/PepperX/blob/main/CHANGELOG.md#050---2026-12-20) first. The release is covered by
 more than 7,000 backend test cases, by Redis parity scripts run against a real Redis 8.12.1, and by an S3 client
 matrix (the AWS CLI, boto3, the AWS SDK for JavaScript v3, rclone, s3cmd, and the MinIO client), but it has not run in
 production yet. Interfaces, the database schema, and
@@ -31,6 +32,10 @@ PepperX.Warden, the authentication and multi-tenancy layer, ships its own images
 [`jchristn77/pepperx-warden`](https://hub.docker.com/r/jchristn77/pepperx-warden) and
 [`jchristn77/pepperx-warden-dashboard`](https://hub.docker.com/r/jchristn77/pepperx-warden-dashboard), from v0.3.0
 (see [Two ways to deploy](#two-ways-to-deploy)).
+
+**Data of v0.4.0 or earlier has to be converted.** Servers with storage nodes do not read the extent files of earlier versions and do not
+start on them. One command converts them while PepperX is stopped, and leaves the old files in place: see
+[Converting the storage](https://github.com/jchristn/PepperX/blob/main/docs/OPERATIONS.md#converting-the-storage-of-040-or-earlier).
 
 ---
 
@@ -66,22 +71,25 @@ t-digest, time series, and vector sets, with `FT.*` search over hashes and JSON 
 ## Use cases
 
 **One backend for many kinds of client.** An application on HTTP, a data pipeline on S3, a service on Redis, and an
-agent on MCP can all read and write the same objects. Adding a protocol means pointing another client at the node.
+agent on MCP can all read and write the same objects. Adding a protocol means pointing another client at the controller.
 
-**Redis data types that persist across nodes.** In Durable mode, every structured value is stored in PostgreSQL and
-on disk, and works across nodes: a counter incremented from two nodes ends at the right value, and a `BLPOP` blocked
-on one node is served by a push on another.
+**Redis data types that persist across controllers.** In Durable mode, every structured value is stored in PostgreSQL, with
+snapshots beside the objects, and works across controllers: a counter incremented from two controllers ends at the right value, and a `BLPOP` blocked
+on one controller is served by a push on another.
 
-**Storage you can recover.** String payloads are written to immutable, self-describing extent files with a SHA-256
-checksum, so the metadata database can be rebuilt from storage alone. Deletes drain in-flight reads before destroying
+**Storage you can recover.** String payloads are written to immutable, self-describing files with
+checksums, so the metadata database can be rebuilt from storage alone. Deletes drain in-flight reads before destroying
 anything, and backups pin a point-in-time view without copying payloads.
+
+**Disks and machines may fail.** With separate storage nodes, each object is on several of them, as copies or with erasure coding. Clients
+carry on when one fails, and the missing pieces are made again on the others ([Storage](https://github.com/jchristn/PepperX/blob/main/docs/STORAGE.md), [Architecture](https://github.com/jchristn/PepperX/blob/main/docs/ARCHITECTURE.md)).
 
 **History you can roll back.** Turn on versioning for a container and an overwrite keeps the previous value, while a
 delete leaves a marker instead of destroying anything. Old versions can be read, listed, and restored over S3 with
 the AWS CLI's usual version commands, or over REST, WebSockets, and MCP, and retention settings expire them on a
 schedule. See [VERSIONING.md](https://github.com/jchristn/PepperX/blob/main/docs/VERSIONING.md).
 
-**A fast single-node cache.** Memory mode keeps everything in RAM on one node, with Redis's eviction policies and a
+**A fast single-node cache.** Memory mode keeps everything in RAM on one controller, with Redis's eviction policies and a
 memory limit you can change without a restart.
 
 PepperX runs Lua scripts and functions from v0.4.0
@@ -94,40 +102,42 @@ versions and incomplete uploads). A request that asks for one of those is refuse
 
 ## Architecture
 
-Each node runs in one of two modes, chosen at startup with `PEPPERX_MODE`:
+Each controller runs in one of two modes, chosen at startup with `PEPPERX_MODE`:
 
 | | **Durable** (default) | **Memory** |
 |---|---|---|
-| Storage | PostgreSQL for metadata and structured values, extent files on disk for string payloads | Everything in RAM |
-| Nodes | Any number of stateless nodes behind a load balancer | One |
+| Storage | PostgreSQL for metadata and structured values, storage nodes for objects | Everything in RAM |
+| Processes | One, or any number of controllers and storage nodes | One |
 | Survives a restart | Yes | No |
-| Needs | PostgreSQL and a shared volume at `/app/data/extents` | Nothing |
+| Needs | PostgreSQL, and a volume at `/app/data/storage` or separate storage nodes | Nothing |
 
-In a cluster, nodes share the database and the extent volume, and need no leader election or resharding: add a node
-behind the load balancer to add capacity. The repository's Docker stack puts two Durable nodes behind
-[Switchboard](https://github.com/jchristn/switchboard), with PostgreSQL, the dashboard, and an OpenTelemetry stack
-(collector, Prometheus, Tempo, Loki, Grafana with provisioned dashboards).
+A controller keeps nothing that another one needs: add one behind the load balancer for more throughput. Storage nodes hold the data, each
+on its own volumes: add one for more space. There is no shared volume, no leader election, and no resharding. The repository's Docker
+stack puts three controllers behind [Switchboard](https://github.com/jchristn/switchboard) and six storage nodes behind those, with PostgreSQL, the dashboard, and an
+OpenTelemetry stack (collector, Prometheus, Tempo, Loki, Grafana with provisioned dashboards).
 
 ```
-   your application ──> Switchboard ──> PepperX nodes ──> PostgreSQL
-                                             └──────────> shared extent volume
+   your application ──> Switchboard ──> controllers ──> PostgreSQL
+                                            └─────────> storage nodes, each with its own disks
 ```
+
+For a small installation, one controller keeps the data itself, as a single copy.
 
 ---
 
 ## Security
 
 > [!WARNING]
-> **A PepperX node has no authentication.** Every REST, WebSocket, MCP, and RESP endpoint answers anyone who can
-> reach the port, including deleting containers, `FLUSHALL`, restores, and reading the node's settings with their
-> credentials. Never publish a node's ports to the internet or to a network you do not trust.
+> **A controller has no authentication.** Every REST, WebSocket, MCP, and RESP endpoint answers anyone who can
+> reach the port, including deleting containers, `FLUSHALL`, restores, and reading the controller's settings with their
+> credentials. Never publish a controller's ports to the internet or to a network you do not trust.
 
 S3 is open by default too: unsigned requests and requests signed with any key are accepted. Set
 `S3.AllowAnonymous` to false in the settings file to require a signature (Signature Version 4, or 2) made with the
-node's one static key pair, in the `Authorization` header, a presigned URL, or a browser POST upload's policy; the
+controller's one static key pair, in the `Authorization` header, a presigned URL, or a browser POST upload's policy; the
 chunk and trailer signatures of streamed uploads are then checked too. RESP behaves like Redis's `default` user with no password.
 
-Run a node on a private network behind your own application, which authenticates its users and decides what each
+Run a controller on a private network behind your own application, which authenticates its users and decides what each
 may do. For a platform that clients connect to directly with their own credentials, use PepperX.Warden.
 
 ---
@@ -146,7 +156,7 @@ may do. For a platform that clients connect to directly with their own credentia
 
 ## Getting started
 
-### One Memory-mode node
+### One Memory-mode controller
 
 The quickest way to try PepperX. Start from the repository's Memory settings file, which binds every listener inside
 the container (MCP's default, `localhost`, would not be reachable from outside it), and bind the ports to `127.0.0.1`
@@ -158,10 +168,10 @@ docker run -d --name pepperx \
   -p 127.0.0.1:8000:8000 -p 127.0.0.1:8001:8001 -p 127.0.0.1:8002:8002 \
   -p 127.0.0.1:8003:8003 -p 127.0.0.1:8004:8004 -p 127.0.0.1:6379:6379 \
   -v "$PWD/memory.json:/app/pepperx.json:ro" \
-  jchristn77/pepperx-server:v0.4.0
+  jchristn77/pepperx-server:v0.5.0
 
 curl http://127.0.0.1:8000/v1.0/api/health
-# {"Status":"Healthy","Product":"PepperX","Version":"0.4.0","Mode":"Memory"}
+# {"Status":"Healthy","Product":"PepperX","Version":"0.5.0","Mode":"Memory"}
 ```
 
 Store an object with labels and tags, read it back, and find it by its metadata:
@@ -199,27 +209,32 @@ curl 'http://127.0.0.1:8000/v1.0/containers/resp0/object?key=session:42'   # Red
 ```bash
 docker run -d --name pepperx-dashboard -p 127.0.0.1:3000:80 \
   -e PEPPERX_SERVER_URL=http://127.0.0.1:8000 \
-  jchristn77/pepperx-dashboard:v0.4.0
+  jchristn77/pepperx-dashboard:v0.5.0
 ```
 
-Open http://127.0.0.1:3000. `PEPPERX_SERVER_URL` is the node's REST address as your browser sees it. There is no
+Open http://127.0.0.1:3000. `PEPPERX_SERVER_URL` is the controller's REST address as your browser sees it. There is no
 sign-in.
 
 <img src="https://raw.githubusercontent.com/jchristn/PepperX/main/assets/screenshots/standard-objects.webp" alt="The PepperX dashboard's objects view" width="900">
 
-### A Durable node with your own settings
+### A Durable controller with your own settings
 
-A Durable node reads its settings from `/app/pepperx.json` and stores extents under `/app/data/extents`. Mount both,
-and point it at your PostgreSQL:
+One controller can keep the data itself, under `/app/data/storage`. Mount a volume there and a settings file at
+`/app/pepperx.json`, and point it at your PostgreSQL:
 
 ```bash
-docker run -d --name pepperx \
+curl -o pepperx.json https://raw.githubusercontent.com/jchristn/PepperX/main/docker/config/single.json
+docker run -d --name pepperx --network your-network \
   -p 127.0.0.1:8000:8000 -p 127.0.0.1:8001:8001 -p 127.0.0.1:6379:6379 \
   -v "$PWD/pepperx.json:/app/pepperx.json" \
-  -v pepperx-extents:/app/data/extents \
+  -v pepperx-storage:/app/data/storage \
   -e PEPPERX_DB_HOSTNAME=postgres -e PEPPERX_DB_USERNAME=pepperx -e PEPPERX_DB_PASSWORD=change-me \
-  jchristn77/pepperx-server:v0.4.0
+  jchristn77/pepperx-server:v0.5.0
 ```
+
+There is one copy of the data, so a lost volume is lost data. To run several controllers, or to survive the loss of a disk, start
+[storage nodes](https://hub.docker.com/r/jchristn77/pepperx-storage). The data that is there needs no copying for that
+([how](https://github.com/jchristn/PepperX/blob/main/docs/STORAGE.md#from-one-node-to-separate-storage-nodes)).
 
 Example settings files are in [`docker/config/`](https://github.com/jchristn/PepperX/tree/main/docker/config), and
 every setting and environment variable is listed in
@@ -248,19 +263,21 @@ The most common ones. Each overrides the matching value in the settings file.
 | Variable | Purpose |
 |---|---|
 | `PEPPERX_MODE` | `Durable` (default) or `Memory` |
-| `PEPPERX_NODE_ID` | This node's ID in a cluster |
+| `PEPPERX_NODE_ID` | This controller's ID in a cluster |
 | `PEPPERX_DB_HOSTNAME`, `PEPPERX_DB_PORT`, `PEPPERX_DB_DATABASE`, `PEPPERX_DB_USERNAME`, `PEPPERX_DB_PASSWORD` | PostgreSQL, in Durable mode |
-| `PEPPERX_STORAGE_ROOT` | Where extent files are written |
+| `PEPPERX_STORAGE_VOLUMES` | Where a controller without separate storage nodes keeps its data (default `./data/storage`) |
+| `PEPPERX_STORAGE_SEEDS`, `PEPPERX_STORAGE_CLUSTER_KEY` | The storage nodes to use, and the key they share with the controllers |
+| `PEPPERX_STORAGE_ROOT` | Where the extent files of v0.4.0 or earlier are. Only the conversion reads it |
 | `PEPPERX_MEMORY_MAX_BYTES`, `PEPPERX_MEMORY_EVICTION_POLICY` | Memory mode's limit and eviction policy |
 | `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | How often version retention runs, in seconds (default 300) |
 | `PEPPERX_REST_PORT`, `PEPPERX_S3_PORT`, `PEPPERX_WS_PORT`, `PEPPERX_MCP_HTTP_PORT`, `PEPPERX_MCP_TCP_PORT`, `PEPPERX_RESP_PORT` | Listener ports inside the container |
 | `PEPPERX_S3_ALLOW_ANONYMOUS`, `PEPPERX_S3_STATIC_ACCESS_KEY`, `PEPPERX_S3_STATIC_SECRET_KEY` | `false` requires every S3 request to be signed with this key pair (default `true`, `pepperx`, `pepperx`). |
-| `PEPPERX_S3_BEHIND_WARDEN` | `true` on a node whose S3 port only Warden reaches (default `false`). |
+| `PEPPERX_S3_BEHIND_WARDEN` | `true` on a controller whose S3 port only Warden reaches (default `false`). |
 | `PEPPERX_S3_BASE_DOMAINS` | Host names under which S3 requests name the bucket in the host (virtual-hosted style), comma-separated; empty by default, which leaves path-style only |
 | `PEPPERX_S3_CORS_ORIGINS` | Origins a browser page may call the S3 port from, comma-separated, or `*`; empty by default (no CORS) |
 | `PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` | `CRC64NVME` (default) or `None`: the checksum stored for a write that carries none |
 | `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES` | `true` (default) verifies the chunk and trailer signatures of streamed uploads when `S3.AllowAnonymous` is false |
-| `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST` | `true` only if the extent volume is encrypted: accepts `x-amz-server-side-encryption: AES256` instead of refusing it |
+| `PEPPERX_S3_ATTEST_ENCRYPTION_AT_REST` | `true` only if the volumes of the storage nodes are encrypted: accepts `x-amz-server-side-encryption: AES256` instead of refusing it |
 | `PEPPERX_MAX_USER_METADATA_BYTES` | Largest total of an object's S3 user metadata (default 2048, at most 8192) |
 | `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`, `PEPPERX_MCP_HTTP_TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For` is trusted, comma-separated addresses or CIDR ranges. Behind PepperX.Warden, browser POST uploads need `PEPPERX_S3_TRUSTED_PROXIES` to include Warden and `PEPPERX_S3_BEHIND_WARDEN=true` |
 | `PEPPERX_TELEMETRY_ENABLED`, `PEPPERX_TELEMETRY_OTLP_ENDPOINT`, `PEPPERX_TELEMETRY_OTLP_PROTOCOL` | OpenTelemetry export |

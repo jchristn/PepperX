@@ -112,6 +112,20 @@ reported.
 node qa/modals.mjs ./qa-output-modals
 ```
 
+## storage.mjs
+
+Cluster, the Storage pages, the pages that show storage (Home, Containers, Backups, Capacity, Settings), and
+their dialogs, at 1280, 768, and 390 px in both themes. It fails on a console error, sideways overflow of the
+page, a translation key or an unfilled value in the text, and a dialog that does not open. It changes nothing
+on the server. A dialog that the cluster does not offer (Memory mode, one storage node) is listed as "not
+offered here". `PEPPERX_QA_LOCALE` sweeps the pages in another language, without the dialogs, and
+`PEPPERX_QA_ONLY=volumes,policies` limits the sweep. Sweep a cluster of several storage nodes, a single
+node, and Memory mode, and use `PEPPERX_QA_PREFIX` to keep the screenshots apart.
+
+```bash
+PEPPERX_DASHBOARD=http://127.0.0.1:3000 PEPPERX_ENDPOINT=http://127.0.0.1:8000 node qa/storage.mjs ./qa-output-storage
+```
+
 ## downloads.mjs
 
 On every Analytics view, in both themes, downloads one CSV and one PNG through a chart's share menu

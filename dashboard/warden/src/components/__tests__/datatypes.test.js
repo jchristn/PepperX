@@ -275,7 +275,7 @@ describe('formatters for data types', () => {
   it('writes small counts in full and large ones compactly', () => {
     expect(formatCount(9999, 'en')).toBe('9,999');
     expect(formatCount(12000, 'en')).toBe('12K');
-    expect(formatCount(null, 'en')).toBe('\u2014');
+    expect(formatCount(null, 'en')).toBe('-');
   });
 
   it('keeps score precision and the Redis spellings of infinities', () => {

@@ -13,36 +13,22 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
+import { observabilityHost } from '@utils/observability.js';
 import { Card } from './PageHeader.jsx';
 import { ExternalIcon } from './Icons.jsx';
 
 /**
- * Host the observability services are reachable on.
- *
- * The compose stack publishes these ports on the same machine as the node, so we derive the host
- * from the endpoint the operator connected to (that way the links work when the console is opened
- * from another machine) and fall back to `127.0.0.1` when no usable host can be parsed.
- */
-function observabilityHost(endpoint) {
-  if (!endpoint) return '127.0.0.1';
-  try {
-    const { hostname } = new URL(endpoint);
-    return hostname || '127.0.0.1';
-  } catch {
-    return '127.0.0.1';
-  }
-}
-
-/**
- * The provisioned Grafana dashboards the console links to directly (`/d/<uid>`), the two v0.2.0
- * dashboards first: memory (Memory mode) and data types (both modes).
+ * The provisioned Grafana dashboards the console links to directly (`/d/<uid>`): the cluster and its storage nodes
+ * first, because that is where to look when something is wrong.
  */
 export const GRAFANA_DASHBOARDS = [
-  { key: 'memory', uid: 'pepperx-memory', isNew: true },
-  { key: 'dataTypes', uid: 'pepperx-data-types', isNew: true },
-  { key: 'overview', uid: 'pepperx-overview', isNew: false },
-  { key: 'resp', uid: 'pepperx-resp', isNew: false },
-  { key: 'storage', uid: 'pepperx-storage', isNew: false },
+  { key: 'cluster', uid: 'pepperx-cluster' },
+  { key: 'storageNodes', uid: 'pepperx-storage-nodes' },
+  { key: 'memory', uid: 'pepperx-memory' },
+  { key: 'dataTypes', uid: 'pepperx-data-types' },
+  { key: 'overview', uid: 'pepperx-overview' },
+  { key: 'resp', uid: 'pepperx-resp' },
+  { key: 'storage', uid: 'pepperx-storage' },
 ];
 
 export default function ObservabilitySection() {
@@ -112,7 +98,6 @@ export default function ObservabilitySection() {
               <a className="link-text" href={`${httpUrl(3001)}/d/${dashboard.uid}`} target="_blank" rel="noopener noreferrer">
                 <ExternalIcon size={14} /> {t(`observability.dashboard.${dashboard.key}`)}
               </a>
-              {dashboard.isNew ? <span className="badge badge-info">{t('observability.newInRelease')}</span> : null}
               <p className="field-hint">{t(`observability.dashboardHint.${dashboard.key}`)}</p>
             </li>
           ))}

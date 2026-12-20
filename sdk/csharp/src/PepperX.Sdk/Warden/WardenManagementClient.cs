@@ -343,6 +343,35 @@ namespace PepperX.Sdk.Warden
         }
 
         /// <summary>
+        /// Which tenants may choose a protection policy (system administrators).
+        /// </summary>
+        /// <param name="policyId">Policy.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The publication.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="policyId"/> is null or empty.</exception>
+        /// <exception cref="WardenException">Warden refused the request.</exception>
+        public Task<WardenProtectionPolicyPublication> ReadPolicyPublicationAsync(string policyId, CancellationToken token = default)
+        {
+            return _Transport.SendAsync<WardenProtectionPolicyPublication>(HttpMethod.Get, PublicationPath(policyId), null, token);
+        }
+
+        /// <summary>
+        /// Replace which tenants may choose a protection policy (system administrators). Containers that follow the
+        /// policy keep it.
+        /// </summary>
+        /// <param name="policyId">Policy.</param>
+        /// <param name="request">What to set.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The publication.</returns>
+        /// <exception cref="ArgumentNullException">An argument is null or empty.</exception>
+        /// <exception cref="WardenException">Warden refused the request.</exception>
+        public Task<WardenProtectionPolicyPublication> PublishPolicyAsync(string policyId, WardenProtectionPolicyPublicationRequest request, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            return _Transport.SendAsync<WardenProtectionPolicyPublication>(HttpMethod.Put, PublicationPath(policyId), request, token);
+        }
+
+        /// <summary>
         /// One page of container reconciler findings (system administrators).
         /// </summary>
         /// <param name="query">Paging and search, or null.</param>
@@ -520,6 +549,12 @@ namespace PepperX.Sdk.Warden
                 string body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
                 return new WardenReply((int)response.StatusCode, body, null);
             }
+        }
+
+        private static string PublicationPath(string policyId)
+        {
+            if (String.IsNullOrEmpty(policyId)) throw new ArgumentNullException(nameof(policyId));
+            return "/v1.0/protection-policies/" + WardenTransport.Escape(policyId) + "/publication";
         }
 
         private static List<KeyValuePair<string, string>> FindingParameters(WardenEnumerationQuery query, bool refresh, string? continuation)

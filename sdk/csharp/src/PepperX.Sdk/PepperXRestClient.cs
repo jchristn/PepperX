@@ -208,6 +208,24 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
+        /// Create a container with a protection policy of its own.
+        /// </summary>
+        /// <param name="request">Name, tags, default time-to-live, and protection.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The created container.</returns>
+        /// <exception cref="PolicyUnsatisfiableException">The storage nodes cannot hold the policy (409).</exception>
+        /// <exception cref="NotSupportedInModeException">A policy was given and the node runs in Memory mode (409).</exception>
+        /// <exception cref="PepperXException">The name exists (409), or there is no such policy (404).</exception>
+        public async Task<ContainerResponse> CreateContainerAsync(ContainerCreateRequest request, CancellationToken token = default)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            using (HttpRequestMessage message = new HttpRequestMessage(HttpMethod.Put, Path("/v1.0/containers")) { Content = JsonBody(request) })
+            {
+                return await SendAsync<ContainerResponse>(message, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// Read a container by name.
         /// </summary>
         /// <param name="name">Container name.</param>
@@ -1000,7 +1018,9 @@ namespace PepperX.Sdk
         /// <param name="update">The fields to change; unset fields are left alone.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Settings after the update.</returns>
-        /// <exception cref="PepperXException">A value is out of range (400, naming the field).</exception>
+        /// <exception cref="PepperXException">A value is out of range (400, naming the field), or a setting has another value for the
+        /// whole cluster (409 <see cref="ApiErrorEnum.Conflict"/>): change it with <see cref="UpdateClusterSettingsAsync"/>, or
+        /// release it first with <see cref="ReleaseClusterSettingAsync"/>.</exception>
         public async Task<ServerSettings> UpdateSettingsAsync(SettingsUpdateRequest update, CancellationToken token = default)
         {
             if (update == null) throw new ArgumentNullException(nameof(update));
@@ -1008,6 +1028,59 @@ namespace PepperX.Sdk
             {
                 request.Content = JsonBody(update);
                 return await SendAsync<ServerSettings>(request, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Give settings one value for the whole cluster (<c>PUT /v1.0/admin/settings?scope=cluster</c>). Every running controller
+        /// uses them within moments, and one that starts later uses them from its start. One controller alone cannot change them
+        /// until they are released with <see cref="ReleaseClusterSettingAsync"/>. The controller waits up to 5 seconds for the others.
+        /// </summary>
+        /// <param name="update">The fields to set. Unset fields are left alone. <see cref="SettingsUpdateRequest.Mode"/> cannot be set for the cluster.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Settings of the controller that answers, with <see cref="ServerSettings.Cluster"/>, which says what became of the change on each controller.</returns>
+        /// <exception cref="NotSupportedInModeException">The controller runs in Memory mode.</exception>
+        /// <exception cref="PepperXException">A value is out of range or cannot be set for the cluster (400, naming the field).</exception>
+        public async Task<ServerSettings> UpdateClusterSettingsAsync(SettingsUpdateRequest update, CancellationToken token = default)
+        {
+            if (update == null) throw new ArgumentNullException(nameof(update));
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, Path("/v1.0/admin/settings?scope=cluster")))
+            {
+                request.Content = JsonBody(update);
+                return await SendAsync<ServerSettings>(request, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Read the settings that have one value for the whole cluster, and which controllers use them
+        /// (<c>GET /v1.0/admin/settings/cluster</c>).
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Settings of the cluster. Without any, <see cref="ClusterSettings.Settings"/> is empty.</returns>
+        /// <exception cref="NotSupportedInModeException">The controller runs in Memory mode.</exception>
+        public async Task<ClusterSettings> ReadClusterSettingsAsync(CancellationToken token = default)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, Path("/v1.0/admin/settings/cluster")))
+            {
+                return await SendAsync<ClusterSettings>(request, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Let each controller have its own value of a setting again (<c>DELETE /v1.0/admin/settings/cluster/{name}</c>). Each keeps
+        /// the value that it has until it is given another.
+        /// </summary>
+        /// <param name="name">Name of the setting, as in <see cref="ClusterSettings.Settings"/>, for example
+        /// <c>nameof(SettingsUpdateRequest.DistributedRepairConcurrency)</c>. Upper and lower case matter.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What the cluster still has, or null when the setting was not set for the cluster.</returns>
+        /// <exception cref="NotSupportedInModeException">The controller runs in Memory mode.</exception>
+        public async Task<ClusterSettings?> ReleaseClusterSettingAsync(string name, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(name)) throw new ArgumentNullException(nameof(name));
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Delete, Path("/v1.0/admin/settings/cluster/" + Escape(name))))
+            {
+                return await SendOrNullAsync<ClusterSettings>(request, token).ConfigureAwait(false);
             }
         }
 

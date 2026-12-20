@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Core.Services
 {
     using System;
+    using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Warden.Core.Backend;
@@ -56,6 +57,26 @@ namespace PepperX.Warden.Core.Services
 
         private const string _Header = "[ContainerProvisioning] ";
         private readonly DatabaseDriverBase _Database;
+        /// <summary>
+        /// Error code of a protection that the caller may not set.
+        /// </summary>
+        public const string ProtectionNotAllowed = "ProtectionNotAllowed";
+
+        /// <summary>
+        /// Message for a policy that the tenant may not choose. It is the same whether or not the policy exists.
+        /// </summary>
+        public const string PolicyNotOffered = "The tenant is not offered this protection policy. Choose one from GET /v1.0/tenants/{tenantId}/protection-policies of the management API, or name none to follow the default.";
+
+        /// <summary>
+        /// Message for a container that the caller may not mark volatile.
+        /// </summary>
+        public const string VolatileNotAllowed = "Only a system administrator may change Volatile.";
+
+        /// <summary>
+        /// Message for a policy that the storage cannot hold now, without what is known about the storage nodes.
+        /// </summary>
+        public const string PolicyNotAvailable = "The storage cannot hold data under this protection policy at the moment. Choose another policy, or ask a system administrator.";
+
         private readonly AuthorizationEvaluator _Evaluator;
         private readonly AuditService? _Audit;
         private readonly LoggingModule? _Logging;
@@ -103,6 +124,8 @@ namespace PepperX.Warden.Core.Services
 
             AuthorizationDecision decision = await _Evaluator.AuthorizeAsync(context, scope ?? CreateScope, null, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Denied(decision, name);
+            string? problem = AdminFlagPolicy.IsSystemAdministrator(context) ? null : await ProtectionProblemAsync(tenantId, body, token).ConfigureAwait(false);
+            if (problem != null) return Fail(ContainerOperationResultEnum.Invalid, 403, ProtectionNotAllowed, problem, name, decision);
 
             return await ProvisionAsync(context, tenantId, name, body, context.Authentication.PrincipalId, decision, token).ConfigureAwait(false);
         }
@@ -348,7 +371,7 @@ namespace PepperX.Warden.Core.Services
                     return await ActivateAsync(context, created, answer, decision, token).ConfigureAwait(false);
                 }
 
-                if (answer.Outcome == BackendOutcomeEnum.Conflict && attempt == 0)
+                if (answer.Outcome == BackendOutcomeEnum.Conflict && attempt == 0 && !CannotProtect(answer))
                 {
                     string fresh = ContainerNameRules.NewBackendName(Namespace.Options.BackendPrefix);
                     if (await _Database.Containers.ChangeBackendNameAsync(tenantId, created.Id, fresh, token).ConfigureAwait(false))
@@ -374,8 +397,10 @@ namespace PepperX.Warden.Core.Services
                 }
 
                 await _Database.Containers.DeleteInStateAsync(tenantId, created.Id, ContainerStateEnum.Provisioning, token).ConfigureAwait(false);
-                int status = answer.Outcome == BackendOutcomeEnum.Rejected ? answer.StatusCode : (answer.Outcome == BackendOutcomeEnum.Unavailable ? 503 : 502);
+                int status = answer.Outcome == BackendOutcomeEnum.Rejected || CannotProtect(answer) ? answer.StatusCode : (answer.Outcome == BackendOutcomeEnum.Unavailable ? 503 : 502);
                 await AuditAsync(AuditEventTypeEnum.ContainerProvisionFailed, context, created, status, "container " + created.Name + " not created: the node answered " + answer, token).ConfigureAwait(false);
+                if (CannotProtect(answer) && (context == null || !AdminFlagPolicy.IsSystemAdministrator(context)))
+                    return Fail(ContainerOperationResultEnum.BackendRejected, status, "PolicyUnsatisfiable", PolicyNotAvailable, name, decision);
                 ContainerOperationResult failed = Fail(
                     answer.Outcome == BackendOutcomeEnum.Unavailable ? ContainerOperationResultEnum.BackendUnavailable : ContainerOperationResultEnum.BackendRejected,
                     status,
@@ -431,6 +456,32 @@ namespace PepperX.Warden.Core.Services
                 : OperationScopeMap.ClassifyRest(method, path, out _);
             if (!scope.IsMapped) throw new InvalidOperationException("The operation scope map has no entry for " + method + " " + path + ".");
             return scope;
+        }
+
+        private async Task<string?> ProtectionProblemAsync(string tenantId, string? body, CancellationToken token)
+        {
+            if (String.IsNullOrEmpty(body)) return null;
+            using (JsonDocument document = JsonDocument.Parse(body))
+            {
+                if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+
+                // PepperX reads names without regard to case, so every spelling and repetition counts.
+                foreach (JsonProperty property in document.RootElement.EnumerateObject())
+                {
+                    if (property.Value.ValueKind == JsonValueKind.Null) continue;
+                    if (String.Equals(property.Name, "Volatile", StringComparison.OrdinalIgnoreCase) && property.Value.ValueKind != JsonValueKind.False) return VolatileNotAllowed;
+                    if (!String.Equals(property.Name, "ProtectionPolicyId", StringComparison.OrdinalIgnoreCase)) continue;
+                    string? policyId = property.Value.ValueKind == JsonValueKind.String ? property.Value.GetString() : property.Value.GetRawText();
+                    if (!String.IsNullOrEmpty(policyId) && !await ProtectionPublicationService.IsPublishedAsync(_Database, tenantId, policyId, token).ConfigureAwait(false)) return PolicyNotOffered;
+                }
+
+                return null;
+            }
+        }
+
+        private static bool CannotProtect(BackendResult answer)
+        {
+            return answer.Outcome == BackendOutcomeEnum.Conflict && answer.Body != null && answer.Body.Contains("\"PolicyUnsatisfiable\"", StringComparison.Ordinal);
         }
 
         private static ContainerOperationResult NoTenant()

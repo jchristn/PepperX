@@ -82,7 +82,7 @@ namespace PepperX.Core.Services
                     // snapshot carries the expiry in the header.
                     if (String.IsNullOrEmpty(extent.StorageLocation)) return;
                     ExtentExpiryRecord record = new ExtentExpiryRecord { ExtentId = extent.Id, ExpiresUtc = value, UpdatedUtc = DateTime.UtcNow };
-                    await _Storage.WriteExpiryRecordAsync(extent.StorageLocation, record, ct).ConfigureAwait(false);
+                    await _Storage.For(extent).WriteExpiryRecordAsync(extent.StorageLocation, record, ct).ConfigureAwait(false);
                 }, token).ConfigureAwait(false);
 
                 if (!result.Found) PepperXTelemetry.RecordExpiryChange("not_found");

@@ -11,6 +11,7 @@ namespace Test.Performance
     using PepperX.Core.Serialization;
     using PepperX.Core.Settings;
     using PepperX.Server;
+    using PepperX.StorageNode.Core.Settings;
     using SyslogLogging;
 
     /// <summary>
@@ -385,7 +386,7 @@ namespace Test.Performance
             settings.Database.Username = Environment.GetEnvironmentVariable("PEPPERX_TEST_DB_USER") ?? "pepperx_test";
             settings.Database.Password = Environment.GetEnvironmentVariable("PEPPERX_TEST_DB_PASSWORD") ?? "pepperx_test";
 
-            settings.Storage.Disk.RootDirectory = storageRoot;
+            settings.Storage.Distributed.InProcessStorageNode.Volumes = new List<StorageVolumeSettings> { new StorageVolumeSettings { Path = Path.Combine(storageRoot, "volume"), ReservedBytes = 0 } };
             settings.Rest.Hostname = "127.0.0.1";
             settings.Rest.Port = restPort;
             settings.S3.Hostname = "127.0.0.1";

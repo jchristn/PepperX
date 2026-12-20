@@ -100,7 +100,7 @@
     "explorer": "Explorador de API",
     "proxy": "Proxy",
     "settings": "Configuración",
-    "nodeSettings": "Configuración del nodo",
+    "nodeSettings": "Configuración del controlador",
     "server": "Servidor",
     "setup": "Asistente de configuración",
     "section": {
@@ -108,10 +108,17 @@
       "tenancy": "Inquilinos",
       "access": "Acceso",
       "activity": "Actividad",
-      "node": "Nodo",
-      "system": "Sistema"
+      "node": "Controlador",
+      "system": "Sistema",
+      "storage": "Almacenamiento"
     },
-    "connect": "Conectar"
+    "connect": "Conectar",
+    "cluster": "Clúster",
+    "storageOverview": "Resumen",
+    "storageVolumes": "Volúmenes",
+    "storagePolicies": "Políticas",
+    "storageJobs": "Trabajos",
+    "storageRebalance": "Reequilibrio"
   },
   "auth": {
     "restoring": "Restaurando tu sesión",
@@ -230,9 +237,9 @@
     "releaseMessage": "{{name}} se elimina del registro de Warden. Sus datos en PepperX se conservan.",
     "pruneTitle": "¿Depurar registros de auditoría?",
     "pruneMessage": "Los registros de auditoría con más de {{days}} días se eliminan de este inquilino.",
-    "drainTitle": "¿Drenar nodo?",
-    "drainMessage": "{{node}} deja de recibir solicitudes y conexiones nuevas. Las solicitudes en curso se completan.",
-    "undrainTitle": "¿Reanudar nodo?",
+    "drainTitle": "¿Drenar controlador?",
+    "drainMessage": "{{node}} deja de recibir solicitudes y conexiones nuevas. Las solicitudes en curso se completan. No se mueve ningún dato.",
+    "undrainTitle": "¿Reanudar controlador?",
     "undrainMessage": "{{node}} vuelve a recibir solicitudes."
   },
   "toasts": {
@@ -315,7 +322,6 @@
     "requiredPermission": "Permiso requerido",
     "requestId": "ID de solicitud",
     "correlationId": "ID de correlación",
-    "node": "Nodo",
     "health": "Estado de salud",
     "draining": "Drenando",
     "instance": "Instancia",
@@ -397,7 +403,7 @@
       "backup": "Copia de seguridad",
       "analytics": "Analítica",
       "requestHistory": "Historial de solicitudes",
-      "node": "Nodo",
+      "node": "Controlador",
       "proxy": "Proxy",
       "settings": "Configuración"
     },
@@ -508,7 +514,12 @@
       "tenantNukeIncomplete": "Eliminación del inquilino incompleta",
       "userNuked": "Usuario eliminado por completo",
       "objectVersionDeleted": "Versión de objeto eliminada definitivamente",
-      "scriptManaged": "Script o biblioteca de funciones modificados"
+      "scriptManaged": "Script o biblioteca de funciones modificados",
+      "nodeDrained": "Controlador drenado",
+      "nodeUndrained": "Controlador reanudado",
+      "containerPolicyChanged": "Política de protección cambiada",
+      "protectionPolicyPublished": "Política de protección publicada",
+      "storageNodeStateChanged": "Estado del nodo de almacenamiento cambiado"
     }
   },
   "pages": {
@@ -644,10 +655,10 @@
       "summary": "Prueba cualquier operación de la API de administración con tu sesión."
     },
     "proxy": {
-      "summary": "Los nodos de PepperX detrás de Warden y las réplicas de Warden que comparten su base de datos. Solo administradores del sistema.",
-      "nodes": "Nodos de PepperX",
-      "nodesHelp": "Estado de salud y de drenaje tal como los ve el proxy de Warden. Un nodo en drenaje termina sus solicitudes y no acepta nuevas; el drenaje se aplica en todas las réplicas.",
-      "noNodes": "El nombre de host de los nodos no resuelve a ningún nodo de PepperX.",
+      "summary": "Los controladores detrás de Warden y las réplicas de Warden que comparten su base de datos. Solo administradores del sistema.",
+      "nodes": "Controladores",
+      "nodesHelp": "Estado de salud y de drenaje tal como los ve el proxy de Warden. Un controlador en drenaje termina sus solicitudes y no acepta nuevas; el drenaje se aplica en todas las réplicas.",
+      "noNodes": "El nombre de host de los controladores no resuelve a ningún controlador.",
       "instances": "Réplicas de Warden",
       "instancesHelp": "Réplicas que comparten esta base de datos, según el latido que cada una renueva cada 10 segundos. Una réplica que se detiene sin apagarse aparece como Vencida 30 segundos después de su último latido y sale de la lista un minuto más tarde.",
       "noInstances": "Ninguna réplica de Warden se ha notificado.",
@@ -675,26 +686,29 @@
       "idle": "Inactivo",
       "deadlinePassed": "Vencido",
       "detailsFor": "Detalles de {{node}}",
-      "detailsTitle": "Nodo {{node}}",
+      "detailsTitle": "Controlador {{node}}",
       "drainNode": "Drenar {{node}}",
       "undrainNode": "Reanudar {{node}}",
       "jsonFor": "Ver JSON de {{name}}",
       "self": "Esta réplica",
-      "selfHelp": "La réplica que respondió la lista de nodos de arriba; los recuentos en curso son suyos.",
+      "selfHelp": "La réplica que respondió la lista de controladores de arriba; los recuentos en curso son suyos.",
       "alive": "Activa",
       "expired": "Vencida",
       "shuttingDown": "Apagándose",
-      "shuttingDownHelp": "La réplica se está apagando: indica que no está lista y termina su trabajo. No es un drenaje de nodo.",
+      "shuttingDownHelp": "La réplica se está apagando: indica que no está lista y termina su trabajo. No es un drenaje de controlador.",
       "versionUnknown": "Esta réplica ejecuta una compilación que no publica su versión.",
       "lastError": "Último error de la comprobación de salud: {{error}}",
-      "surfacesHelp": "El origen de cada superficie en este nodo. Los recuentos son de {{instance}}.",
-      "drainDetail": "Se aplica en todas las réplicas de Warden en 10 segundos. Las sesiones TCP y los WebSockets hacia el nodo se cierran en el plazo de drenaje. Espere a que el nodo esté inactivo antes de detenerlo.",
-      "undrainDetail": "Todas las réplicas de Warden vuelven a poner el nodo en rotación en 10 segundos.",
-      "undrainGoneDetail": "El nodo ya no resuelve, así que reanudarlo elimina su registro de drenaje.",
+      "surfacesHelp": "El origen de cada superficie en este controlador. Los recuentos son de {{instance}}.",
+      "drainDetail": "Se aplica en todas las réplicas de Warden en 10 segundos. Las sesiones TCP y los WebSockets hacia el controlador se cierran en el plazo de drenaje. Espere a que el controlador esté inactivo antes de detenerlo.",
+      "undrainDetail": "Todas las réplicas de Warden vuelven a poner el controlador en rotación en 10 segundos.",
+      "undrainGoneDetail": "El controlador ya no resuelve, así que reanudarlo elimina su registro de drenaje.",
       "drained": "{{node}} se está drenando.",
       "undrained": "{{node}} vuelve a estar en rotación.",
       "checked": "comprobado {{when}}",
-      "heartbeatExpires": "vence {{when}}"
+      "heartbeatExpires": "vence {{when}}",
+      "storageNodesHelp": "Solo como referencia. El proxy nunca envía clientes a un nodo de almacenamiento, así que aquí no hay tráfico que detener. Drenar uno mueve sus datos y se hace en la página Clúster.",
+      "clusterLink": "Ver los nodos de almacenamiento en la página Clúster",
+      "address": "Dirección"
     },
     "settings": {
       "summary": "La configuración de Warden. Algunos cambios se aplican en caliente; otros requieren un reinicio."
@@ -828,7 +842,7 @@
       "scripting": "Scripts"
     },
     "sectionHelp": {
-      "scripting": "Scripts Lua y funciones por RESP, y scripts y llamadas a funciones por REST y WebSockets, que además necesitan el ajuste Resp.Scripting.AllowOnCommandInterface del nodo. MCP no ejecuta scripts. Mientras enabled está desactivado, Warden deniega todos los comandos de scripts. Todos los campos se aplican al instante. 0 en maxConcurrentPerTenant o maxDurationMs significa el límite del nodo."
+      "scripting": "Scripts Lua y funciones por RESP, y scripts y llamadas a funciones por REST y WebSockets, que además necesitan el ajuste Resp.Scripting.AllowOnCommandInterface del controlador. MCP no ejecuta scripts. Mientras enabled está desactivado, Warden deniega todos los comandos de scripts. Todos los campos se aplican al instante. 0 en maxConcurrentPerTenant o maxDurationMs significa el límite del controlador."
     },
     "notPersisted": "Se aplicó al servidor en ejecución, pero no se pudo escribir el archivo de configuración; el cambio se pierde al reiniciar.",
     "s3": {
@@ -860,7 +874,7 @@
     "retry": "Ejecutar de nuevo",
     "completed": "Listo. Se eliminó todo lo que aparece abajo. Se conserva un registro de auditoría de esta acción.",
     "incompleteTitle": "Sin terminar.",
-    "scriptFailures": "No se pudieron eliminar los scripts ni las bibliotecas de funciones de estos nodos:",
+    "scriptFailures": "No se pudieron eliminar los scripts ni las bibliotecas de funciones de estos controladores:",
     "incompleteMessage_one": "No se pudo eliminar {{count}} contenedor del backend. El inquilino queda desactivado y se conserva; vuelve a ejecutar la eliminación para terminar.",
     "incompleteMessage_other": "No se pudieron eliminar {{count}} contenedores del backend. El inquilino queda desactivado y se conserva; vuelve a ejecutar la eliminación para terminar.",
     "irreversible": "No se puede deshacer y no hay copia de seguridad.",
@@ -897,11 +911,11 @@
   },
   "dataPlane": {
     "unavailableTitle": "Plano de datos no disponible",
-    "unreachable": "El plano de datos REST de Warden en {{url}} no respondió. Comprueba la URL del plano de datos en la página de inicio de sesión y que Warden llegue a un nodo PepperX.",
+    "unreachable": "El plano de datos REST de Warden en {{url}} no respondió. Comprueba la URL del plano de datos en la página de inicio de sesión y que Warden llegue a un controlador PepperX.",
     "failed": "El plano de datos REST de Warden en {{url}} respondió {{status}}: {{message}}"
   },
   "scripts": {
-    "notAllowed": "Warden o el nodo rechazó el script. Los scripts necesitan el permiso Script, el ajuste scripting.enabled de Warden y el ajuste Resp.Scripting.AllowOnCommandInterface del nodo."
+    "notAllowed": "Warden o el controlador rechazó el script. Los scripts necesitan el permiso Script, el ajuste scripting.enabled de Warden y el ajuste Resp.Scripting.AllowOnCommandInterface del controlador."
   },
   "setup": {
     "progress": "Progreso de la configuración",
@@ -916,7 +930,7 @@
       "tenant": "Todo lo demás se crea dentro de este inquilino.",
       "user": "Una persona que inicia sesión en Warden y es propietaria de credenciales. Hazla administradora del inquilino para que pueda gestionarlo.",
       "credential": "Una clave de acceso y una clave secreta que las aplicaciones usan para llamar a PepperX a través de Warden. La clave secreta se muestra una sola vez.",
-      "container": "Un contenedor guarda objetos. Se crea en un nodo PepperX a través del plano de datos de Warden.",
+      "container": "Un contenedor guarda objetos. Se crea en PepperX a través del plano de datos de Warden.",
       "done": "Esto es lo que creó el asistente. Los pasos omitidos se pueden completar desde sus páginas en cualquier momento."
     },
     "tenantNew": "Crear un inquilino nuevo",
@@ -954,7 +968,7 @@
       "start": "Inicio resume el tráfico y los rechazos recientes. El asistente de configuración guía por un primer inquilino, usuario, credencial y contenedor.",
       "data": "Las páginas de PepperX para el inquilino seleccionado, a través del plano de datos de Warden. Datos agrupa en pestañas contenedores, objetos, cargas, búsqueda, consultas, el registro de contenedores y las copias de seguridad; Analítica representa el tráfico.",
       "govern": "Quién existe y qué puede hacer cada uno. Inquilinos agrupa inquilinos y cuentas; Acceso agrupa usuarios, credenciales, roles, permisos, asignaciones y permisos efectivos; Actividad agrupa el historial de solicitudes, la auditoría y las sesiones.",
-      "system": "El nodo PepperX detrás de Warden (capacidad, conexiones de clientes y su configuración), el propio Warden (su configuración, el proxy, los administradores y la versión y el estado del servidor) y un explorador para llamar a la API directamente."
+      "system": "El clúster detrás de Warden (sus controladores, sus nodos de almacenamiento y si los datos están a salvo), la capacidad, las conexiones de clientes y la configuración de un controlador, el propio Warden y un explorador para llamar a la API directamente."
     },
     "finishTitle": "Fin del recorrido",
     "finish": "Puedes repetirlo en cualquier momento desde Inicio.",
@@ -963,28 +977,31 @@
     "tabs": "Una entrada de la barra lateral puede contener varias páginas. Aparecen como pestañas en la parte superior de la página, cada una con su propia dirección, así que el botón Atrás y los marcadores funcionan. Solo ve las pestañas que su rol puede usar."
   },
   "backups": {
-    "notSupportedTitle": "Este nodo no guarda copias de seguridad",
-    "notSupportedMessage": "El nodo respondió lo anterior a través de Warden. Un nodo en modo Memory no guarda extents, así que no puede crear, listar ni restaurar copias de seguridad. Las copias de seguridad necesitan un nodo en modo Durable."
+    "notSupportedTitle": "Este controlador no guarda copias de seguridad",
+    "notSupportedMessage": "El controlador respondió lo anterior a través de Warden. Un controlador en modo Memory no guarda extents, así que no puede crear, listar ni restaurar copias de seguridad. Las copias de seguridad necesitan un controlador en modo Durable."
   },
   "analytics": {
-    "tenantNote": "Analíticas solo de los contenedores de este inquilino. Warden pide al nodo los contenedores cuyas analíticas puede leer, así que no se cuenta el tráfico de ningún otro inquilino. El nodo guarda las cifras por contenedor por protocolo, no por operación ni estado, de modo que los gráficos que los necesitan no consultan al nodo y explican por qué. Las vistas de todo el nodo (conexiones, cargas, capacidad, inventario, espacio de claves y el historial de solicitudes del nodo) son para administradores del sistema.",
-    "systemNote": "Las vistas de tráfico, latencia, errores y puntos calientes muestran el inquilino elegido en la barra superior, acotado por Warden igual que para sus propios usuarios. Conexiones, cargas, capacidad, inventario, espacio de claves e historial de solicitudes son vistas del propio nodo y abarcan todos los inquilinos, con los contenedores nombrados por su nombre de backend."
+    "tenantNote": "Analíticas solo de los contenedores de este inquilino. Warden pide al controlador los contenedores cuyas analíticas puede leer, así que no se cuenta el tráfico de ningún otro inquilino. El controlador guarda las cifras por contenedor por protocolo, no por operación ni estado, de modo que los gráficos que los necesitan no consultan al controlador y explican por qué. Las vistas de todo PepperX (conexiones, cargas, capacidad, inventario, espacio de claves y el historial de solicitudes) son para administradores del sistema.",
+    "systemNote": "Las vistas de tráfico, latencia, errores y puntos calientes muestran el inquilino elegido en la barra superior, acotado por Warden igual que para sus propios usuarios. Conexiones, cargas, capacidad, inventario, espacio de claves e historial de solicitudes son vistas de todo PepperX y abarcan todos los inquilinos, con los contenedores nombrados por su nombre de backend."
   },
   "nodePages": {
     "answeredBy": "{{name}} {{version}} en modo {{mode}}, a través del plano de datos de Warden en {{url}}.",
-    "clientsNote": "Los listeners de abajo son los del propio nodo, tal como los informa. En un despliegue con Warden los nodos no publican ningún puerto: los clientes se conectan a los puertos del plano de datos de Warden e inician sesión con una credencial de Warden (una clave de acceso y su secreto, o un token de sesión). Los ejemplos REST ya usan el plano de datos de Warden.",
-    "settingsNote": "Estos son los ajustes del nodo PepperX, leídos y guardados a través de las rutas de administración que Warden reenvía a los administradores del sistema. Un cambio surte efecto cuando el nodo se reinicia. Los ajustes del propio Warden están en otro lugar:",
-    "wardenSettingsLink": "Ajustes de Warden"
+    "clientsNote": "Los listeners de abajo son los del propio controlador, tal como los informa. En un despliegue con Warden los controladores no publican ningún puerto: los clientes se conectan a los puertos del plano de datos de Warden e inician sesión con una credencial de Warden (una clave de acceso y su secreto, o un token de sesión). Los ejemplos REST ya usan el plano de datos de Warden.",
+    "settingsNote": "Estos son los ajustes del controlador PepperX, leídos y guardados a través de las rutas de administración que Warden reenvía a los administradores del sistema. Un cambio surte efecto cuando el controlador se reinicia. Los ajustes del propio Warden están en otro lugar:",
+    "wardenSettingsLink": "Ajustes de Warden",
+    "clusterNote": "Los controladores y nodos de almacenamiento detrás de Warden, de todos los inquilinos. Para detener el tráfico de clientes hacia un controlador, use la página Proxy:",
+    "storageNote": "Todos los inquilinos comparten el almacenamiento. Los cambios que haga aquí afectan a todos.",
+    "proxyLink": "Proxy"
   },
   "capacity": {
-    "nodeNote": "Estas cifras son de todo el nodo, de todos los inquilinos, y nombran los contenedores por su nombre de backend (wx-). La vista Inquilino muestra lo que Warden cuenta para el inquilino elegido en la barra superior.",
+    "nodeNote": "Estas cifras son de todo PepperX, de todos los inquilinos, y nombran los contenedores por su nombre de backend (wx-). La vista Inquilino muestra lo que Warden cuenta para el inquilino elegido en la barra superior.",
     "tenantSubtitle": "Lo que Warden puede contar para {{tenant}}: sus contenedores y los objetos de cada uno.",
     "objectsIncomplete": "Contado solo hasta {{count}} contenedores, o falló un recuento",
     "noTenantBytes": "No se informa por inquilino",
-    "byContainerHelp": "Los recuentos de objetos vienen del plano de datos, contenedor a contenedor. El nodo solo informa tamaños de todo el nodo, así que los tamaños muestran -.",
+    "byContainerHelp": "Los recuentos de objetos vienen del plano de datos, contenedor a contenedor. PepperX solo informa tamaños de todos los contenedores juntos, así que los tamaños muestran -.",
     "containersLimited": "Se muestran {{shown}} de {{total}} contenedores.",
     "views": {
-      "node": "Nodo",
+      "node": "PepperX",
       "tenant": "Inquilino"
     }
   },
@@ -1029,5 +1046,40 @@
     },
     "dialogTitleTenant": "Conexión S3 de {{name}}",
     "dialogTitleCredential": "Conexión S3 con {{name}}"
+  },
+  "policies": {
+    "publishedTo": "Publicada para",
+    "notPublished": "Sin publicar",
+    "allTenants": "Todos los inquilinos",
+    "tenants_one": "{{count, number}} inquilino",
+    "tenants_other": "{{count, number}} inquilinos",
+    "unknown": "No se pudo cargar",
+    "publish": "Publicar para inquilinos",
+    "publishTitle": "Publicar {{name}} para inquilinos",
+    "publishMessage": "Los inquilinos que elija podrán usar esta política en sus contenedores.",
+    "allTenantsOption": "Todos los inquilinos, también los nuevos",
+    "chosenTenants": "Inquilinos elegidos",
+    "searchTenants": "Buscar inquilinos",
+    "chosenCount_one": "{{count, number}} inquilino elegido",
+    "chosenCount_other": "{{count, number}} inquilinos elegidos",
+    "noTenantMatches": "Ningún inquilino coincide.",
+    "chooseOne": "Elija al menos un inquilino, o elija Sin publicar.",
+    "tooMany": "Una política se puede publicar para {{max, number}} inquilinos elegidos como máximo. Elija menos, o elija todos.",
+    "unpublishHint": "Los contenedores que ya usan la política la conservan cuando deja de publicarla.",
+    "gone": "Esta política ya no existe.",
+    "noAnswer": "PepperX no respondió, así que no se cambió nada. Vuelva a intentarlo.",
+    "saved": "Se guardó la publicación de {{name}}.",
+    "removeTenant": "Quitar {{name}}"
+  },
+  "protection": {
+    "onlyDefault": "Los datos nuevos siguen la política predeterminada del clúster. A su inquilino no se le ofrece ninguna otra.",
+    "newDataOnly": "Un cambio se aplica a los datos que se escriban a partir de ahora. Solo un administrador del sistema puede volver a proteger los datos ya guardados.",
+    "optionUnavailable": "{{name}} (no disponible ahora)",
+    "optionWithdrawn": "{{name}} (ya no se ofrece)",
+    "withdrawn": "Ya no se ofrece",
+    "withdrawnHint": "El contenedor puede conservar esta política. Si lo cambia a otra, no podrá volver a elegir esta.",
+    "notAllowed": "Esta política no se ofrece a su inquilino. Elija otra.",
+    "notAvailable": "El almacenamiento no puede guardar datos con esta política en este momento. Elija otra o vuelva a intentarlo más tarde.",
+    "loadFailed": "No se pudieron cargar las políticas que se ofrecen a su inquilino."
   }
 }

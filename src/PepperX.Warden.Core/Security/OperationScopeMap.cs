@@ -521,6 +521,12 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("GET", _Tenant + "/containers/{containerGuid}", Authorized("ContainerRegistryRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "containerGuid")));
             r.Add(new RouteTemplate("PUT", _Tenant + "/containers/{containerGuid}/resp-index", Authorized("ContainerRegistryRespIndex", ResourceTypeEnum.Container, OperationTypeEnum.Update, "containerGuid")));
 
+            // Protection policies published to tenants.
+            r.Add(new RouteTemplate("GET", "/v1.0/protection-policies/{policyId}/publication", SystemOnly("ProtectionPolicyPublicationRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/protection-policies/{policyId}/publication", SystemOnly("ProtectionPolicyPublicationUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", _Tenant + "/protection-policies", Listing("TenantProtectionPolicyList", ResourceTypeEnum.Container)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/protection-policies/enumerate", Listing("TenantProtectionPolicyEnumerate", ResourceTypeEnum.Container)));
+
             return Sort(r);
         }
 
@@ -622,16 +628,51 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("DELETE", "/v1.0/admin/analytics", SystemOnly("NodeAnalyticsReset", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
 
             // PepperX node administration (Q9).
-            foreach (string path in new string[] { "/v1.0/admin/stats", "/v1.0/admin/nodes", "/v1.0/admin/memory", "/v1.0/admin/memory/top-keys", "/v1.0/admin/settings", "/v1.0/admin/settings/raw", "/v1.0/admin/functions" })
+            foreach (string path in new string[] { "/v1.0/admin/stats", "/v1.0/admin/nodes", "/v1.0/admin/memory", "/v1.0/admin/memory/top-keys", "/v1.0/admin/settings", "/v1.0/admin/settings/cluster", "/v1.0/admin/settings/raw", "/v1.0/admin/functions" })
             {
                 r.Add(new RouteTemplate("GET", path, SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
             }
 
             r.Add(new RouteTemplate("PUT", "/v1.0/admin/memory", SystemOnly("NodeUpdateMemory", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("PUT", "/v1.0/admin/settings", SystemOnly("NodeUpdateSettings", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/admin/settings/cluster/{name}", SystemOnly("NodeReleaseClusterSetting", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("PUT", "/v1.0/admin/settings/raw", SystemOnly("NodeUpdateRawSettings", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/restart", SystemOnly("NodeRestart", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/rehydrate", SystemOnly("NodeRehydrate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+
+            // Storage administration. Tenants may read how their container is protected, and move it to a policy that is published to them.
+            r.Add(new RouteTemplate("GET", c + "/protection", Authorized("ContainerProtectionRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("PUT", c + "/protection", Authorized("ContainerProtectionUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/cluster", SystemOnly("ClusterRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/cluster/enumerate", SystemOnly("ClusterRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/storage/health", SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            foreach (string list in new string[] { "unreadable", "orphans", "nodes", "volumes", "policies", "jobs", "rebalance/plans", "rebalance/plans/{id}/moves" })
+            {
+                r.Add(new RouteTemplate("GET", "/v1.0/admin/storage/" + list, SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+                r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/" + list + "/enumerate", SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            }
+            foreach (string one in new string[] { "nodes", "volumes", "policies", "jobs", "rebalance/plans" })
+            {
+                r.Add(new RouteTemplate("GET", "/v1.0/admin/storage/" + one + "/{id}", SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            }
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/orphans/purge", SystemOnly("OrphanShardPurge", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/nodes/{id}/drain", SystemOnly("StorageNodeDrain", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/nodes/{id}/undrain", SystemOnly("StorageNodeUndrain", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/nodes/{id}/retire", SystemOnly("StorageNodeRetire", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/volumes/{id}/drain", SystemOnly("StorageVolumeDrain", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/volumes/{id}/undrain", SystemOnly("StorageVolumeUndrain", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/volumes/{id}/retire", SystemOnly("StorageVolumeRetire", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/policies", SystemOnly("ProtectionPolicyCreate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/admin/storage/policies/{id}", SystemOnly("ProtectionPolicyUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/admin/storage/policies/{id}", SystemOnly("ProtectionPolicyDelete", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/jobs/{id}/retry", SystemOnly("StorageJobRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/jobs/{id}/cancel", SystemOnly("StorageJobCancel", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/rebalance/plans", SystemOnly("RebalancePlanCreate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/rebalance/plans/{id}/execute", SystemOnly("RebalancePlanExecute", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/rebalance/plans/{id}/pause", SystemOnly("RebalancePlanPause", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/rebalance/plans/{id}/resume", SystemOnly("RebalancePlanResume", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/rebalance/plans/{id}/cancel", SystemOnly("RebalancePlanCancel", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/rebalance/plans/{id}/retry", SystemOnly("RebalancePlanRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
 
             // PepperX's own request history is node-wide; tenants use Warden's (W6).
             r.Add(new RouteTemplate("GET", "/v1.0/api/request-history", SystemOnly("NodeRequestHistory", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
@@ -727,6 +768,41 @@ namespace PepperX.Warden.Core.Security
             d["ContainerRetentionUpdate"] = Authorized("ContainerRetentionUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
             d["ObjectVersionList"] = Authorized("ObjectVersionList", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
             d["ObjectVersionRestore"] = Authorized("ObjectVersionRestore", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["AdminCluster"] = SystemOnly("ClusterRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["StorageHealth"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["UnreadableObjectList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["OrphanShardList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["OrphanShardPurge"] = SystemOnly("OrphanShardPurge", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["StorageNodeList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["StorageNodeRead"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["StorageNodeDrain"] = SystemOnly("StorageNodeDrain", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["StorageNodeUndrain"] = SystemOnly("StorageNodeUndrain", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["StorageNodeRetire"] = SystemOnly("StorageNodeRetire", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["StorageVolumeList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["StorageVolumeRead"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["StorageVolumeDrain"] = SystemOnly("StorageVolumeDrain", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["StorageVolumeUndrain"] = SystemOnly("StorageVolumeUndrain", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["StorageVolumeRetire"] = SystemOnly("StorageVolumeRetire", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["ProtectionPolicyList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["ProtectionPolicyCreate"] = SystemOnly("ProtectionPolicyCreate", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["ProtectionPolicyRead"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["ProtectionPolicyDelete"] = SystemOnly("ProtectionPolicyDelete", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["ProtectionPolicyUpdate"] = SystemOnly("ProtectionPolicyUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["ContainerProtectionRead"] = Authorized("ContainerProtectionRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            d["ContainerProtectionUpdate"] = Authorized("ContainerProtectionUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
+            d["StorageJobList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["StorageJobRead"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["StorageJobRetry"] = SystemOnly("StorageJobRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["StorageJobCancel"] = SystemOnly("StorageJobCancel", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["RebalancePlanCreate"] = SystemOnly("RebalancePlanCreate", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["RebalancePlanList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["RebalancePlanRead"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["RebalancePlanExecute"] = SystemOnly("RebalancePlanExecute", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["RebalancePlanPause"] = SystemOnly("RebalancePlanPause", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["RebalancePlanResume"] = SystemOnly("RebalancePlanResume", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["RebalancePlanCancel"] = SystemOnly("RebalancePlanCancel", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["RebalancePlanRetry"] = SystemOnly("RebalancePlanRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["RebalanceMoveList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["Subscribe"] = Authorized("ChannelSubscribe", ResourceTypeEnum.Channel, OperationTypeEnum.Read);
             d["Unsubscribe"] = AuthenticatedOnly("ChannelUnsubscribe");
             d["Command"] = Payload("Command", "container");
@@ -781,6 +857,10 @@ namespace PepperX.Warden.Core.Security
             d["pepperx_memory_update"] = SystemOnly("NodeUpdateMemory", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["pepperx_nodes"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["pepperx_stats"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["pepperx_cluster"] = SystemOnly("ClusterRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["pepperx_storage_health"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["pepperx_storage_job_list"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["pepperx_storage_policy_list"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["pepperx_object_delete"] = Authorized("ObjectDelete", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
             d["pepperx_object_enumerate"] = Authorized("ObjectEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
             d["pepperx_object_exists"] = Authorized("ObjectExists", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>PepperX storage node: shard format, volumes, inventory, scrub, and the clients that controllers use.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PrettyId" Version="2.0.3" />
+    <PackageReference Include="SyslogLogging" Version="2.4.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="PepperX.Core" />
+    <InternalsVisibleTo Include="PepperX.Server" />
+    <InternalsVisibleTo Include="PepperX.StorageNode.Server" />
+    <InternalsVisibleTo Include="Test.Shared" />
+  </ItemGroup>
+
+</Project>

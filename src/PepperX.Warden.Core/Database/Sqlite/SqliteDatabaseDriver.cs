@@ -83,6 +83,7 @@ namespace PepperX.Warden.Core.Database.Sqlite
             RequestHistory = new SqliteRequestHistoryMethods(this);
             Containers = new SqliteFrontendContainerMethods(this);
             ContainerRespIndexes = new SqliteContainerRespIndexMethods(this);
+            ProtectionPolicyPublications = new SqliteProtectionPolicyPublicationMethods(this);
         }
 
         /// <inheritdoc />

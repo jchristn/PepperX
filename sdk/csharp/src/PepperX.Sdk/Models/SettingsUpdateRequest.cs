@@ -131,6 +131,51 @@ namespace PepperX.Sdk.Models
         /// <summary>Whether scripts that use only their declared keys run side by side in Memory mode.</summary>
         public bool? ScriptingSharedPathEnabled { get; set; } = null;
 
+        /// <summary>Host names of the separate storage nodes (<c>Storage.Distributed.Seeds</c>). Live between two lists that are not empty.</summary>
+        public List<string>? DistributedSeeds { get; set; } = null;
+
+        /// <summary>Milliseconds that writing a shard may take without progress, 1000 to 600000.</summary>
+        public int? DistributedWriteTimeoutMs { get; set; } = null;
+
+        /// <summary>Milliseconds before a slow read of a shard is tried on another storage node as well; 0 for never, 0 to 10000.</summary>
+        public int? DistributedHedgeAfterMs { get; set; } = null;
+
+        /// <summary>Seconds between two checks of every storage node, 1 to 60.</summary>
+        public int? DistributedStorageNodeHealthIntervalSeconds { get; set; } = null;
+
+        /// <summary>Seconds without an answer until a storage node is Suspect, 5 to 600.</summary>
+        public int? DistributedStorageNodeSuspectAfterSeconds { get; set; } = null;
+
+        /// <summary>Seconds without an answer until a storage node is Down; more than StorageNodeSuspectAfterSeconds, 10 to 3600.</summary>
+        public int? DistributedStorageNodeDownAfterSeconds { get; set; } = null;
+
+        /// <summary>Seconds a storage node must be Down before its data is rebuilt elsewhere, 0 to 86400.</summary>
+        public int? DistributedRepairDelaySeconds { get; set; } = null;
+
+        /// <summary>Extents that this controller repairs or moves at once, 1 to 256.</summary>
+        public int? DistributedRepairConcurrency { get; set; } = null;
+
+        /// <summary>Bytes per second that this controller reads for repair and moves, 1048576 to 10737418240.</summary>
+        public long? DistributedRepairBytesPerSecond { get; set; } = null;
+
+        /// <summary>Seconds a file without a record must be known before it is reported, 3600 to 2592000.</summary>
+        public int? DistributedOrphanGraceSeconds { get; set; } = null;
+
+        /// <summary>Percentage points that the fill of a volume may differ from the mean after a rebalance, 1 to 50.</summary>
+        public int? DistributedRebalanceTolerancePercent { get; set; } = null;
+
+        /// <summary>Errors of a volume in an hour before it is drained, 1 to 10000.</summary>
+        public int? DistributedVolumeErrorLimit { get; set; } = null;
+
+        /// <summary>Whether this controller deletes, repairs, drains, and rebalances.</summary>
+        public bool? DistributedRunBackgroundJobs { get; set; } = null;
+
+        /// <summary>Hours between two checks of all stored bytes of the in-process storage node, 1 to 8760.</summary>
+        public int? DistributedScrubIntervalHours { get; set; } = null;
+
+        /// <summary>Bytes per second that the in-process storage node reads for that check, 1048576 to 10737418240.</summary>
+        public long? DistributedScrubBytesPerSecond { get; set; } = null;
+
         /// <summary>Record requests for analytics (<c>Analytics.Enabled</c>).</summary>
         public bool? AnalyticsEnabled { get; set; } = null;
 

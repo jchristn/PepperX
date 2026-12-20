@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from .models import ApiError
+from .models import ApiError, FailureDomainLevel
 
 if TYPE_CHECKING:
     from .warden_models import WardenTenantNukeResult
@@ -50,7 +51,8 @@ class NotSupportedInModeError(PepperXError):
 
 
 class DataLossConfirmationRequiredError(PepperXError):
-    """Restarting a Memory-mode node discards its data and needs ``confirm_data_loss=True`` (409)."""
+    """The call would lose data and was not confirmed (409): restarting a Memory-mode node or retiring a storage node or
+    volume needs ``confirm_data_loss=True``, and purging files needs ``confirm=True``. Nothing was done."""
 
 
 class InvalidValueEnvelopeError(PepperXError):
@@ -120,6 +122,39 @@ class PreconditionFailedError(PepperXError):
     written."""
 
 
+class StorageUnavailableError(PepperXError):
+    """Too few storage nodes answer to write, or to read, an object now (503). Retrying may work;
+    :meth:`~pepperx.PepperXClient.storage_health` says what is wrong."""
+
+
+class PolicyUnsatisfiableError(PepperXError):
+    """The storage nodes that exist cannot hold a protection policy (409). Retrying does not help: add storage nodes, or
+    change the policy. ``policy_name``, ``failure_domain_level``, ``required_domains``, and ``available_domains`` come
+    from the ``Context`` of the error, and are None when the server sent none."""
+
+    def __init__(
+        self,
+        error_type: ApiError,
+        status_code: int,
+        message: str,
+        body: str | None = None,
+    ) -> None:
+        super().__init__(error_type, status_code, message, body)
+        try:
+            payload = json.loads(body) if body else None
+        except ValueError:
+            payload = None
+        found = payload.get("Context") if isinstance(payload, dict) else None
+        context: dict[str, Any] = found if isinstance(found, dict) else {}
+        level = context.get("FailureDomainLevel")
+        self.policy_name: str | None = context.get("PolicyName")
+        self.failure_domain_level: FailureDomainLevel | None = (
+            FailureDomainLevel(level) if level in {member.value for member in FailureDomainLevel} else None
+        )
+        self.required_domains: int | None = context.get("RequiredDomains")
+        self.available_domains: int | None = context.get("AvailableDomains")
+
+
 class ConditionalWriteConflictError(PepperXError):
     """A conditional write lost a race (409 ``Conflict``): its ``if_match`` or ``if_none_match`` held when the server
     checked it, but another write or delete of the key committed before this one did. Nothing was written; read the
@@ -137,6 +172,8 @@ _ERROR_TYPES: dict[ApiError, type[PepperXError]] = {
     ApiError.NO_SUCH_VERSION: NoSuchVersionError,
     ApiError.METHOD_NOT_ALLOWED: MethodNotAllowedError,
     ApiError.PRECONDITION_FAILED: PreconditionFailedError,
+    ApiError.STORAGE_UNAVAILABLE: StorageUnavailableError,
+    ApiError.POLICY_UNSATISFIABLE: PolicyUnsatisfiableError,
 }
 
 

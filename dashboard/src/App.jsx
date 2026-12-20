@@ -19,14 +19,22 @@ import ApiExplorerView from '@views/ApiExplorerView.jsx';
 import BackupsView from '@views/BackupsView.jsx';
 import ClientsView from '@views/ClientsView.jsx';
 import CapacityView from '@views/CapacityView.jsx';
+import ClusterView from '@views/ClusterView.jsx';
 import ConnectView from '@views/ConnectView.jsx';
 import ContainersView from '@views/ContainersView.jsx';
 import HomeView from '@views/HomeView.jsx';
 import ObjectsView from '@views/ObjectsView.jsx';
+import PoliciesView from '@views/PoliciesView.jsx';
 import QueryView from '@views/QueryView.jsx';
+import RebalancePlanView from '@views/RebalancePlanView.jsx';
+import RebalanceView from '@views/RebalanceView.jsx';
 import SearchView from '@views/SearchView.jsx';
 import SettingsView from '@views/SettingsView.jsx';
+import StorageJobsView from '@views/StorageJobsView.jsx';
+import StorageNodeView from '@views/StorageNodeView.jsx';
+import StorageOverviewView from '@views/StorageOverviewView.jsx';
 import UploadsView from '@views/UploadsView.jsx';
+import VolumesView from '@views/VolumesView.jsx';
 import { LEGACY_PATHS, SECTIONS, tabPath } from '@utils/navigation.js';
 
 /**
@@ -73,6 +81,18 @@ export default function App() {
             <Route path="query" element={<QueryView />} />
             <Route path="backups" element={<BackupsView />} />
             <Route path="*" element={<Navigate to={tabPath('data', 'containers')} replace />} />
+          </Route>
+          <Route path="cluster" element={<ClusterView />} />
+          <Route path="cluster/storage-nodes/:id" element={<StorageNodeView />} />
+          <Route path="storage" element={<SectionLayout section={SECTIONS.storage} />}>
+            <Route index element={<Navigate to={tabPath('storage', 'overview')} replace />} />
+            <Route path="overview" element={<StorageOverviewView />} />
+            <Route path="volumes" element={<VolumesView />} />
+            <Route path="policies" element={<PoliciesView />} />
+            <Route path="jobs" element={<StorageJobsView />} />
+            <Route path="rebalance" element={<RebalanceView />} />
+            <Route path="rebalance/:id" element={<RebalancePlanView />} />
+            <Route path="*" element={<Navigate to={tabPath('storage', 'overview')} replace />} />
           </Route>
           <Route path="node" element={<SectionLayout section={SECTIONS.node} />}>
             <Route index element={<Navigate to={tabPath('node', 'capacity')} replace />} />

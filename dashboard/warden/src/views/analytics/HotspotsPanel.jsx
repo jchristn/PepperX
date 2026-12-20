@@ -129,7 +129,7 @@ export default function HotspotsPanel() {
             { key: 'CreatedUtc', label: t('analytics.columns.when'), render: (row) => <span title={formatters.dateTime(row.CreatedUtc)}>{formatters.relative(row.CreatedUtc)}</span> },
             { key: 'Protocol', label: t('analytics.columns.protocol'), render: (row) => protocolLabel(row.Protocol) },
             { key: 'Operation', label: t('analytics.columns.api'), render: (row) => <span className="mono">{row.Operation}</span> },
-            { key: 'ContainerName', label: t('analytics.columns.container'), render: (row) => row.ContainerName ?? '\u2014' },
+            { key: 'ContainerName', label: t('analytics.columns.container'), render: (row) => row.ContainerName ?? '-' },
             { key: 'Key', label: t('analytics.columns.key'), render: (row) => <KeyLabel value={row.Key} base64={row.KeyBase64} /> },
             {
               key: 'Status',
@@ -141,7 +141,7 @@ export default function HotspotsPanel() {
             { key: 'BytesIn', label: t('analytics.metrics.bytesIn'), unit: 'bytes', align: 'right', render: (row) => formatters.bytes(row.BytesIn) },
             { key: 'BytesOut', label: t('analytics.metrics.bytesOut'), unit: 'bytes', align: 'right', render: (row) => formatters.bytes(row.BytesOut) },
             ...(mode === 'Durable' ? [{ key: 'NodeId', label: t('analytics.columns.node'), render: (row) => <CopyableId value={row.NodeId} /> }] : []),
-            { key: 'Client', label: t('analytics.columns.client'), render: (row) => row.Client ?? '\u2014' },
+            { key: 'Client', label: t('analytics.columns.client'), render: (row) => row.Client ?? '-' },
           ]}
           items={slow.data?.Entries ?? []}
           rowId={(row) => row.Id}

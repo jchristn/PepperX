@@ -1,0 +1,30 @@
+namespace PepperX.Sdk.Models
+{
+    /// <summary>
+    /// Which files without a row to list. Null filters match everything.
+    /// </summary>
+    public class OrphanShardQuery : EnumerationQuery
+    {
+        /// <summary>
+        /// Storage node that has the file.
+        /// </summary>
+        public string? StorageNodeId { get; set; } = null;
+
+        /// <summary>
+        /// Volume that has the file.
+        /// </summary>
+        public string? VolumeId { get; set; } = null;
+
+        /// <summary>
+        /// Extent that the file says it belongs to.
+        /// </summary>
+        public string? ExtentId { get; set; } = null;
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        public OrphanShardQuery()
+        {
+        }
+    }
+}

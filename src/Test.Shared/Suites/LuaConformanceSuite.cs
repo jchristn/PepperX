@@ -42,7 +42,7 @@ namespace Test.Shared.Suites
             return new TestSuiteDescriptor(Suite, "Lua interpreter conformance", new List<TestCaseDescriptor>
             {
                 new TestCaseDescriptor(Suite, "Corpus", "Every script of the client libraries compiles", ct => { Corpus(ct); return Task.CompletedTask; }),
-                new TestCaseDescriptor(Suite, "Probes", "Every language probe answers as the pinned Redis does", ProbesAsync),
+                new TestCaseDescriptor(Suite, "Probes", "Every language probe answers as the pinned Redis does", ProbesOnLargeStackAsync),
                 new TestCaseDescriptor(Suite, "SharedPrototype", "One compiled script runs on many states at the same time", SharedPrototypeAsync),
                 new TestCaseDescriptor(Suite, "PoolReset", "A reused state keeps nothing of the script before", PoolResetAsync),
                 new TestCaseDescriptor(Suite, "PoolDiscard", "A state that reached a limit is not reused", PoolDiscardAsync)
@@ -67,6 +67,27 @@ namespace Test.Shared.Suites
                 }
             }
             Check.True(failures.Count == 0, "scripts that do not compile: " + String.Join("; ", failures));
+        }
+
+        // The probes of the nesting limit need more stack than a pool thread has when the frames are those of a Debug build.
+        private static Task ProbesOnLargeStackAsync(CancellationToken token)
+        {
+            TaskCompletionSource done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Thread thread = new Thread(() =>
+            {
+                try
+                {
+                    ProbesAsync(token).GetAwaiter().GetResult();
+                    done.SetResult();
+                }
+                catch (Exception e)
+                {
+                    done.SetException(e);
+                }
+            }, 16777216);
+            thread.IsBackground = true;
+            thread.Start();
+            return done.Task;
         }
 
         private static async Task ProbesAsync(CancellationToken token)

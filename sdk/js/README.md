@@ -14,7 +14,7 @@ Every method returns a typed object. Server errors throw `PepperXError` (or a su
 branch on values rather than parsing message text.
 
 PepperX is unauthenticated by design. It is backend infrastructure, and access control belongs to
-the application in front of it. Against a bare node there are no credentials to configure; to reach
+the application in front of it. Against a bare controller there are no credentials to configure; to reach
 PepperX through PepperX.Warden, see [Authenticating through Warden](#authenticating-through-warden).
 
 ## Install
@@ -149,13 +149,13 @@ console.log(meta!.partCount, meta!.etag);   // set for an S3 multipart object: 2
 | `userMetadata` | `userMetadata` (names lowercase; `{}` when none) |
 | `contentDisposition`, `contentEncoding`, `contentLanguage`, `cacheControl` | The same fields (null when unset) |
 | `expiresHeader` | `expiresHeader`, the stored `Expires` text. The object's expiry stays `expiresUtc` |
-| (computed by the node) | `checksumAlgorithm` (`Crc32`, `Crc32c`, `Crc64Nvme`, `Sha1`, `Sha256`), `checksumValue` (base64; a composite one ends `-N`), `checksumType` (`FullObject` or `Composite`), and `partCount`, on `ObjectMetadata` |
+| (computed by the controller) | `checksumAlgorithm` (`Crc32`, `Crc32c`, `Crc64Nvme`, `Sha1`, `Sha256`), `checksumValue` (base64; a composite one ends `-N`), `checksumType` (`FullObject` or `Composite`), and `partCount`, on `ObjectMetadata` |
 
 - **Raw `PUT` or JSON.** `writeObject` sends the fields as headers on its raw `PUT` (`x-pepperx-user-<name>`,
   `Content-Disposition`, and so on). A header value must be US-ASCII, so when any user metadata value or content header
   holds anything else (`café`), the SDK sends the write as JSON `POST /object` instead, with the payload in base64; the
   payload (a stream too) is then buffered in memory, and the value survives exactly.
-- **Non-ASCII on REST reads.** The node sends a user metadata value that is not printable US-ASCII RFC 2047 encoded
+- **Non-ASCII on REST reads.** The controller sends a user metadata value that is not printable US-ASCII RFC 2047 encoded
   (`=?UTF-8?B?...?=`), and the client decodes it, so a REST `readObject` returns it exactly, as
   `readObjectMetadata` and the WebSocket client do. A content header that is not US-ASCII arrives encoded the same
   way and is returned as sent.
@@ -363,12 +363,12 @@ const reply = await client.eval('app', "return redis.call('incrby', KEYS[1], ARG
 console.log(reply.asInteger());
 ```
 
-`eval` sends the SHA-1 of the script and, when the node does not know it, the source. `evalSha` sends only the SHA-1 (from
+`eval` sends the SHA-1 of the script and, when the controller does not know it, the source. `evalSha` sends only the SHA-1 (from
 `scriptSha1`); an unknown script throws a `CommandError` whose `isNoScript` is true. `fcall` calls a function of a library loaded
 over RESP. All three take `{ readOnly: true }` for the `_RO` commands. In a browser page that is not a secure context there is no SHA-1,
 so `eval` always sends the source.
 
-The node refuses scripts with `CommandNotAllowedError` unless its setting `Resp.Scripting.AllowOnCommandInterface` is on. See
+The controller refuses scripts with `CommandNotAllowedError` unless its setting `Resp.Scripting.AllowOnCommandInterface` is on. See
 [REST_API.md](../../docs/REST_API.md#lua-scripts).
 
 ### Convenience wrappers
@@ -512,14 +512,14 @@ await client.deleteBackup(backup.id);
 ```
 
 `createBackup(request, true)` on the REST client returns at once with the backup in state
-`Creating`; poll `readBackup` to follow it. A Memory-mode node refuses backups with
+`Creating`; poll `readBackup` to follow it. A Memory-mode controller refuses backups with
 `NotSupportedInModeError`.
 
 ### Server mode and memory
 
-A node runs in `Durable` mode (PostgreSQL and extent files, persistent) or `Memory` mode (held in
+A controller runs in `Durable` mode (PostgreSQL and storage nodes, persistent) or `Memory` mode (held in
 memory, lost when the process stops). `mode()` and `healthInfo()` report it, and `statistics()`
-includes it along with a `memory` section on a Memory-mode node.
+includes it along with a `memory` section on a Memory-mode controller.
 
 ```ts
 if ((await client.mode()) === 'Memory') {
@@ -529,15 +529,15 @@ if ((await client.mode()) === 'Memory') {
 ```
 
 `memoryStatistics` and `topKeys` call `GET /v1.0/admin/memory` and `/v1.0/admin/memory/top-keys`,
-and the WebSocket client's `memoryStatistics` uses the `Memory` operation. A Durable node answers
+and the WebSocket client's `memoryStatistics` uses the `Memory` operation. A Durable controller answers
 them without an error: the result has `applicable: false`, zero counters, and no keys, because
 Durable mode has no memory limit. Check `applicable` before reading the numbers. Restarting a
-Memory-mode node discards its data, so `restart()` there throws `DataLossConfirmationRequiredError`
+Memory-mode controller discards its data, so `restart()` there throws `DataLossConfirmationRequiredError`
 unless you pass `restart(true)`. `topKeys(count, container, valueType)` filters by value type, and the
 WebSocket client has `topKeys` too (the `MemoryTopKeys` operation).
 
-`updateMemory` changes a Memory-mode node's limit, eviction policy, or sampling at once, as Redis
-`CONFIG SET` does (REST `PUT /v1.0/admin/memory`, WebSocket `MemoryUpdate`). A Durable node throws
+`updateMemory` changes a Memory-mode controller's limit, eviction policy, or sampling at once, as Redis
+`CONFIG SET` does (REST `PUT /v1.0/admin/memory`, WebSocket `MemoryUpdate`). A Durable controller throws
 `NotSupportedInModeError`.
 
 ```ts
@@ -546,32 +546,54 @@ const after = await client.updateMemory({ evictionPolicy: 'allkeys-lru' });
 
 ### Settings
 
-`readSettings()` returns the node's settings, including the `memory`, `structuredValues`, and
-`respDataTypes` blocks. `updateSettings()` applies a partial update and saves it to the node's
+`readSettings()` returns the controller's settings, including the `memory`, `structuredValues`, and
+`respDataTypes` blocks. `updateSettings()` applies a partial update and saves it to the controller's
 settings file; only the fields you set are sent. The result lists what took effect at once in
 `appliedLive` and what waits for the next start in `restartRequired` (both by settings-file path,
 such as `Storage.Memory.EvictionPolicy`). `warnings` carries only the data-loss notice of a mode
 switch. `mode` is the mode in the settings file, which can differ from the running mode until the
-node restarts.
+controller restarts.
 
 ```ts
 const updated = await client.updateSettings({ respNotifyKeyspaceEvents: 'KEA', memoryLockStripes: 8192 });
 console.log(updated.appliedLive, updated.restartRequired);
 ```
 
+#### For the whole cluster
+
+`updateClusterSettings()` gives settings one value for every controller, also for those that start later. `cluster` in the
+result says what became of the change on each. `readClusterSettings()` returns the same `ClusterSettings` later; its
+`settings` are keyed by the server's names (`DistributedRepairConcurrency`). `releaseClusterSetting()` takes that name or the field name
+(`distributedRepairConcurrency`), lets each controller have its own value again, and resolves `null` when the setting was not
+set for the cluster. Until then `updateSettings()` with another value throws a `PepperXError` with `errorType` `Conflict`;
+`ServerSettings.setForCluster` lists the names. A Memory-mode controller throws `NotSupportedInModeError`. A state that the SDK
+does not know is passed through as its string.
+
+```ts
+const result = await client.updateClusterSettings({ distributedRepairConcurrency: 8 });
+for (const c of result.cluster!.controllers) console.log(c.hostname, c.state, c.error);
+
+const cluster = await client.readClusterSettings();
+console.log(cluster.revision, cluster.settings.DistributedRepairConcurrency);
+
+await client.releaseClusterSetting('distributedRepairConcurrency');
+```
+
 `statistics()` also reports `keysByType` and a `snapshots` section (structured-value snapshot lag and
-counters; `applicable` is false on a Memory-mode node).
+counters; `applicable` is false on a Memory-mode controller).
 
 ### Errors for data types
 
 | Error class | `errorType` | Status | When |
 |---|---|---|---|
-| `InsufficientStorageError` | `InsufficientStorage` | 507 | Memory mode is full and nothing can be evicted |
-| `NotSupportedInModeError` | `NotSupportedInMode` | 409 | Backups or rehydrate in Memory mode; changing memory settings (`PUT /v1.0/admin/memory`) in Durable mode |
-| `DataLossConfirmationRequiredError` | `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode node without confirmation |
+| `InsufficientStorageError` | `InsufficientStorage` | 507 | Memory mode is full and nothing can be evicted, or no volume has room |
+| `StorageUnavailableError` | `StorageUnavailable` | 503 | Too few storage nodes can be reached to read or write the object now. Try again later |
+| `PolicyUnsatisfiableError` | `PolicyUnsatisfiable` | 409 | A protection policy needs more failure domains than there are; `policyName`, `failureDomainLevel`, `requiredDomains`, and `availableDomains` say what is missing |
+| `NotSupportedInModeError` | `NotSupportedInMode` | 409 | Backups, rehydrate, or a storage change in Memory mode; changing memory settings (`PUT /v1.0/admin/memory`) in Durable mode |
+| `DataLossConfirmationRequiredError` | `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode controller, retiring a storage node or volume whose data is not rebuilt, or purging orphan shards, without confirmation |
 | `InvalidValueEnvelopeError` | `InvalidValueEnvelope` | 400 | A malformed envelope; `jsonPath` names the element, for example `$.Value[0].Score` |
 | `CommandError` | `CommandError` | 400 | Redis returned an error; `redisMessage` is its text verbatim |
-| `CommandNotAllowedError` | `CommandNotAllowed` | 400 | The command is not allowed on the command interface, or it is a script and the node does not allow scripts there |
+| `CommandNotAllowedError` | `CommandNotAllowed` | 400 | The command is not allowed on the command interface, or it is a script and the controller does not allow scripts there |
 
 Every one extends `PepperXError`, so existing `catch` blocks keep working.
 
@@ -645,6 +667,74 @@ Through PepperX.Warden, permanently deleting a version or a delete marker needs 
 
 See `examples/versioning.mjs` for a narrated walkthrough.
 
+## Storage administration
+
+Both clients manage where object bytes live: the cluster's controllers and storage nodes, volumes, protection policies, storage
+jobs, and rebalance plans. [REST_API.md](../../docs/REST_API.md#storage) explains each of them. In Memory mode the reads work and every
+change throws `NotSupportedInModeError`.
+
+```ts
+const health = await client.storageHealth();
+console.log(`${health.status}: ${health.summary}`);
+
+for await (const node of client.allStorageNodes()) console.log(node.hostname, node.state);
+
+const drain = await client.drainStorageNode('stn_mz1k4c2a_Qh7Tn2LxV9d');
+const done = await client.waitForStorageJob(drain.id, { onProgress: (job) => console.log(`${job.progress}%`) });
+console.log(done.state === 'Completed' ? 'drained' : `stopped: ${done.error}`);
+```
+
+`waitForStorageJob` asks every two seconds unless you give `pollIntervalMs`, and resolves to the finished job whatever its state, so
+check `state`. After `timeoutMs`, when you give one, it rejects with an `Error` named `TimeoutError`.
+
+`enumerate...` methods return one page and take a query. `allStorageNodes`, `allStorageVolumes`, `allStorageJobs`,
+`allRebalanceMoves`, `allUnreadableObjects`, and `allOrphanShards` read every page.
+
+```ts
+for await (const volume of client.allStorageVolumes({ minFillPercent: 80, fullestFirst: true })) {
+  console.log(volume.path, `${volume.fillPercent}%`);
+}
+```
+
+A protection policy says how a container's objects are kept safe. Give a container one when you create it, or later:
+
+```ts
+import { PolicyUnsatisfiableError } from '@joelchristner/pepperx-sdk';
+
+try {
+  const policy = await client.createProtectionPolicy({
+    name: 'archive',
+    scheme: 'ErasureCoding',
+    dataShards: 4,
+    parityShards: 2,
+  });
+  await client.createContainer('scans', undefined, { protectionPolicyId: policy.id });
+  const protection = await client.setContainerProtection('reports', { policyId: policy.id, reprotect: true });
+  if (protection.reprotectJobId) await client.waitForStorageJob(protection.reprotectJobId);
+} catch (error) {
+  if (!(error instanceof PolicyUnsatisfiableError)) throw error;
+  console.log(error.message);
+  console.log(`needs ${error.requiredDomains}, has ${error.availableDomains}`);
+}
+```
+
+A rebalance plan moves nothing until you execute it:
+
+```ts
+let plan = await client.createRebalancePlan(5);
+while (plan.state === 'Planning') {
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  plan = (await client.readRebalancePlan(plan.id))!;
+}
+if (plan.state === 'Ready' && plan.totalMoves > 0) await client.executeRebalancePlan(plan.id);
+```
+
+Two calls can lose data and need a confirmation: `retireStorageNode` and `retireStorageVolume` (`{ confirmDataLoss: true }`) when
+shards on them were not rebuilt elsewhere, and `purgeOrphanShards` (`confirm: true`). Without it they throw
+`DataLossConfirmationRequiredError`. After a database restore, rehydrate before you purge.
+
+`read...` methods resolve to null and `deleteProtectionPolicy` to false for an ID that does not exist; the others throw.
+
 ## WebSockets
 
 Browsers supply a `WebSocket` global; on Node, pass an implementation such as [`ws`](https://www.npmjs.com/package/ws):
@@ -705,14 +795,14 @@ await client.unsubscribe(subscriptionId);  // or unsubscribe() to end every subs
 stop();                                    // remove the listener
 ```
 
-Delivery is at-most-once with no replay, events fan out from every node in a cluster, and
+Delivery is at-most-once with no replay, events fan out from every controller in a cluster, and
 subscriptions end when the connection closes. The subscribe reply always arrives before that
 subscription's first event. Errors thrown by a listener are swallowed so they cannot disrupt the
 connection.
 
 ## Analytics
 
-The node's built-in analytics (see [ANALYTICS.md](../../docs/ANALYTICS.md)): request counts, errors,
+The controller's built-in analytics (see [ANALYTICS.md](../../docs/ANALYTICS.md)): request counts, errors,
 throughput, and latency split into time to first byte and total, for every protocol, plus gauges,
 slow requests, and top keys. `PepperXClient` has `analyticsSeries`, `analyticsBreakdown`,
 `analyticsHistogram`, `analyticsGauges`, `analyticsLive`, `analyticsSlowRequests`,
@@ -827,7 +917,7 @@ The tenant scope has `users`, `credentials`, `sessions`, `roles` (with `builtIn(
 `permissions`, `rolePermissionMaps`, `userRoleAssignments`, `userRoleMaps`,
 `credentialScopeAssignments`, `audit`, and `containers` (with `adopt`, `release`, and
 `setRespIndex`). The client also has `containerFindings()`, `getSettings()`, `updateSettings()`, and
-`restart()`. Node status and drain (`/v1.0/proxy/...`) are not wrapped yet; call them over HTTP as
+`restart()`. Controller status and drain (`/v1.0/proxy/...`) are not wrapped yet; call them over HTTP as
 `docs/WARDEN_REST_API.md` shows.
 
 ### Paging
@@ -860,7 +950,7 @@ const rotated = await acme.credentials.rotate(credential.id);   // the old secre
 
 ### Nukes
 
-`tenants.nuke` deletes a tenant with its containers on the node, users, credentials, sessions, roles,
+`tenants.nuke` deletes a tenant with its containers on the controller, users, credentials, sessions, roles,
 assignments, request history, and audit records. It requires the tenant ID again as an explicit
 confirmation (never filled in for you) and is for system administrators only. `users.nuke` deletes a
 user with its credentials, sessions, and assignments.
@@ -939,7 +1029,7 @@ try {
 This SDK does not wrap S3: use the AWS SDK for JavaScript (`@aws-sdk/client-s3`) against PepperX's S3 port. The
 objects are the same ones the REST and WebSocket clients see, with the same user metadata, content headers, and
 checksums (see [docs/S3_API.md](../../docs/S3_API.md)). `examples/s3.mjs` is a runnable walkthrough, tested with
-`@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner` 3.1189.0 against a node and through Warden:
+`@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner` 3.1189.0 against a controller and through Warden:
 
 ```ts
 import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
@@ -972,14 +1062,14 @@ const url = await getSignedUrl(s3, new GetObjectCommand({ Bucket: 'reports', Key
 
 The tested configuration:
 
-- **Endpoint and region.** A node's S3 port (8001 by default) or Warden's S3 data plane, region `us-west-1`. A node
+- **Endpoint and region.** A controller's S3 port (8001 by default) or Warden's S3 data plane, region `us-west-1`. A controller
   accepts any credentials by default (`S3.AllowAnonymous`); through Warden use a credential's access key and secret.
   The credential needs a `TenantAdmin` (or other data-plane) credential scope assignment and an owner with a matching
   role assignment, as for the REST data plane ([Credentials](#credentials)); `CreateBucket` through Warden provisions a
   container for the credential's tenant.
-- **Addressing.** Path-style (`forcePathStyle: true`) is tested against a node and through Warden. Virtual-hosted
+- **Addressing.** Path-style (`forcePathStyle: true`) is tested against a controller and through Warden. Virtual-hosted
   (`forcePathStyle: false`, bucket in the host name) needs a base domain and an endpoint on it: `S3.BaseDomains` on a
-  node, or Warden's `dataPlane.s3Protocol.baseDomains` or a tenant's `s3BaseDomain` (`docs/S3_API.md`). It is tested
+  controller, or Warden's `dataPlane.s3Protocol.baseDomains` or a tenant's `s3BaseDomain` (`docs/S3_API.md`). It is tested
   through Warden, with base domain `s3.localhost` and endpoint `http://s3.localhost:<port>` (`*.localhost` resolves to
   127.0.0.1).
 - **Checksums.** `@aws-sdk/client-s3` adds a CRC32 checksum to uploads by default; PepperX verifies it and stores it,
@@ -990,9 +1080,9 @@ The tested configuration:
   is compare and swap (a stale ETag gets `412`), as over REST.
 - **Conditional reads.** `GetObject` with `IfNoneMatch` answers `304`, which the AWS SDK raises as an error with
   `$metadata.httpStatusCode` 304.
-- **Presigned URLs.** `getSignedUrl` (SigV4) URLs work with a plain `fetch`, against a node and through Warden.
+- **Presigned URLs.** `getSignedUrl` (SigV4) URLs work with a plain `fetch`, against a controller and through Warden.
 
-Run it against a node (and, with `PEPPERX_URL`, read the S3-written object through the REST client too; build the SDK
+Run it against a controller (and, with `PEPPERX_URL`, read the S3-written object through the REST client too; build the SDK
 first):
 
 ```bash
@@ -1028,41 +1118,43 @@ node examples/versioning.mjs    # versioning walkthrough: overwrite, list, read 
 node examples/s3.mjs            # the AWS SDK against PepperX S3: metadata, checksums, a lock, 304, presigned URL
 ```
 
-Run the live tests once against a Durable node and once against a Memory node; tests that only apply
+Run the live tests once against a Durable controller and once against a Memory controller; tests that only apply
 to one mode skip on the other. The binary-key and empty-key live tests (`test/keys.live.test.ts`) also
 need a server with binary key support and run only with `PEPPERX_M24=1`. The versioning live tests
-(`test/versioning.live.test.ts`) need a node with the versioning engine and run only with `PEPPERX_VERSIONING=1`.
+(`test/versioning.live.test.ts`) need a controller with the versioning engine and run only with `PEPPERX_VERSIONING=1`.
+The storage live tests (`test/storage.live.test.ts`) run with the others, except the drain test: it runs only with
+`PEPPERX_STORAGE_CLUSTER=1`, against a Durable controller with at least four storage nodes whose data may be lost.
 
-The live tests run only when the node answers and serves data-plane requests: before running them the
+The live tests run only when the controller answers and serves data-plane requests: before running them the
 suite (`test/live.ts`) lists containers with the configured credentials (none by default). When the server answers 401 or
 403, as PepperX.Warden does without credentials, the live tests skip with that reason (for example "the
 server at http://127.0.0.1:8000 requires authentication") instead of failing. Point `PEPPERX_URL` and
-`PEPPERX_WS_URL` at a bare node, or set credentials to run them through Warden:
+`PEPPERX_WS_URL` at a bare controller, or set credentials to run them through Warden:
 
 | Variable | Effect |
 |---|---|
-| `PEPPERX_URL`, `PEPPERX_WS_URL` | The node under test. Default `http://127.0.0.1:8000` and `ws://127.0.0.1:8002/`. |
+| `PEPPERX_URL`, `PEPPERX_WS_URL` | The controller under test. Default `http://127.0.0.1:8000` and `ws://127.0.0.1:8002/`. |
 | `PEPPERX_TOKEN` | Send this bearer token (a Warden session token) on every live request. |
 | `PEPPERX_EMAIL`, `PEPPERX_PASSWORD` | Sign in for a Warden session, refreshed as needed. Used when `PEPPERX_TOKEN` is unset. |
 | `PEPPERX_ACCESS_KEY`, `PEPPERX_SECRET_KEY` | Send a Warden credential's keys directly. Used when neither of the above is set. |
 | `PEPPERX_TENANT` | Tenant GUID sent with the credentials above (`x-tenant-guid`), for example `default`. |
 | `PEPPERX_S3_URL` | The S3 endpoint for `test/s3.live.test.ts` and `examples/s3.mjs`. Default `http://127.0.0.1:8001`. The test skips, saying why, when it does not answer. |
-| `PEPPERX_S3_ACCESS_KEY`, `PEPPERX_S3_SECRET_KEY` | The S3 credential. Default `PEPPERX_ACCESS_KEY` and `PEPPERX_SECRET_KEY` when set, else a placeholder (an anonymous node accepts any). |
+| `PEPPERX_S3_ACCESS_KEY`, `PEPPERX_S3_SECRET_KEY` | The S3 credential. Default `PEPPERX_ACCESS_KEY` and `PEPPERX_SECRET_KEY` when set, else a placeholder (an anonymous controller accepts any). |
 | `PEPPERX_S3_REGION` | The S3 region. Default `us-west-1`. |
 | `PEPPERX_S3_ADDRESSING` | `path` (default) or `virtual` (the bucket in the host name; needs a base domain). |
 
 The object attribute and conditional request live tests (`test/attributes.live.test.ts`) run with the other live
-tests; their per-version case also needs `PEPPERX_VERSIONING=1`. When the REST node also answers, the S3 live test
+tests; their per-version case also needs `PEPPERX_VERSIONING=1`. When the controller also answers over REST, the S3 live test
 reads the S3-written object through the REST client as the example's last step.
 
 Through Warden, use a tenant administrator (or a user with equivalent roles) in the tenant named by
-`PEPPERX_TENANT`. Node administration calls (statistics, nodes, memory, settings) and the node's own
+`PEPPERX_TENANT`. Controller administration calls (statistics, nodes, memory, settings) and the controller's own
 health fields are not served to tenant users on Warden's data plane. The suite detects that from the
-server (health without the node's `Status`, or 403/404 on `GET /v1.0/admin/statistics`) and skips the
-node-admin tests with that reason; run them against a bare node.
+server (health without the controller's `Status`, or 403/404 on `GET /v1.0/admin/statistics`) and skips the
+controller-admin tests with that reason; run them against a bare controller.
 
 The Warden suites (`test/warden.live.test.ts`, `test/warden.websocket.live.test.ts`, and `test/warden.s3.live.test.ts`)
-start their own Memory-mode PepperX node and Warden on free ports on 127.0.0.1 (SQLite, temporary directories) and
+start their own Memory-mode PepperX controller and Warden on free ports on 127.0.0.1 (SQLite, temporary directories) and
 stop them afterwards, with REST, WebSockets, and S3 enabled on both and Warden's S3 base domain set to
 `s3.localhost`. The S3 suite provisions a tenant user with the `TenantAdmin` role and a `Hybrid` credential scoped to
 `TenantAdmin`, runs `examples/s3.mjs` through Warden path-style and virtual-hosted, checks the S3 audit filters, and

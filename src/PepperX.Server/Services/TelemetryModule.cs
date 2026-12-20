@@ -4,6 +4,7 @@ namespace PepperX.Server.Services
     using PepperX.Core;
     using PepperX.Core.Enums;
     using PepperX.Core.Settings;
+    using PepperX.StorageNode.Core.Telemetry;
     using Radiant;
     using S3ServerLibrary;
     using SyslogLogging;
@@ -114,7 +115,7 @@ namespace PepperX.Server.Services
                 string? previous = Environment.GetEnvironmentVariable(ResourceAttributesVariable);
                 if (mode.HasValue)
                 {
-                    string attribute = ModeAttribute + "=" + mode.Value.ToString();
+                    string attribute = ModeAttribute + "=" + mode.Value.ToString() + ",pepperx.node.role=Controller,pepperx.node.id=" + serviceInstanceId;
                     Environment.SetEnvironmentVariable(ResourceAttributesVariable, String.IsNullOrWhiteSpace(previous) ? attribute : previous + "," + attribute);
                 }
 
@@ -223,6 +224,10 @@ namespace PepperX.Server.Services
             radiant.Sources.AddActivitySource(S3ServerTelemetryNames.DefaultSourceName);
             radiant.Sources.AddMeter(VoltaicTelemetryNames.MeterName);
             radiant.Sources.AddActivitySource(VoltaicTelemetryNames.ActivitySourceName);
+
+            // A controller that runs its storage node itself reports the disks of that storage node too.
+            radiant.Sources.AddMeter(StorageNodeTelemetry.SourceName);
+            radiant.Sources.AddActivitySource(StorageNodeTelemetry.SourceName);
 
             return radiant;
         }

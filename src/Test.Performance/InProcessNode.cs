@@ -1,6 +1,7 @@
 namespace Test.Performance
 {
     using System;
+    using System.Collections.Generic;
     using System.IO;
     using System.Net.Sockets;
     using System.Threading;
@@ -9,6 +10,7 @@ namespace Test.Performance
     using PepperX.Core.Enums;
     using PepperX.Core.Settings;
     using PepperX.Server;
+    using PepperX.StorageNode.Core.Settings;
     using SyslogLogging;
 
     /// <summary>
@@ -110,7 +112,7 @@ namespace Test.Performance
                 settings.Database.Password = password;
             }
 
-            settings.Storage.Disk.RootDirectory = node._Root;
+            settings.Storage.Distributed.InProcessStorageNode.Volumes = new List<StorageVolumeSettings> { new StorageVolumeSettings { Path = Path.Combine(node._Root, "volume"), ReservedBytes = 0 } };
             settings.Rest.Hostname = "127.0.0.1";
             settings.Rest.Port = restPort;
             settings.S3.Enabled = false;

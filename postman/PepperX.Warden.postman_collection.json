@@ -338,6 +338,10 @@
       "value": "",
       "type": "string",
       "description": "Captured: its secret key"
+    },
+    {
+      "key": "protectionPolicyId",
+      "value": ""
     }
   ],
   "item": [
@@ -5372,6 +5376,387 @@
                   "  pm.expect(r.objects).to.be.an(\"array\");",
                   "  pm.expect(r).to.have.property(\"endOfResults\");",
                   "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Protection policies",
+      "description": "Which tenants may choose which protection policy. The policies themselves are created on the REST data port by a system administrator.",
+      "item": [
+        {
+          "id": "33c69eb7-47b7-55cd-8c82-a6aa8885121d",
+          "name": "Create a policy on the REST data port",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/admin/storage/policies",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "admin",
+                "storage",
+                "policies"
+              ]
+            },
+            "description": "A system administrator creates a protection policy in PepperX. Needs the Distributed storage driver.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Name\": \"pm-{{runId}}\",\n  \"Copies\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                  "pm.collectionVariables.set(\"protectionPolicyId\", pm.response.json().Id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "2ef29881-ef84-5d75-a632-e71234a9f48c",
+          "name": "Read who may choose it",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/protection-policies/{{protectionPolicyId}}/publication",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "protection-policies",
+                "{{protectionPolicyId}}",
+                "publication"
+              ]
+            },
+            "description": "A new policy is published to nobody."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"Nobody yet\", function () { pm.expect(pm.response.json().scope).to.eql(\"none\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "4f966d18-70f6-54d0-8373-c2124fb9b08a",
+          "name": "Publish it to a tenant",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/protection-policies/{{protectionPolicyId}}/publication",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "protection-policies",
+                "{{protectionPolicyId}}",
+                "publication"
+              ]
+            },
+            "description": "`scope` is `none`, `all`, or `tenants` with 1 to 1000 `tenantIds`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scope\": \"tenants\",\n  \"tenantIds\": [\n    \"{{tenantGuid}}\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "4fb6b4b0-eed7-5e6a-8b8e-c2c0dd0eb9a2",
+          "name": "List what the tenant may choose",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/protection-policies?maxResults=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "protection-policies"
+              ],
+              "query": [
+                {
+                  "key": "maxResults",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "The policies that are published to the tenant, by name.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"The policy is offered\", function () { pm.expect(pm.response.json().objects.map(p => p.id)).to.include(pm.collectionVariables.get(\"protectionPolicyId\")); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "5ec403e4-c422-562c-b021-32538e0f802d",
+          "name": "Enumerate what the tenant may choose",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/protection-policies/enumerate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "protection-policies",
+                "enumerate"
+              ]
+            },
+            "description": "The same with the query in the body.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"maxResults\": 10\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "981d29e7-c26c-52fd-93ed-e74ae589b0dd",
+          "name": "Tenant administrator publishes",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/protection-policies/{{protectionPolicyId}}/publication",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "protection-policies",
+                "{{protectionPolicyId}}",
+                "publication"
+              ]
+            },
+            "description": "Publishing is for system administrators.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scope\": \"all\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 403\", function () { pm.expect(pm.response.code).to.eql(403); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "0231c4a9-2423-589a-932a-0e46e03a3e6f",
+          "name": "Withdraw it",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/protection-policies/{{protectionPolicyId}}/publication",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "protection-policies",
+                "{{protectionPolicyId}}",
+                "publication"
+              ]
+            },
+            "description": "Containers that follow the policy keep it.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scope\": \"none\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "8924239a-190e-5df0-ba44-425b834fa0f6",
+          "name": "Delete the policy on the REST data port",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/admin/storage/policies/{{protectionPolicyId}}",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "admin",
+                "storage",
+                "policies",
+                "{{protectionPolicyId}}"
+              ]
+            },
+            "description": "A policy that no container follows can be deleted."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
                 ]
               }
             }

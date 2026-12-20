@@ -11,9 +11,9 @@ namespace PepperX.Core.Settings
         #region Public-Members
 
         /// <summary>
-        /// Storage driver to use. Default <see cref="StorageDriverTypeEnum.Disk"/>.
+        /// Storage driver to use. Default <see cref="StorageDriverTypeEnum.Distributed"/>.
         /// </summary>
-        public StorageDriverTypeEnum Driver { get; set; } = StorageDriverTypeEnum.Disk;
+        public StorageDriverTypeEnum Driver { get; set; } = StorageDriverTypeEnum.Distributed;
 
         /// <summary>
         /// Disk driver settings. Never null.
@@ -27,6 +27,22 @@ namespace PepperX.Core.Settings
             set
             {
                 _Disk = value ?? new DiskStorageSettings();
+            }
+        }
+
+        /// <summary>
+        /// Storage nodes: where they are, and how the data on them is kept safe. Used when <see cref="Driver"/> is
+        /// <see cref="StorageDriverTypeEnum.Distributed"/>. Never null.
+        /// </summary>
+        public DistributedStorageSettings Distributed
+        {
+            get
+            {
+                return _Distributed;
+            }
+            set
+            {
+                _Distributed = value ?? new DistributedStorageSettings();
             }
         }
 
@@ -301,6 +317,7 @@ namespace PepperX.Core.Settings
         #region Private-Members
 
         private DiskStorageSettings _Disk = new DiskStorageSettings();
+        private DistributedStorageSettings _Distributed = new DistributedStorageSettings();
         private MemoryStorageSettings _Memory = new MemoryStorageSettings();
         private int _StructuredSnapshotDelaySeconds = 5;
         private int _PendingExtentTimeoutSeconds = 3600;

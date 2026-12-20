@@ -9,10 +9,13 @@ import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
+import { useSettingsScope } from '@context/SettingsScope.jsx';
 import useFormatters from '@hooks/useFormatters.js';
+import { changedOnly, withSavedWhere } from '@utils/clusterSettings.js';
 import { Card } from './PageHeader.jsx';
-import { Field } from './FilterBar.jsx';
 import ConfirmModal from './ConfirmModal.jsx';
+import KeepFocusButton from './KeepFocusButton.jsx';
+import { ScopeBadge, ScopeNote, ScopeOutcome, ScopedField, useLockProps, useSaveLabel } from './SettingsScope.jsx';
 
 const MIB = 1_048_576;
 
@@ -75,8 +78,10 @@ export default function AnalyticsSettings() {
   const { t } = useTranslation();
   const formatters = useFormatters();
   const { client, mode, notify } = useApp();
+  const scope = useSettingsScope();
+  const lockProps = useLockProps();
   const [settings, setSettings] = useState(undefined);
-  const [draft, setDraft] = useState(toAnalyticsDraft(null));
+  const [edited, setDraft] = useState(toAnalyticsDraft(null));
   const [saving, setSaving] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -97,21 +102,29 @@ export default function AnalyticsSettings() {
     };
   }, [client]);
 
+  const saveLabel = useSaveLabel(saving);
+  const saved = toAnalyticsDraft(settings);
+  const draft = withSavedWhere((name) => scope.lockOf(`Analytics${name}`), edited, saved);
+  const update = changedOnly(analyticsUpdate(saved, mode), analyticsUpdate(draft, mode));
+  const changed = Object.keys(update).length > 0;
   const errors = validateAnalyticsDraft(draft, mode);
   const invalid = Object.keys(errors).length > 0;
   const set = (name, value) => setDraft((current) => ({ ...current, [name]: value }));
 
   const save = async () => {
     setSubmitted(true);
-    if (invalid) return;
+    if (invalid || !changed) return;
     setSaving(true);
     try {
-      const updated = await client.updateAnalyticsSettings(analyticsUpdate(draft, mode));
-      if (updated) {
-        setSettings(updated);
-        setDraft(toAnalyticsDraft(updated));
+      const names = Object.fromEntries(Object.entries(update).map(([name, value]) => [`Analytics${name}`, value]));
+      const result = await scope.save('analytics', names, {
+        saved: t('analytics.settings.saved'),
+        send: (...options) => client.updateAnalyticsSettings(update, ...options),
+      });
+      if (result?.Analytics) {
+        setSettings(result.Analytics);
+        setDraft(toAnalyticsDraft(result.Analytics));
       }
-      notify(t('analytics.settings.saved'), 'success');
     } catch (caught) {
       notify(caught.message, 'danger');
     } finally {
@@ -142,9 +155,9 @@ export default function AnalyticsSettings() {
               <button type="button" className="button-danger" onClick={() => setResetOpen(true)}>
                 {t('analytics.settings.reset')}
               </button>
-              <button type="button" className="button-primary" onClick={save} disabled={saving}>
-                {saving ? t('common.loading') : t('common.save')}
-              </button>
+              <KeepFocusButton className="button-primary" onClick={save} disabled={saving || !changed || !scope.isReady}>
+                {saveLabel}
+              </KeepFocusButton>
             </div>
           ) : null
         }
@@ -156,15 +169,20 @@ export default function AnalyticsSettings() {
         ) : (
           <div className="settings-form">
             {FLAGS.map((flag) => (
-              <label key={flag} className="checkbox-row" htmlFor={`analytics-${flag}`}>
-                <input id={`analytics-${flag}`} type="checkbox" checked={draft[flag]} onChange={(event) => set(flag, event.target.checked)} />
-                <span>{t(`analytics.settings.field.${flag}`)}</span>
-                <span className="field-hint">{t(`analytics.settings.fieldHint.${flag}`)}</span>
-              </label>
+              <div key={flag}>
+                <label className="checkbox-row" htmlFor={`analytics-${flag}`}>
+                  <input id={`analytics-${flag}`} type="checkbox" checked={draft[flag]} onChange={(event) => set(flag, event.target.checked)} {...lockProps(`Analytics${flag}`)} />
+                  <span>{t(`analytics.settings.field.${flag}`)}</span>
+                  <ScopeBadge name={`Analytics${flag}`} />
+                  <span className="field-hint">{t(`analytics.settings.fieldHint.${flag}`)}</span>
+                </label>
+                <ScopeNote name={`Analytics${flag}`} />
+              </div>
             ))}
             {ANALYTICS_FIELDS.filter((field) => !field.memoryOnly || mode === 'Memory').map((field) => (
-              <Field
+              <ScopedField
                 key={field.name}
+                name={`Analytics${field.name}`}
                 id={`analytics-${field.name}`}
                 label={t(`analytics.settings.field.${field.name}`)}
                 hint={t(`analytics.settings.fieldHint.${field.name}`)}
@@ -177,11 +195,13 @@ export default function AnalyticsSettings() {
                   value={draft[field.name]}
                   aria-invalid={Boolean(errorText(field.name))}
                   onChange={(event) => set(field.name, event.target.value.replace(/[^\d]/g, ''))}
+                  {...lockProps(`Analytics${field.name}`)}
                 />
-              </Field>
+              </ScopedField>
             ))}
           </div>
         )}
+        <ScopeOutcome section="analytics" />
       </Card>
 
       <ConfirmModal

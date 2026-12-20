@@ -53,6 +53,8 @@ export class ApiError extends Error {
     this.body = body;
     /** True when the server answered `x-pepperx-delete-marker: true` (a delete marker read by its version ID). */
     this.deleteMarker = undefined;
+    /** The numbers and names behind a refusal (`Context` of a 409), so a dialog can say them in the reader's language. */
+    this.context = null;
   }
 
   /** Whether the failure looks like the server being unreachable rather than rejecting a request. */
@@ -280,14 +282,17 @@ export default class ApiClient {
       const text = await response.text().catch(() => '');
       let errorType = 'InternalError';
       let message = `Request failed with status ${response.status}.`;
+      let context = null;
       try {
         const parsed = JSON.parse(text);
         if (parsed?.Error) errorType = parsed.Error;
         if (parsed?.Message) message = parsed.Message;
+        if (parsed?.Context && typeof parsed.Context === 'object') context = parsed.Context;
       } catch {
         // Not a typed payload; keep the status-derived message.
       }
       const error = new ApiError(response.status, errorType, message, text || null);
+      error.context = context;
       const marker = response.headers?.get?.('x-pepperx-delete-marker');
       if (marker !== null && marker !== undefined) error.deleteMarker = marker.toLowerCase() === 'true';
       throw error;
@@ -315,9 +320,149 @@ export default class ApiClient {
     return this._request('GET', '/');
   }
 
+  // --------------------------------------------------------------- storage
+
+  /** One page of an administration list: `pageSize` and `skip` beside the filters that the route names. */
+  async _storageList(path, { pageSize = 25, skip = 0, ...filters } = {}) {
+    return toPage(await this._request('GET', `${path}${buildQuery({ maxResults: pageSize, skip: skip || undefined, ...filters })}`));
+  }
+
+  _storageAction(kind, id, action) {
+    return this._request('POST', `/v1.0/admin/storage/${kind}/${encodeURIComponent(id)}/${action}`);
+  }
+
+  /** Controllers and storage nodes; `role` is `Controller` or `StorageNode`. */
+  clusterMembers(query = {}) {
+    return this._storageList('/v1.0/admin/cluster', query);
+  }
+
+  /** Whether stored data is safe, and the numbers behind the answer. */
+  storageHealth() {
+    return this._request('GET', '/v1.0/admin/storage/health');
+  }
+
+  storageNodes(query = {}) {
+    return this._storageList('/v1.0/admin/storage/nodes', query);
+  }
+
+  storageNode(id) {
+    return this._request('GET', `/v1.0/admin/storage/nodes/${encodeURIComponent(id)}`);
+  }
+
+  storageVolumes(query = {}) {
+    return this._storageList('/v1.0/admin/storage/volumes', query);
+  }
+
+  /** Drain a storage node (`nodes`) or a volume (`volumes`); answers the job that moves its data. */
+  drainStorage(kind, id) {
+    return this._storageAction(kind, id, 'drain');
+  }
+
+  /** Take a storage node or volume back into use. It also stops a drain. */
+  undrainStorage(kind, id) {
+    return this._storageAction(kind, id, 'undrain');
+  }
+
+  /**
+   * Remove a storage node or volume for good. Without `confirmDataLoss` the server refuses with
+   * `DataLossConfirmationRequired` and the numbers when data on it is not rebuilt elsewhere.
+   */
+  retireStorage(kind, id, { confirmDataLoss = false } = {}) {
+    return this._storageAction(kind, id, `retire${confirmDataLoss ? '?confirmDataLoss=true' : ''}`);
+  }
+
+  protectionPolicies(query = {}) {
+    return this._storageList('/v1.0/admin/storage/policies', query);
+  }
+
+  createProtectionPolicy(policy) {
+    return this._request('POST', '/v1.0/admin/storage/policies', { body: policy });
+  }
+
+  /** Change the given fields; `Reprotect: true` also rewrites what is stored already. */
+  updateProtectionPolicy(id, fields) {
+    return this._request('PUT', `/v1.0/admin/storage/policies/${encodeURIComponent(id)}`, { body: fields });
+  }
+
+  deleteProtectionPolicy(id) {
+    return this._request('DELETE', `/v1.0/admin/storage/policies/${encodeURIComponent(id)}`);
+  }
+
+  containerProtection(name) {
+    return this._request('GET', `/v1.0/containers/${encodeURIComponent(name)}/protection`);
+  }
+
+  /** Replace the protection of a container: always send the policy (null follows the default) and the flag together. */
+  updateContainerProtection(name, { PolicyId = null, Volatile = false, Reprotect = false } = {}) {
+    return this._request('PUT', `/v1.0/containers/${encodeURIComponent(name)}/protection`, { body: { PolicyId, Volatile, Reprotect } });
+  }
+
+  storageJobs(query = {}) {
+    return this._storageList('/v1.0/admin/storage/jobs', query);
+  }
+
+  storageJob(id) {
+    return this._request('GET', `/v1.0/admin/storage/jobs/${encodeURIComponent(id)}`);
+  }
+
+  retryStorageJob(id) {
+    return this._storageAction('jobs', id, 'retry');
+  }
+
+  cancelStorageJob(id) {
+    return this._storageAction('jobs', id, 'cancel');
+  }
+
+  /** Objects that cannot be read now; `isLost` tells those that cannot return from the others. */
+  unreadableObjects(query = {}) {
+    return this._storageList('/v1.0/admin/storage/unreadable', query);
+  }
+
+  /** Files on storage nodes that no database row names. */
+  orphanShards(query = {}) {
+    return this._storageList('/v1.0/admin/storage/orphans', query);
+  }
+
+  /**
+   * Delete such files. Without `confirm` nothing happens: the server refuses, and the refusal carries how many
+   * files and bytes match (`context.Files`, `context.Bytes`).
+   */
+  purgeOrphans({ storageNodeId, olderThanHours, confirm = false }) {
+    const body = { OlderThanHours: olderThanHours, Confirm: confirm };
+    if (storageNodeId) body.StorageNodeId = storageNodeId;
+    return this._request('POST', '/v1.0/admin/storage/orphans/purge', { body });
+  }
+
+  rebalancePlans(query = {}) {
+    return this._storageList('/v1.0/admin/storage/rebalance/plans', query);
+  }
+
+  rebalancePlan(id) {
+    return this._request('GET', `/v1.0/admin/storage/rebalance/plans/${encodeURIComponent(id)}`);
+  }
+
+  createRebalancePlan({ tolerancePercent } = {}) {
+    return this._request('POST', '/v1.0/admin/storage/rebalance/plans', { body: tolerancePercent ? { TolerancePercent: tolerancePercent } : {} });
+  }
+
+  /** `execute`, `pause`, `resume`, `cancel`, or `retry`. */
+  rebalancePlanAction(id, action) {
+    return this._storageAction('rebalance/plans', id, action);
+  }
+
+  rebalanceMoves(id, query = {}) {
+    return this._storageList(`/v1.0/admin/storage/rebalance/plans/${encodeURIComponent(id)}/moves`, query);
+  }
+
+  /** The storage settings that the pages need, of the controller that answers. */
+  async distributedSettings() {
+    const distributed = (await this.serverSettings())?.Distributed;
+    return distributed ? { seeds: distributed.Seeds ?? [], orphanGraceSeconds: distributed.OrphanGraceSeconds, rebalanceTolerancePercent: distributed.RebalanceTolerancePercent } : null;
+  }
+
   // ------------------------------------------------------------ containers
 
-  createContainer(name, tags, cache, respIndex, multipartExpiryDays, defaultTtlSeconds) {
+  createContainer(name, tags, cache, respIndex, multipartExpiryDays, defaultTtlSeconds, protection) {
     const body = { Name: name };
     if (tags && Object.keys(tags).length > 0) body.Tags = tags;
     // Omitting Cache lets the server apply its own defaults; the create modal sends one explicitly so
@@ -336,6 +481,9 @@ export default class ApiClient {
     if (defaultTtlSeconds !== undefined && defaultTtlSeconds !== null) {
       body.DefaultTtlSeconds = defaultTtlSeconds;
     }
+    // Left out, the container follows the cluster's default protection policy.
+    if (protection?.PolicyId) body.ProtectionPolicyId = protection.PolicyId;
+    if (protection?.Volatile) body.Volatile = true;
     return this._request('PUT', '/v1.0/containers', { body });
   }
 
@@ -884,9 +1032,19 @@ export default class ApiClient {
     return this._request('GET', `/v1.0/admin/functions${withCode ? '?withCode=true' : ''}`);
   }
 
-  /** Persist a partial settings update. Changes take effect after a restart. */
-  updateServerSettings(update) {
-    return this._request('PUT', '/v1.0/admin/settings', { body: update });
+  /** Save a partial settings update, for this controller or with `scope: 'cluster'` for every one (the answer then has `Cluster`). */
+  updateServerSettings(update, { scope = null } = {}) {
+    return this._request('PUT', `/v1.0/admin/settings${buildQuery({ scope })}`, { body: update });
+  }
+
+  /** The settings with one value for the whole cluster, and the state of each controller. 409 in Memory mode. */
+  clusterSettings() {
+    return this._request('GET', '/v1.0/admin/settings/cluster');
+  }
+
+  /** Let each controller have its own value of a setting again. Answers what the cluster still has. */
+  releaseClusterSetting(name) {
+    return this._request('DELETE', `/v1.0/admin/settings/cluster/${encodeURIComponent(name)}`);
   }
 
   /** The complete settings document, every field, for full editing. */
@@ -1083,18 +1241,18 @@ export default class ApiClient {
 
   /**
    * Save Analytics settings through the flat optional fields on `UpdateSettingsRequest`
-   * (`AnalyticsEnabled`, `AnalyticsFlushIntervalSeconds`, ...). Returns the new block.
+   * (`AnalyticsEnabled`, `AnalyticsFlushIntervalSeconds`, ...), with the options of `updateServerSettings`. Returns the settings with the
+   * new `Analytics` block.
    */
-  async updateAnalyticsSettings(values) {
+  async updateAnalyticsSettings(values, options) {
     const flat = {};
     for (const [name, value] of Object.entries(values)) flat[`Analytics${name}`] = value;
     if (import.meta.env.DEV && analyticsMockScenario()) {
       const current = await this.analyticsSettings();
       this._mockSettings = { ...current, ...values };
-      return this._mockSettings;
+      return { Analytics: this._mockSettings };
     }
-    const updated = await this._request('PUT', '/v1.0/admin/settings', { body: flat });
-    return updated?.Analytics ?? null;
+    return this.updateServerSettings(flat, options);
   }
 
   // --------------------------------------------------------------- openapi

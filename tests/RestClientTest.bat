@@ -345,6 +345,18 @@ call "%PXLIB%" :hasnt "settings carry no S3 secret key"
 set "HAYFILE=body.out"
 set "EXP=AccessKey"
 call "%PXLIB%" :hasnt "settings carry no S3 access key"
+if not "!MODE!"=="Memory" goto clustersettings_durable
+set "EXTRA="
+call :req "GET /v1.0/admin/settings/cluster is refused" 409 GET "/v1.0/admin/settings/cluster"
+goto clustersettings_done
+:clustersettings_durable
+set "EXTRA="
+call :req "GET /v1.0/admin/settings/cluster" 200 GET "/v1.0/admin/settings/cluster"
+> f.jq echo .Controllers[0] == null
+call :jb -r
+set "EXP=false"
+call "%PXLIB%" :eq "settings of the cluster list the controllers"
+:clustersettings_done
 set "EXTRA="
 call :req "GET /v1.0/admin/memory" 200 GET "/v1.0/admin/memory"
 set "EXTRA="

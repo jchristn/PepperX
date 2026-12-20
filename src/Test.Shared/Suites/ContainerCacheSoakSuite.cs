@@ -164,7 +164,7 @@ namespace Test.Shared.Suites
                 string root = StorageTestHelper.NewRoot();
                 try
                 {
-                    ServiceStack stack = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, null, ct).ConfigureAwait(false);
+                    using ServiceStack stack = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, null, ct).ConfigureAwait(false);
                     await body(stack, ct).ConfigureAwait(false);
                 }
                 finally

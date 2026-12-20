@@ -61,6 +61,7 @@ from .models import (
     _parse_optional_datetime,
     format_expiry,
 )
+from .storage import AsyncStorageMethods, _StorageRequest
 from .values import (
     Argument,
     CommandReply,
@@ -124,7 +125,7 @@ async def _connect_with_headers(url: str, headers: dict[str, str]) -> Any:
     return await websockets.connect(url, max_size=None, extra_headers=headers)
 
 
-class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
+class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods, AsyncStorageMethods):
     """Asynchronous client for the PepperX WebSocket surface.
 
     Call :meth:`connect` before issuing operations, then :meth:`close` when finished, or use the
@@ -238,18 +239,31 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
         response = await self._send("Health")
         return bool(response.get("Success"))
 
+    async def _storage(self, request: _StorageRequest, missing: bool = False) -> Any:
+        body = request.body if request.websocket_body is None else request.websocket_body
+        response = await self._send(request.operation, container=request.container, key=request.key, body=body)
+        if missing and response.get("StatusCode") == 404:
+            return None
+        return self._require(response)
+
     async def create_container(
         self,
         name: str,
         tags: dict[str, str] | None = None,
         default_ttl_seconds: int | None = None,
+        protection_policy_id: str | None = None,
+        volatile: bool = False,
     ) -> Container:
-        """Create a container, optionally with a default TTL for objects written into it."""
+        """Create a container, optionally with a default TTL for objects written into it and a protection policy."""
         body: dict[str, Any] = {"Name": name}
         if tags:
             body["Tags"] = tags
         if default_ttl_seconds is not None:
             body["DefaultTtlSeconds"] = default_ttl_seconds
+        if protection_policy_id is not None:
+            body["ProtectionPolicyId"] = protection_policy_id
+        if volatile:
+            body["Volatile"] = True
         response = await self._send("ContainerCreate", body=body)
         return Container.from_wire(self._require(response))
 
@@ -919,7 +933,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods):
         status = response.get("StatusCode", 500)
         error_type = classify_error(error.get("Error"), status)
         message = error.get("Message") or f"The operation failed with status {status}."
-        raise create_error(error_type, status, message)
+        raise create_error(error_type, status, message, json.dumps({**error, "StatusCode": status}) if error else None)
 
     @classmethod
     def _require(cls, response: dict[str, Any]) -> dict[str, Any]:

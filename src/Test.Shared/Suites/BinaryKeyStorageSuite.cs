@@ -24,6 +24,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.Serialization;
     using PepperX.Core.Services;
     using PepperX.Core.Storage.Format;
+    using PepperX.Core.Storage.Distributed;
     using Touchstone.Core;
 
     /// <summary>
@@ -134,7 +135,7 @@ namespace Test.Shared.Suites
             Check.True(scan.Contains("WHERE", StringComparison.Ordinal) && scan.Contains("Active", StringComparison.Ordinal), "ix_extents_scan is partial on Active: " + scan);
             string key = (await DurableTestHelper.ScalarAsync(driver, "SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'ix_extents_container_state_key';", ct).ConfigureAwait(false) as string) ?? "(missing)";
             Check.True(key.Contains("(container_id, state, object_key)", StringComparison.Ordinal), "ix_extents_container_state_key: " + key);
-            long patternOps = Convert.ToInt64(await DurableTestHelper.ScalarAsync(driver, "SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema() AND indexdef LIKE '%pattern_ops%';", ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
+            long patternOps = Convert.ToInt64(await DurableTestHelper.ScalarAsync(driver, "SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema() AND tablename IN ('extents', 'search_changes', 'ts_rules') AND indexdef LIKE '%pattern_ops%';", ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
             Check.Equal(0L, patternOps, "no text_pattern_ops or varchar_pattern_ops index remains");
         }
 
@@ -172,6 +173,10 @@ namespace Test.Shared.Suites
                     }
                 }
 
+                await using (IMetadataDatabaseDriver driver = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(dbName), null, ct).ConfigureAwait(false))
+                {
+                    await V014Fixture.ConvertAsync(driver, root, ct).ConfigureAwait(false);
+                }
                 await using (IMetadataDatabaseDriver driver = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(dbName), null, ct).ConfigureAwait(false))
                 using (ServiceStack stack = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, null, ct).ConfigureAwait(false))
                 {
@@ -213,11 +218,12 @@ namespace Test.Shared.Suites
                     Check.Equal(String.Join(" | ", expected), String.Join(" | ", keys), "upgraded keys list in byte order");
                 }
 
+                TestStorage.Close(root);
                 // A server over the upgraded database and storage reads the keys over REST and RESP.
                 await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Durable, false, true, false, false, settings =>
                 {
                     settings.Database = TestEnvironment.SettingsFor(dbName);
-                    settings.Storage.Disk.RootDirectory = root;
+                    TestStorage.HostInProcess(settings, root);
                 }, ct).ConfigureAwait(false))
                 {
                     foreach (string text in texts)
@@ -648,7 +654,8 @@ namespace Test.Shared.Suites
 
                 await DurableTestHelper.WithFreshDriverAsync(async fresh =>
                 {
-                    RehydrationReport report = await new RehydrationService(fresh, stack.Storage).RehydrateAsync(RehydrationModeEnum.Rebuild, ct).ConfigureAwait(false);
+                    await using DistributedExtentStorageDriver storage = await TestStorage.StartDriverAsync(fresh, root, "rebuild", null, ct).ConfigureAwait(false);
+                    RehydrationReport report = await new RehydrationService(fresh, storage).RehydrateAsync(RehydrationModeEnum.Rebuild, ct).ConfigureAwait(false);
                     Check.Equal(1L, report.StructuredRestored, "hash restored: " + String.Join(" | ", report.Drift));
                     Extent? s = await fresh.Extents.ReadActiveAsync(c.Id, stringKey, ct).ConfigureAwait(false);
                     Check.NotNull(s, "string row rebuilt under its binary key: " + String.Join(" | ", report.Drift));

@@ -27,7 +27,9 @@ from pepperx import (
     WardenError,
     WardenManagementClient,
     WardenPrincipalType,
+    WardenProtectionPolicyPublicationRequest,
     WardenProtocol,
+    WardenPublicationScope,
     WardenRequestHistoryQuery,
     WardenResourceType,
     WardenS3ProtocolSettings,
@@ -468,3 +470,32 @@ def test_audit_s3_filters() -> None:
     client.audit.enumerate(WardenAuditQuery(protocol="S3", request_type="ObjectWrite", status_code=412))
     assert recorder.requests[-1].url.path == "/v1.0/audit/enumerate"
     assert recorder.body() == {"protocol": "S3", "requestType": "ObjectWrite", "statusCode": 412}
+
+
+# ------------------------------------------------------------------------------------ protection policies
+
+
+def test_protection_policies_are_published_and_listed() -> None:
+    seen: list[tuple[str, str, Any]] = []
+    publication = {"policyId": "pol_1", "policyName": "archive", "scope": "tenants", "tenantIds": ["ten_a"]}
+    offered = {"id": "pol_1", "name": "archive", "scheme": "erasureCoding", "dataShards": 4, "parityShards": 2}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, json.loads(request.content) if request.content else None))
+        if request.url.path.endswith("/publication"):
+            return httpx.Response(200, json=publication)
+        return httpx.Response(200, json=page_json([offered], None, True))
+
+    warden, _ = sync_client(handler, api_key="k")
+    with warden:
+        scope = WardenPublicationScope.TENANTS
+        request = WardenProtectionPolicyPublicationRequest(scope=scope, tenant_ids=["ten_a"])
+        published = warden.publish_policy("pol_1", request)
+        assert published.scope == scope and published.tenant_ids == ["ten_a"]
+        assert warden.policy_publication("pol_1").policy_name == "archive"
+        policy = next(iter(warden.tenant("ten_a").protection_policies.all()))
+        assert (policy.scheme, policy.data_shards, policy.copies) == ("erasureCoding", 4, None)
+        with pytest.raises(ValueError):
+            warden.policy_publication("")
+    path = "/v1.0/protection-policies/pol_1/publication"
+    assert seen[:2] == [("PUT", path, {"scope": "tenants", "tenantIds": ["ten_a"]}), ("GET", path, None)]

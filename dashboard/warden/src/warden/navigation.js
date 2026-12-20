@@ -14,8 +14,8 @@
  * that path, and the router redirects it to the tab, with its query string and hash.
  */
 
-import { AnalyticsIcon, ContainerIcon, ExplorerIcon, HistoryIcon, HomeIcon, NodeIcon, PlayIcon, SettingsIcon } from '@components/Icons.jsx';
-import { KeyIcon, TenantIcon } from './components/WardenIcons.jsx';
+import { AnalyticsIcon, CapacityIcon, ContainerIcon, ExplorerIcon, HistoryIcon, HomeIcon, NodeIcon, PlayIcon, SettingsIcon } from '@components/Icons.jsx';
+import { ClusterIcon, KeyIcon, TenantIcon } from './components/WardenIcons.jsx';
 
 /** Base path of every authenticated route. */
 export const DASHBOARD = '/dashboard';
@@ -93,6 +93,20 @@ export const NAV_GROUPS = [
   {
     id: 'system',
     entries: [
+      // ST24.3 and ST18.3: the cluster behind Warden and its storage, for system administrators. New pages, so no old URL.
+      { id: 'cluster', path: 'cluster', Icon: ClusterIcon, requires: GLOBAL_ADMIN, status: 'built' },
+      {
+        id: 'storage',
+        path: 'storage',
+        Icon: CapacityIcon,
+        tabs: [
+          tab('storageOverview', 'overview', GLOBAL_ADMIN, { legacy: null }),
+          tab('storageVolumes', 'volumes', GLOBAL_ADMIN, { legacy: null }),
+          tab('storagePolicies', 'policies', GLOBAL_ADMIN, { legacy: null }),
+          tab('storageJobs', 'jobs', GLOBAL_ADMIN, { legacy: null }),
+          tab('storageRebalance', 'rebalance', GLOBAL_ADMIN, { legacy: null }),
+        ],
+      },
       {
         id: 'node',
         path: 'node',

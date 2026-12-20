@@ -148,8 +148,8 @@ namespace PepperX.Server.Analytics
             }
             else
             {
-                r.Add(new AnalyticsGaugeReading(AnalyticsGaugeEnum.DiskTotalBytes, null, false, stats.StorageTotalBytes));
-                r.Add(new AnalyticsGaugeReading(AnalyticsGaugeEnum.DiskFreeBytes, null, false, stats.StorageFreeBytes));
+                r.Add(new AnalyticsGaugeReading(AnalyticsGaugeEnum.DiskTotalBytes, null, true, stats.StorageTotalBytes));
+                r.Add(new AnalyticsGaugeReading(AnalyticsGaugeEnum.DiskFreeBytes, null, true, stats.StorageFreeBytes));
                 if (_Cache != null && _Cache.Applicable && stats.Containers != null)
                 {
                     foreach (ContainerStatistics c in stats.Containers)

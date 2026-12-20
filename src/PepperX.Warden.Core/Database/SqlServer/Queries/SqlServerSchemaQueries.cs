@@ -24,7 +24,19 @@ namespace PepperX.Warden.Core.Database.SqlServer.Queries
             return new List<SchemaMigration>
             {
                 new SchemaMigration(1, "Initial schema: identity, RBAC, audit, request history, containers, sessions, leases", Version1()),
-                new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2())
+                new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2()),
+                new SchemaMigration(3, "Protection policies published to tenants", Version3())
+            };
+        }
+
+        private static List<string> Version3()
+        {
+            return new List<string>
+            {
+                "IF OBJECT_ID(N'protectionpolicypublications', N'U') IS NULL CREATE TABLE protectionpolicypublications (\n    id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,\n    guid NVARCHAR(64) NOT NULL,\n    policyguid NVARCHAR(64) NOT NULL,\n    tenantguid NVARCHAR(64) NOT NULL,\n    active BIT NOT NULL DEFAULT 1,\n    createdutc DATETIME2(7) NOT NULL,\n    lastupdateutc DATETIME2(7) NOT NULL\n)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ux_ppp_guid' AND object_id = OBJECT_ID(N'protectionpolicypublications')) CREATE UNIQUE INDEX ux_ppp_guid ON protectionpolicypublications (guid)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ux_ppp_policy_tenant' AND object_id = OBJECT_ID(N'protectionpolicypublications')) CREATE UNIQUE INDEX ux_ppp_policy_tenant ON protectionpolicypublications (policyguid, tenantguid)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_ppp_tenant' AND object_id = OBJECT_ID(N'protectionpolicypublications')) CREATE INDEX ix_ppp_tenant ON protectionpolicypublications (tenantguid, policyguid)"
             };
         }
 

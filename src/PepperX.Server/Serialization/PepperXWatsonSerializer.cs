@@ -13,7 +13,7 @@ namespace PepperX.Server.Serialization
     {
         #region Private-Members
 
-        private readonly PepperXSerializer _Serializer = new PepperXSerializer();
+        private readonly PepperXSerializer _Serializer = new PepperXSerializer(true);
 
         #endregion
 
@@ -39,6 +39,7 @@ namespace PepperX.Server.Serialization
         public T DeserializeJson<T>(string json)
         {
             if (String.IsNullOrEmpty(json)) return default!;
+            StrictJson.Check(json, typeof(T));
             return _Serializer.DeserializeJson<T>(json);
         }
 

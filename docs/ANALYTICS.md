@@ -3,7 +3,7 @@
 PepperX records every request it serves, on every protocol, into small per-minute rollups and keeps
 them in four tiers so you can look back an hour, a day, a week, or a month. The dashboard's
 **Analytics** page draws them; the same data is available over REST, WebSockets, MCP, and the three
-SDKs. Analytics needs no telemetry stack: a single Memory node with nothing else running has it.
+SDKs. Analytics needs no telemetry stack: a single Memory controller with nothing else running has it.
 
 What you get:
 
@@ -20,7 +20,7 @@ Analytics is on by default (`Analytics.Enabled`), and keys are captured by defau
 (`Analytics.CaptureKeys`); both can be turned off. Request history keeps its own routes and storage
 and is the first tab of the Analytics page.
 
-This document describes PepperX 0.4.0, which is alpha software.
+This document describes PepperX 0.5.0, which is alpha software.
 
 ---
 
@@ -96,7 +96,7 @@ client error with the error kind `PreconditionFailed`.
 **Integrity and refusals.** A checksum or `Content-MD5` that does not match the body is a client error with the error
 kind `BadDigest`; a malformed one is `InvalidRequest` (a flexible checksum) or `InvalidDigest` (`Content-MD5`). A
 request refused for a header PepperX cannot honor is a client error (or `501`, a server error by status) with its
-error kind: `InvalidStorageClass`, `NotImplemented` (SSE-C, KMS, `AES256` on a node that does not attest to
+error kind: `InvalidStorageClass`, `NotImplemented` (SSE-C, KMS, `AES256` on a controller that does not attest to
 encryption at rest, object lock, website redirect), `InvalidArgument` (an unknown encryption method),
 `AccessControlListNotSupported` (an ACL header), or `AccessDenied` (an expected bucket owner that does not match). Analytics do not say
 which checksum algorithm or header family was involved; the `pepperx.s3.checksums` and `pepperx.s3.refused_headers`
@@ -195,7 +195,7 @@ contains it can never disagree.
   points is refused with `400`.
 - **Every bucket is present.** An empty bucket comes back as zeros, so a chart needs no gap filling.
   The last bucket carries `Open: true` while it is still filling.
-- **`Partial: true`** means some data may be missing: a live node's last flush is older than two flush
+- **`Partial: true`** means some data may be missing: a live controller's last flush is older than two flush
   intervals, or the window starts before the tier's retention.
 - **The data lags by at most one flush interval.** The open bucket is read from the recorder, so a
   request shows up within `FlushIntervalSeconds`.
@@ -210,7 +210,7 @@ percentiles use the midpoint of the bucket they fall in, so a percentile is with
 value (at most 1/32 relative error). The average and the maximum are exact: the histogram keeps an
 exact sum and maximum beside the buckets.
 
-Merging two histograms adds their buckets, so merging minutes into an hour, or nodes into a cluster,
+Merging two histograms adds their buckets, so merging minutes into an hour, or controllers into a cluster,
 gives exactly the histogram of all the requests together. A p99 over a week is the p99 of that week's
 requests, not an average of daily p99s.
 
@@ -230,21 +230,21 @@ on a request path.
 
 | Gauge | Dimension | Scope | Mode |
 |---|---|---|---|
-| `Connections` | protocol | node | both |
-| `ConnectionsPeak`, `ConnectionsOpened`, `ConnectionsClosed` | protocol | node | both; counted on connect and disconnect, so the peak is exact |
-| `WebsocketSubscriptions` | | node | both |
+| `Connections` | protocol | controller | both |
+| `ConnectionsPeak`, `ConnectionsOpened`, `ConnectionsClosed` | protocol | controller | both; counted on connect and disconnect, so the peak is exact |
+| `WebsocketSubscriptions` | | controller | both |
 | `MultipartUploadsActive`, `MultipartStagedBytes` | container | cluster | both |
-| `MultipartInitiated`, `MultipartCompleted`, `MultipartAborted`, `MultipartExpired` | | node | both |
+| `MultipartInitiated`, `MultipartCompleted`, `MultipartAborted`, `MultipartExpired` | | controller | both |
 | `ContainerCount`, `ObjectCount` | | cluster | both |
 | `ContainerObjects`, `ContainerBytes` | container (top `MaxContainers` by bytes, the rest as `(other)`) | cluster | both |
 | `ContainerNoncurrentVersions`, `ContainerNoncurrentBytes`, `ContainerDeleteMarkers` | container (the same top `MaxContainers`); sampled only for containers that hold noncurrent versions or delete markers, with one zero reading after the last one goes | cluster | both |
 | `KeysByType` | value type | cluster | both |
-| `DiskTotalBytes`, `DiskFreeBytes` | | node | Durable |
+| `DiskTotalBytes`, `DiskFreeBytes`: what clients can store under the default protection policy, over all storage nodes | | cluster | Durable |
 | `DatabaseBytes` | | cluster | Durable |
-| `MemoryLimitBytes`, `MemoryUsedBytes`, `MemoryRssBytes` | | node | Memory |
-| `KeyspaceHits`, `KeyspaceMisses`, `EvictedKeys`, `ExpiredKeys`, `ExpiredFields`, `OomRejections` | | node | Memory; stored as the change per interval |
-| `CacheHits`, `CacheMisses`, `CacheEvictions` | container | node | Durable; stored as the change per interval |
-| `ExpirySwept`, `ExpiredOnRead` | | node | both; stored as the change per interval |
+| `MemoryLimitBytes`, `MemoryUsedBytes`, `MemoryRssBytes` | | controller | Memory |
+| `KeyspaceHits`, `KeyspaceMisses`, `EvictedKeys`, `ExpiredKeys`, `ExpiredFields`, `OomRejections` | | controller | Memory; stored as the change per interval |
+| `CacheHits`, `CacheMisses`, `CacheEvictions` | container | controller | Durable; stored as the change per interval |
+| `ExpirySwept`, `ExpiredOnRead` | | controller | both; stored as the change per interval |
 
 A gauge point with `SampleCount: 0` had no reading in that bucket. That is a gap, not a zero, and the
 dashboard draws it as one.
@@ -259,17 +259,17 @@ when usage is flat or shrinking.
 
 | | Memory mode | Durable mode |
 |---|---|---|
-| Where rollups live | Process memory (`MemoryAnalyticsStore`) | PostgreSQL tables, one row set per node |
+| Where rollups live | Process memory (`MemoryAnalyticsStore`) | PostgreSQL tables, one row set per controller |
 | Bound | `Analytics.MemoryMaxBytes`, default 64 MiB (1 MiB to 4 GiB) | Retention only |
 | When the bound is reached | The oldest 1-minute buckets go first, then 15-minute, then hour, then six-hour, so long ranges survive longest | Not applicable |
 | Counted against `MaxMemoryBytes` | No. Analytics can never cause an eviction or an `OOM` refusal | Not applicable |
 | Reported as | `AnalyticsBytes` and `AnalyticsMaxBytes` in `GET /v1.0/admin/memory`, beside the request-history counts; `StoredBytes` and `MaxBytes` in the catalog | `StoredBytes` in the catalog |
-| Restart | Lost, like the data | Kept. A node reads back its own open buckets on start, so a restart mid-hour neither drops nor double counts |
+| Restart | Lost, like the data | Kept. A controller reads back its own open buckets on start, so a restart mid-hour neither drops nor double counts |
 | Pruning | By the bound and by retention | The janitor deletes each tier's buckets past its retention, and slow requests past `SlowRequestRetentionDays` |
 
 Sizing in Memory mode: 50 active series at about 350 bytes a row is about 27 MB for 26 hours of
-1-minute buckets, and the coarser tiers add under 10 MB. The default 64 MiB covers a typical node.
-`StoredBytes` against `MaxBytes` in the catalog shows how close a node is.
+1-minute buckets, and the coarser tiers add under 10 MB. The default 64 MiB covers a typical controller.
+`StoredBytes` against `MaxBytes` in the catalog shows how close a controller is.
 
 The Durable tables (`analytics_rollups`, `analytics_container_rollups`, `analytics_samples`,
 `analytics_dimension_counts`, `analytics_slow_requests`, `analytics_top_keys`) are part of database
@@ -279,21 +279,21 @@ migration 7.
 
 ## Clusters
 
-In Durable mode every node writes only its own rows, and a query reads every node's rows and merges
-them. Because histograms merge exactly, the cluster p99 is the p99 of every request on every node.
+In Durable mode every controller writes only its own rows, and a query reads every controller's rows and merges
+them. Because histograms merge exactly, the cluster p99 is the p99 of every request on every controller.
 
-- `node=<id>` limits a query to one node; `groupBy=node` splits it per node, which is the quickest way
-  to see whether two nodes behind a load balancer behave alike.
-- Each response lists `Nodes`: every node that contributed, with `LastFlushUtc` (its newest 1-minute
-  bucket) and `IsAlive` (from the cluster heartbeat). A dead node's data stays in the results until
+- `node=<id>` limits a query to one controller; `groupBy=node` splits it per controller, which is the quickest way
+  to see whether two controllers behind a load balancer behave alike.
+- Each response lists `Nodes`: every controller that contributed, with `LastFlushUtc` (its newest 1-minute
+  bucket) and `IsAlive` (from the cluster heartbeat). A dead controller's data stays in the results until
   its buckets age out.
 - **Cluster-scope gauges** (database size, container and object counts, multipart uploads) are
-  sampled by one node only: the live node with the lowest id. If it stops, the next takes over within
+  sampled by one controller only: the live controller with the lowest id. If it stops, the next takes over within
   one heartbeat interval.
-- **Disk gauges are per node and never summed.** Two Durable nodes may or may not share one extent
-  volume, and PepperX cannot tell, so the capacity tab shows each node's volume separately.
-- The `live` route reports this node's connection counts read now, plus the other nodes' latest
-  samples. It makes no call to other nodes.
+- **Disk gauges are for the whole cluster**: what clients can store over all storage nodes, after copies or parity. They are
+  not kept per controller, so the capacity tab shows one series.
+- The `live` route reports this controller's connection counts read now, plus the other controllers' latest
+  samples. It makes no call to other controllers.
 
 Memory mode is a single node, so none of this applies there.
 
@@ -307,7 +307,7 @@ Analytics stores no request or response bodies and no headers.
 three places: top keys, slow requests, and the multipart uploads of the `live` route. Turning
 `CaptureKeys` off removes keys from every analytics output and stops storing them; the top-keys route
 then answers `Applicable: false` with no keys. Keys can be customer data (user ids, email addresses
-in key names), so decide deliberately on nodes that hold such data.
+in key names), so decide deliberately on controllers that hold such data.
 
 - Top keys are counted on a sample: one request in `Analytics.KeySampleRate` (default 100) is fed to a
   Space-Saving sketch per container that tracks `Analytics.TopKeysPerContainer` keys (default 32).
@@ -358,7 +358,7 @@ All settings are in the `Analytics` block of `pepperx.json`. Most apply at once.
 }
 ```
 
-**On a running node** use `PUT /v1.0/admin/settings` with the flat names (`AnalyticsEnabled`,
+**On a running controller** use `PUT /v1.0/admin/settings` with the flat names (`AnalyticsEnabled`,
 `AnalyticsFlushIntervalSeconds`, ... `AnalyticsCaptureClients`). The response names what applied
 (`Analytics.CaptureKeys` in `AppliedLive`) and what waits for a restart (`Analytics.RecorderStripes` in
 `RestartRequired`). `GET /v1.0/admin/settings` returns the block as `Analytics`.
@@ -406,7 +406,7 @@ everything else in PepperX, there is no authentication.
 | `operation` | Operation names | Comma-separated; case-insensitive for RESP commands |
 | `container` | Container name | |
 | `containers` | Container names, comma-separated, at most 1000 | Only these containers; see [Restricting to a set of containers](#restricting-to-a-set-of-containers) |
-| `node` | Node id | Durable mode |
+| `node` | Controller id | Durable mode |
 | `statusClass` | `Success`, `ClientError`, `ServerError` | |
 | `excludeStatus` | Status codes from 400 to 599, comma-separated | Left out before aggregation, so charts and totals agree; for example `excludeStatus=404` |
 | `groupBy` | `none`, `protocol`, `operation`, `container`, `node`, `statusClass`, `commandFamily`, `statusCode`, `client`, `errorKind`, `scriptCommand` | `commandFamily` groups RESP commands by data type (`@string`, `@hash`, ...); `errorKind` groups by RESP error prefix (`WRONGTYPE`), S3 error code (`NoSuchKey`), and the `Error` of a REST error body (`PreconditionFailed`). Gauges take their own set (see below) |
@@ -428,10 +428,10 @@ view rather than an error. With `container` as well, both apply.
 | View | What `containers` restricts |
 |---|---|
 | `series`, `breakdown`, `histogram` | Counts, bytes, and total time come from the per-container rollups of those containers |
-| `gauges` | The per-container gauges (`MultipartUploadsActive`, `MultipartStagedBytes`, `ContainerObjects`, `ContainerBytes`, `CacheHits`, `CacheMisses`, `CacheEvictions`); node and cluster gauges are unchanged |
+| `gauges` | The per-container gauges (`MultipartUploadsActive`, `MultipartStagedBytes`, `ContainerObjects`, `ContainerBytes`, `CacheHits`, `CacheMisses`, `CacheEvictions`); controller and cluster gauges are unchanged |
 | `slow-requests` | Entries against those containers; `limit` counts only them |
 | `top-keys` | Keys of those containers |
-| `live` | The multipart upload list and `MultipartUploadCount`; connections and capacity are node-wide |
+| `live` | The multipart upload list and `MultipartUploadCount`; connections and capacity are controller-wide |
 | `catalog` | `Containers` lists only those containers; the other fields are unchanged |
 
 Per-container rollups keep counts per protocol, not per operation or status code, so with
@@ -442,17 +442,17 @@ Per-container rollups keep counts per protocol, not per operation or status code
 the exception: the answer is empty whatever else the query asks, which is what a gateway scoping a
 tenant with no containers yet (Warden) sends. The single `container` filter has the same limits
 (except `excludeStatus`): the `operation` filter, those groupings, and a histogram `measure` other
-than `total` are a `400` rather than a node-wide answer. In Durable mode the filter is applied in the
+than `total` are a `400` rather than a controller-wide answer. In Durable mode the filter is applied in the
 SQL that reads the rollups.
 
 Both dashboards follow these rules. With a container scope (the container filter in the PepperX
 dashboard, or a tenant selected in the PepperX.Warden dashboard, which sends the tenant's containers
-on every query), the charts that need node-wide figures (RESP command families, the "by API" tables,
+on every query), the charts that need controller-wide figures (RESP command families, the "by API" tables,
 the size and first-byte histograms, the status code, error kind, and client tables, and the "hide 404"
-toggle) say "Not kept per container" without asking the node.
+toggle) say "Not kept per container" without asking the controller.
 
 Through Warden, analytics is narrowed to the caller's permitted containers. A caller with tenant-level
-analytics read in a tenant that has no containers gets the node's empty answer (`200`), not a `403`;
+analytics read in a tenant that has no containers gets the controller's empty answer (`200`), not a `403`;
 `403` is for a caller without that permission, or one naming only containers it cannot read.
 
 ```bash
@@ -597,8 +597,7 @@ curl 'http://127.0.0.1:8000/v1.0/admin/analytics/histogram?measure=total&protoco
 `container` filter narrows only the gauges with a container dimension (`MultipartUploadsActive`,
 `MultipartStagedBytes`, `ContainerObjects`, `ContainerBytes`, `ContainerNoncurrentVersions`,
 `ContainerNoncurrentBytes`, `ContainerDeleteMarkers`, `CacheHits`, `CacheMisses`, `CacheEvictions`); the others
-ignore it. `DiskTotalBytes` and `DiskFreeBytes` are always one series
-per node.
+ignore it.
 
 ```bash
 # Connections per protocol over the last hour
@@ -664,8 +663,8 @@ curl 'http://127.0.0.1:8000/v1.0/admin/analytics/live'
 }
 ```
 
-The disk and database fields are null on a Memory node, and the memory fields, `RequestHistoryBytes`,
-and `AnalyticsBytes` are null on a Durable node. `Connections` lists every protocol, including those
+The disk and database fields are null on a Memory controller, and the memory fields, `RequestHistoryBytes`,
+and `AnalyticsBytes` are null on a Durable controller. `Connections` lists every protocol, including those
 with no connection. A RESP client that never sent `CLIENT SETINFO lib-name` is grouped as `unknown`.
 
 ### `GET /v1.0/admin/analytics/slow-requests`
@@ -714,7 +713,7 @@ With `CaptureKeys` off: `{ "Applicable": false, "SampleRate": 100, "Keys": [] }`
 ### `GET /v1.0/admin/analytics/catalog`
 
 Everything a client needs to build filters: whether recording is on, the protocols, operations, and
-containers seen in the window, the nodes, the tiers with their retention and oldest bucket, the bytes
+containers seen in the window, the controllers, the tiers with their retention and oldest bucket, the bytes
 stored, the Memory-mode bound (`MaxBytes`, null in Durable mode), the number of series and how many
 went to `(other)`, and the settings.
 
@@ -749,7 +748,7 @@ curl 'http://127.0.0.1:8000/v1.0/admin/analytics/catalog?range=day'
 
 ### `DELETE /v1.0/admin/analytics?confirm=true`
 
-Clears every tier, slow request, and top key: on every node in Durable mode, on this node in Memory
+Clears every tier, slow request, and top key: on every controller in Durable mode, on this controller in Memory
 mode. The minute in progress is discarded as well, including requests that arrive after the reset in
 that same minute; counting starts again at the next minute. Without `confirm=true` the server answers
 `400` (`"Error": "BadRequest"`) and deletes nothing.
@@ -892,7 +891,7 @@ Recording is built to cost close to nothing:
 - The budget for RESP in Memory mode, the most sensitive path, is under 50 ns per command and no extra
   bytes allocated per operation.
 - Recording is on by default (`Analytics.Enabled` defaults to `true`).
-- In Durable mode a flush writes one transaction per node, about 3,200 small row upserts a minute at
+- In Durable mode a flush writes one transaction per controller, about 3,200 small row upserts a minute at
   200 active series. Raise `FlushIntervalSeconds` to write less often.
 
 Measured allocation in Memory mode, in bytes per operation with analytics off and on: get-set-small
@@ -911,8 +910,8 @@ retention (`Partial: true`, or `OldestBucketUtc` later than your window).
 **The last minute looks low.** The open bucket is still filling (`Open: true`); it completes at the
 end of its minute.
 
-**`Partial: true` in Durable mode.** A node has not flushed for more than two flush intervals. The
-`Nodes` list shows which one (`LastFlushUtc`, `IsAlive`). A node that stopped keeps its past rows.
+**`Partial: true` in Durable mode.** A controller has not flushed for more than two flush intervals. The
+`Nodes` list shows which one (`LastFlushUtc`, `IsAlive`). A controller that stopped keeps its past rows.
 
 **Series named `(other)`.** Groups past `top` merge into `(other)` by design. If `OverflowedSeries` in
 the catalog is above zero, `MaxSeries` or `MaxContainers` was reached and new series went to

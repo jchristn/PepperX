@@ -1,31 +1,42 @@
-# PepperX, highly available: PepperX nodes behind Switchboard v7, PostgreSQL, the PepperX dashboard,
-# the Switchboard dashboard, and an observability stack.
+# PepperX, scale-out: three controllers behind Switchboard v7, six storage nodes in three zones,
+# PostgreSQL, the PepperX dashboard, the Switchboard dashboard, and an observability stack.
 #
 #   cd docker && docker compose up -d
 #   open http://127.0.0.1:3000  and connect to  http://127.0.0.1:8000
 #
 # Only Switchboard publishes ports. Every client-facing surface, both dashboards, Grafana, and the
-# Switchboard management API go through it; PostgreSQL, the nodes, and the telemetry containers are
-# reachable only on the compose network.
+# Switchboard management API go through it; PostgreSQL, the controllers, the storage nodes, and the
+# telemetry containers are reachable only on the compose network.
 #
 #   8000  REST                     8004  MCP over TCP             3000  PepperX dashboard
 #   8001  S3                       6379  RESP                     3001  Grafana (telemetry profile)
 #   8002  WebSockets               9000  Switchboard management   3002  Switchboard dashboard
 #   8003  MCP over HTTP
 #
-# The PepperX nodes are one scalable service, "node". Every replica reads the same settings file and
-# mounts the same extent volume, so any node can serve any object; each generates its own cluster node
-# ID at startup and registers it in the database. Switchboard resolves the service name "node" into one
-# origin instance per replica (Connection.ExpandAddresses in switchboard/sb.json), health-checks each,
-# and fails over between them, so:
+# The controllers are one scalable service, "node". They answer every protocol and keep no data. Every
+# replica reads the same settings file; each generates its own cluster node ID at startup and registers it
+# in the database. Switchboard resolves the service name "node" into one origin instance per replica
+# (Connection.ExpandAddresses in switchboard/sb.json), health-checks each, and fails over between them, so:
 #
-#   docker compose up -d --scale node=3      # add a node; nothing else changes
-#   switchboard/rolling-restart.sh           # restart every node without dropping HTTP requests
+#   docker compose up -d --scale node=4      # add a controller; nothing else changes
+#   switchboard/rolling-restart.sh           # restart every controller without dropping HTTP requests
+#
+# The storage nodes, storage-1 to storage-6, hold the data, each on a volume of its own. They are separate
+# services, because each has its own volume and its own failure domain. The default policy keeps three
+# copies on three different hosts, and a write needs two of them, so any one storage node can stop:
+#
+#   docker compose stop storage-2                          # reads and writes go on
+#   curl http://127.0.0.1:8000/v1.0/admin/storage/health   # says what is missing
+#
+# Here all six run on one machine and stand in for six hosts. For data that must survive the loss of a
+# machine, run each storage node on a machine of its own.
+#
+# For one controller that keeps the data itself, see compose.single.yaml.
 #
 # The images are pulled from Docker Hub, so this file works from a bare checkout of just docker/.
-# Every published port, image, and the replica count come from docker/.env; override any of them in
-# the shell or with --env-file. docker/README.md describes the stack, docs/HIGH_AVAILABILITY.md the
-# design and the failure behavior.
+# Every published port, image, key, and the number of controllers come from docker/.env; override any of
+# them in the shell or with --env-file. docker/README.md describes the stack, docs/HIGH_AVAILABILITY.md
+# the design and the failure behavior.
 #
 # Compose profiles (COMPOSE_PROFILES in .env):
 #   telemetry   otel-collector, Prometheus, Tempo, Loki, and Grafana. Leave it out to send OTLP to a
@@ -33,10 +44,39 @@
 #
 # PepperX has no authentication of its own: it is backend infrastructure meant to sit behind a service
 # that does its own access control. Switchboard's management API is protected by its admin token
-# (Management.AdminToken in switchboard/sb.json, "sbadmin" here). Change it, and do not publish these
-# ports to a public network without adding authentication in Switchboard.
+# (Management.AdminToken in switchboard/sb.json, "sbadmin" here), and the storage nodes by the cluster
+# key (PEPPERX_STORAGE_CLUSTER_KEY in .env). Change both, and do not publish these ports to a public network without adding authentication in Switchboard.
 
 name: ${PEPPERX_PROJECT_NAME:-pepperx}
+
+# What every storage node has in common. Each one differs in its failure domain and its volume.
+x-storage-environment: &storage-environment
+  # Signs every request between controllers and storage nodes. The controllers get the same key.
+  PEPPERX_STORAGE_NODE_CLUSTER_KEY: "${PEPPERX_STORAGE_CLUSTER_KEY:-pepperx-storage-dev-cluster-key-not-for-production}"
+  # Accepted as well while the key is being changed (docker/README.md, "Changing the cluster key").
+  PEPPERX_STORAGE_NODE_PREVIOUS_CLUSTER_KEY: "${PEPPERX_STORAGE_PREVIOUS_CLUSTER_KEY:-}"
+  PEPPERX_STORAGE_NODE_VOLUMES: /data/volume1
+  PEPPERX_STORAGE_NODE_TELEMETRY_ENABLED: "${PEPPERX_TELEMETRY_ENABLED:-true}"
+  PEPPERX_STORAGE_NODE_TELEMETRY_OTLP_ENDPOINT: "${PEPPERX_OTLP_ENDPOINT:-http://otel-collector:4317}"
+  PEPPERX_STORAGE_NODE_TELEMETRY_OTLP_PROTOCOL: "${PEPPERX_OTLP_PROTOCOL:-grpc}"
+
+x-storage-node: &storage-node
+  image: ${PEPPERX_STORAGE_IMAGE:-jchristn77/pepperx-storage}:${PEPPERX_VERSION:-v0.5.0}
+  restart: unless-stopped
+  depends_on:
+    otel-collector:
+      condition: service_started
+      required: false
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  healthcheck:
+    test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8010/v1.0/api/health"]
+    interval: 5s
+    timeout: 5s
+    start_period: 20s
+    retries: 2
+  networks:
+    - pepperx
 
 services:
 
@@ -47,14 +87,15 @@ services:
     image: postgres:17
     container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-postgres
     restart: unless-stopped
-    # Every node and Switchboard pool connections to this one server, and PostgreSQL's default limit of 100 is
-    # below what they may open ("53300: sorry, too many clients already"). Sizing, at most:
-    #   nodes        PEPPERX_NODES (2) x 125: Database.MaxPoolSize 100 (config/node.json)
-    #                and a quarter of it again for write intents                     250
+    # Every controller and Switchboard pool connections to this one server, and PostgreSQL's default limit of
+    # 100 is below what they may open ("53300: sorry, too many clients already"). Storage nodes have no database
+    # connection. Sizing, at most:
+    #   controllers  PEPPERX_NODES (3) x 125: Database.MaxPoolSize 100 (config/node.json)
+    #                and a quarter of it again for write intents                     375
     #   Switchboard  its pool, the provider default of 100                           100
-    #                                                                     total     350
-    # 600 leaves room for one more node (125), and for psql, LISTEN connections, and the superuser reserve.
-    # Scaling further, raise it by 125 for each added node.
+    #                                                                     total     475
+    # 600 leaves room for psql, LISTEN connections, and the superuser reserve. Raise it by 125 for each
+    # controller beyond the third.
     command: ["postgres", "-c", "max_connections=600"]
     environment:
       POSTGRES_USER: pepperx
@@ -71,16 +112,103 @@ services:
     networks:
       - pepperx
 
-  # PepperX nodes (Durable mode). Container names are chosen by compose: <project>-node-<n>.
+  # Storage nodes. Each keeps its copies on a volume of its own and publishes no port. A container's host name
+  # is its own, so the host of the failure domain is given here: the name of the machine, when each runs on one.
+  # To add one, copy a service and its volume, and add its name to Seeds in config/node.json.
+  storage-1:
+    <<: *storage-node
+    container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-storage-1
+    environment:
+      <<: *storage-environment
+      PEPPERX_STORAGE_NODE_ZONE: a
+      PEPPERX_STORAGE_NODE_HOST: storage-1
+    volumes:
+      - storage-1-data:/data/volume1
+
+  storage-2:
+    <<: *storage-node
+    container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-storage-2
+    environment:
+      <<: *storage-environment
+      PEPPERX_STORAGE_NODE_ZONE: b
+      PEPPERX_STORAGE_NODE_HOST: storage-2
+    volumes:
+      - storage-2-data:/data/volume1
+
+  storage-3:
+    <<: *storage-node
+    container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-storage-3
+    environment:
+      <<: *storage-environment
+      PEPPERX_STORAGE_NODE_ZONE: c
+      PEPPERX_STORAGE_NODE_HOST: storage-3
+    volumes:
+      - storage-3-data:/data/volume1
+
+  storage-4:
+    <<: *storage-node
+    container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-storage-4
+    environment:
+      <<: *storage-environment
+      PEPPERX_STORAGE_NODE_ZONE: a
+      PEPPERX_STORAGE_NODE_HOST: storage-4
+    volumes:
+      - storage-4-data:/data/volume1
+
+  storage-5:
+    <<: *storage-node
+    container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-storage-5
+    environment:
+      <<: *storage-environment
+      PEPPERX_STORAGE_NODE_ZONE: b
+      PEPPERX_STORAGE_NODE_HOST: storage-5
+    volumes:
+      - storage-5-data:/data/volume1
+
+  storage-6:
+    <<: *storage-node
+    container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-storage-6
+    environment:
+      <<: *storage-environment
+      PEPPERX_STORAGE_NODE_ZONE: c
+      PEPPERX_STORAGE_NODE_HOST: storage-6
+    volumes:
+      - storage-6-data:/data/volume1
+
+  # Controllers (PepperX in Durable mode). Container names are chosen by compose: <project>-node-<n>.
   node:
-    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_VERSION:-v0.4.0}
+    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_VERSION:-v0.5.0}
     restart: unless-stopped
     deploy:
-      replicas: ${PEPPERX_NODES:-2}
+      replicas: ${PEPPERX_NODES:-3}
     depends_on:
       postgres:
         condition: service_healthy
+      # A storage node that cannot start does not hold the controllers back: they work without it.
+      storage-1:
+        condition: service_healthy
+        required: false
+      storage-2:
+        condition: service_healthy
+        required: false
+      storage-3:
+        condition: service_healthy
+        required: false
+      storage-4:
+        condition: service_healthy
+        required: false
+      storage-5:
+        condition: service_healthy
+        required: false
+      storage-6:
+        condition: service_healthy
+        required: false
+      otel-collector:
+        condition: service_started
+        required: false
     environment:
+      # The names of the storage nodes are in Storage.Distributed.Seeds of config/node.json; the key is here.
+      PEPPERX_STORAGE_CLUSTER_KEY: "${PEPPERX_STORAGE_CLUSTER_KEY:-pepperx-storage-dev-cluster-key-not-for-production}"
       # Telemetry is off in the committed node config; the stack turns it on here. By default metrics,
       # traces, and logs go over OTLP/gRPC to the bundled otel-collector. See docs/TELEMETRY.md.
       PEPPERX_TELEMETRY_ENABLED: "${PEPPERX_TELEMETRY_ENABLED:-true}"
@@ -96,12 +224,10 @@ services:
       PEPPERX_MCP_TCP_PROXY_PROTOCOL: "${PEPPERX_PROXY_PROTOCOL:-true}"
       PEPPERX_MCP_TCP_TRUSTED_PROXIES: "${PEPPERX_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}"
     volumes:
-      # One settings file for every node. Read-write so the dashboard's Settings page can save edits:
-      # a node writes /app/pepperx.json and applies the change on its next restart, so restart every
-      # node (switchboard/rolling-restart.sh) to apply it cluster-wide.
+      # One settings file for every controller. Read-write so the dashboard's Settings page can save edits:
+      # a controller writes /app/pepperx.json. Some changes apply at once on that controller; restart
+      # every controller (switchboard/rolling-restart.sh) to apply them all, cluster-wide.
       - ./config/node.json:/app/pepperx.json
-      # Every node mounts the same extent volume: any node must be able to serve any object.
-      - extent-data:/app/data/extents
     extra_hosts:
       # Lets PEPPERX_OTLP_ENDPOINT=http://host.docker.internal:4317 reach a collector on the host.
       - "host.docker.internal:host-gateway"
@@ -123,6 +249,11 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      node:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+        required: false
     ports:
       - "${PEPPERX_REST_PORT:-8000}:8000"                   # REST
       - "${PEPPERX_S3_PORT:-8001}:8001"                     # S3
@@ -145,6 +276,7 @@ services:
       test: ["CMD-SHELL", "curl -fsk \"$$(cat /tmp/switchboard-health-url 2>/dev/null || echo http://127.0.0.1:9000/_sb/health)\" || exit 1"]
       interval: 5s
       timeout: 5s
+      start_period: 20s
       retries: 2
     networks:
       - pepperx
@@ -155,12 +287,18 @@ services:
     image: ${SWITCHBOARD_UI_IMAGE:-jchristn77/switchboard-ui}:${SWITCHBOARD_VERSION:-v7.6.1}
     container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-switchboard-ui
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:80/"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 2
     networks:
       - pepperx
 
   # PepperX's dashboard, served through Switchboard on 3000.
   dashboard:
-    image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_VERSION:-v0.4.0}
+    image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_VERSION:-v0.5.0}
     container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-dashboard
     restart: unless-stopped
     environment:
@@ -168,14 +306,21 @@ services:
       # be reachable from wherever the operator is. 127.0.0.1 rather than localhost: on Windows the
       # browser prefers ::1, and WSL2's port relay can wedge that forward after a recreate.
       PEPPERX_SERVER_URL: "${PEPPERX_DASHBOARD_SERVER_URL:-http://127.0.0.1:8000}"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:80/"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 2
     networks:
       - pepperx
 
   # ---------------------------------------------------------------------------------------------------
-  # Observability (the "telemetry" profile): the nodes and Switchboard push OTLP to the collector,
-  # which feeds metrics to Prometheus, traces to Tempo, and logs to Loki. Grafana reads all three and
+  # Observability (the "telemetry" profile): controllers, storage nodes, and Switchboard push OTLP to the
+  # collector, which feeds metrics to Prometheus, traces to Tempo, and logs to Loki. Grafana reads all three and
   # is served through Switchboard on 3001, with the PepperX and Switchboard dashboard folders. None of
-  # these publish ports. See docs/TELEMETRY.md.
+  # these publish ports. The collector image has no shell, so it has no healthcheck; the services that export
+  # to it wait for it to start. See docs/TELEMETRY.md.
   # ---------------------------------------------------------------------------------------------------
 
   otel-collector:
@@ -187,9 +332,12 @@ services:
     volumes:
       - ./otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
     depends_on:
-      - prometheus
-      - tempo
-      - loki
+      prometheus:
+        condition: service_healthy
+      tempo:
+        condition: service_healthy
+      loki:
+        condition: service_started
     networks:
       - pepperx
 
@@ -205,6 +353,13 @@ services:
     volumes:
       - ./prometheus/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
       - prometheus-data:/prometheus
+    healthcheck:
+      # The image has wget, not curl.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 2
     networks:
       - pepperx
 
@@ -217,6 +372,12 @@ services:
     volumes:
       - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
       - tempo-data:/var/tempo
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3200/ready"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 2
     networks:
       - pepperx
 
@@ -229,6 +390,14 @@ services:
     volumes:
       - ./loki/loki.yaml:/etc/loki/loki.yaml:ro
       - loki-data:/loki
+    healthcheck:
+      # Loki reports ready only after its ingester settles (about 15 seconds), so its dependents wait for it
+      # to start, not to be ready.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3100/ready"]
+      interval: 5s
+      timeout: 5s
+      start_period: 60s
+      retries: 2
     networks:
       - pepperx
 
@@ -254,15 +423,29 @@ services:
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
     depends_on:
-      - prometheus
-      - tempo
-      - loki
+      prometheus:
+        condition: service_healthy
+      tempo:
+        condition: service_healthy
+      loki:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 2
     networks:
       - pepperx
 
 volumes:
   postgres-data:
-  extent-data:
+  storage-1-data:
+  storage-2-data:
+  storage-3-data:
+  storage-4-data:
+  storage-5-data:
+  storage-6-data:
   switchboard-logs:
   prometheus-data:
   tempo-data:

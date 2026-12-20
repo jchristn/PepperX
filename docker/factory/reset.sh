@@ -1,37 +1,39 @@
 #!/usr/bin/env bash
 #
-# Factory reset: destroy the stack, its database, and its extents, then bring it back up empty and
-# optionally seed it.
+# Factory reset: destroy a stack, its database, and the data of every storage node, then bring it back up
+# empty and optionally seed it.
 #
 # This deletes every object in the deployment. It is meant for development and demos.
 #
-#   ./reset.sh                   reset the Durable stack (compose.yaml) and seed it
-#   ./reset.sh --empty           reset the Durable stack and leave it empty
-#   ./reset.sh --memory          reset the Memory-mode stack (compose.memory.yaml) and seed it
-#   ./reset.sh --memory --empty  reset the Memory-mode stack and leave it empty
-#   ./reset.sh --warden          reset the Warden stack (compose.warden.yaml) and seed it
-#   ./reset.sh --warden --empty  reset the Warden stack and leave it empty
+#   ./reset.sh            reset the scale-out stack (compose.yaml) and seed it
+#   ./reset.sh --single   reset the single-node stack (compose.single.yaml) and seed it
+#   ./reset.sh --memory   reset the Memory-mode stack (compose.memory.yaml) and seed it
+#   ./reset.sh --warden   reset the Warden stack (compose.warden.yaml) and seed it
+#
+# Add --empty to any of them to leave the stack empty.
 #
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 SEED=1
+SINGLE=0
 MEMORY=0
 WARDEN=0
 
 for arg in "$@"; do
   case "$arg" in
     --empty) SEED=0 ;;
+    --single) SINGLE=1 ;;
     --memory) MEMORY=1 ;;
     --warden) WARDEN=1 ;;
-    -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,13p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 1 ;;
   esac
 done
 
-if [ "$MEMORY" -eq 1 ] && [ "$WARDEN" -eq 1 ]; then
-  echo "--memory and --warden reset different stacks; pass one of them." >&2
+if [ $((SINGLE + MEMORY + WARDEN)) -gt 1 ]; then
+  echo "--single, --memory, and --warden reset different stacks; pass one of them." >&2
   exit 1
 fi
 
@@ -45,6 +47,12 @@ env_value() {
     value="$(grep -E "^${name}=" .env | tail -n 1 | cut -d= -f2- | tr -d '\r')"
   fi
   echo "${value:-$fallback}"
+}
+
+# Versions before distributed storage kept the objects on a volume named extent-data. The compose files no
+# longer know it, so "down -v" leaves it behind.
+remove_old_volume() {
+  docker volume rm "$1_extent-data" >/dev/null 2>&1 || true
 }
 
 if [ "$WARDEN" -eq 1 ]; then
@@ -63,9 +71,10 @@ if [ "$WARDEN" -eq 1 ]; then
   READY_URL="http://127.0.0.1:${REST}/v1.0/api/ready"
 
   echo "==> Stopping the Warden stack and removing its volumes"
-  # -v removes PostgreSQL (the pepperx, warden, and edge databases), the extents, and the telemetry
-  # history: tenants, users, credentials, audit, and every object are gone.
+  # -v removes PostgreSQL (the pepperx, warden, and edge databases), the storage nodes' volumes, and the
+  # telemetry history: tenants, users, credentials, audit, and every object are gone.
   "${COMPOSE[@]}" down -v --remove-orphans
+  remove_old_volume "$(env_value WARDEN_PROJECT_NAME pepperx-warden)"
 
   echo "==> Starting a clean Warden stack"
   "${COMPOSE[@]}" up -d
@@ -102,18 +111,24 @@ if [ "$WARDEN" -eq 1 ]; then
   exit 0
 fi
 
-if [ "$MEMORY" -eq 1 ]; then
+NODE="node"
+if [ "$SINGLE" -eq 1 ]; then
+  # Durable, one controller with its own storage: its own compose file and ports (see compose.single.yaml).
+  COMPOSE=(docker compose -f compose.single.yaml)
+  NODE1_REST="$(env_value PEPPERX_SINGLE_REST_PORT 8200)"
+  NODE1_S3="$(env_value PEPPERX_SINGLE_S3_PORT 8201)"
+  NODE1_RESP="$(env_value PEPPERX_SINGLE_RESP_PORT 6382)"
+  DASHBOARD="$(env_value PEPPERX_SINGLE_DASHBOARD_PORT 3020)"
+elif [ "$MEMORY" -eq 1 ]; then
   # Memory mode: one node, its own compose file and ports (see compose.memory.yaml).
   COMPOSE=(docker compose -f compose.memory.yaml)
-  NODE="node"
   NODE1_REST="$(env_value PEPPERX_MEMORY_REST_PORT 8100)"
   NODE1_S3="$(env_value PEPPERX_MEMORY_S3_PORT 8101)"
   NODE1_RESP="$(env_value PEPPERX_MEMORY_RESP_PORT 6381)"
   DASHBOARD="$(env_value PEPPERX_MEMORY_DASHBOARD_PORT 3010)"
 else
-  # Durable: the nodes behind Switchboard; every port below is a Switchboard listener.
+  # Scale-out: the controllers behind Switchboard; every port below is a Switchboard listener.
   COMPOSE=(docker compose)
-  NODE="node"
   NODE1_REST="$(env_value PEPPERX_REST_PORT 8000)"
   NODE1_S3="$(env_value PEPPERX_S3_PORT 8001)"
   NODE1_RESP="$(env_value PEPPERX_RESP_PORT 6379)"
@@ -124,10 +139,13 @@ HEALTH_URL="http://127.0.0.1:${NODE1_REST}/v1.0/api/health"
 
 echo "==> Stopping the stack and removing its volumes"
 # -v is what makes this a factory reset rather than a restart: without it the Postgres data and the
-# extent files survive, and the node would come back up describing objects you meant to destroy. A
+# storage volumes survive, and the stack would come back with the objects you meant to destroy. A
 # Memory-mode node keeps no data volume (its data dies with the process); -v there clears the bundled
 # telemetry history so the reset is complete.
 "${COMPOSE[@]}" down -v --remove-orphans
+if [ $((SINGLE + MEMORY)) -eq 0 ]; then
+  remove_old_volume "$(env_value PEPPERX_PROJECT_NAME pepperx)"
+fi
 
 echo "==> Starting a clean stack"
 "${COMPOSE[@]}" up -d
@@ -161,10 +179,12 @@ echo
 echo "Ready (${MODE} mode)."
 echo "  Dashboard  http://127.0.0.1:${DASHBOARD}  (connect to http://127.0.0.1:${NODE1_REST})"
 if [ "$MEMORY" -eq 1 ]; then
-  echo "  node REST  http://127.0.0.1:${NODE1_REST}"
+  echo "  REST       http://127.0.0.1:${NODE1_REST}"
   echo "  Memory mode keeps nothing: restarting the node container empties it."
+elif [ "$SINGLE" -eq 1 ]; then
+  echo "  REST       http://127.0.0.1:${NODE1_REST}"
 else
-  echo "  REST       http://127.0.0.1:${NODE1_REST} (Switchboard, every node)"
+  echo "  REST       http://127.0.0.1:${NODE1_REST} (Switchboard, every controller)"
   echo "  Switchboard management  http://127.0.0.1:${MANAGEMENT}"
 fi
 echo "  S3         http://127.0.0.1:${NODE1_S3}    RESP  127.0.0.1:${NODE1_RESP}"

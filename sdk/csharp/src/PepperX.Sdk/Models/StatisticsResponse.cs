@@ -58,11 +58,17 @@ namespace PepperX.Sdk.Models
             }
         }
 
-        /// <summary>Total capacity of the storage volume in bytes.</summary>
+        /// <summary>Bytes that clients can store in all, after copies or parity.</summary>
         public long StorageTotalBytes { get; set; } = 0;
 
-        /// <summary>Free capacity of the storage volume in bytes.</summary>
+        /// <summary>Bytes that clients can still store, after copies or parity.</summary>
         public long StorageFreeBytes { get; set; } = 0;
+
+        /// <summary>Capacity of all volumes in bytes, before copies or parity are paid for.</summary>
+        public long StorageRawTotalBytes { get; set; } = 0;
+
+        /// <summary>Free bytes on all volumes, before copies or parity are paid for.</summary>
+        public long StorageRawFreeBytes { get; set; } = 0;
 
         /// <summary>Approximate metadata database size in bytes.</summary>
         public long DatabaseSizeBytes { get; set; } = 0;

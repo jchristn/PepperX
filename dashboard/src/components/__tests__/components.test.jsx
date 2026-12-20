@@ -391,14 +391,14 @@ describe('ObservabilitySection', () => {
   it('opens every service link in a new tab without leaking the opener', () => {
     renderView();
     // Grafana appears twice (the URL link and the Open button); both must be safe outbound links.
-    const links = screen.getAllByRole('link', { name: /localhost/ });
+    const links = screen.getAllByRole('link', { name: /127\.0\.0\.1/ });
     expect(links.length).toBeGreaterThan(0);
     for (const link of links) {
       expect(link).toHaveAttribute('target', '_blank');
       expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     }
-    // With no endpoint stored the host falls back to localhost and the ports are the compose defaults.
-    expect(screen.getByRole('link', { name: 'http://localhost:3001' })).toBeInTheDocument();
+    // With no endpoint stored the host falls back to 127.0.0.1 and the ports are the compose defaults.
+    expect(screen.getByRole('link', { name: 'http://127.0.0.1:3001' })).toBeInTheDocument();
   });
 });
 

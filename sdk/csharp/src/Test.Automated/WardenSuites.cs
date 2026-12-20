@@ -429,6 +429,12 @@ namespace PepperX.Sdk.Test.Automated
                 WardenContainer indexed = await t.Containers.SetRespIndexAsync(entry.Id, 2, ct).ConfigureAwait(false);
                 SdkSuites.AssertEqual(2, indexed.RespIndex, "RESP index mapped");
 
+                WardenProtectionPolicyPublication published = await admin.PublishPolicyAsync("pol_default", new WardenProtectionPolicyPublicationRequest { Scope = WardenPublicationScopeEnum.Tenants, TenantIds = new List<string> { t.TenantId } }, ct).ConfigureAwait(false);
+                SdkSuites.AssertEqual(WardenPublicationScopeEnum.Tenants, published.Scope, "published to the tenant");
+                SdkSuites.AssertEqual(t.TenantId, (await admin.ReadPolicyPublicationAsync("pol_default", ct).ConfigureAwait(false)).TenantIds.Single(), "read again");
+                WardenTenantProtectionPolicy offered = (await t.ProtectionPolicies.ListAsync(null, ct).ConfigureAwait(false)).Objects.Single();
+                SdkSuites.Assert(offered.Id == "pol_default" && offered.IsDefault && offered.Copies >= 1, "the tenant is offered the default policy");
+
                 using (PepperXRestClient wrong = new PepperXRestClient(h.RestUrl, PepperXAuthOptions.FromAccessKey(key.Credential.AccessKey!, "secret_wrong", t.TenantId)))
                 {
                     try

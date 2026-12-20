@@ -102,6 +102,8 @@ namespace PepperX.Core.Services
             StorageCapacity capacity = await _Storage.GetCapacityAsync(token).ConfigureAwait(false);
             response.StorageTotalBytes = capacity.TotalBytes;
             response.StorageFreeBytes = capacity.FreeBytes;
+            response.StorageRawTotalBytes = capacity.RawTotalBytes;
+            response.StorageRawFreeBytes = capacity.RawFreeBytes;
 
             response.DatabaseSizeBytes = await _Db.GetDatabaseSizeBytesAsync(token).ConfigureAwait(false);
 

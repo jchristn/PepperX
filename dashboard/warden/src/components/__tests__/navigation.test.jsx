@@ -61,19 +61,19 @@ afterEach(() => {
 });
 
 describe('sidebar', () => {
-  it('lists five entries, with the grouped pages behind Data and Node', async () => {
+  it('lists seven entries, with the grouped pages behind Data, Storage, and Controller', async () => {
     renderAt('/');
     await waitFor(() => expect(document.querySelector('.sidebar-nav')).not.toBeNull());
     const nav = document.querySelector('.sidebar-nav');
     const links = within(nav).getAllByRole('link').map((link) => link.textContent);
-    expect(links).toEqual(['Home', 'Data', 'Analytics', 'API Explorer', 'Node']);
+    expect(links).toEqual(['Home', 'Data', 'Analytics', 'API Explorer', 'Cluster', 'Storage', 'Controller']);
   });
 
   it('keeps an entry active on every tab and detail page under it', async () => {
     renderAt('/data/containers/demo');
     const nav = document.querySelector('.sidebar-nav');
     await waitFor(() => expect(within(nav).getByRole('link', { name: 'Data' })).toHaveClass('is-active'));
-    expect(within(nav).getByRole('link', { name: 'Node' })).not.toHaveClass('is-active');
+    expect(within(nav).getByRole('link', { name: 'Controller' })).not.toHaveClass('is-active');
   });
 });
 
@@ -88,13 +88,13 @@ describe('section tabs', () => {
 
   it('gives each tab its own URL, so back returns to the previous tab', async () => {
     renderAt('/node/capacity');
-    const tabs = await screen.findByRole('navigation', { name: 'Node pages' });
+    const tabs = await screen.findByRole('navigation', { name: 'Controller pages' });
     fireEvent.click(within(tabs).getByRole('link', { name: 'Connect' }));
     await waitFor(() => expect(location()).toBe('/node/clients'));
     expect(within(tabs).getByRole('link', { name: 'Connect' })).toHaveClass('is-active');
     navigateTo(-1);
     await waitFor(() => expect(location()).toBe('/node/capacity'));
-    expect(within(screen.getByRole('navigation', { name: 'Node pages' })).getByRole('link', { name: 'Capacity' })).toHaveClass('is-active');
+    expect(within(screen.getByRole('navigation', { name: 'Controller pages' })).getByRole('link', { name: 'Capacity' })).toHaveClass('is-active');
   });
 
   it('keeps the Containers tab active on a container page', async () => {
@@ -140,7 +140,7 @@ describe('old URLs', () => {
 describe('catalogs', () => {
   it('names the sections and the tab strip in every locale', () => {
     for (const [locale, { translation }] of Object.entries(resources)) {
-      for (const key of ['data', 'node', 'sectionTabs']) expect(translation.nav[key], `${locale} nav.${key}`).toBeTruthy();
+      for (const key of ['data', 'cluster', 'storage', 'node', 'sectionTabs']) expect(translation.nav[key], `${locale} nav.${key}`).toBeTruthy();
       expect(translation.nav.sectionTabs, locale).toContain('{{section}}');
     }
   });

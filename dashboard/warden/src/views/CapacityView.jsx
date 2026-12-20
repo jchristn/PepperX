@@ -1,5 +1,5 @@
 /**
- * Storage usage, cluster liveness, and rehydration.
+ * Storage usage and rehydration.
  *
  * Rehydration is here rather than in Settings because it is a capacity operation: it reconciles the
  * metadata database against what is actually on disk. Verify is the default and the only mode that
@@ -7,20 +7,22 @@
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import AutoRefresh from '@components/AutoRefresh.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
-import DataTable from '@components/DataTable.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import Modal from '@components/Modal.jsx';
 import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
-import { CopyableId } from '@components/CopyButton.jsx';
 import { ErrorBanner, LoadingState } from '@components/EmptyState.jsx';
-import { Badge } from '@components/Badges.jsx';
 import { RefreshIcon } from '@components/Icons.jsx';
+import { MISSING_VALUE } from '../i18n/formatters.js';
 import MemoryCapacity from '@components/MemoryCapacity.jsx';
+import { allNodes, orElse } from '@components/storage/loaders.js';
+import { nodeLabels, usedBytes } from '@utils/storage.js';
 
 export default function CapacityView() {
   const { t } = useTranslation();
@@ -28,6 +30,7 @@ export default function CapacityView() {
   const formatters = useFormatters();
 
   const [stats, setStats] = useState(null);
+  const [storageNodes, setStorageNodes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -69,11 +72,13 @@ export default function CapacityView() {
     setLoading(true);
     setError(null);
     try {
-      const [loaded, report] = await Promise.all([
+      const [loaded, report, nodes] = await Promise.all([
         client.statistics(),
         serverMode === 'Memory' ? client.memoryStats().catch(() => null) : Promise.resolve(null),
+        serverMode === 'Memory' ? [] : orElse(allNodes(client), []),
       ]);
       setStats(loaded);
+      setStorageNodes(nodes);
       setMemory(report?.Applicable ? report : null);
     } catch (caught) {
       setError(caught);
@@ -110,7 +115,10 @@ export default function CapacityView() {
 
   const containers = [...(stats?.Containers ?? [])].sort((a, b) => b.TotalBytes - a.TotalBytes);
   const largest = containers[0]?.TotalBytes ?? 0;
-  const nodes = stats?.Nodes ?? [];
+  const labels = nodeLabels(storageNodes);
+  const downNodes = storageNodes.filter((node) => node.State === 'Down').map((node) => labels.get(node.Id));
+  // Rebuilding replaces the object records with what answers now, so a storage node that is down would lose its own.
+  const isRebuildOff = mode === 'Rebuild' && downNodes.length > 0;
   const noncurrentBytes = containers.reduce((sum, entry) => sum + (entry.NoncurrentBytes ?? 0), 0);
 
   return (
@@ -159,15 +167,15 @@ export default function CapacityView() {
         />
         <Metric
           label={t('capacity.storageFree')}
-          value={stats?.StorageFreeBytes > 0 ? formatters.bytes(stats.StorageFreeBytes) : '-'}
-          note={stats?.StorageTotalBytes > 0 ? `${t('capacity.storageTotal')}: ${formatters.bytes(stats.StorageTotalBytes)}` : null}
+          value={stats?.StorageFreeBytes > 0 ? formatters.bytes(stats.StorageFreeBytes) : MISSING_VALUE}
+          note={t('storage.overview.spaceLeftNote')}
+        />
+        <Metric
+          label={t('capacity.usedOnDisk')}
+          value={storageNodes.length > 0 ? formatters.bytes(usedBytes(storageNodes)) : MISSING_VALUE}
+          note={t('capacity.usedOnDiskNote')}
         />
         <Metric label={t('capacity.databaseSize')} value={formatters.bytes(stats?.DatabaseSizeBytes ?? 0)} />
-        <Metric
-          label={t('home.nodes')}
-          value={formatters.number(nodes.length)}
-          note={t('home.nodesAlive', { alive: nodes.filter((node) => node.IsAlive).length, total: nodes.length })}
-        />
       </div>
       )}
 
@@ -211,40 +219,9 @@ export default function CapacityView() {
       </Card>
       )}
 
-      <Card title={t('capacity.clusterNodes')} help={nodes.length <= 1 ? t('capacity.singleNode') : null}>
-        <DataTable
-          columns={[
-            { key: 'Id', label: 'ID', render: (item) => <CopyableId value={item.Id} /> },
-            { key: 'Hostname', label: t('common.host'), render: (item) => item.Hostname || '-' },
-            {
-              key: 'IsAlive',
-              label: t('common.status'),
-              render: (item) => (
-                <Badge tone={item.IsAlive ? 'success' : 'danger'}>
-                  {item.IsAlive ? t('capacity.alive') : t('capacity.dead')}
-                </Badge>
-              ),
-            },
-            {
-              key: 'StartedUtc',
-              label: t('settings.startedAt'),
-              render: (item) => <span title={formatters.dateTime(item.StartedUtc)}>{formatters.relative(item.StartedUtc)}</span>,
-            },
-            {
-              key: 'LastHeartbeatUtc',
-              label: t('capacity.lastHeartbeat'),
-              render: (item) => (
-                <span title={formatters.dateTime(item.LastHeartbeatUtc)}>
-                  {formatters.duration(item.HeartbeatAgeSeconds * 1000)}
-                </span>
-              ),
-            },
-          ]}
-          items={nodes}
-          rowId={(item) => item.Id}
-          emptyMessage={t('capacity.singleNode')}
-        />
-      </Card>
+      <p className="muted">
+        <Link to="/cluster">{t('capacity.clusterMoved')}</Link>
+      </p>
 
       <Modal
         open={rehydrateOpen}
@@ -257,14 +234,13 @@ export default function CapacityView() {
             <button type="button" className="button-secondary" onClick={() => setRehydrateOpen(false)} disabled={running}>
               {t('common.cancel')}
             </button>
-            <button
-              type="button"
+            <KeepFocusButton
               className={mode === 'Verify' ? 'button-primary' : 'button-danger'}
               onClick={() => (mode === 'Verify' ? void runRehydration() : setConfirmOpen(true))}
-              disabled={running}
+              disabled={running || isRebuildOff}
             >
               {running ? t('capacity.rehydrateRunning') : t('capacity.rehydrate')}
-            </button>
+            </KeepFocusButton>
           </>
         }
       >
@@ -276,6 +252,11 @@ export default function CapacityView() {
             <option value="Rebuild">{t('capacity.rehydrateRebuild')}</option>
           </select>
         </div>
+        {downNodes.length > 0 ? (
+          <p className="banner banner-warning" role="status">
+            {t('capacity.rehydrateNodeDown', { host: formatters.list(downNodes) })}
+          </p>
+        ) : null}
       </Modal>
 
       <ConfirmModal

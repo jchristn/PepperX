@@ -291,7 +291,7 @@ namespace PepperX.Core.Services
 
             await foreach (string location in _Storage.EnumerateExtentLocationsAsync(token).ConfigureAwait(false))
             {
-                string id = ExtentIdOf(location);
+                string id = _Storage.ExtentIdOf(location);
                 if (id.Length == 0) continue;
                 batch[id] = location;
                 if (batch.Count >= _OrphanBatchSize)
@@ -427,14 +427,6 @@ namespace PepperX.Core.Services
                     _Logging?.Debug(_Header + "could not check unreferenced candidate " + entry.Value + ": " + ex.Message);
                 }
             }
-        }
-
-        private static string ExtentIdOf(string location)
-        {
-            int slash = location.LastIndexOfAny(new char[] { '/', '\\' });
-            string name = slash >= 0 ? location.Substring(slash + 1) : location;
-            int dot = name.IndexOf('.');
-            return dot > 0 ? name.Substring(0, dot) : name;
         }
 
         private async Task PurgeDeadNodesAsync(CancellationToken token)

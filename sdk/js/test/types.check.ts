@@ -51,6 +51,7 @@ import type {
   BackupStatistics,
   ChecksumAlgorithm,
   ChecksumType,
+  ClusterSettings,
   CommandArgument,
   CommandRequest,
   EnumerationQuery,
@@ -67,6 +68,8 @@ import type {
   ObjectReadResult,
   ObjectWriteResult,
   ServerMode,
+  ServerSettings,
+  SettingsState,
   SortedSetEntry,
   Statistics,
   StreamGroup,
@@ -100,6 +103,9 @@ type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ?
 function assertType<T extends true>(): T | void {}
 
 assertType<Equal<ServerMode, 'Durable' | 'Memory'>>();
+assertType<Equal<SettingsState, 'Applied' | 'Pending' | 'Failed' | 'Offline'>>();
+assertType<Equal<ServerSettings['cluster'], ClusterSettings | null>>();
+assertType<Equal<ClusterSettings['settings'], Record<string, JsonData>>>();
 assertType<Equal<BackupState, 'Creating' | 'Completed' | 'Failed'>>();
 assertType<Equal<ValueEncoding, 'Utf8' | 'Base64'>>();
 assertType<Equal<CommandArgument, string | number | Uint8Array>>();

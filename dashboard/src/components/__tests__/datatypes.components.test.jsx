@@ -330,7 +330,7 @@ describe('QueryView', () => {
         ['POST /v1.0/containers/demo/command', () => response({ status: 400, json: { Error: 'CommandError', Message: "ERR unknown command 'FT._LIST'" } })],
       ],
     });
-    expect(await screen.findByText('The query engine is not available on this node')).toBeInTheDocument();
+    expect(await screen.findByText('The query engine is not available on this controller')).toBeInTheDocument();
   });
 
   it('lists indexes and runs a search with highlighted matches', async () => {
@@ -574,7 +574,7 @@ describe('RestartModal', () => {
     });
     await waitFor(() => expect(calls(fetchMock, 'GET', '/').length).toBeGreaterThan(0));
     expect(screen.queryByLabelText('Type restart to confirm')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Restart node' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Restart controller' }));
     await waitFor(() => expect(calls(fetchMock, 'POST', '/admin/restart')).toHaveLength(1));
     expect(calls(fetchMock, 'POST', '/admin/restart')[0][0]).toBe(`${ENDPOINT}/v1.0/admin/restart`);
   });
@@ -586,7 +586,7 @@ describe('ClientsView', () => {
       mode: 'Memory',
       routes: [['GET /v1.0/admin/settings', () => response({ json: { Protocols: [{ Name: 'RESP', Port: 6390, Enabled: true }] } })]],
     });
-    expect(await screen.findByText('This node runs in Memory mode')).toBeInTheDocument();
+    expect(await screen.findByText('This controller runs in Memory mode')).toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByText(/6390/).length).toBeGreaterThan(0));
     fireEvent.click(screen.getByRole('tab', { name: 'curl' }));
     expect(screen.getByText('Transaction')).toBeInTheDocument();

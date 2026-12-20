@@ -59,6 +59,16 @@ namespace PepperX.Core.Responses
         public DateTime LastUpdateUtc { get; set; } = DateTime.UtcNow;
 
         /// <summary>
+        /// Protection policy of its own, or null when it follows the default policy.
+        /// </summary>
+        public string? ProtectionPolicyId { get; set; } = null;
+
+        /// <summary>
+        /// Whether its data may live in RAM alone, where a restart loses it.
+        /// </summary>
+        public bool Volatile { get; set; } = false;
+
+        /// <summary>
         /// Optional RESP database index this container answers to (null when it is not addressable over RESP
         /// by an explicit index).
         /// </summary>
@@ -167,6 +177,8 @@ namespace PepperX.Core.Responses
                 TotalBytes = container.TotalBytes,
                 CreatedUtc = container.CreatedUtc,
                 LastUpdateUtc = container.LastUpdateUtc,
+                ProtectionPolicyId = container.ProtectionPolicyId,
+                Volatile = container.Volatile,
                 RespDatabaseIndex = container.RespDatabaseIndex,
                 MultipartUploadExpiryDays = container.MultipartUploadExpiryDays,
                 DefaultTtlSeconds = container.DefaultTtlSeconds,

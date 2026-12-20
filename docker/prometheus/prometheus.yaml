@@ -1,6 +1,6 @@
 # Prometheus configuration for the PepperX observability stack.
 #
-# PepperX itself does not expose a scrape endpoint in this stack; the nodes push OTLP to the collector,
+# PepperX itself does not expose a scrape endpoint in this stack; the controllers and storage nodes push OTLP to the collector,
 # and Prometheus scrapes the collector's Prometheus exporter (otel-collector:8889). Prometheus also
 # scrapes itself for stack health.
 
@@ -15,4 +15,4 @@ scrape_configs:
 
   - job_name: prometheus
     static_configs:
-      - targets: ["localhost:9090"]
+      - targets: ["127.0.0.1:9090"]

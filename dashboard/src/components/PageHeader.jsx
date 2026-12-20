@@ -12,7 +12,8 @@ export default function PageHeader({ title, subtitle = null, actions = null, bre
     <header className="page-header">
       <div className="page-header-text">
         {breadcrumb ? <div className="page-breadcrumb">{breadcrumb}</div> : null}
-        <h1 className="page-title" id={titleId}>{title}</h1>
+        {/* With an ID the title can take the focus, for when the button that had it is gone. */}
+        <h1 className="page-title" id={titleId} tabIndex={titleId ? -1 : undefined}>{title}</h1>
         {subtitle ? <p className="page-subtitle">{subtitle}</p> : null}
       </div>
       {actions ? <div className="page-header-actions">{actions}</div> : null}
@@ -21,14 +22,19 @@ export default function PageHeader({ title, subtitle = null, actions = null, bre
 }
 
 /** A titled card, the unit every view is built from. */
-export function Card({ title = null, kicker = null, actions = null, help = null, children, className = '' }) {
+export function Card({ title = null, kicker = null, actions = null, help = null, titleId = undefined, children, className = '' }) {
   return (
     <section className={`card${className ? ` ${className}` : ''}`}>
       {title || actions || kicker ? (
         <div className="card-header">
           <div>
             {kicker ? <div className="card-kicker">{kicker}</div> : null}
-            {title ? <h2 className="card-title">{title}</h2> : null}
+            {title ? (
+              // With an ID the heading can take focus, for when the row that held it is gone.
+              <h2 className="card-title" id={titleId} tabIndex={titleId ? -1 : undefined}>
+                {title}
+              </h2>
+            ) : null}
             {help ? <p className="card-help">{help}</p> : null}
           </div>
           {actions ? <div className="card-actions">{actions}</div> : null}

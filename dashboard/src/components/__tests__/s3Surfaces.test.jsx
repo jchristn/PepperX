@@ -280,7 +280,7 @@ describe('upload dialog (S23.2)', () => {
 
     fireEvent.change(screen.getAllByLabelText('Name').at(-1), { target: { value: 'owner' } });
     fireEvent.change(screen.getAllByLabelText('Value').at(-1), { target: { value: 'a long value' } });
-    expect(screen.getByText('User metadata is 17 bytes; this node allows 10.')).toBeInTheDocument();
+    expect(screen.getByText('User metadata is 17 bytes; this controller allows 10.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Upload object' })).toBeDisabled();
     expect(client.writeObject).not.toHaveBeenCalled();
   });

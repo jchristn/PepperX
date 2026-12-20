@@ -1,18 +1,18 @@
 # PepperX Dashboard
 
-An administrative console for operating a PepperX node in either mode (Durable or Memory):
+An administrative console for operating a PepperX controller in either mode (Durable or Memory):
 containers and objects with a viewer and editor for every data type, a command console, the Query
 Engine, backups, cross-container metadata search, capacity, memory, and cluster health, request
-history, and an API explorer. Version 0.4.0, alpha.
+history, and an API explorer. Version 0.5.0, alpha.
 
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:3000
 ```
 
-The dashboard is a static single-page app. It talks to a node directly from the browser and has no
-backend of its own. The node address is entered on the connect screen at runtime, not baked in at
-build time, so one build can point at any node.
+The dashboard is a static single-page app. It talks to a controller directly from the browser and has no
+backend of its own. The controller address is entered on the connect screen at runtime, not baked in at
+build time, so one build can point at any controller.
 
 ---
 
@@ -27,6 +27,7 @@ src/
     components.css    Component styles. Every value comes from a token.
   context/
     AppContext.jsx    Endpoint, client, theme, locale, health polling, toasts.
+    SettingsScope.jsx Where the settings page saves: every controller, or the one that answers.
   hooks/
     useFormatters.js  Locale-bound formatting helpers.
     useAsync.js       Request state with a stale-response guard.
@@ -41,6 +42,7 @@ src/
     snippets.js       Client snippets for the Connect page.
     storageSettings.js The Settings Storage fields: live or restart, validation, partial update.
     scripts.js        Lua script calls, and the Settings fields for scripts.
+    clusterSettings.js Settings with one value for all controllers: names, values, and what became of a change.
   i18n/
     index.js          i18next init, imported before first paint.
     localeRegistry.js Supported locales, normalization, document lang/dir.
@@ -80,13 +82,14 @@ history) have a checkbox column with a select-all for the page, a bar with the c
 and "Clear selection", a confirmation that names the count, and a list of the rows that could not be
 deleted and why (they stay selected).
 
-**Related pages are tabs, not sidebar entries.** The sidebar has five entries: Home, Data, Analytics,
-API Explorer, and Node. Data (`/data/<tab>`) holds Containers, Objects, Uploads, Search, Query, and
-Backups; Node (`/node/<tab>`) holds Capacity, Connect, and Settings. Each tab is a link with its own
-URL (`SectionTabs.jsx`), so back, forward, and bookmarks land on it; `/data` and `/node` open the
-first tab. The old top-level URLs (`/containers`, `/containers/:container`, `/capacity`,
-`/settings#analytics-settings`, ...) redirect to their tabs and keep the query string and hash. A new
-page joins a section in `utils/navigation.js` rather than adding a sidebar entry.
+**Related pages are tabs, not sidebar entries.** The sidebar has seven entries: Home, Data, Analytics,
+API Explorer, Cluster, Storage, and Controller. Data (`/data/<tab>`) holds Containers, Objects, Uploads, Search,
+Query, and Backups; Storage (`/storage/<tab>`) holds Overview, Volumes, Policies, Jobs, and Rebalance; Controller
+(`/node/<tab>`) holds Capacity, Connect, and Settings. Each tab is a link with its own URL
+(`SectionTabs.jsx`), so back, forward, and bookmarks land on it; the section URL opens the first tab. The
+old top-level URLs (`/containers`, `/containers/:container`, `/capacity`, `/settings#analytics-settings`,
+...) redirect to their tabs and keep the query string and hash. A new page joins a section in
+`utils/navigation.js` rather than adding a sidebar entry.
 
 **Row menus are portaled.** `ActionMenu` renders into `document.body` with fixed positioning to
 escape the table's `overflow: auto` wrapper. The same applies to `Modal` and the toast host.
@@ -108,7 +111,7 @@ because label width varies widely across locales.
 
 The range control is `components/TimeRangeControl.jsx`, an `aria-pressed` button group inside
 `role="group"`: last hour, day, week, or month everywhere, and "Last 90 days" on Analytics.
-`ActivityChart` renders it by default (`showRangeControl`), so Home keeps the four presets (a node keeps
+`ActivityChart` renders it by default (`showRangeControl`), so Home keeps the four presets (a controller keeps
 30 days of request history by default); the Analytics page turns it off and puts one control in its
 toolbar instead.
 
@@ -117,9 +120,9 @@ toolbar instead.
 ## Analytics
 
 The Analytics page, `/analytics/:tab` (`views/AnalyticsView.jsx`) in the Observability group of the
-sidebar, charts the node's built-in analytics: requests, errors, latency (time to first byte and
+sidebar, charts the controller's built-in analytics: requests, errors, latency (time to first byte and
 total), throughput, connections, capacity, keyspace counters, and hot spots, over the last hour, day,
-week, month, or 90 days. The node's `range` stops at `month`, so "Last 90 days" is sent as `fromUtc`,
+week, month, or 90 days. The controller's `range` stops at `month`, so "Last 90 days" is sent as `fromUtc`,
 `toUtc`, and `bucketMinutes=360` (the six-hour tier keeps 90 days). It reads only the rollups of Phase M25 from `GET /v1.0/admin/analytics/{series,
 breakdown,histogram,gauges,live,slow-requests,top-keys,catalog}` through `ApiClient.analytics*()`
 methods, one per route, with the field names of the M25.6 contract; the catalog fills the filters.
@@ -139,7 +142,7 @@ aria-labelledby>`) is labelled by that heading. Only the active panel mounts, an
 
 **One toolbar, outside every chart.** The layout is header, toolbar, panel. The toolbar is one
 wrapping row: the view selector, the range control, the custom window chip, the TTFB/Total switch on
-Latency, the protocol, operation, container, and node (Durable only) filters filled from `/catalog`,
+Latency, the protocol, operation, container, and controller (Durable only) filters filled from `/catalog`,
 auto refresh (key `analytics`, default 30 s, skipping a tick while a load is running), and a refresh
 button. A filter that is set is outlined and shows as a removable chip under the row, with "Clear
 filters". Every chart on a view reads its window and filters from the toolbar through
@@ -157,17 +160,14 @@ narrow says so in a note ("Not narrowed by Protocol: ..."). Connection gauges ca
 dimension, so the Connections view narrows them to the chosen protocols itself. Hide 404 on Error rates
 sends `excludeStatus=404`, so chart, tiles, and table agree.
 
-**Not kept per container.** With the container filter set, the charts that need figures the node keeps
-node-wide only (RESP command families, the "by API" tables, the size and first-byte histograms, the
+**Not kept per container.** With the container filter set, the charts that need figures the controller keeps
+controller-wide only (RESP command families, the "by API" tables, the size and first-byte histograms, the
 status code, error kind, and client tables, and the "hide 404" toggle) say "Not kept per container"
-without asking the node, and every other chart on the tab loads. A `403` shows "Not available for your
+without asking the controller, and every other chart on the tab loads. A `403` shows "Not available for your
 role" rather than an error banner.
 
-**Disk per node.** On Capacity (Durable), "Disk used and free" shows one node or, under "All nodes"
-(the default), the per-bucket sum of used and of free over every node, with a note that nodes sharing
-a volume count it once each. Its node selector writes the same `node` URL parameter as the toolbar's
-Node filter, so the two can never disagree; nodes that are not live are marked. Memory mode shows the
-chart's not-applicable state and no selector.
+**Disk.** On Capacity (Durable), "Disk used and free" is one series for the cluster: what clients can store over all storage
+nodes. The Controller filter does not change it. Memory mode shows the chart's not-applicable state.
 
 **Charts.** Hand-drawn SVG, no chart dependency: `StackedBarChart`, `MultiLineChart` (percentile
 lines and a dashed average, gaps for missing readings, optional limit line), `HistogramChart` (log
@@ -181,8 +181,8 @@ that width as its coordinate space, so labels keep their size on a phone and no 
 **ChartFrame.** Every chart sits in `components/analytics/ChartFrame.jsx`: a `<figure>` with title,
 legend, a `<figcaption>` summary sentence built from the data, a "Show data table" toggle, a share
 menu, and the states: loading, error with retry, no data in the window, analytics disabled (with a link to
-Settings), not applicable in this mode, partial (`Partial: true`), and not available on this node (the
-node answers 404 for the analytics routes, for example a build without them). Gaps (`SampleCount: 0`)
+Settings), not applicable in this mode, partial (`Partial: true`), and not available on this controller (the
+controller answers 404 for the analytics routes, for example a build without them). Gaps (`SampleCount: 0`)
 are drawn as gaps, never as zeros.
 
 **Share menu.** Each frame's header has a share button (`components/analytics/ShareMenu.jsx`,
@@ -202,7 +202,7 @@ intervals, retention per tier, the Memory-mode limit, slow requests, key and cli
 through the flat `Analytics*` fields of `PUT /v1.0/admin/settings`, and a typed-confirmation reset
 (`DELETE /v1.0/admin/analytics?confirm=true`).
 
-**Mock mode (development only).** Until a node serves the analytics routes, a development build can
+**Mock mode (development only).** Until a controller serves the analytics routes, a development build can
 answer them itself from `utils/analyticsMock.js`, shaped exactly like the contract:
 
 ```bash
@@ -211,11 +211,42 @@ localStorage.setItem('pepperx.analyticsMock', 'data')   # data, empty, disabled,
 ```
 
 `?analyticsMock=data` in the URL works too, and `localStorage.setItem('pepperx.analyticsMockMode',
-'Durable')` makes it answer as a three-node Durable cluster (one node not live) on a Memory node. The
+'Durable')` makes it answer as a three-controller Durable cluster (one controller not live) on a Memory controller. The
 mock applies every filter before aggregating, exactly as the server will (groups restricted to the
 chosen protocols, totals and percentiles recomputed, `excludeStatus`, a 400 for `protocol` on gauges).
 The page shows a "Mock data" badge while it is on. The production build compiles the check to `null`
-and never bundles the mock. Everything else (request history, Settings) still talks to the node.
+and never bundles the mock. Everything else (request history, Settings) still talks to the controller.
+
+---
+
+## Cluster and Storage
+
+The controllers, the storage nodes, and the protection of stored data. The design is
+[`design/storage/UX.md`](../design/storage/UX.md). Route inventory:
+
+| Route | View | Reads | Changes |
+|---|---|---|---|
+| `/cluster` | `ClusterView` | `admin/cluster`, `storage/nodes`, `storage/health`, `storage/jobs` | drain, cancel drain, return to service, retire a storage node |
+| `/cluster/storage-nodes/:id` | `StorageNodeView` | `storage/nodes/{id}`, `storage/volumes`, `storage/jobs` | the same, and for its volumes |
+| `/storage/overview` | `StorageOverviewView` | `storage/health`, `storage/nodes`, `storage/policies`, `storage/orphans` | delete files without a record |
+| `/storage/volumes` | `VolumesView` | `storage/volumes` | drain, cancel drain, return to service, retire a volume |
+| `/storage/policies` (`?edit=ID`) | `PoliciesView` | `storage/policies` | create, edit, make default, delete, re-protect |
+| `/storage/jobs` (`?job=ID`) | `StorageJobsView` | `storage/jobs` | retry, cancel |
+| `/storage/rebalance` | `RebalanceView` | `storage/rebalance/plans` | new dry run |
+| `/storage/rebalance/:id` | `RebalancePlanView` | the plan and its moves | execute, pause, resume, cancel, discard, retry |
+
+Home has a banner and lines under Needs attention, Containers has the protection of a container, Capacity has
+the space left and used on disk, and Settings has the Storage nodes card.
+
+- **The rules are in `utils/storage.js`**, without React: names, what may be done in which state, what a policy
+  survives, and how a refusal reads. A refusal is translated from its `Error` and `Context`; the English
+  message of the server is the fallback.
+- **The server decides.** A dialog sends the request and shows the 409 inside, and stays open. Retiring with
+  data loss takes a second, typed confirmation that carries the numbers of the first answer.
+- **`useLive` keeps the last good answer** when a later load fails, with its age in a banner, and polls every
+  5 seconds while work is in progress and no dialog is open. Health that could not be loaded reads "Cannot
+  tell", never healthy.
+- **Memory mode shows the same pages read-only**: no create buttons, and the menu entries say why they are off.
 
 ---
 
@@ -236,12 +267,12 @@ npm test          # component, formatter, and Analytics tests
 npm run lint
 ```
 
-Set `PEPPERX_ANALYTICS_MOCK=data` for the sweeps to cover the Analytics tabs against a node that does
+Set `PEPPERX_ANALYTICS_MOCK=data` for the sweeps to cover the Analytics tabs against a controller that does
 not serve the analytics routes yet (see [`qa/README.md`](qa/README.md)).
 
 The Playwright sweeps in [`qa/`](qa/) catch what unit tests cannot: layout that breaks at a
 particular width, a theme that renders unreadable text, a locale that overflows its container. They
-need a running node and dev server:
+need a running controller and dev server:
 
 ```bash
 npm install --no-save playwright
@@ -273,12 +304,12 @@ for a working configuration.
 
 ## Per-container caching
 
-Each container has an in-memory read cache for strings in Durable mode (a Memory-mode node has no
+Each container has an in-memory read cache for strings in Durable mode (a Memory-mode controller has no
 cache, and the panel says so), configured from the Containers view. The create
 modal exposes a Caching section that mirrors the server's defaults (enabled, LRU, 1,000 objects, a
 256 MiB memory cap, evict 10, and a 1 MiB per-object ceiling); leaving it on creates the container
 exactly as the server would by default. The container detail modal reads the live settings and
-per-node statistics through `ApiClient.containerCache(name)` (hit rate, cached-object count, cache
+per-controller statistics through `ApiClient.containerCache(name)` (hit rate, cached-object count, cache
 memory, hits, misses, and evictions), and its edit mode saves changes via
 `ApiClient.updateContainerCache(name, settings)` and refreshes the displayed stats. A memory cap or
 per-object ceiling of `0` means no limit. All labels live under the `cache.*` translation keys.
@@ -287,13 +318,13 @@ per-object ceiling of `0` means no limit. All labels live under the `cache.*` tr
 
 A container can be addressed over the RESP protocol by an explicit database index: a Redis client
 that issues `SELECT n` with a container's assigned index reaches that container instead of the
-default `resp{n}`. The index is unique across all containers and must fall within the node's
+default `resp{n}`. The index is unique across all containers and must fall within the controller's
 `Resp.DatabaseCount` (16 by default) to be reachable. The Containers view exposes this in both the
 create modal (an optional field, blank means unset) and the container detail modal, read in
 view mode ("Not set" when unassigned) and editable in edit mode, where clearing the field releases
 the index. Edits save through `ApiClient.updateContainerRespIndex(name, index)` (`null` to clear); a
 `409` means the index is already claimed by another container and a `400` means it was negative. The
-dashboard validates only that the value is a whole number `>= 0`; it does not know the node's
+dashboard validates only that the value is a whole number `>= 0`; it does not know the controller's
 `DatabaseCount`, so the upper bound is left to the server. All strings live under the `resp.*`
 translation keys.
 
@@ -357,7 +388,7 @@ falls back to an em dash rather than surfacing an error when statistics are unav
 
 ## Data types and modes
 
-The console follows the node's mode, read from `GET /` (`Mode`, through `useApp().mode`).
+The console follows the controller's mode, read from `GET /` (`Mode`, through `useApp().mode`).
 
 - **Memory mode** shows a banner on every page that cannot be dismissed (`ModeBanner`). Home and
   Capacity show memory used against the limit with marks at 50, 80, and 95 percent (`MemoryGauge`),
@@ -380,7 +411,7 @@ client-side and lists each problem by JSON path, as the server does. The **Conso
 through `POST /containers/{c}/command`, bound to the open key or free-standing, with history.
 
 **Query** (`/data/query`) lists a container's search indexes, shows `FT.INFO`, and runs `FT.SEARCH` and
-`FT.AGGREGATE` built from forms (`utils/search.js`). On a node without the Query Engine it explains
+`FT.AGGREGATE` built from forms (`utils/search.js`). On a controller without the Query Engine it explains
 that search is unavailable instead of showing raw errors. **Connect** (`/node/clients`) explains the
 mode and shows client snippets for redis-cli, Python, Node.js, C#, and curl (`utils/snippets.js`).
 
@@ -391,6 +422,17 @@ next start; after saving, the server's `AppliedLive` and `RestartRequired` lists
 change needs the target mode typed. Value-type helpers (geohash decoding, notification flags,
 envelope validation, the command tokenizer, reply parsers) live in `utils/valueTypes.js`, with tests
 in `components/__tests__/datatypes*.test.*`.
+
+In Durable mode the first card of **Settings** says where changes go: to all controllers
+(`PUT /v1.0/admin/settings?scope=cluster`) or to this one. All is the default when more than one controller is
+live; the choice is not kept. The card lists what is set for all with the state of each controller
+(`GET /v1.0/admin/settings/cluster`) and releases a setting (`DELETE /v1.0/admin/settings/cluster/{name}`). It can
+also hand a value of this controller to all, because a form sends only what was edited.
+Sections save with `useSettingsScope().save`, use `ScopedField` and `useLockProps` for their fields, and show the result
+with `ScopeOutcome` (`components/SettingsScope.jsx`). A new section that saves settings does the same, and adds its
+fields to `utils/clusterSettings.js` so that the list can name them. The mode, the JSON editor, and the restart
+are for one controller. How often and how fast separate storage nodes check their data shows only for all
+controllers. Tests: `components/__tests__/settingsScope.test.jsx`.
 
 ## Known gaps
 

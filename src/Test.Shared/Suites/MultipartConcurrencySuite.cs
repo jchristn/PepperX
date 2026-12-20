@@ -142,8 +142,8 @@ namespace Test.Shared.Suites
                 string root = StorageTestHelper.NewRoot();
                 try
                 {
-                    ServiceStack node1 = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, "node1", ct).ConfigureAwait(false);
-                    ServiceStack node2 = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, "node2", ct).ConfigureAwait(false);
+                    using ServiceStack node1 = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, "node1", ct).ConfigureAwait(false);
+                    using ServiceStack node2 = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, "node2", ct).ConfigureAwait(false);
                     await body(driver, node1, node2, ct).ConfigureAwait(false);
                 }
                 finally

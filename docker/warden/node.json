@@ -17,9 +17,13 @@
     "MaxPoolSize": 100
   },
   "Storage": {
-    "Driver": "Disk",
-    "Disk": {
-      "RootDirectory": "./data/extents"
+    "Driver": "Distributed",
+    "Distributed": {
+      "Seeds": [
+        "storage-1",
+        "storage-2",
+        "storage-3"
+      ]
     },
     "VerifyChecksumOnRead": false,
     "MaxObjectBytes": 5368709120,

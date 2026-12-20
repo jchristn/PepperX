@@ -131,6 +131,11 @@ namespace PepperX.Warden.Core.Database.Mysql.Queries
         public const string Purge3 = "DELETE FROM requestnonces WHERE tenantguid = @guid";
 
         /// <summary>
+        /// Purge step 4: protection policies published to the tenant.
+        /// </summary>
+        public const string Purge4 = "DELETE FROM protectionpolicypublications WHERE tenantguid = @guid";
+
+        /// <summary>
         /// Paging clause for enumerations.
         /// </summary>
         public const string Paging = "LIMIT @take OFFSET @skip";

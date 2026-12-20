@@ -1,0 +1,272 @@
+{
+  "Description": "Settings for the whole cluster: the request and the answer of each SDK method, and the errors. Controller nod_5 has a state that no SDK knows. The C#, JavaScript, and Python unit tests all run it.",
+  "Update": {
+    "Method": "PUT",
+    "Path": "/v1.0/admin/settings?scope=cluster",
+    "Body": {
+      "LogMinimumSeverity": "Info",
+      "DistributedRepairConcurrency": 8
+    },
+    "StatusCode": 200,
+    "Response": {
+      "Mode": "Durable",
+      "LogMinimumSeverity": "Info",
+      "Distributed": {
+        "RepairConcurrency": 8
+      },
+      "AppliedLive": [
+        "Logging.MinimumSeverity",
+        "Storage.Distributed.RepairConcurrency"
+      ],
+      "RestartRequired": [],
+      "Warnings": [],
+      "SetForCluster": [
+        "AnalyticsExcludePaths",
+        "DistributedRepairConcurrency",
+        "LogMinimumSeverity",
+        "MemoryMaxMemoryBytes",
+        "VerifyChecksumOnRead"
+      ],
+      "Cluster": {
+        "Revision": 7,
+        "Settings": {
+          "AnalyticsExcludePaths": [
+            "/a",
+            "/b"
+          ],
+          "DistributedRepairConcurrency": 8,
+          "LogMinimumSeverity": "Info",
+          "MemoryMaxMemoryBytes": 1073741824,
+          "VerifyChecksumOnRead": false
+        },
+        "UpdatedUtc": "2026-12-19T10:15:00Z",
+        "UpdatedBy": "nod_1",
+        "Controllers": [
+          {
+            "NodeId": "nod_1",
+            "Hostname": "controller-1",
+            "State": "Applied",
+            "RestartRequired": [
+              "RequestHistory.RetentionDays"
+            ]
+          },
+          {
+            "NodeId": "nod_2",
+            "Hostname": "controller-2",
+            "State": "Pending",
+            "RestartRequired": []
+          },
+          {
+            "NodeId": "nod_3",
+            "Hostname": "controller-3",
+            "State": "Failed",
+            "RestartRequired": [],
+            "Error": "DistributedRepairConcurrency: 8 is out of range."
+          },
+          {
+            "NodeId": "nod_4",
+            "Hostname": "controller-4",
+            "State": "Offline",
+            "RestartRequired": []
+          },
+          {
+            "NodeId": "nod_5",
+            "Hostname": "controller-5",
+            "State": "Rehearsing",
+            "RestartRequired": []
+          }
+        ],
+        "StorageNodes": [
+          {
+            "StorageNodeId": "stn_1",
+            "Hostname": "storage-1",
+            "State": "Applied"
+          },
+          {
+            "StorageNodeId": "stn_2",
+            "Hostname": "storage-2",
+            "State": "Failed",
+            "Error": "It does not answer."
+          }
+        ]
+      }
+    }
+  },
+  "Read": {
+    "Method": "GET",
+    "Path": "/v1.0/admin/settings/cluster",
+    "StatusCode": 200,
+    "Response": {
+      "Revision": 7,
+      "Settings": {
+        "AnalyticsExcludePaths": [
+          "/a",
+          "/b"
+        ],
+        "DistributedRepairConcurrency": 8,
+        "LogMinimumSeverity": "Info",
+        "MemoryMaxMemoryBytes": 1073741824,
+        "VerifyChecksumOnRead": false
+      },
+      "UpdatedUtc": "2026-12-19T10:15:00Z",
+      "UpdatedBy": "nod_1",
+      "Controllers": [
+        {
+          "NodeId": "nod_1",
+          "Hostname": "controller-1",
+          "State": "Applied",
+          "RestartRequired": [
+            "RequestHistory.RetentionDays"
+          ]
+        },
+        {
+          "NodeId": "nod_2",
+          "Hostname": "controller-2",
+          "State": "Pending",
+          "RestartRequired": []
+        },
+        {
+          "NodeId": "nod_3",
+          "Hostname": "controller-3",
+          "State": "Failed",
+          "RestartRequired": [],
+          "Error": "DistributedRepairConcurrency: 8 is out of range."
+        },
+        {
+          "NodeId": "nod_4",
+          "Hostname": "controller-4",
+          "State": "Offline",
+          "RestartRequired": []
+        },
+        {
+          "NodeId": "nod_5",
+          "Hostname": "controller-5",
+          "State": "Rehearsing",
+          "RestartRequired": []
+        }
+      ],
+      "StorageNodes": [
+        {
+          "StorageNodeId": "stn_1",
+          "Hostname": "storage-1",
+          "State": "Applied"
+        },
+        {
+          "StorageNodeId": "stn_2",
+          "Hostname": "storage-2",
+          "State": "Failed",
+          "Error": "It does not answer."
+        }
+      ]
+    }
+  },
+  "ReadNothingSet": {
+    "Method": "GET",
+    "Path": "/v1.0/admin/settings/cluster",
+    "StatusCode": 200,
+    "Response": {
+      "Revision": 0,
+      "Settings": {},
+      "Controllers": [
+        {
+          "NodeId": "nod_1",
+          "Hostname": "controller-1",
+          "State": "Applied",
+          "RestartRequired": []
+        }
+      ],
+      "StorageNodes": []
+    }
+  },
+  "Release": {
+    "Method": "DELETE",
+    "Path": "/v1.0/admin/settings/cluster/DistributedRepairConcurrency",
+    "Name": "DistributedRepairConcurrency",
+    "StatusCode": 200,
+    "Response": {
+      "Revision": 8,
+      "Settings": {
+        "LogMinimumSeverity": "Info"
+      },
+      "UpdatedUtc": "2026-12-19T10:15:00Z",
+      "UpdatedBy": "nod_1",
+      "Controllers": [
+        {
+          "NodeId": "nod_1",
+          "Hostname": "controller-1",
+          "State": "Applied",
+          "RestartRequired": [
+            "RequestHistory.RetentionDays"
+          ]
+        },
+        {
+          "NodeId": "nod_2",
+          "Hostname": "controller-2",
+          "State": "Pending",
+          "RestartRequired": []
+        },
+        {
+          "NodeId": "nod_3",
+          "Hostname": "controller-3",
+          "State": "Failed",
+          "RestartRequired": [],
+          "Error": "DistributedRepairConcurrency: 8 is out of range."
+        },
+        {
+          "NodeId": "nod_4",
+          "Hostname": "controller-4",
+          "State": "Offline",
+          "RestartRequired": []
+        },
+        {
+          "NodeId": "nod_5",
+          "Hostname": "controller-5",
+          "State": "Rehearsing",
+          "RestartRequired": []
+        }
+      ],
+      "StorageNodes": [
+        {
+          "StorageNodeId": "stn_1",
+          "Hostname": "storage-1",
+          "State": "Applied"
+        },
+        {
+          "StorageNodeId": "stn_2",
+          "Hostname": "storage-2",
+          "State": "Failed",
+          "Error": "It does not answer."
+        }
+      ]
+    }
+  },
+  "ReleaseNotSet": {
+    "Method": "DELETE",
+    "Path": "/v1.0/admin/settings/cluster/LogMinimumSeverity",
+    "Name": "LogMinimumSeverity",
+    "StatusCode": 404,
+    "Response": {
+      "Error": "NotFound",
+      "Message": "'LogMinimumSeverity' is not set for the whole cluster. GET /v1.0/admin/settings/cluster lists what is.",
+      "StatusCode": 404
+    }
+  },
+  "LocalConflict": {
+    "Method": "PUT",
+    "Path": "/v1.0/admin/settings",
+    "StatusCode": 409,
+    "Response": {
+      "Error": "Conflict",
+      "Message": "DistributedRepairConcurrency is set for the whole cluster. Change it for every controller with PUT /v1.0/admin/settings?scope=cluster, or first release it with DELETE /v1.0/admin/settings/cluster/DistributedRepairConcurrency.",
+      "StatusCode": 409
+    }
+  },
+  "MemoryMode": {
+    "StatusCode": 409,
+    "Response": {
+      "Error": "NotSupportedInMode",
+      "Message": "Settings for the whole cluster are not supported in Memory mode: such a server works alone. Leave out scope=cluster.",
+      "StatusCode": 409
+    }
+  }
+}
