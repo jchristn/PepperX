@@ -1,8 +1,11 @@
 namespace PepperX.Core.Requests
 {
+    using System.Text.Json.Serialization;
+
     /// <summary>
     /// Which files without a database row to delete.
     /// </summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class OrphanPurgeRequest
     {
         /// <summary>

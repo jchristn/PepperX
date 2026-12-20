@@ -36,8 +36,8 @@ namespace PepperX.StorageNode.Core.Format
         /// <exception cref="IOException">The stream failed or ended early.</exception>
         internal async Task ReadAsync(CancellationToken token)
         {
-            await _Stream.ReadExactlyAsync(_Prefix.AsMemory(), token).ConfigureAwait(false);
             Number++;
+            await FillAsync(_Prefix.AsMemory(), token).ConfigureAwait(false);
             Type = (ShardFrameTypeEnum)_Prefix[0];
             int length = BinaryPrimitives.ReadInt32BigEndian(_Prefix.AsSpan(1));
             Crc = BinaryPrimitives.ReadUInt32BigEndian(_Prefix.AsSpan(5));
@@ -49,7 +49,7 @@ namespace PepperX.StorageNode.Core.Format
                 _Buffer = ArrayPool<byte>.Shared.Rent(length);
             }
             _Length = length;
-            if (length > 0) await _Stream.ReadExactlyAsync(_Buffer.AsMemory(0, length), token).ConfigureAwait(false);
+            if (length > 0) await FillAsync(_Buffer.AsMemory(0, length), token).ConfigureAwait(false);
             if (Type != ShardFrameTypeEnum.Data && Crc32C.Compute(_Buffer.AsSpan(0, length)) != Crc) throw Invalid("its content does not match its CRC32C");
         }
 
@@ -67,6 +67,18 @@ namespace PepperX.StorageNode.Core.Format
         public void Dispose()
         {
             Return();
+        }
+
+        private async Task FillAsync(Memory<byte> target, CancellationToken token)
+        {
+            try
+            {
+                await _Stream.ReadExactlyAsync(target, token).ConfigureAwait(false);
+            }
+            catch (EndOfStreamException)
+            {
+                throw Invalid("the body ends before it does");
+            }
         }
 
         private void Return()

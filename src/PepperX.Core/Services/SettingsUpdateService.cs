@@ -267,6 +267,8 @@ namespace PepperX.Core.Services
             if (down <= suspect && (u.DistributedStorageNodeSuspectAfterSeconds.HasValue || u.DistributedStorageNodeDownAfterSeconds.HasValue))
                 Fail(u.DistributedStorageNodeDownAfterSeconds.HasValue ? "DistributedStorageNodeDownAfterSeconds" : "DistributedStorageNodeSuspectAfterSeconds", "a storage node must be Down later (" + down + " seconds) than Suspect (" + suspect + " seconds)");
             if (u.DistributedSeeds == null) return;
+            if (u.DistributedSeeds.Count == 0 && _RunningWithSeeds)
+                Fail("DistributedSeeds", "cannot be emptied while this controller uses separate storage nodes, because it would not start again. Name at least one of them");
             foreach (string seed in u.DistributedSeeds)
             {
                 try

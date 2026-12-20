@@ -628,6 +628,9 @@ namespace PepperX.Server
                 Warn("Memory mode: Cluster.DeleteCoordinationMode forced to Local (a Memory-mode node has no peers)");
             }
 
+            if (_Settings.Storage.Distributed.Seeds.Count > 0)
+                Warn("Memory mode: Storage.Distributed.Seeds is ignored (a Memory-mode node keeps its data in its own memory)");
+
             if (_Settings.Notifications.ClusterFanout)
             {
                 _Settings.Notifications.ClusterFanout = false;

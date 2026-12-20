@@ -679,7 +679,7 @@ if plan.state is RebalancePlanState.READY and plan.total_moves > 0:
 ```
 
 Two calls can lose data and need a confirmation: `retire_storage_node` and `retire_storage_volume` (`confirm_data_loss=True`) when
-shards on them were not rebuilt elsewhere, and `purge_orphan_shards` (`confirm=True`). Without it they raise
+shards on them were not rebuilt elsewhere, and `purge_orphan_shards(OrphanPurgeRequest(older_than_hours=48, confirm=True))`. Without it they raise
 `DataLossConfirmationRequiredError`. After a database restore, rehydrate before you purge.
 
 `read_...` methods return `None` and `delete_protection_policy` returns `False` for an ID that does not exist; the others raise.

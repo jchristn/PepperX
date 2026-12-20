@@ -107,7 +107,7 @@ namespace PepperX.Core.Services
             StorageJob job = await ReadAsync(id, token).ConfigureAwait(false);
             if (job.Kind == StorageJobKindEnum.Repair) throw new StorageStateConflictException("Job '" + id + "' is a repair and cannot be cancelled.");
             RequireTopLevel(job, "Cancel");
-            if (job.Kind == StorageJobKindEnum.Drain)
+            if (job.Kind == StorageJobKindEnum.Drain && (job.State == StorageJobStateEnum.Queued || job.State == StorageJobStateEnum.Running))
                 throw new StorageStateConflictException("Job '" + id + "' is a drain. Stop it with POST /v1.0/admin/storage/" + (job.VolumeId != null ? "volumes/" + job.VolumeId : "nodes/" + job.StorageNodeId) + "/undrain.");
             if (job.Kind == StorageJobKindEnum.Rebalance) throw new StorageStateConflictException("Job '" + id + "' belongs to rebalance plan '" + job.RebalancePlanId + "'. Pause or cancel the plan.");
             if (!await _Db.StorageJobs!.FinishAsync(id, StorageJobStateEnum.Cancelled, null, token).ConfigureAwait(false))
@@ -153,6 +153,8 @@ namespace PepperX.Core.Services
             OrphanShardTotals totals = await _Db.StorageAudit.CountOrphansAsync(storageNodeId, olderThan, token).ConfigureAwait(false);
             if (!request.Confirm)
             {
+                if (totals.Count == 0)
+                    throw new DataLossConfirmationRequiredException("There is nothing to delete: no file without a database row is older than " + request.OlderThanHours + " hours.", new Dictionary<string, object> { ["Files"] = 0L, ["Bytes"] = 0L });
                 throw new DataLossConfirmationRequiredException(totals.Count + " file(s) (" + totals.Bytes + " bytes) have no database row and would be deleted for good. If the database was restored from a backup, they may be data: " +
                     "run POST /v1.0/admin/rehydrate with Mode Repair first. Repeat with Confirm true to delete them.", new Dictionary<string, object> { ["Files"] = totals.Count, ["Bytes"] = totals.Bytes });
             }

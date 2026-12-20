@@ -4,6 +4,7 @@ namespace PepperX.StorageNode.Core.Services
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
+    using System.Text.Json;
     using PepperX.StorageNode.Core.Settings;
     using PepperX.StorageNode.Core.Volumes;
     using SyslogLogging;
@@ -37,10 +38,10 @@ namespace PepperX.StorageNode.Core.Services
                 {
                     labels[path] = DiskShardVolume.ReadLabel(path);
                 }
-                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                catch (Exception e) when (IsUnusable(e))
                 {
                     // One bad disk does not take the others with it. Controllers see that the volume is gone.
-                    if (paths.Count == 1) throw;
+                    if (paths.Count == 1) throw Unusable(volume.Path, e);
                     logging?.Error("[StorageNode] volume '" + volume.Path + "' cannot be read and is left out: " + e.Message);
                 }
             }
@@ -75,7 +76,14 @@ namespace PepperX.StorageNode.Core.Services
                     string path = Path.GetFullPath(volume.Path);
                     if (!labels.TryGetValue(path, out VolumeLabel? label)) continue;
                     label!.Volumes = all;
-                    opened.Add(DiskShardVolume.Open(path, volume.ReservedBytes, label));
+                    try
+                    {
+                        opened.Add(DiskShardVolume.Open(path, volume.ReservedBytes, label));
+                    }
+                    catch (Exception e) when (IsUnusable(e))
+                    {
+                        throw Unusable(volume.Path, e);
+                    }
                 }
                 return new StorageNodeVolumes(id, opened);
             }
@@ -84,6 +92,16 @@ namespace PepperX.StorageNode.Core.Services
                 foreach (IShardVolume volume in opened) volume.Dispose();
                 throw;
             }
+        }
+
+        private static bool IsUnusable(Exception e)
+        {
+            return e is IOException || e is UnauthorizedAccessException || e is InvalidDataException || e is JsonException;
+        }
+
+        private static InvalidOperationException Unusable(string path, Exception e)
+        {
+            return new InvalidOperationException("Volume '" + path + "' cannot be used: " + e.Message + " Check the path in Volumes (PEPPERX_STORAGE_NODE_VOLUMES), its permissions, and its " + DiskShardVolume.LabelFile + ".", e);
         }
     }
 }

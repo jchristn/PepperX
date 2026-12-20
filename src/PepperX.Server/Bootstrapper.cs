@@ -1,7 +1,9 @@
 namespace PepperX.Server
 {
     using System;
+    using System.Data.Common;
     using System.IO;
+    using System.Net.Sockets;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core;
@@ -108,9 +110,18 @@ namespace PepperX.Server
                     await server.RunAsync(cts.Token).ConfigureAwait(false);
                     return 0;
                 }
+                catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException || ex is IOException || ex is PepperXException || ex is DbException || ex is SocketException)
+                {
+                    // These say what is wrong. The stack trace is of use only to a developer.
+                    logging.Error("[Bootstrapper] stopped: " + ex.Message);
+                    logging.Debug("[Bootstrapper] " + ex);
+                    Console.Error.WriteLine("PepperX stopped: " + ex.Message);
+                    return 1;
+                }
                 catch (Exception ex)
                 {
                     logging.Error("[Bootstrapper] fatal error: " + ex.ToString());
+                    Console.Error.WriteLine("PepperX stopped: " + ex.Message);
                     return 1;
                 }
                 finally

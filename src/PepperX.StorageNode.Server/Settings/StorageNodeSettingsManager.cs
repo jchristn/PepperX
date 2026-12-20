@@ -126,9 +126,9 @@ namespace PepperX.StorageNode.Server.Settings
         {
             ArgumentNullException.ThrowIfNull(settings);
             if (!StorageRequestSigner.IsValidKey(settings.Auth.ClusterKey))
-                throw new InvalidDataException("Auth.ClusterKey must be 32 to 512 characters. Set it to the controllers' Storage.Distributed.ClusterKey (" + _Prefix + "CLUSTER_KEY).");
+                throw new InvalidDataException("Auth.ClusterKey must be 32 to 512 printable ASCII characters without spaces. Set it to the controllers' Storage.Distributed.ClusterKey (" + _Prefix + "CLUSTER_KEY).");
             if (!String.IsNullOrEmpty(settings.Auth.PreviousClusterKey) && !StorageRequestSigner.IsValidKey(settings.Auth.PreviousClusterKey))
-                throw new InvalidDataException("Auth.PreviousClusterKey must be 32 to 512 characters, or null when no key is being rotated.");
+                throw new InvalidDataException("Auth.PreviousClusterKey must be 32 to 512 printable ASCII characters without spaces, or null when no key is being rotated.");
             if (settings.Rest.Ssl && String.IsNullOrWhiteSpace(settings.Rest.PfxCertificateFile)) throw new InvalidDataException("Rest.Ssl is true, but Rest.PfxCertificateFile is not set.");
             if (settings.Rest.Ssl && !File.Exists(settings.Rest.PfxCertificateFile)) throw new InvalidDataException("Rest.Ssl is true, but Rest.PfxCertificateFile '" + settings.Rest.PfxCertificateFile + "' was not found.");
             if (settings.Memory.MaxMemoryBytes != 0 && (settings.Memory.MaxMemoryBytes < 16777216 || settings.Memory.MaxMemoryBytes > 1099511627776))

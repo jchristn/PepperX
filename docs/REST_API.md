@@ -1933,7 +1933,8 @@ from it would turn a configuration display into a credential leak.
 ### `PUT /v1.0/admin/settings`
 
 Apply a partial settings update and save it to the node's settings file. Every field is optional;
-only the ones supplied change.
+only the ones supplied change. A name that is neither below nor in the answer of `GET` is refused with `400`, so a misspelled
+setting is not taken for a success.
 
 ```bash
 curl -X PUT http://127.0.0.1:8000/v1.0/admin/settings \
@@ -2139,6 +2140,8 @@ Storage nodes hold the bytes of objects, as shards: copies, or the data and pari
 without separate storage nodes runs one inside its own process.
 
 In Memory mode every read below works and describes the one in-process storage node. Every change is `409 NotSupportedInMode`.
+
+Members and query parameters that these routes do not know are refused with `400`, and the message names the ones there are.
 
 | Route | Answers |
 |---|---|

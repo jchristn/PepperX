@@ -12,7 +12,7 @@ namespace PepperX.Core.Exceptions
         /// </summary>
         /// <param name="id">Identifier that was not found.</param>
         public RebalancePlanNotFoundException(string id)
-            : base(ApiErrorEnum.NotFound, 404, "Rebalance plan '" + id + "' was not found.")
+            : base(ApiErrorEnum.NotFound, 404, "Rebalance plan '" + id + "' was not found. GET /v1.0/admin/storage/rebalance/plans lists them.")
         {
         }
     }

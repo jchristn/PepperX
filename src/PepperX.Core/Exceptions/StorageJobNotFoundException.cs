@@ -12,7 +12,7 @@ namespace PepperX.Core.Exceptions
         /// </summary>
         /// <param name="id">Identifier that was not found.</param>
         public StorageJobNotFoundException(string id)
-            : base(ApiErrorEnum.NotFound, 404, "Storage job '" + id + "' was not found.")
+            : base(ApiErrorEnum.NotFound, 404, "Storage job '" + id + "' was not found. GET /v1.0/admin/storage/jobs lists them.")
         {
         }
     }

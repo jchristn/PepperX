@@ -1,10 +1,12 @@
 namespace PepperX.Core.Models
 {
+    using System.Text.Json.Serialization;
     using PepperX.Core.Enumeration;
 
     /// <summary>
     /// Which files without a row to list. Null filters match everything.
     /// </summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class OrphanShardQuery : EnumerationQuery
     {
         /// <summary>

@@ -6,7 +6,8 @@ the shipped documents alone, then provokes the documented errors and judges each
 ## Summary
 
 - **Every task can be completed from the documents**, with each client that was tried. The examples run as they are written.
-- **Findings:** 0 Blocker, 6 Major, 20 Minor. All are open.
+- **Findings:** 0 Blocker, 6 Major, 20 Minor. All Major and 15 Minor findings are fixed; see [Fixes](#fixes). The text below
+  describes what was found, before the fixes.
 - **Most messages are good.** The refusals of the storage administration API say what is wrong, with numbers, and what to do. The weak
   places are startup failures, misspelled names, and JSON values of the wrong type.
 - **Diagrams:** all 9 Mermaid blocks render. Services, ports, and volumes agree with the compose files, with one omission (DX-26).
@@ -256,3 +257,30 @@ and in the Warden diagram also the second Warden to the collector). The source h
 - `503 InventoryNotReady`, cancelling a reprotect or a plan while it runs, a second purge while one runs, and retiring a volume.
 - The converter for existing data, the OpenAPI document, and Warden.
 - The compose stacks were read, not started.
+
+## Fixes
+
+Made on the same day, and checked by the suites StorageAdmin, StorageNode, StorageCluster, and ModeSettings, and by starting processes with
+each fault.
+
+| Finding | Now |
+|---|---|
+| DX-01 | Unknown members and query parameters of the storage routes are `400` and the known ones are named. So are unknown settings, except names that `GET` answers. `PUT .../protection` needs a body, and a WebSocket message needs `Operation` |
+| DX-02 | One line that names the volume, the port, or the certificate with its setting, and code 2 |
+| DX-03 | One line with the file, the path in it, and the line; code 2. It does not list the values that are allowed |
+| DX-04 | A volume without a label is reported first when the database has extents, and the text names both possible causes |
+| DX-05 | `LastError` is the latest reason. The check also showed that a storage node attached directly lost its reason; fixed too |
+| DX-06 | A policy that needs storage nodes in RAM can be created. It is checked when it becomes the default and when a container gets it |
+| DX-07, DX-10, DX-11, DX-12, DX-13, DX-16, DX-17, DX-18 | As proposed |
+| DX-09 | One line on standard error. The stack trace is logged at debug level for failures that explain themselves. The CA file is named with its setting |
+| DX-20 | A warning in the log |
+| DX-21 | Emptying `DistributedSeeds` is refused while separate storage nodes are in use. The answer for `DistributedScrubIntervalHours` is unchanged |
+| DX-22, DX-23, DX-25, DX-26 | Documented |
+
+Open, all Minor:
+
+- **DX-08.** Storage nodes do not check bytes after the end frame, or the sizes in the head. Only a controller with the cluster key can send them.
+- **DX-14.** The JSON encoder belongs to the serialization library that all responses use.
+- **DX-15.** Older than this work. `docs/MCP_API.md` explains it.
+- **DX-19.** Settings files are not checked for misspelled names or for values that are moved into range.
+- **DX-24.** The storage layer does not know the key of the object it reads, so the message would have to be completed above it.

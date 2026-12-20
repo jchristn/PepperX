@@ -1,8 +1,10 @@
 namespace PepperX.Server.Api
 {
     using System;
+    using System.Collections.Generic;
     using System.Collections.Specialized;
     using System.Globalization;
+    using System.Linq;
     using System.Reflection;
     using PepperX.Core.Enumeration;
 
@@ -11,6 +13,14 @@ namespace PepperX.Server.Api
     /// </summary>
     public static class StorageQueryReader
     {
+        private static readonly string[] _Listed = new string[] { "maxResults", "skip", "continuationToken", "ordering", "createdAfterUtc", "createdBeforeUtc" };
+
+        // Every name that EnumerationQuery reads. Those that do not apply to a list are refused by it, with a text of its own.
+        private static readonly HashSet<string> _Common = new HashSet<string>(_Listed, StringComparer.OrdinalIgnoreCase)
+        {
+            "max", "limit", "offset", "token", "order", "after", "before", "prefix", "suffix", "labels", "tags", "caseInsensitive", "containers", "names", "valueTypes", "keyAfter", "keyAtOrAfter"
+        };
+
         /// <summary>
         /// Read a query.
         /// </summary>
@@ -21,8 +31,14 @@ namespace PepperX.Server.Api
         public static T Read<T>(NameValueCollection parameters) where T : EnumerationQuery, new()
         {
             ArgumentNullException.ThrowIfNull(parameters);
+            PropertyInfo[] own = typeof(T).GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+            foreach (string? given in parameters.AllKeys)
+            {
+                if (given == null || _Common.Contains(given) || Array.Exists(own, property => String.Equals(property.Name, given, StringComparison.OrdinalIgnoreCase))) continue;
+                throw new ArgumentException(given + ": unknown parameter; use " + String.Join(", ", Array.ConvertAll(own, NameOf).Concat(_Listed)) + ".");
+            }
             T query = EnumerationQuery.FromQueryString<T>(parameters);
-            foreach (PropertyInfo property in typeof(T).GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            foreach (PropertyInfo property in own)
             {
                 string name = NameOf(property);
                 string? value = parameters[name];

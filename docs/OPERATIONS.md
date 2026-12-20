@@ -82,7 +82,9 @@ volumes:
 ### Environment variables
 
 These are for controllers. Each overrides the matching setting at startup, so a change that you save through the settings API lasts only
-until the next start if a variable sets the same value. Storage nodes have their own file and variables
+until the next start if a variable sets the same value. Saving any setting through the API writes all of them to the file, including
+the values that came from variables, such as the database password and the cluster key. Protect the file like those secrets, or mount it read-only and
+change settings in it by hand. Storage nodes have their own file and variables
 ([STORAGE.md](STORAGE.md#settings)).
 
 | Variable | Setting |

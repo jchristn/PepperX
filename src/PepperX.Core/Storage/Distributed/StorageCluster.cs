@@ -9,6 +9,7 @@ namespace PepperX.Core.Storage.Distributed
     using System.Net.Http;
     using System.Net.Security;
     using System.Net.Sockets;
+    using System.Security.Cryptography;
     using System.Security.Cryptography.X509Certificates;
     using System.Threading;
     using System.Threading.Tasks;
@@ -281,7 +282,14 @@ namespace PepperX.Core.Storage.Distributed
             SocketsHttpHandler handler = new SocketsHttpHandler();
             if (String.IsNullOrEmpty(caCertificateFile)) return handler;
             X509Certificate2Collection roots = new X509Certificate2Collection();
-            roots.ImportFromPemFile(caCertificateFile);
+            try
+            {
+                roots.ImportFromPemFile(caCertificateFile);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is CryptographicException)
+            {
+                throw new InvalidOperationException("Storage.Distributed.CaCertificateFile '" + caCertificateFile + "' cannot be read: " + e.Message, e);
+            }
             handler.SslOptions.RemoteCertificateValidationCallback = (sender, certificate, chain, errors) =>
             {
                 if (errors == SslPolicyErrors.None) return true;
@@ -333,15 +341,16 @@ namespace PepperX.Core.Storage.Distributed
             foreach (StorageNodeRow row in known)
             {
                 if (row.Record.Id == ownId) continue;
-                if (row.Record.LastSeenUtc > DateTime.UtcNow.AddSeconds(-Settings.StorageNodeSuspectAfterSeconds))
+                bool hasLabel = labels.Count > 0 || settings.Volumes.Exists(volume => volume.Initialize);
+                long extents = hasLabel ? 0 : await _Methods.CountExtentsAsync(StorageDriverTypeEnum.Distributed, token).ConfigureAwait(false);
+                if (extents == 0 && row.Record.LastSeenUtc > DateTime.UtcNow.AddSeconds(-Settings.StorageNodeSuspectAfterSeconds))
                     throw new InvalidOperationException("This controller would host its storage node in-process, but in-process storage node '" + row.Record.Id + "' of another controller is also running on this database. "
                         + "More than one controller needs separate storage nodes: start pepperx-storage and set Storage.Distributed.Seeds (PEPPERX_STORAGE_SEEDS) on every controller.");
                 // A volume whose disk is not mounted looks like a new one, and starting on it would hide every extent.
-                if (labels.Count > 0 || settings.Volumes.Exists(volume => volume.Initialize)) continue;
-                long extents = await _Methods.CountExtentsAsync(StorageDriverTypeEnum.Distributed, token).ConfigureAwait(false);
                 if (extents > 0)
                     throw new InvalidOperationException("The volume at " + settings.Volumes[0].Path + " has no label, but this database has " + extents + " extents on in-process storage node '" + row.Record.Id
-                        + "'. Mount its disk, or set Initialize to true for this path to start with an empty volume.");
+                        + "'. Mount its disk, or set Initialize to true for this path to start with an empty volume. If another controller runs with that storage node, both need separate storage nodes: "
+                        + "start pepperx-storage and set Storage.Distributed.Seeds (PEPPERX_STORAGE_SEEDS) on every controller.");
             }
 
             StorageNodeSettings node = new StorageNodeSettings
@@ -359,7 +368,7 @@ namespace PepperX.Core.Storage.Distributed
 
         private async Task<List<StorageProbeTarget>> FindTargetsAsync(StorageClusterState state, CancellationToken token)
         {
-            List<StorageProbeTarget> targets = _Direct.ConvertAll(client => new StorageProbeTarget(client.Address, null, null, client));
+            List<StorageProbeTarget> targets = _Direct.ConvertAll(client => new StorageProbeTarget(client.Address, null, _Links.FirstOrDefault(link => ReferenceEquals(link.Value.Client, client)).Key, client));
             HashSet<string> addresses = new HashSet<string>(StringComparer.Ordinal);
             foreach (string text in Settings.Seeds)
             {

@@ -382,6 +382,24 @@ namespace Test.Shared.Suites
                     }
                 }),
 
+                Case("UnreadableFile", "A settings file that does not parse is refused with its name and the place", () =>
+                {
+                    string path = TempFile("{ \"Storage\": { \"Driver\": \"Tape\" } }");
+                    try
+                    {
+                        SettingsManager.Load(path);
+                        throw new Exception("it was accepted");
+                    }
+                    catch (ArgumentException e)
+                    {
+                        Check.True(e.Message.Contains(path, StringComparison.Ordinal) && e.Message.Contains("Storage.Driver", StringComparison.Ordinal), e.Message);
+                    }
+                    finally
+                    {
+                        File.Delete(path);
+                    }
+                }),
+
                 Case("T-SET-33", "A v0.1.4 settings file loads as Durable mode with every new setting at its default, and starts once its driver is Distributed", () =>
                 {
                     string path = TempFile("{ \"Database\": { \"Type\": \"Postgresql\", \"Hostname\": \"db\" }, \"Storage\": { \"Driver\": \"Disk\", \"Disk\": { \"RootDirectory\": \"./data/extents\" }, \"MaxObjectBytes\": 5368709120 }, \"Resp\": { \"Port\": 6379, \"CasRetryCount\": 8 } }");

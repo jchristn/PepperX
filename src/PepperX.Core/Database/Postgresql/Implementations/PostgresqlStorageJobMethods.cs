@@ -105,7 +105,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             Filter(conditions, parameters, "state", query.State?.ToString());
             Filter(conditions, parameters, "storage_node_id", query.StorageNodeId);
             Filter(conditions, parameters, "container_name", query.Container);
-            return PostgresqlPage.ReadAsync(_DataSource, "storage_jobs", _Columns, conditions, parameters, query, reader => ReadRow(reader).Job, job => job.Id, token);
+            return PostgresqlPage.ReadAsync(_DataSource, "storage_jobs", _Columns, conditions, parameters, query, reader => ReadRow(reader).Job, job => job.Id, Constants.StorageJobIdPrefix, token);
         }
 
         /// <inheritdoc />

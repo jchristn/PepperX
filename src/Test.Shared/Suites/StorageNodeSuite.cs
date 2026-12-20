@@ -320,6 +320,15 @@ namespace Test.Shared.Suites
             Check.Equal(0L, status.Volumes[1].ShardCount, "the second is new");
             node.Stop();
 
+            string label = Path.Combine(node.Settings.Volumes[0].Path, "volume.json");
+            byte[] good = await File.ReadAllBytesAsync(label, ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(label, "{", ct).ConfigureAwait(false);
+            List<StorageVolumeSettings> all = node.Settings.Volumes;
+            node.Settings.Volumes = new List<StorageVolumeSettings> { all[0] };
+            Check.Throws<InvalidOperationException>(() => new StorageNodeService(node.Settings).Dispose(), "a damaged label");
+            node.Settings.Volumes = all;
+            await File.WriteAllBytesAsync(label, good, ct).ConfigureAwait(false);
+
             node.Settings.StorageNodeId = "stn_other";
             Check.Throws<InvalidOperationException>(() => new StorageNodeService(node.Settings).Dispose(), "volumes of another storage node");
             node.Settings.StorageNodeId = null;
@@ -389,6 +398,23 @@ namespace Test.Shared.Suites
                         Check.Equal(HttpStatusCode.OK, response.StatusCode, "HEAD");
                         Check.Equal((long?)body.Length, response.Content.Headers.ContentLength, "HEAD length");
                         Check.Equal(Convert.ToHexStringLower(SHA256.HashData(body)), response.Headers.GetValues(StorageNodeHttp.Sha256Header).Single(), "HEAD digest");
+                    }
+                }
+                foreach (int length in new int[] { 0, 5, 9 })
+                {
+                    string cut = HttpStorageNodeClient.PathOf(Head("ext_cut", 0).ToId());
+                    using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, "http://127.0.0.1:" + node.Settings.Rest.Port + cut))
+                    {
+                        foreach (KeyValuePair<string, string> header in StorageRequestSigner.CreateHeaders(StorageNodeHarness.ClusterKey, "PUT", cut, String.Empty, node.Service.StorageNodeId, StorageRequestSigner.UnsignedPayload)) request.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                        // Type Head, a content of 16 bytes that never comes, and its CRC.
+                        request.Content = new ByteArrayContent(new byte[] { 1, 0, 0, 0, 16, 0, 0, 0, 0 }.AsSpan(0, length).ToArray());
+                        request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/vnd.pepperx.shard");
+                        using (HttpResponseMessage response = await http.SendAsync(request, ct).ConfigureAwait(false))
+                        {
+                            string answer = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                            Check.Equal(HttpStatusCode.BadRequest, response.StatusCode, "a body of " + length + " bytes: " + answer);
+                            Check.True(answer.Contains("InvalidFrame", StringComparison.Ordinal), answer);
+                        }
                     }
                 }
                 foreach (string range in new string[] { "", "bytes=0-4", "bytes=65530-65540", "bytes=-7", "bytes=196607-", "bytes=196608-" })

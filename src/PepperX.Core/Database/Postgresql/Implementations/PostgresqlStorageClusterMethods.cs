@@ -176,6 +176,14 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     }
                 }
             }
+            // The reason can change while the health does not: a storage node that did not answer comes back with another cluster key.
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "UPDATE storage_nodes n SET last_error = o.last_error, last_error_code = o.last_error_code FROM (SELECT DISTINCT ON (storage_node_id) storage_node_id, last_error, last_error_code FROM storage_node_observations " +
+                "WHERE last_error IS NOT NULL AND observed_utc > now() - @fresh ORDER BY storage_node_id, observed_utc DESC) o WHERE n.id = o.storage_node_id AND n.health <> 'Healthy' AND n.last_error IS DISTINCT FROM o.last_error;"))
+            {
+                cmd.Parameters.AddWithValue("fresh", voteLifetime);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
             return transitions;
         }
 

@@ -41,6 +41,8 @@ namespace Test.Shared.Suites
                 Case("Orphans", "Files without a row are purged only with an age and a confirmation", skip, 3, OrphansAsync),
                 new TestCaseDescriptor(_Suite, "Protocols", "WebSocket and MCP answer what REST answers", ProtocolsAsync, skipReason: skip),
                 new TestCaseDescriptor(_Suite, "Memory", "Memory mode shows one storage node, and refuses every change", MemoryAsync),
+                Case("Misspelled", "Names and values that are not known are refused, and what is there is named", skip, 3, MisspelledAsync),
+                new TestCaseDescriptor(_Suite, "Ram", "A policy that needs storage nodes in RAM can be created, and given only to a container marked Volatile", RamAsync, skipReason: skip),
                 Case("OpenApi", "Every schema that the document refers to is in it", skip, 1, OpenApiAsync)
             });
         }
@@ -377,6 +379,54 @@ namespace Test.Shared.Suites
             await WaitAsync(server, _Base + "jobs/" + job, "State", "Completed", ct).ConfigureAwait(false);
         }
 
+        private static async Task MisspelledAsync(RestTestServer server, List<StorageNodeHarness> storage, CancellationToken ct)
+        {
+            await FillAsync(server, "data", 1, ct).ConfigureAwait(false);
+            string protection = "/v1.0/containers/data/protection";
+            await RefusedAsync(server, "POST", _Base + "orphans/purge", new { StorageNode = "stn_x", OlderThanHours = 48, Confirm = true }, 400, "BadRequest", "StorageNode: unknown member; use StorageNodeId, OlderThanHours, Confirm.", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "POST", _Base + "policies", new { Name = "x", Copys = 2 }, 400, "BadRequest", "Copys: unknown member", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "POST", _Base + "policies", new { Name = "x", Scheme = "Raid" }, 400, "BadRequest", "Scheme must be one of Replication, ErasureCoding.", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "POST", _Base + "policies", new { Name = "x", Copies = "two" }, 400, "BadRequest", "Copies must be a whole number.", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "PUT", protection, new { Policy = "pol_x" }, 400, "BadRequest", "use PolicyId, Volatile, Reprotect", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "PUT", protection, new { policyId = "pol_x" }, 400, "BadRequest", "policyId: unknown member", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "PUT", protection, null, 400, "BadRequest", "A body is required", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "GET", _Base + "nodes?zoen=a", null, 400, "BadRequest", "zoen: unknown parameter; use ", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "POST", _Base + "nodes/enumerate", new { Zoen = "a" }, 400, "BadRequest", "Zoen: unknown member", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "GET", _Base + "jobs?continuationToken=x", null, 400, "BadRequest", "ContinuationToken is not one", ct).ConfigureAwait(false);
+
+            string settings = "/v1.0/admin/settings";
+            await RefusedAsync(server, "PUT", settings, new { DistributedRepairConcurency = 2 }, 400, "BadRequest", "DistributedRepairConcurency: unknown setting", ct).ConfigureAwait(false);
+            await RefusedAsync(server, "PUT", settings, new { DistributedSeeds = new string[0] }, 400, "BadRequest", "cannot be emptied", ct).ConfigureAwait(false);
+            await SendAsync(server, "PUT", settings, await GetAsync(server, settings, ct).ConfigureAwait(false), 200, ct).ConfigureAwait(false);
+        }
+
+        private static async Task RamAsync(CancellationToken ct)
+        {
+            List<StorageNodeHarness> storage = new List<StorageNodeHarness>();
+            try
+            {
+                for (int i = 0; i < 3; i++) storage.Add(await StorageNodeHarness.StartAsync(i == 0 ? "Http" : "HttpMemory", ct, 1, "host" + i).ConfigureAwait(false));
+                await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Durable, false, false, false, false, settings => Configure(settings, storage), ct).ConfigureAwait(false))
+                {
+                    string policies = _Base + "policies";
+                    JsonElement first = (await GetAsync(server, policies + "?isDefault=true", ct).ConfigureAwait(false)).GetProperty("Objects")[0];
+                    if (Text(first, "Copies") != "1") await SendAsync(server, "PUT", policies + "/" + Text(first, "Id"), new { Copies = 1 }, 200, ct).ConfigureAwait(false);
+                    await SendAsync(server, "PUT", "/v1.0/containers", new { Name = "scratch" }, 201, ct).ConfigureAwait(false);
+                    string policy = Text(await SendAsync(server, "POST", policies, new { Name = "two", Copies = 2 }, 201, ct).ConfigureAwait(false), "Id");
+                    string protection = "/v1.0/containers/scratch/protection";
+                    await RefusedAsync(server, "PUT", protection, new { PolicyId = policy }, 409, "PolicyUnsatisfiable", "Volatile set to true", ct).ConfigureAwait(false);
+                    await RefusedAsync(server, "PUT", policies + "/" + policy, new { IsDefault = true }, 409, "PolicyUnsatisfiable", "keeps its shards on disks", ct).ConfigureAwait(false);
+                    JsonElement set = await SendAsync(server, "PUT", protection, new { PolicyId = policy, Volatile = true }, 200, ct).ConfigureAwait(false);
+                    Check.Equal("two True", Text(set, "PolicyName") + " " + Text(set, "Volatile"), "protection");
+                    await RefusedAsync(server, "PUT", protection, new { PolicyId = policy }, 409, "PolicyUnsatisfiable", "Volatile set to true", ct).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                foreach (StorageNodeHarness node in storage) node.Dispose();
+            }
+        }
+
         private static async Task ProtocolsAsync(CancellationToken ct)
         {
             List<StorageNodeHarness> storage = new List<StorageNodeHarness>();
@@ -390,6 +440,9 @@ namespace Test.Shared.Suites
                     string volume = Ids(await GetAsync(server, _Base + "volumes?storageNodeId=" + storage[1].Service.StorageNodeId, ct).ConfigureAwait(false))[0];
                     using (ClientWebSocket ws = await AnalyticsTestApi.WebsocketAsync(server, ct).ConfigureAwait(false))
                     {
+                        JsonElement nameless = await AnalyticsTestApi.WsCallAsync(ws, "{\"RequestId\":\"n\",\"Operatoin\":\"StorageHealth\"}", ct).ConfigureAwait(false);
+                        Check.Equal("400 Operation is required.", Text(nameless, "StatusCode") + " " + Text(nameless.GetProperty("Error"), "Message"), "no operation");
+                        await OperateAsync(ws, "StorageNodeList", null, new { Zoen = "a" }, 400, ct).ConfigureAwait(false);
                         Check.Equal("5", Text(await OperateAsync(ws, "AdminCluster", null, null, 200, ct).ConfigureAwait(false), "TotalRecords"), "members");
                         Check.Equal("Healthy", Text(await OperateAsync(ws, "StorageHealth", null, null, 200, ct).ConfigureAwait(false), "Status"), "health");
                         Check.Equal("4", Text(await OperateAsync(ws, "StorageNodeList", null, new { State = "Healthy" }, 200, ct).ConfigureAwait(false), "TotalRecords"), "storage nodes");

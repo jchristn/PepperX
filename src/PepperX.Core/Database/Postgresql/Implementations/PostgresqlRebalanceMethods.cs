@@ -90,7 +90,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 conditions.Add("state = @state");
                 parameters.Add(new NpgsqlParameter("state", state.Value.ToString()));
             }
-            return PostgresqlPage.ReadAsync(_DataSource, "rebalance_plans", _PlanColumns, conditions, parameters, query, ReadPlan, plan => plan.Id, token);
+            return PostgresqlPage.ReadAsync(_DataSource, "rebalance_plans", _PlanColumns, conditions, parameters, query, ReadPlan, plan => plan.Id, Constants.RebalancePlanIdPrefix, token);
         }
 
         /// <inheritdoc />
@@ -103,7 +103,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 conditions.Add("state = @state");
                 parameters.Add(new NpgsqlParameter("state", state.Value.ToString()));
             }
-            return PostgresqlPage.ReadAsync(_DataSource, "rebalance_moves", _MoveColumns, conditions, parameters, query, ReadMove, move => move.Id, token);
+            return PostgresqlPage.ReadAsync(_DataSource, "rebalance_moves", _MoveColumns, conditions, parameters, query, ReadMove, move => move.Id, Constants.RebalanceMoveIdPrefix, token);
         }
 
         /// <inheritdoc />

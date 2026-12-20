@@ -162,7 +162,8 @@ flowchart TB
     ctl --> pg
 ```
 
-The telemetry profile is the same as in the Memory stack, with Grafana on 3021. Nothing has to be copied to grow from here to the next shape
+The telemetry profile runs the same five services as in the Memory stack, each with its volume, and the controller sends to them in the same
+way. It is left out of the diagram. Only Grafana has a published port, 3021. Nothing has to be copied to grow from here to the next shape
 ([STORAGE.md](STORAGE.md#from-one-node-to-separate-storage-nodes)).
 
 <a id="durable"></a>

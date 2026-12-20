@@ -348,7 +348,7 @@ namespace PepperX.Server.Api.Websockets
                 string? unknownOperation;
                 ReadEnvelopeIds(data, out requestId, out unknownOperation);
                 WsResponseEnvelope malformed = unknownOperation != null
-                    ? Malformed("Unsupported operation '" + unknownOperation + "'.")
+                    ? Malformed(unknownOperation.Length == 0 ? "Operation is required." : "Unsupported operation '" + unknownOperation + "'.")
                     : Malformed("Unparseable request: " + ex.Message);
                 malformed.RequestId = requestId;
                 return malformed;
@@ -690,7 +690,7 @@ namespace PepperX.Server.Api.Websockets
                     return Ok(request, await storage.Policies.ReadContainerAsync(RequireContainer(request), ct).ConfigureAwait(false));
 
                 case WsOperationEnum.ContainerProtectionUpdate:
-                    return Ok(request, await storage.Policies.SetContainerAsync(RequireContainer(request), Bind<ContainerProtectionRequest>(request.Body) ?? new ContainerProtectionRequest(), ct).ConfigureAwait(false));
+                    return Ok(request, await storage.Policies.SetContainerAsync(RequireContainer(request), Bind<ContainerProtectionRequest>(request.Body) ?? throw new ArgumentException(ProtectionPolicyService.ContainerBodyRequired), ct).ConfigureAwait(false));
 
                 case WsOperationEnum.StorageJobList:
                     return Ok(request, await storage.Jobs.EnumerateAsync(Bind<StorageJobQuery>(request.Body) ?? new StorageJobQuery(), ct).ConfigureAwait(false));
@@ -948,7 +948,11 @@ namespace PepperX.Server.Api.Websockets
 
         private T? Bind<T>(object? body) where T : class
         {
-            return Bind(body, json => _Serializer.DeserializeJson<T>(json));
+            return Bind(body, json =>
+            {
+                StrictJson.Check(json, typeof(T));
+                return _Serializer.DeserializeJson<T>(json);
+            });
         }
 
         private T? BindCommand<T>(object? body) where T : class
@@ -1088,17 +1092,21 @@ namespace PepperX.Server.Api.Websockets
                 using (System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(data))
                 {
                     if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return;
+                    bool hasOperation = false;
                     foreach (System.Text.Json.JsonProperty p in doc.RootElement.EnumerateObject())
                     {
                         if (String.Equals(p.Name, "RequestId", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == System.Text.Json.JsonValueKind.String)
                             requestId = p.Value.GetString();
-                        if (String.Equals(p.Name, "Operation", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == System.Text.Json.JsonValueKind.String)
+                        if (!String.Equals(p.Name, "Operation", StringComparison.OrdinalIgnoreCase)) continue;
+                        hasOperation = true;
+                        if (p.Value.ValueKind == System.Text.Json.JsonValueKind.String)
                         {
                             string name = p.Value.GetString() ?? String.Empty;
                             WsOperationEnum known;
                             if (!Enum.TryParse(name, true, out known) || !Enum.IsDefined(known)) unknownOperation = name;
                         }
                     }
+                    if (!hasOperation) unknownOperation = String.Empty;
                 }
             }
             catch (System.Text.Json.JsonException)

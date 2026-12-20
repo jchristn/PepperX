@@ -54,7 +54,7 @@ namespace Test.Shared
         public static async Task<StorageNodeHarness> StartAsync(string kind, CancellationToken token, int volumes = 1, string? host = null, string? zone = null)
         {
             string root = StorageTestHelper.NewRoot();
-            StorageNodeSettings settings = new StorageNodeSettings { Backend = kind == "Memory" ? StorageBackendEnum.Memory : StorageBackendEnum.Disk };
+            StorageNodeSettings settings = new StorageNodeSettings { Backend = kind.EndsWith("Memory", StringComparison.Ordinal) ? StorageBackendEnum.Memory : StorageBackendEnum.Disk };
             settings.Auth.ClusterKey = ClusterKey;
             settings.Rest.Hostname = "127.0.0.1";
             settings.Rest.Port = FreePort();
@@ -63,7 +63,7 @@ namespace Test.Shared
             settings.Memory.MaxMemoryBytes = 64 * 1024 * 1024;
             settings.Volumes = new List<StorageVolumeSettings>();
             for (int i = 0; i < volumes; i++) settings.Volumes.Add(new StorageVolumeSettings { Path = Path.Combine(root, "volume" + i), ReservedBytes = 0 });
-            StorageNodeHarness harness = new StorageNodeHarness(settings, root, kind == "Http");
+            StorageNodeHarness harness = new StorageNodeHarness(settings, root, kind.StartsWith("Http", StringComparison.Ordinal));
             await harness.StartAsync(token).ConfigureAwait(false);
             return harness;
         }

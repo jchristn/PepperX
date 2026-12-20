@@ -1,11 +1,13 @@
 namespace PepperX.Core.Models
 {
+    using System.Text.Json.Serialization;
     using PepperX.Core.Enums;
     using PepperX.Core.Enumeration;
 
     /// <summary>
     /// Which storage jobs to list. Null filters match everything.
     /// </summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class StorageJobQuery : EnumerationQuery
     {
         /// <summary>

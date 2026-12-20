@@ -1,5 +1,6 @@
 namespace PepperX.Core.Models
 {
+    using System.Text.Json.Serialization;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.StorageNode.Core.Enums;
@@ -7,6 +8,7 @@ namespace PepperX.Core.Models
     /// <summary>
     /// Which volumes to list. Retired ones are left out unless asked for. Null filters match everything.
     /// </summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class StorageVolumeQuery : EnumerationQuery
     {
         /// <summary>

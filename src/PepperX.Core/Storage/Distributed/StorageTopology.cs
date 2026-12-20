@@ -101,6 +101,16 @@ namespace PepperX.Core.Storage.Distributed
         }
 
         /// <summary>
+        /// Whether a container that is not marked volatile follows a policy by name.
+        /// </summary>
+        /// <param name="policyId">Policy.</param>
+        /// <returns>True when there is one.</returns>
+        public bool HasLastingContainers(string policyId)
+        {
+            return _Containers.Values.Any(container => container.PolicyId == policyId && !container.Volatile);
+        }
+
+        /// <summary>
         /// What a container asks of its storage, or null when it simply uses the default.
         /// </summary>
         /// <param name="containerId">Container.</param>

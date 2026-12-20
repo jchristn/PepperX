@@ -488,6 +488,9 @@ subscriptions; clients reconnect to another replica.
   every command that creates or renames a key (`SET`, `HSET`, `RENAME`, `COPY`, and the rest). A longer
   key fails with `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in Durable mode`, quoting the
   configured value.
+- **Writes that storage cannot take.** In Durable mode a write is refused with `ERR Cannot write: policy '...' needs ...` while too few
+  storage nodes are reachable, and a read with `ERR Cannot read extent '...'`. Nothing was stored, and the same command can be sent
+  again later. No other error begins with these words.
 - **On the text protocols.** REST, WebSockets, MCP, and events carry a key that is not valid UTF-8 as
   `Key` null plus `KeyBase64`; see [`REST_API.md`](REST_API.md#binary-keys-and-the-empty-key). S3
   cannot address such keys and leaves them out of listings.

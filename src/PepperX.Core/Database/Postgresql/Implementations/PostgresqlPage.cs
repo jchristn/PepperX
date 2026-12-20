@@ -13,7 +13,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     internal static class PostgresqlPage
     {
         internal static async Task<EnumerationResult<T>> ReadAsync<T>(NpgsqlDataSource source, string table, string columns, List<string> conditions, List<NpgsqlParameter> parameters, EnumerationQuery query,
-            Func<NpgsqlDataReader, T> read, Func<T, string> idOf, CancellationToken token)
+            Func<NpgsqlDataReader, T> read, Func<T, string> idOf, string idPrefix, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(query);
             if (query.CreatedAfterUtc.HasValue)
@@ -29,6 +29,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             string where = " WHERE " + (conditions.Count == 0 ? "true" : String.Join(" AND ", conditions));
             bool isAscending = query.Ordering == EnumerationOrderEnum.CreatedAscending;
             bool hasToken = !String.IsNullOrEmpty(query.ContinuationToken);
+            if (hasToken && !query.ContinuationToken!.StartsWith(idPrefix, StringComparison.Ordinal)) throw new ArgumentException("ContinuationToken is not one that this list returned.");
             string window = hasToken ? where + " AND id " + (isAscending ? ">" : "<") + " @after" : where;
 
             EnumerationResult<T> result = new EnumerationResult<T> { MaxResults = query.MaxResults };

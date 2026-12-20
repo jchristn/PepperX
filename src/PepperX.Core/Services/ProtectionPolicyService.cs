@@ -2,6 +2,7 @@ namespace PepperX.Core.Services
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
     using System.Diagnostics;
     using System.Linq;
     using System.Threading;
@@ -21,6 +22,11 @@ namespace PepperX.Core.Services
     /// </summary>
     public sealed class ProtectionPolicyService
     {
+        /// <summary>
+        /// Why the protection of a container cannot be replaced by nothing.
+        /// </summary>
+        public const string ContainerBodyRequired = "A body is required, because it replaces the protection that the container has. Send PolicyId, or {\"PolicyId\":null} for the default policy.";
+
         #region Private-Members
 
         // Counting reads every extent, so on a large cluster it is done no more often than it takes 20 times over.
@@ -129,7 +135,8 @@ namespace PepperX.Core.Services
             ProtectionPolicy policy = new ProtectionPolicy { Id = IdGenerator.GenerateProtectionPolicyId(), Scheme = request.Scheme ?? ProtectionSchemeEnum.Replication, MinWriteShards = 0 };
             Apply(policy, request);
             StorageTopology topology = await _Topology.ReadAsync(token).ConfigureAwait(false);
-            RequireFits(topology, policy, false);
+            // A policy that needs RAM as well can only be given to containers marked Volatile. That is checked when one gets it.
+            RequireFits(topology, policy, !policy.IsDefault);
             if (!await _Db.StorageCluster!.CreatePolicyAsync(policy, token).ConfigureAwait(false)) throw NameTaken(policy.Name);
             _Topology.Audit("protection policy " + policy.Id + " (" + policy.Name + ") was created");
             await cluster.ChangedAsync(token).ConfigureAwait(false);
@@ -171,7 +178,7 @@ namespace PepperX.Core.Services
             Apply(policy, request);
             bool isReshaped = policy.Scheme != before.Scheme || DomainsOf(policy) != DomainsOf(before) || policy.DataShards != before.DataShards || policy.FailureDomainLevel != before.FailureDomainLevel;
             bool isChanged = isReshaped || policy.MinWriteShards != before.MinWriteShards || policy.ChunkBytes != before.ChunkBytes || policy.SmallObjectReplicationBelowBytes != before.SmallObjectReplicationBelowBytes || policy.IsDefault != before.IsDefault;
-            if (isReshaped || (policy.IsDefault && !before.IsDefault)) RequireFits(topology, policy, false);
+            if (isReshaped || (policy.IsDefault && !before.IsDefault)) RequireFits(topology, policy, !policy.IsDefault && !topology.HasLastingContainers(policy.Id));
             if (isChanged || policy.Name != before.Name)
             {
                 if (!await _Db.StorageCluster!.UpdatePolicyAsync(policy, token).ConfigureAwait(false)) throw NameTaken(policy.Name);
@@ -332,7 +339,7 @@ namespace PepperX.Core.Services
 
         private static long InRange(string field, long value, long min, long max)
         {
-            if (value < min || value > max) throw new ArgumentException(field + ": " + value + " is out of range; use " + min + " to " + max + ".");
+            if (value < min || value > max) throw new ArgumentException(field + ": " + value + " is out of range; use " + (min == max ? min.ToString(CultureInfo.InvariantCulture) : min + " to " + max) + ".");
             return value;
         }
 
@@ -344,10 +351,13 @@ namespace PepperX.Core.Services
             if (usable >= required) return;
             Dictionary<string, object> context = PolicyUnsatisfiableException.ContextOf(policy.Name, policy.FailureDomainLevel, required, usable);
             if (all >= required)
-                throw new PolicyUnsatisfiableException("Policy '" + policy.Name + "' could place every copy in RAM, where a restart loses it. Add storage nodes with the Disk backend, or set Volatile to true on the container if losing its data is acceptable.", context);
-            string level = policy.FailureDomainLevel.ToString().ToLowerInvariant();
+            {
+                throw new PolicyUnsatisfiableException("Policy '" + policy.Name + "' needs " + required + " " + NameOf(policy.FailureDomainLevel, required) + ", but only " + usable + (usable == 1 ? " has" : " have") + " a storage node that keeps its shards on disks. The others keep them in RAM, where a restart loses them. "
+                    + "Add storage nodes with the Disk backend, or use the policy only for containers with Volatile set to true, if losing their data is acceptable.", context);
+            }
+            string level = NameOf(policy.FailureDomainLevel, 1);
             int missing = required - usable;
-            throw new PolicyUnsatisfiableException("Policy '" + policy.Name + "' needs " + required + " " + level + "s, but only " + usable + " are healthy and active. Add " + missing + " storage node" + (missing == 1 ? " on another " + level : "s on other " + level + "s")
+            throw new PolicyUnsatisfiableException("Policy '" + policy.Name + "' needs " + required + " " + NameOf(policy.FailureDomainLevel, required) + ", but only " + usable + (usable == 1 ? " is" : " are") + " healthy and active. Add " + missing + " storage node" + (missing == 1 ? String.Empty : "s") + (policy.FailureDomainLevel == FailureDomainLevelEnum.Host ? " on " : " in ") + (missing == 1 ? "another " + level : "other " + NameOf(policy.FailureDomainLevel, missing))
                 + (usable > 0 ? ", or choose a policy that needs at most " + usable + "." : "."), context);
         }
 

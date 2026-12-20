@@ -1,8 +1,11 @@
 namespace PepperX.Core.Requests
 {
+    using System.Text.Json.Serialization;
+
     /// <summary>
     /// How a container should be protected. It replaces what was set before.
     /// </summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class ContainerProtectionRequest
     {
         /// <summary>

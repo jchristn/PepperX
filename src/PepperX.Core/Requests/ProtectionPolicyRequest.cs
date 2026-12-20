@@ -1,10 +1,12 @@
 namespace PepperX.Core.Requests
 {
+    using System.Text.Json.Serialization;
     using PepperX.Core.Enums;
 
     /// <summary>
     /// A policy to create, or the fields of a policy to change. A field that is left out gets its default or stays as it is.
     /// </summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class ProtectionPolicyRequest
     {
         /// <summary>

@@ -88,6 +88,15 @@ namespace Test.Shared.Suites
                 StorageNodeRow row = other.Cluster.Topology.StorageNodes[id].Row;
                 Check.True(row.DownSinceUtc != null && row.Record.RepairStartsUtc > DateTime.UtcNow && !String.IsNullOrEmpty(row.Record.LastError), "when repair starts, and the reason");
                 Check.True((await cluster.ShardsAsync(degraded, ct).ConfigureAwait(false)).TrueForAll(shard => shard.State != ShardStateEnum.Durable || shard.StorageNodeId != id), "the write went around it");
+
+                // It answers again, but with another cluster key. It stays down, and the reason is the new one.
+                lost.Settings.Auth.ClusterKey = new string('x', 32);
+                await lost.StartAsync(ct).ConfigureAwait(false);
+                Check.True(await TestWait.UntilAsync(() => Task.FromResult(both.All(view => (view.Topology.StorageNodes[id].Row.Record.LastError ?? String.Empty).Contains("ClusterKey", StringComparison.Ordinal))), ct).ConfigureAwait(false), "the latest reason: " + other.Cluster.Topology.StorageNodes[id].Row.Record.LastError);
+                Check.Equal("Down", other.Cluster.Topology.StorageNodes[id].Row.Health, "still down");
+                lost.Stop();
+                lost.Settings.Auth.ClusterKey = StorageNodeHarness.ClusterKey;
+
                 await lost.StartAsync(ct).ConfigureAwait(false);
                 await WaitHealthAsync(both, id, "Healthy", ct).ConfigureAwait(false);
                 Check.True(other.Cluster.Topology.StorageNodes[id].Row.DownSinceUtc == null, "no longer down");

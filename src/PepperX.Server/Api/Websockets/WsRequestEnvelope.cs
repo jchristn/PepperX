@@ -21,6 +21,7 @@ namespace PepperX.Server.Api.Websockets
         /// <summary>
         /// The operation to perform.
         /// </summary>
+        [JsonRequired]
         public WsOperationEnum Operation { get; set; } = WsOperationEnum.Health;
 
         /// <summary>

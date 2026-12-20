@@ -193,12 +193,14 @@ those for its own containers. `Volatile` and `Reprotect` stay with system admini
 ### Storage nodes that use RAM
 
 A separate storage node may keep its shards in memory (`Backend` `Memory`), which loses them at every restart. PepperX never puts
-data of a container there unless the container is marked `Volatile`. If a policy could only be met with such storage nodes, it is refused with
-`PolicyUnsatisfiable`. When you take the mark away, a job moves what was in RAM to disks.
+data of a container there unless the container is marked `Volatile`. A policy that could only be met with such storage nodes can be created, but
+not made the default, and a container gets it only together with `Volatile`; otherwise the answer is `PolicyUnsatisfiable`. When you take the mark away, a job moves what was in RAM to disks.
 
 ```bash
-curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/scratch/protection' -H 'Content-Type: application/json' -d '{"Volatile":true}'
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/scratch/protection' -H 'Content-Type: application/json' -d '{"PolicyId":"pol_mz1kb03e_Jx6Vd9MqC1s","Volatile":true}'
 ```
+
+The request replaces the whole protection of the container. Without `PolicyId` it returns to the default policy.
 
 ---
 

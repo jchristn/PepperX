@@ -5,6 +5,7 @@ namespace PepperX.Core.Settings
     using System.Globalization;
     using System.IO;
     using System.Linq;
+    using System.Text.Json;
     using PepperX.Core.Enums;
     using PepperX.Core.Serialization;
     using PepperX.Core.Helpers;
@@ -42,7 +43,15 @@ namespace PepperX.Core.Settings
             if (File.Exists(resolved))
             {
                 string json = File.ReadAllText(resolved);
-                settings = _Serializer.DeserializeJson<PepperXSettings>(json) ?? new PepperXSettings();
+                try
+                {
+                    settings = _Serializer.DeserializeJson<PepperXSettings>(json) ?? new PepperXSettings();
+                }
+                catch (JsonException e)
+                {
+                    string place = (e.Path == null || e.Path == "$" ? String.Empty : " at " + e.Path) + (e.LineNumber.HasValue ? ", line " + (e.LineNumber + 1) : String.Empty);
+                    throw new ArgumentException("the settings file '" + resolved + "' cannot be read" + place + ": " + FirstSentenceOf(e.Message), e);
+                }
             }
             else
             {
@@ -271,6 +280,13 @@ namespace PepperX.Core.Settings
         }
 
         #region Private-Methods
+
+        private static string FirstSentenceOf(string message)
+        {
+            // The parser appends the path and line, which are given already.
+            int end = message.IndexOf(" Path: ", StringComparison.Ordinal);
+            return end < 0 ? message : message.Substring(0, end);
+        }
 
         private static void ApplyDistributedOverrides(DistributedStorageSettings distributed)
         {

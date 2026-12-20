@@ -124,8 +124,8 @@ Version numbers are not changed by any item. A release item proposes a version a
 | ST25 | UX design pass | ST0 | M | In progress |
 | ST26 | DX design pass | ST0 | M | Done on branch |
 | ST27 | UX validation against the implementation | ST17, ST18, ST21.1, ST24 | M | Not started |
-| ST28 | DX validation against the implementation | ST2, ST16, ST22, ST24 | M | Not started |
-| ST29 | Architecture document and block diagrams | ST0 | M | In progress |
+| ST28 | DX validation against the implementation | ST2, ST16, ST22, ST24 | M | Done on branch |
+| ST29 | Architecture document and block diagrams | ST0 | M | Done on branch |
 
 ST1 is useful on its own and should land first: it removes the hard-coded `Disk` from eleven writers and makes the
 `storage_driver` column mean something. ST2 can proceed in parallel with ST1.
@@ -1134,6 +1134,8 @@ Log:
   at three widths, light and dark, against 4 storage nodes, 2 controllers, and Warden. Deviations: storage nodes have a card of their own on
   system/proxy, system administrators keep Volatile and Reprotect, and the page of a storage node has no link to Grafana. One sweep reported that
   Tab leaves the publish dialog; 80 further openings did not show it.
+- 2026-12-19 (Claude): A response that refused a policy named the default protection policy even when it was not published to the tenant. Warden now
+  leaves out the names of policies that a tenant may not see, over REST and WebSockets. Suite WardenProtection: 2 of 2.
 
 ### ST19. Security: transport, cluster key, TLS
 
@@ -1374,21 +1376,24 @@ Log:
 
 ### ST28. DX validation against the implementation
 
-Status: Not started · Depends on: ST2, ST16, ST22, ST24 · Size: M
+Status: Done on branch · Depends on: ST2, ST16, ST22, ST24 · Size: M
 
-- [ ] ST28.1 Do every DX task from the docs alone in all three SDKs, Postman, and curl; write `user-testing/{date}-storage-dx.md`.
-- [ ] ST28.2 Provoke every documented error and judge its message; fix what does not say what to do.
-- [ ] ST28.3 File, fix, and re-run as for UX; repeat for what later items change.
+- [x] ST28.1 Do every DX task from the docs alone in all three SDKs, Postman, and curl; write `user-testing/{date}-storage-dx.md`.
+- [x] ST28.2 Provoke every documented error and judge its message; fix what does not say what to do.
+- [x] ST28.3 File, fix, and re-run as for UX; repeat for what later items change.
 
 Acceptance: a report exists, and no Blocker or Major is open.
 
 Log:
 
-- (none yet)
+- 2026-12-19 (Claude): The report is user-testing/2026-12-19-storage-dx.md: every task can be done from the documents, 0 Blocker, 6 Major, 20 Minor.
+  All Major and 15 of the Minor findings are fixed, and the report lists what stays open (DX-08, DX-14, DX-15, DX-19, DX-24) and why. The worst was
+  that misspelled names were ignored: a purge with StorageNode instead of StorageNodeId purged every storage node. Storage routes, settings, and
+  WebSocket messages now refuse names they do not know. Suites: StorageAdmin, StorageNode, StorageCluster, ModeSettings: 97 of 97.
 
 ### ST29. Architecture document and block diagrams
 
-Status: In progress · Depends on: ST0 · Size: M
+Status: Done on branch · Depends on: ST0 · Size: M
 
 `docs/ARCHITECTURE.md` is the one place that shows how PepperX fits together, with a block diagram for every deployment
 mode. Diagrams are Mermaid blocks in the document, so they render on GitHub and change in reviewable diffs. Whichever
@@ -1409,7 +1414,7 @@ Deployment modes this plan draws or changes: Memory (controller with in-process 
 - [x] ST29.5 `README.md` has an Architecture section that explains the deployment modes in a few paragraphs, shows the
       default mode's diagram, and links to `docs/ARCHITECTURE.md`; `docs/README.md` lists it; both
       `DOCKERHUB_README.md` files link to it by its GitHub URL. Updated whenever ST29.4 changes a mode.
-- [ ] ST29.6 The DX validation reviewer checks each diagram against the shipped compose files and settings: every
+- [x] ST29.6 The DX validation reviewer checks each diagram against the shipped compose files and settings: every
       service, port, and volume in a compose file appears in its mode's diagram, and nothing appears that is not there.
 
 Acceptance: `docs/ARCHITECTURE.md` has a current block diagram for every deployment mode, matches what is built, and is
@@ -1420,6 +1425,8 @@ Log:
 - 2026-12-19 (Claude): docs/ARCHITECTURE.md, design/storage/ARCHITECTURE.md. The target diagrams move into docs when the rest is done.
 - 2026-12-19 (Claude): ST29.4 and ST29.5: docs/ARCHITECTURE.md draws every mode as built; README has an Architecture section with the diagram of the
   default stack; docs/README and the Docker Hub pages link to it. The Mermaid blocks were not rendered. ST29.6 waits for the compose files.
+- 2026-12-19 (Claude): ST29.6: all nine diagrams render, and services, ports, and volumes agree with the compose files. The text now says that the
+  telemetry services of the single-node stack are left out of its diagram (DX-26).
 
 ## Rollout
 

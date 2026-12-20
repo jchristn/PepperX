@@ -557,7 +557,7 @@ InventoryNotReady` with `Retry-After: 5`. `InventoryReady` in the status says wh
 | Status | `Error` | When | What a controller does |
 |---|---|---|---|
 | 400 | `BadRequest` | A parameter or body is wrong | Fails the operation |
-| 400 | `InvalidFrame` | A frame is malformed or out of order | Counts the shard as failed |
+| 400 | `InvalidFrame` | A frame is malformed or out of order, or the body ends early | Counts the shard as failed |
 | 400 | `ChecksumMismatch` | A frame or the body does not match its digest. Nothing was stored | Counts the shard as failed |
 | 401 | `NotAuthorized` | [The signature was refused](#what-is-checked) | Does not use the storage node, and shows the message as its `LastError` |
 | 404 | `NotFound` | The shard is not here, or the route does not exist. A `DELETE` never gets it for a shard | Looks up the shards again, then reads another one |

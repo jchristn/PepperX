@@ -104,7 +104,7 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithResponse(200, DataTypeOpenApi.Json("Protection", "ContainerProtection"))
                 .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)")));
-            server.Put<ContainerProtectionRequest>(_Policy, request => RouteHelpers.HandleAsync(request, async () => await _Storage.Policies.SetContainerAsync(RouteHelpers.Container(request), request.GetData<ContainerProtectionRequest>() ?? new ContainerProtectionRequest(), request.CancellationToken).ConfigureAwait(false)), openApi => openApi
+            server.Put<ContainerProtectionRequest>(_Policy, request => RouteHelpers.HandleAsync(request, async () => await _Storage.Policies.SetContainerAsync(RouteHelpers.Container(request), request.GetData<ContainerProtectionRequest>() ?? throw new ArgumentException(ProtectionPolicyService.ContainerBodyRequired), request.CancellationToken).ConfigureAwait(false)), openApi => openApi
                 .WithTag("Containers").WithDescription("Replace the protection of a container. A null PolicyId returns it to the default policy. Objects that are there keep their protection unless Reprotect is true.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithRequestBody(AdminOpenApi.Body("ContainerProtectionRequest", "PolicyId, Volatile, Reprotect"))

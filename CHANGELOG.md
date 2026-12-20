@@ -52,6 +52,8 @@ files in one directory that every server shares. A disk or a machine can fail wi
 - Every read checks the CRC32C of what it returns. Large reads of a single node from the page cache were 17 to 19% slower than before in a short check. 1 MiB writes were
   faster. `docs/STORAGE.md`, "Performance checks", has the results, including the targets that were missed.
 - Backups write their export to the storage nodes. `ExportLocation` is `backups/<backup id>`.
+- **Misspelled names are refused** with `400` in `PUT /v1.0/admin/settings` and the storage routes, instead of being ignored. A WebSocket message without `Operation` is also `400`;
+  it used to be answered like `Health`.
 - Documents say controller for a server process. The API, the settings, and the database table still say node.
 
 ### Removed
