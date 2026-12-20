@@ -236,7 +236,7 @@ namespace Test.Shared.Suites
                     Check.Equal(shards == 5 ? ShardSchemeEnum.ErasureCoding : ShardSchemeEnum.Replication, rows[0].Layout.Scheme, "scheme of " + extent.Value.Length);
                     Check.Equal("text/plain", (await cluster.Driver.ReadHeaderAsync(extent.Key, ct).ConfigureAwait(false)).ContentType, "header");
                 }
-                StorageHealthExtents health = await cluster.Db.StorageAudit!.CountExtentsAsync(Array.Empty<string>(), ct).ConfigureAwait(false);
+                StorageHealthExtents health = await cluster.Db.StorageAudit!.CountExtentsAsync(Array.Empty<string>(), Array.Empty<string>(), ct).ConfigureAwait(false);
                 Check.Equal(0L, health.OlderLayout, "extents with an older layout");
                 Check.Equal("test", (await cluster.Driver.ReadAllContainerManifestsAsync(ct).ConfigureAwait(false)).Single().Name, "manifest");
 

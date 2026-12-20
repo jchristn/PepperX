@@ -2256,6 +2256,8 @@ them. A controller computes it at most once per `Storage.Distributed.StorageNode
     "DegradedBytes": 50589597696,
     "AtRiskBytes": 0,
     "UnavailableBytes": 0,
+    "Lost": 0,
+    "LostBytes": 0,
     "PendingShardDeletes": 312,
     "CorruptShards": 0
   },

@@ -339,6 +339,10 @@ export interface StorageHealthExtents {
   atRiskBytes: number;
   /** Size of the extents that cannot be read. */
   unavailableBytes: number;
+  /** Those of the unavailable extents that no storage node can bring back. */
+  lost: number;
+  /** Size of the extents that are lost. */
+  lostBytes: number;
   /** Shards that wait to be removed from their storage nodes. */
   pendingShardDeletes: number;
   /** Shards found damaged and not repaired yet. */
@@ -918,6 +922,8 @@ export function toStorageHealthExtents(data: Record<string, any>): StorageHealth
     degradedBytes: data.DegradedBytes ?? 0,
     atRiskBytes: data.AtRiskBytes ?? 0,
     unavailableBytes: data.UnavailableBytes ?? 0,
+    lost: data.Lost ?? 0,
+    lostBytes: data.LostBytes ?? 0,
     pendingShardDeletes: data.PendingShardDeletes ?? 0,
     corruptShards: data.CorruptShards ?? 0,
   };

@@ -195,6 +195,21 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<int> TakeFailedAsync(IReadOnlyCollection<string> extentIds, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(extentIds);
+            await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand(
+                "WITH taken AS (DELETE FROM storage_jobs WHERE extent_id = ANY(@extents) AND state = 'Queued' AND error_code IS NOT NULL AND kind IN ('Repair', 'Drain') RETURNING parent_job_id, total_bytes), " +
+                "sums AS (SELECT parent_job_id, count(*) AS extents, sum(total_bytes) AS bytes FROM taken GROUP BY parent_job_id), " +
+                "parents AS (UPDATE storage_jobs p SET total_extents = p.total_extents - s.extents, total_bytes = p.total_bytes - s.bytes, error = NULL, error_code = NULL, error_context = NULL, last_update_utc = now() " +
+                "FROM sums s WHERE p.id = s.parent_job_id) SELECT count(*)::int FROM taken;"))
+            {
+                cmd.Parameters.AddWithValue("extents", extentIds.ToArray());
+                return (int)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!;
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<List<string>> ListLeftOutAsync(string jobId, IReadOnlyCollection<string> extentIds, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(extentIds);
@@ -258,7 +273,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand(
                 "WITH failed AS (UPDATE storage_jobs SET state = CASE WHEN @max > 0 AND attempts >= @max THEN 'Failed' ELSE 'Queued' END, error = @error, error_code = @code, error_context = @context, claimed_until_utc = NULL, last_update_utc = now(), " +
-                "completed_utc = CASE WHEN @max > 0 AND attempts >= @max THEN now() END, next_attempt_utc = now() + least(interval '1 hour', interval '5 seconds' * power(2, least(attempts, 12))) " +
+                "completed_utc = CASE WHEN @max > 0 AND attempts >= @max THEN now() END, next_attempt_utc = now() + least(CASE WHEN @code = 'PolicyUnsatisfiable' THEN interval '5 minutes' ELSE interval '1 hour' END, interval '5 seconds' * power(2, least(attempts, 12))) " +
                 "WHERE id = @id AND node_id = @controller AND state = 'Running' RETURNING parent_job_id, state) " +
                 "UPDATE storage_jobs p SET failed_extents = p.failed_extents + CASE WHEN f.state = 'Failed' THEN 1 ELSE 0 END, error = @error, error_code = @code, error_context = @context, last_update_utc = now() FROM failed f WHERE p.id = f.parent_job_id;"))
             {

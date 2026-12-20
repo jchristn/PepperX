@@ -31,6 +31,11 @@ namespace PepperX.Sdk.Models
         public long Unavailable { get; set; } = 0;
 
         /// <summary>
+        /// Those of the unavailable extents that no storage node can bring back.
+        /// </summary>
+        public long Lost { get; set; } = 0;
+
+        /// <summary>
         /// Extents that are kept once, because their policy says so.
         /// </summary>
         public long SingleCopy { get; set; } = 0;
@@ -54,6 +59,11 @@ namespace PepperX.Sdk.Models
         /// Size of the extents that cannot be read.
         /// </summary>
         public long UnavailableBytes { get; set; } = 0;
+
+        /// <summary>
+        /// Size of the extents that are lost.
+        /// </summary>
+        public long LostBytes { get; set; } = 0;
 
         /// <summary>
         /// Shards that wait to be removed from their storage nodes.

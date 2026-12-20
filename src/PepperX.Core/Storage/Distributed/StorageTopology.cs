@@ -5,6 +5,7 @@ namespace PepperX.Core.Storage.Distributed
     using System.Linq;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
+    using PepperX.Core.Services;
     using PepperX.StorageNode.Core.Enums;
 
     /// <summary>
@@ -126,6 +127,25 @@ namespace PepperX.Core.Storage.Distributed
                 domains.Add(volume.Node.DomainOf(level));
             }
             return domains.Count;
+        }
+
+        /// <summary>
+        /// Count the space of the volumes that are in use. Space of a volume that takes no shards now is not free.
+        /// </summary>
+        /// <returns>What clients can store under the default policy, and what the volumes have. Never null.</returns>
+        public StorageCapacity ReadCapacity()
+        {
+            long total = 0;
+            long free = 0;
+            foreach (TopologyVolume volume in Volumes.Values)
+            {
+                if (volume.Node.Row.AdminState != "Active" || volume.Record.State != StorageVolumeStateEnum.Active || volume.Record.Health == VolumeHealthEnum.Failed) continue;
+                total += volume.Record.TotalBytes;
+                if (volume.IsWritable) free += volume.Record.FreeBytes;
+            }
+            // An object of the default policy takes this many times its size.
+            double overhead = Math.Max(1, ProtectionPolicyService.OverheadOf(DefaultPolicy));
+            return new StorageCapacity((long)(total / overhead), (long)(free / overhead)) { RawTotalBytes = total, RawFreeBytes = free };
         }
     }
 }

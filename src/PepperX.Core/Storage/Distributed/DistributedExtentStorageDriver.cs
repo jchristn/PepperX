@@ -95,7 +95,7 @@ namespace PepperX.Core.Storage.Distributed
             await Cluster.StartAsync(token).ConfigureAwait(false);
             PepperXTelemetry.SetStorageCapacityProvider(() =>
             {
-                StorageCapacity capacity = GetCapacity();
+                StorageCapacity capacity = Cluster.Topology.ReadCapacity();
                 return new StorageCapacitySnapshot(capacity.TotalBytes, capacity.FreeBytes);
             });
             _Deleter.Start();
@@ -404,22 +404,7 @@ namespace PepperX.Core.Storage.Distributed
         /// <inheritdoc />
         public Task<StorageCapacity> GetCapacityAsync(CancellationToken token = default)
         {
-            return Task.FromResult(GetCapacity());
-        }
-
-        private StorageCapacity GetCapacity()
-        {
-            long total = 0;
-            long free = 0;
-            foreach (TopologyVolume volume in Cluster.Topology.Volumes.Values)
-            {
-                if (volume.Node.Row.AdminState == "Retired" || volume.Record.State == StorageVolumeStateEnum.Retired) continue;
-                total += volume.Record.TotalBytes;
-                if (volume.IsWritable) free += volume.Record.FreeBytes;
-            }
-            // What clients can store: an object of the default policy takes this many times its size.
-            double overhead = Math.Max(1, ProtectionPolicyService.OverheadOf(Cluster.Topology.DefaultPolicy));
-            return new StorageCapacity((long)(total / overhead), (long)(free / overhead)) { RawTotalBytes = total, RawFreeBytes = free };
+            return Task.FromResult(Cluster.Topology.ReadCapacity());
         }
 
         /// <inheritdoc />

@@ -379,7 +379,8 @@ namespace PepperX.Core.Storage.Distributed
             }
             if (_Busy.TryRemove(job.Id, out List<string>? busy) && busy.Count > 0)
             {
-                // Another job had them. They still need the new policy.
+                // Another job had them. They still need the new policy, which may also be what a repair lacks that cannot place its shards.
+                await _Jobs.TakeFailedAsync(busy, token).ConfigureAwait(false);
                 int added = await _Jobs.AddExtentsAsync(job.Id, busy, null, null, token).ConfigureAwait(false);
                 List<string> still = added < busy.Count ? await _Jobs.ListLeftOutAsync(job.Id, busy, token).ConfigureAwait(false) : new List<string>();
                 if (still.Count > 0) _Busy[job.Id] = still;

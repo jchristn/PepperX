@@ -86,6 +86,14 @@ namespace PepperX.Core.Database.Interfaces
         Task<int> AddExtentsAsync(string jobId, IReadOnlyCollection<string> extentIds, IReadOnlyCollection<string>? badVolumeIds, string? planAfter, CancellationToken token = default);
 
         /// <summary>
+        /// Take extents from repairs and drains that tried them in vain and wait to try again, so that another job can have them.
+        /// </summary>
+        /// <param name="extentIds">Extents.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Number of extents taken.</returns>
+        Task<int> TakeFailedAsync(IReadOnlyCollection<string> extentIds, CancellationToken token = default);
+
+        /// <summary>
         /// List those extents that a job did not get, because another job has them.
         /// </summary>
         /// <param name="jobId">Job that wants them.</param>

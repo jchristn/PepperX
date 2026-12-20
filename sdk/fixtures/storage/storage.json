@@ -678,6 +678,8 @@
         "DegradedBytes": 160,
         "AtRiskBytes": 161,
         "UnavailableBytes": 162,
+        "Lost": 165,
+        "LostBytes": 166,
         "PendingShardDeletes": 163,
         "CorruptShards": 164
       },

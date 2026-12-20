@@ -237,23 +237,26 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<StorageHealthExtents> CountExtentsAsync(IReadOnlyCollection<string> unreadableVolumeIds, CancellationToken token = default)
+        public async Task<StorageHealthExtents> CountExtentsAsync(IReadOnlyCollection<string> unreadableVolumeIds, IReadOnlyCollection<string> retiredVolumeIds, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(unreadableVolumeIds);
+            ArgumentNullException.ThrowIfNull(retiredVolumeIds);
             // Every extent has one row for shard 0, so the totals need no grouping. Only extents with a bad row are looked at as a whole.
             await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand(
                 "SELECT count(*), count(*) FILTER (WHERE s.shard_count = 1), count(*) FILTER (WHERE " + _IsOutdated + ") FROM " + _WithPolicy +
                 "WHERE " + _FirstShard + "; " +
                 "WITH bad AS (SELECT DISTINCT extent_id FROM extent_shards WHERE state IN ('Missing', 'Corrupt') UNION SELECT extent_id FROM extent_shards WHERE state = 'Durable' " +
                 "AND storage_node_id IN (SELECT storage_node_id FROM storage_volumes WHERE id = ANY(@volumes)) AND volume_id = ANY(@volumes)), " +
-                "seen AS (SELECT s.extent_id, max(s.extent_size_bytes) AS bytes, count(*) FILTER (WHERE s.state = 'Durable' AND NOT (s.volume_id = ANY(@volumes))) AS readable, " +
+                "seen AS (SELECT s.extent_id, max(s.extent_size_bytes) AS bytes, count(*) FILTER (WHERE s.state = 'Durable' AND NOT (s.volume_id = ANY(@volumes))) AS readable, count(*) FILTER (WHERE s.state = 'Durable' AND NOT (s.volume_id = ANY(@retired))) AS kept, " +
                 "max(CASE WHEN s.scheme = 'ErasureCoding' THEN s.data_shards ELSE 1 END) AS needed FROM bad b JOIN extent_shards s ON s.extent_id = b.extent_id AND s.state IN ('Durable', 'Missing', 'Corrupt') GROUP BY s.extent_id) " +
                 "SELECT count(*) FILTER (WHERE readable > needed), COALESCE(sum(bytes) FILTER (WHERE readable > needed), 0)::bigint, count(*) FILTER (WHERE readable = needed), " +
-                "COALESCE(sum(bytes) FILTER (WHERE readable = needed), 0)::bigint, count(*) FILTER (WHERE readable < needed), COALESCE(sum(bytes) FILTER (WHERE readable < needed), 0)::bigint FROM seen; " +
+                "COALESCE(sum(bytes) FILTER (WHERE readable = needed), 0)::bigint, count(*) FILTER (WHERE readable < needed), COALESCE(sum(bytes) FILTER (WHERE readable < needed), 0)::bigint, " +
+                "count(*) FILTER (WHERE readable < needed AND kept < needed), COALESCE(sum(bytes) FILTER (WHERE readable < needed AND kept < needed), 0)::bigint FROM seen; " +
                 "SELECT count(*) FILTER (WHERE state = 'Deleting'), count(*) FILTER (WHERE state = 'Corrupt') FROM extent_shards WHERE state <> 'Durable';"))
             {
                 cmd.CommandTimeout = 300;
                 cmd.Parameters.AddWithValue("volumes", unreadableVolumeIds.ToArray());
+                cmd.Parameters.AddWithValue("retired", retiredVolumeIds.ToArray());
                 StorageHealthExtents counts = new StorageHealthExtents();
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
@@ -269,6 +272,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     counts.AtRiskBytes = reader.GetInt64(3);
                     counts.Unavailable = reader.GetInt64(4);
                     counts.UnavailableBytes = reader.GetInt64(5);
+                    counts.Lost = reader.GetInt64(6);
+                    counts.LostBytes = reader.GetInt64(7);
                     await reader.NextResultAsync(token).ConfigureAwait(false);
                     await reader.ReadAsync(token).ConfigureAwait(false);
                     counts.PendingShardDeletes = reader.GetInt64(0);

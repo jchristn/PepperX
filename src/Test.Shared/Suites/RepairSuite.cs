@@ -37,6 +37,8 @@ namespace Test.Shared.Suites
                 Case("Corrupt", "A shard found corrupt by a read or a scrub is replaced, and the old file goes", CorruptAsync),
                 Case("Paused", "Repair waits while more than half of the storage nodes are down", PausedAsync),
                 Case("Blocked", "Repair without a free host says why, goes on trying, and succeeds when there is one", BlockedAsync),
+                Case("LoweredPolicy", "A lowered policy frees extents whose repair finds no host, when they are protected again", LoweredPolicyAsync),
+                Case("Lost", "Extents on a retired volume are lost, those on a volume that may return are not", LostAsync),
                 Case("Reader", "A reader of a shard that is replaced meanwhile gets every byte", ReaderAsync),
                 Case("Deleted", "An extent deleted while its repair is queued leaves nothing", DeletedAsync)
             };
@@ -97,7 +99,7 @@ namespace Test.Shared.Suites
                 }
                 Check.True(jobs.Sum(job => job.TotalExtents) > 0, "extents were repaired");
                 Check.True(cluster.Maintenance.BytesWritten > 0, "bytes were counted");
-                StorageHealthExtents health = await cluster.Db.StorageAudit!.CountExtentsAsync(cluster.Cluster.Topology.Volumes.Values.Where(volume => !volume.IsReadable).Select(volume => volume.Id).ToList(), ct).ConfigureAwait(false);
+                StorageHealthExtents health = await cluster.Db.StorageAudit!.CountExtentsAsync(cluster.Cluster.Topology.Volumes.Values.Where(volume => !volume.IsReadable).Select(volume => volume.Id).ToList(), Array.Empty<string>(), ct).ConfigureAwait(false);
                 Check.Equal(30L, health.Total, "extents");
                 Check.Equal(30L, health.FullyProtected, "fully protected");
             }
@@ -221,6 +223,56 @@ namespace Test.Shared.Suites
                 Check.Equal(StorageJobStateEnum.Completed, job.State, "state of the job");
                 Check.Equal(null, job.Error, "a job that succeeded in the end shows no error");
                 Check.Equal(5L, (await added.Client.GetStatusAsync(ct).ConfigureAwait(false)).Volumes.Sum(volume => volume.ShardCount), "shards on the new storage node");
+            }
+        }
+
+        private static async Task LoweredPolicyAsync(CancellationToken ct)
+        {
+            await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("Http", 4, ct, Copies(4)).ConfigureAwait(false))
+            {
+                Dictionary<string, byte[]> extents = await FillAsync(cluster, 5, ct).ConfigureAwait(false);
+                await DurableTestHelper.ExecAsync(cluster.Db, "INSERT INTO containers (id, name) VALUES (@p0, 'test') ON CONFLICT DO NOTHING;", ct, StorageClusterHarness.ContainerId).ConfigureAwait(false);
+                foreach (string location in extents.Keys)
+                    await DurableTestHelper.ExecAsync(cluster.Db, "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location) VALUES (@p0, @p1, convert_to(@p0, 'UTF8'), 'Active', 0, '', 'Distributed', @p2);", ct,
+                        cluster.Driver.ExtentIdOf(location), StorageClusterHarness.ContainerId, location).ConfigureAwait(false);
+                await cluster.LoseAsync(cluster.Nodes[0], ct).ConfigureAwait(false);
+                await cluster.ExpireRepairDelayAsync(ct).ConfigureAwait(false);
+                await cluster.Maintenance.PlanOnceAsync(ct).ConfigureAwait(false);
+                Check.Equal(5, await cluster.Maintenance.WorkOnceAsync(ct).ConfigureAwait(false), "extents tried in vain");
+
+                ProtectionPolicy lower = Copies(2);
+                lower.Id = PepperX.Core.Constants.DefaultProtectionPolicyId;
+                lower.Name = "default";
+                lower.IsDefault = true;
+                Check.True(await cluster.Db.StorageCluster!.UpdatePolicyAsync(lower, ct).ConfigureAwait(false), "policy changed");
+                await cluster.Cluster.RefreshAsync(ct).ConfigureAwait(false);
+                await cluster.Db.StorageJobs!.CreateAsync(new StorageJobRow { Job = new StorageJob { Kind = StorageJobKindEnum.Reprotect, Priority = 60, PolicyId = lower.Id } }, ct).ConfigureAwait(false);
+                await cluster.SettleAsync(ct).ConfigureAwait(false);
+
+                foreach (KeyValuePair<string, byte[]> extent in extents) await cluster.CheckWholeAsync(extent.Key, extent.Value, 2, ct).ConfigureAwait(false);
+                foreach (StorageJob job in (await cluster.Db.StorageJobs.EnumerateAsync(new StorageJobQuery(), ct).ConfigureAwait(false)).Objects)
+                {
+                    Check.Equal(StorageJobStateEnum.Completed, job.State, job.Kind + ": " + job.Error);
+                    Check.Equal(job.TotalExtents, job.CompletedExtents, "extents of " + job.Kind);
+                    Check.Equal(null, job.Error, "error of " + job.Kind);
+                }
+            }
+        }
+
+        private static async Task LostAsync(CancellationToken ct)
+        {
+            await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("Http", 3, ct, Copies(1)).ConfigureAwait(false))
+            {
+                await FillAsync(cluster, 30, ct).ConfigureAwait(false);
+                List<string> volumes = cluster.Cluster.Topology.Volumes.Values.Take(2).Select(volume => volume.Id).ToList();
+                StorageHealthExtents down = await cluster.Db.StorageAudit!.CountExtentsAsync(volumes, Array.Empty<string>(), ct).ConfigureAwait(false);
+                Check.True(down.Unavailable > 0 && down.Unavailable < 30, "extents that cannot be read: " + down.Unavailable);
+                Check.Equal(0L, down.Lost, "they can return");
+                StorageHealthExtents one = await cluster.Db.StorageAudit.CountExtentsAsync(volumes, new List<string> { volumes[0] }, ct).ConfigureAwait(false);
+                Check.Equal(down.Unavailable, one.Unavailable, "still unavailable");
+                Check.True(one.Lost > 0 && one.Lost < one.Unavailable, "only those on the retired volume are lost: " + one.Lost);
+                StorageHealthExtents both = await cluster.Db.StorageAudit.CountExtentsAsync(volumes, volumes, ct).ConfigureAwait(false);
+                Check.Equal(both.Unavailable + " " + both.UnavailableBytes, both.Lost + " " + both.LostBytes, "all of them");
             }
         }
 

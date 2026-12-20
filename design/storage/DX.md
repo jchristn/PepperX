@@ -216,6 +216,8 @@ curl "$PX/v1.0/admin/storage/health"
     "DegradedBytes": 50589597696,
     "AtRiskBytes": 0,
     "UnavailableBytes": 0,
+    "Lost": 0,
+    "LostBytes": 0,
     "PendingShardDeletes": 312,
     "CorruptShards": 0
   },

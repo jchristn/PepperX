@@ -13,6 +13,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
     using PepperX.Core.Settings;
+    using PepperX.Core.Storage;
     using PepperX.Core.Storage.Distributed;
     using PepperX.Core.Telemetry;
     using PepperX.StorageNode.Core.Enums;
@@ -177,7 +178,8 @@ namespace PepperX.Core.Services
             List<TopologyVolume> inUse = topology.Volumes.Values.Where(volume => volume.Node.Row.AdminState != "Retired" && volume.Record.State != StorageVolumeStateEnum.Retired).ToList();
             int failed = inUse.Count(volume => volume.Record.Health == VolumeHealthEnum.Failed && volume.Node.Row.Health != "Down");
 
-            health.Extents = await audit.CountExtentsAsync(topology.Volumes.Values.Where(volume => !volume.IsReadable).Select(volume => volume.Id).ToList(), token).ConfigureAwait(false);
+            health.Extents = await audit.CountExtentsAsync(topology.Volumes.Values.Where(volume => !volume.IsReadable).Select(volume => volume.Id).ToList(),
+                topology.Volumes.Values.Where(volume => volume.Node.Row.AdminState == "Retired" || volume.Record.State == StorageVolumeStateEnum.Retired).Select(volume => volume.Id).ToList(), token).ConfigureAwait(false);
             DateTime? startsUtc = health.Repair.StartsUtc;
             health.Repair = await audit.ReadRepairAsync(token).ConfigureAwait(false);
             health.Repair.PausedReason = _Maintenance?.PausedReason;
@@ -212,23 +214,20 @@ namespace PepperX.Core.Services
 
         private static void AddCapacity(StorageHealth health, StorageTopology topology)
         {
-            double overhead = Math.Max(1, ProtectionPolicyService.OverheadOf(topology.DefaultPolicy));
-            foreach (TopologyVolume volume in topology.Volumes.Values)
-            {
-                if (volume.Node.Row.AdminState != "Active" || volume.Record.State != StorageVolumeStateEnum.Active || volume.Record.Health == VolumeHealthEnum.Failed) continue;
-                health.Capacity.RawTotalBytes += volume.Record.TotalBytes;
-                health.Capacity.RawFreeBytes += volume.Record.FreeBytes;
-            }
-            health.Capacity.UsableTotalBytes = (long)(health.Capacity.RawTotalBytes / overhead);
-            health.Capacity.UsableFreeBytes = (long)(health.Capacity.RawFreeBytes / overhead);
+            StorageCapacity capacity = topology.ReadCapacity();
+            health.Capacity.RawTotalBytes = capacity.RawTotalBytes;
+            health.Capacity.RawFreeBytes = capacity.RawFreeBytes;
+            health.Capacity.UsableTotalBytes = capacity.TotalBytes;
+            health.Capacity.UsableFreeBytes = capacity.FreeBytes;
         }
 
         private static string SummaryOf(StorageHealth health, int failedVolumes)
         {
             StorageHealthExtents extents = health.Extents;
             List<string> sentences = new List<string>();
-            if (extents.Unavailable > 0) sentences.Add(Count(extents.Unavailable, "extent") + " cannot be read now, because too few of " + (extents.Unavailable == 1 ? "its" : "their") + " shards are available.");
-            else sentences.Add("All data is readable.");
+            if (extents.Lost > 0) sentences.Add(Count(extents.Lost, "extent") + Is(extents.Lost) + "lost, because too few of " + (extents.Lost == 1 ? "its" : "their") + " shards are left on storage that can return.");
+            if (extents.Unavailable > extents.Lost) sentences.Add(Count(extents.Unavailable - extents.Lost, "extent") + " cannot be read now, because too few of " + (extents.Unavailable - extents.Lost == 1 ? "its" : "their") + " shards are available.");
+            else if (extents.Lost == 0) sentences.Add("All data is readable.");
             if (extents.AtRisk > 0) sentences.Add(Count(extents.AtRisk, "extent") + " can lose no more shards.");
 
             List<string> causes = new List<string>();

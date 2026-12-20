@@ -2350,6 +2350,7 @@ class StorageHealthExtents:
     - ``degraded_bytes``: Size of the extents that are not fully protected.
     - ``at_risk_bytes``: Size of the extents at risk.
     - ``unavailable_bytes``: Size of the extents that cannot be read.
+    - ``lost``, ``lost_bytes``: Those of the unavailable extents that no storage node can bring back.
     - ``pending_shard_deletes``: Shards that wait to be removed from their storage nodes.
     - ``corrupt_shards``: Shards found damaged and not repaired yet.
     """
@@ -2364,6 +2365,8 @@ class StorageHealthExtents:
     degraded_bytes: int = 0
     at_risk_bytes: int = 0
     unavailable_bytes: int = 0
+    lost: int = 0
+    lost_bytes: int = 0
     pending_shard_deletes: int = 0
     corrupt_shards: int = 0
 
@@ -2381,6 +2384,8 @@ class StorageHealthExtents:
             degraded_bytes=data.get("DegradedBytes", 0),
             at_risk_bytes=data.get("AtRiskBytes", 0),
             unavailable_bytes=data.get("UnavailableBytes", 0),
+            lost=data.get("Lost", 0),
+            lost_bytes=data.get("LostBytes", 0),
             pending_shard_deletes=data.get("PendingShardDeletes", 0),
             corrupt_shards=data.get("CorruptShards", 0),
         )

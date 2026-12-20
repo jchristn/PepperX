@@ -239,7 +239,7 @@ on a request path.
 | `ContainerObjects`, `ContainerBytes` | container (top `MaxContainers` by bytes, the rest as `(other)`) | cluster | both |
 | `ContainerNoncurrentVersions`, `ContainerNoncurrentBytes`, `ContainerDeleteMarkers` | container (the same top `MaxContainers`); sampled only for containers that hold noncurrent versions or delete markers, with one zero reading after the last one goes | cluster | both |
 | `KeysByType` | value type | cluster | both |
-| `DiskTotalBytes`, `DiskFreeBytes` | | node | Durable |
+| `DiskTotalBytes`, `DiskFreeBytes`: what clients can store under the default protection policy, over all storage nodes | | cluster | Durable |
 | `DatabaseBytes` | | cluster | Durable |
 | `MemoryLimitBytes`, `MemoryUsedBytes`, `MemoryRssBytes` | | node | Memory |
 | `KeyspaceHits`, `KeyspaceMisses`, `EvictedKeys`, `ExpiredKeys`, `ExpiredFields`, `OomRejections` | | node | Memory; stored as the change per interval |
@@ -597,8 +597,7 @@ curl 'http://127.0.0.1:8000/v1.0/admin/analytics/histogram?measure=total&protoco
 `container` filter narrows only the gauges with a container dimension (`MultipartUploadsActive`,
 `MultipartStagedBytes`, `ContainerObjects`, `ContainerBytes`, `ContainerNoncurrentVersions`,
 `ContainerNoncurrentBytes`, `ContainerDeleteMarkers`, `CacheHits`, `CacheMisses`, `CacheEvictions`); the others
-ignore it. `DiskTotalBytes` and `DiskFreeBytes` are always one series
-per node.
+ignore it.
 
 ```bash
 # Connections per protocol over the last hour

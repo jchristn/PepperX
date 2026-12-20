@@ -96,9 +96,10 @@ namespace PepperX.Core.Database.Interfaces
         /// Count extents by how well they are protected. It reads every row, so callers keep the answer for a while.
         /// </summary>
         /// <param name="unreadableVolumeIds">Volumes that cannot be read now.</param>
+        /// <param name="retiredVolumeIds">Those of them that were given up for good.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Counts.</returns>
-        Task<StorageHealthExtents> CountExtentsAsync(IReadOnlyCollection<string> unreadableVolumeIds, CancellationToken token = default);
+        Task<StorageHealthExtents> CountExtentsAsync(IReadOnlyCollection<string> unreadableVolumeIds, IReadOnlyCollection<string> retiredVolumeIds, CancellationToken token = default);
 
         /// <summary>
         /// Count what is stored under each policy, and what should follow it and does not yet.
