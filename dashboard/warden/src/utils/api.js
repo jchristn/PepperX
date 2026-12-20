@@ -1002,9 +1002,19 @@ export default class ApiClient {
     return this._request('GET', `/v1.0/admin/functions${withCode ? '?withCode=true' : ''}`);
   }
 
-  /** Persist a partial settings update. Changes take effect after a restart. */
-  updateServerSettings(update) {
-    return this._request('PUT', '/v1.0/admin/settings', { body: update });
+  /** Save a partial settings update, for this controller or with `scope: 'cluster'` for every one (the answer then has `Cluster`). */
+  updateServerSettings(update, { scope = null } = {}) {
+    return this._request('PUT', `/v1.0/admin/settings${buildQuery({ scope })}`, { body: update });
+  }
+
+  /** The settings with one value for the whole cluster, and the state of each controller. 409 in Memory mode. */
+  clusterSettings() {
+    return this._request('GET', '/v1.0/admin/settings/cluster');
+  }
+
+  /** Let each controller have its own value of a setting again. Answers what the cluster still has. */
+  releaseClusterSetting(name) {
+    return this._request('DELETE', `/v1.0/admin/settings/cluster/${encodeURIComponent(name)}`);
   }
 
   /** The complete settings document, every field, for full editing. */
@@ -1201,18 +1211,18 @@ export default class ApiClient {
 
   /**
    * Save Analytics settings through the flat optional fields on `UpdateSettingsRequest`
-   * (`AnalyticsEnabled`, `AnalyticsFlushIntervalSeconds`, ...). Returns the new block.
+   * (`AnalyticsEnabled`, `AnalyticsFlushIntervalSeconds`, ...), with the options of `updateServerSettings`. Returns the settings with the
+   * new `Analytics` block.
    */
-  async updateAnalyticsSettings(values) {
+  async updateAnalyticsSettings(values, options) {
     const flat = {};
     for (const [name, value] of Object.entries(values)) flat[`Analytics${name}`] = value;
     if (import.meta.env.DEV && analyticsMockScenario()) {
       const current = await this.analyticsSettings();
       this._mockSettings = { ...current, ...values };
-      return this._mockSettings;
+      return { Analytics: this._mockSettings };
     }
-    const updated = await this._request('PUT', '/v1.0/admin/settings', { body: flat });
-    return updated?.Analytics ?? null;
+    return this.updateServerSettings(flat, options);
   }
 
   // --------------------------------------------------------------- openapi

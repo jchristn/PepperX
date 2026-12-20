@@ -3622,6 +3622,25 @@ mark {
   padding: 0;
 }
 
+.settings-scope {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg);
+  padding: var(--spacing-lg);
+}
+
+.settings-scope > * {
+  margin: 0;
+}
+
+.settings-scope .table-wrapper + .table-wrapper {
+  margin-top: var(--spacing-md);
+}
+
+.settings-scope-outcome {
+  margin-top: var(--spacing-sm);
+}
+
 .settings-form .field-label {
   display: block;
   font-size: var(--font-size-xs);

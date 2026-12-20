@@ -624,7 +624,8 @@ describe('Analytics settings', () => {
     fireEvent.click(within(section).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(fetchMock.mock.calls.filter(([, init = {}]) => init.method === 'PUT')).toHaveLength(1));
     const body = JSON.parse(fetchMock.mock.calls.find(([, init = {}]) => init.method === 'PUT')[1].body);
-    expect(body).toMatchObject({ AnalyticsFlushIntervalSeconds: 30, AnalyticsEnabled: false, AnalyticsCaptureKeys: true });
+    // Only what was edited.
+    expect(body).toEqual({ AnalyticsFlushIntervalSeconds: 30, AnalyticsEnabled: false });
   });
 });
 

@@ -9,6 +9,7 @@ import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
+import { useSettingsScope } from '@context/SettingsScope.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import {
   EVICTION_POLICIES,
@@ -17,15 +18,16 @@ import {
   notifyFlagsEffective,
   parseNotifyFlags,
 } from '@utils/valueTypes.js';
+import { withSavedWhere } from '@utils/clusterSettings.js';
 import { STORAGE_FIELDS, appliesLive, modeConfirmWord, storageUpdate, toStorageDraft, validateStorageDraft } from '@utils/storageSettings.js';
 import { Card } from './PageHeader.jsx';
-import { Field } from './FilterBar.jsx';
 import { Badge } from './Badges.jsx';
 import ConfirmModal from './ConfirmModal.jsx';
 import KeepFocusButton from './KeepFocusButton.jsx';
+import { ScopeOutcome, ScopedField, useLockProps, useSaveLabel } from './SettingsScope.jsx';
 
 /** Checkboxes for the keyspace-notification flags, composing and parsing the flag string. */
-export function NotifyFlagsEditor({ value, onChange }) {
+export function NotifyFlagsEditor({ value, onChange, ...control }) {
   const { t } = useTranslation();
   const flags = parseNotifyFlags(value);
 
@@ -41,7 +43,7 @@ export function NotifyFlagsEditor({ value, onChange }) {
       <div className="notify-flags-grid">
         {NOTIFY_FLAGS.map((flag) => (
           <label key={flag} className="checkbox-row" htmlFor={`notify-${flag === '$' ? 'string' : flag}`}>
-            <input id={`notify-${flag === '$' ? 'string' : flag}`} type="checkbox" checked={flags.has(flag)} onChange={() => toggle(flag)} />
+            <input id={`notify-${flag === '$' ? 'string' : flag}`} type="checkbox" checked={flags.has(flag)} onChange={() => toggle(flag)} {...control} />
             <code>{flag}</code>
             <span>{t(`settings.notifyFlag.${flag === '$' ? 'string' : flag}`)}</span>
           </label>
@@ -62,14 +64,17 @@ export function LiveBadge({ live }) {
 
 export default function StorageSettings({ settings, onSaved }) {
   const { t } = useTranslation();
-  const { client, notify, mode } = useApp();
+  const { notify, mode } = useApp();
+  const scope = useSettingsScope();
+  const lockProps = useLockProps();
   const formatters = useFormatters();
 
-  const [draft, setDraft] = useState(() => toStorageDraft(settings));
+  const [edited, setDraft] = useState(() => toStorageDraft(settings));
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [report, setReport] = useState(null);
   const [confirmMode, setConfirmMode] = useState(false);
+  const saveLabel = useSaveLabel(saving);
 
   useEffect(() => {
     setDraft(toStorageDraft(settings));
@@ -83,6 +88,7 @@ export default function StorageSettings({ settings, onSaved }) {
     setErrors((previous) => ({ ...previous, [name]: undefined }));
   };
 
+  const draft = withSavedWhere(scope.lockOf, edited, toStorageDraft(settings));
   const update = storageUpdate(settings, draft);
   const changed = Object.keys(update).length > 0;
   const modeChange = update.Mode !== undefined;
@@ -91,9 +97,8 @@ export default function StorageSettings({ settings, onSaved }) {
     setConfirmMode(false);
     setSaving(true);
     try {
-      const result = await client.updateServerSettings(update);
-      setReport({ live: result?.AppliedLive ?? [], restart: result?.RestartRequired ?? [], warnings: result?.Warnings ?? [] });
-      notify(t('settings.storageSaved'), 'success');
+      const result = await scope.save('storage', update, { saved: t('settings.storageSaved') });
+      setReport(result?.Cluster ? null : { live: result?.AppliedLive ?? [], restart: result?.RestartRequired ?? [], warnings: result?.Warnings ?? [] });
       onSaved?.(result);
     } catch (caught) {
       notify(caught.message, 'danger');
@@ -113,8 +118,9 @@ export default function StorageSettings({ settings, onSaved }) {
   const errorText = (name) => (errors[name] ? t(errors[name].code, errors[name].params) : null);
 
   const numberField = (field) => (
-    <Field
+    <ScopedField
       key={field.name}
+      name={field.name}
       id={`storage-${field.name}`}
       label={
         <>
@@ -132,8 +138,9 @@ export default function StorageSettings({ settings, onSaved }) {
         step="1"
         value={draft[field.name]}
         onChange={(event) => set(field.name, event.target.value)}
+        {...lockProps(field.name)}
       />
-    </Field>
+    </ScopedField>
   );
 
   const byName = Object.fromEntries(STORAGE_FIELDS.map((field) => [field.name, field]));
@@ -146,13 +153,14 @@ export default function StorageSettings({ settings, onSaved }) {
       title={t('settings.storageSection')}
       help={t('settings.storageSectionHint')}
       actions={
-        <KeepFocusButton className="button-primary" onClick={save} disabled={saving || !changed}>
-          {saving ? t('common.loading') : t('common.save')}
+        <KeepFocusButton className="button-primary" onClick={save} disabled={saving || !changed || !scope.isReady}>
+          {saveLabel}
         </KeepFocusButton>
       }
     >
       <div className="settings-form">
-        <Field
+        <ScopedField
+          name="Mode"
           id="storage-mode"
           label={
             <>
@@ -161,11 +169,11 @@ export default function StorageSettings({ settings, onSaved }) {
           }
           hint={t('settings.modeHint', { mode: t(`mode.${mode === 'Memory' ? 'memory' : 'durable'}`) })}
         >
-          <select id="storage-mode" value={draft.Mode} onChange={(event) => set('Mode', event.target.value)}>
+          <select id="storage-mode" value={draft.Mode} onChange={(event) => set('Mode', event.target.value)} {...lockProps('Mode')}>
             <option value="Durable">{t('mode.durable')}</option>
             <option value="Memory">{t('mode.memory')}</option>
           </select>
-        </Field>
+        </ScopedField>
         {modeChange ? (
           <p className="banner banner-warning" role="alert">
             {draft.Mode === 'Memory' ? t('settings.toMemoryWarning') : t('settings.toDurableWarning')}
@@ -174,7 +182,8 @@ export default function StorageSettings({ settings, onSaved }) {
 
         <h3 className="detail-heading">{t('settings.memorySettings')}</h3>
         {mode !== 'Memory' ? <p className="field-hint">{t('settings.memoryInDurable')}</p> : null}
-        <Field
+        <ScopedField
+          name="MemoryEvictionPolicy"
           id="storage-MemoryEvictionPolicy"
           label={
             <>
@@ -184,14 +193,19 @@ export default function StorageSettings({ settings, onSaved }) {
           hint={t('settings.storageHint.MemoryEvictionPolicy')}
           error={errorText('MemoryEvictionPolicy')}
         >
-          <select id="storage-MemoryEvictionPolicy" value={draft.MemoryEvictionPolicy} onChange={(event) => set('MemoryEvictionPolicy', event.target.value)}>
+          <select
+            id="storage-MemoryEvictionPolicy"
+            value={draft.MemoryEvictionPolicy}
+            onChange={(event) => set('MemoryEvictionPolicy', event.target.value)}
+            {...lockProps('MemoryEvictionPolicy')}
+          >
             {EVICTION_POLICIES.map((policy) => (
               <option key={policy} value={policy}>
                 {policy}
               </option>
             ))}
           </select>
-        </Field>
+        </ScopedField>
         {memoryFields.map(numberField)}
         {draft.MemoryMaxMemoryBytes !== '' && Number(draft.MemoryMaxMemoryBytes) > 0 ? (
           <p className="field-hint">{t('settings.memoryLimitIs', { value: formatters.bytes(Number(draft.MemoryMaxMemoryBytes)) })}</p>
@@ -201,7 +215,8 @@ export default function StorageSettings({ settings, onSaved }) {
         {valueFields.map((name) => numberField(byName[name]))}
 
         <h3 className="detail-heading">{t('settings.respDataTypes')}</h3>
-        <Field
+        <ScopedField
+          name="RespNotifyKeyspaceEvents"
           id="storage-notify"
           label={
             <>
@@ -211,11 +226,12 @@ export default function StorageSettings({ settings, onSaved }) {
           hint={t('settings.storageHint.RespNotifyKeyspaceEvents')}
           error={errorText('RespNotifyKeyspaceEvents')}
         >
-          <NotifyFlagsEditor value={draft.RespNotifyKeyspaceEvents} onChange={(value) => set('RespNotifyKeyspaceEvents', value)} />
-        </Field>
+          <NotifyFlagsEditor value={draft.RespNotifyKeyspaceEvents} onChange={(value) => set('RespNotifyKeyspaceEvents', value)} {...lockProps('RespNotifyKeyspaceEvents')} />
+        </ScopedField>
         {respFields.map((name) => numberField(byName[name]))}
       </div>
 
+      <ScopeOutcome section="storage" />
       {report ? (
         <div className="card-padded settings-report" role="status">
           {report.live.length ? (

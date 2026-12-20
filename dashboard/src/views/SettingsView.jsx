@@ -5,15 +5,19 @@
  * operational knobs for convenience, and a full JSON editor covering every field. Either way the
  * change takes effect after a restart, because the server captures its configuration into services at
  * startup rather than reading it live; the Restart button exits the process so a container restart
- * policy applies it. Theme and language are separate: those live only in this browser.
+ * policy applies it. Changes of the form go to every controller or to the one that answers, as the card at the top says
+ * (`context/SettingsScope.jsx`); the JSON editor and the restart are for that one only.
+ * Theme and language are separate: those live only in this browser.
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
+import { SettingsScopeProvider, useSettingsScopeState } from '@context/SettingsScope.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import AutoRefresh from '@components/AutoRefresh.jsx';
+import GeneralSettings from '@components/GeneralSettings.jsx';
 import RestartModal from '@components/RestartModal.jsx';
 import StorageSettings from '@components/StorageSettings.jsx';
 import DistributedStorageSettings from '@components/DistributedStorageSettings.jsx';
@@ -25,25 +29,8 @@ import { allControllers, orElse } from '@components/storage/loaders.js';
 import DataTable from '@components/DataTable.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import CopyButton, { CopyableId } from '@components/CopyButton.jsx';
-import { Field } from '@components/FilterBar.jsx';
 import { Badge } from '@components/Badges.jsx';
-import KeepFocusButton from '@components/KeepFocusButton.jsx';
-
-const LOG_LEVELS = ['Debug', 'Info', 'Warn', 'Error', 'Alert', 'Critical', 'Emergency'];
-const DELETE_MODES = ['Cluster', 'Local'];
-
-/** The editable fields, pulled out of a settings response into form state. */
-function toDraft(settings) {
-  return {
-    LogMinimumSeverity: settings?.LogMinimumSeverity || 'Info',
-    VerifyChecksumOnRead: Boolean(settings?.VerifyChecksumOnRead),
-    DeleteCoordinationMode: settings?.DeleteCoordinationMode || 'Cluster',
-    RequestHistoryEnabled: Boolean(settings?.RequestHistoryEnabled),
-    RequestHistoryRetentionDays: settings?.RequestHistoryRetentionDays ?? 0,
-    RequestHistoryMaxRequestBodyBytes: settings?.RequestHistoryMaxRequestBodyBytes ?? 0,
-    RequestHistoryMaxResponseBodyBytes: settings?.RequestHistoryMaxResponseBodyBytes ?? 0,
-  };
-}
+import { SettingsScopeCard } from '@components/SettingsScope.jsx';
 
 export default function SettingsView() {
   const { t } = useTranslation();
@@ -51,8 +38,6 @@ export default function SettingsView() {
   const formatters = useFormatters();
 
   const [settings, setSettings] = useState(null);
-  const [draft, setDraft] = useState(toDraft(null));
-  const [saving, setSaving] = useState(false);
   const [controllers, setControllers] = useState([]);
   const [restartOpen, setRestartOpen] = useState(false);
 
@@ -62,15 +47,15 @@ export default function SettingsView() {
   const [rawError, setRawError] = useState(null);
   const [rawBusy, setRawBusy] = useState(false);
 
+  const scope = useSettingsScopeState(settings);
+  const { refresh: refreshScope } = scope;
+
   const load = useCallback(() => {
     if (!client) return;
     // A node running an older build has no settings route; the rest of the page still works.
     client
       .serverSettings()
-      .then((loaded) => {
-        setSettings(loaded);
-        setDraft(toDraft(loaded));
-      })
+      .then(setSettings)
       .catch(() => setSettings(null));
 
     void orElse(allControllers(client), []).then((members) => setControllers(members.filter((member) => member.IsHealthy)));
@@ -109,28 +94,11 @@ export default function SettingsView() {
     }
   };
 
-  const saveSettings = async () => {
-    setSaving(true);
-    try {
-      const updated = await client.updateServerSettings({
-        ...draft,
-        RequestHistoryRetentionDays: Number(draft.RequestHistoryRetentionDays),
-        RequestHistoryMaxRequestBodyBytes: Number(draft.RequestHistoryMaxRequestBodyBytes),
-        RequestHistoryMaxResponseBodyBytes: Number(draft.RequestHistoryMaxResponseBodyBytes),
-      });
-      setSettings(updated);
-      setDraft(toDraft(updated));
-      notify(t('settings.saved'), 'success');
-    } catch (caught) {
-      notify(caught.message, 'danger');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
+  const page = (
     <div className="page">
       <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
+
+      <SettingsScopeCard settings={settings} />
 
       <Card title={t('settings.server')}>
         <dl className="detail-grid">
@@ -151,7 +119,15 @@ export default function SettingsView() {
       <Card
         title={t('settings.protocols')}
         help={t('settings.protocolHint')}
-        actions={<AutoRefresh onRefresh={() => load()} storageKey="settings" />}
+        actions={
+          <AutoRefresh
+            onRefresh={() => {
+              load();
+              void refreshScope();
+            }}
+            storageKey="settings"
+          />
+        }
       >
         <DataTable
           columns={[
@@ -253,113 +229,17 @@ export default function SettingsView() {
         </dl>
       </Card>
 
-      <Card
-        title={t('settings.editable')}
-        help={t('settings.rebootNote')}
-        actions={
-          <KeepFocusButton className="button-primary" onClick={saveSettings} disabled={saving || !settings}>
-            {saving ? t('common.loading') : t('common.save')}
-          </KeepFocusButton>
-        }
-      >
-        <div className="settings-form">
-          <Field id="set-log" label={t('settings.logSeverity')}>
-            <select
-              id="set-log"
-              value={draft.LogMinimumSeverity}
-              onChange={(event) => setDraft({ ...draft, LogMinimumSeverity: event.target.value })}
-            >
-              {LOG_LEVELS.map((level) => (
-                <option key={level} value={level}>
-                  {level}
-                </option>
-              ))}
-            </select>
-          </Field>
-
-          <Field id="set-delete" label={t('settings.deleteMode')}>
-            <select
-              id="set-delete"
-              value={draft.DeleteCoordinationMode}
-              onChange={(event) => setDraft({ ...draft, DeleteCoordinationMode: event.target.value })}
-            >
-              {DELETE_MODES.map((mode) => (
-                <option key={mode} value={mode}>
-                  {mode}
-                </option>
-              ))}
-            </select>
-          </Field>
-
-          <Field id="set-verify" label={t('settings.verifyChecksum')}>
-            <label className="checkbox-row" htmlFor="set-verify-input">
-              <input
-                id="set-verify-input"
-                type="checkbox"
-                checked={draft.VerifyChecksumOnRead}
-                onChange={(event) => setDraft({ ...draft, VerifyChecksumOnRead: event.target.checked })}
-              />
-              <span>{t('common.yes')}</span>
-            </label>
-          </Field>
-
-          <Field id="set-history" label={t('settings.requestHistoryEnabled')}>
-            <label className="checkbox-row" htmlFor="set-history-input">
-              <input
-                id="set-history-input"
-                type="checkbox"
-                checked={draft.RequestHistoryEnabled}
-                onChange={(event) => setDraft({ ...draft, RequestHistoryEnabled: event.target.checked })}
-              />
-              <span>{t('common.yes')}</span>
-            </label>
-          </Field>
-
-          <Field id="set-retention" label={t('settings.retentionDays')}>
-            <input
-              id="set-retention"
-              type="number"
-              min="0"
-              value={draft.RequestHistoryRetentionDays}
-              onChange={(event) => setDraft({ ...draft, RequestHistoryRetentionDays: event.target.value })}
-            />
-          </Field>
-
-          <Field id="set-reqbody" label={t('settings.maxRequestBody')}>
-            <input
-              id="set-reqbody"
-              type="number"
-              min="0"
-              value={draft.RequestHistoryMaxRequestBodyBytes}
-              onChange={(event) => setDraft({ ...draft, RequestHistoryMaxRequestBodyBytes: event.target.value })}
-            />
-          </Field>
-
-          <Field id="set-respbody" label={t('settings.maxResponseBody')}>
-            <input
-              id="set-respbody"
-              type="number"
-              min="0"
-              value={draft.RequestHistoryMaxResponseBodyBytes}
-              onChange={(event) => setDraft({ ...draft, RequestHistoryMaxResponseBodyBytes: event.target.value })}
-            />
-          </Field>
-        </div>
-
-        <div className="settings-restart">
-          <div>
-            <strong>{t('settings.restart')}</strong>
-            <p className="field-hint">{t('settings.restartHint')}</p>
-          </div>
-          <button type="button" className="button-danger" onClick={() => setRestartOpen(true)} disabled={!settings}>
-            {t('settings.restart')}
-          </button>
-        </div>
-      </Card>
+      <GeneralSettings
+        settings={settings}
+        onSaved={(updated) => {
+          if (updated) setSettings(updated);
+        }}
+        onRestart={() => setRestartOpen(true)}
+      />
 
       <Card
         title={t('settings.fullConfig')}
-        help={t('settings.fullConfigHint')}
+        help={scope.isAvailable ? `${t('settings.fullConfigHint')} ${t('settings.scope.fileHint')}` : t('settings.fullConfigHint')}
         actions={
           <button type="button" className="button-primary" onClick={saveRawSettings} disabled={rawBusy || !rawText}>
             {rawBusy ? t('common.loading') : t('common.save')}
@@ -411,4 +291,6 @@ export default function SettingsView() {
       </Card>
     </div>
   );
+
+  return <SettingsScopeProvider value={scope}>{page}</SettingsScopeProvider>;
 }

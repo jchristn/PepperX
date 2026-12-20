@@ -27,6 +27,7 @@ src/
     components.css    Component styles. Every value comes from a token.
   context/
     AppContext.jsx    Endpoint, client, theme, locale, health polling, toasts.
+    SettingsScope.jsx Where the settings page saves: every controller, or the one that answers.
   hooks/
     useFormatters.js  Locale-bound formatting helpers.
     useAsync.js       Request state with a stale-response guard.
@@ -41,6 +42,7 @@ src/
     snippets.js       Client snippets for the Connect page.
     storageSettings.js The Settings Storage fields: live or restart, validation, partial update.
     scripts.js        Lua script calls, and the Settings fields for scripts.
+    clusterSettings.js Settings with one value for all controllers: names, values, and what became of a change.
   i18n/
     index.js          i18next init, imported before first paint.
     localeRegistry.js Supported locales, normalization, document lang/dir.
@@ -234,7 +236,7 @@ The controllers, the storage nodes, and the protection of stored data. The desig
 | `/storage/rebalance/:id` | `RebalancePlanView` | the plan and its moves | execute, pause, resume, cancel, discard, retry |
 
 Home has a banner and lines under Needs attention, Containers has the protection of a container, Capacity has
-the space left and used on disk, and Settings has the Storage nodes card of the connected controller.
+the space left and used on disk, and Settings has the Storage nodes card.
 
 - **The rules are in `utils/storage.js`**, without React: names, what may be done in which state, what a policy
   survives, and how a refusal reads. A refusal is translated from its `Error` and `Context`; the English
@@ -420,6 +422,17 @@ next start; after saving, the server's `AppliedLive` and `RestartRequired` lists
 change needs the target mode typed. Value-type helpers (geohash decoding, notification flags,
 envelope validation, the command tokenizer, reply parsers) live in `utils/valueTypes.js`, with tests
 in `components/__tests__/datatypes*.test.*`.
+
+In Durable mode the first card of **Settings** says where changes go: to all controllers
+(`PUT /v1.0/admin/settings?scope=cluster`) or to this one. All is the default when more than one controller is
+live; the choice is not kept. The card lists what is set for all with the state of each controller
+(`GET /v1.0/admin/settings/cluster`) and releases a setting (`DELETE /v1.0/admin/settings/cluster/{name}`). It can
+also hand a value of this controller to all, because a form sends only what was edited.
+Sections save with `useSettingsScope().save`, use `ScopedField` and `useLockProps` for their fields, and show the result
+with `ScopeOutcome` (`components/SettingsScope.jsx`). A new section that saves settings does the same, and adds its
+fields to `utils/clusterSettings.js` so that the list can name them. The mode, the JSON editor, and the restart
+are for one controller. How often and how fast separate storage nodes check their data shows only for all
+controllers. Tests: `components/__tests__/settingsScope.test.jsx`.
 
 ## Known gaps
 

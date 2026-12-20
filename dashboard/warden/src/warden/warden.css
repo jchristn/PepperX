@@ -371,6 +371,12 @@
   margin: var(--spacing-md) var(--spacing-lg);
 }
 
+/* The result of a settings change takes no room until there is one, and the choice of controllers brings its own inset. */
+.app-content .card > [role='status']:empty,
+.app-content .card > .settings-scope {
+  margin: 0;
+}
+
 /* A full-width control placed straight in a card keeps inside the card's inset. */
 .app-content .card > select,
 .app-content .card > input,
