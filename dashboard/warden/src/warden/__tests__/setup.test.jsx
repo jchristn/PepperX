@@ -23,7 +23,7 @@ function reply(status, json) {
   return { ok: status >= 200 && status < 300, status, headers: { get: () => null }, text: async () => body };
 }
 
-function mockServer(calls) {
+function mockServer(calls, { policies = [], mode = 'Durable' } = {}) {
   return vi.fn(async (url, init = {}) => {
     const { origin, pathname } = new URL(url);
     const method = init.method || 'GET';
@@ -38,6 +38,8 @@ function mockServer(calls) {
     if (pathname === '/v1.0/tenants/ten_new/credentials' && method === 'PUT') {
       return reply(201, { credential: { id: 'crd_new', accessKey: 'access_abc', userId: body.userId }, secretKey: 'secret_xyz' });
     }
+    if (pathname === '/v1.0/tenants/ten_new/protection-policies') return reply(200, { objects: policies, totalRecords: policies.length, endOfResults: true });
+    if (origin === DATA && pathname === '/') return reply(200, { Name: 'PepperX', Version: '0.4.0', Mode: mode });
     if (origin === DATA && pathname === '/v1.0/containers' && method === 'PUT') return reply(201, { Name: body.Name });
     return reply(404, { error: 'NotFound', message: `No route matches ${method} ${pathname}` });
   });
@@ -95,6 +97,35 @@ describe('setup wizard', () => {
     const container = calls.find((call) => call.origin === DATA);
     expect(container.headers['x-tenant-guid']).toBe('ten_new');
     expect(container.headers.Authorization).toBe('Bearer tok');
+  });
+
+  it('offers the policies published to the tenant with the container', async () => {
+    const calls = [];
+    const pairs = { id: 'pol_pairs', name: 'pairs', scheme: 'replication', copies: 2, failureDomainLevel: 'host', isDefault: false, available: true };
+    const toContainer = async () => {
+      fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'globex' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create tenant' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Skip' }));
+      await screen.findByRole('button', { name: 'Create credential' });
+      fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+      await screen.findByRole('button', { name: 'Create container' });
+    };
+    vi.stubGlobal('fetch', mockServer(calls, { policies: [pairs] }));
+    const { unmount } = renderAt('/dashboard/setup');
+    await toContainer();
+    fireEvent.change(await screen.findByLabelText('Protection policy'), { target: { value: 'pol_pairs' } });
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'images' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create container' }));
+    await waitFor(() => expect(calls.find((call) => call.origin === DATA && call.method === 'PUT')?.body).toMatchObject({ Name: 'images', ProtectionPolicyId: 'pol_pairs' }));
+    unmount();
+
+    // In Memory mode a policy changes nothing, so the step asks for the name alone.
+    calls.length = 0;
+    vi.stubGlobal('fetch', mockServer(calls, { policies: [pairs], mode: 'Memory' }));
+    renderAt('/dashboard/setup');
+    await toContainer();
+    await waitFor(() => expect(calls.some((call) => call.origin === DATA && call.pathname === '/')).toBe(true));
+    expect(screen.queryByLabelText('Protection policy')).toBeNull();
   });
 
   it('shows a refused step and lets it be skipped', async () => {

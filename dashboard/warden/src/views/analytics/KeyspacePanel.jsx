@@ -126,7 +126,7 @@ function DurableKeyspace() {
     const misses = gaugeValues(missSeries, { counter: true });
     return {
       key: item.Dimension ?? `c${index}`,
-      label: item.Dimension ?? '\u2014',
+      label: item.Dimension ?? '-',
       ...styleForSeries(item.Dimension, index),
       values: ratio(hits, misses),
       hits: total(hits),

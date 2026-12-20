@@ -109,9 +109,16 @@
       "access": "アクセス",
       "activity": "アクティビティ",
       "node": "ノード",
-      "system": "システム"
+      "system": "システム",
+      "storage": "ストレージ"
     },
-    "connect": "接続"
+    "connect": "接続",
+    "cluster": "クラスター",
+    "storageOverview": "概要",
+    "storageVolumes": "ボリューム",
+    "storagePolicies": "ポリシー",
+    "storageJobs": "ジョブ",
+    "storageRebalance": "リバランス"
   },
   "auth": {
     "restoring": "セッションを復元しています",
@@ -230,9 +237,9 @@
     "releaseMessage": "{{name}} は Warden のレジストリから削除されます。PepperX 内のデータは保持されます。",
     "pruneTitle": "監査レコードを削除しますか?",
     "pruneMessage": "{{days}} 日より古い監査レコードがこのテナントから削除されます。",
-    "drainTitle": "ノードをドレインしますか?",
-    "drainMessage": "{{node}} は新しいリクエストと接続の受信を停止します。処理中のリクエストは完了します。",
-    "undrainTitle": "ノードを再開しますか?",
+    "drainTitle": "コントローラーをドレインしますか?",
+    "drainMessage": "{{node}} は新しいリクエストと接続の受信を停止します。処理中のリクエストは完了します。データは移動しません。",
+    "undrainTitle": "コントローラーを再開しますか?",
     "undrainMessage": "{{node}} は再びリクエストを受信します。"
   },
   "toasts": {
@@ -315,7 +322,6 @@
     "requiredPermission": "必要な権限",
     "requestId": "リクエスト ID",
     "correlationId": "相関 ID",
-    "node": "ノード",
     "health": "正常性",
     "draining": "ドレイン中",
     "instance": "インスタンス",
@@ -508,7 +514,12 @@
       "tenantNukeIncomplete": "テナント完全削除が未完了",
       "userNuked": "ユーザー完全削除",
       "objectVersionDeleted": "オブジェクトのバージョンを完全に削除",
-      "scriptManaged": "スクリプトまたは関数ライブラリの変更"
+      "scriptManaged": "スクリプトまたは関数ライブラリの変更",
+      "nodeDrained": "コントローラーのドレイン",
+      "nodeUndrained": "コントローラーの再開",
+      "containerPolicyChanged": "保護ポリシーの変更",
+      "protectionPolicyPublished": "保護ポリシーの公開",
+      "storageNodeStateChanged": "ストレージノードの状態の変更"
     }
   },
   "pages": {
@@ -644,10 +655,10 @@
       "summary": "現在のセッションで、管理 API の任意の操作を試せます。"
     },
     "proxy": {
-      "summary": "Warden の背後にある PepperX ノードと、そのデータベースを共有している Warden レプリカです。システム管理者専用です。",
-      "nodes": "PepperX ノード",
-      "nodesHelp": "Warden のプロキシから見た正常性とドレイン状態です。ドレイン中のノードは処理中のリクエストを完了し、新しいリクエストは受け付けません。ドレインはすべてのレプリカに適用されます。",
-      "noNodes": "ノードのホスト名から PepperX ノードが解決されません。",
+      "summary": "Warden の背後にあるコントローラーと、そのデータベースを共有している Warden レプリカです。システム管理者専用です。",
+      "nodes": "コントローラー",
+      "nodesHelp": "Warden のプロキシから見た正常性とドレイン状態です。ドレイン中のコントローラーは処理中のリクエストを完了し、新しいリクエストは受け付けません。ドレインはすべてのレプリカに適用されます。",
+      "noNodes": "コントローラーのホスト名から解決されるコントローラーはありません。",
       "instances": "Warden レプリカ",
       "instancesHelp": "このデータベースを共有するレプリカです。各レプリカが 10 秒ごとに更新するハートビートから取得します。シャットダウンせずに停止したレプリカは、最後のハートビートから 30 秒後に期限切れと表示され、その 1 分後に一覧から消えます。",
       "noInstances": "Warden レプリカからの報告はありません。",
@@ -675,26 +686,29 @@
       "idle": "アイドル",
       "deadlinePassed": "経過済み",
       "detailsFor": "{{node}} の詳細",
-      "detailsTitle": "ノード {{node}}",
+      "detailsTitle": "コントローラー {{node}}",
       "drainNode": "{{node}} をドレイン",
       "undrainNode": "{{node}} を再開",
       "jsonFor": "{{name}} の JSON を表示",
       "self": "このレプリカ",
-      "selfHelp": "上のノード一覧に応答したレプリカです。処理中の件数はこのレプリカのものです。",
+      "selfHelp": "上のコントローラー一覧に応答したレプリカです。処理中の件数はこのレプリカのものです。",
       "alive": "稼働中",
       "expired": "期限切れ",
       "shuttingDown": "シャットダウン中",
-      "shuttingDownHelp": "レプリカはシャットダウン中です。準備未完了を報告し、処理中の作業を完了します。これはノードのドレインではありません。",
+      "shuttingDownHelp": "レプリカはシャットダウン中です。準備未完了を報告し、処理中の作業を完了します。これはコントローラーのドレインではありません。",
       "versionUnknown": "このレプリカはバージョンを公開しないビルドで動作しています。",
       "lastError": "最後のヘルスチェックのエラー: {{error}}",
-      "surfacesHelp": "このノード上の各サーフェスのオリジンです。件数は {{instance}} のものです。",
-      "drainDetail": "10 秒以内にすべての Warden レプリカに適用されます。ノードへの TCP セッションと WebSocket はドレイン期限に閉じられます。ノードを停止する前に、アイドルになるまで待ってください。",
-      "undrainDetail": "10 秒以内にすべての Warden レプリカがノードをローテーションに戻します。",
-      "undrainGoneDetail": "ノードは解決できなくなったため、再開するとドレインの記録が削除されます。",
+      "surfacesHelp": "このコントローラー上の各サーフェスのオリジンです。件数は {{instance}} のものです。",
+      "drainDetail": "10 秒以内にすべての Warden レプリカに適用されます。コントローラーへの TCP セッションと WebSocket はドレイン期限に閉じられます。コントローラーを停止する前に、アイドルになるまで待ってください。",
+      "undrainDetail": "10 秒以内にすべての Warden レプリカがコントローラーをローテーションに戻します。",
+      "undrainGoneDetail": "コントローラーは解決できなくなったため、再開するとドレインの記録が削除されます。",
       "drained": "{{node}} をドレインしています。",
       "undrained": "{{node}} はローテーションに戻りました。",
       "checked": "確認: {{when}}",
-      "heartbeatExpires": "期限: {{when}}"
+      "heartbeatExpires": "期限: {{when}}",
+      "storageNodesHelp": "参照専用です。プロキシがクライアントをストレージノードに振り分けることはないため、ここで止める通信はありません。ストレージノードのドレインはデータの移動を伴い、クラスターのページで行います。",
+      "clusterLink": "クラスターのページでストレージノードを見る",
+      "address": "アドレス"
     },
     "settings": {
       "summary": "Warden の構成です。一部の変更は即時に適用され、その他の変更には再起動が必要です。"
@@ -954,7 +968,7 @@
       "start": "ホームではトラフィックと最近の拒否をまとめて表示します。セットアップウィザードでは、最初のテナント、ユーザー、資格情報、コンテナーを順に作成します。",
       "data": "選択したテナントの PepperX のページで、Warden のデータプレーンを経由します。「データ」にはコンテナー、オブジェクト、アップロード、検索、クエリ、コンテナーレジストリ、バックアップがタブとしてまとまり、「分析」はトラフィックをグラフにします。",
       "govern": "誰が存在し、それぞれが何をできるか。「テナント」にはテナントとアカウント、「アクセス」にはユーザー、認証情報、ロール、権限、割り当て、実効権限、「アクティビティ」にはリクエスト履歴、監査ログ、セッションがあります。",
-      "system": "Warden の背後にある PepperX ノード（容量、クライアント接続、その設定）、Warden 自体（設定、プロキシ、管理者、サーバーのバージョンと状態）、そして API を直接呼び出すエクスプローラーです。"
+      "system": "Warden の背後にあるクラスター（コントローラー、ストレージノード、データが安全かどうか）、1 台のコントローラーの容量、クライアント接続、設定、Warden 自体、そして API を直接呼び出すエクスプローラーです。"
     },
     "finishTitle": "ツアーは以上です",
     "finish": "ホームからいつでも再生できます。",
@@ -974,7 +988,10 @@
     "answeredBy": "{{name}} {{version}}（{{mode}} モード）、Warden データプレーン {{url}} 経由。",
     "clientsNote": "以下のリスナーはノード自身が報告するものです。Warden 構成ではノードはポートを公開しません。クライアントは代わりに Warden のデータプレーンのポートに接続し、Warden の認証情報（アクセスキーとシークレット、またはセッショントークン）でサインインします。REST の例はすでに Warden のデータプレーンを使っています。",
     "settingsNote": "これは PepperX ノードの設定で、Warden がシステム管理者に転送する管理ルートを通じて読み込み、保存します。変更はノードの再起動後に有効になります。Warden 自体の設定はこちら:",
-    "wardenSettingsLink": "Warden の設定"
+    "wardenSettingsLink": "Warden の設定",
+    "clusterNote": "Warden の背後にあるコントローラーとストレージノードで、すべてのテナントに共通です。コントローラーへのクライアント通信を止めるには、プロキシのページを使用してください:",
+    "storageNote": "ストレージはすべてのテナントで共有されています。ここでの変更は全テナントに影響します。",
+    "proxyLink": "プロキシ"
   },
   "capacity": {
     "nodeNote": "これらの値はすべてのテナントを含むノード全体のもので、コンテナーはバックエンド名（wx-）で表示されます。テナントのビューには、上部バーで選んだテナントについて Warden が数えた値が表示されます。",
@@ -1029,5 +1046,40 @@
     },
     "dialogTitleTenant": "{{name}} の S3 接続",
     "dialogTitleCredential": "{{name}} での S3 接続"
+  },
+  "policies": {
+    "publishedTo": "公開先",
+    "notPublished": "非公開",
+    "allTenants": "すべてのテナント",
+    "tenants_one": "{{count, number}} テナント",
+    "tenants_other": "{{count, number}} テナント",
+    "unknown": "読み込めませんでした",
+    "publish": "テナントに公開",
+    "publishTitle": "「{{name}}」をテナントに公開",
+    "publishMessage": "選んだテナントは、このポリシーを自分のコンテナーに使用できます。",
+    "allTenantsOption": "すべてのテナント（今後追加するものを含む）",
+    "chosenTenants": "選んだテナント",
+    "searchTenants": "テナントを検索",
+    "chosenCount_one": "{{count, number}} テナントを選択中",
+    "chosenCount_other": "{{count, number}} テナントを選択中",
+    "noTenantMatches": "一致するテナントはありません。",
+    "chooseOne": "テナントを 1 つ以上選ぶか、「非公開」を選んでください。",
+    "tooMany": "1 つのポリシーを公開できるテナントは、個別に選ぶ場合は最大 {{max, number}} です。数を減らすか、すべてのテナントを選んでください。",
+    "unpublishHint": "公開をやめても、すでにこのポリシーを使用しているコンテナーはそのまま使い続けます。",
+    "gone": "このポリシーはもう存在しません。",
+    "noAnswer": "PepperX が応答しなかったため、何も変更されていません。もう一度お試しください。",
+    "saved": "「{{name}}」の公開設定を保存しました。",
+    "removeTenant": "{{name}} を外す"
+  },
+  "protection": {
+    "onlyDefault": "新しいデータはクラスターの既定に従います。このテナントに提供されている保護ポリシーは、ほかにありません。",
+    "newDataOnly": "変更は、これから書き込むデータに適用されます。保存済みのデータを再保護できるのはシステム管理者だけです。",
+    "optionUnavailable": "{{name}} (現在利用できません)",
+    "optionWithdrawn": "{{name}} (提供終了)",
+    "withdrawn": "提供終了",
+    "withdrawnHint": "このコンテナーではこのポリシーを使い続けられます。別のポリシーに変更すると、このポリシーは二度と選べません。",
+    "notAllowed": "このポリシーはこのテナントに提供されていません。別のポリシーを選んでください。",
+    "notAvailable": "現在、このポリシーではデータを保存できません。別のポリシーを選ぶか、後でもう一度お試しください。",
+    "loadFailed": "このテナントに提供されているポリシーを読み込めませんでした。"
   }
 }

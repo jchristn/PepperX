@@ -69,6 +69,10 @@ const DRAINING = {
   surfaces: [],
   reportedBy: 'warden-a-1f2e',
 };
+const STORAGE_NODES = [
+  { Id: 'stn_b', Hostname: 'storage-b', Address: 'http://10.0.1.12:8010', State: 'Down', LastSeenUtc: '2026-12-09T11:50:00Z' },
+  { Id: 'stn_a', Hostname: 'storage-a', Address: 'http://10.0.1.11:8010', State: 'Healthy', LastSeenUtc: '2026-12-09T12:00:00Z' },
+];
 const INSTANCES = [
   { id: 'warden-a-1f2e', hostname: 'warden-a', version: '0.3.0', self: true, alive: true, draining: false, startedUtc: '2026-12-09T11:00:00Z', lastHeartbeatUtc: '2026-12-09T12:00:00Z', expiresUtc: '2026-12-09T12:00:30Z', leases: ['maintenance', 'reconciler'] },
   { id: 'warden-b-9c8d', hostname: 'warden-b', self: false, alive: true, draining: true, startedUtc: '2026-12-09T11:00:00Z', lastHeartbeatUtc: '2026-12-09T12:00:00Z', expiresUtc: '2026-12-09T12:00:30Z', leases: [] },
@@ -81,7 +85,10 @@ function reply(status, json) {
 
 const page = (objects) => ({ success: true, maxResults: 1000, skip: 0, endOfResults: true, totalRecords: objects.length, recordsRemaining: 0, objects });
 
-function mockServer({ whoami = ADMIN, nodes = [IN_ROTATION, DRAINING], instances = INSTANCES, deny = false } = {}) {
+/** A page as PepperX answers it. */
+const pascalPage = (items) => ({ Success: true, MaxResults: 1000, Skip: 0, EndOfResults: true, TotalRecords: items.length, RecordsRemaining: 0, Objects: items });
+
+function mockServer({ whoami = ADMIN, nodes = [IN_ROTATION, DRAINING], instances = INSTANCES, deny = false, storage = () => reply(200, pascalPage(STORAGE_NODES)) } = {}) {
   const state = { nodes: nodes.map((node) => ({ ...node })) };
   return vi.fn(async (url, init = {}) => {
     const { pathname } = new URL(url);
@@ -95,6 +102,7 @@ function mockServer({ whoami = ADMIN, nodes = [IN_ROTATION, DRAINING], instances
     }
     if (pathname === '/v1.0/proxy/nodes') return reply(200, page(state.nodes));
     if (pathname === '/v1.0/proxy/instances') return reply(200, page(instances));
+    if (pathname === '/v1.0/admin/storage/nodes') return storage();
     const action = pathname.match(/^\/v1\.0\/proxy\/nodes\/([^/]+)\/(drain|undrain)$/);
     if (action && method === 'POST') {
       const address = decodeURIComponent(action[1]).split('@').pop();
@@ -221,7 +229,7 @@ describe('proxy page', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Drain 10.0.0.5' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Drain node?')).toBeInTheDocument();
+    expect(within(dialog).getByText('Drain controller?')).toBeInTheDocument();
     expect(within(dialog).getByText(/Applies on every Warden replica within 10 seconds/)).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
 
@@ -246,7 +254,7 @@ describe('proxy page', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Resume 10.0.0.6' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Resume node?')).toBeInTheDocument();
+    expect(within(dialog).getByText('Resume controller?')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Resume' }));
     expect(await screen.findByText('10.0.0.6 is back in rotation.')).toBeInTheDocument();
     await waitFor(() => expect(within(rowOf('10.0.0.6:8000')).getByText('In rotation')).toBeInTheDocument());
@@ -260,9 +268,32 @@ describe('proxy page', () => {
     renderAt('/dashboard/proxy');
     fireEvent.click(await screen.findByRole('button', { name: 'Details for 10.0.0.5' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Node 10.0.0.5')).toBeInTheDocument();
+    expect(within(dialog).getByText('Controller 10.0.0.5')).toBeInTheDocument();
     expect(within(dialog).getAllByText('node-resp@10.0.0.5').length).toBeGreaterThan(0);
     expect(within(dialog).getByText(/Counts are for warden-a-1f2e/)).toBeInTheDocument();
+  });
+
+  it('lists the storage nodes by name, read-only, with the way to the Cluster page', async () => {
+    vi.stubGlobal('fetch', mockServer());
+    renderAt('/dashboard/proxy');
+    const first = await screen.findByRole('link', { name: 'storage-a' });
+    expect(first).toHaveAttribute('href', '/dashboard/cluster/storage-nodes/stn_a');
+    const card = first.closest('table');
+    expect(within(card).getAllByRole('link').map((link) => link.textContent)).toEqual(['storage-a', 'storage-b']);
+    expect(within(rowOf('storage-b')).getByText('Down')).toBeInTheDocument();
+    expect(within(rowOf('storage-b')).getByText('10.0.1.12:8010')).toBeInTheDocument();
+    expect(within(card).queryByRole('button', { name: /Drain|Resume/ })).toBeNull();
+    expect(screen.getByRole('link', { name: 'See storage nodes on the Cluster page' })).toHaveAttribute('href', '/dashboard/cluster');
+  });
+
+  it('keeps the controllers when the storage nodes cannot be read, and tries again', async () => {
+    let answers = 0;
+    vi.stubGlobal('fetch', mockServer({ storage: () => (answers++ ? reply(200, pascalPage(STORAGE_NODES)) : reply(503, { Error: 'ServiceUnavailable', Message: 'The database does not answer.' })) }));
+    renderAt('/dashboard/proxy');
+    expect(await screen.findByText('The database does not answer.')).toBeInTheDocument();
+    expect(await screen.findByText('10.0.0.5:8000')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('link', { name: 'storage-a' })).toBeInTheDocument();
   });
 
   it('explains a vanished node before its drain record is removed', async () => {
@@ -271,7 +302,7 @@ describe('proxy page', () => {
     renderAt('/dashboard/proxy');
     fireEvent.click(await screen.findByRole('button', { name: 'Resume 10.0.0.9' }));
     expect(within(rowOf('10.0.0.9:8000')).getByText('No longer resolves')).toBeInTheDocument();
-    expect(await screen.findByText('The node no longer resolves, so resuming removes its drain record.')).toBeInTheDocument();
+    expect(await screen.findByText('The controller no longer resolves, so resuming removes its drain record.')).toBeInTheDocument();
   });
 
   it('says the role is not allowed when the server answers 403', async () => {

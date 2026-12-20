@@ -98,7 +98,7 @@ describe('sign-in', () => {
     await waitFor(() => {
       const nav = screen.getByRole('navigation', { name: 'Main navigation' });
       expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual([
-        'Home', 'Setup wizard', 'Data', 'Analytics', 'Tenants', 'Access', 'Activity', 'Node', 'System', 'API Explorer',
+        'Home', 'Setup wizard', 'Data', 'Analytics', 'Tenants', 'Access', 'Activity', 'Cluster', 'Storage', 'Node', 'System', 'API Explorer',
       ]);
     });
     expect(await screen.findByText('System administrator')).toBeInTheDocument();

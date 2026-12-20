@@ -288,6 +288,55 @@
   border-radius: var(--radius-md);
 }
 
+.modal-header > div:first-child {
+  min-width: 0;
+}
+
+/* The path of a volume has no place to break. */
+.modal-title {
+  overflow-wrap: anywhere;
+}
+
+/* The policy list has one more column here; long headings wrap, so that the row menu stays in view. */
+.storage-page .data-table th {
+  white-space: normal;
+}
+
+.warden-publish-scope {
+  display: grid;
+  gap: var(--spacing-sm);
+}
+
+/* The sentence that introduces the choice, not a heading over it. */
+.plain-fieldset .warden-publish-message {
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  color: inherit;
+}
+
+.warden-tenant-choice {
+  display: grid;
+  gap: var(--spacing-sm);
+  padding-left: var(--spacing-lg);
+}
+
+.warden-tenant-pages {
+  justify-content: center;
+}
+
+.warden-tenant-count {
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+@media (max-width: 720px) {
+  .warden-tenant-choice {
+    padding-left: 0;
+  }
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));

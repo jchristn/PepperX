@@ -49,7 +49,7 @@ const ALL_PAGES = [
   'analytics/protocols', 'analytics/latency', 'analytics/errors', 'analytics/hotspots', 'analytics/connections', 'analytics/capacity',
   'tenancy/tenants', 'tenancy/accounts', 'access/users', 'access/credentials', 'access/roles', 'access/permissions',
   'access/role-permissions', 'access/assignments', 'access/effective-permissions', 'activity/requests', 'activity/audit',
-  'activity/sessions', 'node/capacity', 'node/clients', 'node/settings', 'system/settings', 'system/proxy', 'system/administrators',
+  'activity/sessions', 'cluster', 'storage/overview', 'storage/volumes', 'storage/policies', 'storage/jobs', 'storage/rebalance', 'node/capacity', 'node/clients', 'node/settings', 'system/settings', 'system/proxy', 'system/administrators',
   'system/server', 'explorer',
 ];
 
@@ -68,7 +68,7 @@ const TENANT_EMAIL = process.env.WARDEN_TENANT_EMAIL;
 const TENANT_PASSWORD = process.env.WARDEN_TENANT_PASSWORD;
 const TENANT_ID = process.env.WARDEN_TENANT_ID;
 const TENANT_PAGES = ['home', 'data/backups', 'data/connect', 'access/users', 'analytics/protocols', 'analytics/latency', 'analytics/errors', 'analytics/hotspots', 'node/capacity'];
-const NODE_ONLY_PAGES = ['node/clients', 'node/settings', 'tenancy/tenants'];
+const NODE_ONLY_PAGES = ['cluster', 'storage/overview', 'storage/policies', 'node/clients', 'node/settings', 'tenancy/tenants'];
 
 const DRAIN = process.env.WARDEN_QA_DRAIN === '1';
 const BULK = process.env.WARDEN_QA_BULK === '1';
@@ -225,7 +225,7 @@ async function proxy(page, prefix, failures) {
   }
   await drain.scrollIntoViewIfNeeded();
   await drain.click();
-  await page.getByRole('dialog').getByText('Drain node?').waitFor();
+  await page.getByRole('dialog').getByText('Drain controller?').waitFor();
   await check(page, `${prefix}/proxy-drain`, failures);
   await shot(page, `${prefix}-dialog-proxy-drain`);
   if (!DRAIN) {

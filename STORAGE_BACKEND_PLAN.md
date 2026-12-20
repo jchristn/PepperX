@@ -114,13 +114,13 @@ Version numbers are not changed by any item. A release item proposes a version a
 | ST15 | Telemetry and Grafana | ST6 to ST11 | M | Done on branch |
 | ST16 | Admin REST API, OpenAPI, Postman, SDKs, MCP | ST3, ST4, ST9, ST11, ST26 | L | Done on branch |
 | ST17 | Node dashboard | ST16, ST25 | L | Done on branch |
-| ST18 | Warden | ST16, ST25 | M | In progress |
+| ST18 | Warden | ST16, ST25 | M | Done on branch |
 | ST19 | Security: transport, cluster key, TLS | ST2 | M | Done on branch |
 | ST20 | Benchmarks | ST6, ST7, ST9 | L | Done on branch |
 | ST21 | Compose, documentation, and rollout | all others | M | In progress |
 | ST22 | In-process storage node and the Memory backend | ST2, ST6, ST26 | L | Done on branch |
 | ST23 | Retire the legacy Disk driver | ST14, ST22 | M | Done on branch |
-| ST24 | Managing and observing two node types | ST3, ST15, ST16, ST25, ST26 | L | In progress |
+| ST24 | Managing and observing two node types | ST3, ST15, ST16, ST25, ST26 | L | Done on branch |
 | ST25 | UX design pass | ST0 | M | In progress |
 | ST26 | DX design pass | ST0 | M | Done on branch |
 | ST27 | UX validation against the implementation | ST17, ST18, ST21.1, ST24 | M | Not started |
@@ -1101,12 +1101,12 @@ Log:
 
 ### ST18. Warden
 
-Status: In progress · Depends on: ST16, ST25 · Size: M
+Status: Done on branch · Depends on: ST16, ST25 · Size: M
 
 - [x] ST18.1 Map every new route in the operation scope map (system administrator only, except policy listing and
       container policy assignment, which take a new tenant permission).
 - [x] ST18.2 Publish policies to tenants; tenant policy selection; audit records for assignments.
-- [ ] ST18.3 Warden dashboard pages for system administrators; i18n.
+- [x] ST18.3 Warden dashboard pages for system administrators; i18n.
 - [x] ST18.4 Coverage suite updated so an unmapped route fails the build; breach-suite rows.
 
 Acceptance: a tenant administrator can choose only published policies and cannot see storage nodes.
@@ -1129,6 +1129,11 @@ Log:
   SQLite, PostgreSQL 17, MySQL 8.4, and SQL Server 2022; Namespace, Coverage, Authorization, Management, Rest, Websocket, Mcp, Versioning, Audit,
   Breach and the end to end suites 118 of 120 (two outdated expectations of the schema version, fixed and run again); JsonAmbiguity, Harness,
   Script, McpEndToEnd, Breach 39 of 39; SDKs: C# 133 passed and 72 skipped (no node), JS warden 20, Python test_warden 25.
+- 2026-12-19 (Claude): ST18.3: the Warden dashboard has the Cluster and Storage pages for system administrators, publishing of policies to tenants
+  (none, all, or chosen ones), and the choice of a published policy for tenants, in six languages. 571 unit tests; qa/warden-storage.mjs ran clean
+  at three widths, light and dark, against 4 storage nodes, 2 controllers, and Warden. Deviations: storage nodes have a card of their own on
+  system/proxy, system administrators keep Volatile and Reprotect, and the page of a storage node has no link to Grafana. One sweep reported that
+  Tab leaves the publish dialog; 80 further openings did not show it.
 
 ### ST19. Security: transport, cluster key, TLS
 
@@ -1280,7 +1285,7 @@ Log:
 
 ### ST24. Managing and observing two node types
 
-Status: In progress · Depends on: ST3, ST15, ST16, ST25, ST26 · Size: L
+Status: Done on branch · Depends on: ST3, ST15, ST16, ST25, ST26 · Size: L
 
 Controllers and storage nodes fail, scale, and are drained differently, so each surface shows them side by side and
 says which is which.
@@ -1290,7 +1295,7 @@ says which is which.
       counts); paged; WebSockets, MCP, SDKs, Postman.
 - [x] ST24.2 Node dashboard **Cluster** page: both node types, state badges, drain and retire for storage nodes with
       confirmation, links into Storage pages and Grafana; Home shows degraded-data and down-node banners.
-- [ ] ST24.3 Warden dashboard: `system/proxy` gains a node-type column and shows storage nodes (read-only; Switchboard
+- [x] ST24.3 Warden dashboard: `system/proxy` gains a node-type column and shows storage nodes (read-only; Switchboard
       never routes to them); a system **Storage** page mirrors ST17 for global administrators; `ROUTES.md` and
       `PARITY.md` updated.
 - [x] ST24.4 Telemetry identity: resource attributes `service.name` (`pepperx-server` or `pepperx-storage`),
@@ -1303,7 +1308,7 @@ says which is which.
       redundancy left, repair backlog growing for 30 minutes, volume above 85% full, fsync p99 above 100 ms, ~~orphan
       sweeper failing, controller and storage node protocol version mismatch~~ data unavailable, repair blocked, a
       volume that takes no writes, damage not repaired for an hour. Documented in `TELEMETRY.md`.
-- [ ] ST24.7 Playwright coverage for the Cluster and Storage pages in both dashboards; i18n in all six languages.
+- [x] ST24.7 Playwright coverage for the Cluster and Storage pages in both dashboards; i18n in all six languages.
 
 Acceptance: from the dashboard alone an operator can tell how many controllers and storage nodes are healthy and which
 data is at risk; from Grafana alone, which node made a write slow; and an alert fires within five minutes of a storage
@@ -1320,6 +1325,8 @@ Log:
 - 2026-12-19 (Claude): ST24.2 is built with ST17. Decided on UX.md A2: volumes get no LastErrorCode. Their Health is the code; LastError is the text
   of the operating system, which has no code of ours. Storage nodes, jobs, and moves have codes. ST24.3 and the Warden half of ST24.7 are in work
   with ST18.3.
+- 2026-12-19 (Claude): ST24.3 and the Warden half of ST24.7: see the log of ST18. Not done: a screen reader, and a review of the translations by
+  native speakers.
 
 ### ST25. UX design pass
 

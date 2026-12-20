@@ -42,7 +42,7 @@ import { MOCK_SETTINGS, mockAnalyticsResponse } from '../../utils/analyticsMock.
 import ShareMenu from '../analytics/ShareMenu.jsx';
 import AnalyticsViewSelect from '../analytics/AnalyticsViewSelect.jsx';
 import { csvBlob, exportFileName, renderPng, tableCsv, toCsv } from '../../utils/chartExport.js';
-import { diskByNode, sumByBucket } from '../../views/analytics/CapacityPanel.jsx';
+import { diskValues } from '../../views/analytics/CapacityPanel.jsx';
 import { formatLatency, formatPercentOne, formatRate } from '../../i18n/formatters.js';
 
 const ENDPOINT = 'http://node:8000';
@@ -460,7 +460,7 @@ describe('request history tab', () => {
 describe('mode-specific panels', () => {
   it('Capacity shows disk in Durable mode and memory against the limit in Memory mode', async () => {
     const durable = renderApp('/analytics/capacity', { mode: 'Durable' });
-    expect(await screen.findByText('Disk used and free, All nodes')).toBeInTheDocument();
+    expect(await screen.findByText('Disk used and free')).toBeInTheDocument();
     expect(screen.queryByText('Memory used against the limit')).toBeNull();
     durable.unmount();
     renderApp('/analytics/capacity', { mode: 'Memory' });
@@ -578,14 +578,14 @@ describe('analytics formatters', () => {
     expect(formatLatency(45.67, 'en')).toBe('45.7 ms');
     expect(formatLatency(450.2, 'en')).toBe('450 ms');
     expect(formatLatency(2500, 'en')).toBe('2.5 s');
-    expect(formatLatency(null, 'en')).toBe('\u2014');
+    expect(formatLatency(null, 'en')).toBe('-');
     expect(formatLatency(1234.5, 'de')).toBe('1,23 s');
   });
 
   it('formats rates per second', () => {
     expect(formatRate(1240.4, 'en')).toBe('1,240/s');
     expect(formatRate(2.25, 'en')).toBe('2.3/s');
-    expect(formatRate(undefined, 'en')).toBe('\u2014');
+    expect(formatRate(undefined, 'en')).toBe('-');
   });
 
   it('formats percent with one decimal from a ratio or from a percent', () => {
@@ -838,40 +838,18 @@ describe('the protocol filter, per view type', () => {
   });
 });
 
-// ------------------------------------------------------------- the disk node selector (item 3)
+// ---------------------------------------------------------------- space used and free (item 3)
 
-describe('the disk chart node selector', () => {
-  it('sums used and free over every node per bucket for All nodes, skipping missing readings', () => {
-    expect(sumByBucket([[1, 2, null], [10, null, null], [100, 200, null]])).toEqual([111, 202, null]);
-    const now = 1_800_000_000_000;
-    const data = mockAnalyticsResponse('GET', '/v1.0/admin/analytics/gauges?range=day&metric=DiskTotalBytes,DiskFreeBytes&groupBy=node', { mode: 'Durable', now }).body;
-    const nodes = diskByNode(data);
-    expect(nodes.map((item) => item.node)).toEqual(['node-a', 'node-b', 'node-c']);
-    const index = 10;
-    const free = sumByBucket(nodes.map((item) => item.free));
-    const used = sumByBucket(nodes.map((item) => item.used));
-    expect(free[index]).toBe(nodes.reduce((sum, item) => sum + (item.free[index] ?? 0), 0));
-    expect(used[index]).toBe(nodes.reduce((sum, item) => sum + (item.used[index] ?? 0), 0));
+describe('the disk chart', () => {
+  it('counts the space of the cluster once, and keeps a gap where a reading is missing', () => {
+    const series = (Metric, values) => ({ Metric, NodeId: null, Points: values.map((Last) => ({ Last, SampleCount: Last === null ? 0 : 1 })) });
+    expect(diskValues({ Series: [series('DiskTotalBytes', [10, 10, null]), series('DiskFreeBytes', [4, null, 3])] })).toEqual({ used: [6, null, null], free: [4, null, null] });
   });
 
-  it('defaults to All nodes, and choosing a node writes the shared node parameter and narrows the request', async () => {
+  it('asks for one series, whatever the controller', async () => {
     const { fetchMock } = renderApp('/analytics/capacity?range=day', { mode: 'Durable' });
-    const select = await screen.findByLabelText('Node', { selector: '#analytics-disk-node' });
-    expect(select).toHaveValue('');
-    await waitFor(() => expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(['All nodes', 'pepperx-a', 'pepperx-b', 'pepperx-c (not live)']));
-    fetchMock.mockClear();
-    fireEvent.change(select, { target: { value: 'node-b' } });
-    await waitFor(() => expect(location()).toBe('/analytics/capacity?range=day&node=node-b'));
-    expect(await screen.findByText('Disk used and free, pepperx-b')).toBeInTheDocument();
-    await waitFor(() => expect(analyticsCalls(fetchMock, 'gauges').some((path) => param(path, 'metric') === 'DiskTotalBytes,DiskFreeBytes' && param(path, 'node') === 'node-b')).toBe(true));
-    // One source of truth: the toolbar's Node filter shows the same node.
-    expect(screen.getByLabelText('Node', { selector: '#analytics-node' })).toHaveValue('node-b');
-  });
-
-  it('follows the toolbar Node filter', async () => {
-    renderApp('/analytics/capacity?node=node-a', { mode: 'Durable' });
-    expect(await screen.findByText('Disk used and free, pepperx-a')).toBeInTheDocument();
-    expect(screen.getByLabelText('Node', { selector: '#analytics-disk-node' })).toHaveValue('node-a');
+    expect(await screen.findByText('Disk used and free')).toBeInTheDocument();
+    await waitFor(() => expect(analyticsCalls(fetchMock, 'gauges').some((path) => param(path, 'metric') === 'DiskTotalBytes,DiskFreeBytes' && param(path, 'groupBy') !== 'node')).toBe(true));
   });
 });
 

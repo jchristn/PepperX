@@ -109,9 +109,16 @@
       "access": "Zugriff",
       "activity": "Aktivität",
       "node": "Knoten",
-      "system": "System"
+      "system": "System",
+      "storage": "Speicher"
     },
-    "connect": "Verbinden"
+    "connect": "Verbinden",
+    "cluster": "Cluster",
+    "storageOverview": "Übersicht",
+    "storageVolumes": "Volumes",
+    "storagePolicies": "Richtlinien",
+    "storageJobs": "Aufträge",
+    "storageRebalance": "Neuverteilung"
   },
   "auth": {
     "restoring": "Ihre Sitzung wird wiederhergestellt",
@@ -230,9 +237,9 @@
     "releaseMessage": "{{name}} wird aus der Registry von Warden entfernt. Die Daten in PepperX bleiben erhalten.",
     "pruneTitle": "Audit-Datensätze bereinigen?",
     "pruneMessage": "Audit-Datensätze, die älter als {{days}} Tage sind, werden aus diesem Mandanten gelöscht.",
-    "drainTitle": "Knoten entleeren?",
-    "drainMessage": "{{node}} nimmt keine neuen Anfragen und Verbindungen mehr an. Laufende Anfragen werden abgeschlossen.",
-    "undrainTitle": "Knoten fortsetzen?",
+    "drainTitle": "Controller entleeren?",
+    "drainMessage": "{{node}} nimmt keine neuen Anfragen und Verbindungen mehr an. Laufende Anfragen werden abgeschlossen. Es werden keine Daten verschoben.",
+    "undrainTitle": "Controller fortsetzen?",
     "undrainMessage": "{{node}} nimmt wieder Anfragen an."
   },
   "toasts": {
@@ -315,7 +322,6 @@
     "requiredPermission": "Erforderliche Berechtigung",
     "requestId": "Anfrage-ID",
     "correlationId": "Korrelations-ID",
-    "node": "Knoten",
     "health": "Zustand",
     "draining": "Wird entleert",
     "instance": "Instanz",
@@ -508,7 +514,12 @@
       "tenantNukeIncomplete": "Vollständiges Löschen des Mandanten unvollständig",
       "userNuked": "Benutzer vollständig gelöscht",
       "objectVersionDeleted": "Objektversion endgültig gelöscht",
-      "scriptManaged": "Skript oder Funktionsbibliothek geändert"
+      "scriptManaged": "Skript oder Funktionsbibliothek geändert",
+      "nodeDrained": "Controller entleert",
+      "nodeUndrained": "Controller fortgesetzt",
+      "containerPolicyChanged": "Schutzrichtlinie geändert",
+      "protectionPolicyPublished": "Schutzrichtlinie veröffentlicht",
+      "storageNodeStateChanged": "Zustand eines Speicherknotens geändert"
     }
   },
   "pages": {
@@ -644,10 +655,10 @@
       "summary": "Probieren Sie jede Operation der Verwaltungs-API mit Ihrer Sitzung aus."
     },
     "proxy": {
-      "summary": "PepperX-Knoten hinter Warden und die Warden-Replikate, die seine Datenbank gemeinsam nutzen. Nur für Systemadministratoren.",
-      "nodes": "PepperX-Knoten",
-      "nodesHelp": "Zustand und Entleerung aus Sicht des Warden-Proxys. Ein Knoten, der entleert wird, schließt seine Anfragen ab und nimmt keine neuen an; Entleerungen gelten auf jedem Replikat.",
-      "noNodes": "Der Knoten-Hostname löst zu keinem PepperX-Knoten auf.",
+      "summary": "Controller hinter Warden und die Warden-Replikate, die seine Datenbank gemeinsam nutzen. Nur für Systemadministratoren.",
+      "nodes": "Controller",
+      "nodesHelp": "Zustand und Entleerung aus Sicht des Warden-Proxys. Ein Controller, der entleert wird, schließt seine Anfragen ab und nimmt keine neuen an; Entleerungen gelten auf jedem Replikat.",
+      "noNodes": "Der Hostname der Controller löst zu keinem Controller auf.",
       "instances": "Warden-Replikate",
       "instancesHelp": "Replikate, die diese Datenbank teilen, aus dem Heartbeat, den jedes alle 10 Sekunden erneuert. Ein Replikat, das ohne Herunterfahren stoppt, erscheint 30 Sekunden nach seinem letzten Heartbeat als Abgelaufen und verschwindet eine Minute später aus der Liste.",
       "noInstances": "Keine Warden-Replikate haben sich gemeldet.",
@@ -675,26 +686,29 @@
       "idle": "Untätig",
       "deadlinePassed": "Abgelaufen",
       "detailsFor": "Details zu {{node}}",
-      "detailsTitle": "Knoten {{node}}",
+      "detailsTitle": "Controller {{node}}",
       "drainNode": "{{node}} entleeren",
       "undrainNode": "{{node}} fortsetzen",
       "jsonFor": "JSON für {{name}} anzeigen",
       "self": "Dieses Replikat",
-      "selfHelp": "Das Replikat, das die Knotenliste oben beantwortet hat; die laufenden Zähler sind seine eigenen.",
+      "selfHelp": "Das Replikat, das die Controllerliste oben beantwortet hat; die laufenden Zähler sind seine eigenen.",
       "alive": "Aktiv",
       "expired": "Abgelaufen",
       "shuttingDown": "Fährt herunter",
-      "shuttingDownHelp": "Das Replikat fährt herunter: Es meldet sich als nicht bereit und schließt seine Arbeit ab. Das ist keine Knotenentleerung.",
+      "shuttingDownHelp": "Das Replikat fährt herunter: Es meldet sich als nicht bereit und schließt seine Arbeit ab. Das ist keine Entleerung eines Controllers.",
       "versionUnknown": "Dieses Replikat läuft mit einem Build, der seine Version nicht veröffentlicht.",
       "lastError": "Letzter Fehler der Zustandsprüfung: {{error}}",
-      "surfacesHelp": "Der Ursprung jeder Schnittstelle auf diesem Knoten. Die Zähler gelten für {{instance}}.",
-      "drainDetail": "Gilt innerhalb von 10 Sekunden auf jedem Warden-Replikat. TCP-Sitzungen und WebSockets zum Knoten werden zur Entleerungsfrist geschlossen. Warten Sie, bis der Knoten untätig ist, bevor Sie ihn stoppen.",
-      "undrainDetail": "Jedes Warden-Replikat nimmt den Knoten innerhalb von 10 Sekunden wieder in die Rotation auf.",
-      "undrainGoneDetail": "Der Knoten löst nicht mehr auf; das Fortsetzen entfernt seinen Entleerungseintrag.",
+      "surfacesHelp": "Der Ursprung jeder Schnittstelle auf diesem Controller. Die Zähler gelten für {{instance}}.",
+      "drainDetail": "Gilt innerhalb von 10 Sekunden auf jedem Warden-Replikat. TCP-Sitzungen und WebSockets zum Controller werden zur Entleerungsfrist geschlossen. Warten Sie, bis der Controller untätig ist, bevor Sie ihn stoppen.",
+      "undrainDetail": "Jedes Warden-Replikat nimmt den Controller innerhalb von 10 Sekunden wieder in die Rotation auf.",
+      "undrainGoneDetail": "Der Controller löst nicht mehr auf; das Fortsetzen entfernt seinen Entleerungseintrag.",
       "drained": "{{node}} wird entleert.",
       "undrained": "{{node}} ist wieder in Rotation.",
       "checked": "geprüft {{when}}",
-      "heartbeatExpires": "läuft ab {{when}}"
+      "heartbeatExpires": "läuft ab {{when}}",
+      "storageNodesHelp": "Nur zur Übersicht. Der Proxy schickt nie Clients zu einem Speicherknoten, also gibt es hier keinen Verkehr anzuhalten. Einen Speicherknoten zu entleeren verschiebt seine Daten und geschieht auf der Cluster-Seite.",
+      "clusterLink": "Speicherknoten auf der Cluster-Seite ansehen",
+      "address": "Adresse"
     },
     "settings": {
       "summary": "Die Konfiguration von Warden. Einige Änderungen gelten sofort, andere erfordern einen Neustart."
@@ -954,7 +968,7 @@
       "start": "Die Startseite fasst den Verkehr und die letzten Ablehnungen zusammen. Der Einrichtungsassistent führt durch einen ersten Mandanten, Benutzer, Zugangsdaten und Container.",
       "data": "Die PepperX-Seiten für den ausgewählten Mandanten, über die Datenebene von Warden. Daten fasst Container, Objekte, Uploads, Suche, Abfragen, das Container-Register und Sicherungen als Registerkarten zusammen; Analytics zeigt den Datenverkehr.",
       "govern": "Wer existiert und was jeder darf. Mandanten enthält Mandanten und Konten; Zugriff enthält Benutzer, Zugangsdaten, Rollen, Berechtigungen, Zuweisungen und effektive Berechtigungen; Aktivität enthält den Anfrageverlauf, das Audit-Protokoll und die Sitzungen.",
-      "system": "Der PepperX-Knoten hinter Warden (Kapazität, Client-Verbindungen und seine Einstellungen), Warden selbst (seine Einstellungen, der Proxy, die Administratoren sowie Version und Zustand des Servers) und ein Explorer, um die API direkt aufzurufen."
+      "system": "Der Cluster hinter Warden (seine Controller, Speicherknoten und ob die Daten sicher sind), Kapazität, Client-Verbindungen und Einstellungen eines Controllers, Warden selbst und ein Explorer, um die API direkt aufzurufen."
     },
     "finishTitle": "Ende des Rundgangs",
     "finish": "Sie können ihn jederzeit von der Startseite aus wiederholen.",
@@ -974,7 +988,10 @@
     "answeredBy": "{{name}} {{version}} im Modus {{mode}}, über die Warden-Datenebene unter {{url}}.",
     "clientsNote": "Die Listener unten sind die des Knotens selbst, wie er sie meldet. In einer Warden-Installation veröffentlichen Knoten keinen Port: Clients verbinden sich stattdessen mit den Datenebenen-Ports von Warden und melden sich mit Warden-Anmeldedaten an (Zugriffsschlüssel und Geheimnis oder ein Sitzungstoken). Die REST-Beispiele nutzen bereits die Warden-Datenebene.",
     "settingsNote": "Dies sind die Einstellungen des PepperX-Knotens, gelesen und gespeichert über die Admin-Routen, die Warden an Systemadministratoren weiterleitet. Eine Änderung wirkt nach einem Neustart des Knotens. Die Einstellungen von Warden selbst finden Sie hier:",
-    "wardenSettingsLink": "Warden-Einstellungen"
+    "wardenSettingsLink": "Warden-Einstellungen",
+    "clusterNote": "Die Controller und Speicherknoten hinter Warden, über alle Mandanten hinweg. Den Client-Verkehr zu einem Controller halten Sie auf der Proxy-Seite an:",
+    "storageNote": "Alle Mandanten teilen sich den Speicher. Änderungen hier betreffen alle.",
+    "proxyLink": "Proxy"
   },
   "capacity": {
     "nodeNote": "Diese Werte gelten für den ganzen Knoten über alle Mandanten und nennen Container mit ihren Backend-Namen (wx-). Die Ansicht Mandant zeigt, was Warden für den in der oberen Leiste gewählten Mandanten zählt.",
@@ -1029,5 +1046,40 @@
     },
     "dialogTitleTenant": "S3-Verbindung für {{name}}",
     "dialogTitleCredential": "S3-Verbindung mit {{name}}"
+  },
+  "policies": {
+    "publishedTo": "Veröffentlicht für",
+    "notPublished": "Nicht veröffentlicht",
+    "allTenants": "Alle Mandanten",
+    "tenants_one": "{{count, number}} Mandant",
+    "tenants_other": "{{count, number}} Mandanten",
+    "unknown": "Nicht ladbar",
+    "publish": "Für Mandanten veröffentlichen",
+    "publishTitle": "{{name}} für Mandanten veröffentlichen",
+    "publishMessage": "Ausgewählte Mandanten können diese Richtlinie für ihre Container verwenden.",
+    "allTenantsOption": "Alle Mandanten, auch neue",
+    "chosenTenants": "Ausgewählte Mandanten",
+    "searchTenants": "Mandanten suchen",
+    "chosenCount_one": "{{count, number}} Mandant ausgewählt",
+    "chosenCount_other": "{{count, number}} Mandanten ausgewählt",
+    "noTenantMatches": "Kein Mandant passt zur Suche.",
+    "chooseOne": "Wählen Sie mindestens einen Mandanten oder „Nicht veröffentlicht“.",
+    "tooMany": "Eine Richtlinie lässt sich für höchstens {{max, number}} ausgewählte Mandanten veröffentlichen. Wählen Sie weniger oder alle Mandanten.",
+    "unpublishHint": "Container, die die Richtlinie schon verwenden, behalten sie, auch wenn Sie sie nicht mehr veröffentlichen.",
+    "gone": "Diese Richtlinie gibt es nicht mehr.",
+    "noAnswer": "PepperX hat nicht geantwortet. Es wurde nichts geändert. Versuchen Sie es erneut.",
+    "saved": "Veröffentlichung von {{name}} gespeichert.",
+    "removeTenant": "{{name}} entfernen"
+  },
+  "protection": {
+    "onlyDefault": "Neue Daten folgen dem Clusterstandard. Ihrem Mandanten wird keine andere Schutzrichtlinie angeboten.",
+    "newDataOnly": "Eine Änderung gilt für Daten, die ab jetzt geschrieben werden. Bereits gespeicherte Daten kann nur ein Systemadministrator neu schützen.",
+    "optionUnavailable": "{{name}} (derzeit nicht verfügbar)",
+    "optionWithdrawn": "{{name}} (nicht mehr angeboten)",
+    "withdrawn": "Nicht mehr angeboten",
+    "withdrawnHint": "Der Container kann diese Richtlinie behalten. Wechseln Sie zu einer anderen, können Sie diese nicht wieder wählen.",
+    "notAllowed": "Diese Richtlinie wird Ihrem Mandanten nicht angeboten. Wählen Sie eine andere.",
+    "notAvailable": "Der Speicher kann Daten derzeit nicht nach dieser Richtlinie halten. Wählen Sie eine andere oder versuchen Sie es später erneut.",
+    "loadFailed": "Die Richtlinien, die Ihrem Mandanten angeboten werden, konnten nicht geladen werden."
   }
 }

@@ -163,6 +163,8 @@ export default function BackupsView() {
         }
       />
 
+      <p className="field-hint">{t('backups.protectionHint')}</p>
+
       <ErrorBanner error={error} onRetry={() => void load()} />
 
       {backupStats ? (

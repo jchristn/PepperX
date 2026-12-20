@@ -42,6 +42,7 @@ export const AUDIT_EVENTS = [
   'settingsChanged', 'configurationWarning', 'restartRequested', 'containerProvisioned', 'containerProvisionFailed', 'containerDeleted',
   'containerAdopted', 'containerReleased', 'reconcileFinding', 'auditPurged', 'accountCreated', 'accountUpdated', 'accountDeleted',
   'tenantNuked', 'tenantNukeIncomplete', 'userNuked', 'objectVersionDeleted', 'scriptManaged',
+  'nodeDrained', 'nodeUndrained', 'containerPolicyChanged', 'protectionPolicyPublished', 'storageNodeStateChanged',
 ];
 
 /**

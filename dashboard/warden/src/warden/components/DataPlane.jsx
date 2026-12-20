@@ -15,7 +15,8 @@
  * caller's effective permissions allow `Delete` on that resource type, so a viewer gets no checkboxes.
  * `mayDo(resourceType, operation)` answers the same for any operation: the versioning controls in the copied views
  * (`src/components/Versioning.jsx`) ask it for `Object:Read`, `Object:Update`, `ObjectVersion:Delete`, and
- * `Container:Update` (S3_VERSIONING_PLAN.md D3).
+ * `Container:Update` (S3_VERSIONING_PLAN.md D3). `offeredPolicies()` is what the container form lets the active tenant
+ * choose from (ST18.2); it is null for a system administrator, who chooses among every policy of the cluster.
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
@@ -28,11 +29,12 @@ import { nodeMode } from '@utils/valueTypes.js';
 import { can, isGlobalAdmin } from '../auth/access.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import WardenDataClient from '../api/dataPlaneClient.js';
+import { offeredPolicies as loadOfferedPolicies } from '../protection.js';
 import { ChooseTenantState } from './UnavailableState.jsx';
 
 export function DataPlaneProvider({ children, nodeScope = false, extra = null }) {
   const app = useApp();
-  const { dataUrl, getToken, tenantId, whoami } = useAuth();
+  const { api, dataUrl, getToken, tenantId, whoami } = useAuth();
   const systemAdmin = isGlobalAdmin(whoami);
   const client = useMemo(
     () => new WardenDataClient(dataUrl, { getToken, getTenantId: () => tenantId, nodeScope, systemAdmin }),
@@ -52,6 +54,8 @@ export function DataPlaneProvider({ children, nodeScope = false, extra = null })
     };
   }, [client]);
 
+  const offeredPolicies = useMemo(() => (systemAdmin || !tenantId ? null : () => loadOfferedPolicies(api, tenantId)), [api, systemAdmin, tenantId]);
+
   const value = useMemo(
     () => ({
       ...app,
@@ -64,8 +68,9 @@ export function DataPlaneProvider({ children, nodeScope = false, extra = null })
       warden: true,
       mayDelete: (resourceType) => can(whoami, resourceType, 'Delete'),
       mayDo: (resourceType, operation) => can(whoami, resourceType, operation),
+      offeredPolicies,
     }),
-    [app, extra, client, dataUrl, state.serverInfo, state.status, whoami],
+    [app, extra, client, dataUrl, state.serverInfo, state.status, whoami, offeredPolicies],
   );
 
   if (state.status === 'checking') return <LoadingState />;

@@ -109,9 +109,16 @@
       "access": "Accès",
       "activity": "Activité",
       "node": "Nœud",
-      "system": "Système"
+      "system": "Système",
+      "storage": "Stockage"
     },
-    "connect": "Connexion"
+    "connect": "Connexion",
+    "cluster": "Cluster",
+    "storageOverview": "Vue d'ensemble",
+    "storageVolumes": "Volumes",
+    "storagePolicies": "Politiques",
+    "storageJobs": "Tâches",
+    "storageRebalance": "Rééquilibrage"
   },
   "auth": {
     "restoring": "Restauration de votre session",
@@ -230,9 +237,9 @@
     "releaseMessage": "{{name}} est retiré du registre de Warden. Ses données dans PepperX sont conservées.",
     "pruneTitle": "Purger les enregistrements d'audit ?",
     "pruneMessage": "Les enregistrements d'audit de plus de {{days}} jours sont supprimés de ce locataire.",
-    "drainTitle": "Drainer le nœud ?",
-    "drainMessage": "{{node}} ne reçoit plus de nouvelles requêtes ni connexions. Les requêtes en cours se terminent.",
-    "undrainTitle": "Reprendre le nœud ?",
+    "drainTitle": "Drainer le contrôleur ?",
+    "drainMessage": "{{node}} ne reçoit plus de nouvelles requêtes ni connexions. Les requêtes en cours se terminent. Aucune donnée n'est déplacée.",
+    "undrainTitle": "Reprendre le contrôleur ?",
     "undrainMessage": "{{node}} reçoit de nouveau des requêtes."
   },
   "toasts": {
@@ -315,7 +322,6 @@
     "requiredPermission": "Autorisation requise",
     "requestId": "ID de requête",
     "correlationId": "ID de corrélation",
-    "node": "Nœud",
     "health": "État de santé",
     "draining": "En drainage",
     "instance": "Instance",
@@ -508,7 +514,12 @@
       "tenantNukeIncomplete": "Purge du locataire inachevée",
       "userNuked": "Utilisateur purgé",
       "objectVersionDeleted": "Version d'objet supprimée définitivement",
-      "scriptManaged": "Script ou bibliothèque de fonctions modifiés"
+      "scriptManaged": "Script ou bibliothèque de fonctions modifiés",
+      "nodeDrained": "Contrôleur drainé",
+      "nodeUndrained": "Contrôleur repris",
+      "containerPolicyChanged": "Politique de protection modifiée",
+      "protectionPolicyPublished": "Politique de protection publiée",
+      "storageNodeStateChanged": "État d'un nœud de stockage modifié"
     }
   },
   "pages": {
@@ -644,10 +655,10 @@
       "summary": "Essayez n'importe quelle opération de l'API de gestion avec votre session."
     },
     "proxy": {
-      "summary": "Les nœuds PepperX derrière Warden et les réplicas Warden qui partagent sa base de données. Administrateurs système uniquement.",
-      "nodes": "Nœuds PepperX",
-      "nodesHelp": "État de santé et de drainage tels que les voit le proxy de Warden. Un nœud en drainage termine ses requêtes et n'en accepte pas de nouvelles ; le drainage s'applique sur chaque réplica.",
-      "noNodes": "Le nom d'hôte des nœuds ne se résout vers aucun nœud PepperX.",
+      "summary": "Les contrôleurs derrière Warden et les réplicas Warden qui partagent sa base de données. Administrateurs système uniquement.",
+      "nodes": "Contrôleurs",
+      "nodesHelp": "État de santé et de drainage tels que les voit le proxy de Warden. Un contrôleur en drainage termine ses requêtes et n'en accepte pas de nouvelles ; le drainage s'applique sur chaque réplica.",
+      "noNodes": "Le nom d'hôte des contrôleurs ne se résout vers aucun contrôleur.",
       "instances": "Réplicas Warden",
       "instancesHelp": "Réplicas partageant cette base de données, d'après le battement que chacun renouvelle toutes les 10 secondes. Un réplica qui s'arrête sans s'éteindre proprement apparaît comme Expiré 30 secondes après son dernier battement et quitte la liste une minute plus tard.",
       "noInstances": "Aucun réplica Warden ne s'est signalé.",
@@ -675,26 +686,29 @@
       "idle": "Inactif",
       "deadlinePassed": "Dépassée",
       "detailsFor": "Détails de {{node}}",
-      "detailsTitle": "Nœud {{node}}",
+      "detailsTitle": "Contrôleur {{node}}",
       "drainNode": "Drainer {{node}}",
       "undrainNode": "Reprendre {{node}}",
       "jsonFor": "Voir le JSON de {{name}}",
       "self": "Ce réplica",
-      "selfHelp": "Le réplica qui a répondu à la liste des nœuds ci-dessus ; les compteurs en cours sont les siens.",
+      "selfHelp": "Le réplica qui a répondu à la liste des contrôleurs ci-dessus ; les compteurs en cours sont les siens.",
       "alive": "Actif",
       "expired": "Expiré",
       "shuttingDown": "Arrêt en cours",
-      "shuttingDownHelp": "Le réplica s'arrête : il se déclare non prêt et termine son travail. Ce n'est pas un drainage de nœud.",
+      "shuttingDownHelp": "Le réplica s'arrête : il se déclare non prêt et termine son travail. Ce n'est pas un drainage de contrôleur.",
       "versionUnknown": "Ce réplica exécute une version du logiciel qui ne publie pas son numéro de version.",
       "lastError": "Dernière erreur du contrôle de santé : {{error}}",
-      "surfacesHelp": "L'origine de chaque surface sur ce nœud. Les compteurs sont ceux de {{instance}}.",
-      "drainDetail": "S'applique sur chaque réplica Warden en 10 secondes. Les sessions TCP et les WebSockets vers le nœud sont fermés à l'échéance du drainage. Attendez que le nœud soit inactif avant de l'arrêter.",
-      "undrainDetail": "Chaque réplica Warden remet le nœud en rotation en 10 secondes.",
-      "undrainGoneDetail": "Le nœud ne se résout plus ; le reprendre supprime son enregistrement de drainage.",
+      "surfacesHelp": "L'origine de chaque surface sur ce contrôleur. Les compteurs sont ceux de {{instance}}.",
+      "drainDetail": "S'applique sur chaque réplica Warden en 10 secondes. Les sessions TCP et les WebSockets vers le contrôleur sont fermés à l'échéance du drainage. Attendez que le contrôleur soit inactif avant de l'arrêter.",
+      "undrainDetail": "Chaque réplica Warden remet le contrôleur en rotation en 10 secondes.",
+      "undrainGoneDetail": "Le contrôleur ne se résout plus ; le reprendre supprime son enregistrement de drainage.",
       "drained": "{{node}} est en drainage.",
       "undrained": "{{node}} est de nouveau en rotation.",
       "checked": "vérifié {{when}}",
-      "heartbeatExpires": "expire {{when}}"
+      "heartbeatExpires": "expire {{when}}",
+      "storageNodesHelp": "À titre indicatif. Le proxy n'envoie jamais de clients vers un nœud de stockage : il n'y a donc aucun trafic à arrêter ici. En drainer un déplace ses données et se fait sur la page Cluster.",
+      "clusterLink": "Voir les nœuds de stockage sur la page Cluster",
+      "address": "Adresse"
     },
     "settings": {
       "summary": "La configuration de Warden. Certaines modifications s'appliquent immédiatement, d'autres nécessitent un redémarrage."
@@ -954,7 +968,7 @@
       "start": "L'accueil résume le trafic et les refus récents. L'assistant de configuration guide la création d'un premier locataire, utilisateur, identifiant et conteneur.",
       "data": "Les pages PepperX du locataire sélectionné, via le plan de données de Warden. Données regroupe en onglets les conteneurs, les objets, les téléversements, la recherche, les requêtes, le registre des conteneurs et les sauvegardes ; Analytique trace le trafic.",
       "govern": "Qui existe et ce que chacun peut faire. Locataires regroupe les locataires et les comptes ; Accès regroupe les utilisateurs, les identifiants, les rôles, les permissions, les attributions et les permissions effectives ; Activité regroupe l'historique des requêtes, l'audit et les sessions.",
-      "system": "Le nœud PepperX derrière Warden (capacité, connexions des clients et ses paramètres), Warden lui-même (ses paramètres, le proxy, les administrateurs, ainsi que la version et l'état du serveur) et un explorateur pour appeler l'API directement."
+      "system": "Le cluster derrière Warden (ses contrôleurs, ses nœuds de stockage et si les données sont en sécurité), la capacité, les connexions des clients et les paramètres d'un contrôleur, Warden lui-même et un explorateur pour appeler l'API directement."
     },
     "finishTitle": "Fin de la visite",
     "finish": "Vous pouvez la relancer à tout moment depuis l'accueil.",
@@ -974,7 +988,10 @@
     "answeredBy": "{{name}} {{version}} en mode {{mode}}, via le plan de données Warden à {{url}}.",
     "clientsNote": "Les écouteurs ci-dessous sont ceux du nœud lui-même, tels qu'il les déclare. Dans un déploiement Warden, les nœuds ne publient aucun port : les clients se connectent aux ports du plan de données de Warden et s'authentifient avec un identifiant Warden (une clé d'accès et son secret, ou un jeton de session). Les exemples REST utilisent déjà le plan de données de Warden.",
     "settingsNote": "Voici les paramètres du nœud PepperX, lus et enregistrés via les routes d'administration que Warden transmet aux administrateurs système. Une modification prend effet au redémarrage du nœud. Les paramètres de Warden lui-même sont ailleurs :",
-    "wardenSettingsLink": "Paramètres de Warden"
+    "wardenSettingsLink": "Paramètres de Warden",
+    "clusterNote": "Les contrôleurs et les nœuds de stockage derrière Warden, tous locataires confondus. Pour arrêter le trafic des clients vers un contrôleur, utilisez la page Proxy :",
+    "storageNote": "Le stockage est partagé par tous les locataires. Toute modification faite ici les concerne tous.",
+    "proxyLink": "Proxy"
   },
   "capacity": {
     "nodeNote": "Ces chiffres sont ceux de tout le nœud, tous locataires confondus, et désignent les conteneurs par leur nom de backend (wx-). La vue Locataire montre ce que Warden compte pour le locataire choisi dans la barre supérieure.",
@@ -1029,5 +1046,40 @@
     },
     "dialogTitleTenant": "Connexion S3 de {{name}}",
     "dialogTitleCredential": "Connexion S3 avec {{name}}"
+  },
+  "policies": {
+    "publishedTo": "Publiée pour",
+    "notPublished": "Non publiée",
+    "allTenants": "Tous les locataires",
+    "tenants_one": "{{count, number}} locataire",
+    "tenants_other": "{{count, number}} locataires",
+    "unknown": "Chargement impossible",
+    "publish": "Publier pour des locataires",
+    "publishTitle": "Publier {{name}} pour des locataires",
+    "publishMessage": "Les locataires choisis pourront utiliser cette politique pour leurs conteneurs.",
+    "allTenantsOption": "Tous les locataires, y compris les nouveaux",
+    "chosenTenants": "Locataires choisis",
+    "searchTenants": "Rechercher des locataires",
+    "chosenCount_one": "{{count, number}} locataire choisi",
+    "chosenCount_other": "{{count, number}} locataires choisis",
+    "noTenantMatches": "Aucun locataire ne correspond.",
+    "chooseOne": "Choisissez au moins un locataire, ou choisissez Non publiée.",
+    "tooMany": "Une politique peut être publiée pour {{max, number}} locataires choisis au maximum. Choisissez-en moins, ou choisissez tous les locataires.",
+    "unpublishHint": "Les conteneurs qui utilisent déjà la politique la gardent quand vous cessez de la publier.",
+    "gone": "Cette politique n'existe plus.",
+    "noAnswer": "PepperX n'a pas répondu ; rien n'a été modifié. Réessayez.",
+    "saved": "Publication de {{name}} enregistrée.",
+    "removeTenant": "Retirer {{name}}"
+  },
+  "protection": {
+    "onlyDefault": "Les nouvelles données suivent la politique par défaut du cluster. Aucune autre n'est proposée à votre locataire.",
+    "newDataOnly": "Un changement s'applique aux données écrites à partir de maintenant. Seul un administrateur système peut reprotéger les données déjà stockées.",
+    "optionUnavailable": "{{name}} (indisponible pour le moment)",
+    "optionWithdrawn": "{{name}} (n'est plus proposée)",
+    "withdrawn": "Plus proposée",
+    "withdrawnHint": "Le conteneur peut garder cette politique. Si vous en choisissez une autre, vous ne pourrez plus revenir à celle-ci.",
+    "notAllowed": "Cette politique n'est pas proposée à votre locataire. Choisissez-en une autre.",
+    "notAvailable": "Le stockage ne peut pas conserver de données selon cette politique pour le moment. Choisissez-en une autre, ou réessayez plus tard.",
+    "loadFailed": "Les politiques proposées à votre locataire n'ont pas pu être chargées."
   }
 }

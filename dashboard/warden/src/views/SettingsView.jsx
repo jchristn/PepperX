@@ -16,9 +16,11 @@ import useFormatters from '@hooks/useFormatters.js';
 import AutoRefresh from '@components/AutoRefresh.jsx';
 import RestartModal from '@components/RestartModal.jsx';
 import StorageSettings from '@components/StorageSettings.jsx';
+import DistributedStorageSettings from '@components/DistributedStorageSettings.jsx';
 import AnalyticsSettings from '@components/AnalyticsSettings.jsx';
 import ScriptingSettings from '@components/ScriptingSettings.jsx';
 import FunctionLibraries from '@components/FunctionLibraries.jsx';
+import { allControllers, orElse } from '@components/storage/loaders.js';
 import DataTable from '@components/DataTable.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import CopyButton, { CopyableId } from '@components/CopyButton.jsx';
@@ -49,6 +51,7 @@ export default function SettingsView() {
   const [settings, setSettings] = useState(null);
   const [draft, setDraft] = useState(toDraft(null));
   const [saving, setSaving] = useState(false);
+  const [controllerCount, setControllerCount] = useState(1);
   const [restartOpen, setRestartOpen] = useState(false);
 
   // The full configuration document, edited as raw JSON so every field (including ones with no form
@@ -67,6 +70,8 @@ export default function SettingsView() {
         setDraft(toDraft(loaded));
       })
       .catch(() => setSettings(null));
+
+    void orElse(allControllers(client), []).then((controllers) => setControllerCount(controllers.filter((member) => member.IsHealthy).length));
 
     client
       .rawServerSettings()
@@ -175,12 +180,14 @@ export default function SettingsView() {
             <Badge tone={mode === 'Memory' ? 'warning' : 'info'}>{mode === 'Memory' ? t('mode.memory') : t('mode.durable')}</Badge>{' '}
             <span className="muted">{mode === 'Memory' ? t('settings.modeMemoryShort') : t('settings.modeDurableShort')}</span>
           </dd>
-          <dt>{t('settings.storageDriver')}</dt>
-          <dd>{settings?.StorageDriver ?? '-'}</dd>
           {mode === 'Memory' ? null : (
             <>
-              <dt>{t('settings.storageDirectory')}</dt>
-              <dd className="mono break-all">{settings?.StorageDirectory ?? '-'}</dd>
+              {settings?.Distributed && settings.Distributed.Seeds.length === 0 ? (
+                <>
+                  <dt>{t('settings.inProcessPaths')}</dt>
+                  <dd className="mono break-all">{settings.Distributed.InProcessVolumes.join(', ') || t('common.unknown')}</dd>
+                </>
+              ) : null}
               <dt>{t('settings.verifyChecksum')}</dt>
               <dd>{settings ? (settings.VerifyChecksumOnRead ? t('common.yes') : t('common.no')) : '-'}</dd>
               <dt>{t('settings.database')}</dt>
@@ -196,6 +203,14 @@ export default function SettingsView() {
 
       <StorageSettings
         settings={settings}
+        onSaved={(updated) => {
+          if (updated) setSettings(updated);
+        }}
+      />
+
+      <DistributedStorageSettings
+        settings={settings}
+        controllerCount={controllerCount}
         onSaved={(updated) => {
           if (updated) setSettings(updated);
         }}

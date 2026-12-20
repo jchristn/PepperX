@@ -1,12 +1,14 @@
 # Dashboard QA scripts
 
-`visual.mjs`, `locales.mjs`, `modals.mjs`, and `downloads.mjs` are copies of the PepperX dashboard's sweeps in
-`dashboard/qa/`, kept in step with them (see `../PARITY.md`); everything below describes those four. The
-PepperX.Warden dashboard's own sweeps are `warden-smoke.mjs` (against a mocked management API) and
-`warden-live.mjs` (signs in to a live Warden and visits every page); their instructions and variables are at the
+`visual.mjs`, `locales.mjs`, `modals.mjs`, `downloads.mjs`, and `storage.mjs` are copies of the PepperX dashboard's sweeps in
+`dashboard/qa/`, kept in step with them (see `../PARITY.md`); everything below describes those five. The
+PepperX.Warden dashboard's own sweeps are `warden-smoke.mjs` (against a mocked management API),
+`warden-live.mjs` (signs in to a live Warden and visits every page), and `warden-storage.mjs` (Cluster, Storage, Proxy, and
+publishing as a system administrator, then the choice of a policy as a tenant administrator and as a viewer; needs a
+Warden with separate storage nodes behind it, at least three, or four with `WARDEN_QA_DRAIN=1`; it makes and removes its own tenants and policies); their instructions and variables are at the
 top of each file.
 
-Four Playwright sweeps that catch regressions unit tests cannot: layout that breaks at a particular
+Five Playwright sweeps that catch regressions unit tests cannot: layout that breaks at a particular
 width, a theme that renders unreadable text, a locale whose longer strings overflow their container,
 and console errors that only appear against a live server.
 
@@ -122,6 +124,20 @@ LAN address in `PEPPERX_DOWNLOAD_BASES` to cover plain http on a non-loopback ho
 
 ```bash
 node qa/downloads.mjs ./qa-output-dl
+```
+
+## storage.mjs
+
+Cluster, the Storage pages, the pages that show storage (Home, Containers, Backups, Capacity, Settings), and
+their dialogs, at 1280, 768, and 390 px in both themes. It fails on a console error, sideways overflow of the
+page, a translation key or an unfilled value in the text, and a dialog that does not open. It changes nothing
+on the server. A dialog that the cluster does not offer (Memory mode, one storage node) is listed as "not
+offered here". `PEPPERX_QA_LOCALE` sweeps the pages in another language, without the dialogs, and
+`PEPPERX_QA_ONLY=volumes,policies` limits the sweep. Sweep a cluster of several storage nodes, a single
+node, and Memory mode, and use `PEPPERX_QA_PREFIX` to keep the screenshots apart.
+
+```bash
+PEPPERX_DASHBOARD=http://127.0.0.1:3000 PEPPERX_ENDPOINT=http://127.0.0.1:8000 node qa/storage.mjs ./qa-output-storage
 ```
 
 Every script writes screenshots plus a report into the output directory. Review the screenshots

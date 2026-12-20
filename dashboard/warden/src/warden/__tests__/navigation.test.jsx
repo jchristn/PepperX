@@ -102,11 +102,11 @@ afterEach(() => {
 });
 
 describe('navigation table', () => {
-  it('keeps the sidebar to ten entries over thirty-one pages', () => {
-    expect(NAV_ENTRIES).toHaveLength(10);
-    expect(NAV_ITEMS).toHaveLength(31);
-    expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(31);
-    expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(31);
+  it('keeps the sidebar to twelve entries over thirty-seven pages', () => {
+    expect(NAV_ENTRIES).toHaveLength(12);
+    expect(NAV_ITEMS).toHaveLength(37);
+    expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(37);
+    expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(37);
   });
 
   it('maps every old page URL to its tab', () => {
@@ -145,6 +145,8 @@ describe('navigation table', () => {
     expect(itemForPath('/dashboard/system/settings').id).toBe('settings');
     expect(itemForPath('/dashboard/data/containers/images').id).toBe('containers');
     expect(itemForPath('/dashboard/analytics/latency').id).toBe('analytics');
+    expect(itemForPath('/dashboard/storage/rebalance/rbp_1').id).toBe('storageRebalance');
+    expect(itemForPath('/dashboard/cluster/storage-nodes/stn_1').id).toBe('cluster');
     expect(itemForPath('/dashboard/access')).toBeNull();
     expect(pathFor('rolePermissions')).toBe('/dashboard/access/role-permissions');
   });
