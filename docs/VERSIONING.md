@@ -115,9 +115,9 @@ dashboard.
 
 A version ID is a 32-character string of digits and lowercase letters, such as
 `00mxm3xt6i8nxj3kvpdnxsnibsgmflqz`. The first 10 characters are the write time in milliseconds, in base
-36, and the other 22 are random. One node never hands out an ID that sorts before its previous one,
-but nodes' clocks differ, so IDs from different nodes sort only roughly by time. The node that commits
-a write generates its ID, and the 22 random characters keep IDs unique across every node sharing a
+36, and the other 22 are random. One controller never hands out an ID that sorts before its previous one,
+but controllers' clocks differ, so IDs from different controllers sort only roughly by time. The controller that commits
+a write generates its ID, and the 22 random characters keep IDs unique across every controller sharing a
 database. Treat them as opaque: listings order a key's versions by a sequence number the engine
 assigns (`VersionSequence`), not by parsing the ID.
 
@@ -522,8 +522,8 @@ A background service, the version retention sweep, applies the settings. Every
 `Storage.VersionRetentionSweepIntervalSeconds` (default 300, clamped to 10 to 86,400; environment
 `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS`) it walks the containers that have retention set,
 permanently deletes the noncurrent versions and lone delete markers their settings expire, in batches,
-and logs a debug line per pass. It runs in both modes. In Durable mode one node runs each pass (the
-nodes elect it with a database advisory lock), and a version is never claimed twice. Removal is
+and logs a debug line per pass. It runs in both modes. In Durable mode one controller runs each pass (the
+controllers elect it with a database advisory lock), and a version is never claimed twice. Removal is
 therefore not to the second: a version becomes eligible when its days are up and is removed on the
 next pass after that.
 

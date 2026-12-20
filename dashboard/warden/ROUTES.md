@@ -23,7 +23,7 @@ the sidebar, the router, the tab strips, page titles, and the tour.
 | Govern | Activity | Request history `activity/requests`, Audit `activity/audit`, Sessions `activity/sessions` |
 | System | Cluster | `cluster` (and `cluster/storage-nodes/:id`) |
 | System | Storage | Overview `storage/overview`, Volumes `storage/volumes`, Policies `storage/policies`, Jobs `storage/jobs`, Rebalance `storage/rebalance` (and `storage/rebalance/:id`) |
-| System | Node | Capacity `node/capacity`, Clients `node/clients`, Node settings `node/settings` |
+| System | Controller | Capacity `node/capacity`, Clients `node/clients`, Controller settings `node/settings` |
 | System | System | Settings `system/settings`, Proxy `system/proxy`, Administrators `system/administrators`, Server `system/server` |
 | System | API Explorer | `explorer` |
 
@@ -139,5 +139,5 @@ badge, live health from `/v1.0/api/health` every 15 seconds, the repository link
 toggle, and logout. Below 1280 px the role badge goes, and below 960 px the tenant label, the address's copy button,
 and the language globe; the server address is what gives way (it ellipsizes, with the full URL in its title), so
 nothing overlaps at 768 px. The sidebar has four groups (Start, Data, Govern, System) and twelve entries, and hides what the role
-cannot use (see "Navigation" above): a viewer never sees Tenants, Setup, or Node, and only global admins see
-Cluster, Storage, the Tenants, Accounts, Administrators, Proxy, Settings, Clients, and Node settings tabs and the node view of Capacity.
+cannot use (see "Navigation" above): a viewer never sees Tenants, Setup, or Controller, and only global admins see
+Cluster, Storage, the Tenants, Accounts, Administrators, Proxy, Settings, Clients, and Controller settings tabs and the PepperX view of Capacity.

@@ -11,7 +11,7 @@ write does.
   command interface.
 - Every type works in both modes. Memory mode keeps values in process memory
   ([`MEMORY_MODE.md`](MEMORY_MODE.md)); Durable mode keeps them in PostgreSQL member tables and extent
-  snapshots, shared by every node.
+  snapshots, shared by every controller.
 
 Search indexes over hashes and JSON documents are described in [`SEARCH.md`](SEARCH.md). Backups of
 structured values are described in [`BACKUPS.md`](BACKUPS.md).
@@ -598,7 +598,7 @@ are refused with `400 CommandNotAllowed` and a reason:
 | `CONFIG`, `INFO`, `TIME`, `LASTSAVE`, `FLUSHALL`, `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `SHUTDOWN`, `DEBUG`, `MONITOR`, `SWAPDB`, `REPLICAOF`, `SLAVEOF`, `CLUSTER`, `FAILOVER`, `WAIT`, `WAITAOF`, `ACL`, `MODULE`, `SLOWLOG`, `LATENCY`, `LOLWUT`, `ROLE`, `SYNC`, `PSYNC`, `MIGRATE` | Server commands run only over RESP or the admin API. |
 | `MULTI`, `EXEC`, `DISCARD`, `WATCH`, `UNWATCH` | Use the transaction endpoint. |
 | `SUBSCRIBE`, `UNSUBSCRIBE`, `PSUBSCRIBE`, `PUNSUBSCRIBE`, `SSUBSCRIBE`, `SUNSUBSCRIBE`, `PUBLISH`, `SPUBLISH`, `PUBSUB` | Pub/sub runs only over RESP. |
-| `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `FCALL`, `FCALL_RO` | Scripts run only over RESP, unless the node allows them here ([Lua scripts](REST_API.md#lua-scripts)). |
+| `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `FCALL`, `FCALL_RO` | Scripts run only over RESP, unless the controller allows them here ([Lua scripts](REST_API.md#lua-scripts)). |
 | `SCRIPT`, `FUNCTION` | `SCRIPT` and `FUNCTION` run only over RESP. |
 | `BLPOP`, `BRPOP`, `BLMOVE`, `BRPOPLPUSH`, `BLMPOP`, `BZPOPMIN`, `BZPOPMAX`, `BZMPOP`, and `XREAD`/`XREADGROUP` with `BLOCK` | Blocking commands run only over RESP. |
 
@@ -695,7 +695,7 @@ POST /v1.0/containers/shop/transaction
 - A transaction holds at most `Resp.MaxTransactionCommands` commands (default 10,000).
 - Atomicity: in Memory mode the transaction holds the lock stripes of every key it touches; in
   Durable mode it runs in one PostgreSQL transaction holding every key's advisory lock, so it is
-  atomic and isolated across nodes.
+  atomic and isolated across controllers.
 
 Over RESP, `MULTI`, `EXEC`, `DISCARD`, `WATCH`, and `UNWATCH` behave as in Redis, and `WATCH` notices
 a change made over any protocol. See [`RESP_API.md`](RESP_API.md).
@@ -795,16 +795,16 @@ Both modes run the same commands with the same replies. What differs is where th
 | JSON | Mutable document tree | `json_documents`: the canonical text, read and rewritten under the key lock |
 | Sketches | Native structures | `sketch_meta` and `sketch_pages` (1 MiB pages; a write rewrites only the pages it touched) |
 | Time series | Chunked sample arrays plus a per-container label index | `ts_meta`, `ts_samples` (one row per sample), `ts_labels`, `ts_rules` |
-| Vector set | An HNSW graph per key | `vset_meta` and `vset_elements`, plus a per-node HNSW cache rebuilt from rows when another node changed the set |
+| Vector set | An HNSW graph per key | `vset_meta` and `vset_elements`, plus a per-controller HNSW cache rebuilt from rows when another controller changed the set |
 
 **Atomicity.** In Memory mode a command takes its key's lock stripe (multi-key commands take theirs in
 ascending order, container-wide commands take the container's gate). In Durable mode each command is
 one PostgreSQL transaction holding a transaction-scoped advisory lock per key, taken in ascending
 order. Every command, including `INCR` and the other read-modify-write string commands, is therefore
-atomic across all nodes. A mutation touches only the members it changes.
+atomic across all controllers. A mutation touches only the members it changes.
 
-**Consistency across nodes (Durable).** A structured value is in PostgreSQL the moment the command
-returns, so the next read on any node sees it. Structured values bypass the per-container cache,
+**Consistency across controllers (Durable).** A structured value is in PostgreSQL the moment the command
+returns, so the next read on any controller sees it. Structured values bypass the per-container cache,
 which caches strings only. See [`CACHING.md`](CACHING.md).
 
 **Memory mode** is single-node and does not persist. See [`MEMORY_MODE.md`](MEMORY_MODE.md).
@@ -819,8 +819,8 @@ typed snapshot of each changed value to an extent file (PXE1 format version 2, a
 the members, not JSON) within `Storage.StructuredSnapshotDelaySeconds` of the change (default 5).
 `0` writes the snapshot before the command returns, at a latency cost.
 
-- A node that dies before writing a snapshot leaves the value marked dirty in PostgreSQL, and any
-  node's writer picks it up.
+- A controller that dies before writing a snapshot leaves the value marked dirty in PostgreSQL, and any
+  controller's writer picks it up.
 - Each snapshot is its own immutable extent record in state `Snapshot`, so a backup can reference the
   snapshot that existed when it was taken.
 - `rehydrate --mode Rebuild` restores structured values as of their last snapshot.
@@ -828,7 +828,7 @@ the members, not JSON) within `Storage.StructuredSnapshotDelaySeconds` of the ch
 - Snapshot lag is reported in `GET /v1.0/admin/stats` (`Snapshots`) and as the
   `pepperx.snapshot.lag_seconds` and `pepperx.snapshot.dirty` metrics.
 - Strings are unchanged: their extent file is the value, and they still write PXE1 version 1.
-- Nodes older than 0.2.0 skip version 2 files, so upgrade every Durable node together.
+- Controllers older than 0.2.0 skip version 2 files, so upgrade every Durable controller together.
 - Every extent file's JSON header names its key. A key that is valid UTF-8 is written as `Key`; any
   other key is written as `"Key": null` plus `KeyBase64` (the key's bytes in base64), and readers
   prefer `KeyBase64`. A time series snapshot stores its rule destinations and source key as their
@@ -857,7 +857,7 @@ Other Durable-mode differences:
   mode keeps no access clock. `MEMORY USAGE` is an estimate.
 - A hash's member count includes expired fields until the sweeper removes them.
 - `TS.INFO` chunk fields are computed, because samples are stored as rows, not chunks.
-- Search indexes are held in memory on each node and kept current from a change log in PostgreSQL;
+- Search indexes are held in memory on each controller and kept current from a change log in PostgreSQL;
   see [`SEARCH.md`](SEARCH.md).
 
 ---
@@ -869,7 +869,7 @@ Other Durable-mode differences:
 | Existing Redis code, client libraries, pipelines, pub/sub, blocking pops, keyspace notifications | RESP |
 | One command from a service that has no Redis client, or from a browser | REST `/command`, or WebSockets `Command` |
 | Several commands that must apply together, optionally guarded by a version | REST `/transaction`, WebSockets `Transaction`, or `MULTI`/`EXEC` over RESP |
-| Read or replace a whole value as JSON (export, import, copy between keys or nodes, inspection) | REST or S3 object read and write with the envelope |
+| Read or replace a whole value as JSON (export, import, copy between keys or controllers, inspection) | REST or S3 object read and write with the envelope |
 | Page through a very large value | REST `?offset=&count=`, WebSockets `Offset`/`Count`, MCP `offset`/`count` |
 | Labels, tags, metadata, expiry, listing, and search by label across all types | REST, WebSockets, MCP, or the dashboard |
 | Change notifications in an application | WebSockets `Subscribe` (with a `ValueTypes` filter), or keyspace notifications over RESP |

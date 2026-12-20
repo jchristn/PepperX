@@ -81,8 +81,8 @@ and "Clear selection", a confirmation that names the count, and a list of the ro
 deleted and why (they stay selected).
 
 **Related pages are tabs, not sidebar entries.** The sidebar has seven entries: Home, Data, Analytics,
-API Explorer, Cluster, Storage, and Node. Data (`/data/<tab>`) holds Containers, Objects, Uploads, Search,
-Query, and Backups; Storage (`/storage/<tab>`) holds Overview, Volumes, Policies, Jobs, and Rebalance; Node
+API Explorer, Cluster, Storage, and Controller. Data (`/data/<tab>`) holds Containers, Objects, Uploads, Search,
+Query, and Backups; Storage (`/storage/<tab>`) holds Overview, Volumes, Policies, Jobs, and Rebalance; Controller
 (`/node/<tab>`) holds Capacity, Connect, and Settings. Each tab is a link with its own URL
 (`SectionTabs.jsx`), so back, forward, and bookmarks land on it; the section URL opens the first tab. The
 old top-level URLs (`/containers`, `/containers/:container`, `/capacity`, `/settings#analytics-settings`,
@@ -164,10 +164,10 @@ status code, error kind, and client tables, and the "hide 404" toggle) say "Not 
 without asking the node, and every other chart on the tab loads. A `403` shows "Not available for your
 role" rather than an error banner.
 
-**Disk per node.** On Capacity (Durable), "Disk used and free" shows one node or, under "All nodes"
-(the default), the per-bucket sum of used and of free over every node, with a note that nodes sharing
-a volume count it once each. Its node selector writes the same `node` URL parameter as the toolbar's
-Node filter, so the two can never disagree; nodes that are not live are marked. Memory mode shows the
+**Disk per node.** On Capacity (Durable), "Disk used and free" shows one controller or, under "All controllers"
+(the default), the per-bucket sum of used and of free over every controller, with a note that controllers sharing
+a volume count it once each. Its controller selector writes the same `node` URL parameter as the toolbar's
+Controller filter, so the two can never disagree; controllers that are not live are marked. Memory mode shows the
 chart's not-applicable state and no selector.
 
 **Charts.** Hand-drawn SVG, no chart dependency: `StackedBarChart`, `MultiLineChart` (percentile

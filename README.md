@@ -78,7 +78,7 @@ PepperX runs in one of two modes, chosen at startup. See [MEMORY_MODE.md](docs/M
 | Backups | Yes ([BACKUPS.md](docs/BACKUPS.md)) | Refused |
 | Use it for | Data you need to keep, at any size | A cache, session store, rate limiter, queue, or leaderboard on one node, at lower latency |
 
-Both modes run the same data types, commands, and protocols with the same replies. A **controller** is a server process that answers clients; a **storage node** holds the bytes. The API and the dashboard call a controller a
+Both modes run the same data types, commands, and protocols with the same replies. A **controller** is a server process that answers clients; a **storage node** holds the bytes. The API calls a controller a
 node. A Memory node shares nothing with any other node, so two Memory-mode nodes behind a load balancer are two unrelated
 datasets.
 
@@ -185,15 +185,15 @@ Request history opens each request with its timing, headers, and body; secrets s
 
 The audit trail records every sign-in, change, and denial, with the reason for each decision.
 
-### Warden: node capacity
+### Warden: capacity
 
-![Node capacity with stored bytes, free volume, metadata size, and usage by container](assets/screenshots/warden-capacity.webp)
+![Capacity with stored bytes, free volume, metadata size, and usage by container](assets/screenshots/warden-capacity.webp)
 
 Capacity shows where storage is going on the controllers behind Warden, and which controllers are alive.
 
 ### Warden: proxy
 
-![PepperX nodes behind the proxy and the Warden replicas sharing its database](assets/screenshots/warden-proxy.webp)
+![Controllers behind the proxy and the Warden replicas sharing its database](assets/screenshots/warden-proxy.webp)
 
 System administrators see each controller's health and drain state, and every Warden replica's heartbeat and leases.
 
@@ -217,21 +217,21 @@ Without Warden, the PepperX dashboard connects to one controller and shows keys 
 
 ### Standard dashboard: containers
 
-![Containers on a standalone PepperX node with object counts, sizes, and tags](assets/screenshots/standard-containers.webp)
+![Containers on a standalone controller with object counts, sizes, and tags](assets/screenshots/standard-containers.webp)
 
 Containers on a bare controller, with no tenants and no sign-in.
 
 ### Standard dashboard: objects
 
-![Objects in the fleet-telemetry container on a standalone node](assets/screenshots/standard-objects.webp)
+![Objects in the fleet-telemetry container on a standalone controller](assets/screenshots/standard-objects.webp)
 
 The same object browser and viewers as Warden, against the controller directly.
 
 ### Standard dashboard: analytics
 
-![The last hour of requests stacked by protocol on a standalone node](assets/screenshots/standard-analytics.webp)
+![The last hour of requests stacked by protocol on a standalone controller](assets/screenshots/standard-analytics.webp)
 
-Analytics on a single node, here an hour of RESP, REST, WebSocket, S3, and MCP traffic.
+Analytics on a single controller, here an hour of RESP, REST, WebSocket, S3, and MCP traffic.
 
 ### Grafana: PepperX.Warden overview
 
@@ -564,7 +564,7 @@ delete every object first.
                     │  REST 8000, S3 8001, WebSockets 8002, MCP 8003/8004, RESP 6379,
                     │  management API 9000, Warden dashboard 3000
                     ▼
-   edge Switchboard ──> Warden replicas ──> PepperX nodes (no published ports) ──> PostgreSQL
+   edge Switchboard ──> Warden replicas ──> controllers (no published ports) ──> PostgreSQL
                                                                            └─────> storage nodes
 ```
 
@@ -577,7 +577,7 @@ The stack pulls the images of Warden, its dashboard, the PepperX server, and the
 
 ```bash
 docker compose -f compose.warden.yaml up -d
-curl http://127.0.0.1:8000/v1.0/api/ready      # {"ready":true,...} once a replica and a node are up
+curl http://127.0.0.1:8000/v1.0/api/ready      # {"ready":true,...} once a replica and a controller are up
 ```
 
 To run your own build instead, build the four images from the repository root, then start the stack from
@@ -594,7 +594,7 @@ cd docker
 export WARDEN_IMAGE=pepperx-warden WARDEN_DASHBOARD_IMAGE=pepperx-warden-dashboard WARDEN_VERSION=local \
   WARDEN_NODE_IMAGE=pepperx-server WARDEN_STORAGE_IMAGE=pepperx-storage WARDEN_NODE_VERSION=local
 docker compose -f compose.warden.yaml up -d
-curl http://127.0.0.1:8000/v1.0/api/ready      # {"ready":true,...} once a replica and a node are up
+curl http://127.0.0.1:8000/v1.0/api/ready      # {"ready":true,...} once a replica and a controller are up
 ```
 
 It uses the same published ports as `compose.yaml`, so run one of the two at a time (or move one; see
@@ -724,7 +724,7 @@ it is the only thing telling you where a destructive action will land.
 | **API Explorer** | Run any endpoint against the live controller. Operations come from the controller's own OpenAPI document. Container parameters are chosen from a list, and a credential (bearer token, Basic, or an API key in a header or the query string) can be attached for a gateway in front of PepperX. |
 | **Cluster** | Every controller and storage node with its state, and draining, returning, and retiring storage nodes. |
 | **Storage** | Whether the data is safe and what repair is doing, with tabs for Volumes, Policies (copies or erasure coding), Jobs, and Rebalance. A container's protection is set on the container. In Memory mode it is read-only. |
-| **Node** | Tabs for Capacity (where storage or memory is going, which cluster nodes are alive, and rehydration), Connect (where each protocol listens, and client snippets), and Settings (how this controller is configured; which changes apply live and which need a restart). |
+| **Controller** | Tabs for Capacity (where storage or memory is going, which controllers are alive, and rehydration), Connect (where each protocol listens, and client snippets), and Settings (how this controller is configured; which changes apply live and which need a restart). |
 
 Theme and language are in the header. First run against an empty controller offers a short setup path that
 explains both modes; you can relaunch it from Settings.

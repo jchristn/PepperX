@@ -1,16 +1,16 @@
 # PepperX Caching
 
-Each container in a Durable-mode PepperX node has its own in-memory read cache. A read served from it
+Each container in a Durable-mode PepperX controller has its own in-memory read cache. A read served from it
 skips the extent file on disk, so hot objects come back from memory instead of storage. This document
-explains what is cached, how to configure it, and how it stays correct across the nodes of a cluster.
+explains what is cached, how to configure it, and how it stays correct across the controllers of a cluster.
 
 The design history is in [`archive/CACHING_PLAN.md`](../archive/CACHING_PLAN.md). You do not need it to
 use the cache.
 
 ## At a glance
 
-- **Per container, per node.** Every container has its own cache, with its own size limits and
-  eviction policy, and each node keeps its own copy in process memory.
+- **Per container, per controller.** Every container has its own cache, with its own size limits and
+  eviction policy, and each controller keeps its own copy in process memory.
 - **On by default.** A new container caches with the LRU policy unless you create it with
   `"Cache": {"Enabled": false}`.
 - **Strings only.** A plain object (a byte string, what REST, S3, and Redis `GET`/`SET` read and
@@ -18,7 +18,7 @@ use the cache.
   series, vector sets, and the probabilistic types, bypass the cache. Their reads are queries against
   PostgreSQL member tables, not extent reads, so a cache would not save anything.
 - **Never stale.** A cached hit is checked against the database before it is served, so a replace or
-  delete on any node is seen at once by every other node.
+  delete on any controller is seen at once by every other controller.
 - **Durable mode only.** A Memory-mode node keeps every value in memory already and builds no cache.
   It accepts cache settings and stores them, but ignores them.
 
@@ -33,18 +33,18 @@ use the cache.
 | **Delete** | The cache entry is removed first; then storage is tombstoned, drained, and destroyed as usual. |
 | **Expiry** | An expired object is invisible whether or not it is cached; the sweeper removes it from storage. |
 
-### Coherence across nodes
+### Coherence across controllers
 
 The cache never trusts itself. The active extent ID of `(container, key)` is the coherence token. A
-node may hold a cached copy of extent `A` while another node replaces the object with extent `B`.
-The next read on the first node sees that the active extent is now `B`, treats its cached `A` as a
+controller may hold a cached copy of extent `A` while another controller replaces the object with extent `B`.
+The next read on the first controller sees that the active extent is now `B`, treats its cached `A` as a
 miss, evicts it, and reads `B` from storage. A deleted object has no active extent, so it is never
-served from any node's cache.
+served from any controller's cache.
 
 That lookup is the reason a hit is cheap but not free. It saves the payload read and the extent file
 (and, for a value larger than `Cluster.LeaseFreeReadMaxBytes`, the read lease), and it keeps the
 indexed metadata query. No cache-invalidation traffic passes between
-nodes, so nodes can join and leave a cluster with nothing to configure.
+controllers, so controllers can join and leave a cluster with nothing to configure.
 
 ## Settings
 
@@ -65,8 +65,8 @@ off; name every field you care about, `Enabled` included.
 A request is refused with `400` when a positive `MaxMemoryBytes` is smaller than
 `MaxCacheableObjectBytes`, since no object could ever be admitted.
 
-The limits apply on each node separately. Two nodes with `MaxMemoryBytes` of 256 MiB can use up to
-512 MiB together, 256 MiB each. Size the cache against each node's memory, not the cluster's.
+The limits apply on each controller separately. Two controllers with `MaxMemoryBytes` of 256 MiB can use up to
+512 MiB together, 256 MiB each. Size the cache against each controller's memory, not the cluster's.
 
 Settings are stored in the metadata database and also in the container's manifest, so a normal
 rehydrate keeps them. A full `rehydrate --mode Rebuild` rebuilds the database from extent storage and
@@ -95,20 +95,20 @@ curl -X PUT http://127.0.0.1:8000/v1.0/containers/sessions/cache \
 ```
 
 The body replaces every setting, and a field it leaves out takes its empty value, as at creation:
-`{"MaxObjects": 5}` alone turns the cache off. The change applies at once on the node that receives it. Every read and write loads the container,
-including its cache settings, from the database, so each other node rebuilds its cache with the new
-settings on its next read or write of that container. Rebuilding empties that node's cache for the
+`{"MaxObjects": 5}` alone turns the cache off. The change applies at once on the controller that receives it. Every read and write loads the container,
+including its cache settings, from the database, so each other controller rebuilds its cache with the new
+settings on its next read or write of that container. Rebuilding empties that controller's cache for the
 container.
 
 ### From the dashboard
 
-**Containers** → open a container → **Cache**. The panel shows the settings and this node's hit rate,
+**Containers** → open a container → **Cache**. The panel shows the settings and this controller's hit rate,
 cached-object count, and memory in use. A cap or ceiling of `0` means no limit. On a Memory-mode node
 the panel explains that there is no cache.
 
 ## Watching the cache
 
-`GET /v1.0/containers/{container}/cache` returns the settings and the live statistics of the node that
+`GET /v1.0/containers/{container}/cache` returns the settings and the live statistics of the controller that
 answered:
 
 ```json
@@ -130,10 +130,10 @@ answered:
 ```
 
 `Applicable` is `false` on a Memory-mode node. Behind a load balancer, each request may be answered by
-a different node, so the numbers move between requests. Use these instead for the whole cluster:
+a different controller, so the numbers move between requests. Use these instead for the whole cluster:
 
 - **Analytics:** the `CacheHits`, `CacheMisses`, and `CacheEvictions` gauges, per container and per
-  node ([ANALYTICS.md](ANALYTICS.md)).
+  controller ([ANALYTICS.md](ANALYTICS.md)).
 - **Telemetry:** the `pepperx_object_cache_hits` and `pepperx_object_cache_misses` counters, and the
   cache hit ratio on the **PepperX - Services** Grafana dashboard ([TELEMETRY.md](TELEMETRY.md)).
 
@@ -142,17 +142,17 @@ a different node, so the numbers move between requests. Use these instead for th
 - **Low hit rate and many evictions:** raise `MaxObjects` or `MaxMemoryBytes`, or lower
   `MaxCacheableObjectBytes` so that a few large objects stop crowding out many small ones.
 - **High memory use:** set `MaxMemoryBytes`. With only `MaxObjects`, a container of large objects can
-  use `MaxObjects × MaxCacheableObjectBytes` on every node.
+  use `MaxObjects × MaxCacheableObjectBytes` on every controller.
 - **Read-once data:** turn the cache off for that container.
 - **Scan-heavy reads:** `FIFO` keeps a long sequential scan from evicting the hot set any faster than
   `LRU` would, but neither policy can protect it completely. Read scans from a container with caching
   off if you can.
 - **Do not add a second cache in front.** A cache in the load balancer (for example Switchboard's
-  response cache) cannot see replaces and deletes made through other nodes or protocols, and would
+  response cache) cannot see replaces and deletes made through other controllers or protocols, and would
   serve stale data. The PepperX cache stays coherent; an external one does not.
 
 ## See also
 
 - [REST_API.md](REST_API.md#get-v10containerscontainercache): the cache endpoints
-- [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md): running several nodes behind a load balancer
+- [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md): running several controllers behind a load balancer
 - [MEMORY_MODE.md](MEMORY_MODE.md): Memory mode, which has no cache
