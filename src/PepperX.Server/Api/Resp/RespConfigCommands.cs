@@ -9,6 +9,7 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.Enums;
     using PepperX.Core.Helpers;
     using PepperX.Core.Memory;
+    using PepperX.Core.Requests;
 
     /// <summary>
     /// <c>CONFIG GET</c> and <c>CONFIG SET</c> over the RESP-visible settings: the §4 keys that map to Redis
@@ -24,6 +25,14 @@ namespace PepperX.Server.Api.Resp
 
         private readonly RespProtocolHandler _Handler;
         private readonly List<Parameter> _Parameters = new List<Parameter>();
+        private static readonly Dictionary<string, string> _ClusterNames = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["maxmemory-samples"] = nameof(UpdateSettingsRequest.MemoryEvictionSampleSize),
+            ["notify-keyspace-events"] = nameof(UpdateSettingsRequest.RespNotifyKeyspaceEvents),
+            ["stream-node-max-entries"] = nameof(UpdateSettingsRequest.RespStreamNodeMaxEntries),
+            ["stream-node-max-bytes"] = nameof(UpdateSettingsRequest.RespStreamNodeMaxBytes),
+            ["busy-reply-threshold"] = nameof(UpdateSettingsRequest.ScriptingBusyReplyThresholdMs)
+        };
         private readonly object _SetLock = new object();
         private string _Timeout = "0";
         private string _Save = String.Empty;
@@ -106,6 +115,8 @@ namespace PepperX.Server.Api.Resp
                     if (targets[i].Validate == null) return Failed(names[i], "can't set immutable config");
                     string? error = targets[i].Validate!(values[i]);
                     if (error != null) return Failed(names[i], error);
+                    if (_ClusterNames.TryGetValue(targets[i].Name, out string? setting) && !IsSame(values[i], targets[i].Get()) && _Handler.SettingsUpdates?.IsSetForCluster(setting) == true)
+                        return Failed(names[i], "it is set for the whole cluster; change it with PUT /v1.0/admin/settings?scope=cluster, or release it with DELETE /v1.0/admin/settings/cluster/" + setting);
                 }
                 for (int i = 0; i < targets.Count; i++) targets[i].Apply!(values[i]);
             }
@@ -170,6 +181,13 @@ namespace PepperX.Server.Api.Resp
         private static CommandReply Failed(string name, string reason)
         {
             return CommandReply.Error("ERR CONFIG SET failed (possibly related to argument '" + name + "') - " + reason);
+        }
+
+        private static bool IsSame(string one, string other)
+        {
+            if (one == other) return true;
+            if (TryParseMemory(one, out long oneBytes) && TryParseMemory(other, out long otherBytes)) return oneBytes == otherBytes;
+            return KeyspaceEventFlags.TryParse(one, out KeyspaceEventClassEnum oneFlags) && KeyspaceEventFlags.TryParse(other, out KeyspaceEventClassEnum otherFlags) && oneFlags == otherFlags;
         }
 
         private Parameter? Find(string name)

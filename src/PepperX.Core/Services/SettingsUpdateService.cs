@@ -2,12 +2,19 @@ namespace PepperX.Core.Services
 {
     using System;
     using System.Collections.Generic;
+    using System.IO;
+    using System.Linq;
+    using System.Reflection;
+    using System.Text.Json;
+    using System.Text.Json.Serialization;
+    using System.Threading;
     using PepperX.Core.DataTypes;
     using PepperX.Core.Database.Postgresql;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
     using PepperX.Core.Memory;
+    using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
     using PepperX.Core.Settings;
@@ -58,6 +65,11 @@ namespace PepperX.Core.Services
         private readonly ServerModeEnum _RunningMode;
         private readonly bool _RunningWithSeeds;
         private readonly object _Sync = new object();
+        private readonly Dictionary<string, string> _AtStart = new Dictionary<string, string>(StringComparer.Ordinal);
+        private ClusterSettingsRecord _Cluster = new ClusterSettingsRecord();
+        private string? _ClusterError = null;
+
+        private static readonly JsonSerializerOptions _Json = new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, Converters = { new JsonStringEnumConverter() } };
 
         private static readonly long _KiB = 1024L;
         private static readonly long _MiB = 1024L * 1024L;
@@ -96,7 +108,110 @@ namespace PepperX.Core.Services
         /// <returns>Settings response.</returns>
         public ServerSettingsResponse Read()
         {
-            return ServerSettingsResponse.FromSettings(_Settings, _NodeId);
+            ServerSettingsResponse response = ServerSettingsResponse.FromSettings(_Settings, _NodeId);
+            lock (_Sync) response.SetForCluster = _Cluster.Settings.Keys.Order(StringComparer.Ordinal).ToList();
+            return response;
+        }
+
+        /// <summary>
+        /// Whether a setting has one value for the whole cluster, so that a single controller cannot change it.
+        /// </summary>
+        /// <param name="name">Name in <see cref="UpdateSettingsRequest"/>.</param>
+        /// <returns>True when it has.</returns>
+        public bool IsSetForCluster(string name)
+        {
+            lock (_Sync) return _Cluster.Settings.ContainsKey(name);
+        }
+
+        /// <summary>
+        /// Check an update for the whole cluster against the settings of this controller and those that the cluster has.
+        /// </summary>
+        /// <param name="update">The update.</param>
+        /// <param name="cluster">Settings that the cluster has.</param>
+        /// <returns>The values by name.</returns>
+        /// <exception cref="PepperXException">A field is out of range, or cannot be set for the cluster (400).</exception>
+        public Dictionary<string, JsonElement> CheckForCluster(UpdateSettingsRequest update, ClusterSettingsRecord cluster)
+        {
+            ArgumentNullException.ThrowIfNull(update);
+            ArgumentNullException.ThrowIfNull(cluster);
+            Dictionary<string, JsonElement> values = ValuesOf(update);
+            // What GET answers can be sent back, so the mode that the controller has is no change.
+            if (values.Remove(nameof(UpdateSettingsRequest.Mode)) && update.Mode != _Settings.GetMode()) Fail("Mode", "cannot be set for the whole cluster. Change it on one controller, without scope=cluster");
+            Dictionary<string, JsonElement> all = new Dictionary<string, JsonElement>(cluster.Settings, StringComparer.Ordinal);
+            foreach (KeyValuePair<string, JsonElement> value in values) all[value.Key] = value.Value;
+            lock (_Sync) Validate(UpdateOf(all));
+            return values;
+        }
+
+        /// <summary>
+        /// Use the settings of the cluster. Those that differ from what this controller has take effect as after an update, and are saved, so that a
+        /// setting keeps its value when it is released.
+        /// </summary>
+        /// <param name="cluster">Settings of the cluster.</param>
+        /// <returns>What came of it. Invalid ones are no exception, because they came from another controller.</returns>
+        public ControllerSettingsStatus ApplyCluster(ClusterSettingsRecord cluster)
+        {
+            ArgumentNullException.ThrowIfNull(cluster);
+            lock (_Sync)
+            {
+                _Cluster = cluster;
+                ControllerSettingsStatus status = new ControllerSettingsStatus { Revision = cluster.Revision };
+                try
+                {
+                    UpdateSettingsRequest update = UpdateOf(cluster.Settings);
+                    Validate(update);
+                    List<string> live = new List<string>();
+                    List<string> restart = new List<string>();
+                    Classify(update, live, restart);
+                    Dictionary<string, string> before = live.Concat(restart).ToDictionary(path => path, path => ValueAt(_Settings, path), StringComparer.Ordinal);
+                    update.ApplyTo(_Settings);
+                    List<string> changed = before.Where(value => ValueAt(_Settings, value.Key) != value.Value).Select(value => value.Key).ToList();
+                    if (changed.Count > 0)
+                    {
+                        ApplyLive(update);
+                        foreach (string path in restart.Where(changed.Contains)) _AtStart.TryAdd(path, before[path]);
+                        _Logging?.Info(_Header + "settings of the cluster, revision " + cluster.Revision + ", changed " + String.Join(", ", changed));
+                        if (Persist) SaveForCluster();
+                    }
+                    List<string> unknown = cluster.Settings.Keys.Where(name => typeof(UpdateSettingsRequest).GetProperty(name) == null).ToList();
+                    if (unknown.Count > 0) status.Error = "This version does not know " + String.Join(", ", unknown) + ". Upgrade it.";
+                }
+                catch (Exception ex) when (ex is PepperXException || ex is ArgumentException || ex is JsonException)
+                {
+                    status.Error = ex.Message;
+                }
+                if (status.Error != null && status.Error != _ClusterError) _Logging?.Warn(_Header + "settings of the cluster, revision " + cluster.Revision + ", are not all used: " + status.Error);
+                _ClusterError = status.Error;
+                status.RestartRequired = _AtStart.Where(value => ValueAt(_Settings, value.Key) != value.Value).Select(value => value.Key).Order(StringComparer.Ordinal).ToList();
+                return status;
+            }
+        }
+
+        /// <summary>
+        /// Refuse a settings file that gives a setting of the cluster another value than it has.
+        /// </summary>
+        /// <param name="file">The new settings file.</param>
+        /// <exception cref="PepperXException">It does (409).</exception>
+        public void CheckFile(PepperXSettings file)
+        {
+            ArgumentNullException.ThrowIfNull(file);
+            lock (_Sync) RefuseConflicts(file, _Cluster.Settings.Keys);
+        }
+
+        /// <summary>
+        /// Which settings of an update take effect at once on this controller, and which at the next start.
+        /// </summary>
+        /// <param name="update">The update.</param>
+        /// <param name="response">Gets the two lists.</param>
+        public void Describe(UpdateSettingsRequest update, ServerSettingsResponse response)
+        {
+            ArgumentNullException.ThrowIfNull(update);
+            ArgumentNullException.ThrowIfNull(response);
+            List<string> live = new List<string>();
+            List<string> restart = new List<string>();
+            Classify(update, live, restart);
+            response.AppliedLive = live;
+            response.RestartRequired = restart;
         }
 
         /// <summary>
@@ -104,13 +219,19 @@ namespace PepperX.Core.Services
         /// </summary>
         /// <param name="update">The update.</param>
         /// <returns>The settings after the update, with <c>AppliedLive</c>, <c>RestartRequired</c>, and warnings.</returns>
-        /// <exception cref="PepperXException">A field is out of range or unknown (400).</exception>
+        /// <exception cref="PepperXException">A field is out of range or unknown (400), or has another value for the whole cluster (409).</exception>
         public ServerSettingsResponse Apply(UpdateSettingsRequest update)
         {
             if (update == null) update = new UpdateSettingsRequest();
             lock (_Sync)
             {
                 Validate(update);
+                if (_Cluster.Settings.Count > 0)
+                {
+                    PepperXSettings changed = Copy(_Settings);
+                    update.ApplyTo(changed);
+                    RefuseConflicts(changed, ValuesOf(update).Keys);
+                }
                 ServerModeEnum before = _Settings.GetMode();
                 string beforePolicy = _Settings.Storage.Memory.EvictionPolicy;
                 long beforeLimit = _MemoryStore != null ? _MemoryStore.MaxMemoryBytes : _Settings.Storage.Memory.MaxMemoryBytes;
@@ -119,6 +240,7 @@ namespace PepperX.Core.Services
                 List<string> restart = new List<string>();
                 Classify(update, live, restart);
 
+                foreach (string path in restart) _AtStart.TryAdd(path, ValueAt(_Settings, path));
                 update.ApplyTo(_Settings);
                 ApplyLive(update);
 
@@ -129,7 +251,7 @@ namespace PepperX.Core.Services
                     _Logging?.Info(_Header + "settings updated and saved to " + path + " (" + live.Count + " applied live, " + restart.Count + " at the next start)");
                 }
 
-                ServerSettingsResponse response = ServerSettingsResponse.FromSettings(_Settings, _NodeId);
+                ServerSettingsResponse response = Read();
                 response.AppliedLive = live;
                 response.RestartRequired = restart;
                 // RestartRequired names what waits for the next start; Warnings stays for data-loss notices only, so a
@@ -169,8 +291,77 @@ namespace PepperX.Core.Services
 
         #region Private-Methods
 
+        private static Dictionary<string, JsonElement> ValuesOf(UpdateSettingsRequest update)
+        {
+            return JsonSerializer.SerializeToElement(update, _Json).EnumerateObject().ToDictionary(member => member.Name, member => member.Value, StringComparer.Ordinal);
+        }
+
+        private static UpdateSettingsRequest UpdateOf(Dictionary<string, JsonElement> values)
+        {
+            return JsonSerializer.SerializeToElement(values).Deserialize<UpdateSettingsRequest>(_Json) ?? new UpdateSettingsRequest();
+        }
+
+        private static PepperXSettings Copy(PepperXSettings settings)
+        {
+            return JsonSerializer.SerializeToElement(settings, _Json).Deserialize<PepperXSettings>(_Json)!;
+        }
+
+        private static string ValueAt(PepperXSettings settings, string path)
+        {
+            object? value = settings;
+            foreach (string name in path.Split('.')) value = value?.GetType().GetProperty(name, BindingFlags.Public | BindingFlags.Instance)?.GetValue(value);
+            return JsonSerializer.Serialize(value, _Json);
+        }
+
+        private void RefuseConflicts(PepperXSettings changed, IEnumerable<string> names)
+        {
+            List<string> conflicts = new List<string>();
+            foreach (string name in names.Where(_Cluster.Settings.ContainsKey).Order(StringComparer.Ordinal))
+            {
+                UpdateSettingsRequest one = UpdateOf(new Dictionary<string, JsonElement> { [name] = _Cluster.Settings[name] });
+                PepperXSettings wanted = Copy(changed);
+                one.ApplyTo(wanted);
+                List<string> paths = new List<string>();
+                Classify(one, paths, paths);
+                // A value that this controller has already is no change, even when the cluster has another that it could not use.
+                if (paths.Exists(path => ValueAt(changed, path) != ValueAt(wanted, path) && ValueAt(changed, path) != ValueAt(_Settings, path))) conflicts.Add(name);
+            }
+            if (conflicts.Count == 0) return;
+            bool isOne = conflicts.Count == 1;
+            throw new PepperXException(ApiErrorEnum.Conflict, 409, String.Join(", ", conflicts) + (isOne ? " is" : " are") + " set for the whole cluster. Change " + (isOne ? "it" : "them")
+                + " for every controller with PUT /v1.0/admin/settings?scope=cluster, or first release " + (isOne ? "it with DELETE /v1.0/admin/settings/cluster/" + conflicts[0] : "each with DELETE /v1.0/admin/settings/cluster/{name}") + ".");
+        }
+
+        private void SaveForCluster()
+        {
+            string path = SettingsManager.ResolveSettingsPath();
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    SettingsManager.Save(_Settings, path);
+                    return;
+                }
+                catch (IOException) when (attempt < 5)
+                {
+                    // Controllers that share the file save it at the same moment, and one at a time can.
+                    Thread.Sleep(50 * attempt);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    // The database has them, so the next start gets them anyway.
+                    _Logging?.Warn(_Header + "the settings of the cluster are used but not saved to " + path + ": " + ex.Message);
+                    return;
+                }
+            }
+        }
+
         private void Validate(UpdateSettingsRequest u)
         {
+            Severity severity;
+            if (!String.IsNullOrWhiteSpace(u.LogMinimumSeverity) && (!Enum.TryParse(u.LogMinimumSeverity, true, out severity) || !Enum.IsDefined(severity)))
+                Fail("LogMinimumSeverity", "'" + u.LogMinimumSeverity + "' is not valid; use " + String.Join(", ", Enum.GetNames<Severity>()));
+
             EvictionPolicyEnum policy;
             if (u.MemoryEvictionPolicy != null && !EvictionPolicyNames.TryParse(u.MemoryEvictionPolicy, out policy))
                 Fail("MemoryEvictionPolicy", "unknown eviction policy '" + u.MemoryEvictionPolicy + "'; use noeviction, allkeys-lru, allkeys-lfu, allkeys-random, volatile-lru, volatile-lfu, volatile-random, or volatile-ttl");
@@ -301,7 +492,7 @@ namespace PepperX.Core.Services
             bool memory = _RunningMode == ServerModeEnum.Memory;
             bool durable = !memory;
 
-            Add(u.LogMinimumSeverity != null, "Logging.MinimumSeverity", false, live, restart);
+            Add(u.LogMinimumSeverity != null, "Logging.MinimumSeverity", _Logging != null, live, restart);
             Add(u.VerifyChecksumOnRead.HasValue, "Storage.VerifyChecksumOnRead", false, live, restart);
             Add(u.DeleteCoordinationMode.HasValue, "Cluster.DeleteCoordinationMode", false, live, restart);
             Add(u.RequestHistoryEnabled.HasValue, "RequestHistory.Enabled", true, live, restart);
@@ -402,6 +593,8 @@ namespace PepperX.Core.Services
 
         private void ApplyLive(UpdateSettingsRequest u)
         {
+            if (_Logging != null && !String.IsNullOrWhiteSpace(u.LogMinimumSeverity)) _Logging.Settings.MinimumSeverity = Enum.Parse<Severity>(u.LogMinimumSeverity, true);
+
             if (_MemoryStore != null)
             {
                 // Memory limit, policy, sampling, object cap, and active expiry apply live (M4-04); lowering the

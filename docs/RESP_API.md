@@ -567,7 +567,8 @@ front PepperX, leave it off.
   `avg_ttl=0`.
 - **`CONFIG SET`** changes the running controller only. It is not written to the settings file and, in
   Durable mode, does not reach other controllers. To change a setting durably, use
-  `PUT /v1.0/admin/settings` ([`REST_API.md`](REST_API.md)). Parameters that change behavior:
+  `PUT /v1.0/admin/settings` ([`REST_API.md`](REST_API.md)), with `?scope=cluster` for every controller. A parameter that is set
+  for the whole cluster cannot be changed here. Parameters that change behavior:
   `notify-keyspace-events`, `busy-reply-threshold` (and its alias `lua-time-limit`), `stream-node-max-entries` (0 to 1,000,000), `stream-node-max-bytes`
   (a memory value, 0 to 9223372036854775807, as in Redis), `proto-max-bulk-len`, and in
   Memory mode `maxmemory`, `maxmemory-policy`, `maxmemory-samples`, `lfu-log-factor`, and

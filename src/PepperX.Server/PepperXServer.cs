@@ -216,6 +216,11 @@ namespace PepperX.Server
         public SettingsUpdateService? SettingsUpdates { get; private set; }
 
         /// <summary>
+        /// Settings with one value for the whole cluster. Null until started, and in Memory mode.
+        /// </summary>
+        public ClusterSettingsService? ClusterWideSettings { get; private set; }
+
+        /// <summary>
         /// The watcher behind the rate-limited memory log lines and the Durable keyspace gauge (M15-05). Null until
         /// started.
         /// </summary>
@@ -318,6 +323,8 @@ namespace PepperX.Server
             else
             {
                 _Db = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _Logging, token).ConfigureAwait(false);
+                // Before anything reads the settings, so that also those that only a start can change have the values of the cluster.
+                if (_Db.ClusterSettings != null) new SettingsUpdateService(_Settings, _NodeId, _Logging, null).ApplyCluster(await _Db.ClusterSettings.ReadAsync(token).ConfigureAwait(false));
                 _Storage = await ExtentStorageDriverFactory.CreateDistributedAsync(_Settings.Storage, _Db, _NodeId, _Logging, token).ConfigureAwait(false);
             }
 
@@ -415,6 +422,12 @@ namespace PepperX.Server
             SettingsUpdates.AnalyticsApplied = analyticsHost.ApplySettings;
             _Janitor.AnalyticsMaintenance = analyticsHost.PruneAsync;
 
+            if (_Db.ClusterSettings != null)
+            {
+                ClusterWideSettings = new ClusterSettingsService(_Db.ClusterSettings, _Db.Nodes, SettingsUpdates, (_Storage as DistributedExtentStorageDriver)?.Cluster, _Settings.Cluster, _NodeId, _Logging);
+                await ClusterWideSettings.StartAsync(token).ConfigureAwait(false);
+            }
+
             // The command interface and structured values on the object protocols (D12, D13) share one service
             // over the mode's engine.
             DataTypeService? dataTypeService = _DataTypes != null ? new DataTypeService(_DataTypes, _Db, containers, writes, _Settings) : null;
@@ -448,6 +461,7 @@ namespace PepperX.Server
                 KeyspaceNotifier = new RespKeyspaceNotifier(_Settings.Resp, PubSub, _Events, _Db, _Logging);
                 _RespHandler = new RespProtocolHandler(containers, _Db, _Settings, _DataTypes, _MemoryStore, _Logging, _NodeId, PubSub, Blocking, _Storage);
                 _RespHandler.AttachAnalytics(analyticsHost);
+                _RespHandler.SettingsUpdates = SettingsUpdates;
                 _AnalyticsGauges.Resp = _RespHandler;
                 await _RespHandler.LoadFunctionDirectoryAsync(token).ConfigureAwait(false);
                 _RespHandler.Start();
@@ -582,6 +596,7 @@ namespace PepperX.Server
                 }
                 _Snapshots.Dispose();
             }
+            if (ClusterWideSettings != null) await ClusterWideSettings.DisposeAsync().ConfigureAwait(false);
             _Heartbeat?.Dispose();
             _Events?.Dispose();
             _Cache?.Dispose();
@@ -725,7 +740,7 @@ namespace PepperX.Server
             new CommandRoutes(dataTypes).Register(_RestServer);
             new SearchRoutes(search).Register(_RestServer);
             new IndexRoutes(dataTypes).Register(_RestServer);
-            new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)) { Backups = Backups, SettingsUpdates = SettingsUpdates, MemoryAdmin = MemoryAdmin, DataTypes = dataTypes }.Register(_RestServer);
+            new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)) { Backups = Backups, SettingsUpdates = SettingsUpdates, ClusterWideSettings = ClusterWideSettings, MemoryAdmin = MemoryAdmin, DataTypes = dataTypes }.Register(_RestServer);
             if (Backups != null) new BackupRoutes(Backups).Register(_RestServer);
             if (StorageAdmin != null) new StorageRoutes(StorageAdmin).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);

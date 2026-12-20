@@ -154,6 +154,7 @@ namespace PepperX.StorageNode.Server
                 case StorageNodeHttp.InventoryPath:
                 case StorageNodeHttp.InventoryEnumeratePath:
                 case StorageNodeHttp.AcknowledgePath:
+                case StorageNodeHttp.SettingsPath:
                     return path;
                 default:
                     return "other";
@@ -210,6 +211,9 @@ namespace PepperX.StorageNode.Server
                     AcknowledgeFindingsRequest findings = await ReadJsonAsync<AcknowledgeFindingsRequest>(context).ConfigureAwait(false);
                     if (findings.FindingIds.Count > StorageNodeConstants.MaxShardsPerRequest) throw Bad("FindingIds has more than " + StorageNodeConstants.MaxShardsPerRequest + " entries; send fewer");
                     await SendJsonAsync(context, new AcknowledgeFindingsResponse { Acknowledged = Service.AcknowledgeFindings(findings.FindingIds) }).ConfigureAwait(false);
+                    return;
+                case "PUT " + StorageNodeHttp.SettingsPath:
+                    await SendJsonAsync(context, Service.UpdateSettings(await ReadJsonAsync<StorageNodeRuntimeSettings>(context).ConfigureAwait(false))).ConfigureAwait(false);
                     return;
                 default:
                     throw new StorageNodeException(StorageNodeErrorEnum.NotFound, method + " " + path + " is not a route of a storage node.");

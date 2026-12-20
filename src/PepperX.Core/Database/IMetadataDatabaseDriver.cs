@@ -86,6 +86,11 @@ namespace PepperX.Core.Database
         IStorageClusterMethods? StorageCluster => null;
 
         /// <summary>
+        /// Settings that apply to every controller. Null in Memory mode.
+        /// </summary>
+        IClusterSettingsMethods? ClusterSettings => null;
+
+        /// <summary>
         /// Background work on stored data. Null in Memory mode.
         /// </summary>
         IStorageJobMethods? StorageJobs => null;

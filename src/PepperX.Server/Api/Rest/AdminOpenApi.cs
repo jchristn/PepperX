@@ -125,6 +125,19 @@ namespace PepperX.Server.Api.Rest
                 RestartRequired = new string[] { "Storage.Memory.LockStripes" },
                 Warnings = new string[0]
             });
+            Add(s, typeof(ClusterSettingsResponse), "Settings with one value for the whole cluster, and which controllers and storage nodes use them.", new
+            {
+                Revision = 3,
+                Settings = new { DistributedRepairConcurrency = 8, LogMinimumSeverity = "Info" },
+                UpdatedUtc = "2026-12-19T10:15:00Z",
+                UpdatedBy = "node_1",
+                Controllers = new object[]
+                {
+                    new { NodeId = "node_1", Hostname = "controller-1", State = "Applied", RestartRequired = new string[0], Error = (string?)null },
+                    new { NodeId = "node_2", Hostname = "controller-2", State = "Offline", RestartRequired = new string[0], Error = (string?)null }
+                },
+                StorageNodes = new object[0]
+            });
             Add(s, typeof(UpdateSettingsRequest), "A partial settings update (PUT /v1.0/admin/settings). Every field is optional; out-of-range values are refused with 400 naming the field.", new { MemoryEvictionPolicy = "allkeys-lru", MemoryMaxMemoryBytes = 1073741824L, RespNotifyKeyspaceEvents = "KEA", StructuredSnapshotDelaySeconds = 2 });
             Add(s, typeof(RehydrationRequest), "A rehydration request (POST /v1.0/admin/rehydrate).", new { Mode = "Verify" });
             Add(s, typeof(NodeResponse), "A cluster node and its liveness.", null);

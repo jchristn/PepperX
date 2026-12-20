@@ -84,5 +84,13 @@ namespace PepperX.StorageNode.Core.Clients
         /// <param name="token">Cancellation token.</param>
         /// <returns>Number of findings dropped.</returns>
         Task<int> AcknowledgeFindingsAsync(IReadOnlyList<string> findingIds, CancellationToken token = default);
+
+        /// <summary>
+        /// Change settings while the storage node runs.
+        /// </summary>
+        /// <param name="settings">Settings. Null ones stay as they are.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Settings after the change.</returns>
+        Task<StorageNodeRuntimeSettings> UpdateSettingsAsync(StorageNodeRuntimeSettings settings, CancellationToken token = default);
     }
 }

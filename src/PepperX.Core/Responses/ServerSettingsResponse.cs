@@ -266,11 +266,32 @@ namespace PepperX.Core.Responses
             }
         }
 
+        /// <summary>
+        /// Names of the settings that have one value for the whole cluster, as <c>PUT /v1.0/admin/settings</c> spells them. This controller alone cannot change them.
+        /// </summary>
+        public List<string> SetForCluster
+        {
+            get
+            {
+                return _SetForCluster;
+            }
+            set
+            {
+                _SetForCluster = value ?? new List<string>();
+            }
+        }
+
+        /// <summary>
+        /// After an update with <c>scope=cluster</c>: the settings of the cluster, and which controllers use them. Null otherwise.
+        /// </summary>
+        public ClusterSettingsResponse? Cluster { get; set; } = null;
+
         #endregion
 
         #region Private-Members
 
         private List<ProtocolEndpoint> _Protocols = new List<ProtocolEndpoint>();
+        private List<string> _SetForCluster = new List<string>();
         private List<string> _Warnings = new List<string>();
         private List<string> _AppliedLive = new List<string>();
         private List<string> _RestartRequired = new List<string>();

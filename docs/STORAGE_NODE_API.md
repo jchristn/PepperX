@@ -17,6 +17,7 @@ Nobody but the controllers should be able to reach the port. A holder of the clu
 - [Health](#health)
 - [Status](#status)
 - [Findings](#findings)
+- [Settings](#settings)
 - [Frames](#frames)
 - [Shards](#shards)
 - [Flush](#flush)
@@ -173,6 +174,7 @@ print(urllib.request.urlopen(request).read().decode())
 | `DELETE /v1.0/shards/{extentId}/{shardIndex}/{generation}` | Delete a shard |
 | `POST /v1.0/flush` | Make shards durable that were written with `deferFlush` |
 | `POST /v1.0/verify` | Read shards completely and check their checksums |
+| `PUT /v1.0/settings` | Change how often and how fast volumes are scrubbed |
 | `GET /v1.0/inventory`, `POST /v1.0/inventory/enumerate` | List the shards on this storage node |
 
 Any other path is `404 NotFound`.
@@ -227,7 +229,8 @@ version that the caller speaks; see [Protocol versions](#protocol-versions).
     }
   ],
   "Findings": [],
-  "FindingsRemaining": 0
+  "FindingsRemaining": 0,
+  "Settings": { "ScrubIntervalHours": 168, "ScrubBytesPerSecond": 52428800 }
 }
 ```
 
@@ -264,6 +267,19 @@ POST /v1.0/findings/acknowledge
 
 Takes 1,000 IDs at most and answers `{ "Acknowledged": 1 }`. Unknown IDs are ignored. Do not acknowledge findings by hand:
 the controllers would not learn of the damage until the next scrub.
+
+---
+
+## Settings
+
+`PUT /v1.0/settings` changes how volumes are scrubbed while the storage node runs. `ScrubIntervalHours` is 1 to 8760 and `ScrubBytesPerSecond`
+1048576 to 10737418240; one that is left out stays as it is, and one out of range is `400 BadRequest` and changes nothing. The answer, like
+`Settings` in the status, is what applies now. The change lasts until the storage node starts again, which reads its settings file. Controllers send it when
+the settings are [set for the whole cluster](REST_API.md#for-every-controller-scopecluster), and again whenever the status shows other values.
+
+```json
+{ "ScrubIntervalHours": 24, "ScrubBytesPerSecond": 104857600 }
+```
 
 ---
 

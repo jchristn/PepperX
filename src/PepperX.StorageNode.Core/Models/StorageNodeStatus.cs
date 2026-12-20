@@ -73,5 +73,10 @@ namespace PepperX.StorageNode.Core.Models
         /// Number of findings that are not listed.
         /// </summary>
         public int FindingsRemaining { get; set; } = 0;
+
+        /// <summary>
+        /// The settings that a controller can change.
+        /// </summary>
+        public StorageNodeRuntimeSettings Settings { get; set; } = new StorageNodeRuntimeSettings();
     }
 }

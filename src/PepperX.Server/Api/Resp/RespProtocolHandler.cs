@@ -270,6 +270,11 @@ namespace PepperX.Server.Api.Resp
         #region Public-Methods
 
         /// <summary>
+        /// Knows which settings <c>CONFIG SET</c> must leave alone, because they have one value for the whole cluster. Null: none.
+        /// </summary>
+        public SettingsUpdateService? SettingsUpdates { get; set; } = null;
+
+        /// <summary>
         /// Attach analytics (M25.3): every command of the table gets its operation id, and connections record into
         /// the host's recorder from then on.
         /// </summary>

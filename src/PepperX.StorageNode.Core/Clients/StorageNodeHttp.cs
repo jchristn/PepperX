@@ -51,6 +51,11 @@ namespace PepperX.StorageNode.Core.Clients
         public const string AcknowledgePath = Prefix + "/findings/acknowledge";
 
         /// <summary>
+        /// Settings that a controller can change.
+        /// </summary>
+        public const string SettingsPath = Prefix + "/settings";
+
+        /// <summary>
         /// Header with the extent of a shard.
         /// </summary>
         public const string ExtentIdHeader = "x-pepperx-extent-id";

@@ -88,6 +88,12 @@ namespace Test.Shared
         }
 
         /// <inheritdoc />
+        public Task<StorageNodeRuntimeSettings> UpdateSettingsAsync(StorageNodeRuntimeSettings settings, CancellationToken token = default)
+        {
+            return _Inner.UpdateSettingsAsync(settings, token);
+        }
+
+        /// <inheritdoc />
         public void Dispose()
         {
             // The harness owns the storage node.

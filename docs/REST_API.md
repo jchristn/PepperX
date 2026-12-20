@@ -1944,7 +1944,7 @@ curl -X PUT http://127.0.0.1:8000/v1.0/admin/settings \
 
 | Field | Setting | Range | Applies |
 |---|---|---|---|
-| `LogMinimumSeverity` | `Logging.MinimumSeverity` | Debug, Info, Warn, Error, Alert, Critical, Emergency | Restart |
+| `LogMinimumSeverity` | `Logging.MinimumSeverity` | Debug, Info, Warn, Error, Alert, Critical, Emergency | Live |
 | `VerifyChecksumOnRead` | `Storage.VerifyChecksumOnRead` | bool | Restart |
 | `DeleteCoordinationMode` | `Cluster.DeleteCoordinationMode` | `Cluster` or `Local` | Restart |
 | `RequestHistoryEnabled` | `RequestHistory.Enabled` | bool | Live |
@@ -2029,6 +2029,27 @@ filled in:
 }
 ```
 
+#### For every controller: `?scope=cluster`
+
+Without `scope`, or with `scope=controller`, the change is for the controller that answers. With `scope=cluster` the settings get
+one value for the whole cluster:
+
+```bash
+curl -X PUT 'http://127.0.0.1:8000/v1.0/admin/settings?scope=cluster' \
+  -H 'Content-Type: application/json' \
+  -d '{"DistributedRepairConcurrency":8,"RequestHistoryRetentionDays":14}'
+```
+
+- The database keeps the values. Every running controller uses them within moments, and one that starts, returns, or joins later
+  uses them from its start, in place of those in its settings file and environment. Each also saves them to its settings file.
+- The answer waits up to 5 seconds for the controllers, and `Cluster` in it says what became of the change on each, as
+  [`GET /v1.0/admin/settings/cluster`](#get-v10adminsettingscluster) does. `AppliedLive` and `RestartRequired` are those of the controller that answers.
+- From then on, one controller alone cannot change these settings. `PUT` without `scope=cluster`, `PUT /v1.0/admin/settings/raw`, and
+  RESP `CONFIG SET` answer with an error (`409 Conflict` over REST) that names the setting. `SetForCluster` in the answer of `GET` and `PUT` lists the names.
+- [Release](#delete-v10adminsettingsclustername) a setting to let controllers have their own value again.
+- `DistributedScrubIntervalHours` and `DistributedScrubBytesPerSecond` also reach separate storage nodes, which no controller's own settings do.
+- `Mode` cannot be set this way (`400`). Memory mode answers `409 NotSupportedInMode`, because such a server works alone.
+
 The editable surface is narrow: ports, hostnames, and database details are not here, because a wrong
 value would leave the controller unable to start after the restart that applies it. Settings with no field
 here (for example `Storage.PendingExtentTimeoutSeconds`, `Backups.RetentionDays`,
@@ -2052,6 +2073,37 @@ The function libraries that `FCALL` finds, sorted by name. Read-only: libraries 
 
 `Enabled` is `false`, with no libraries, on a controller that runs no scripts.
 
+### `GET /v1.0/admin/settings/cluster`
+
+The settings that have one value for the whole cluster, and who uses them.
+
+```json
+{
+  "Revision": 2,
+  "Settings": { "DistributedRepairConcurrency": 8, "RequestHistoryRetentionDays": 14 },
+  "UpdatedUtc": "2026-12-19T10:15:00Z",
+  "UpdatedBy": "node_1",
+  "Controllers": [
+    { "NodeId": "node_1", "Hostname": "controller-1", "State": "Applied", "RestartRequired": [ "RequestHistory.RetentionDays" ], "Error": null },
+    { "NodeId": "node_2", "Hostname": "controller-2", "State": "Offline", "RestartRequired": [], "Error": null }
+  ],
+  "StorageNodes": []
+}
+```
+
+| Field | Notes |
+|---|---|
+| `Revision` | Grows by one with every change. `0` when nothing was ever set |
+| `Settings` | Values by their name in `PUT /v1.0/admin/settings` |
+| `Controllers[].State` | `Applied`, `Pending` (it does not use the latest revision yet), `Failed` (`Error` says why; it keeps its own values and tries again every 10 seconds), or `Offline` (it gets them when it starts) |
+| `Controllers[].RestartRequired` | Settings that this controller uses only after its next start |
+| `StorageNodes` | Separate storage nodes with the same states, when the interval or the speed of scrubbing is set. Those are the only settings that they get |
+
+### `DELETE /v1.0/admin/settings/cluster/{name}`
+
+Release one setting. Every controller keeps the value that it has, and can be given its own from then on. Storage nodes keep theirs until they start
+again. Answers what the cluster still has, as the `GET` above, and `404` when the setting is not set for the cluster.
+
 ### `GET /v1.0/admin/settings/raw`
 
 The complete settings file, every field, for full editing. This includes the database password and
@@ -2062,7 +2114,8 @@ Request history never captures this body.
 
 Replace the entire settings file with the body, which must be a complete settings document. A body
 that does not parse is refused with `400` before anything is written. Returns `{ "Saved": true }`.
-Changes take effect after a restart. Request history never captures this body.
+Changes take effect after a restart. Request history never captures this body. It changes one controller: a file that gives a setting of the
+[whole cluster](#for-every-controller-scopecluster) another value is refused with `409`.
 
 ### `POST /v1.0/admin/restart`
 

@@ -125,7 +125,8 @@ namespace PepperX.StorageNode.Core.Services
                 Backend = _Settings.Backend,
                 FailureDomain = new FailureDomain { Zone = NameOr(_Settings.FailureDomain.Zone, "default"), Rack = NameOr(_Settings.FailureDomain.Rack, "default"), Host = NameOr(_Settings.FailureDomain.Host, Environment.MachineName) },
                 StartedUtc = _StartedUtc,
-                InventoryReady = _Inventory.IsReady
+                InventoryReady = _Inventory.IsReady,
+                Settings = CurrentSettings()
             };
             foreach (IShardVolume volume in _Volumes)
             {
@@ -354,6 +355,26 @@ namespace PepperX.StorageNode.Core.Services
         }
 
         /// <summary>
+        /// Change settings while the storage node runs. They last until it starts again.
+        /// </summary>
+        /// <param name="settings">Settings. Null ones stay as they are.</param>
+        /// <returns>Settings after the change.</returns>
+        /// <exception cref="StorageNodeException">A value is out of range, and nothing was changed.</exception>
+        public StorageNodeRuntimeSettings UpdateSettings(StorageNodeRuntimeSettings settings)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            if (settings.ScrubIntervalHours is < 1 or > 8760) throw new StorageNodeException(StorageNodeErrorEnum.BadRequest, "ScrubIntervalHours is " + settings.ScrubIntervalHours + "; send 1 to 8760.");
+            if (settings.ScrubBytesPerSecond is < 1048576 or > 10737418240) throw new StorageNodeException(StorageNodeErrorEnum.BadRequest, "ScrubBytesPerSecond is " + settings.ScrubBytesPerSecond + "; send 1048576 to 10737418240.");
+            if (settings.Changes(CurrentSettings()))
+            {
+                if (settings.ScrubIntervalHours.HasValue) _Settings.Scrub.IntervalHours = settings.ScrubIntervalHours.Value;
+                if (settings.ScrubBytesPerSecond.HasValue) _Settings.Scrub.BytesPerSecond = settings.ScrubBytesPerSecond.Value;
+                _Logging?.Info(_Header + "a controller set scrubbing to every " + _Settings.Scrub.IntervalHours + " hours and " + _Settings.Scrub.BytesPerSecond + " bytes per second");
+            }
+            return CurrentSettings();
+        }
+
+        /// <summary>
         /// Scrub every disk volume now, whether it is due or not.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
@@ -423,6 +444,11 @@ namespace PepperX.StorageNode.Core.Services
             if (content.Body is VerifiedBodyStream body)
                 body.Failed = error => Report(id, record?.Volume, error.InnerException is IOException ? FindingKindEnum.Unreadable : FindingKindEnum.Corrupt, error.Message);
             return content;
+        }
+
+        private StorageNodeRuntimeSettings CurrentSettings()
+        {
+            return new StorageNodeRuntimeSettings { ScrubIntervalHours = _Settings.Scrub.IntervalHours, ScrubBytesPerSecond = _Settings.Scrub.BytesPerSecond };
         }
 
         private static string NameOr(string? value, string fallback)

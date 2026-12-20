@@ -67,9 +67,11 @@ Settings that can change without editing the file:
 
 - **`PUT /v1.0/admin/settings`**, which the dashboard's Settings page uses, changes a subset and saves it to the file: log
   level, checksum verification, delete coordination, request history, analytics, memory limits, and, over the API, the settings of
-  distributed storage. Most apply at once, **on the controller that received the change and on no other**. The response lists the
-  ones that need a restart. Send a change to each controller, or, in the compose stack, where every controller shares the file, do a
-  [rolling restart](#rolling-restarts-and-draining) to apply it everywhere.
+  distributed storage. Most apply at once, and the response lists the ones that need a restart. It changes **the controller that received
+  it**.
+- **`PUT /v1.0/admin/settings?scope=cluster`** changes **every controller**, also those that start later, and shows which of them use the
+  change. [`REST_API.md`](REST_API.md#for-every-controller-scopecluster) describes it. Those that need a restart still need one on each controller:
+  do a [rolling restart](#rolling-restarts-and-draining).
 - **RESP `CONFIG SET`** changes the controller that received it only and is lost on restart.
 
 Keep production settings out of the repository and mount your own file:

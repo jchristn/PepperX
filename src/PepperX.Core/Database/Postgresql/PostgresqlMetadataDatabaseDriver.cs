@@ -129,6 +129,9 @@ namespace PepperX.Core.Database.Postgresql
         public IStorageClusterMethods? StorageCluster => _StorageCluster;
 
         /// <inheritdoc />
+        public IClusterSettingsMethods? ClusterSettings => _ClusterSettings;
+
+        /// <inheritdoc />
         public IStorageJobMethods? StorageJobs => _StorageJobs;
 
         /// <inheritdoc />
@@ -168,6 +171,7 @@ namespace PepperX.Core.Database.Postgresql
         private NpgsqlDataSource? _ShardChangeSource;
         private PostgresqlExtentShardMethods? _Shards;
         private PostgresqlStorageClusterMethods? _StorageCluster;
+        private PostgresqlClusterSettingsMethods? _ClusterSettings;
         private PostgresqlStorageJobMethods? _StorageJobs;
         private PostgresqlRebalanceMethods? _Rebalance;
         private PostgresqlStorageAuditMethods? _StorageAudit;
@@ -219,6 +223,7 @@ namespace PepperX.Core.Database.Postgresql
             _RequestHistory = new PostgresqlRequestHistoryMethods(_DataSource);
             _MultipartUploads = new PostgresqlMultipartMethods(_DataSource);
             _Events = new PostgresqlEventMethods(_DataSource);
+            _ClusterSettings = new PostgresqlClusterSettingsMethods(_DataSource, _Events);
             _Scripts = new PostgresqlScriptMethods(_DataSource);
             _Functions = new PostgresqlFunctionMethods(_DataSource);
             _Structured = new PostgresqlStructuredValueMethods(_DataSource, Hashes, Lists, Sets, SortedSets, Streams);

@@ -213,7 +213,14 @@ namespace PepperX.Core.Database.Postgresql
                     "AND e.state = 'Active' AND e.value_type <> 0 AND e.snapshot_utc >= e.last_update_utc;"
                 }),
 
-                new SchemaMigration(18, "Storage nodes, protection policies, and shards", StorageNodes())
+                new SchemaMigration(18, "Storage nodes, protection policies, and shards", StorageNodes()),
+
+                new SchemaMigration(19, "Settings of the whole cluster", new List<string>
+                {
+                    "CREATE TABLE IF NOT EXISTS cluster_settings (id smallint PRIMARY KEY CHECK (id = 1), revision bigint NOT NULL, settings jsonb NOT NULL, " +
+                    "updated_utc timestamptz NOT NULL, updated_by text NOT NULL);",
+                    "ALTER TABLE nodes ADD COLUMN IF NOT EXISTS settings_status jsonb NULL;"
+                })
             };
         }
 

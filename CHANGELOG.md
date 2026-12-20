@@ -42,6 +42,9 @@ files in one directory that every server shares. A disk or a machine can fail wi
   list of all processes (`GET /v1.0/admin/cluster`). What would lose data needs `confirmDataLoss`.
 - **Objects that cannot be read** are listed by name (`GET /v1.0/admin/storage/unreadable`), and the list says which of them cannot return.
 - **Files without a database record** are counted and listed. Nothing deletes them but an operator's purge.
+- **Settings for the whole cluster.** `PUT /v1.0/admin/settings?scope=cluster` gives settings one value for every controller: they use it at once, and when they start or join later. The
+  interval and the speed of scrubbing reach separate storage nodes as well. `GET /v1.0/admin/settings/cluster` shows who uses them, and `DELETE /v1.0/admin/settings/cluster/{name}` releases
+  one. Until then one controller alone cannot change it (`409`). `LogMinimumSeverity` now applies without a restart.
 - **Cluster and Storage pages in the dashboard**, in six languages: health, storage nodes, volumes, policies, jobs, rebalancing, and the protection of each container.
 - **Policies for tenants** in PepperX.Warden: a system administrator publishes policies, and tenants choose among them for their containers.
 - **Metrics, Grafana dashboards, and alerts** for storage nodes, repair, and protection.

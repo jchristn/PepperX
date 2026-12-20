@@ -82,6 +82,12 @@ namespace PepperX.StorageNode.Core.Clients
         }
 
         /// <inheritdoc />
+        public Task<StorageNodeRuntimeSettings> UpdateSettingsAsync(StorageNodeRuntimeSettings settings, CancellationToken token = default)
+        {
+            return Task.FromResult(_Service.UpdateSettings(settings));
+        }
+
+        /// <inheritdoc />
         public void Dispose()
         {
         }

@@ -653,8 +653,7 @@ In one of the two runs a single 1 KiB write took about 30 seconds and then succe
 ## Settings
 
 Controllers read `Storage.Distributed` from `pepperx.json`, and the variables override the file. Variables with a number must have a valid one: a bad value stops the process. The
-column "Live" says whether [`PUT /v1.0/admin/settings`](REST_API.md#put-v10adminsettings) changes the value without a restart, on the controller that
-receives it.
+column "Live" says whether [`PUT /v1.0/admin/settings`](REST_API.md#put-v10adminsettings) changes the value without a restart.
 
 | Setting | Default | Range | Live | Variable |
 |---|---|---|:---:|---|
@@ -678,15 +677,17 @@ receives it.
 | `InProcessStorageNode.Volumes[].Initialize` | `false` | [See above](#volumes-and-their-labels) | no | `PEPPERX_STORAGE_INITIALIZE_VOLUMES` (paths) |
 | `InProcessStorageNode.Scrub.IntervalHours`, `.BytesPerSecond` | 168, 52428800 | 1 to 8760, 1048576 to 10737418240 | yes | none |
 
-**Each controller has its own copy of these settings.** A change through the API or the dashboard reaches the controller that answers it and no other. To change all of
-them, send the change to each controller, or change the file or the variables that they share and restart them one after the other. `GET /v1.0/admin/cluster` shows
-what each controller uses, in `Controller.StorageSettings`. The detection and repair settings should be the same everywhere, because the controllers decide together.
+**Each controller has its own copy of these settings.** To change all of them at once, send the change with
+[`?scope=cluster`](REST_API.md#for-every-controller-scopecluster): the database keeps the value, and every controller uses it, also after a restart. Without it, a change reaches the
+controller that answers and no other. `GET /v1.0/admin/cluster` shows what each controller uses, in `Controller.StorageSettings`. The detection and repair settings should
+be the same everywhere, because the controllers decide together.
 
 `HedgeAfterMs` helps when one slow storage node delays reads of copies: if the first has not answered after that many milliseconds, a second is asked as well, and the faster one wins.
 It costs extra requests, so it is off.
 
-A storage node reads `pepperx-storage.json`, or the file that `PEPPERX_STORAGE_NODE_SETTINGS_FILE` names, and writes one with defaults if there is none. It has no
-settings API. Change the file or the variables and restart it.
+A storage node reads `pepperx-storage.json`, or the file that `PEPPERX_STORAGE_NODE_SETTINGS_FILE` names, and writes one with defaults if there is none. Change the
+file or the variables and restart it. The interval and the speed of scrubbing can also be set for all storage nodes from a controller, with `?scope=cluster`, `DistributedScrubIntervalHours`, and
+`DistributedScrubBytesPerSecond`: they apply at once, and a storage node that starts again gets them again.
 
 | Setting | Default | Range | Variable, after `PEPPERX_STORAGE_NODE_` |
 |---|---|---|---|

@@ -18,6 +18,7 @@ namespace PepperX.Core.Storage.Distributed
     using PepperX.Core.Database.Postgresql.Implementations;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
+    using PepperX.Core.Responses;
     using PepperX.Core.Settings;
     using PepperX.StorageNode.Core;
     using PepperX.StorageNode.Core.Clients;
@@ -68,6 +69,11 @@ namespace PepperX.Core.Storage.Distributed
         /// </summary>
         public Func<StorageNodeStatus, CancellationToken, Task>? OnFindings { get; set; } = null;
 
+        /// <summary>
+        /// Settings that every separate storage node gets. Null: each keeps those of its own settings file.
+        /// </summary>
+        public StorageNodeRuntimeSettings? SettingsForAll { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -84,6 +90,8 @@ namespace PepperX.Core.Storage.Distributed
         private readonly List<IStorageNodeClient> _Direct;
         private readonly ConcurrentDictionary<string, StorageNodeLink> _Links = new ConcurrentDictionary<string, StorageNodeLink>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, string> _ProbeErrors = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, StorageNodeRuntimeSettings> _NodeSettings = new ConcurrentDictionary<string, StorageNodeRuntimeSettings>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, string> _SettingsErrors = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         private readonly SemaphoreSlim _Refreshing = new SemaphoreSlim(1, 1);
         private readonly CancellationTokenSource _Stop = new CancellationTokenSource();
         private readonly List<Task> _Loops = new List<Task>();
@@ -195,7 +203,9 @@ namespace PepperX.Core.Storage.Distributed
                     continue;
                 }
                 Connect(id, result.Target);
+                _NodeSettings[id] = result.Status.Settings;
             }
+            await SendSettingsAsync(token).ConfigureAwait(false);
 
             foreach (StorageNodeRow row in state.StorageNodes)
             {
@@ -221,6 +231,49 @@ namespace PepperX.Core.Storage.Distributed
             {
                 if (result.Status != null && result.Status.Findings.Count > 0) await OnFindings(result.Status, token).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Give <see cref="SettingsForAll"/> to every separate storage node that answered and has other settings.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task. A storage node that does not take them is no error, and is asked again with the next look at it.</returns>
+        public async Task SendSettingsAsync(CancellationToken token = default)
+        {
+            StorageNodeRuntimeSettings? wanted = SettingsForAll;
+            if (wanted == null) return;
+            List<Task> sends = new List<Task>();
+            foreach (KeyValuePair<string, StorageNodeLink> link in _Links)
+            {
+                if (!link.Value.IsInProcess && _NodeSettings.TryGetValue(link.Key, out StorageNodeRuntimeSettings? current) && wanted.Changes(current)) sends.Add(SendSettingsToAsync(link.Key, link.Value.Client, wanted, token));
+            }
+            await Task.WhenAll(sends).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Which storage nodes have <see cref="SettingsForAll"/>.
+        /// </summary>
+        /// <returns>One state for each separate storage node. Empty when there is nothing to give them.</returns>
+        public List<StorageNodeSettingsState> ListSettingsStates()
+        {
+            List<StorageNodeSettingsState> states = new List<StorageNodeSettingsState>();
+            StorageNodeRuntimeSettings? wanted = SettingsForAll;
+            if (wanted == null) return states;
+            foreach (TopologyNode entry in Topology.StorageNodes.Values)
+            {
+                StorageNodeRecord node = entry.Row.Record;
+                if (node.IsInProcess || entry.Row.AdminState == "Retired") continue;
+                string? error = _SettingsErrors.GetValueOrDefault(node.Id);
+                bool isApplied = _NodeSettings.TryGetValue(node.Id, out StorageNodeRuntimeSettings? current) && !wanted.Changes(current);
+                states.Add(new StorageNodeSettingsState
+                {
+                    StorageNodeId = node.Id,
+                    Hostname = node.Hostname,
+                    State = entry.Row.Health == "Down" ? ControllerSettingsStateEnum.Offline : isApplied ? ControllerSettingsStateEnum.Applied : error != null ? ControllerSettingsStateEnum.Failed : ControllerSettingsStateEnum.Pending,
+                    Error = isApplied || entry.Row.Health == "Down" ? null : error
+                });
+            }
+            return states;
         }
 
         /// <summary>
@@ -429,6 +482,33 @@ namespace PepperX.Core.Storage.Distributed
                 catch (Exception ex) when (ex is StorageNodeException || ex is ObjectDisposedException)
                 {
                     return new StorageProbeResult(target, null, ex.Message, ex is StorageNodeException error ? error.Error : StorageNodeErrorEnum.Unavailable);
+                }
+            }
+        }
+
+        private async Task SendSettingsToAsync(string id, IStorageNodeClient client, StorageNodeRuntimeSettings settings, CancellationToken token)
+        {
+            using (CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                limit.CancelAfter(_ProbeTimeout);
+                string? error = null;
+                try
+                {
+                    _NodeSettings[id] = await client.UpdateSettingsAsync(settings, limit.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                {
+                    error = "It did not answer within " + _ProbeTimeout.TotalSeconds + " seconds.";
+                }
+                catch (StorageNodeException ex)
+                {
+                    error = ex.Message;
+                }
+                if (error == null) _SettingsErrors.TryRemove(id, out _);
+                else
+                {
+                    if (!_SettingsErrors.ContainsKey(id)) _Logging?.Warn(_Header + "storage node " + id + " did not take the settings of the cluster: " + error);
+                    _SettingsErrors[id] = error;
                 }
             }
         }

@@ -628,13 +628,14 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("DELETE", "/v1.0/admin/analytics", SystemOnly("NodeAnalyticsReset", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
 
             // PepperX node administration (Q9).
-            foreach (string path in new string[] { "/v1.0/admin/stats", "/v1.0/admin/nodes", "/v1.0/admin/memory", "/v1.0/admin/memory/top-keys", "/v1.0/admin/settings", "/v1.0/admin/settings/raw", "/v1.0/admin/functions" })
+            foreach (string path in new string[] { "/v1.0/admin/stats", "/v1.0/admin/nodes", "/v1.0/admin/memory", "/v1.0/admin/memory/top-keys", "/v1.0/admin/settings", "/v1.0/admin/settings/cluster", "/v1.0/admin/settings/raw", "/v1.0/admin/functions" })
             {
                 r.Add(new RouteTemplate("GET", path, SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
             }
 
             r.Add(new RouteTemplate("PUT", "/v1.0/admin/memory", SystemOnly("NodeUpdateMemory", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("PUT", "/v1.0/admin/settings", SystemOnly("NodeUpdateSettings", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/admin/settings/cluster/{name}", SystemOnly("NodeReleaseClusterSetting", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("PUT", "/v1.0/admin/settings/raw", SystemOnly("NodeUpdateRawSettings", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/restart", SystemOnly("NodeRestart", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/rehydrate", SystemOnly("NodeRehydrate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
