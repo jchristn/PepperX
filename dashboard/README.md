@@ -164,11 +164,8 @@ status code, error kind, and client tables, and the "hide 404" toggle) say "Not 
 without asking the controller, and every other chart on the tab loads. A `403` shows "Not available for your
 role" rather than an error banner.
 
-**Disk per controller.** On Capacity (Durable), "Disk used and free" shows one controller or, under "All controllers"
-(the default), the per-bucket sum of used and of free over every controller, with a note that controllers sharing
-a volume count it once each. Its controller selector writes the same `node` URL parameter as the toolbar's
-Controller filter, so the two can never disagree; controllers that are not live are marked. Memory mode shows the
-chart's not-applicable state and no selector.
+**Disk.** On Capacity (Durable), "Disk used and free" is one series for the cluster: what clients can store over all storage
+nodes. The Controller filter does not change it. Memory mode shows the chart's not-applicable state.
 
 **Charts.** Hand-drawn SVG, no chart dependency: `StackedBarChart`, `MultiLineChart` (percentile
 lines and a dashed average, gaps for missing readings, optional limit line), `HistogramChart` (log

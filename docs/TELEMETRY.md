@@ -140,7 +140,7 @@ Switchboard's `Telemetry.Otlp.Endpoint`) at `http://host.docker.internal:4327`. 
 
 ## The `pepperx.mode` attribute
 
-Every controller runs in one of two modes: Durable mode (PostgreSQL and extent files, any number of controllers)
+Every controller runs in one of two modes: Durable mode (PostgreSQL and storage nodes, any number of controllers)
 or Memory mode (one controller, everything in process memory; see [MEMORY_MODE.md](MEMORY_MODE.md)). The
 mode is a resource attribute, `pepperx.mode`, on every metric, span, and log record the controller exports.
 Radiant has no setting for extra resource attributes, so the telemetry module appends
@@ -446,7 +446,7 @@ too many.
 
 **Snapshots** (Durable mode). After a structured value changes, the snapshot writer records a typed
 snapshot extent within `Storage.StructuredSnapshotDelaySeconds`, so rehydration can restore it. Lag
-here is how far a rebuild from extent files would be behind the database.
+here is how far a rebuild from the storage nodes would be behind the database.
 
 | Metric | Type | Labels |
 |---|---|---|
@@ -558,7 +558,7 @@ with `{service_name="PepperX"}`.
   memory (Memory mode, at most once a minute each), and snapshot lag above 60 seconds (Durable mode, at
   most once a minute). A change of the memory limit or eviction policy is logged at Info with the old
   and new values. These lines never name keys or values; keys appear only in `Debug` lines, and values
-  never appear in any log line. Extent files with no database row are logged at Warn by the janitor's
+  never appear in any log line. Shard files with no database row are logged at Warn by the janitor's
   unreferenced-file pass, which runs hourly.
 - **Delivery.** Records are batched and sent about once a second, and flushed on shutdown. Lines written
   before the telemetry module starts (the startup banner and settings load) are not exported. The
@@ -826,7 +826,7 @@ A storage node whose protocol version a controller cannot speak counts as down, 
 | No `pepperx_mode` label on series | The collector's Prometheus exporter needs `resource_to_telemetry_conversion` enabled (the bundled config has it). Without it, the attribute is only on `target_info`; use `pepperx_server_mode` instead. |
 | Memory used reaches the limit, then writes fail with `OOM` | The policy is `noeviction` (the default), so nothing is evicted. Raise `Storage.Memory.MaxMemoryBytes`, delete or expire keys, or choose an eviction policy. `pepperx_memory_oom_rejections` counts the refused writes, and the log carries a rate-limited warning. |
 | Low keyspace hit ratio with steady evictions | The working set is larger than the limit. Raise the limit, or use `allkeys-lfu` if a small set of keys gets most reads. |
-| `pepperx_snapshot_lag_seconds` keeps growing | The snapshot writer cannot keep up, or a controller holding dirty values stopped (any controller picks them up). Check `pepperx_snapshot_writes{pepperx_outcome="failed"}` and the snapshot lag warnings in the log. Until lag recovers, a rebuild from extent files would restore older structured values. Commands are not affected. |
+| `pepperx_snapshot_lag_seconds` keeps growing | The snapshot writer cannot keep up, or a controller holding dirty values stopped (any controller picks them up). Check `pepperx_snapshot_writes{pepperx_outcome="failed"}` and the snapshot lag warnings in the log. Until lag recovers, a rebuild from the storage nodes would restore older structured values. Commands are not affected. |
 | `pepperx_storage_unreferenced_files` above zero | Extents have shards in the database but belong to no object, backup, or upload. They are never deleted. `rehydrate --mode Verify` lists them, and a rehydrate adopts them. |
 | `pepperx_storage_retained_bytes` keeps growing | Backups are keeping the extents of deleted or replaced objects. Delete backups you no longer need, or set `Backups.RetentionDays` or `Backups.MaxBackups`. |
 | Port already in use | The stack avoids the data-plane ports; if you changed controller ports, re-check against the [ports table](#services-and-ports). Grafana is `3001`, not `3000`. |

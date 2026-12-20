@@ -289,21 +289,6 @@ for (const theme of ['light', 'dark']) {
     const chip = await page.getByRole('group', { name: 'Active filters' }).innerText().catch(() => '');
     if (!chip.includes('Protocol: REST')) problems.push(`[filter ${theme}] no protocol chip (${chip})`);
     await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-analytics-protocol-filter.png` });
-
-    // The disk chart's node selector writes the shared `node` parameter (Durable only).
-    await page.goto(`${BASE}/analytics/capacity?range=day`, { waitUntil: 'networkidle' });
-    const diskNode = page.locator('#analytics-disk-node');
-    if (ANALYTICS_MOCK_MODE === 'Durable') {
-      const options = await diskNode.locator('option').allInnerTexts();
-      if (options[0] !== 'All nodes' || options.length < 3) problems.push(`[disk ${theme}] options ${options.join('|')}`);
-      await diskNode.selectOption('node-b');
-      await page.waitForTimeout(600);
-      const disk = await page.evaluate(() => ({ search: location.search, toolbar: document.getElementById('analytics-node')?.value, title: [...document.querySelectorAll('h3')].map((h) => h.textContent).find((text) => text.startsWith('Disk used')) }));
-      if (!disk.search.includes('node=node-b') || disk.toolbar !== 'node-b' || !/pepperx-b/.test(disk.title || '')) problems.push(`[disk ${theme}] ${JSON.stringify(disk)}`);
-      await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-analytics-disk-node.png` });
-    } else if (await diskNode.count()) {
-      problems.push(`[disk ${theme}] a node selector in Memory mode`);
-    }
   }
 
   // A chart's buckets by keyboard: Tab reaches one bucket, arrows move, the tooltip follows, Enter narrows

@@ -686,7 +686,7 @@ shards on them were not rebuilt elsewhere, and `purge_orphan_shards(OrphanPurgeR
 
 ## Server mode and memory
 
-A controller runs in Durable mode (PostgreSQL and extent files) or Memory mode (process memory only; data
+A controller runs in Durable mode (PostgreSQL and storage nodes) or Memory mode (process memory only; data
 is lost when the process stops). `health_info()` and `statistics()` report it:
 
 ```python

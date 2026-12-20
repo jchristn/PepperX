@@ -517,7 +517,7 @@ await client.deleteBackup(backup.id);
 
 ### Server mode and memory
 
-A controller runs in `Durable` mode (PostgreSQL and extent files, persistent) or `Memory` mode (held in
+A controller runs in `Durable` mode (PostgreSQL and storage nodes, persistent) or `Memory` mode (held in
 memory, lost when the process stops). `mode()` and `healthInfo()` report it, and `statistics()`
 includes it along with a `memory` section on a Memory-mode controller.
 
