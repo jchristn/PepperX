@@ -628,8 +628,8 @@ hardware does.
 | A single node is within 5% of the old driver | 1 MiB writes 9% and 40% faster, 1 KiB writes 3% and 7% faster. The slowest 1% vary too much between runs to say. Reads from the page cache 17 to 19% slower (21 against 26 GiB/s) | **Missed for reads**, because each chunk's checksum is now verified. Writes met it |
 | Memory mode is within 2% of before | Memory mode keeps its own store and did not change | Nothing to compare |
 
-In one of the two runs a single 1 KiB write took about 30 seconds and then succeeded. It did not happen again in 35 more starts. The likely cause is a statement that PostgreSQL never received, behind the
-port forwarding of Docker on the Mac. Such a delay is now logged as a warning.
+In one of the two runs a single 1 KiB write took about 30 seconds and then succeeded. That was a fault in the controller: a write whose last copies landed at the same moment could wait for
+`WriteTimeoutMs`. It is corrected. The check was run a third time after that, with the same verdicts (1 KiB writes 251 ms against 56 ms).
 
 ---
 

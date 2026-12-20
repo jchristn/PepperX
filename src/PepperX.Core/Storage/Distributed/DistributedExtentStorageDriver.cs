@@ -180,7 +180,9 @@ namespace PepperX.Core.Storage.Distributed
                     }
                     extent = await _Reader.RequireAsync(extent.ExtentId, token).ConfigureAwait(false);
                 }
-                return await OpenPayloadAsync(extent, 0, extent.SizeBytes, token).ConfigureAwait(false);
+                ExtentPayloadStream payload = await OpenPayloadAsync(extent, 0, extent.SizeBytes, token).ConfigureAwait(false);
+                PepperXTelemetry.AddStorageBytesRead(extent.SizeBytes);
+                return payload;
             });
         }
 
@@ -194,7 +196,9 @@ namespace PepperX.Core.Storage.Distributed
                 StoredExtent extent = await _Reader.RequireAsync(ExtentIdOf(location), token).ConfigureAwait(false);
                 if (offset > extent.SizeBytes) throw new ArgumentOutOfRangeException(nameof(offset), "Offset is beyond the end of the payload.");
                 long window = Math.Min(count, extent.SizeBytes - offset);
-                return await OpenPayloadAsync(extent, offset, window, token).ConfigureAwait(false);
+                ExtentPayloadStream payload = await OpenPayloadAsync(extent, offset, window, token).ConfigureAwait(false);
+                PepperXTelemetry.AddStorageBytesRead(window);
+                return payload;
             });
         }
 
@@ -666,7 +670,9 @@ namespace PepperX.Core.Storage.Distributed
                     request.Payload = new PrefixedReadStream(peeked, count, payload);
                 }
                 request.Layout = LayoutOf(policy, isCopied);
-                return await _Writer.WriteAsync(request, token).ConfigureAwait(false);
+                ShardWriteOutcome outcome = await _Writer.WriteAsync(request, token).ConfigureAwait(false);
+                if (!request.IsReplacement) PepperXTelemetry.AddStorageBytesWritten(request.Header.SizeBytes);
+                return outcome;
             }
             finally
             {

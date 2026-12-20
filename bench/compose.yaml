@@ -25,6 +25,10 @@ services:
       dockerfile: docker/server/Dockerfile
     image: pepperx-server:bench
     container_name: pepperx-bench-pepperx
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
     cpuset: "${BENCH_PX_CPUS:-0-3}"
     mem_limit: 6g
     environment:
@@ -41,7 +45,7 @@ services:
       PEPPERX_DB_PASSWORD: pepperx
     volumes:
       - ./config/${BENCH_PX_CONFIG:-memory.json}:/app/pepperx.json:ro
-      - extent-data:/app/data
+      - storage-data:/app/data
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/v1.0/api/health"]
       interval: 2s
@@ -115,7 +119,7 @@ services:
     networks: [bench]
 
 volumes:
-  extent-data:
+  storage-data:
   redis-data:
   pg-data:
   nuget-cache:

@@ -144,7 +144,7 @@ PY
 start_node() {
   local name="$1" build="$2" anon="$3" index="$4"; shift 4
   local rest=$((PORT_BASE + index * 10)) s3=$((PORT_BASE + index * 10 + 1)) dir="$WORK/$name"
-  mkdir -p "$dir/extents"
+  mkdir -p "$dir/extents" "$dir/extents-volume"
   docker exec "$PG_NAME" psql -q -U pepperx_test -d postgres -c "CREATE DATABASE \"s3b_${name//-/_}\"" >/dev/null
   python3 - "$dir/pepperx.json" "$PG_PORT" "s3b_${name//-/_}" "$dir/extents" "$rest" "$s3" "$anon" <<'PY'
 import json, sys
@@ -154,7 +154,8 @@ json.dump({
   "Logging": {"ConsoleLogging": True, "FileLogging": False, "MinimumSeverity": "Warn"},
   "Database": {"Type": "Postgresql", "Hostname": "127.0.0.1", "Port": int(pg), "DatabaseName": db,
                "Username": "pepperx_test", "Password": "pepperx_test", "MaxPoolSize": 100},
-  "Storage": {"Driver": "Disk", "Disk": {"RootDirectory": root}, "VerifyChecksumOnRead": False, "MaxObjectBytes": 5368709120},
+  # No Driver: a build from before the storage nodes takes Disk, a newer one hosts a storage node with one copy.
+  "Storage": {"Disk": {"RootDirectory": root}, "Distributed": {"InProcessStorageNode": {"Volumes": [{"Path": root + "-volume"}]}}, "VerifyChecksumOnRead": False, "MaxObjectBytes": 5368709120},
   "Rest": {"Enabled": True, "Hostname": "127.0.0.1", "Port": int(rest)},
   "S3": {"Enabled": True, "Hostname": "127.0.0.1", "Port": int(s3), "Region": "us-west-1",
          "AllowAnonymous": anon == "1", "StaticAccessKey": "pepperx", "StaticSecretKey": "pepperx"},

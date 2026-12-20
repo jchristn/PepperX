@@ -2,6 +2,7 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.IO;
     using System.Linq;
     using System.Security.Cryptography;
@@ -10,7 +11,9 @@ namespace Test.Shared.Suites
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
+    using PepperX.Core.Settings;
     using PepperX.Core.Storage;
     using PepperX.Core.Storage.Distributed;
     using PepperX.Core.Storage.Format;
@@ -45,7 +48,8 @@ namespace Test.Shared.Suites
                 Case("SmallCopies", "Small extents of an erasure-coding policy are copied", SmallCopiesAsync),
                 Case("System", "Manifests, expiry records, exports, and parts are kept, replaced, and deleted", SystemAsync),
                 Case("Vector", "The layout of a stripe that ends in the middle of a chunk stays as it is", VectorAsync),
-                Case("Concurrent", "Many writers and readers at once", ConcurrentAsync)
+                Case("Concurrent", "Many writers and readers at once", ConcurrentAsync),
+                Case("Settles", "A write ends as soon as its shards have landed, however close together they land", SettlesAsync)
             };
             return new TestSuiteDescriptor(_Suite, "Distributed storage (ST6, ST7, ST8, ST12)", cases);
         }
@@ -104,6 +108,45 @@ namespace Test.Shared.Suites
                 }
                 Check.Throws<ArgumentOutOfRangeException>(() => cluster.Driver.OpenReadRangeAsync("con_test/none", -1, 1, ct), "negative offset");
                 await Check.ThrowsAsync<FileNotFoundException>(() => cluster.Driver.OpenReadAsync("con_test/none", false, ct), "unknown extent").ConfigureAwait(false);
+            }
+        }
+
+        // The shards of each write are let go together and land within microseconds of each other, at different moments of
+        // the writer's look at them. One that lands unnoticed leaves the write waiting for its time limit.
+        private static async Task SettlesAsync(CancellationToken ct)
+        {
+            await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("Memory", 3, ct, Copies(3)).ConfigureAwait(false))
+            {
+                int arrived = 0;
+                List<SlowStorageNodeClient> clients = cluster.Nodes.ConvertAll(node => new SlowStorageNodeClient(node.Client));
+                foreach (SlowStorageNodeClient client in clients)
+                {
+                    client.BeforeWrite = async token =>
+                    {
+                        await Task.Yield();
+                        int release = (Interlocked.Increment(ref arrived) + 2) / 3 * 3;
+                        SpinWait.SpinUntil(() => Volatile.Read(ref arrived) >= release, 1000);
+                        Thread.SpinWait(Random.Shared.Next(400));
+                    };
+                }
+                DistributedStorageSettings settings = new DistributedStorageSettings { ClusterKey = cluster.Settings.ClusterKey, RunBackgroundJobs = false, WriteTimeoutMs = 10000 };
+                DistributedExtentStorageDriver driver = new DistributedExtentStorageDriver(new StorageCluster(cluster.Db, settings, "node2", null, clients), cluster.Db.Shards!);
+                await using (driver.ConfigureAwait(false))
+                {
+                    await driver.InitializeAsync(ct).ConfigureAwait(false);
+                    byte[] body = RandomNumberGenerator.GetBytes(100);
+                    for (int i = 0; i < 5000; i++)
+                    {
+                        ExtentHeader header = new ExtentHeader { ExtentId = IdGenerator.GenerateExtentId(), ContainerId = StorageClusterHarness.ContainerId, ContainerName = "test", Key = "k" + i };
+                        long started = Stopwatch.GetTimestamp();
+                        using (MemoryStream payload = new MemoryStream(body, false))
+                        {
+                            await driver.WriteAsync(header, payload, false, ct).ConfigureAwait(false);
+                        }
+                        double took = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                        Check.True(took < 5000, "write " + i + " took " + took + " ms: it waited for its time limit");
+                    }
+                }
             }
         }
 

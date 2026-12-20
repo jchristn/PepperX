@@ -17,9 +17,10 @@
     "MaxPoolSize": 100
   },
   "Storage": {
-    "Driver": "Disk",
-    "Disk": {
-      "RootDirectory": "./data/extents"
+    "Distributed": {
+      "InProcessStorageNode": {
+        "Volumes": [ { "Path": "./data/storage", "ReservedBytes": 0 } ]
+      }
     },
     "VerifyChecksumOnRead": false,
     "MaxObjectBytes": 5368709120,

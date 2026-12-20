@@ -60,7 +60,7 @@ namespace PepperX.StorageNode.Core.Clients
         {
             SocketsHttpHandler inner = handler ?? new SocketsHttpHandler();
             inner.ConnectTimeout = TimeSpan.FromSeconds(3);
-            inner.PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2);
+            inner.PooledConnectionIdleTimeout = TimeSpan.FromMinutes(1);
             inner.AutomaticDecompression = DecompressionMethods.None;
             inner.AllowAutoRedirect = false;
             inner.UseCookies = false;

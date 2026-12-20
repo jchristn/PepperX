@@ -100,7 +100,7 @@ replicas behind it, and two or more PepperX nodes behind those:
                    ┌──────────────┴──────────────┐
                node-1                         node-2          PepperX, Durable mode, no ports published
                    └──────────────┬──────────────┘
-         postgres (databases pepperx, warden, edge)   extent-data volume (shared by nodes)
+         postgres (databases pepperx, warden, edge)   storage-1  storage-2  storage-3 (a volume each)
 ```
 
 That is `docker/compose.warden.yaml`; [`docker/README.md`](../docker/README.md#pepperxwarden) covers its

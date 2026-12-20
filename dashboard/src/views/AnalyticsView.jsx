@@ -23,6 +23,7 @@ import AnalyticsViewSelect from '@components/analytics/AnalyticsViewSelect.jsx';
 import AnalyticsToolbar from '@components/analytics/AnalyticsToolbar.jsx';
 import ObservabilitySection from '@components/ObservabilitySection.jsx';
 import { AnalyticsContext } from '@components/analytics/AnalyticsContext.jsx';
+import { grafanaUrl } from '@utils/observability.js';
 import { ANALYTICS_TABS, DEFAULT_TAB, windowFor } from '@utils/analytics.js';
 import { analyticsMockScenario } from '@utils/api.js';
 
@@ -39,15 +40,6 @@ const PANELS = {
   keyspace: lazy(() => import('./analytics/KeyspacePanel.jsx')),
   hotspots: lazy(() => import('./analytics/HotspotsPanel.jsx')),
 };
-
-/** The Grafana host, derived from the node's endpoint as the Observability page does. */
-function grafanaUrl(endpoint) {
-  try {
-    return `http://${new URL(endpoint).hostname || 'localhost'}:3001/d/pepperx-overview`;
-  } catch {
-    return 'http://localhost:3001/d/pepperx-overview';
-  }
-}
 
 export default function AnalyticsView() {
   const { tab } = useParams();
@@ -156,7 +148,7 @@ function AnalyticsPage({ tab }) {
               </Badge>
             ) : null}
             <Badge tone="info">{t(mode === 'Memory' ? 'analytics.modeMemory' : 'analytics.modeDurable')}</Badge>
-            <a className="button-secondary" href={grafanaUrl(endpoint)} target="_blank" rel="noopener noreferrer">
+            <a className="button-secondary" href={grafanaUrl(endpoint, 'pepperx-overview')} target="_blank" rel="noopener noreferrer">
               <ExternalIcon size={14} /> {t('analytics.grafana')}
             </a>
           </div>

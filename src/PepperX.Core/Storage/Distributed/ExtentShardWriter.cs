@@ -416,6 +416,9 @@ namespace PepperX.Core.Storage.Distributed
                 {
                     while (!all.IsCompleted)
                     {
+                        // Listed before anything is counted: an upload that finishes in between is still in the list and
+                        // ends the wait at once. Listed afterwards it would be in neither, and only the time limit would end it.
+                        List<Task> open = uploads.ConvertAll(upload => upload.Current).FindAll(task => !task.IsCompleted);
                         if (uploads.Count(upload => upload.IsAlive && upload.Current.IsCompletedSuccessfully) >= request.Needed)
                         {
                             TimeSpan left = limit - Stopwatch.GetElapsedTime(started);
@@ -424,7 +427,6 @@ namespace PepperX.Core.Storage.Distributed
                         }
                         TimeSpan remaining = limit - Stopwatch.GetElapsedTime(started);
                         if (remaining <= TimeSpan.Zero) return;
-                        List<Task> open = uploads.ConvertAll(upload => upload.Current).FindAll(task => !task.IsCompleted);
                         open.Add(Task.Delay(remaining, timer.Token));
                         await Task.WhenAny(open).ConfigureAwait(false);
                         token.ThrowIfCancellationRequested();

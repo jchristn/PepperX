@@ -1176,9 +1176,8 @@ Log:
   limit of 20, met. H-P6: 1 MiB of managed memory above the baseline during 1 GiB, met. H-P7: PUT 1 MiB 9% and 40% faster than the legacy driver and
   1 KiB 3% and 7%, p99 not decided (82 and 19 ms against 28 and 205); GET from the page cache 17 to 19% slower (21 against 26 GiB/s), because every
   chunk's checksum is verified: the 5% target is missed there, at a speed that no client can see. In one of the two runs a single 1 KiB write over
-  HTTP took about 30 s and succeeded; 35 further starts with the same load did not show it again. The likely cause is a statement that PostgreSQL
-  never received, behind Docker's port forwarding on the Mac: the batch times out after 30 s and its items run again. That was silent and is now
-  logged as a warning. Open: ST20.3.
+  HTTP took about 30 s and succeeded; 35 further starts with the same load did not show it again. ~~The likely cause is a statement that
+  PostgreSQL never received, behind Docker's port forwarding on the Mac.~~ Wrong: it was a race in our own write path, see the log of ST21. Open: ST20.3.
 - 2026-12-19 (Claude): ST20.3: docs/STORAGE.md, "Performance checks": results of the short checks, with what met its target, what missed it (parts
   of H-P2 and H-P7), and what was not measured (H-P1).
 
@@ -1218,6 +1217,18 @@ Log:
   no acknowledged write lost, but writers needed 5.7 s and 6.8 s against a limit of 5 s; see the next entry. Not run: .bat files, a pull from the
   registry, update.sh --warden to the end. The default image tags are those of 0.4.0 and do not fit these files until a release publishes new ones
   (ST21.4).
+- 2026-12-19 (Claude): Writes that took 20 to 30 s, and writers that needed 6 s after a kill, had one cause, and it was ours:
+  ExtentShardWriter.WaitAsync counted the uploads that were through and only then listed the open ones. If the last ones landed in between, the list
+  was empty and the write waited for WriteTimeoutMs. Found in memory dumps of all processes during a stall; the earlier explanation (a statement
+  that PostgreSQL never received) was wrong. Now the list is made first. DistributedStorageSuite "Settles" fails without the change. With 16 writers
+  for 45 s in containers: no write above 0.5 s, 62,000 acknowledged against 28,000 to 35,000 in 40 s before. docker/smoke/durability.py: every
+  writer served again 0.9 to 1.7 s after each kill (5.7 and 6.8 s before), all checks pass.
+- 2026-12-19 (Claude): Also found on the way: Watson 8.1.0 closes a connection after a request body that was read through Request.Data, so each
+  small shard needed a new connection (about 7,900 sockets in TIME_WAIT per storage node under that load, 21 now). Storage nodes read bodies of up
+  to 1 MiB with ReadBodyAsync instead; larger ones still close their connection. A Verify during deletions reported extents as unreadable that were
+  deleted after they were listed; now only when a live row names them (DistributedRehydrationSuite "Vanished"). Storage throughput metrics were
+  empty in Durable mode. The bench scripts and the links to Grafana of the dashboard fit the new stacks. Suites: StorageNode, StorageCluster,
+  DistributedStorage, StorageTelemetry, Repair 66/66, DistributedRehydration and Rehydration 9/9, dashboard 372/372.
 
 ### ST22. In-process storage node and the Memory backend
 

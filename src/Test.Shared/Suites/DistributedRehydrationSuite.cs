@@ -11,6 +11,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.Responses;
     using PepperX.Core.Services;
     using PepperX.Core.Storage;
+    using PepperX.Core.Storage.Distributed;
     using PepperX.StorageNode.Core.Enums;
     using Touchstone.Core;
 
@@ -33,7 +34,8 @@ namespace Test.Shared.Suites
                 Case("LostCopies", "A lost database is rebuilt from copies with a storage node down, and repaired after that", ct => LostAsync(new ProtectionPolicy { Copies = 3, MinWriteShards = 2, ChunkBytes = _Chunk }, 5, 3, ct)),
                 Case("LostCoded", "A lost database is rebuilt from erasure-coded shards with a storage node down", ct => LostAsync(StorageClusterHarness.ErasureCoding(3, 2, _Chunk, 1000), 6, 5, ct)),
                 Case("OlderRows", "An older copy of the database learns where shards moved since, and extents that were protected anew", OlderRowsAsync),
-                Case("Incomplete", "An extent with too few shards is reported and not restored, and its files stay", IncompleteAsync)
+                Case("Incomplete", "An extent with too few shards is reported and not restored, and its files stay", IncompleteAsync),
+                Case("Vanished", "An extent deleted while it is looked at is no drift, and one that a live row names is", VanishedAsync)
             });
         }
 
@@ -86,6 +88,38 @@ namespace Test.Shared.Suites
             }
         }
 
+        private static async Task VanishedAsync(CancellationToken ct)
+        {
+            await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("Memory", 3, ct, new ProtectionPolicy { Copies = 3, MinWriteShards = 2, ChunkBytes = _Chunk }).ConfigureAwait(false))
+            {
+                List<string> ids = new List<string>();
+                for (int i = 0; i < 6; i++) ids.Add(cluster.Driver.ExtentIdOf(await cluster.WriteAsync(RandomNumberGenerator.GetBytes(100), ct).ConfigureAwait(false)));
+                ids.Sort(StringComparer.Ordinal);
+                string live = ids[5];
+                await DurableTestHelper.ExecAsync(cluster.Db, "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location) VALUES (@p0, @p1, convert_to(@p0, 'UTF8'), 'Active', 100, '', 'Distributed', @p2);", ct, live, StorageClusterHarness.ContainerId, StorageClusterHarness.ContainerId + "/" + live).ConfigureAwait(false);
+
+                // The first header that is read finds all of them listed, and the others are gone before their turn.
+                int reads = 0;
+                List<SlowStorageNodeClient> clients = cluster.Nodes.ConvertAll(node => new SlowStorageNodeClient(node.Client));
+                foreach (SlowStorageNodeClient client in clients)
+                {
+                    client.BeforeRead = async token =>
+                    {
+                        if (Interlocked.Increment(ref reads) == 1) await DurableTestHelper.ExecAsync(cluster.Db, "DELETE FROM extent_shards WHERE extent_id <> @p0;", token, ids[0]).ConfigureAwait(false);
+                    };
+                }
+                DistributedExtentStorageDriver driver = new DistributedExtentStorageDriver(new StorageCluster(cluster.Db, cluster.Settings, "node2", null, clients), cluster.Db.Shards!);
+                await using (driver.ConfigureAwait(false))
+                {
+                    await driver.InitializeAsync(ct).ConfigureAwait(false);
+                    RehydrationReport report = await new RehydrationService(cluster.Db, driver).RehydrateAsync(RehydrationModeEnum.Verify, ct).ConfigureAwait(false);
+                    List<string> unreadable = report.Drift.FindAll(line => line.StartsWith("Unreadable", StringComparison.Ordinal));
+                    Check.Equal(1, unreadable.Count, "extents that cannot be read: " + String.Join("; ", unreadable));
+                    Check.True(unreadable[0].Contains(live, StringComparison.Ordinal), "the one with a live row: " + unreadable[0]);
+                }
+            }
+        }
+
         private static async Task OlderRowsAsync(CancellationToken ct)
         {
             await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("Http", 5, ct, new ProtectionPolicy { Copies = 2, MinWriteShards = 2, ChunkBytes = _Chunk }).ConfigureAwait(false))
@@ -107,7 +141,7 @@ namespace Test.Shared.Suites
                 policy.Copies = 3;
                 await cluster.Db.StorageCluster!.UpdatePolicyAsync(policy, ct).ConfigureAwait(false);
                 await cluster.Cluster.RefreshAsync(ct).ConfigureAwait(false);
-                foreach (string location in extents.Keys.Take(10)) await cluster.Driver.ReprotectAsync(cluster.Driver.ExtentIdOf(location), new PepperX.Core.Storage.Distributed.ByteRateLimiter(() => 1000000000), ct).ConfigureAwait(false);
+                foreach (string location in extents.Keys.Take(10)) await cluster.Driver.ReprotectAsync(cluster.Driver.ExtentIdOf(location), new ByteRateLimiter(() => 1000000000), ct).ConfigureAwait(false);
                 await cluster.DeleteOldShardsAsync(ct).ConfigureAwait(false);
                 await DurableTestHelper.ExecAsync(cluster.Db, "DELETE FROM extent_shards; INSERT INTO extent_shards SELECT * FROM older;", ct).ConfigureAwait(false);
 

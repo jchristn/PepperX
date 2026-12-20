@@ -39,6 +39,7 @@ namespace PepperX.StorageNode.Server
         private const string _JsonType = "application/json";
         private const string _RawType = "application/octet-stream";
         private const int _SmallAnswerBytes = 1048576;
+        private const int _SmallBodyBytes = 1048576;
         private readonly StorageNodeSettings _Settings;
         private readonly LoggingModule _Logging;
         private readonly StorageRequestVerifier _Verifier;
@@ -220,7 +221,11 @@ namespace PepperX.StorageNode.Server
                 throw new StorageNodeException(StorageNodeErrorEnum.UnsupportedMediaType, "Send the shard as " + StorageNodeConstants.ShardMediaType + ".");
             CancellationToken token = context.Token;
             bool defer = FlagOf(query, "deferFlush", false);
-            Stream raw = context.Request.ChunkedTransfer ? new ChunkedRequestStream(context.Request) : context.Request.Data;
+            Stream raw;
+            if (context.Request.ChunkedTransfer) raw = new ChunkedRequestStream(context.Request);
+            // Watson closes the connection after a body that was read as a stream. Small shards come by the thousand, and each would need a new one.
+            else if (context.Request.ContentLength <= _SmallBodyBytes) raw = new MemoryStream(await context.Request.ReadBodyAsync(token).ConfigureAwait(false) ?? Array.Empty<byte>(), false);
+            else raw = context.Request.Data;
             string? digest = context.Request.RetrieveHeaderValue(StorageRequestSigner.ContentHeader);
             using (SHA256? hash = digest == StorageRequestSigner.UnsignedPayload ? null : SHA256.Create())
             using (Stream body = hash == null ? raw : new CryptoStream(raw, hash, CryptoStreamMode.Read, true))

@@ -127,6 +127,8 @@ namespace PepperX.Core.Services
                     }
                     catch (Exception ex)
                     {
+                        // One that was deleted since it was listed is no fault. A live row without a file is.
+                        if (ex is FileNotFoundException && (await _Db.Extents.ReadByIdAsync(_Storage.ExtentIdOf(location), token).ConfigureAwait(false))?.State != ExtentStateEnum.Active) continue;
                         report.Drift.Add("Unreadable extent at " + location + ": " + ex.Message);
                         continue;
                     }
