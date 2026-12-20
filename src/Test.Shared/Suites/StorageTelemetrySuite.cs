@@ -62,7 +62,9 @@ namespace Test.Shared.Suites
                 Check.Equal(1.0, capture.Sum("pepperx.storage.writes", "pepperx.outcome", "full"), "full writes");
                 Check.True(capture.Of("pepperx.storage_node.flush.duration").Count >= 3, "flushes");
                 capture.Collect();
-                Check.Equal(3, capture.Of("pepperx.storage_node.volume.total.bytes").Count(item => item.Value > 0), "volumes");
+                // The gauge reports every storage node in the process, so other tests' nodes are left out.
+                HashSet<string> ours = new HashSet<string>(cluster.Nodes.Select(node => node.Service.StorageNodeId));
+                Check.Equal(3, capture.Of("pepperx.storage_node.volume.total.bytes").Where(item => item.Value > 0 && item.Tags.TryGetValue("storage_node", out string? node) && ours.Contains(node)).Select(item => item.Tags["volume"]).Distinct().Count(), "volumes");
             }
         }
 

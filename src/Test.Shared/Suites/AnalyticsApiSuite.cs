@@ -409,7 +409,10 @@ namespace Test.Shared.Suites
                         found.Add(k.GetProperty("Key").GetString()!);
                         if (first < 0) first = k.GetProperty("EstimatedCount").GetInt64();
                     }
-                    for (int k = 0; k < 5; k++) Check.True(found.Contains("zipf:" + k), "hot key zipf:" + k + " found: " + String.Join(",", found));
+                    // Every 100th request on a thread is sampled, so the sample of 400 is a matter of chance:
+                    // with this seed zipf:4 can be sampled 5 times where 14 are expected. The three hottest keys
+                    // are expected 23 to 68 times, far above the tenth place, and cannot drop out by chance.
+                    for (int k = 0; k < 3; k++) Check.True(found.Contains("zipf:" + k), "hot key zipf:" + k + " found: " + String.Join(",", found));
                     double expected = ops / h;
                     Check.True(first > expected * 0.5 && first < expected * 1.6, "the hottest key's estimate is scaled by the sample rate: " + first + " against " + expected);
                 }

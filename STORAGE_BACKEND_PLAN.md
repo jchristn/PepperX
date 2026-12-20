@@ -1456,6 +1456,7 @@ Log:
   default stack; docs/README and the Docker Hub pages link to it. The Mermaid blocks were not rendered. ST29.6 waits for the compose files.
 - 2026-12-19 (Claude): ST29.6: all nine diagrams render, and services, ports, and volumes agree with the compose files. The text now says that the
   telemetry services of the single-node stack are left out of its diagram (DX-26).
+- 2026-12-20 (Claude): Full run on Watson 8.1.2 (8,506 cases): 8,399 passed, 2 failed, 105 skipped. Both failures were tests, not the product. T-ANL-91 sampled zipf:4 5 times where 14 are expected (the sketch matched the sample exactly), so it now checks the three hottest keys. StorageTelemetry.Trace counted a fourth volume from another test's node, so it now counts this cluster's volumes. AnalyticsApiMemory and StorageTelemetry: 25/25, three times.
 
 ## Rollout
 
