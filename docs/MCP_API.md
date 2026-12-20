@@ -36,11 +36,11 @@ Two transports, both serving the same 37 tools:
 
 ## Binding
 
-`Mcp.Hostname` defaults to `localhost`, which binds loopback only. That is the right default for a
+`Mcp.Hostname` defaults to `127.0.0.1`, which binds loopback only. That is the right default for a
 developer machine and the wrong one for a container: the port is published but nothing outside can
 reach the listener.
 
-Set it to `*` to bind all interfaces:
+Set it to `*` to bind all interfaces, in the settings file or with the environment variable `PEPPERX_MCP_HOSTNAME`:
 
 ```json
 "Mcp": { "Enabled": true, "Hostname": "*", "HttpPort": 8003, "TcpPort": 8004 }
@@ -52,8 +52,8 @@ The shipped Docker configuration already does this. On Windows, binding all inte
 The HTTP listener is built on `HttpListener`, which matches a request's `Host` header against the
 bound name. With `*` any `Host` is accepted; with a specific hostname the `Host` header must name it
 (another name gets `404`), as for the WebSocket listener. With the default, a request must therefore address
-the controller as `localhost`; the examples in this file use `http://127.0.0.1:8003`, which works with `*` (the
-Docker setting) or with `Hostname` set to `127.0.0.1`. The TCP transport has no `Host` header; it binds every
+the controller as `127.0.0.1`, as the examples in this file do, and not as `localhost`. A settings file that was written by 0.4.0 or
+earlier contains `"Hostname": "localhost"` and keeps it, so change it there. The TCP transport has no `Host` header; it binds every
 interface with `*` and loopback otherwise.
 
 ### Behind a TCP load balancer (PROXY protocol v2)

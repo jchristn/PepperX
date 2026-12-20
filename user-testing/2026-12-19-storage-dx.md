@@ -277,7 +277,17 @@ each fault.
 | DX-21 | Emptying `DistributedSeeds` is refused while separate storage nodes are in use. The answer for `DistributedScrubIntervalHours` is unchanged |
 | DX-22, DX-23, DX-25, DX-26 | Documented |
 
-Open, all Minor:
+Fixed later, as the maintainer decided on 2026-12-19:
+
+| Finding | What was done |
+|---|---|
+| DX-08 | `400 InvalidFrame`, and nothing is stored. Shards that are on a volume already are still read |
+| DX-14 | All REST answers, also of storage nodes and PepperX.Warden, carry apostrophes and letters outside ASCII as they are. Emoji stay escaped |
+| DX-15 | `Mcp.Hostname` is `127.0.0.1` by default, and `PEPPERX_MCP_HOSTNAME` sets it |
+| DX-19 | One warning in the log for each name that is not a setting and each number out of range, with the value that is used. Variables that are misspelled are still ignored |
+| DX-24 | `Cannot read object 'a.jpg' in container 'photos': ...`. RESP leaves the container out, because a client behind PepperX.Warden knows it by another name. S3 keeps Amazon's kind of message. The ID of the extent is in the log |
+
+They were open before for these reasons:
 
 - **DX-08.** Storage nodes do not check bytes after the end frame, or the sizes in the head. Only a controller with the cluster key can send them.
 - **DX-14.** The JSON encoder belongs to the serialization library that all responses use.

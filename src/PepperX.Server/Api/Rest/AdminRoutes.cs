@@ -29,7 +29,7 @@ namespace PepperX.Server.Api.Rest
         private readonly PepperXSettings _Settings;
         private readonly string _NodeId;
         private readonly LoggingModule _Logging;
-        private readonly PepperXSerializer _Serializer = new PepperXSerializer();
+        private readonly PepperXSerializer _Serializer = new PepperXSerializer(true);
         private readonly string _Header = "[AdminRoutes] ";
         private readonly ServerModeEnum _Mode;
         private readonly MemoryStore? _MemoryStore;

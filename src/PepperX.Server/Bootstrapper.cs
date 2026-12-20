@@ -1,6 +1,7 @@
 namespace PepperX.Server
 {
     using System;
+    using System.Collections.Generic;
     using System.Data.Common;
     using System.IO;
     using System.Net.Sockets;
@@ -52,10 +53,11 @@ namespace PepperX.Server
         public static async Task<int> RunAsync(string[] args)
         {
             PepperXSettings settings;
+            List<string> problems = new List<string>();
             string? settingsError;
             try
             {
-                settings = SettingsManager.Load();
+                settings = SettingsManager.Load(null, problems);
             }
             catch (ArgumentException ex)
             {
@@ -75,6 +77,7 @@ namespace PepperX.Server
             }
 
             LoggingModule logging = CreateLogging(settings.Logging);
+            foreach (string problem in problems) logging.Warn("[Bootstrapper] " + problem);
 
             if (args.Length > 0 && String.Equals(args[0], "rehydrate", StringComparison.OrdinalIgnoreCase))
             {

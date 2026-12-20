@@ -549,7 +549,7 @@ namespace PepperX.Server.Api.Mcp
                 catch (Exception ex)
                 {
                     ok = false;
-                    return Err(ex is PepperXException typed ? typed.ErrorType + ": " + typed.Message : ex is ArgumentException ? "BadRequest: " + ex.Message : ex.Message);
+                    return Err(ex is PepperXException typed ? typed.ErrorType + ": " + Rest.RouteHelpers.MessageOf(typed) : ex is ArgumentException ? "BadRequest: " + ex.Message : ex.Message);
                 }
                 finally
                 {
@@ -1110,7 +1110,7 @@ namespace PepperX.Server.Api.Mcp
                     status = ex is PepperXException failed ? failed.StatusCode : ex is ArgumentException || ex is JsonException ? 400 : ex is NotSupportedException ? 501 : 500;
                     PepperXTelemetry.RecordException(activity, ex);
                     if (ex is NotSupportedException) return Err(ApiErrorEnum.NotImplemented + ": " + ex.Message);
-                    return Err(ex is PepperXException typed ? typed.ErrorType + ": " + typed.Message : ClientErrorText.Of(ex));
+                    return Err(ex is PepperXException typed ? typed.ErrorType + ": " + Rest.RouteHelpers.MessageOf(typed) : ClientErrorText.Of(ex));
                 }
                 finally
                 {

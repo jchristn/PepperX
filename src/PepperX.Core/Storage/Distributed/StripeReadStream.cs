@@ -169,10 +169,10 @@ namespace PepperX.Core.Storage.Distributed
                 }
 
                 // Repair may have replaced the shards since the rows were loaded.
-                if (_IsReloaded) throw ExtentShardReader.TooFew(_Extent, loaded.Count, _LastFailure);
+                if (_IsReloaded) throw await _Reader.TooFewAsync(_Extent, loaded.Count, _LastFailure, token).ConfigureAwait(false);
                 _IsReloaded = true;
                 StoredExtent? fresh = await _Reader.LoadAsync(_Extent.ExtentId, true, token).ConfigureAwait(false);
-                if (fresh == null || ExtentShardReader.IsSame(fresh, _Extent) || fresh.Layout.LayoutVersion != _Layout.LayoutVersion) throw ExtentShardReader.TooFew(_Extent, loaded.Count, _LastFailure);
+                if (fresh == null || ExtentShardReader.IsSame(fresh, _Extent) || fresh.Layout.LayoutVersion != _Layout.LayoutVersion) throw await _Reader.TooFewAsync(_Extent, loaded.Count, _LastFailure, token).ConfigureAwait(false);
                 _Extent = fresh;
                 _Layout = fresh.Layout;
                 _Bad.Clear();

@@ -32,6 +32,17 @@ namespace PepperX.StorageNode.Core
         }
 
         /// <summary>
+        /// Serialize an answer to UTF-8, with apostrophes and letters outside ASCII as they are. For people who read it with curl; what is stored uses <see cref="Serialize"/>.
+        /// </summary>
+        /// <typeparam name="T">Type.</typeparam>
+        /// <param name="value">Value.</param>
+        /// <returns>UTF-8 JSON.</returns>
+        public static byte[] SerializeAnswer<T>(T value)
+        {
+            return JsonSerializer.SerializeToUtf8Bytes(value, _Answers);
+        }
+
+        /// <summary>
         /// Deserialize from UTF-8.
         /// </summary>
         /// <typeparam name="T">Type.</typeparam>
@@ -49,6 +60,8 @@ namespace PepperX.StorageNode.Core
                 throw new InvalidDataException("The JSON of a " + typeof(T).Name + " is malformed: " + e.Message, e);
             }
         }
+
+        private static readonly JsonSerializerOptions _Answers = new JsonSerializerOptions(Options) { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
         private static JsonSerializerOptions Create(bool indented)
         {

@@ -1,6 +1,7 @@
 namespace PepperX.Core.Serialization
 {
     using System;
+    using System.Text.Encodings.Web;
     using SerializationHelper;
 
     /// <summary>
@@ -24,6 +25,16 @@ namespace PepperX.Core.Serialization
         /// </summary>
         public PepperXSerializer()
         {
+        }
+
+        /// <summary>
+        /// Instantiate the serializer for answers to clients.
+        /// </summary>
+        /// <param name="plainText">True to write apostrophes and letters outside ASCII as they are, and not as <c>\u0027</c>, so that a person can read the answer. Characters beyond
+        /// the Basic Multilingual Plane, such as emoji, stay escaped. JSON that is stored does not use it, so that its bytes stay as they were.</param>
+        public PepperXSerializer(bool plainText)
+        {
+            if (plainText) _Serializer.DefaultOptions.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
         }
 
         #endregion

@@ -162,7 +162,7 @@ namespace PepperX.Core.Services
                     Validate(update);
                     List<string> live = new List<string>();
                     List<string> restart = new List<string>();
-                    Classify(update, live, restart);
+                    Classify(update, live, restart, true);
                     Dictionary<string, string> before = live.Concat(restart).ToDictionary(path => path, path => ValueAt(_Settings, path), StringComparer.Ordinal);
                     update.ApplyTo(_Settings);
                     List<string> changed = before.Where(value => ValueAt(_Settings, value.Key) != value.Value).Select(value => value.Key).ToList();
@@ -209,7 +209,7 @@ namespace PepperX.Core.Services
             ArgumentNullException.ThrowIfNull(response);
             List<string> live = new List<string>();
             List<string> restart = new List<string>();
-            Classify(update, live, restart);
+            Classify(update, live, restart, true);
             response.AppliedLive = live;
             response.RestartRequired = restart;
         }
@@ -238,7 +238,7 @@ namespace PepperX.Core.Services
 
                 List<string> live = new List<string>();
                 List<string> restart = new List<string>();
-                Classify(update, live, restart);
+                Classify(update, live, restart, false);
 
                 foreach (string path in restart) _AtStart.TryAdd(path, ValueAt(_Settings, path));
                 update.ApplyTo(_Settings);
@@ -322,7 +322,7 @@ namespace PepperX.Core.Services
                 PepperXSettings wanted = Copy(changed);
                 one.ApplyTo(wanted);
                 List<string> paths = new List<string>();
-                Classify(one, paths, paths);
+                Classify(one, paths, paths, true);
                 // A value that this controller has already is no change, even when the cluster has another that it could not use.
                 if (paths.Exists(path => ValueAt(changed, path) != ValueAt(wanted, path) && ValueAt(changed, path) != ValueAt(_Settings, path))) conflicts.Add(name);
             }
@@ -487,7 +487,8 @@ namespace PepperX.Core.Services
             throw new PepperXException(ApiErrorEnum.BadRequest, 400, field + ": " + message + ".");
         }
 
-        private void Classify(UpdateSettingsRequest u, List<string> live, List<string> restart)
+        // For the whole cluster, the settings of scrubbing go to separate storage nodes themselves, and no controller has to restart for them.
+        private void Classify(UpdateSettingsRequest u, List<string> live, List<string> restart, bool forCluster)
         {
             bool memory = _RunningMode == ServerModeEnum.Memory;
             bool durable = !memory;
@@ -579,8 +580,8 @@ namespace PepperX.Core.Services
             Add(u.DistributedOrphanGraceSeconds.HasValue, "Storage.Distributed.OrphanGraceSeconds", durable, live, restart);
             Add(u.DistributedRebalanceTolerancePercent.HasValue, "Storage.Distributed.RebalanceTolerancePercent", durable, live, restart);
             Add(u.DistributedVolumeErrorLimit.HasValue, "Storage.Distributed.VolumeErrorLimit", durable, live, restart);
-            Add(u.DistributedScrubIntervalHours.HasValue, "Storage.Distributed.InProcessStorageNode.Scrub.IntervalHours", durable && _Settings.Storage.Distributed.Seeds.Count == 0, live, restart);
-            Add(u.DistributedScrubBytesPerSecond.HasValue, "Storage.Distributed.InProcessStorageNode.Scrub.BytesPerSecond", durable && _Settings.Storage.Distributed.Seeds.Count == 0, live, restart);
+            Add(u.DistributedScrubIntervalHours.HasValue, "Storage.Distributed.InProcessStorageNode.Scrub.IntervalHours", durable && (forCluster || _Settings.Storage.Distributed.Seeds.Count == 0), live, restart);
+            Add(u.DistributedScrubBytesPerSecond.HasValue, "Storage.Distributed.InProcessStorageNode.Scrub.BytesPerSecond", durable && (forCluster || _Settings.Storage.Distributed.Seeds.Count == 0), live, restart);
             Add(u.DistributedRunBackgroundJobs.HasValue, "Storage.Distributed.RunBackgroundJobs", durable, live, restart);
         }
 

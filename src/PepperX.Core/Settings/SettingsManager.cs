@@ -37,6 +37,19 @@ namespace PepperX.Core.Settings
         /// <returns>Loaded and overridden settings.</returns>
         public static PepperXSettings Load(string? path = null)
         {
+            return Load(path, new List<string>());
+        }
+
+        /// <summary>
+        /// Load the settings, and say what is in the file but has no effect.
+        /// </summary>
+        /// <param name="path">Settings file path, or null as in <see cref="Load(string?)"/>.</param>
+        /// <param name="problems">Gets one sentence for each name that is not a setting, and each number that is out of range.</param>
+        /// <returns>Settings.</returns>
+        /// <exception cref="ArgumentException">The file cannot be read, or an environment variable is not valid.</exception>
+        public static PepperXSettings Load(string? path, List<string> problems)
+        {
+            ArgumentNullException.ThrowIfNull(problems);
             string resolved = ResolvePath(path);
 
             PepperXSettings settings;
@@ -46,6 +59,7 @@ namespace PepperX.Core.Settings
                 try
                 {
                     settings = _Serializer.DeserializeJson<PepperXSettings>(json) ?? new PepperXSettings();
+                    problems.AddRange(SettingsFileCheck.Find(json, settings));
                 }
                 catch (JsonException e)
                 {
@@ -183,6 +197,8 @@ namespace PepperX.Core.Settings
             settings.S3.Port = OverridePort("PEPPERX_S3_PORT", settings.S3.Port);
             settings.Resp.Port = OverridePort("PEPPERX_RESP_PORT", settings.Resp.Port);
             settings.Websocket.Port = OverridePort("PEPPERX_WS_PORT", settings.Websocket.Port);
+            string? mcpHostname = Environment.GetEnvironmentVariable("PEPPERX_MCP_HOSTNAME");
+            if (!String.IsNullOrWhiteSpace(mcpHostname)) settings.Mcp.Hostname = mcpHostname.Trim();
             settings.Mcp.HttpPort = OverridePort("PEPPERX_MCP_HTTP_PORT", settings.Mcp.HttpPort);
             settings.Mcp.TcpPort = OverridePort("PEPPERX_MCP_TCP_PORT", settings.Mcp.TcpPort);
 
@@ -266,7 +282,7 @@ namespace PepperX.Core.Settings
         #endregion
 
         /// <summary>
-        /// Resolve the settings file path the same way <see cref="Load"/> does.
+        /// Resolve the settings file path the same way <see cref="Load(string?)"/> does.
         /// <para>
         /// Exposed so the admin surface can persist edits to exactly the file the next startup will
         /// read, rather than guessing at the path.

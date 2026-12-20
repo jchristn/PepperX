@@ -169,7 +169,7 @@ namespace PepperX.Core.Storage.Distributed
                     await _Reader.ReportAsync(source, ex).ConfigureAwait(false);
                 }
             }
-            throw ExtentShardReader.TooFew(extent, 0, failure);
+            throw await _Reader.TooFewAsync(extent, 0, failure, token).ConfigureAwait(false);
         }
 
         // Computes lost shards from as many others as there are data shards, one stripe at a time.
@@ -178,7 +178,7 @@ namespace PepperX.Core.Storage.Distributed
             ShardLayout layout = extent.Layout;
             int stripes = StripeMath.StripeCountOf(layout, extent.SizeBytes);
             List<ExtentShard> sources = _Reader.Rank(extent).FindAll(shard => !places.ContainsKey(shard.ShardIndex)).Take(layout.DataShards).ToList();
-            if (sources.Count < layout.DataShards) throw ExtentShardReader.TooFew(extent, sources.Count, null);
+            if (sources.Count < layout.DataShards) throw await _Reader.TooFewAsync(extent, sources.Count, null, token).ConfigureAwait(false);
 
             List<ShardContent> opened = new List<ShardContent>();
             List<byte[]> read = sources.ConvertAll(source => new byte[layout.ChunkBytes]);
@@ -212,7 +212,7 @@ namespace PepperX.Core.Storage.Distributed
             {
                 // The next attempt takes another source, once this one is marked.
                 await _Reader.ReportAsync(current, ex).ConfigureAwait(false);
-                throw ExtentShardReader.TooFew(extent, sources.Count - 1, ex);
+                throw await _Reader.TooFewAsync(extent, sources.Count - 1, ex, token).ConfigureAwait(false);
             }
             finally
             {

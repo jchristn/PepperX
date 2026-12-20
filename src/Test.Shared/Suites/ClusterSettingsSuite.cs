@@ -240,6 +240,8 @@ namespace Test.Shared.Suites
                     JsonElement answer = await SendAsync(server, "PUT", _ForAll, new { DistributedRepairConcurrency = 3 }, 200, ct).ConfigureAwait(false);
                     Check.Equal("[]", Text(answer.GetProperty("Cluster"), "StorageNodes"), "no storage nodes while nothing concerns them");
                     answer = await SendAsync(server, "PUT", _ForAll, new { DistributedScrubIntervalHours = 24, DistributedScrubBytesPerSecond = 2097152 }, 200, ct).ConfigureAwait(false);
+                    Check.Equal(0, answer.GetProperty("RestartRequired").GetArrayLength(), "no controller has to restart: " + answer);
+                    foreach (JsonElement controller in answer.GetProperty("Cluster").GetProperty("Controllers").EnumerateArray()) Check.Equal(0, controller.GetProperty("RestartRequired").GetArrayLength(), "nor has " + controller);
                     List<JsonElement> states = answer.GetProperty("Cluster").GetProperty("StorageNodes").EnumerateArray().ToList();
                     Check.Equal(2, states.Count, "storage nodes");
                     Check.True(states.TrueForAll(state => Text(state, "State") == "Applied"), "states: " + answer.GetProperty("Cluster"));

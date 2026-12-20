@@ -168,7 +168,7 @@ namespace PepperX.StorageNode.Core.Services
             ArgumentNullException.ThrowIfNull(head);
             try
             {
-                head.Validate();
+                head.ValidateForWrite();
             }
             catch (InvalidDataException e)
             {

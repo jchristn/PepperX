@@ -66,7 +66,7 @@ namespace PepperX.Server.Api.Websockets
 
         #region Private-Members
 
-        private readonly PepperXSerializer _Serializer = new PepperXSerializer();
+        private readonly PepperXSerializer _Serializer = new PepperXSerializer(true);
         private readonly ContainerService _Containers;
         private readonly ObjectWriteService _Writes;
         private readonly ObjectReadService _Reads;
@@ -370,7 +370,7 @@ namespace PepperX.Server.Api.Websockets
             {
                 ok = false;
                 if (ex.StatusCode >= 500) PepperXTelemetry.RecordException(activity, ex);
-                response = Fail(request.RequestId, ex.ErrorType, ex.StatusCode, ex.Message);
+                response = Fail(request.RequestId, ex.ErrorType, ex.StatusCode, Rest.RouteHelpers.MessageOf(ex));
                 response.Error!.Context = ex.Context;
             }
             catch (NotSupportedException ex)

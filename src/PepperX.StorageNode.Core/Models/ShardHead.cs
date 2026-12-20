@@ -126,5 +126,17 @@ namespace PepperX.StorageNode.Core.Models
             if (Scheme == ShardSchemeEnum.ErasureCoding && (DataShards < 1 || ParityShards < 1 || ShardIndex >= DataShards + ParityShards))
                 throw new InvalidDataException("An erasure-coded shard needs DataShards and ParityShards, and an index below their sum.");
         }
+
+        /// <summary>
+        /// Check a shard that is about to be written. Stricter than <see cref="Validate"/>, which must accept every shard that is on a volume already.
+        /// </summary>
+        /// <exception cref="InvalidDataException">A value is out of range, or the values contradict each other.</exception>
+        public void ValidateForWrite()
+        {
+            Validate();
+            if (ChunkBytes < StorageNodeConstants.MinChunkBytes) throw new InvalidDataException("ChunkBytes is " + ChunkBytes + "; it must be " + StorageNodeConstants.MinChunkBytes + " to " + StorageNodeConstants.MaxChunkBytes + ".");
+            if (ShardCount < 1) throw new InvalidDataException("ShardCount is " + ShardCount + "; it must be 1 or more.");
+            if (Scheme == ShardSchemeEnum.ErasureCoding && ShardCount != DataShards + ParityShards) throw new InvalidDataException("ShardCount is " + ShardCount + "; it must be DataShards and ParityShards together, " + (DataShards + ParityShards) + ".");
+        }
     }
 }

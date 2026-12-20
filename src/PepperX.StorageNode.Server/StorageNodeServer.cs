@@ -40,7 +40,6 @@ namespace PepperX.StorageNode.Server
         private const string _JsonType = "application/json";
         private const string _RawType = "application/octet-stream";
         private const int _SmallAnswerBytes = 1048576;
-        private const int _SmallBodyBytes = 1048576;
         private readonly StorageNodeSettings _Settings;
         private readonly LoggingModule _Logging;
         private readonly StorageRequestVerifier _Verifier;
@@ -228,8 +227,6 @@ namespace PepperX.StorageNode.Server
             bool defer = FlagOf(query, "deferFlush", false);
             Stream raw;
             if (context.Request.ChunkedTransfer) raw = new ChunkedRequestStream(context.Request);
-            // Watson closes the connection after a body that was read as a stream. Small shards come by the thousand, and each would need a new one.
-            else if (context.Request.ContentLength <= _SmallBodyBytes) raw = new MemoryStream(await context.Request.ReadBodyAsync(token).ConfigureAwait(false) ?? Array.Empty<byte>(), false);
             else raw = context.Request.Data;
             string? digest = context.Request.RetrieveHeaderValue(StorageRequestSigner.ContentHeader);
             using (SHA256? hash = digest == StorageRequestSigner.UnsignedPayload ? null : SHA256.Create())
@@ -241,7 +238,7 @@ namespace PepperX.StorageNode.Server
                 try
                 {
                     head = StorageNodeJson.Deserialize<ShardHead>(frames.Content.Span);
-                    head.Validate();
+                    head.ValidateForWrite();
                 }
                 catch (InvalidDataException e)
                 {
@@ -261,7 +258,8 @@ namespace PepperX.StorageNode.Server
                     await frames.ReadAsync(ShardFrameTypeEnum.End, token).ConfigureAwait(false);
                     // The end of the HTTP message, so that the connection can be used again.
                     int more = await body.ReadAsync(new byte[1], token).ConfigureAwait(false);
-                    if (hash != null && (more > 0 || !String.Equals(Convert.ToHexStringLower(hash.Hash!), digest, StringComparison.Ordinal)))
+                    if (more > 0) throw frames.Invalid("more bytes follow the end frame");
+                    if (hash != null && !String.Equals(Convert.ToHexStringLower(hash.Hash!), digest, StringComparison.Ordinal))
                         throw new StorageNodeException(StorageNodeErrorEnum.NotAuthorized, StorageRequestSigner.ContentHeader + " does not match the body.");
                     ShardWriteResult result = await writer.CompleteAsync(trailer, CancellationToken.None).ConfigureAwait(false);
                     context.Response.StatusCode = 201;
@@ -363,7 +361,7 @@ namespace PepperX.StorageNode.Server
                 }
                 catch (StorageNodeException e) when (context.Response.ResponseStarted)
                 {
-                    byte[] error = ShardFrame.Create(ShardFrameTypeEnum.Error, StorageNodeJson.Serialize(new StorageNodeErrorResponse { Error = e.Error, Message = e.Message, StatusCode = StatusOf(e.Error) }));
+                    byte[] error = ShardFrame.Create(ShardFrameTypeEnum.Error, StorageNodeJson.SerializeAnswer(new StorageNodeErrorResponse { Error = e.Error, Message = e.Message, StatusCode = StatusOf(e.Error) }));
                     await context.Response.SendChunk(error, true, context.Token).ConfigureAwait(false);
                 }
             }
@@ -484,7 +482,7 @@ namespace PepperX.StorageNode.Server
         private static Task SendJsonAsync<T>(HttpContextBase context, T value)
         {
             context.Response.ContentType = _JsonType;
-            return context.Response.Send(StorageNodeJson.Serialize(value), context.Token);
+            return context.Response.Send(StorageNodeJson.SerializeAnswer(value), context.Token);
         }
 
         private static int StatusOf(StorageNodeErrorEnum error)

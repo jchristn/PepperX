@@ -118,6 +118,14 @@ namespace PepperX.Core.Database.Interfaces
         Task<DateTime?> ReadCreatedUtcAsync(string extentId, CancellationToken token = default);
 
         /// <summary>
+        /// Which object an extent belongs to.
+        /// </summary>
+        /// <param name="extentId">Extent.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Name of the container and key, or null when it belongs to no object.</returns>
+        Task<KeyValuePair<string, string>?> ReadObjectNameAsync(string extentId, CancellationToken token = default);
+
+        /// <summary>
         /// Say which policy the current shards of an extent follow, when the shards fit it as they are.
         /// </summary>
         /// <param name="extentId">Extent identifier.</param>

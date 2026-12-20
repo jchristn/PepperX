@@ -182,12 +182,12 @@ namespace PepperX.Core.Storage.Distributed
                     }
                 }
 
-                if (_IsReloaded) throw ExtentShardReader.TooFew(_Extent, 0, _LastFailure);
+                if (_IsReloaded) throw await _Reader.TooFewAsync(_Extent, 0, _LastFailure, token).ConfigureAwait(false);
                 _IsReloaded = true;
                 StoredExtent before = _Extent;
                 await SettleNotFoundAsync(token).ConfigureAwait(false);
                 if (ReferenceEquals(before, _Extent)) await ReloadAsync(token).ConfigureAwait(false);
-                if (ExtentShardReader.IsSame(before, _Extent)) throw ExtentShardReader.TooFew(_Extent, 0, _LastFailure);
+                if (ExtentShardReader.IsSame(before, _Extent)) throw await _Reader.TooFewAsync(_Extent, 0, _LastFailure, token).ConfigureAwait(false);
             }
         }
 

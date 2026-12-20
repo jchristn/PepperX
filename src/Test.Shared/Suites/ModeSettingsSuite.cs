@@ -572,6 +572,48 @@ namespace Test.Shared.Suites
                     }
                 }),
 
+                Case("FileProblems", "Misspelled names and values out of range in the settings file are named with the value that is used, and the process starts", () =>
+                {
+                    string path = TempFile("{ \"Databse\": { \"Password\": \"hunter2\" }, \"_Note\": 1, \"Rest\": { \"port\": 99999, \"Hostname\": \"127.0.0.1\" }, \"Storage\": { \"Distributed\": { \"RepairConcurrency\": 1000, \"Wibble\": true } }, \"Mcp\": { \"HttpPort\": 8103 } }");
+                    string written = TempFile("{}");
+                    try
+                    {
+                        List<string> problems = new List<string>();
+                        PepperXSettings s = SettingsManager.Load(path, problems);
+                        Check.Equal("Databse in the settings file is not a setting and is ignored. Did you mean Database?"
+                            + "|Rest.port is 99999 in the settings file, which is not allowed. " + s.Rest.Port + " is used."
+                            + "|Storage.Distributed.RepairConcurrency is 1000 in the settings file, which is not allowed. " + s.Storage.Distributed.RepairConcurrency + " is used."
+                            + "|Storage.Distributed.Wibble in the settings file is not a setting and is ignored.", String.Join("|", problems), "problems");
+
+                        File.Delete(written);
+                        SettingsManager.Load(written);
+                        problems.Clear();
+                        SettingsManager.Load(written, problems);
+                        Check.Equal(String.Empty, String.Join("|", problems), "the file with the defaults");
+                    }
+                    finally
+                    {
+                        File.Delete(path);
+                        File.Delete(written);
+                    }
+                }),
+
+                Case("McpHostname", "MCP listens on 127.0.0.1 by default, and PEPPERX_MCP_HOSTNAME changes it", () =>
+                {
+                    string path = TempFile("{ }");
+                    try
+                    {
+                        Check.Equal("127.0.0.1", SettingsManager.Load(path).Mcp.Hostname, "default");
+                        Environment.SetEnvironmentVariable("PEPPERX_MCP_HOSTNAME", "*");
+                        Check.Equal("*", SettingsManager.Load(path).Mcp.Hostname, "variable");
+                    }
+                    finally
+                    {
+                        Environment.SetEnvironmentVariable("PEPPERX_MCP_HOSTNAME", null);
+                        File.Delete(path);
+                    }
+                }),
+
                 Case("S3AccessEnvironment", "PEPPERX_S3_ALLOW_ANONYMOUS, _BEHIND_WARDEN, _STATIC_ACCESS_KEY, and _STATIC_SECRET_KEY; a misspelled boolean is refused", () =>
                 {
                     PepperXSettings s = new PepperXSettings();

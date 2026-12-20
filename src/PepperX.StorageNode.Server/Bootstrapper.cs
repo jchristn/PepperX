@@ -1,6 +1,7 @@
 namespace PepperX.StorageNode.Server
 {
     using System;
+    using System.Collections.Generic;
     using System.IO;
     using System.Net;
     using System.Net.Sockets;
@@ -27,9 +28,10 @@ namespace PepperX.StorageNode.Server
         public static async Task<int> RunAsync()
         {
             StorageNodeSettings settings;
+            List<string> problems = new List<string>();
             try
             {
-                settings = StorageNodeSettingsManager.Load(null, Environment.GetEnvironmentVariable);
+                settings = StorageNodeSettingsManager.Load(null, Environment.GetEnvironmentVariable, problems);
             }
             catch (Exception e) when (e is InvalidDataException || e is IOException || e is UnauthorizedAccessException)
             {
@@ -42,6 +44,7 @@ namespace PepperX.StorageNode.Server
             using (PosixSignalRegistration.Create(PosixSignal.SIGINT, context => Stop(context, stop)))
             using (PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => Stop(context, stop)))
             {
+                foreach (string problem in problems) logging.Warn(_Header + problem);
                 if (String.IsNullOrWhiteSpace(settings.FailureDomain.Host) && File.Exists("/.dockerenv"))
                     logging.Warn(_Header + "FailureDomain.Host is not set. The host name of a container is its own, so two storage nodes on one machine count as two hosts. Set PEPPERX_STORAGE_NODE_HOST to the name of the machine.");
                 try

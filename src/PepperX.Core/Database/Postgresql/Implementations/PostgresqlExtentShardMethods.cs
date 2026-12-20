@@ -269,6 +269,20 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<KeyValuePair<string, string>?> ReadObjectNameAsync(string extentId, CancellationToken token = default)
+        {
+            await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand("SELECT c.name, e.object_key FROM extents e JOIN containers c ON c.id = e.container_id WHERE e.id = @id;"))
+            {
+                cmd.Parameters.AddWithValue("id", extentId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) return null;
+                    return new KeyValuePair<string, string>(reader.GetString(0), PostgresqlKeys.Read(reader, 1));
+                }
+            }
+        }
+
+        /// <inheritdoc />
         public async Task SetPolicyAsync(string extentId, string policyId, int minWriteShards, CancellationToken token = default)
         {
             await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand("UPDATE extent_shards SET policy_id = @policy, min_write_shards = @min, last_update_utc = now() WHERE extent_id = @id AND state IN ('Durable', 'Missing', 'Corrupt');"))

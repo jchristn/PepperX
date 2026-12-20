@@ -37,6 +37,9 @@ namespace PepperX.Core.Storage.Distributed
         private ConcurrentDictionary<string, StoredExtent> _Young = new ConcurrentDictionary<string, StoredExtent>(StringComparer.Ordinal);
         private ConcurrentDictionary<string, StoredExtent> _Old = new ConcurrentDictionary<string, StoredExtent>(StringComparer.Ordinal);
         private int _YoungCount = 0;
+        private const int _MaxLoggedUnreadable = 10000;
+        private const int _LogAgainMs = 60000;
+        private readonly ConcurrentDictionary<string, long> _LoggedUnreadable = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
 
         internal ExtentShardReader(StorageCluster cluster, IExtentShardMethods shards, LoggingModule? logging)
         {
@@ -188,10 +191,36 @@ namespace PepperX.Core.Storage.Distributed
             }
         }
 
-        internal static StorageUnavailableException TooFew(StoredExtent extent, int readable, Exception? failure)
+        /// <summary>
+        /// The error for an extent that too few shards are left of. It names the object, and the log names the extent.
+        /// </summary>
+        internal async Task<StorageUnavailableException> TooFewAsync(StoredExtent extent, int readable, Exception? failure, CancellationToken token)
         {
-            return new StorageUnavailableException("Cannot read extent '" + extent.ExtentId + "': " + readable + " of the " + StripeMath.ShardsToRead(extent.Layout)
-                + " shards it needs are readable. Retry when storage nodes return; GET /v1.0/admin/storage/nodes?state=Down lists the ones that are down." + (failure == null ? String.Empty : " Last failure: " + failure.Message), failure);
+            string reason = readable + " of the " + StripeMath.ShardsToRead(extent.Layout)
+                + " shards it needs are readable. Retry when storage nodes return; GET /v1.0/admin/storage/nodes?state=Down lists the ones that are down.";
+            KeyValuePair<string, string>? name = null;
+            try
+            {
+                name = await _Shards.ReadObjectNameAsync(extent.ExtentId, token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                _Logging?.Debug("[ExtentShardReader] could not read which object extent " + extent.ExtentId + " belongs to: " + ex.Message);
+            }
+            LogUnreadable(extent.ExtentId, name, reason, failure);
+            // The last failure names shards and addresses, which are for the log, unless there is no object to name.
+            if (name == null) return new StorageUnavailableException("Cannot read extent '" + extent.ExtentId + "': " + reason + (failure == null ? String.Empty : " Last failure: " + failure.Message), failure);
+            return new StorageUnavailableException(name.Value.Key, name.Value.Value, reason, failure);
+        }
+
+        private void LogUnreadable(string extentId, KeyValuePair<string, string>? name, string reason, Exception? failure)
+        {
+            // Clients try again, so one line for each extent in a while is enough.
+            long now = Environment.TickCount64;
+            if (_LoggedUnreadable.Count > _MaxLoggedUnreadable) _LoggedUnreadable.Clear();
+            if (_LoggedUnreadable.TryGetValue(extentId, out long logged) && now - logged < _LogAgainMs) return;
+            _LoggedUnreadable[extentId] = now;
+            _Logging?.Warn("[ExtentShardReader] cannot read extent " + extentId + (name == null ? String.Empty : " (object '" + name.Value.Value + "' in container '" + name.Value.Key + "')") + ": " + reason + (failure == null ? String.Empty : " Last failure: " + failure.Message));
         }
 
         /// <summary>

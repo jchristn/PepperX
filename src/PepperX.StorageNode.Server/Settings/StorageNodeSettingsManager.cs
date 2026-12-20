@@ -38,6 +38,20 @@ namespace PepperX.StorageNode.Server.Settings
         /// <exception cref="InvalidDataException">The file or a variable is not valid.</exception>
         public static StorageNodeSettings Load(string? path, Func<string, string?> read)
         {
+            return Load(path, read, new List<string>());
+        }
+
+        /// <summary>
+        /// Load the settings, and say what is in the file but has no effect.
+        /// </summary>
+        /// <param name="path">Path, or null for the one from the environment.</param>
+        /// <param name="read">Reads an environment variable. Null when it is not set.</param>
+        /// <param name="problems">Gets one sentence for each name that is not a setting, and each number that is out of range.</param>
+        /// <returns>Settings.</returns>
+        /// <exception cref="InvalidDataException">The file or a variable is not valid.</exception>
+        public static StorageNodeSettings Load(string? path, Func<string, string?> read, List<string> problems)
+        {
+            ArgumentNullException.ThrowIfNull(problems);
             ArgumentNullException.ThrowIfNull(read);
             string file = path ?? read(SettingsFileVariable) ?? DefaultSettingsFile;
             StorageNodeSettings settings;
@@ -46,6 +60,7 @@ namespace PepperX.StorageNode.Server.Settings
                 try
                 {
                     settings = StorageNodeJson.Deserialize<StorageNodeSettings>(File.ReadAllBytes(file));
+                    problems.AddRange(SettingsFileCheck.Find(File.ReadAllText(file), settings));
                 }
                 catch (InvalidDataException e)
                 {

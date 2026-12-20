@@ -13,7 +13,7 @@ namespace PepperX.Server.Serialization
     {
         #region Private-Members
 
-        private readonly PepperXSerializer _Serializer = new PepperXSerializer();
+        private readonly PepperXSerializer _Serializer = new PepperXSerializer(true);
 
         #endregion
 

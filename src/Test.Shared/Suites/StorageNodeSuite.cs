@@ -53,6 +53,7 @@ namespace Test.Shared.Suites
             cases.Add(Case("Http", "Gone", "A disk that goes away fails its volume and no other, and is used again when it returns", GoneAsync));
             cases.Add(Case("Http", "Signing", "Requests without a valid signature are refused", SigningAsync));
             cases.Add(Case("Http", "Raw", "Raw reads serve ranges, HEAD, and 416", RawAsync));
+            cases.Add(Case("Http", "Invalid", "Bytes after the end frame and sizes that make no sense are refused, and nothing is stored", InvalidAsync));
             cases.Add(Case("Http", "Busy", "Requests over the limit get 429", BusyAsync));
             cases.Add(new TestCaseDescriptor(_Suite, "Vector", "The signature matches the documented test vector", ct =>
             {
@@ -411,6 +412,49 @@ namespace Test.Shared.Suites
             }
         }
 
+        private static async Task InvalidAsync(StorageNodeHarness node, CancellationToken ct)
+        {
+            byte[] chunk = RandomNumberGenerator.GetBytes(100);
+            ShardHead coded = Head("ext_invalid", 0);
+            coded.Scheme = ShardSchemeEnum.ErasureCoding;
+            coded.DataShards = 4;
+            coded.ParityShards = 2;
+            ShardHead none = Head("ext_invalid", 0);
+            none.ShardCount = 0;
+            ShardHead small = Head("ext_invalid", 0);
+            small.ChunkBytes = 1024;
+            ShardHead good = Head("ext_invalid", 0);
+            using (HttpClient http = new HttpClient())
+            {
+                await PutAsync(node, http, good, chunk, new byte[] { 7 }, false, "more bytes follow the end frame", ct).ConfigureAwait(false);
+                await PutAsync(node, http, good, chunk, new byte[] { 7 }, true, "more bytes follow the end frame", ct).ConfigureAwait(false);
+                await PutAsync(node, http, none, chunk, Array.Empty<byte>(), false, "ShardCount is 0", ct).ConfigureAwait(false);
+                await PutAsync(node, http, small, chunk, Array.Empty<byte>(), false, "ChunkBytes is 1024", ct).ConfigureAwait(false);
+                await PutAsync(node, http, coded, chunk, Array.Empty<byte>(), false, "ShardCount is 3", ct).ConfigureAwait(false);
+                Check.Equal(0L, (await node.Client.GetStatusAsync(ct).ConfigureAwait(false)).Volumes.Sum(volume => volume.ShardCount), "nothing is stored");
+                await PutAsync(node, http, good, chunk, Array.Empty<byte>(), false, null, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task PutAsync(StorageNodeHarness node, HttpClient http, ShardHead head, byte[] chunk, byte[] after, bool signed, string? refusal, CancellationToken ct)
+        {
+            byte[] shard = ShardFrame.Create(ShardFrameTypeEnum.Head, StorageNodeJson.Serialize(head)).Concat(ShardFrame.Create(ShardFrameTypeEnum.Data, chunk))
+                .Concat(ShardFrame.Create(ShardFrameTypeEnum.Trailer, StorageNodeHarness.TrailerOf(chunk))).Concat(ShardFrame.Create(ShardFrameTypeEnum.End, ReadOnlySpan<byte>.Empty)).Concat(after).ToArray();
+            string path = HttpStorageNodeClient.PathOf(head.ToId());
+            string digest = signed ? Convert.ToHexStringLower(SHA256.HashData(shard)) : StorageRequestSigner.UnsignedPayload;
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Put, "http://127.0.0.1:" + node.Settings.Rest.Port + path) { Content = new ByteArrayContent(shard) })
+            {
+                request.Content.Headers.TryAddWithoutValidation("Content-Type", StorageNodeConstants.ShardMediaType);
+                foreach (KeyValuePair<string, string> header in StorageRequestSigner.CreateHeaders(StorageNodeHarness.ClusterKey, "PUT", path, String.Empty, node.Service.StorageNodeId, digest)) request.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                using (HttpResponseMessage response = await http.SendAsync(request, ct).ConfigureAwait(false))
+                {
+                    string answer = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                    Check.Equal(refusal == null ? HttpStatusCode.Created : HttpStatusCode.BadRequest, response.StatusCode, "status: " + answer);
+                    if (refusal != null) Check.True(answer.Contains("InvalidFrame", StringComparison.Ordinal) && answer.Contains(refusal, StringComparison.Ordinal), refusal + ": " + answer);
+                }
+            }
+        }
+
         private static async Task RawAsync(StorageNodeHarness node, CancellationToken ct)
         {
             ShardHead head = Head("ext_raw", 0);
@@ -518,6 +562,11 @@ namespace Test.Shared.Suites
                 environment.Remove("PEPPERX_STORAGE_NODE_INITIALIZE_VOLUMES");
                 environment["PEPPERX_STORAGE_NODE_PORT"] = "eighty";
                 Check.Throws<InvalidDataException>(() => StorageNodeSettingsManager.Load(file, name => environment.GetValueOrDefault(name)), "a port that is no number");
+                environment.Remove("PEPPERX_STORAGE_NODE_PORT");
+                File.WriteAllText(file, "{ \"Rest\": { \"Port\": 99999 }, \"Volumes\": [ { \"Pth\": \"/secret\" } ] }");
+                List<string> problems = new List<string>();
+                Check.Equal(65535, StorageNodeSettingsManager.Load(file, name => environment.GetValueOrDefault(name), problems).Rest.Port, "a port out of range");
+                Check.Equal("Rest.Port is 99999 in the settings file, which is not allowed. 65535 is used.|Volumes[0].Pth in the settings file is not a setting and is ignored. Did you mean Path?", String.Join("|", problems), "problems");
             }
             finally
             {

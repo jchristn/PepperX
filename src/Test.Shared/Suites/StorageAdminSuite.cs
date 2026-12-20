@@ -45,6 +45,7 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(_Suite, "Memory", "Memory mode shows one storage node, and refuses every change", MemoryAsync),
                 Case("Misspelled", "Names and values that are not known are refused, and what is there is named", skip, 3, MisspelledAsync),
                 new TestCaseDescriptor(_Suite, "Ram", "A policy that needs storage nodes in RAM can be created, and given only to a container marked Volatile", RamAsync, skipReason: skip),
+                new TestCaseDescriptor(_Suite, "ReadError", "A failed read names the object on every protocol, and the container where the client knows it by that name", ReadErrorAsync, skipReason: skip),
                 Case("OpenApi", "Every schema that the document refers to is in it", skip, 1, OpenApiAsync)
             });
         }
@@ -382,6 +383,62 @@ namespace Test.Shared.Suites
             Check.Equal("DataLossConfirmationRequired 0", Text(refused, "Error") + " " + Text(refused.GetProperty("Context"), "Files"), "refusal");
             string job = Text(await SendAsync(server, "POST", purge, new { OlderThanHours = 48, Confirm = true }, 202, ct).ConfigureAwait(false), "Id");
             await WaitAsync(server, _Base + "jobs/" + job, "State", "Completed", ct).ConfigureAwait(false);
+        }
+
+        private static async Task ReadErrorAsync(CancellationToken ct)
+        {
+            List<StorageNodeHarness> storage = new List<StorageNodeHarness>();
+            try
+            {
+                for (int i = 0; i < 2; i++) storage.Add(await StorageNodeHarness.StartAsync("Http", ct, 1, "host" + i, "zone" + i).ConfigureAwait(false));
+                await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Durable, false, true, true, false, settings => Configure(settings, storage), ct).ConfigureAwait(false))
+                {
+                    string policy = Text(await SendAsync(server, "POST", _Base + "policies", new { Name = "single", Copies = 1 }, 201, ct).ConfigureAwait(false), "Id");
+                    await SendAsync(server, "PUT", "/v1.0/containers", new { Name = "photos", RespDatabaseIndex = 5, ProtectionPolicyId = policy, Cache = new { Enabled = false } }, 201, ct).ConfigureAwait(false);
+                    string path = "/v1.0/containers/photos/object?key=" + Uri.EscapeDataString("caf\u00e9.jpg");
+                    using (ByteArrayContent content = new ByteArrayContent(RandomNumberGenerator.GetBytes(100000)))
+                    using (HttpResponseMessage written = await server.Client.PutAsync(path, content, ct).ConfigureAwait(false))
+                        Check.True(written.IsSuccessStatusCode, "write: " + await written.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                    // A storage node that is stopped in this process goes on with connections that are open, so the shard goes instead.
+                    using (HttpResponseMessage head = await server.Client.SendAsync(new HttpRequestMessage(HttpMethod.Head, path), ct).ConfigureAwait(false))
+                    {
+                        ShardId shard = new ShardId(head.Headers.GetValues("x-pepperx-extent-id").First(), 0, 1);
+                        Check.Equal(1, storage.Count(node => node.Service.Delete(shard)), "storage nodes with the shard");
+                    }
+
+                    const string named = "Cannot read object 'caf\u00e9.jpg' in container 'photos': 0 of the 1 shards it needs are readable.";
+                    using (HttpResponseMessage read = await server.Client.GetAsync(path, ct).ConfigureAwait(false))
+                    {
+                        string text = await read.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                        Check.Equal(503, (int)read.StatusCode, "REST status");
+                        Check.True(text.Contains(named, StringComparison.Ordinal), "REST, with nothing escaped: " + text);
+                        Check.False(text.Contains("ext_", StringComparison.Ordinal), "no extent: " + text);
+                    }
+
+                    using (ClientWebSocket socket = new ClientWebSocket())
+                    {
+                        await socket.ConnectAsync(new Uri("ws://127.0.0.1:" + server.WsPort + "/"), ct).ConfigureAwait(false);
+                        await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { RequestId = "r", Operation = "ObjectRead", Container = "photos", Key = "caf\u00e9.jpg" }), WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
+                        byte[] buffer = new byte[65536];
+                        WebSocketReceiveResult received = await socket.ReceiveAsync(buffer, ct).ConfigureAwait(false);
+                        string text = Encoding.UTF8.GetString(buffer, 0, received.Count);
+                        Check.True(text.Contains(named, StringComparison.Ordinal), "WebSocket: " + text);
+                    }
+
+                    using (RespPushClient resp = await RespPushClient.ConnectAsync(server.RespPort, ct).ConfigureAwait(false))
+                    {
+                        string selected = await resp.CommandAsync("SELECT", "5").ConfigureAwait(false);
+                        Check.True(selected.Contains("OK", StringComparison.Ordinal), "SELECT: " + selected);
+                        // The client shows bytes as Latin-1.
+                        string text = Encoding.UTF8.GetString(Encoding.Latin1.GetBytes(await resp.CommandAsync("GET", "caf\u00e9.jpg").ConfigureAwait(false)));
+                        Check.True(text.Contains("ERR Cannot read object 'caf\u00e9.jpg': 0 of the 1 shards", StringComparison.Ordinal), "RESP, where a container can have another name for the client: " + text);
+                    }
+                }
+            }
+            finally
+            {
+                foreach (StorageNodeHarness node in storage) node.Dispose();
+            }
         }
 
         private static async Task UnreadableAsync(RestTestServer server, List<StorageNodeHarness> storage, CancellationToken ct)

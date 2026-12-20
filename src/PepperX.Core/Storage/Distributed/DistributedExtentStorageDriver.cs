@@ -786,7 +786,7 @@ namespace PepperX.Core.Storage.Distributed
                 }
                 extent = await _Reader.LoadAsync(extentId, true, token).ConfigureAwait(false) ?? throw new FileNotFoundException("Extent '" + extentId + "' has no shards.", extentId);
             }
-            throw ExtentShardReader.TooFew(extent, 0, failure);
+            throw await _Reader.TooFewAsync(extent, 0, failure, token).ConfigureAwait(false);
         }
 
         private async Task<ExtentHeader> WriteSystemAsync(SystemExtentKindEnum kind, string scope, string name, Stream payload, bool isCopied, CancellationToken token)

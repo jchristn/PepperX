@@ -74,6 +74,9 @@ Settings that can change without editing the file:
   do a [rolling restart](#rolling-restarts-and-draining).
 - **RESP `CONFIG SET`** changes the controller that received it only and is lost on restart.
 
+At the start, a controller logs one warning for each name in the file that is not a setting, and for each number that is out of range, with the
+value that it uses instead. It starts all the same. Names that begin with `_`, `$`, or `//` are taken for notes.
+
 Keep production settings out of the repository and mount your own file:
 
 ```yaml
@@ -101,6 +104,7 @@ change settings in it by hand. Storage nodes have their own file and variables
 | `PEPPERX_STORAGE_ROOT` | `Storage.Disk.RootDirectory`: the old files that `convert-storage` reads. Nothing else uses it |
 | `PEPPERX_REST_PORT`, `PEPPERX_S3_PORT`, `PEPPERX_WS_PORT`, `PEPPERX_MCP_HTTP_PORT`, `PEPPERX_MCP_TCP_PORT`, `PEPPERX_RESP_PORT` | Listener ports |
 | `PEPPERX_RESP_PROXY_PROTOCOL`, `PEPPERX_RESP_TRUSTED_PROXIES` | `Resp.ProxyProtocol` ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol)) |
+| `PEPPERX_MCP_HOSTNAME` | `Mcp.Hostname`: `127.0.0.1` (the default), or `*` for all interfaces ([MCP_API.md](MCP_API.md#binding)) |
 | `PEPPERX_MCP_TCP_PROXY_PROTOCOL`, `PEPPERX_MCP_TCP_TRUSTED_PROXIES` | `Mcp.ProxyProtocol` |
 | `PEPPERX_S3_ALLOW_ANONYMOUS`, `PEPPERX_S3_STATIC_ACCESS_KEY`, `PEPPERX_S3_STATIC_SECRET_KEY` | `S3.AllowAnonymous` (`false` requires signed requests), `S3.StaticAccessKey`, `S3.StaticSecretKey` ([S3_API.md](S3_API.md#s3allowanonymous)) |
 | `PEPPERX_S3_BEHIND_WARDEN` | `S3.BehindWarden`: `true` on a controller whose S3 port only Warden reaches ([S3_API.md](S3_API.md#through-warden)) |

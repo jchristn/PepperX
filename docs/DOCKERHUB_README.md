@@ -189,7 +189,7 @@ The settings you must change for a container deployment:
 | Setting | Why |
 |---|---|
 | `Database.Hostname` | Durable mode: point at your PostgreSQL service name, not `localhost` |
-| `Mcp.Hostname` | Set to `"*"`; the default `localhost` binds loopback and is unreachable from outside the container |
+| `Mcp.Hostname` | Set to `"*"`; the default `127.0.0.1` binds loopback and is unreachable from outside the container |
 
 A few environment variables override the file at startup:
 

@@ -127,6 +127,11 @@ Request and response bodies use `PascalCase` property names, matching the .NET t
 from. Query parameters are `camelCase`. Many responses leave out a property whose value is null (a
 container with no `RespDatabaseIndex`, for example), so treat a missing property and `null` alike.
 
+### Text in JSON
+
+Answers are UTF-8. Apostrophes and letters outside ASCII are sent as they are, not as `\u0027`. Emoji and other characters beyond U+FFFF are still
+escaped. `<` and `&` are not escaped either, so escape the text yourself before you put it into HTML.
+
 ### Timestamps
 
 All timestamps are UTC, ISO 8601, and named with a `Utc` suffix (`CreatedUtc`, `LastHeartbeatUtc`).
@@ -2044,7 +2049,7 @@ curl -X PUT 'http://127.0.0.1:8000/v1.0/admin/settings?scope=cluster' \
   uses them from its start, in place of those in its settings file and environment. Each also saves them to its settings file.
 - The answer waits up to 5 seconds for the controllers, and `Cluster` in it says what became of the change on each, as
   [`GET /v1.0/admin/settings/cluster`](#get-v10adminsettingscluster) does. `AppliedLive` and `RestartRequired` are those of the controller that answers.
-- From then on, one controller alone cannot change these settings. `PUT` without `scope=cluster`, `PUT /v1.0/admin/settings/raw`, and
+- From then on, one controller alone cannot give these settings another value. `PUT` without `scope=cluster`, `PUT /v1.0/admin/settings/raw`, and
   RESP `CONFIG SET` answer with an error (`409 Conflict` over REST) that names the setting. `SetForCluster` in the answer of `GET` and `PUT` lists the names.
 - [Release](#delete-v10adminsettingsclustername) a setting to let controllers have their own value again.
 - `DistributedScrubIntervalHours` and `DistributedScrubBytesPerSecond` also reach separate storage nodes, which no controller's own settings do.
@@ -2103,6 +2108,7 @@ The settings that have one value for the whole cluster, and who uses them.
 
 Release one setting. Every controller keeps the value that it has, and can be given its own from then on. Storage nodes keep theirs until they start
 again. Answers what the cluster still has, as the `GET` above, and `404` when the setting is not set for the cluster.
+`{name}` is spelled as in `PUT /v1.0/admin/settings`, and upper and lower case matter. Memory mode answers this and the `GET` with `409 NotSupportedInMode`.
 
 ### `GET /v1.0/admin/settings/raw`
 
@@ -2989,7 +2995,7 @@ Some errors also have `Context`, an object with the values behind the message.
 | `TooLarge` | 413 | Payload, envelope, or user metadata exceeded a configured limit (`Storage.MaxObjectBytes`, `Storage.Memory.MaxObjectBytes`, `Storage.MaxStructuredWriteBytes`, `Storage.MaxUserMetadataBytes`) |
 | `InternalError` | 500 | Unexpected server-side failure |
 | `NotImplemented` | 501 | Not available on this protocol surface, the controller has no data-type engine, or a write sent `If-None-Match` with an ETag rather than `*` |
-| `StorageUnavailable` | 503 | Too few storage nodes could be reached to read the data, or to write it safely. Nothing was committed. The response has `Retry-After: 5` |
+| `StorageUnavailable` | 503 | Too few storage nodes could be reached to read the data, or to write it safely. Nothing was committed. For a read, the message names the object: `Cannot read object 'a.jpg' in container 'photos': ...`. The response has `Retry-After: 5` |
 | `InsufficientStorage` | 507 | No volume has room for the write; or, in Memory mode, the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted (always the case under `noeviction`) |
 
 A method and path the controller does not serve (an unknown route, or a known path with a method it does not
