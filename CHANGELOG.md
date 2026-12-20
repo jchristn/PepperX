@@ -64,8 +64,9 @@ files in one directory that every server shares. A disk or a machine can fail wi
 - **MCP listens on `127.0.0.1` by default**, not on `localhost`, which on macOS could be the IPv6 address only. A settings file that says `localhost` keeps it. `PEPPERX_MCP_HOSTNAME` sets it.
 - JSON in REST answers carries apostrophes and letters outside ASCII as they are, not as `\u0027`. Both forms mean the same to a JSON parser.
 - A controller or storage node logs a warning at the start for each name in its settings file that is not a setting, and for each number out of range, with the value that it uses instead.
-- Watson 8.1.1, which no longer closes a connection after a request body that was read as a stream. In short checks on one machine, 1 KiB uploads over REST were about 20% faster and
-  1 MiB uploads 5 to 10%.
+- Watson 8.1.2. It no longer closes a connection after a request body that was read as a stream (8.1.1): in short checks on one machine, 1 KiB uploads over REST were about 20%
+  faster and 1 MiB uploads 5 to 10%. It fixes HTTP/1.1 request smuggling through trailer fields and through a `Transfer-Encoding` that does not end in `chunked`, which mattered
+  behind a proxy or load balancer. And a stopped node, controller, or Warden no longer answers on a connection that a client kept open, so a node that is taken out is out at once.
 - Documents say controller for a server process. The API, the settings, and the database table still say node.
 
 ### Fixed

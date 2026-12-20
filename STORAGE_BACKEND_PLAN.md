@@ -1458,6 +1458,7 @@ Log:
   telemetry services of the single-node stack are left out of its diagram (DX-26).
 - 2026-12-20 (Claude): Full run on Watson 8.1.2 (8,506 cases): 8,399 passed, 2 failed, 105 skipped. Both failures were tests, not the product. T-ANL-91 sampled zipf:4 5 times where 14 are expected (the sketch matched the sample exactly), so it now checks the three hottest keys. StorageTelemetry.Trace counted a fourth volume from another test's node, so it now counts this cluster's volumes. AnalyticsApiMemory and StorageTelemetry: 25/25, three times.
 - 2026-12-20 (Claude): Real clients on a Memory node with Watson 8.1.2: S3 conformance matrix 13/13 rows; clients.sh AwsCli 176, Minio 56, Rclone 36, S3cmd 33, Redis 92, Rest 105, Websocket 12, Mcp 49 (after its tool count moved from 29 to the 37 of docs/MCP_API.md); Newman 458 requests, 1,149 assertions, none failed. The tenant count in McpClientTest (24) runs only through Warden with a tenant key and was not checked.
+- 2026-12-20 (Claude): Watson 8.1.2 published to nuget.org; PepperX.Server, PepperX.StorageNode.Server, and PepperX.Warden.Server reference it (the DLL restored from nuget.org is the one the full run tested). WardenBalance, WardenHost, StorageNode, StorageTelemetry, AnalyticsApiMemory: 65/65.
 
 ## Rollout
 
