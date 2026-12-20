@@ -732,6 +732,27 @@ updated = client.update_settings(SettingsUpdateRequest(resp_notify_keyspace_even
 print(updated.applied_live, updated.restart_required)
 ```
 
+#### For the whole cluster
+
+`update_cluster_settings()` gives settings one value for every controller, also for those that start later. `cluster` in the
+result says what became of the change on each. `read_cluster_settings()` returns the same `ClusterSettings` later; its
+`settings` are keyed by the server's names (`DistributedRepairConcurrency`). `release_cluster_setting()` takes that name or the
+field name (`distributed_repair_concurrency`), lets each controller have its own value again, and returns None when the setting
+was not set for the cluster. Until then `update_settings()` with another value raises a `PepperXError` with `error_type`
+`CONFLICT`; `ServerSettings.set_for_cluster` lists the names. A Memory-mode controller raises `NotSupportedInModeError`. A state
+that the SDK does not know stays its string. The async client has the same methods.
+
+```python
+result = client.update_cluster_settings(SettingsUpdateRequest(distributed_repair_concurrency=8))
+for controller in result.cluster.controllers:
+    print(controller.hostname, controller.state, controller.error)
+
+cluster = client.read_cluster_settings()
+print(cluster.revision, cluster.settings["DistributedRepairConcurrency"])
+
+client.release_cluster_setting("distributed_repair_concurrency")
+```
+
 `statistics()` also reports `keys_by_type` and a `snapshots` section (structured-value snapshot lag
 and counters; `applicable` is False on a Memory-mode controller).
 

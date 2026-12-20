@@ -179,6 +179,12 @@ req "GET /v1.0/admin/settings" 200 GET "/v1.0/admin/settings"
 px_eq "settings report the mode" "$MODE" "$(jb .Mode)"
 px_hasnt "settings carry no S3 secret key" "SecretKey" "$(body)"
 px_hasnt "settings carry no S3 access key" "AccessKey" "$(body)"
+if [ "$MODE" = "Memory" ]; then
+  req "GET /v1.0/admin/settings/cluster is refused" 409 GET "/v1.0/admin/settings/cluster"
+else
+  req "GET /v1.0/admin/settings/cluster" 200 GET "/v1.0/admin/settings/cluster"
+  px_eq "settings of the cluster list the controllers" "true" "$(jb '.Controllers | length > 0')"
+fi
 req "GET /v1.0/admin/memory" 200 GET "/v1.0/admin/memory"
 req "GET /v1.0/admin/memory/top-keys" 200 GET "/v1.0/admin/memory/top-keys?count=5"
 if [ "$MODE" = "Memory" ]; then

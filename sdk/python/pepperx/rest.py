@@ -45,11 +45,13 @@ from .errors import (
 )
 from .keys import KeyLike, key_query, key_text, key_to_bytes
 from .models import (
+    _SETTINGS_UPDATE_FIELDS,
     ApiError,
     Backup,
     BackupCreateRequest,
     BackupRestoreRequest,
     BackupRestoreResult,
+    ClusterSettings,
     Container,
     ContainerRetention,
     EnumerationQuery,
@@ -160,6 +162,13 @@ def _object_expiry_path(container: str, key: KeyLike) -> str:
 def _index_path(container: str, name: str) -> str:
     """Build the path of one search index (the REST view of ``FT.INFO``)."""
     return f"/v1.0/containers/{quote(container, safe='')}/indexes/{quote(name, safe='')}"
+
+
+def _cluster_setting_path(name: str) -> str:
+    """Build the route that releases a setting of the cluster, from its server name or its field name."""
+    if not name:
+        raise ValueError("name is required")
+    return f"/v1.0/admin/settings/cluster/{quote(_SETTINGS_UPDATE_FIELDS.get(name, name), safe='')}"
 
 
 def _container_create_body(
@@ -1216,11 +1225,51 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods):
         """Apply a partial settings update (``PUT /v1.0/admin/settings``) and save it to the settings file.
 
         ``applied_live`` names what took effect at once and ``restart_required`` what waits for the
-        next start; a mode switch adds a data-loss notice to ``warnings``.
+        next start; a mode switch adds a data-loss notice to ``warnings``. A setting that has another
+        value for the whole cluster raises a 409 ``CONFLICT``: change it with
+        :meth:`update_cluster_settings`, or release it first with :meth:`release_cluster_setting`.
         """
         response = self._http.put("/v1.0/admin/settings", json=update.to_wire())
         _raise_for_status(response)
         return ServerSettings.from_wire(response.json())
+
+    def update_cluster_settings(self, update: SettingsUpdateRequest) -> ServerSettings:
+        """Give settings one value for the whole cluster (``PUT /v1.0/admin/settings?scope=cluster``).
+
+        Every running controller uses them within moments, and one that starts later uses them from its
+        start. One controller alone cannot change them until they are released with
+        :meth:`release_cluster_setting`. The controller waits up to 5 seconds for the others. Returns the
+        settings of the controller that answers; ``cluster`` says what became of the change on each.
+        ``mode`` cannot be set for the cluster. Raises :class:`~pepperx.NotSupportedInModeError` in Memory
+        mode.
+        """
+        response = self._http.put("/v1.0/admin/settings?scope=cluster", json=update.to_wire())
+        _raise_for_status(response)
+        return ServerSettings.from_wire(response.json())
+
+    def read_cluster_settings(self) -> ClusterSettings:
+        """Read the settings that have one value for the whole cluster, and which controllers use them
+        (``GET /v1.0/admin/settings/cluster``). Raises :class:`~pepperx.NotSupportedInModeError` in
+        Memory mode."""
+        response = self._http.get("/v1.0/admin/settings/cluster")
+        _raise_for_status(response)
+        return ClusterSettings.from_wire(response.json())
+
+    def release_cluster_setting(self, name: str) -> ClusterSettings | None:
+        """Let each controller have its own value of a setting again
+        (``DELETE /v1.0/admin/settings/cluster/{name}``).
+
+        Each keeps the value that it has until it is given another. ``name`` is the field of
+        :class:`~pepperx.SettingsUpdateRequest` (``distributed_repair_concurrency``) or the name as
+        ``ClusterSettings.settings`` has it (``DistributedRepairConcurrency``). Returns what the cluster
+        still has, or None when the setting was not set for the cluster. Raises
+        :class:`~pepperx.NotSupportedInModeError` in Memory mode.
+        """
+        response = self._http.delete(_cluster_setting_path(name))
+        if response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return ClusterSettings.from_wire(response.json())
 
     def read_index_info(self, container: str, name: str) -> SearchIndexInfo | None:
         """Read a search index's definition and statistics through the REST index route
@@ -1830,11 +1879,51 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods, AsyncStora
         """Apply a partial settings update (``PUT /v1.0/admin/settings``) and save it to the settings file.
 
         ``applied_live`` names what took effect at once and ``restart_required`` what waits for the
-        next start; a mode switch adds a data-loss notice to ``warnings``.
+        next start; a mode switch adds a data-loss notice to ``warnings``. A setting that has another
+        value for the whole cluster raises a 409 ``CONFLICT``: change it with
+        :meth:`update_cluster_settings`, or release it first with :meth:`release_cluster_setting`.
         """
         response = await self._http.put("/v1.0/admin/settings", json=update.to_wire())
         _raise_for_status(response)
         return ServerSettings.from_wire(response.json())
+
+    async def update_cluster_settings(self, update: SettingsUpdateRequest) -> ServerSettings:
+        """Give settings one value for the whole cluster (``PUT /v1.0/admin/settings?scope=cluster``).
+
+        Every running controller uses them within moments, and one that starts later uses them from its
+        start. One controller alone cannot change them until they are released with
+        :meth:`release_cluster_setting`. The controller waits up to 5 seconds for the others. Returns the
+        settings of the controller that answers; ``cluster`` says what became of the change on each.
+        ``mode`` cannot be set for the cluster. Raises :class:`~pepperx.NotSupportedInModeError` in Memory
+        mode.
+        """
+        response = await self._http.put("/v1.0/admin/settings?scope=cluster", json=update.to_wire())
+        _raise_for_status(response)
+        return ServerSettings.from_wire(response.json())
+
+    async def read_cluster_settings(self) -> ClusterSettings:
+        """Read the settings that have one value for the whole cluster, and which controllers use them
+        (``GET /v1.0/admin/settings/cluster``). Raises :class:`~pepperx.NotSupportedInModeError` in
+        Memory mode."""
+        response = await self._http.get("/v1.0/admin/settings/cluster")
+        _raise_for_status(response)
+        return ClusterSettings.from_wire(response.json())
+
+    async def release_cluster_setting(self, name: str) -> ClusterSettings | None:
+        """Let each controller have its own value of a setting again
+        (``DELETE /v1.0/admin/settings/cluster/{name}``).
+
+        Each keeps the value that it has until it is given another. ``name`` is the field of
+        :class:`~pepperx.SettingsUpdateRequest` (``distributed_repair_concurrency``) or the name as
+        ``ClusterSettings.settings`` has it (``DistributedRepairConcurrency``). Returns what the cluster
+        still has, or None when the setting was not set for the cluster. Raises
+        :class:`~pepperx.NotSupportedInModeError` in Memory mode.
+        """
+        response = await self._http.delete(_cluster_setting_path(name))
+        if response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return ClusterSettings.from_wire(response.json())
 
     async def read_index_info(self, container: str, name: str) -> SearchIndexInfo | None:
         """Read a search index's definition and statistics through the REST index route

@@ -559,6 +559,26 @@ const updated = await client.updateSettings({ respNotifyKeyspaceEvents: 'KEA', m
 console.log(updated.appliedLive, updated.restartRequired);
 ```
 
+#### For the whole cluster
+
+`updateClusterSettings()` gives settings one value for every controller, also for those that start later. `cluster` in the
+result says what became of the change on each. `readClusterSettings()` returns the same `ClusterSettings` later; its
+`settings` are keyed by the server's names (`DistributedRepairConcurrency`). `releaseClusterSetting()` takes that name or the field name
+(`distributedRepairConcurrency`), lets each controller have its own value again, and resolves `null` when the setting was not
+set for the cluster. Until then `updateSettings()` with another value throws a `PepperXError` with `errorType` `Conflict`;
+`ServerSettings.setForCluster` lists the names. A Memory-mode controller throws `NotSupportedInModeError`. A state that the SDK
+does not know is passed through as its string.
+
+```ts
+const result = await client.updateClusterSettings({ distributedRepairConcurrency: 8 });
+for (const c of result.cluster!.controllers) console.log(c.hostname, c.state, c.error);
+
+const cluster = await client.readClusterSettings();
+console.log(cluster.revision, cluster.settings.DistributedRepairConcurrency);
+
+await client.releaseClusterSetting('distributedRepairConcurrency');
+```
+
 `statistics()` also reports `keysByType` and a `snapshots` section (structured-value snapshot lag and
 counters; `applicable` is false on a Memory-mode controller).
 

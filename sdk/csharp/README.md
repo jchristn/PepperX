@@ -803,6 +803,26 @@ ServerSettings updated = await client.UpdateSettingsAsync(new SettingsUpdateRequ
 // updated.AppliedLive: Resp.NotifyKeyspaceEvents; updated.RestartRequired: Storage.Memory.LockStripes
 ```
 
+#### For the whole cluster
+
+`UpdateClusterSettingsAsync` gives settings one value for every controller, also for those that start later. `Cluster` in
+the result says what became of the change on each. `ReadClusterSettingsAsync` returns the same `ClusterSettings` later, with
+the values as `JsonElement` by setting name. `ReleaseClusterSettingAsync` lets each controller have its own value again, and returns
+null when the setting was not set for the cluster. Until then `UpdateSettingsAsync` with another value throws a
+`PepperXException` with `ErrorType` `Conflict`; `ServerSettings.SetForCluster` lists the names. A Memory controller throws
+`NotSupportedInModeException`. A state that the SDK does not know reads as `Unknown`.
+
+```csharp
+ServerSettings result = await client.UpdateClusterSettingsAsync(new SettingsUpdateRequest { DistributedRepairConcurrency = 8 });
+foreach (ControllerSettingsState controller in result.Cluster!.Controllers)
+    Console.WriteLine(controller.Hostname + ": " + controller.State + " " + controller.Error);
+
+ClusterSettings cluster = await client.ReadClusterSettingsAsync();
+int value = cluster.Settings["DistributedRepairConcurrency"].GetInt32();
+
+await client.ReleaseClusterSettingAsync(nameof(SettingsUpdateRequest.DistributedRepairConcurrency));
+```
+
 `StatisticsAsync` also reports `KeysByType` and a `Snapshots` section (structured-value snapshot lag
 and counters; `Applicable` is false on a Memory controller).
 
@@ -1171,7 +1191,8 @@ settings, from the shared fixtures) needs no controller; `SdkObjectAttributesLiv
 case only with `PEPPERX_VERSIONING=1`. `SdkS3Live` runs the S3 example against `PEPPERX_S3_URL` and skips when
 nothing answers there. The `SdkStorageUnit` suite (storage
 administration, from the shared fixture) needs no controller; `SdkStorage` runs against the controller, and its drain case runs only when `PEPPERX_STORAGE_CLUSTER=1` is set, against a Durable controller with at least four
-storage nodes whose data may be lost. Run the live suites once
+storage nodes whose data may be lost. `SdkClusterSettingsUnit` (settings for the whole cluster, from the shared fixture) needs
+no controller; `SdkClusterSettings` needs a Durable one, and releases what it sets. Run the live suites once
 against a Durable controller and once against a Memory controller.
 
 The test suites skip rather than fail when no controller is reachable. The live suites run only when the

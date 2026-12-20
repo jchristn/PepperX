@@ -56,6 +56,18 @@ false and no data, because Durable mode has no memory limit. Only changing memor
 also reads and updates controller settings (`GET` and `PUT /v1.0/admin/settings`), with typed `Memory`,
 `StructuredValues`, `RespDataTypes`, and `Scripting` blocks and the `AppliedLive` and `RestartRequired` lists.
 
+Settings can also have one value for the whole cluster
+([REST_API.md](../docs/REST_API.md#for-every-controller-scopecluster)). Memory mode refuses these calls with
+409 `NotSupportedInMode`:
+
+| Capability | C# | Python | JavaScript |
+|---|---|---|---|
+| Set for every controller | `UpdateClusterSettingsAsync` | `update_cluster_settings` | `updateClusterSettings` |
+| Read them, and which controllers use them | `ReadClusterSettingsAsync` | `read_cluster_settings` | `readClusterSettings` |
+| Release one, so that each controller has its own again | `ReleaseClusterSettingAsync` | `release_cluster_setting` | `releaseClusterSetting` |
+
+The offline tests share [`fixtures/settings/cluster-settings.json`](fixtures/settings/cluster-settings.json).
+
 The C# SDK targets `net10.0`, the Python SDK needs Python 3.9 or newer, and the JavaScript SDK needs
 Node 18 or newer or a modern browser. See [DATA_TYPES.md](../docs/DATA_TYPES.md) for the envelope of each
 type and the command interface, and [BACKUPS.md](../docs/BACKUPS.md) for backups.

@@ -136,6 +136,22 @@ namespace PepperX.Sdk.Models
             }
         }
 
+        /// <summary>Names of the settings that have one value for the whole cluster. This controller alone cannot change them. See <see cref="ClusterSettings"/>.</summary>
+        public List<string> SetForCluster
+        {
+            get
+            {
+                return _SetForCluster;
+            }
+            set
+            {
+                _SetForCluster = value ?? new List<string>();
+            }
+        }
+
+        /// <summary>After <see cref="PepperXRestClient.UpdateClusterSettingsAsync"/>, the settings of the cluster and which controllers use them. Null otherwise.</summary>
+        public ClusterSettings? Cluster { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -144,6 +160,7 @@ namespace PepperX.Sdk.Models
         private List<string> _AppliedLive = new List<string>();
         private List<string> _RestartRequired = new List<string>();
         private List<string> _Warnings = new List<string>();
+        private List<string> _SetForCluster = new List<string>();
 
         #endregion
 

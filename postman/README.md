@@ -1,6 +1,6 @@
 # Postman collection
 
-504 requests covering the PepperX REST API (362, in the **REST** folder) and its S3 surface (142, in
+512 requests covering the PepperX REST API (370, in the **REST** folder) and its S3 surface (142, in
 **S3**), grouped by concern.
 Every request has `pm.test` assertions, so the whole collection runs clean in
 [Newman](https://github.com/postmanlabs/newman), and every request carries a description of the
@@ -102,7 +102,11 @@ later folders depend on.
   controller's settings file.
 - **Admin**: statistics with `KeysByType`, `Snapshots`, and `Backups`; settings with the `Memory`,
   `StructuredValues`, `RespDataTypes`, and `Scripting` blocks; a partial update that writes back the values it
-  read and reports `AppliedLive` and `RestartRequired`; an out-of-range update refused with `400`.
+  read and reports `AppliedLive` and `RestartRequired`; an out-of-range update refused with `400`. Then settings for the
+  whole cluster: one set with `?scope=cluster` to the value that it has, the settings of the cluster and the state of each
+  controller, the same setting refused on one controller (`409 Conflict`), its release, and a second release (`404`). If you
+  stop it halfway, run **Release a setting of the cluster**. A setting that the cluster had before stays set. On a Memory
+  controller the first two are `409 NotSupportedInMode` and the others are skipped.
 - **Storage**: storage administration ([REST_API.md](../docs/REST_API.md#storage)): health and cluster members, storage nodes, volumes,
   protection policies, the protection of a container, jobs, unreadable objects, orphan shards, and rebalance plans. Every list has a request for the first page, one
   for the next page (with the captured `ContinuationToken`, skipped when there is none), and the `POST .../enumerate` form;

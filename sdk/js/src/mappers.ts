@@ -8,6 +8,7 @@ import type {
   Backup,
   BackupRestoreResult,
   BackupStatistics,
+  ClusterSettings,
   Container,
   EnumerationQuery,
   EnumerationResult,
@@ -27,6 +28,7 @@ import type {
   RetentionSettings,
   ServerMode,
   ServerSettings,
+  SettingsState,
   SettingsUpdateRequest,
   SnapshotStatistics,
   Statistics,
@@ -664,6 +666,31 @@ export function toServerSettings(d: Record<string, any>): ServerSettings {
     appliedLive: d.AppliedLive ?? [],
     restartRequired: d.RestartRequired ?? [],
     warnings: d.Warnings ?? [],
+    setForCluster: d.SetForCluster ?? [],
+    cluster: d.Cluster ? toClusterSettings(d.Cluster) : null,
+  };
+}
+
+/** Map the settings of the cluster. Setting names and values stay as the server sends them. */
+export function toClusterSettings(d: Record<string, any>): ClusterSettings {
+  return {
+    revision: d.Revision ?? 0,
+    settings: d.Settings ?? {},
+    updatedUtc: toOptionalDate(d.UpdatedUtc),
+    updatedBy: d.UpdatedBy ?? null,
+    controllers: (d.Controllers ?? []).map((c: Record<string, any>) => ({
+      nodeId: c.NodeId ?? '',
+      hostname: c.Hostname ?? '',
+      state: (c.State ?? 'Pending') as SettingsState,
+      restartRequired: c.RestartRequired ?? [],
+      error: c.Error ?? null,
+    })),
+    storageNodes: (d.StorageNodes ?? []).map((n: Record<string, any>) => ({
+      storageNodeId: n.StorageNodeId ?? '',
+      hostname: n.Hostname ?? '',
+      state: (n.State ?? 'Pending') as SettingsState,
+      error: n.Error ?? null,
+    })),
   };
 }
 
@@ -726,6 +753,11 @@ const settingsUpdateNames: Record<keyof SettingsUpdateRequest, string> = {
   distributedScrubBytesPerSecond: 'DistributedScrubBytesPerSecond',
   ...analyticsSettingsUpdateNames,
 };
+
+/** The server's name of a setting, from that name or from the field of a {@link SettingsUpdateRequest}. */
+export function settingWireName(name: string): string {
+  return Object.hasOwn(settingsUpdateNames, name) ? settingsUpdateNames[name as keyof SettingsUpdateRequest] : name;
+}
 
 /** Serialize a settings update: only the fields that are set. */
 export function settingsUpdateToWire(update: SettingsUpdateRequest): Record<string, unknown> {

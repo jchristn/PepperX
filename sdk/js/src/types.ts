@@ -3,7 +3,7 @@
  */
 
 import type { AnalyticsSettings, AnalyticsSettingsUpdate } from './analytics.js';
-import type { ValueType } from './values.js';
+import type { JsonData, ValueType } from './values.js';
 
 /** Machine-readable error classification returned by the server. */
 export type ApiError =
@@ -1203,6 +1203,69 @@ export interface ServerSettings {
   restartRequired: string[];
   /** Mode-switch data-loss notices. */
   warnings: string[];
+  /**
+   * Names of the settings that have one value for the whole cluster, as the server spells them
+   * (`DistributedRepairConcurrency`). This controller alone cannot change them.
+   */
+  setForCluster: string[];
+  /** After `updateClusterSettings`, the settings of the cluster and which controllers use them. Null otherwise. */
+  cluster: ClusterSettings | null;
+}
+
+/**
+ * Whether a controller or a storage node uses the settings of the cluster. A state that a later server adds is
+ * passed through as its string.
+ *
+ * - `Applied`: It uses them.
+ * - `Pending`: It does not use the latest revision yet.
+ * - `Failed`: It could not apply them and keeps its own values. It tries again.
+ * - `Offline`: It does not answer. It gets them when it returns.
+ */
+export type SettingsState = 'Applied' | 'Pending' | 'Failed' | 'Offline';
+
+/** A controller and the settings of the cluster. */
+export interface ControllerSettingsState {
+  /** Identifier of the controller. */
+  nodeId: string;
+  /** Its host name. */
+  hostname: string;
+  /** Whether it uses the latest revision. */
+  state: SettingsState;
+  /** Settings, by their path in the settings file, that it uses only after its next start. */
+  restartRequired: string[];
+  /** Why it could not apply them, with the state `Failed`. Null otherwise. */
+  error: string | null;
+}
+
+/** A separate storage node and the settings of the cluster that concern storage nodes. */
+export interface StorageNodeSettingsState {
+  /** Identifier of the storage node. */
+  storageNodeId: string;
+  /** Its host name. */
+  hostname: string;
+  /** Whether it uses them. */
+  state: SettingsState;
+  /** Why it did not take them, with the state `Failed`. Null otherwise. */
+  error: string | null;
+}
+
+/**
+ * The settings that have one value for the whole cluster, and which controllers and storage nodes use them
+ * (`GET /v1.0/admin/settings/cluster`).
+ */
+export interface ClusterSettings {
+  /** Grows by one with every change. 0 when nothing was ever set for the cluster. */
+  revision: number;
+  /** Values by setting name, as the server spells it (`DistributedRepairConcurrency`). */
+  settings: Record<string, JsonData>;
+  /** When they last changed. Null when nothing was ever set. */
+  updatedUtc: Date | null;
+  /** Controller that took the last change. Null when nothing was ever set. */
+  updatedBy: string | null;
+  /** The controllers. */
+  controllers: ControllerSettingsState[];
+  /** The separate storage nodes, when the interval or the speed of scrubbing is set. Those are the only settings that they get. */
+  storageNodes: StorageNodeSettingsState[];
 }
 
 /**

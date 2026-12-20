@@ -1365,6 +1365,110 @@ class DistributedStorageSettings:
         )
 
 
+class SettingsState(str, Enum):
+    """Whether a controller or a storage node uses the settings of the cluster.
+
+    - ``APPLIED``: It uses them.
+    - ``PENDING``: It does not use the latest revision yet.
+    - ``FAILED``: It could not apply them and keeps its own values. It tries again.
+    - ``OFFLINE``: It does not answer. It gets them when it returns.
+    """
+
+    APPLIED = "Applied"
+    PENDING = "Pending"
+    FAILED = "Failed"
+    OFFLINE = "Offline"
+
+
+@dataclass
+class ControllerSettingsState:
+    """A controller and the settings of the cluster.
+
+    - ``node_id``: Identifier of the controller.
+    - ``hostname``: Its host name.
+    - ``state``: Whether it uses the latest revision. A state that the SDK does not know stays its string.
+    - ``restart_required``: Settings, by their path in the settings file, that it uses only after its next start.
+    - ``error``: Why it could not apply them, with the state ``FAILED``. None otherwise.
+    """
+
+    node_id: str = ""
+    hostname: str = ""
+    state: SettingsState | str = SettingsState.PENDING
+    restart_required: list[str] = field(default_factory=list)
+    error: str | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> ControllerSettingsState:
+        """Build from the server's JSON representation."""
+        return ControllerSettingsState(
+            node_id=data.get("NodeId", ""),
+            hostname=data.get("Hostname", ""),
+            state=_parse_lenient(SettingsState, data.get("State")) or SettingsState.PENDING,
+            restart_required=list(data.get("RestartRequired") or []),
+            error=data.get("Error"),
+        )
+
+
+@dataclass
+class StorageNodeSettingsState:
+    """A separate storage node and the settings of the cluster that concern storage nodes.
+
+    - ``storage_node_id``: Identifier of the storage node.
+    - ``hostname``: Its host name.
+    - ``state``: Whether it uses them. A state that the SDK does not know stays its string.
+    - ``error``: Why it did not take them, with the state ``FAILED``. None otherwise.
+    """
+
+    storage_node_id: str = ""
+    hostname: str = ""
+    state: SettingsState | str = SettingsState.PENDING
+    error: str | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> StorageNodeSettingsState:
+        """Build from the server's JSON representation."""
+        return StorageNodeSettingsState(
+            storage_node_id=data.get("StorageNodeId", ""),
+            hostname=data.get("Hostname", ""),
+            state=_parse_lenient(SettingsState, data.get("State")) or SettingsState.PENDING,
+            error=data.get("Error"),
+        )
+
+
+@dataclass
+class ClusterSettings:
+    """The settings that have one value for the whole cluster, and which controllers and storage nodes use them
+    (``GET /v1.0/admin/settings/cluster``).
+
+    - ``revision``: Grows by one with every change. 0 when nothing was ever set for the cluster.
+    - ``settings``: Values by setting name, as the server spells it (``DistributedRepairConcurrency``).
+    - ``updated_utc``: When they last changed. None when nothing was ever set.
+    - ``updated_by``: Controller that took the last change. None when nothing was ever set.
+    - ``controllers``: The controllers.
+    - ``storage_nodes``: The separate storage nodes, when the interval or the speed of scrubbing is set. Those are the
+      only settings that they get.
+    """
+
+    revision: int = 0
+    settings: dict[str, Any] = field(default_factory=dict)
+    updated_utc: datetime | None = None
+    updated_by: str | None = None
+    controllers: list[ControllerSettingsState] = field(default_factory=list)
+    storage_nodes: list[StorageNodeSettingsState] = field(default_factory=list)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> ClusterSettings:
+        """Build from the server's JSON representation."""
+        return ClusterSettings(
+            revision=data.get("Revision", 0),
+            settings=dict(data.get("Settings") or {}),
+            updated_utc=_parse_optional_datetime(data.get("UpdatedUtc")),
+            updated_by=data.get("UpdatedBy"),
+            controllers=[ControllerSettingsState.from_wire(c) for c in (data.get("Controllers") or [])],
+            storage_nodes=[StorageNodeSettingsState.from_wire(n) for n in (data.get("StorageNodes") or [])],
+        )
+
+
 @dataclass
 class ServerSettings:
     """Node settings from ``GET`` and ``PUT /v1.0/admin/settings``.
@@ -1372,7 +1476,10 @@ class ServerSettings:
     ``mode`` is the mode in the settings file, which applies at the next start. After an update,
     ``applied_live`` names the settings that took effect at once (by settings-file path, for example
     ``Storage.Memory.EvictionPolicy``), ``restart_required`` the ones that wait for the next start, and
-    ``warnings`` carries only mode-switch data-loss notices.
+    ``warnings`` carries only mode-switch data-loss notices. ``set_for_cluster`` names the settings that have
+    one value for the whole cluster, as the server spells them; this controller alone cannot change them.
+    ``cluster`` has those settings, and which controllers use them, after ``update_cluster_settings``, and is
+    None otherwise.
     """
 
     protocols: list[ProtocolSettings] = field(default_factory=list)
@@ -1401,6 +1508,8 @@ class ServerSettings:
     applied_live: list[str] = field(default_factory=list)
     restart_required: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    set_for_cluster: list[str] = field(default_factory=list)
+    cluster: ClusterSettings | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ServerSettings:
@@ -1432,6 +1541,8 @@ class ServerSettings:
             applied_live=list(data.get("AppliedLive") or []),
             restart_required=list(data.get("RestartRequired") or []),
             warnings=list(data.get("Warnings") or []),
+            set_for_cluster=list(data.get("SetForCluster") or []),
+            cluster=ClusterSettings.from_wire(data["Cluster"]) if data.get("Cluster") else None,
         )
 
 

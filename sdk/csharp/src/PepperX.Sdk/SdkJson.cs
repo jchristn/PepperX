@@ -32,6 +32,7 @@ namespace PepperX.Sdk
             };
             options.Converters.Add(new LenientEnumConverter<ApiErrorEnum>(ApiErrorEnum.InternalError));
             options.Converters.Add(new LenientEnumConverter<ObjectEventTypeEnum>(ObjectEventTypeEnum.Unknown));
+            options.Converters.Add(new LenientEnumConverter<ControllerSettingsStateEnum>(ControllerSettingsStateEnum.Unknown));
             options.Converters.Add(WardenJson.CreateEnumConverterFactory());
             options.Converters.Add(new JsonStringEnumConverter());
             return options;
