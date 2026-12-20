@@ -56,7 +56,11 @@ export default function ActionMenu({ items = [], label }) {
       if (menuRef.current?.contains(event.target)) return;
       setOpen(false);
     };
-    const close = () => setOpen(false);
+    const close = () => {
+      // The menu goes away with the focus in it, which would otherwise fall back to the page.
+      if (menuRef.current?.contains(document.activeElement)) triggerRef.current?.focus({ preventScroll: true });
+      setOpen(false);
+    };
 
     window.addEventListener('mousedown', handlePointerDown);
     // Capture phase so scrolling inside any ancestor container closes the menu, not just the window.

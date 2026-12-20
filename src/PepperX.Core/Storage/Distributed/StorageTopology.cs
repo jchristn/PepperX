@@ -151,7 +151,8 @@ namespace PepperX.Core.Storage.Distributed
             {
                 if (volume.Node.Row.AdminState != "Active" || volume.Record.State != StorageVolumeStateEnum.Active || volume.Record.Health == VolumeHealthEnum.Failed) continue;
                 total += volume.Record.TotalBytes;
-                if (volume.IsWritable) free += volume.Record.FreeBytes;
+                // Memory mode has no link to a storage node, because the store of the process takes its place.
+                if (volume.IsWritable || (volume.IsInRam && volume.Node.Row.Record.IsInProcess)) free += volume.Record.FreeBytes;
             }
             // An object of the default policy takes this many times its size.
             double overhead = Math.Max(1, ProtectionPolicyService.OverheadOf(DefaultPolicy));

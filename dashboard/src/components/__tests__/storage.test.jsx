@@ -284,6 +284,16 @@ describe('ActionMenu', () => {
     expect(screen.queryByRole('menu')).toBeNull();
     expect(trigger).toHaveFocus();
   });
+
+  it('gives the focus back to its button when a scroll closes it', () => {
+    render(<ActionMenu label="Actions for b" items={[{ key: 'x', label: 'Drain', onClick: vi.fn() }]} />);
+    const trigger = screen.getByRole('button', { name: 'Actions for b' });
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menuitem', { name: 'Drain' })).toHaveFocus();
+    fireEvent.scroll(window);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
 });
 
 describe('drain and retire', () => {

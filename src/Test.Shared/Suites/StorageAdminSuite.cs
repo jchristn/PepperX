@@ -509,6 +509,8 @@ namespace Test.Shared.Suites
                 await FillAsync(server, "data", 3, ct).ConfigureAwait(false);
                 Check.Equal("2", Text(await GetAsync(server, "/v1.0/admin/cluster", ct).ConfigureAwait(false), "TotalRecords"), "members");
                 JsonElement node = (await GetAsync(server, _Base + "nodes", ct).ConfigureAwait(false)).GetProperty("Objects")[0];
+                JsonElement capacity = (await GetAsync(server, _Base + "health", ct).ConfigureAwait(false)).GetProperty("Capacity");
+                Check.True(capacity.GetProperty("UsableFreeBytes").GetInt64() > 0, "space left: " + capacity);
                 Check.Equal("Memory True Healthy", Text(node, "Backend") + " " + Text(node, "IsInProcess") + " " + Text(node, "State"), "storage node");
                 Check.True(node.GetProperty("UsedBytes").GetInt64() > 150000, "bytes used");
                 string volume = Ids(await GetAsync(server, _Base + "volumes", ct).ConfigureAwait(false))[0];
