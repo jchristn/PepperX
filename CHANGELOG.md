@@ -4,7 +4,7 @@ All notable changes to PepperX are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-20
 
 Durable mode gets a storage backend of its own. Objects are kept on **storage nodes**, as copies or with erasure coding, instead of as
 files in one directory that every server shares. A disk or a machine can fail without losing data, and the server processes, now called
@@ -2317,6 +2317,7 @@ All five share one namespace: an object written over any protocol is readable ov
 PepperX is unauthenticated by design. It is backend infrastructure meant to sit behind a service
 that performs its own access control. See [Security](README.md#security) before deploying.
 
+[0.5.0]: https://github.com/jchristn/PepperX/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jchristn/PepperX/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jchristn/PepperX/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jchristn/PepperX/compare/v0.1.4...v0.2.0

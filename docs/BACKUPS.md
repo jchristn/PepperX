@@ -7,7 +7,7 @@ so the backup can be restored byte for byte later.
 
 Backups are a Durable-mode feature. A Memory-mode controller refuses them (see [Memory mode](#memory-mode)).
 
-This document covers PepperX v0.4.0, which is alpha software. The design is decision D37 in
+This document covers PepperX v0.5.0, which is alpha software. The design is decision D37 in
 [`archive/V020_PLAN.md`](../archive/V020_PLAN.md).
 
 ---

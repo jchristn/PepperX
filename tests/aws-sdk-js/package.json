@@ -1,6 +1,6 @@
 {
   "name": "pepperx-aws-sdk-js-conformance",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "AWS SDK for JavaScript v3 S3 conformance check for PepperX (S3_IMPROVEMENTS_PLAN.md S01.3).",
   "type": "module",

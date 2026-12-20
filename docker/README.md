@@ -216,10 +216,10 @@ Host ports are the defaults in `.env`. Every one of them is a Switchboard listen
 | Container | Image | Host port(s), through Switchboard | Inside the network | What it is |
 |---|---|---|---|---|
 | `pepperx-switchboard` | `jchristn77/switchboard:v7.6.1` | all of those below | | Load balancer and the only published container |
-| `pepperx-node-<n>` | `jchristn77/pepperx-server:v0.4.0` | `8000` REST (Swagger UI at `/swagger`), `8001` S3, `8002` WebSockets, `8003` MCP over HTTP (`/mcp`), `8004` MCP over TCP, `6379` RESP | `node:8000` to `node:8004`, `node:6379` | Controllers (`PEPPERX_NODES`, 3 by default) |
-| `pepperx-storage-1` to `pepperx-storage-6` | `jchristn77/pepperx-storage:v0.4.0` | none | `storage-1:8010` to `storage-6:8010`, for controllers only | Storage nodes. Zones `a`, `b`, `c`, `a`, `b`, `c`; volume `storage-<n>-data` at `/data/volume1` |
+| `pepperx-node-<n>` | `jchristn77/pepperx-server:v0.5.0` | `8000` REST (Swagger UI at `/swagger`), `8001` S3, `8002` WebSockets, `8003` MCP over HTTP (`/mcp`), `8004` MCP over TCP, `6379` RESP | `node:8000` to `node:8004`, `node:6379` | Controllers (`PEPPERX_NODES`, 3 by default) |
+| `pepperx-storage-1` to `pepperx-storage-6` | `jchristn77/pepperx-storage:v0.5.0` | none | `storage-1:8010` to `storage-6:8010`, for controllers only | Storage nodes. Zones `a`, `b`, `c`, `a`, `b`, `c`; volume `storage-<n>-data` at `/data/volume1` |
 | `pepperx-switchboard` | | `9000` management API | `switchboard:9000` | Switchboard's management API (`/_sb/v1.0/`) |
-| `pepperx-dashboard` | `jchristn77/pepperx-dashboard:v0.4.0` | `3000` | `dashboard:80` | PepperX dashboard (connect it to `http://127.0.0.1:8000`) |
+| `pepperx-dashboard` | `jchristn77/pepperx-dashboard:v0.5.0` | `3000` | `dashboard:80` | PepperX dashboard (connect it to `http://127.0.0.1:8000`) |
 | `pepperx-grafana` | `grafana/grafana:11.4.0` | `3001` | `grafana:3000` | Grafana (`telemetry` profile) |
 | `pepperx-switchboard-ui` | `jchristn77/switchboard-ui:v7.6.1` | `3002` | `switchboard-ui:80` | Switchboard dashboard (sign in to `http://127.0.0.1:9000`) |
 | `pepperx-postgres` | `postgres:17` | none | `postgres:5432` | Databases `pepperx` and `switchboard`; `max_connections` 600 |
@@ -249,15 +249,15 @@ else; see [Security](../docs/OPERATIONS.md#security). PepperX itself has none.
 
 | Service | Image |
 |---|---|
-| `node` | `jchristn77/pepperx-server:v0.4.0` (`PEPPERX_SERVER_IMAGE`:`PEPPERX_VERSION`) |
-| `storage-1` to `storage-6` | `jchristn77/pepperx-storage:v0.4.0` (`PEPPERX_STORAGE_IMAGE`:`PEPPERX_VERSION`) |
-| `dashboard` | `jchristn77/pepperx-dashboard:v0.4.0` (`PEPPERX_DASHBOARD_IMAGE`:`PEPPERX_VERSION`) |
+| `node` | `jchristn77/pepperx-server:v0.5.0` (`PEPPERX_SERVER_IMAGE`:`PEPPERX_VERSION`) |
+| `storage-1` to `storage-6` | `jchristn77/pepperx-storage:v0.5.0` (`PEPPERX_STORAGE_IMAGE`:`PEPPERX_VERSION`) |
+| `dashboard` | `jchristn77/pepperx-dashboard:v0.5.0` (`PEPPERX_DASHBOARD_IMAGE`:`PEPPERX_VERSION`) |
 | `switchboard` | `jchristn77/switchboard:v7.6.1` (`SWITCHBOARD_IMAGE`:`SWITCHBOARD_VERSION`) |
 | `switchboard-ui` | `jchristn77/switchboard-ui:v7.6.1` (`SWITCHBOARD_UI_IMAGE`:`SWITCHBOARD_VERSION`) |
 
 The stack pulls published images, so this directory works from a bare checkout of just `docker/`. These compose files
-need images that have storage nodes. The `v0.4.0` images published up to 2026-12-19 do not, and there is no
-`pepperx-storage` image of that tag; until newer ones are published, build them yourself. To run your own build, see [Running a local build](#running-a-local-build).
+need images that have storage nodes. Those are `v0.5.0` and later; images of `v0.4.0` and earlier do not have
+them, and there is no `pepperx-storage` image before `v0.5.0`. To run your own build, see [Running a local build](#running-a-local-build).
 
 ### PROXY protocol
 
@@ -522,10 +522,10 @@ certificate and key; see [docs/WARDEN.md](../docs/WARDEN.md)), before using real
 |---|---|---|
 | `WARDEN_PROJECT_NAME` | `pepperx-warden` | Compose project and network name; prefixes containers and volumes |
 | `WARDEN_REPLICAS`, `WARDEN_NODES` | `2`, `2` | `--scale warden=N --scale node=M` changes them at run time |
-| `WARDEN_VERSION` | `v0.4.0` | Tag of `pepperx-warden` and `pepperx-warden-dashboard` (`local` for a local build) |
+| `WARDEN_VERSION` | `v0.5.0` | Tag of `pepperx-warden` and `pepperx-warden-dashboard` (`local` for a local build) |
 | `WARDEN_IMAGE`, `WARDEN_DASHBOARD_IMAGE` | `jchristn77/pepperx-warden`, `jchristn77/pepperx-warden-dashboard` | Image repositories, for running a local build |
 | `WARDEN_NODE_IMAGE`, `WARDEN_STORAGE_IMAGE` | `jchristn77/pepperx-server`, `jchristn77/pepperx-storage` | The controllers and storage nodes behind Warden ([Warden images](#warden-images)) |
-| `WARDEN_NODE_VERSION` | `v0.4.0` | Tag of both |
+| `WARDEN_NODE_VERSION` | `v0.5.0` | Tag of both |
 | `PEPPERX_STORAGE_CLUSTER_KEY`, `PEPPERX_STORAGE_PREVIOUS_CLUSTER_KEY` | a development key, empty | Shared with `compose.yaml` ([Changing the cluster key](#changing-the-cluster-key)) |
 | `WARDEN_TOKEN_KEY`, `WARDEN_SECRET_KEY` | development keys | Base64 of 32 bytes each; see the credentials above |
 | `WARDEN_ADMIN_API_KEY` | `pepperx-warden-dev-admin-key-not-for-production` | Sent as `x-api-key` on the management API. Empty for none |
@@ -590,7 +590,7 @@ The Memory stack's variables are in [Memory mode](#memory-mode), the Warden stac
 | `COMPOSE_PROFILES` | `telemetry` | Which optional services start ([Profiles](#profiles)). Empty for none |
 | `PEPPERX_PROJECT_NAME` | `pepperx` | Compose project of `compose.yaml`; prefixes containers, volumes, and the network |
 | `PEPPERX_NODES` | `3` | Controllers. `--scale node=N` changes it at run time |
-| `PEPPERX_VERSION` | `v0.4.0` | Tag of `pepperx-server`, `pepperx-storage`, and `pepperx-dashboard` |
+| `PEPPERX_VERSION` | `v0.5.0` | Tag of `pepperx-server`, `pepperx-storage`, and `pepperx-dashboard` |
 | `PEPPERX_SERVER_IMAGE`, `PEPPERX_STORAGE_IMAGE`, `PEPPERX_DASHBOARD_IMAGE` | `jchristn77/pepperx-server`, `jchristn77/pepperx-storage`, `jchristn77/pepperx-dashboard` | Image repositories, for running a local build |
 | `PEPPERX_STORAGE_CLUSTER_KEY` | `pepperx-storage-dev-cluster-key-not-for-production` | Signs requests between controllers and storage nodes, also in the Warden stack. 32 to 512 printable characters, no spaces |
 | `PEPPERX_STORAGE_PREVIOUS_CLUSTER_KEY` | empty | The old key, only while [changing it](#changing-the-cluster-key) |
@@ -691,7 +691,7 @@ ones (it has no storage image). For the Memory stack, the same `PEPPERX_SERVER_I
 `build-all.sh` and `build-all.bat` (and `build-server.*`, `build-storage.*`, `build-dashboard.*`, `build-warden.*`, and
 `build-warden-dashboard.*`) in the repository root build multi-architecture images (`linux/amd64`,
 `linux/arm64/v8`) on Docker Build Cloud and push them to Docker Hub; they take the version tag as their argument
-(`./build-all.sh v0.4.0`).
+(`./build-all.sh v0.5.0`).
 
 To update a local build, run the same `docker build` commands again, then the same `docker compose up -d`:
 compose recreates the containers whose image changed and keeps the volumes. `update.sh` is for registry images

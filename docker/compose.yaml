@@ -61,7 +61,7 @@ x-storage-environment: &storage-environment
   PEPPERX_STORAGE_NODE_TELEMETRY_OTLP_PROTOCOL: "${PEPPERX_OTLP_PROTOCOL:-grpc}"
 
 x-storage-node: &storage-node
-  image: ${PEPPERX_STORAGE_IMAGE:-jchristn77/pepperx-storage}:${PEPPERX_VERSION:-v0.4.0}
+  image: ${PEPPERX_STORAGE_IMAGE:-jchristn77/pepperx-storage}:${PEPPERX_VERSION:-v0.5.0}
   restart: unless-stopped
   depends_on:
     otel-collector:
@@ -177,7 +177,7 @@ services:
 
   # Controllers (PepperX in Durable mode). Container names are chosen by compose: <project>-node-<n>.
   node:
-    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_VERSION:-v0.4.0}
+    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_VERSION:-v0.5.0}
     restart: unless-stopped
     deploy:
       replicas: ${PEPPERX_NODES:-3}
@@ -298,7 +298,7 @@ services:
 
   # PepperX's dashboard, served through Switchboard on 3000.
   dashboard:
-    image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_VERSION:-v0.4.0}
+    image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_VERSION:-v0.5.0}
     container_name: ${PEPPERX_PROJECT_NAME:-pepperx}-dashboard
     restart: unless-stopped
     environment:

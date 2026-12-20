@@ -21,7 +21,7 @@ namespace PepperX.Core
         /// <summary>
         /// Product version.
         /// </summary>
-        public const string ProductVersion = "0.4.0";
+        public const string ProductVersion = "0.5.0";
 
         #endregion
 

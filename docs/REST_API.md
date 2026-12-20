@@ -1,6 +1,6 @@
 # PepperX REST API
 
-The native REST surface of PepperX 0.4.0 (alpha). It is the most complete of the five protocols: every
+The native REST surface of PepperX 0.5.0 (alpha). It is the most complete of the five protocols: every
 capability PepperX has is reachable here, and the other four expose subsets shaped by their own
 conventions.
 
