@@ -100,7 +100,7 @@
     "explorer": "Explorateur d'API",
     "proxy": "Proxy",
     "settings": "Paramètres",
-    "nodeSettings": "Paramètres du nœud",
+    "nodeSettings": "Paramètres du contrôleur",
     "server": "Serveur",
     "setup": "Assistant de configuration",
     "section": {
@@ -108,7 +108,7 @@
       "tenancy": "Locataires",
       "access": "Accès",
       "activity": "Activité",
-      "node": "Nœud",
+      "node": "Contrôleur",
       "system": "Système",
       "storage": "Stockage"
     },
@@ -403,7 +403,7 @@
       "backup": "Sauvegarde",
       "analytics": "Analytique",
       "requestHistory": "Historique des requêtes",
-      "node": "Nœud",
+      "node": "Contrôleur",
       "proxy": "Proxy",
       "settings": "Paramètres"
     },
@@ -842,7 +842,7 @@
       "scripting": "Scripts"
     },
     "sectionHelp": {
-      "scripting": "Scripts Lua et fonctions via RESP, ainsi que scripts et appels de fonctions via REST et WebSockets, qui nécessitent aussi le paramètre Resp.Scripting.AllowOnCommandInterface du nœud. MCP n'exécute aucun script. Tant que enabled est désactivé, Warden refuse toutes les commandes de script. Chaque champ s'applique immédiatement. 0 dans maxConcurrentPerTenant ou maxDurationMs signifie la limite du nœud."
+      "scripting": "Scripts Lua et fonctions via RESP, ainsi que scripts et appels de fonctions via REST et WebSockets, qui nécessitent aussi le paramètre Resp.Scripting.AllowOnCommandInterface du contrôleur. MCP n'exécute aucun script. Tant que enabled est désactivé, Warden refuse toutes les commandes de script. Chaque champ s'applique immédiatement. 0 dans maxConcurrentPerTenant ou maxDurationMs signifie la limite du contrôleur."
     },
     "notPersisted": "Appliqué au serveur en cours d'exécution, mais le fichier de paramètres n'a pas pu être écrit ; la modification sera perdue au redémarrage.",
     "s3": {
@@ -874,7 +874,7 @@
     "retry": "Relancer",
     "completed": "Terminé. Tout ce qui est listé ci-dessous a été supprimé. Un enregistrement d'audit de cette action est conservé.",
     "incompleteTitle": "Inachevé.",
-    "scriptFailures": "Les scripts et bibliothèques de fonctions n'ont pas pu être supprimés de ces nœuds :",
+    "scriptFailures": "Les scripts et bibliothèques de fonctions n'ont pas pu être supprimés de ces contrôleurs :",
     "incompleteMessage_one": "{{count}} conteneur du backend n'a pas pu être supprimé. Le locataire est désactivé et conservé ; relancez la purge pour terminer.",
     "incompleteMessage_other": "{{count}} conteneurs du backend n'ont pas pu être supprimés. Le locataire est désactivé et conservé ; relancez la purge pour terminer.",
     "irreversible": "Cette action est irréversible et il n'y a pas de sauvegarde.",
@@ -911,11 +911,11 @@
   },
   "dataPlane": {
     "unavailableTitle": "Plan de données indisponible",
-    "unreachable": "Le plan de données REST de Warden à {{url}} n'a pas répondu. Vérifiez l'URL du plan de données sur la page de connexion et que Warden atteint un nœud PepperX.",
+    "unreachable": "Le plan de données REST de Warden à {{url}} n'a pas répondu. Vérifiez l'URL du plan de données sur la page de connexion et que Warden atteint un contrôleur PepperX.",
     "failed": "Le plan de données REST de Warden à {{url}} a répondu {{status}} : {{message}}"
   },
   "scripts": {
-    "notAllowed": "Warden ou le nœud a refusé le script. Les scripts nécessitent la permission Script, le paramètre scripting.enabled de Warden et le paramètre Resp.Scripting.AllowOnCommandInterface du nœud."
+    "notAllowed": "Warden ou le contrôleur a refusé le script. Les scripts nécessitent la permission Script, le paramètre scripting.enabled de Warden et le paramètre Resp.Scripting.AllowOnCommandInterface du contrôleur."
   },
   "setup": {
     "progress": "Progression de la configuration",
@@ -930,7 +930,7 @@
       "tenant": "Tout le reste est créé dans ce locataire.",
       "user": "Une personne qui se connecte à Warden et possède des identifiants. Faites-en un administrateur du locataire pour qu'elle puisse le gérer.",
       "credential": "Une clé d'accès et une clé secrète que les applications utilisent pour appeler PepperX via Warden. La clé secrète n'est affichée qu'une fois.",
-      "container": "Un conteneur contient des objets. Il est créé sur un nœud PepperX via le plan de données de Warden.",
+      "container": "Un conteneur contient des objets. Il est créé dans PepperX via le plan de données de Warden.",
       "done": "Voici ce que l'assistant a créé. Les étapes ignorées peuvent être faites depuis leurs pages à tout moment."
     },
     "tenantNew": "Créer un nouveau locataire",
@@ -977,31 +977,31 @@
     "tabs": "Une entrée de la barre latérale peut contenir plusieurs pages. Elles apparaissent sous forme d'onglets en haut de la page, chacune avec sa propre adresse : le bouton Précédent et les favoris fonctionnent. Vous ne voyez que les onglets que votre rôle peut utiliser."
   },
   "backups": {
-    "notSupportedTitle": "Ce nœud ne conserve pas de sauvegardes",
-    "notSupportedMessage": "Le nœud a répondu ci-dessus via Warden. Un nœud en mode Memory ne conserve aucun extent : il ne peut ni créer, ni lister, ni restaurer de sauvegardes. Les sauvegardes demandent un nœud en mode Durable."
+    "notSupportedTitle": "Ce contrôleur ne conserve pas de sauvegardes",
+    "notSupportedMessage": "Le contrôleur a répondu ci-dessus via Warden. Un contrôleur en mode Memory ne conserve aucun extent : il ne peut ni créer, ni lister, ni restaurer de sauvegardes. Les sauvegardes demandent un contrôleur en mode Durable."
   },
   "analytics": {
-    "tenantNote": "Analyses des seuls conteneurs de ce locataire. Warden demande au nœud les conteneurs dont vous pouvez lire les analyses : aucun trafic d'un autre locataire n'est compté. Le nœud conserve les chiffres par conteneur par protocole, pas par opération ni par statut ; les graphiques qui en ont besoin n'interrogent pas le nœud et indiquent pourquoi. Les vues de tout le nœud (connexions, téléversements, capacité, inventaire, espace de clés et historique des requêtes du nœud) sont réservées aux administrateurs système.",
-    "systemNote": "Les vues trafic, latence, erreurs et points chauds montrent le locataire choisi dans la barre supérieure, restreint par Warden comme pour ses propres utilisateurs. Connexions, téléversements, capacité, inventaire, espace de clés et historique des requêtes sont les vues du nœud lui-même et couvrent tous les locataires, avec les conteneurs désignés par leur nom de backend."
+    "tenantNote": "Analyses des seuls conteneurs de ce locataire. Warden demande au contrôleur les conteneurs dont vous pouvez lire les analyses : aucun trafic d'un autre locataire n'est compté. Le contrôleur conserve les chiffres par conteneur par protocole, pas par opération ni par statut ; les graphiques qui en ont besoin n'interrogent pas le contrôleur et indiquent pourquoi. Les vues de tout PepperX (connexions, téléversements, capacité, inventaire, espace de clés et historique des requêtes) sont réservées aux administrateurs système.",
+    "systemNote": "Les vues trafic, latence, erreurs et points chauds montrent le locataire choisi dans la barre supérieure, restreint par Warden comme pour ses propres utilisateurs. Connexions, téléversements, capacité, inventaire, espace de clés et historique des requêtes sont des vues de tout PepperX et couvrent tous les locataires, avec les conteneurs désignés par leur nom de backend."
   },
   "nodePages": {
     "answeredBy": "{{name}} {{version}} en mode {{mode}}, via le plan de données Warden à {{url}}.",
-    "clientsNote": "Les écouteurs ci-dessous sont ceux du nœud lui-même, tels qu'il les déclare. Dans un déploiement Warden, les nœuds ne publient aucun port : les clients se connectent aux ports du plan de données de Warden et s'authentifient avec un identifiant Warden (une clé d'accès et son secret, ou un jeton de session). Les exemples REST utilisent déjà le plan de données de Warden.",
-    "settingsNote": "Voici les paramètres du nœud PepperX, lus et enregistrés via les routes d'administration que Warden transmet aux administrateurs système. Une modification prend effet au redémarrage du nœud. Les paramètres de Warden lui-même sont ailleurs :",
+    "clientsNote": "Les écouteurs ci-dessous sont ceux du contrôleur lui-même, tels qu'il les déclare. Dans un déploiement Warden, les contrôleurs ne publient aucun port : les clients se connectent aux ports du plan de données de Warden et s'authentifient avec un identifiant Warden (une clé d'accès et son secret, ou un jeton de session). Les exemples REST utilisent déjà le plan de données de Warden.",
+    "settingsNote": "Voici les paramètres du contrôleur PepperX, lus et enregistrés via les routes d'administration que Warden transmet aux administrateurs système. Une modification prend effet au redémarrage du contrôleur. Les paramètres de Warden lui-même sont ailleurs :",
     "wardenSettingsLink": "Paramètres de Warden",
     "clusterNote": "Les contrôleurs et les nœuds de stockage derrière Warden, tous locataires confondus. Pour arrêter le trafic des clients vers un contrôleur, utilisez la page Proxy :",
     "storageNote": "Le stockage est partagé par tous les locataires. Toute modification faite ici les concerne tous.",
     "proxyLink": "Proxy"
   },
   "capacity": {
-    "nodeNote": "Ces chiffres sont ceux de tout le nœud, tous locataires confondus, et désignent les conteneurs par leur nom de backend (wx-). La vue Locataire montre ce que Warden compte pour le locataire choisi dans la barre supérieure.",
+    "nodeNote": "Ces chiffres couvrent tout PepperX, tous locataires confondus, et désignent les conteneurs par leur nom de backend (wx-). La vue Locataire montre ce que Warden compte pour le locataire choisi dans la barre supérieure.",
     "tenantSubtitle": "Ce que Warden peut compter pour {{tenant}} : ses conteneurs et les objets de chacun.",
     "objectsIncomplete": "Compté seulement jusqu'à {{count}} conteneurs, ou un comptage a échoué",
     "noTenantBytes": "Non communiqué par locataire",
-    "byContainerHelp": "Les nombres d'objets viennent du plan de données, conteneur par conteneur. Le nœud ne communique les tailles que pour tout le nœud : les tailles affichent -.",
+    "byContainerHelp": "Les nombres d'objets viennent du plan de données, conteneur par conteneur. PepperX ne communique les tailles que pour tous les conteneurs ensemble : les tailles affichent -.",
     "containersLimited": "{{shown}} conteneurs affichés sur {{total}}.",
     "views": {
-      "node": "Nœud",
+      "node": "PepperX",
       "tenant": "Locataire"
     }
   },

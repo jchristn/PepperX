@@ -12,6 +12,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import KeepFocusButton from './KeepFocusButton.jsx';
 import Modal from './Modal.jsx';
 
 export default function ConfirmModal({
@@ -76,15 +77,14 @@ export default function ConfirmModal({
           <button ref={cancelRef} type="button" className="button-secondary" onClick={onCancel} disabled={busy}>
             {cancelLabel || t('common.cancel')}
           </button>
-          <button
-            type="button"
+          <KeepFocusButton
             className={danger ? 'button-danger' : 'button-primary'}
             onClick={handleConfirm}
             disabled={!satisfied || busy}
             aria-describedby={describedBy}
           >
             {busy ? t('common.loading') : confirmLabel || t('common.confirm')}
-          </button>
+          </KeepFocusButton>
         </>
       }
     >

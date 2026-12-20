@@ -230,7 +230,8 @@ textarea:focus {
 input:disabled,
 select:disabled,
 textarea:disabled,
-button:disabled {
+button:disabled,
+button.is-held {
   opacity: 0.55;
   cursor: not-allowed;
 }

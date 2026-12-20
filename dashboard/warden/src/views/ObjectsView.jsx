@@ -37,6 +37,7 @@ import TableFrame from '@components/TableFrame.jsx';
 import EmptyState, { ErrorBanner } from '@components/EmptyState.jsx';
 import { ChipInput, Field, FilterActions, FilterGrid, TagEditor, cleanTags } from '@components/FilterBar.jsx';
 import { ContainerIcon, PlusIcon, UploadIcon } from '@components/Icons.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
 import { ObjectVersionsModal, VersionListing, useVersionPermissions, versionHistoryGate } from '@components/Versioning.jsx';
 import { isVersioned } from '@utils/api.js';
@@ -712,9 +713,9 @@ function UploadModal({ open, container, onClose, onUploaded }) {
           <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
             {t('common.cancel')}
           </button>
-          <button type="button" className="button-primary" onClick={submit} disabled={busy || !key.trim()}>
+          <KeepFocusButton className="button-primary" onClick={submit} disabled={busy || !key.trim()}>
             {busy ? t('common.loading') : t('objects.upload')}
-          </button>
+          </KeepFocusButton>
         </>
       }
     >

@@ -23,7 +23,7 @@ import { FillMeter, StateBadge, When } from '@components/storage/Meters.jsx';
 import StorageActionDialog, { actionItems, freeBytesElsewhere } from '@components/storage/StorageActionDialog.jsx';
 import StoragePage, { CardFailed } from '@components/storage/StoragePage.jsx';
 import { allNodes, openJobs, orElse, part } from '@components/storage/loaders.js';
-import { NODE_STATES, TONES, extentsMissing, fillPercent, isOpenJob, nodeActions, nodeLabels, plainAddress, usedBytes, wireText } from '@utils/storage.js';
+import { NODE_STATES, TONES, bytesToMove, extentsMissing, fillPercent, isOpenJob, nodeActions, nodeLabels, plainAddress, usedBytes, wireText } from '@utils/storage.js';
 import { storageShape } from '@utils/storageShape.js';
 import { MISSING_VALUE } from '../i18n/formatters.js';
 
@@ -46,7 +46,7 @@ export function nodeStateNote(t, formatters, node, jobs) {
     if (repair) return t('cluster.repairing', { percent: formatters.percent(Math.floor(repair.Progress) / 100, 0) });
     if (startsIn > 0) return t('cluster.repairIn', { duration: formatters.approximate(startsIn) });
   }
-  if (node.State === 'Draining') return t('cluster.leftToMove', { bytes: formatters.bytes(node.UsedBytes) });
+  if (node.State === 'Draining') return t('cluster.leftToMove', { bytes: formatters.bytes(bytesToMove(node, jobs)) });
   return null;
 }
 

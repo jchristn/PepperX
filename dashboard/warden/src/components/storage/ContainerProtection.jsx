@@ -173,7 +173,7 @@ export default function ProtectionFields({ idPrefix, choices, draft, onChange, p
         id={`${idPrefix}-policy-choice`}
         label={t('containers.policy')}
         error={error}
-        hint={chosen ? `${policySurvives(t, chosen)} ${t('storage.policies.usesSpace', { factor: Math.round(spaceFactor(chosen) * 100) / 100 })}` : null}
+        hint={chosen ? `${policySurvives(t, chosen)} ${t('storage.policies.usesSpace', { count: Math.round(spaceFactor(chosen) * 100) / 100 })}` : null}
       >
         <select id={`${idPrefix}-policy-choice`} value={draft.PolicyId ?? ''} onChange={(event) => set('PolicyId', event.target.value || null)}>
           <option value="">

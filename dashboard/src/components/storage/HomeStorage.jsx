@@ -13,6 +13,9 @@ import { allControllers, allNodes, allVolumes, openJobs, orElse } from './loader
 
 const PATHS = { overview: '/storage/overview', jobs: '/storage/jobs?state=Failed', cluster: '/cluster', full: `/storage/volumes?minFill=${FILL_WARNING}`, volumes: '/storage/volumes' };
 
+/** The most storage nodes that the banner names; beyond that it counts them. */
+const MAX_NAMED = 3;
+
 /** Everything that Home shows about storage, or null from a controller without these routes. Each part may be missing. */
 export async function loadStorageGlance(client) {
   if (!client?.storageHealth) return null;
@@ -73,10 +76,11 @@ export function StorageBanner({ glance }) {
   if (!kind) return null;
   const extents = glance.health.Extents;
   const down = glance.nodes.filter((node) => node.State === 'Down');
+  const labels = nodeLabels(glance.nodes);
   const message = {
     Unavailable: () => <UnavailableText extents={extents} />,
     AtRisk: () => t('storage.verdictText.AtRisk', { count: extents.AtRisk, bytes: formatters.bytes(extents.AtRiskBytes) }),
-    NodesDown: () => (down.length === 1 ? t('home.bannerNodeDown', { host: nodeLabels(glance.nodes).get(down[0].Id) }) : t('home.bannerNodesDown', { count: down.length })),
+    NodesDown: () => (down.length === 1 ? t('home.bannerNodeDown', { host: labels.get(down[0].Id) }) : t('home.bannerNodesDown', { count: down.length })),
   }[kind]();
   const repairJob = glance.jobs.filter((job) => job.Kind === 'Repair').sort((a, b) => b.TotalBytes - a.TotalBytes)[0] ?? null;
   return (
@@ -85,6 +89,9 @@ export function StorageBanner({ glance }) {
       <div className="verdict-body">
         {kind === 'NodesDown' ? null : <strong>{t(`storage.verdict.${kind}`)}</strong>}
         {kind === 'Unavailable' ? message : <p>{message}</p>}
+        {kind === 'NodesDown' || down.length === 0 ? null : (
+          <p>{down.length <= MAX_NAMED ? down.map((node) => t('storage.node.hostDown', { host: labels.get(node.Id) })).join(' ') : t('home.bannerNodesDown', { count: down.length })}</p>
+        )}
         <RepairLine health={glance.health} controllers={glance.controllers} repairJob={repairJob} />
         <Link to={PATHS.overview}>{t('home.bannerOpen')}</Link>
       </div>

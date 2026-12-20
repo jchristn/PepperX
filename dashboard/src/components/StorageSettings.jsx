@@ -22,6 +22,7 @@ import { Card } from './PageHeader.jsx';
 import { Field } from './FilterBar.jsx';
 import { Badge } from './Badges.jsx';
 import ConfirmModal from './ConfirmModal.jsx';
+import KeepFocusButton from './KeepFocusButton.jsx';
 
 /** Checkboxes for the keyspace-notification flags, composing and parsing the flag string. */
 export function NotifyFlagsEditor({ value, onChange }) {
@@ -145,9 +146,9 @@ export default function StorageSettings({ settings, onSaved }) {
       title={t('settings.storageSection')}
       help={t('settings.storageSectionHint')}
       actions={
-        <button type="button" className="button-primary" onClick={save} disabled={saving || !changed}>
+        <KeepFocusButton className="button-primary" onClick={save} disabled={saving || !changed}>
           {saving ? t('common.loading') : t('common.save')}
-        </button>
+        </KeepFocusButton>
       }
     >
       <div className="settings-form">

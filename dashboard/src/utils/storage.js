@@ -47,17 +47,20 @@ export function usedBytes(nodes) {
 
 /**
  * What each storage node is called, by ID: its host name. Where several share one (containers on one machine), the
- * host of its failure domain if that tells them apart, and the address otherwise.
+ * host of its failure domain if that tells them apart, and the address otherwise. Retired ones do not count, so that a
+ * new storage node with the name of a retired one does not rename either.
  */
 export function nodeLabels(nodes = []) {
   const count = (values) => values.reduce((map, value) => map.set(value, (map.get(value) ?? 0) + 1), new Map());
-  const hosts = count(nodes.map((node) => node.Hostname));
-  const domains = count(nodes.map((node) => node.FailureDomain?.Host));
+  const inUse = nodes.filter((node) => node.State !== 'Retired');
+  const hosts = count(inUse.map((node) => node.Hostname));
+  const domains = count(inUse.map((node) => node.FailureDomain?.Host));
+  const isUnique = (counts, value) => (counts.get(value) ?? 0) <= 1;
   return new Map(
     nodes.map((node) => {
       const domain = node.FailureDomain?.Host;
-      if (node.Hostname && hosts.get(node.Hostname) === 1) return [node.Id, node.Hostname];
-      if (domain && domains.get(domain) === 1) return [node.Id, domain];
+      if (node.Hostname && isUnique(hosts, node.Hostname)) return [node.Id, node.Hostname];
+      if (domain && isUnique(domains, domain)) return [node.Id, domain];
       const address = plainAddress(node.Address);
       return [node.Id, node.Hostname ? (address ? `${node.Hostname} (${address})` : node.Hostname) : address || node.Id];
     }),
@@ -104,6 +107,15 @@ export function jobStateText(t, job) {
 
 export function isOpenJob(job) {
   return job?.State === 'Queued' || job?.State === 'Running';
+}
+
+/**
+ * Bytes that a drain still has to move. They come from the drain's job, so that every page says the same; the bytes of
+ * the record, which the storage node reports now and then, serve until the job has counted.
+ */
+export function bytesToMove(record, jobs = []) {
+  const job = jobs.find((entry) => entry.Id === record.DrainJobId) ?? jobs.find((entry) => entry.Kind === 'Drain' && isOpenJob(entry) && (entry.VolumeId ?? entry.StorageNodeId) === record.Id);
+  return job?.TotalBytes > 0 ? Math.max(0, job.TotalBytes - (job.CompletedBytes ?? 0)) : record.UsedBytes;
 }
 
 // ---------------------------------------------------------------- reasons

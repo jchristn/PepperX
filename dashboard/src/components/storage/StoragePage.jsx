@@ -15,7 +15,11 @@ import { isMissingRouteError } from '@utils/api.js';
 import AutoRefresh from '@components/AutoRefresh.jsx';
 import EmptyState, { ErrorBanner, LoadingState } from '@components/EmptyState.jsx';
 import { AlertIcon, CapacityIcon, InfoIcon, RefreshIcon } from '@components/Icons.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import PageHeader from '@components/PageHeader.jsx';
+
+/** ID of the page title, which takes the focus when the button that had it is gone. */
+export const PAGE_TITLE = 'storage-page-title';
 
 /** Why a page cannot show anything, as an empty state, or null. */
 function Blocked({ error }) {
@@ -48,6 +52,7 @@ export default function StoragePage({
     <div className="page storage-page">
       <PageHeader
         title={title}
+        titleId={PAGE_TITLE}
         subtitle={subtitle}
         breadcrumb={breadcrumb}
         actions={
@@ -55,10 +60,10 @@ export default function StoragePage({
             <>
               {actions}
               <AutoRefresh onRefresh={() => (paused || busy ? undefined : reload())} storageKey={storageKey} defaultSeconds={15} busy={loading} />
-              <button type="button" className="button-secondary" onClick={() => void reload()} disabled={loading}>
+              <KeepFocusButton className="button-secondary" onClick={() => void reload()} disabled={loading}>
                 <RefreshIcon size={16} />
                 {t('common.refresh')}
-              </button>
+              </KeepFocusButton>
             </>
           )
         }

@@ -12,7 +12,8 @@ export default function PageHeader({ title, subtitle = null, actions = null, bre
     <header className="page-header">
       <div className="page-header-text">
         {breadcrumb ? <div className="page-breadcrumb">{breadcrumb}</div> : null}
-        <h1 className="page-title" id={titleId}>{title}</h1>
+        {/* With an ID the title can take the focus, for when the button that had it is gone. */}
+        <h1 className="page-title" id={titleId} tabIndex={titleId ? -1 : undefined}>{title}</h1>
         {subtitle ? <p className="page-subtitle">{subtitle}</p> : null}
       </div>
       {actions ? <div className="page-header-actions">{actions}</div> : null}

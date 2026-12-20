@@ -22,6 +22,7 @@ import { CopyableId } from '@components/CopyButton.jsx';
 import { Field } from '@components/FilterBar.jsx';
 import { Badge } from '@components/Badges.jsx';
 import { CapacityIcon, PlusIcon, RefreshIcon } from '@components/Icons.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import { MISSING_VALUE } from '../i18n/formatters.js';
 
 /** How often a background backup's progress is re-read. */
@@ -423,9 +424,9 @@ function CreateBackupModal({ open, containers, onClose, onCreated }) {
             <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
               {t('common.cancel')}
             </button>
-            <button type="button" className="button-primary" onClick={() => void submit()} disabled={busy || (!nodeBackups && !chosen)}>
+            <KeepFocusButton className="button-primary" onClick={() => void submit()} disabled={busy || (!nodeBackups && !chosen)}>
               {busy ? t('backups.creating') : t('backups.create')}
-            </button>
+            </KeepFocusButton>
           </>
         )
       }
@@ -604,9 +605,9 @@ function RestoreModal({ backup, containers, onClose, onRestored }) {
             <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
               {t('common.cancel')}
             </button>
-            <button type="button" className={clearTarget ? 'button-danger' : 'button-primary'} onClick={() => void submit()} disabled={busy || !confirmed}>
+            <KeepFocusButton className={clearTarget ? 'button-danger' : 'button-primary'} onClick={() => void submit()} disabled={busy || !confirmed}>
               {busy ? t('backups.restoring') : t('backups.restore')}
-            </button>
+            </KeepFocusButton>
           </>
         )
       }

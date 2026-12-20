@@ -384,7 +384,7 @@ describe('chart kit', () => {
     expect(view.getByRole('link', { name: 'Open Analytics settings' })).toHaveAttribute('href', '/node/settings#analytics-settings');
     view.unmount();
     view = frame({ unavailable: true });
-    expect(view.getByText('Not available on this node')).toBeInTheDocument();
+    expect(view.getByText('Not available on this controller')).toBeInTheDocument();
     view.unmount();
     view = frame({}, { notApplicable: true });
     expect(view.getByText('Not applicable')).toBeInTheDocument();
@@ -481,11 +481,11 @@ describe('mode-specific panels', () => {
 
   it('offers the node filter only in Durable mode', async () => {
     const durable = renderApp('/analytics/protocols', { mode: 'Durable' });
-    expect(await screen.findByLabelText('Node')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Controller')).toBeInTheDocument();
     durable.unmount();
     renderApp('/analytics/protocols', { mode: 'Memory' });
     await screen.findByLabelText('Protocol');
-    expect(screen.queryByLabelText('Node')).toBeNull();
+    expect(screen.queryByLabelText('Controller')).toBeNull();
   });
 });
 
@@ -527,7 +527,7 @@ describe('filters and row clicks', () => {
 describe('availability', () => {
   it('shows the not-available state, not a crash, when the node answers 404 for analytics routes', async () => {
     renderApp('/analytics/latency', { analytics: () => ({ status: 404, json: { Error: 'NotFound', Message: 'No matching route.' } }) });
-    expect((await screen.findAllByText('Not available on this node')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('Not available on this controller')).length).toBeGreaterThan(0);
     expect(screen.getByLabelText('View')).toHaveValue('latency');
   });
 

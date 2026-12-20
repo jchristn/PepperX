@@ -12,7 +12,7 @@ import { Card } from '@components/PageHeader.jsx';
 import StorageActionDialog, { freeBytesElsewhere } from '@components/storage/StorageActionDialog.jsx';
 import StoragePage from '@components/storage/StoragePage.jsx';
 import VolumesTable from '@components/storage/VolumesTable.jsx';
-import { allNodes, allVolumes, byId } from '@components/storage/loaders.js';
+import { allNodes, allVolumes, byId, openJobs, orElse } from '@components/storage/loaders.js';
 import { VOLUME_HEALTH, VOLUME_STATES, nodeLabels } from '@utils/storage.js';
 import { focusIfLost } from './ClusterView.jsx';
 
@@ -33,12 +33,13 @@ export default function VolumesView() {
   const live = useLive(
     async () => {
       const { state, health, node, minFill } = list.filters;
-      const [page, nodes, volumes] = await Promise.all([
+      const [page, nodes, volumes, jobs] = await Promise.all([
         client.storageVolumes({ ...list.query, fullestFirst: true, state, health, storageNodeId: node, minFillPercent: minFill }),
         allNodes(client),
         allVolumes(client),
+        orElse(openJobs(client), []),
       ]);
-      return { page, nodes, volumes };
+      return { page, nodes, volumes, jobs };
     },
     [client, list.pageKey, list.filterKey],
     { paused, isBusy: (data) => data.volumes.some((volume) => volume.State === 'Draining') },
@@ -94,6 +95,7 @@ export default function VolumesView() {
           nodes={nodesById}
           hostOf={(id) => labels.get(id) ?? id}
           volumeCount={volumes.length}
+          jobs={live.data?.jobs}
           readOnly={mode === 'Memory'}
           onAction={(action, record) =>
             setTarget({ action, kind: 'volumes', record, node: nodesById.get(record.StorageNodeId), freeElsewhere: freeBytesElsewhere(volumes, record.Id) })

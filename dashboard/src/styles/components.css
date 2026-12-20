@@ -1636,13 +1636,21 @@ a.observability-open {
 
 .toast-host {
   position: fixed;
-  bottom: var(--spacing-lg);
-  inset-inline-end: var(--spacing-lg);
+  top: var(--spacing-sm);
+  left: 50%;
   z-index: 300;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-sm);
-  max-width: 400px;
+  width: max-content;
+  max-width: min(400px, calc(100vw - 2 * var(--spacing-sm)));
+  transform: translateX(-50%);
+  /* What is behind a message stays usable while it shows. */
+  pointer-events: none;
+}
+
+.toast .button-icon {
+  pointer-events: auto;
 }
 
 .toast {
@@ -2056,6 +2064,16 @@ a.observability-open {
   .page-header,
   .card-header {
     flex-direction: column;
+  }
+
+  .page-header-actions {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  /* Full-width buttons, the confirming one on top. */
+  .modal-footer {
+    flex-direction: column-reverse;
   }
 
   .topbar {
@@ -3569,6 +3587,21 @@ mark {
 
   .node-cards .node-capacity {
     order: -1;
+  }
+
+  /* The state stands beside the name without scrolling, so long IDs and addresses break here. */
+  .storage-page .data-table .copyable-id code,
+  .storage-page .data-table .cell-secondary {
+    display: inline-block;
+    min-width: 12ch;
+    max-width: 16ch;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .storage-page .data-table .volume-path {
+    min-width: 12ch;
+    max-width: 18ch;
   }
 }
 

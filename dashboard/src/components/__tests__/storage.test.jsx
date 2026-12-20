@@ -25,6 +25,7 @@ import {
   VOLUME_HEALTH,
   VOLUME_STATES,
   availableDomains,
+  bytesToMove,
   draftPolicy,
   isReshaped,
   isWeaker,
@@ -45,14 +46,17 @@ import {
 } from '../../utils/storage.js';
 import DistributedStorageSettings from '../DistributedStorageSettings.jsx';
 import ActionMenu from '../ActionMenu.jsx';
-import { homeBanner, storageAttention } from '../storage/HomeStorage.jsx';
+import { StorageBanner, homeBanner, storageAttention } from '../storage/HomeStorage.jsx';
+import JobDialog from '../storage/JobDialog.jsx';
 import PolicyDialog from '../storage/PolicyDialog.jsx';
 import StorageActionDialog from '../storage/StorageActionDialog.jsx';
 import UnknownFilesDialog from '../storage/UnknownFilesDialog.jsx';
 import Verdict from '../storage/Verdict.jsx';
 import ClusterView from '../../views/ClusterView.jsx';
 import PoliciesView from '../../views/PoliciesView.jsx';
+import StorageNodeView from '../../views/StorageNodeView.jsx';
 import StorageOverviewView from '../../views/StorageOverviewView.jsx';
+import VolumesView from '../../views/VolumesView.jsx';
 
 const t = (...args) => i18n.t(...args);
 
@@ -144,6 +148,13 @@ describe('names', () => {
     const shared = (domain, address) => node(domain, { Hostname: 'box', Address: address, FailureDomain: { Host: domain } });
     expect([...nodeLabels([shared('a', 'http://x:1'), shared('b', 'http://x:2')]).values()]).toEqual(['a', 'b']);
     expect([...nodeLabels([shared('a', 'http://x:1'), { ...shared('a', 'http://x:2'), Id: 'stn_2' }]).values()]).toEqual(['box (x:1)', 'box (x:2)']);
+  });
+
+  it('does not count retired storage nodes, so a successor takes the name without renaming either', () => {
+    const on = (id, fields) => node('host-c2', { Id: id, Hostname: 'box', Address: `http://x:${id}`, ...fields });
+    const others = node('a', { Hostname: 'box' });
+    expect(nodeLabels([others, on('1'), on('2', { State: 'Retired' })]).get('1')).toBe('host-c2');
+    expect(nodeLabels([others, on('1'), on('2', { State: 'Retired' })]).get('2')).toBe('host-c2');
   });
 
   it('names a job by what it does and to what', () => {
@@ -258,6 +269,12 @@ describe('Home', () => {
     expect(homeBanner(glance({ health: health({ Status: 'Unavailable', Extents: { ...health().Extents, Unavailable: 1 } }) }))).toBe('Unavailable');
   });
 
+  it('names the storage nodes that are down beside the verdict', () => {
+    const lost = health({ Status: 'Unavailable', Extents: { ...health().Extents, Unavailable: 1 } });
+    renderWith(fakeClient(), <StorageBanner glance={glance({ health: lost })} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('b is down.');
+  });
+
   it('lists what needs attention with a link, without repeating the banner', () => {
     const degraded = health({ Status: 'Degraded', Extents: { ...health().Extents, Degraded: 1 } });
     expect(storageAttention(t, formatters, glance({ health: degraded, failedJobs: 2 })).map((item) => item.to)).toEqual(['/storage/jobs?state=Failed']);
@@ -342,6 +359,15 @@ describe('drain and retire', () => {
     expect(notify).toHaveBeenCalledWith('a has been retired.', 'success');
   });
 
+  it('says that repair starts now only while it has not started', () => {
+    const down = (fields) => ({ action: 'retire', kind: 'nodes', toRepair: 18, record: node('a', { State: 'Down', ...fields }) });
+    dialog(fakeClient(), down());
+    expect(screen.getByRole('dialog')).toHaveTextContent('18 extents. Repair starts now instead of waiting.');
+    cleanup();
+    dialog(fakeClient(), down({ RepairStartedUtc: '2026-12-19T10:00:00Z' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('18 extents. Repair has already started');
+  });
+
   it('retires a drained storage node without typing', () => {
     dialog(fakeClient(), { action: 'retire', kind: 'nodes', record: node('a', { State: 'Drained' }) });
     expect(screen.queryByRole('textbox')).toBeNull();
@@ -397,7 +423,64 @@ describe('files without a record', () => {
   });
 });
 
+describe('files without a record, while they load', () => {
+  const open = (overrides) => renderWith(fakeClient(overrides), <UnknownFilesDialog open nodes={[node('a')]} volumes={new Map()} labelOf={(id) => id} onClose={vi.fn()} onStarted={vi.fn()} />);
+
+  it('says that it looks for files, and no number, until the first answer is there', async () => {
+    let answer;
+    open({ orphanShards: vi.fn(() => new Promise((resolve) => { answer = resolve; })), purgeOrphans: vi.fn().mockRejectedValue(refusal('DataLossConfirmationRequired', { Files: 3, Bytes: 3072 })) });
+    expect(screen.getByText('Looking for files…')).toBeInTheDocument();
+    expect(screen.queryByText(/files match/)).toBeNull();
+    expect(screen.queryByText('None')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Delete files' })).toBeDisabled();
+    await waitFor(() => expect(answer).toBeTruthy());
+    answer(page([]));
+    expect(await screen.findByText(/3 files \(3 KiB\)/)).toBeInTheDocument();
+  });
+
+  it('does not delete with another age than the one whose files are shown', async () => {
+    const purgeOrphans = vi.fn().mockRejectedValue(refusal('DataLossConfirmationRequired', { Files: 3, Bytes: 3072 }));
+    open({ purgeOrphans });
+    fireEvent.change(await screen.findByLabelText('Type delete to confirm'), { target: { value: 'delete' } });
+    const button = screen.getByRole('button', { name: 'Delete files' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '72' } });
+    expect(button).toBeDisabled();
+    expect(screen.getByText('Looking for files…')).toBeInTheDocument();
+    await waitFor(() => expect(button).toBeEnabled());
+  });
+});
+
 describe('pages', () => {
+  it('does not call a volume healthy while its storage node is down', async () => {
+    const volume = { Id: 'vol_1', StorageNodeId: 'stn_a', Path: '/data', State: 'Active', Health: 'Healthy', TotalBytes: 1000, UsedBytes: 100, FreeBytes: 900, ErrorCount: 0 };
+    renderWith(fakeClient({ nodes: [node('a', { State: 'Down' })], storageVolumes: vi.fn(async () => page([volume])) }), <VolumesView />);
+    const row = (await screen.findByText('/data')).closest('tr');
+    expect(within(row).getByText('Storage node down')).toBeInTheDocument();
+    expect(within(row).queryByText('Healthy')).toBeNull();
+  });
+
+  it('counts what a drain has left from its job, and from the record until there is one', () => {
+    const draining = node('a', { State: 'Draining', DrainJobId: 'job_1', UsedBytes: 400 });
+    expect(bytesToMove(draining)).toBe(400);
+    expect(bytesToMove(draining, [{ Id: 'job_1', Kind: 'Drain', State: 'Running', TotalBytes: 0 }])).toBe(400);
+    expect(bytesToMove(draining, [{ Id: 'job_1', Kind: 'Drain', State: 'Running', TotalBytes: 300, CompletedBytes: 300 }])).toBe(0);
+  });
+
+  it('offers Retire first on a drained storage node', async () => {
+    const drained = node('a', { State: 'Drained' });
+    renderWith(fakeClient({ nodes: [drained, node('b')], storageNode: vi.fn(async () => drained) }), <StorageNodeView />);
+    expect(await screen.findByRole('button', { name: 'Retire' })).toHaveClass('button-danger');
+    expect(screen.queryByRole('button', { name: 'Return to service' })).toBeNull();
+  });
+
+  it('tells two controllers on one machine apart in a job', async () => {
+    const job = { Id: 'job_1', Kind: 'OrphanPurge', State: 'Completed', NodeId: 'nod_2', Progress: 100, TotalExtents: 0, FailedExtents: 0, Attempts: 1 };
+    renderWith(fakeClient({ storageJob: vi.fn(async () => job) }), <JobDialog id="job_1" names={{}} controllers={new Map([['nod_2', { Hostname: 'box' }]])} onClose={vi.fn()} onJson={vi.fn()} onChanged={vi.fn()} />);
+    expect(await screen.findByText('nod_2')).toBeInTheDocument();
+    expect(screen.getByText('box')).toBeInTheDocument();
+  });
+
   it('shows a storage node that is down on the overview', async () => {
     const nodes = [node('a'), node('b'), node('c', { State: 'Down' })];
     const degraded = health({ Status: 'Degraded', StorageNodes: { Total: 3, Healthy: 2, Suspect: 0, Down: 1, Draining: 0 }, Extents: { ...health().Extents, Degraded: 5, DegradedBytes: 500 } });

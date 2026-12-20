@@ -14,6 +14,7 @@ import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import AutoRefresh from '@components/AutoRefresh.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import Modal from '@components/Modal.jsx';
 import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
 import { ErrorBanner, LoadingState } from '@components/EmptyState.jsx';
@@ -233,14 +234,13 @@ export default function CapacityView() {
             <button type="button" className="button-secondary" onClick={() => setRehydrateOpen(false)} disabled={running}>
               {t('common.cancel')}
             </button>
-            <button
-              type="button"
+            <KeepFocusButton
               className={mode === 'Verify' ? 'button-primary' : 'button-danger'}
               onClick={() => (mode === 'Verify' ? void runRehydration() : setConfirmOpen(true))}
               disabled={running || isRebuildOff}
             >
               {running ? t('capacity.rehydrateRunning') : t('capacity.rehydrate')}
-            </button>
+            </KeepFocusButton>
           </>
         }
       >

@@ -91,7 +91,7 @@ export default function JobDialog({ id, names, controllers, onClose, onJson, onC
   const name = job ? jobName(t, job, names) : t('storage.jobs.job');
   const actions = job ? jobActions(job) : null;
   const left = job && isOpenJob(job) ? timeLeft(job) : null;
-  const runBy = job?.NodeId ? controllers.get(job.NodeId)?.Hostname || job.NodeId : null;
+  const runByHost = controllers.get(job?.NodeId)?.Hostname;
   const reason = job ? jobReason(t, job) : null;
 
   const retry = async () => {
@@ -174,10 +174,14 @@ export default function JobDialog({ id, names, controllers, onClose, onJson, onC
                   <dd>{t('storage.jobs.nextAttempt', { when: formatters.relative(job.NextAttemptUtc) })}</dd>
                 </>
               ) : null}
-              {runBy ? (
+              {job.NodeId ? (
                 <>
                   <dt>{t('storage.jobs.runBy')}</dt>
-                  <dd>{runBy}</dd>
+                  <dd className="badge-row">
+                    {runByHost ? <span>{runByHost}</span> : null}
+                    {/* Two controllers on one machine have the same host name. */}
+                    <CopyableId value={job.NodeId} />
+                  </dd>
                 </>
               ) : null}
               <dt>{t('storage.jobs.attempts')}</dt>

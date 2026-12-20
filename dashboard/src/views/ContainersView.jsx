@@ -22,6 +22,7 @@ import { ErrorBanner } from '@components/EmptyState.jsx';
 import { JsonViewerModal } from '@components/JsonViewer.jsx';
 import { Field, TagEditor, cleanTags } from '@components/FilterBar.jsx';
 import { PlusIcon } from '@components/Icons.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import { UploadChecksum } from '@components/ObjectAttributes.jsx';
 import { ContainerVersioningSection, VersioningBadge } from '@components/Versioning.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
@@ -559,6 +560,7 @@ export default function ContainersView() {
       style: { width: '48px' },
       render: (item) => (
         <ActionMenu
+          label={t('containers.actionsFor', { name: item.Name })}
           items={[
             { key: 'view', label: t('common.view'), onClick: () => openDetail(item, 'view') },
             { key: 'edit', label: t('common.edit'), onClick: () => openDetail(item, 'edit') },
@@ -641,9 +643,9 @@ export default function ContainersView() {
             <button type="button" className="button-secondary" onClick={() => setCreateOpen(false)} disabled={saving}>
               {t('common.cancel')}
             </button>
-            <button type="button" className="button-primary" onClick={submitCreate} disabled={saving}>
+            <KeepFocusButton className="button-primary" onClick={submitCreate} disabled={saving}>
               {t('common.create')}
-            </button>
+            </KeepFocusButton>
           </>
         }
       >
@@ -1043,9 +1045,9 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
             <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
               {t('common.cancel')}
             </button>
-            <button type="button" className="button-primary" onClick={submit} disabled={busy}>
+            <KeepFocusButton className="button-primary" onClick={submit} disabled={busy}>
               {t('common.save')}
-            </button>
+            </KeepFocusButton>
           </>
         ) : (
           <button type="button" className="button-secondary" onClick={onClose}>

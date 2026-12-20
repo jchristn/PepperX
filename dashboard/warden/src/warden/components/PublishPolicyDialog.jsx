@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { LoadingState } from '@components/EmptyState.jsx';
 import { Field } from '@components/FilterBar.jsx';
 import { ChevronLeftIcon, ChevronRightIcon } from '@components/Icons.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import Modal from '@components/Modal.jsx';
 import { DialogBanner } from '@components/storage/StorageActionDialog.jsx';
 import { useApp } from '@context/AppContext.jsx';
@@ -247,9 +248,9 @@ export default function PublishPolicyDialog({ policy, onClose, onSaved }) {
           <button type="button" className="button-secondary" onClick={onClose} disabled={saving}>
             {t('common.cancel')}
           </button>
-          <button type="button" className="button-primary" onClick={() => void save()} disabled={!loaded.ready || saving} aria-describedby={problem ? errorId : undefined}>
+          <KeepFocusButton className="button-primary" onClick={() => void save()} disabled={!loaded.ready || saving} aria-describedby={problem ? errorId : undefined}>
             {t('common.save')}
-          </button>
+          </KeepFocusButton>
         </>
       }
     >

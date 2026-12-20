@@ -175,10 +175,10 @@ describe('role filtering', () => {
 
   it('hides the tenant and node pages from a tenant administrator', async () => {
     renderAs(TENANT_ADMIN, '/dashboard/node');
-    expect(await sidebarLabels()).toEqual(['Home', 'Setup wizard', 'Data', 'Analytics', 'Access', 'Activity', 'Node', 'System', 'API Explorer']);
+    expect(await sidebarLabels()).toEqual(['Home', 'Setup wizard', 'Data', 'Analytics', 'Access', 'Activity', 'Controller', 'System', 'API Explorer']);
     // Node has only Capacity left, so it opens and shows no strip of one tab.
     await waitFor(() => expect(location()).toBe('/dashboard/node/capacity'));
-    expect(screen.queryByRole('navigation', { name: 'Node pages' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Controller pages' })).not.toBeInTheDocument();
   });
 
   it('opens a viewer\'s only Access tab and refuses a typed tab they cannot use', async () => {

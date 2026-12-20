@@ -18,13 +18,15 @@ import { JsonViewerModal } from '@components/JsonViewer.jsx';
 import { Card } from '@components/PageHeader.jsx';
 import { FillMeter, JobStateBadge, StateBadge, When, WorkMeter } from '@components/storage/Meters.jsx';
 import StorageActionDialog, { actionItems, freeBytesElsewhere } from '@components/storage/StorageActionDialog.jsx';
-import StoragePage, { CardFailed } from '@components/storage/StoragePage.jsx';
+import StoragePage, { CardFailed, PAGE_TITLE } from '@components/storage/StoragePage.jsx';
 import VolumesTable from '@components/storage/VolumesTable.jsx';
 import { allControllers, allNodes, allVolumes, byId, orElse, part } from '@components/storage/loaders.js';
 import { grafanaUrl } from '@utils/observability.js';
 import { extentsMissing, fillPercent, isOpenJob, jobName, nodeActions, nodeLabels, plainAddress, reasonText, timeLeft, wireText } from '@utils/storage.js';
 import { MISSING_VALUE } from '../i18n/formatters.js';
-import { NodeProblemBadges } from './ClusterView.jsx';
+import { NodeProblemBadges, focusIfLost } from './ClusterView.jsx';
+
+const VOLUMES_HEADING = 'volumes-heading';
 
 const jobLink = (job) => `/storage/jobs?job=${encodeURIComponent(job.Id)}`;
 
@@ -115,7 +117,8 @@ export default function StorageNodeView() {
     setTarget({ action, kind: 'nodes', record: node, freeElsewhere: freeBytesElsewhere(data.nodes, id), toRepair: downCount === 1 ? extentsMissing(data.health) : null });
   const items = node ? actionItems(t, nodeActions(node, { isOnly: data.nodes.length < 2, readOnly }), open) : [];
   // The action that the state asks for stands on the page; the rest are in the menu beside it.
-  const main = items.find((item) => !item.hidden && !item.disabled && item.key !== 'retire') ?? items.find((item) => !item.hidden && !item.disabled);
+  const usable = items.filter((item) => !item.hidden && !item.disabled);
+  const main = usable.find((item) => (item.key === 'retire') === (node.State === 'Drained')) ?? usable[0];
 
   return (
     <StoragePage
@@ -240,7 +243,7 @@ export default function StorageNodeView() {
             </Card>
           </div>
 
-          <Card title={t('storage.volumes.title')} titleId="volumes-heading" className="node-volumes">
+          <Card title={t('storage.volumes.title')} titleId={VOLUMES_HEADING} className="node-volumes">
             {data.volumes.error ? (
               <CardFailed onRetry={() => void live.reload()} />
             ) : (
@@ -250,6 +253,7 @@ export default function StorageNodeView() {
                 nodes={new Map([[node.Id, node]])}
                 hostOf={() => host}
                 volumeCount={data.others.length}
+                jobs={jobs}
                 showNode={false}
                 readOnly={readOnly}
                 onAction={(action, record) => setTarget({ action, kind: 'volumes', record, node, freeElsewhere: freeBytesElsewhere(data.others, record.Id) })}
@@ -282,7 +286,16 @@ export default function StorageNodeView() {
         </>
       ) : null}
 
-      <StorageActionDialog target={target} hostOf={() => host} onClose={() => setTarget(null)} onDone={() => live.reload()} />
+      <StorageActionDialog
+        target={target}
+        hostOf={() => host}
+        onClose={() => setTarget(null)}
+        onDone={async () => {
+          const heading = target?.kind === 'volumes' ? VOLUMES_HEADING : PAGE_TITLE;
+          await live.reload();
+          focusIfLost(heading);
+        }}
+      />
       <JsonViewerModal open={Boolean(json)} onClose={() => setJson(null)} type={json?.type} id={json?.value.Id} value={json?.value} />
     </StoragePage>
   );

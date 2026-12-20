@@ -13,6 +13,7 @@ import useFormatters from '@hooks/useFormatters.js';
 import { Card } from './PageHeader.jsx';
 import { Field } from './FilterBar.jsx';
 import ConfirmModal from './ConfirmModal.jsx';
+import KeepFocusButton from './KeepFocusButton.jsx';
 
 const MIB = 1_048_576;
 
@@ -142,9 +143,9 @@ export default function AnalyticsSettings() {
               <button type="button" className="button-danger" onClick={() => setResetOpen(true)}>
                 {t('analytics.settings.reset')}
               </button>
-              <button type="button" className="button-primary" onClick={save} disabled={saving}>
+              <KeepFocusButton className="button-primary" onClick={save} disabled={saving}>
                 {saving ? t('common.loading') : t('common.save')}
-              </button>
+              </KeepFocusButton>
             </div>
           ) : null
         }

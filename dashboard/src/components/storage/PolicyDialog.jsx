@@ -10,6 +10,7 @@ import { useApp } from '@context/AppContext.jsx';
 import Collapsible from '@components/Collapsible.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import { Field } from '@components/FilterBar.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import Modal from '@components/Modal.jsx';
 import {
   LEVELS,
@@ -38,7 +39,7 @@ export function PolicySummary({ policy, available, children = null }) {
   const canBeMet = domainsNeeded(policy) <= available;
   const lines = [
     policySurvives(t, policy),
-    t('storage.policies.usesSpace', { factor: Math.round(spaceFactor(policy) * 100) / 100 }),
+    t('storage.policies.usesSpace', { count: Math.round(spaceFactor(policy) * 100) / 100 }),
     policyNeeds(t, policy, available),
     policy.Scheme === 'ErasureCoding' && policy.ParityShards === 1 ? t('storage.policies.oneParity') : null,
     canBeMet ? null : t('storage.policies.notSavable'),
@@ -161,9 +162,9 @@ export default function PolicyDialog({ open, policy, nodes, freeBytes, onClose, 
             <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
               {t('common.cancel')}
             </button>
-            <button type="button" className="button-primary" onClick={submit} disabled={busy || (!canBeMet && (!policy || reshaped)) || (Boolean(policy) && !hasChanges)} aria-describedby={refusal ? 'policy-refusal' : undefined}>
+            <KeepFocusButton className="button-primary" onClick={submit} disabled={busy || (!canBeMet && (!policy || reshaped)) || (Boolean(policy) && !hasChanges)} aria-describedby={refusal ? 'policy-refusal' : undefined}>
               {busy ? t('common.loading') : policy ? t('common.save') : t('common.create')}
-            </button>
+            </KeepFocusButton>
           </>
         }
       >

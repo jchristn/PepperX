@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
 import { Field } from '@components/FilterBar.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import Modal from '@components/Modal.jsx';
 import { errorText } from '@utils/storage.js';
 import { DialogBanner } from './StorageActionDialog.jsx';
@@ -34,7 +35,7 @@ export default function DryRunDialog({ open, tolerance, onClose }) {
     try {
       const plan = await client.createRebalancePlan({ tolerancePercent: percent });
       onClose();
-      navigate(`/storage/rebalance/${encodeURIComponent(plan.Id)}`);
+      navigate(`/storage/rebalance/${encodeURIComponent(plan.Id)}`, { state: { takesFocus: true } });
     } catch (caught) {
       setRefusal(caught);
     } finally {
@@ -53,9 +54,9 @@ export default function DryRunDialog({ open, tolerance, onClose }) {
           <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
             {t('common.cancel')}
           </button>
-          <button type="button" className="button-primary" onClick={() => void submit()} disabled={!isValid || busy} aria-describedby={refusal ? 'dry-run-refusal' : undefined}>
+          <KeepFocusButton className="button-primary" onClick={() => void submit()} disabled={!isValid || busy} aria-describedby={refusal ? 'dry-run-refusal' : undefined}>
             {busy ? t('common.loading') : t('storage.rebalance.dryRunConfirm')}
-          </button>
+          </KeepFocusButton>
         </>
       }
     >

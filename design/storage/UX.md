@@ -45,7 +45,7 @@ listed in [Data the pages need](#data-the-pages-need). Dashboards use `DX.md` as
 | U2 | There is no Migration page. | Conversion runs with every controller stopped, so there is no API for a page to call. The tool's own output does that job. |
 | U3 | Four verdicts on data, always in this order of severity: Unavailable, At risk, Degraded, Healthy. | "Degraded" alone would cover both a routine reboot and data one disk away from loss. |
 | U4 | A policy with 1 copy, fully written, is Healthy. It never raises a banner, a badge, or an alert. One muted sentence says what 1 copy means. | A single-node deployment is a supported shape, not a fault. |
-| U5 | In Memory mode the sidebar has Cluster and no Storage. | Five pages that each say "not applicable" help nobody. |
+| U5 | In Memory mode Storage stays in the sidebar, and its pages are read-only. | The menu is the same in every mode, and the pages show the one storage node, its volume, and its policy as they are. A note on each page says that nothing can be changed. |
 | U6 | A job is one piece of work a person would recognize ("Repair after host-c2 went down"), with counts. Individual extents appear only as failures inside it. | One storage node can hold a million extents. A million rows is not a list. |
 | U7 | Drain and retire dialogs say what will happen to the data. When the server refuses a drain because it could never finish, or a retire because it would lose data, the dialog stays open and says why in the reader's language. | With 3 copies on 3 hosts, draining one host has nowhere to put the third copy. Finding that out from a job that never ends is too late. |
 | U8 | A storage node that is down and will not come back can be retired without draining it. | Otherwise a dead machine stays in the list forever, and so do deletes aimed at it. |
@@ -104,7 +104,7 @@ against a lost disk, and nothing says so. The muted sentence on Storage > Overvi
 | Step | Today | Design |
 |---|---|---|
 | Read how to add storage nodes | Not possible. | Cluster > Add storage nodes. For an in-process shape the dialog starts with moving the existing storage node into its own container on the same volume (ST22.4), then starting more. |
-| Start the controller again with `Seeds` | Settings has a restart flow (`RestartModal`). | Node > Settings > Storage nodes shows both settings. Adding the first seed needs a restart, and the volume must be handed over while the controller is stopped, so the dialog says to stop it, not to restart it. |
+| Start the controller again with `Seeds` | Settings has a restart flow (`RestartModal`). | Controller > Settings > Storage nodes shows both settings. Adding the first seed needs a restart, and the volume must be handed over while the controller is stopped, so the dialog says to stop it, not to restart it. |
 | See the storage nodes arrive | Not possible. | Cluster lists them within one probe (5 seconds). Each shows "No data yet" until its first shard. |
 | Notice that the policy still keeps 1 copy | Nothing would say so. | Storage > Overview shows one dismissible info banner: "You have 3 storage nodes, and the default policy still keeps 1 copy", with "Edit default policy". |
 | Raise the policy | Not possible. | Storage > Policies > Edit: copies 1 to 3. The dialog shows "Survives the loss of any 2 hosts", the space needed, and the ticked box "Also re-protect data already stored". |
@@ -191,14 +191,14 @@ help says so; otherwise a slow node with fast writes looks like a broken graph.
 
 ### Node dashboard navigation
 
-The System group of `Sidebar.jsx` becomes Cluster, Storage, Node, in that order. Cluster uses `NodeIcon`. Storage uses `CapacityIcon`, which
-no sidebar entry uses today. Node keeps its tabs (Capacity, Connect, Settings) and takes `SettingsIcon`.
+The System group of `Sidebar.jsx` becomes Cluster, Storage, Controller, in that order. Cluster uses `NodeIcon`. Storage uses `CapacityIcon`, which
+no sidebar entry uses today. Controller is the entry that was called Node. It keeps its routes (`/node/*`) and its tabs (Capacity, Connect, Settings), and takes `SettingsIcon`.
 
 `SECTIONS.storage` is added to `utils/navigation.js` with five tabs. `LEGACY_PATHS` is derived from every tab ID, which would create
 `/overview`, `/volumes`, `/policies`, `/jobs`, and `/rebalance` as top-level redirects to pages that never lived there. Give the new section
 `legacy: false` and filter on it.
 
-In Memory mode `Sidebar` leaves out Storage. Its routes still resolve, to the empty state in [States](#states).
+In Memory mode `Sidebar` shows the same entries. The Storage pages are read-only there, with the note in [States](#states).
 
 ### Node dashboard routes
 
@@ -235,21 +235,21 @@ Add to `dashboard/warden/ROUTES.md`, under "Navigation" and the System table. `G
 | `data/containers` | Data | Choose a published policy | Tenant administrator, or any role that may update the container | Management API for the list; data plane for the assignment | Existing route |
 | `system/proxy` | System | Route traffic to controllers | System administrator | Management API | Existing route; text changes only |
 
-`navigation.js`: the `system` group becomes Cluster, Storage, Node, System, API Explorer. New tabs use `legacy: null`. `App.jsx` needs `/cluster/*` and
+`navigation.js`: the `system` group becomes Cluster, Storage, Controller, System, API Explorer. New tabs use `legacy: null`. `App.jsx` needs `/cluster/*` and
 `/storage/*` redirects to `/dashboard/...` beside the existing `/node/*` one, because the copied views link with absolute paths.
 
 ## What each deployment shape shows
 
 | Surface | Memory | Durable, single node | Durable, scale-out |
 |---|---|---|---|
-| Sidebar | Cluster, Node | Cluster, Storage, Node | Cluster, Storage, Node |
+| Sidebar | Cluster, Storage, Controller. The Storage pages are read-only. | Cluster, Storage, Controller | Cluster, Storage, Controller |
 | Home metric "Cluster" | "1 controller", "Storage node in process" | Same | "3 controllers", "6 of 6 storage nodes healthy" |
 | Cluster: storage node row | Backend Memory, used against `MemoryMaxBytes`, no domain, no actions but View and View JSON | Backend Disk, marked In process, Drain and Retire off with the reason | Everything |
 | Add storage nodes | Hidden. Memory mode cannot have them. | Shown, with the steps to leave the in-process shape | Shown |
-| Storage > Overview | Not applicable | Verdict, capacity, integrity check, files, the 1 copy sentence. No topology map: one tile is not a map. | Everything |
-| Storage > Policies | Not applicable | Works, but only 1 copy can be saved, since more need more hosts. The form says so. | Works |
-| Storage > Jobs | Not applicable | Integrity checks and file cleanup appear here | Works |
-| Storage > Rebalance | Not applicable | "Nothing to balance" when there is one volume; works when there are several | Works |
+| Storage > Overview | Read-only, with the note that Memory mode keeps one copy in memory | Verdict, capacity, integrity check, files, the 1 copy sentence. No topology map: one tile is not a map. | Everything |
+| Storage > Policies | Read-only: no New policy, no Edit | Works, but only 1 copy can be saved, since more need more hosts. The form says so. | Works |
+| Storage > Jobs | Read-only, and empty | Integrity checks and file cleanup appear here | Works |
+| Storage > Rebalance | Read-only: no New dry run | "Nothing to balance" when there is one volume; works when there are several | Works |
 | Container policy field | Hidden | Hidden while the only satisfiable policy is the default; the detail row reads "Cluster default (1 copy)" | Shown |
 | Alerts | None can fire except "PepperX metrics stopped" | Volume full, slow fsync, file check failing, data unavailable, metrics stopped | All |
 
@@ -471,7 +471,7 @@ Every disk that holds data, across all storage nodes.
 ```
 
 Default order is fullest first. A volume that PepperX drained itself after too many errors shows (Draining) with the second line "Too many errors. Replace
-this disk." The row menu follows the storage node's table, with volume wording; a volume shows its `Health`, and its `State` beside it when that is not `Active`. One that is `ReadOnly` can be drained, and one that is `Failed` is treated like a storage node that is down.
+this disk." The row menu follows the storage node's table, with volume wording; a volume shows its `Health`, and its `State` beside it when that is not `Active`. While its storage node is down, "Storage node down" stands in place of the health, which is not known then, unless the volume has failed. One that is `ReadOnly` can be drained, and one that is `Failed` is treated like a storage node that is down.
 
 ### Policies (`/storage/policies`)
 
@@ -990,7 +990,7 @@ It refuses when the conversion has not ended. Without a terminal the tool needs 
 | Partial | In place of one card | Overview, storage node page, Home | `storage.cardFailed` with Retry. Other cards stay. If `/health` fails, the verdict block says "Cannot tell whether data is safe right now" in the warning tone: never Healthy by default. |
 | Empty | `EmptyState` | Jobs, Rebalance, Volumes filtered | `storage.jobs.empty*`, `storage.rebalance.empty*`, `storage.volumes.empty` |
 | Unknown ID | `EmptyState` | Storage node, plan | `cluster.notFound*`, `storage.rebalance.notFound*`, with a link back |
-| Memory mode | `EmptyState`, `CapacityIcon` | Every `/storage/*` route | `storage.memoryTitle`, `storage.memoryHint`, link to Cluster |
+| Memory mode | `banner-info` above the content, which stays | Every `/storage/*` route | `storage.memoryHint`, link to Cluster. Every action is off or left out. |
 | Forbidden, Warden | `ForbiddenState` | Cluster, Storage | Existing `warden.states.forbidden*` |
 | Forbidden, node dashboard behind a proxy | `EmptyState`, no retry | Cluster, Storage (HTTP 403) | `storage.refusedTitle`, `storage.refused` |
 | Older controller (`isMissingRouteError`) | `EmptyState` | Cluster, Storage | `storage.unsupportedTitle`, `storage.unsupported` |
@@ -1111,8 +1111,7 @@ Two naming rules. A map keyed by an API value keeps that value's spelling (`stor
     "keyMismatchBanner": "These storage nodes refuse this cluster's key: {{hosts}}. Set the same cluster key on every controller and storage node."
   },
   "storage": {
-    "memoryTitle": "Storage pages do not apply in Memory mode",
-    "memoryHint": "Memory mode keeps one copy of everything in this controller's memory. There are no disks, policies, or background jobs to manage.",
+    "memoryHint": "Memory mode keeps one copy of everything in this controller's memory. This page shows its state; nothing here can be changed.",
     "refusedTitle": "Not available for your role",
     "refused": "Your role does not include managing storage. Ask a system administrator.",
     "unsupportedTitle": "Not available on this controller",
@@ -1318,7 +1317,8 @@ Two naming rules. A map keyed by an API value keeps that value's spelling (`stor
       "needsRack_other": "Needs {{count, number}} racks; {{available, number}} available.",
       "needsZone_one": "Needs {{count, number}} zone; {{available, number}} available.",
       "needsZone_other": "Needs {{count, number}} zones; {{available, number}} available.",
-      "usesSpace": "Uses {{factor, number}} bytes of disk forevery byte stored.",
+      "usesSpace_one": "Uses {{count, number}} byte of disk for every byte stored.",
+      "usesSpace_other": "Uses {{count, number}} bytes of disk for every byte stored.",
       "advanced": "Advanced",
       "minWrite": "Accept writes with at least",
       "minWriteHint": "When storage nodes are missing, a write succeeds with this many copies or shards, and the rest are added later. Below it, writes are refused.",
@@ -1328,10 +1328,10 @@ Two naming rules. A map keyed by an API value keeps that value's spelling (`stor
       "chunk": "Chunk size",
       "chunkHint": "The unit that is checksummed. Applies to new data.",
       "reprotect": "Also re-protect data already stored",
-      "reprotectMore_one": "{{count, number}} extent ({{bytes}}) uses this policy. It will need {{needed}} more space; {{free}} is free.",
-      "reprotectMore_other": "{{count, number}} extents ({{bytes}}) use this policy. They will need {{needed}} more space; {{free}} is free.",
-      "reprotectLess_one": "{{count, number}} extent ({{bytes}}) uses this policy. This frees about {{freed}}.",
-      "reprotectLess_other": "{{count, number}} extents ({{bytes}}) use this policy. This frees about {{freed}}.",
+      "reprotectMore_one": "{{count, number}} extent ({{bytes}}) would be rewritten. It will need {{needed}} more space; {{free}} is free.",
+      "reprotectMore_other": "{{count, number}} extents ({{bytes}}) would be rewritten. They will need {{needed}} more space; {{free}} is free.",
+      "reprotectLess_one": "{{count, number}} extent ({{bytes}}) would be rewritten. This frees about {{freed}}.",
+      "reprotectLess_other": "{{count, number}} extents ({{bytes}}) would be rewritten. This frees about {{freed}}.",
       "reprotectNoSpace": "There is not enough space to re-protect stored data: {{needed}} more is needed and {{free}} is free. Add storage nodes first.",
       "reprotectOff": "Data already stored keeps its old protection until you re-protect it.",
       "lessTitle": "Keep less protection?",
@@ -1438,7 +1438,9 @@ Two naming rules. A map keyed by an API value keeps that value's spelling (`stor
       "noSpace": "There is less free space elsewhere than this drain has to move. It would stop part of the way. Add storage nodes first.",
       "stillToRepair": "Still to repair",
       "stillToRepairValue_one": "{{count, number}} extent. Repair starts now instead of waiting.",
-      "stillToRepairValue_other": "{{count, number}} extents. Repair starts now instead of waiting."
+      "stillToRepairValue_other": "{{count, number}} extents. Repair starts now instead of waiting.",
+      "stillToRepairStarted_one": "{{count, number}} extent. Repair has already started, and retiring does not make it faster.",
+      "stillToRepairStarted_other": "{{count, number}} extents. Repair has already started, and retiring does not make it faster."
     },
     "nodeActions": {
       "drain": "Drain",
@@ -1603,6 +1605,7 @@ Two naming rules. A map keyed by an API value keeps that value's spelling (`stor
       "olderThanHint": "{{min, number}} to 87,600.",
       "matching_one": "{{count, number}} file matches.",
       "matching_other": "{{count, number}} files match.",
+      "searching": "Looking for files…",
       "running": "Files are already being deleted. Wait for that job or cancel it."
     }
   },
@@ -1888,7 +1891,7 @@ Terms. The existing catalogs already translate "drain" for Warden's proxy; keep 
 4. State is always text. Color and the fill bar repeat it. The topology map is a nested list (`ul` of zones, `ul` of storage nodes), and each tile reads "host-c2, Down, 44% full".
 5. Fill bars use `role="meter"` with `aria-valuenow` and `cluster.fillLabel`. Job progress uses `role="progressbar"` with `storage.progressLabel`.
 6. Polling must not talk. Tables and bars are not live regions. The verdict block is one, and its text is replaced only when the verdict or the repair state changes, not when a count does.
-7. Focus after a dialog goes back to the button that opened it. When that row is gone (a retired storage node), focus goes to the table's heading, which has `tabindex="-1"`.
+7. Focus after a dialog goes back to the button that opened it. When that row is gone (a retired storage node), focus goes to the table's heading, or to the page title when a page button is gone; both have `tabindex="-1"`. A button that turns off while it works keeps the focus (`KeepFocusButton`).
 8. A confirmation opens with focus on Cancel when it is `danger`, and in the typed field when there is one. `Enter` in that field confirms only when it matches.
 9. A refusal inside a dialog is announced with `role="alert"`, and the confirming button is described by it.
 10. The policy form is one `fieldset` per group, with `legend`; the scheme control is a radio group. The summary box is `aria-live="polite"`, updated 500 ms after the last change.

@@ -6,9 +6,10 @@ import { useTranslation } from 'react-i18next';
 
 import useFormatters from '@hooks/useFormatters.js';
 import ActionMenu from '@components/ActionMenu.jsx';
+import { Badge } from '@components/Badges.jsx';
 import { CopyableId } from '@components/CopyButton.jsx';
 import TableFrame from '@components/TableFrame.jsx';
-import { fillPercent, volumeActions } from '@utils/storage.js';
+import { bytesToMove, fillPercent, volumeActions } from '@utils/storage.js';
 import { FillMeter, StateBadge, When } from './Meters.jsx';
 import { actionItems } from './StorageActionDialog.jsx';
 
@@ -36,8 +37,9 @@ function IntegrityCell({ volume }) {
  * @param {Map<string, object>} props.nodes Storage nodes by ID.
  * @param {(id: string) => string} props.hostOf The name of a storage node.
  * @param {number} props.volumeCount How many volumes the cluster has: the only one cannot be drained.
+ * @param {object[]} [props.jobs] Open storage jobs, for how much a drain still has to move.
  */
-export default function VolumesTable({ list, page, nodes, hostOf, volumeCount, showNode = true, readOnly, onAction, onJson }) {
+export default function VolumesTable({ list, page, nodes, hostOf, volumeCount, jobs = [], showNode = true, readOnly, onAction, onJson }) {
   const { t } = useTranslation();
   const formatters = useFormatters();
   return (
@@ -73,12 +75,19 @@ export default function VolumesTable({ list, page, nodes, hostOf, volumeCount, s
           render: (item) => (
             <span className="cell-stack">
               <span className="badge-row">
-                <StateBadge group="volumeHealth" value={item.Health} />
+                {/* What a storage node last said about its disks is out of date once it is down. */}
+                {nodes.get(item.StorageNodeId)?.State === 'Down' && item.Health !== 'Failed' ? (
+                  <Badge tone="danger" title={t('storage.volumes.nodeDownHint')}>
+                    {t('storage.volumes.nodeDown')}
+                  </Badge>
+                ) : (
+                  <StateBadge group="volumeHealth" value={item.Health} />
+                )}
                 {item.State === 'Active' ? null : <StateBadge group="volumeState" value={item.State} />}
               </span>
               {item.DrainedByErrors ? <span className="cell-note">{t('storage.volumes.autoDrained')}</span> : null}
               {!item.DrainedByErrors && item.State === 'Draining' ? (
-                <span className="cell-note">{t('cluster.leftToMove', { bytes: formatters.bytes(item.UsedBytes) })}</span>
+                <span className="cell-note">{t('cluster.leftToMove', { bytes: formatters.bytes(bytesToMove(item, jobs)) })}</span>
               ) : null}
               {item.LastError ? <span className="cell-secondary break-all">{item.LastError}</span> : null}
             </span>

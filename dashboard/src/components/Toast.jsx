@@ -2,7 +2,8 @@
  * Transient notifications.
  *
  * Success confirmations belong here rather than in the page body, where they would push content
- * around; failures also stay longer, since they usually need reading twice.
+ * around; failures also stay longer, since they usually need reading twice. They stand at the top, away from row menus,
+ * and let clicks through except on their own button.
  */
 
 import React from 'react';

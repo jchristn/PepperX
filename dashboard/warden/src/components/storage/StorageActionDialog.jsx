@@ -157,7 +157,7 @@ export default function StorageActionDialog({ target, hostOf, onClose, onDone })
       {!loss && isGone && toRepair > 0 ? (
         <dl className="detail-grid">
           <dt>{t('storage.impact.stillToRepair')}</dt>
-          <dd>{t('storage.impact.stillToRepairValue', { count: toRepair })}</dd>
+          <dd>{t(record.RepairStartedUtc ? 'storage.impact.stillToRepairStarted' : 'storage.impact.stillToRepairValue', { count: toRepair })}</dd>
         </dl>
       ) : null}
     </ConfirmModal>

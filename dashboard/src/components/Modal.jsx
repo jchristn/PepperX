@@ -26,6 +26,17 @@ function focusableIn(panel) {
   return Array.from(panel.querySelectorAll(FOCUSABLE)).filter((element) => !element.closest('[hidden], [inert]'));
 }
 
+/** Radio buttons of one group are a single Tab stop. */
+function isSameStop(element, other) {
+  if (element === other) return true;
+  return element?.type === 'radio' && other?.type === 'radio' && Boolean(element.name) && element.name === other.name && element.form === other.form;
+}
+
+/** Where Tab lands in a stop: on the checked radio of a group, otherwise on the element itself. */
+function entryOf(stop, focusable) {
+  return focusable.find((element) => element.checked && element.type === 'radio' && isSameStop(element, stop)) ?? stop;
+}
+
 export default function Modal({
   open,
   onClose,
@@ -69,12 +80,12 @@ export default function Modal({
       const last = focusable[focusable.length - 1];
       const active = document.activeElement;
       const outside = !panel.contains(active) || active === panel;
-      if (event.shiftKey && (outside || active === first)) {
+      if (event.shiftKey && (outside || isSameStop(active, first))) {
         event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && (outside || active === last)) {
+        entryOf(last, focusable).focus();
+      } else if (!event.shiftKey && (outside || isSameStop(active, last))) {
         event.preventDefault();
-        first.focus();
+        entryOf(first, focusable).focus();
       }
     };
 

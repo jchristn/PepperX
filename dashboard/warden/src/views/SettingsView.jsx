@@ -26,6 +26,7 @@ import PageHeader, { Card } from '@components/PageHeader.jsx';
 import CopyButton, { CopyableId } from '@components/CopyButton.jsx';
 import { Field } from '@components/FilterBar.jsx';
 import { Badge } from '@components/Badges.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 
 const LOG_LEVELS = ['Debug', 'Info', 'Warn', 'Error', 'Alert', 'Critical', 'Emergency'];
 const DELETE_MODES = ['Cluster', 'Local'];
@@ -248,9 +249,9 @@ export default function SettingsView() {
         title={t('settings.editable')}
         help={t('settings.rebootNote')}
         actions={
-          <button type="button" className="button-primary" onClick={saveSettings} disabled={saving || !settings}>
+          <KeepFocusButton className="button-primary" onClick={saveSettings} disabled={saving || !settings}>
             {saving ? t('common.loading') : t('common.save')}
-          </button>
+          </KeepFocusButton>
         }
       >
         <div className="settings-form">

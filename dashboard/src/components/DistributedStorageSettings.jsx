@@ -13,6 +13,7 @@ import { distributedShape, distributedUpdate, fieldsOf, toDistributedDraft, vali
 import { errorText } from '@utils/storage.js';
 import Collapsible from './Collapsible.jsx';
 import { Field } from './FilterBar.jsx';
+import KeepFocusButton from './KeepFocusButton.jsx';
 import { Card } from './PageHeader.jsx';
 import { LiveBadge } from './StorageSettings.jsx';
 
@@ -101,9 +102,9 @@ export default function DistributedStorageSettings({ settings, controllerCount =
         title={t('settings.distributed')}
         help={t('settings.distributedHintCard')}
         actions={
-          <button type="button" className="button-primary" onClick={() => void save()} disabled={saving || !changed}>
+          <KeepFocusButton className="button-primary" onClick={() => void save()} disabled={saving || !changed}>
             {saving ? t('common.loading') : t('common.save')}
-          </button>
+          </KeepFocusButton>
         }
       >
         <div className="settings-form is-grouped">

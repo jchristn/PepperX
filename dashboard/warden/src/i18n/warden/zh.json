@@ -100,7 +100,7 @@
     "explorer": "API 浏览器",
     "proxy": "代理",
     "settings": "设置",
-    "nodeSettings": "节点设置",
+    "nodeSettings": "控制器设置",
     "server": "服务器",
     "setup": "设置向导",
     "section": {
@@ -108,7 +108,7 @@
       "tenancy": "租户",
       "access": "访问控制",
       "activity": "活动",
-      "node": "节点",
+      "node": "控制器",
       "system": "系统",
       "storage": "存储"
     },
@@ -403,7 +403,7 @@
       "backup": "备份",
       "analytics": "分析",
       "requestHistory": "请求历史",
-      "node": "节点",
+      "node": "控制器",
       "proxy": "代理",
       "settings": "设置"
     },
@@ -842,7 +842,7 @@
       "scripting": "脚本"
     },
     "sectionHelp": {
-      "scripting": "通过 RESP 使用的 Lua 脚本和函数，以及通过 REST 和 WebSocket 的脚本和函数调用；后者还需要节点的设置 Resp.Scripting.AllowOnCommandInterface。MCP 不运行脚本。enabled 关闭时，Warden 拒绝所有脚本命令。此处所有字段立即生效。maxConcurrentPerTenant 或 maxDurationMs 为 0 表示使用节点自身的限制。"
+      "scripting": "通过 RESP 使用的 Lua 脚本和函数，以及通过 REST 和 WebSocket 的脚本和函数调用；后者还需要控制器的设置 Resp.Scripting.AllowOnCommandInterface。MCP 不运行脚本。enabled 关闭时，Warden 拒绝所有脚本命令。此处所有字段立即生效。maxConcurrentPerTenant 或 maxDurationMs 为 0 表示使用控制器自身的限制。"
     },
     "notPersisted": "已应用到正在运行的服务器，但无法写入设置文件；重启后此更改会丢失。",
     "s3": {
@@ -874,7 +874,7 @@
     "retry": "再次运行",
     "completed": "完成。下面列出的内容均已删除。保留了此操作的一条审计记录。",
     "incompleteTitle": "未完成。",
-    "scriptFailures": "无法从以下节点删除脚本和函数库：",
+    "scriptFailures": "无法从以下控制器删除脚本和函数库：",
     "incompleteMessage_one": "有 {{count}} 个后端容器无法删除。该租户已被禁用并保留；请再次运行清除以完成。",
     "incompleteMessage_other": "有 {{count}} 个后端容器无法删除。该租户已被禁用并保留；请再次运行清除以完成。",
     "irreversible": "此操作无法撤消，也没有备份。",
@@ -911,11 +911,11 @@
   },
   "dataPlane": {
     "unavailableTitle": "数据平面不可用",
-    "unreachable": "Warden 位于 {{url}} 的 REST 数据平面没有响应。请检查登录页上的数据平面 URL，以及 Warden 是否能连接到 PepperX 节点。",
+    "unreachable": "Warden 位于 {{url}} 的 REST 数据平面没有响应。请检查登录页上的数据平面 URL，以及 Warden 是否能连接到 PepperX 控制器。",
     "failed": "Warden 位于 {{url}} 的 REST 数据平面返回 {{status}}：{{message}}"
   },
   "scripts": {
-    "notAllowed": "Warden 或节点拒绝了该脚本。脚本需要 Script 权限、Warden 的设置 scripting.enabled，以及节点的设置 Resp.Scripting.AllowOnCommandInterface。"
+    "notAllowed": "Warden 或控制器拒绝了该脚本。脚本需要 Script 权限、Warden 的设置 scripting.enabled，以及控制器的设置 Resp.Scripting.AllowOnCommandInterface。"
   },
   "setup": {
     "progress": "设置进度",
@@ -930,7 +930,7 @@
       "tenant": "其余所有内容都在此租户中创建。",
       "user": "登录 Warden 并拥有凭据的人员。将其设为租户管理员即可让其管理该租户。",
       "credential": "应用程序通过 Warden 调用 PepperX 时使用的访问密钥和秘密密钥。秘密密钥只显示一次。",
-      "container": "容器用于存放对象。它通过 Warden 的数据平面在 PepperX 节点上创建。",
+      "container": "容器用于存放对象。它通过 Warden 的数据平面在 PepperX 中创建。",
       "done": "以下是向导创建的内容。跳过的步骤可以随时在对应页面中完成。"
     },
     "tenantNew": "创建新租户",
@@ -977,31 +977,31 @@
     "tabs": "侧边栏中的一个条目可以包含多个页面。它们以标签页的形式显示在页面顶部，每个标签页都有自己的地址，因此后退按钮和书签都能正常使用。您只会看到您的角色可以使用的标签页。"
   },
   "backups": {
-    "notSupportedTitle": "此节点不保留备份",
-    "notSupportedMessage": "以上是节点经由 Warden 给出的回答。Memory 模式的节点不保留数据段，因此无法创建、列出或恢复备份。备份需要 Durable 模式的节点。"
+    "notSupportedTitle": "此控制器不保留备份",
+    "notSupportedMessage": "以上是控制器经由 Warden 给出的回答。Memory 模式的控制器不保留数据段，因此无法创建、列出或恢复备份。备份需要 Durable 模式的控制器。"
   },
   "analytics": {
-    "tenantNote": "仅此租户容器的分析。Warden 只向节点请求您可以读取分析的容器，因此不会统计其他租户的流量。节点按协议而不是按操作或状态保存每个容器的数据，需要这些数据的图表不会向节点请求，而是说明原因。节点范围的视图（连接、上传、容量、清单、键空间以及节点的请求历史）仅供系统管理员使用。",
-    "systemNote": "流量、延迟、错误和热点视图显示顶栏中选择的租户，由 Warden 像对待其自己的用户一样进行限定。连接、上传、容量、清单、键空间和请求历史是节点自身的视图，涵盖所有租户，容器以后端名称显示。"
+    "tenantNote": "仅此租户容器的分析。Warden 只向控制器请求您可以读取分析的容器，因此不会统计其他租户的流量。控制器按协议而不是按操作或状态保存每个容器的数据，需要这些数据的图表不会向控制器请求，而是说明原因。整个 PepperX 的视图（连接、上传、容量、清单、键空间以及请求历史）仅供系统管理员使用。",
+    "systemNote": "流量、延迟、错误和热点视图显示顶栏中选择的租户，由 Warden 像对待其自己的用户一样进行限定。连接、上传、容量、清单、键空间和请求历史是整个 PepperX 的视图，涵盖所有租户，容器以后端名称显示。"
   },
   "nodePages": {
     "answeredBy": "{{name}} {{version}}，{{mode}} 模式，经由 {{url}} 上的 Warden 数据平面。",
-    "clientsNote": "下面的监听器是节点自己报告的。在 Warden 部署中节点不公开任何端口：客户端改为连接 Warden 的数据平面端口，并使用 Warden 凭据（访问密钥和密钥，或会话令牌）登录。REST 示例已经使用 Warden 的数据平面。",
-    "settingsNote": "这些是 PepperX 节点的设置，通过 Warden 转发给系统管理员的管理路由读取和保存。更改在节点重启后生效。Warden 自身的设置在别处：",
+    "clientsNote": "下面的监听器是控制器自己报告的。在 Warden 部署中控制器不公开任何端口：客户端改为连接 Warden 的数据平面端口，并使用 Warden 凭据（访问密钥和密钥，或会话令牌）登录。REST 示例已经使用 Warden 的数据平面。",
+    "settingsNote": "这些是 PepperX 控制器的设置，通过 Warden 转发给系统管理员的管理路由读取和保存。更改在控制器重启后生效。Warden 自身的设置在别处：",
     "wardenSettingsLink": "Warden 设置",
     "clusterNote": "Warden 后面的控制器和存储节点，由所有租户共用。要停止客户端到某个控制器的流量，请使用代理页面：",
     "storageNote": "所有租户共用存储。此处的更改会影响所有租户。",
     "proxyLink": "代理"
   },
   "capacity": {
-    "nodeNote": "这些数据是整个节点、所有租户的数据，容器以后端名称（wx-）显示。“租户”视图显示 Warden 为顶栏中所选租户统计的数据。",
+    "nodeNote": "这些数据是整个 PepperX、所有租户的数据，容器以后端名称（wx-）显示。“租户”视图显示 Warden 为顶栏中所选租户统计的数据。",
     "tenantSubtitle": "Warden 能为 {{tenant}} 统计的内容：其容器以及每个容器中的对象。",
     "objectsIncomplete": "最多只统计 {{count}} 个容器，或某次统计失败",
     "noTenantBytes": "不按租户报告",
-    "byContainerHelp": "对象数来自数据平面，逐个容器统计。节点只报告整个节点的大小，因此大小显示为 -。",
+    "byContainerHelp": "对象数来自数据平面，逐个容器统计。PepperX 只报告所有容器合计的大小，因此大小显示为 -。",
     "containersLimited": "显示 {{total}} 个容器中的 {{shown}} 个。",
     "views": {
-      "node": "节点",
+      "node": "PepperX",
       "tenant": "租户"
     }
   },

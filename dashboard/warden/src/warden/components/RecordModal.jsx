@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import Collapsible from '@components/Collapsible.jsx';
 import { CopyableId } from '@components/CopyButton.jsx';
 import JsonViewer from '@components/JsonViewer.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import Modal from '@components/Modal.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import { enumLabel } from '../format.js';
@@ -249,9 +250,9 @@ export default function RecordModal({ open, mode, record, fields, title, onClose
             <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
               {t('warden.common.cancel')}
             </button>
-            <button type="submit" form="warden-record-form" className="button-primary" disabled={busy}>
+            <KeepFocusButton type="submit" form="warden-record-form" className="button-primary" disabled={busy}>
               {busy ? t('warden.common.saving') : t('warden.common.save')}
-            </button>
+            </KeepFocusButton>
           </>
         )
       }

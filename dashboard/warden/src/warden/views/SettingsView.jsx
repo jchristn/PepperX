@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { Badge } from '@components/Badges.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import { LoadingState } from '@components/EmptyState.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import { useApp } from '@context/AppContext.jsx';
 import { REDACTED } from '../api/wardenApi.js';
@@ -291,9 +292,9 @@ export default function SettingsView() {
       <button type="button" className="button-secondary" onClick={() => setDraft(original)} disabled={!dirty || saving}>
         {t('warden.settings.discard')}
       </button>
-      <button type="button" className="button-primary" onClick={() => void save()} disabled={!dirty || saving}>
+      <KeepFocusButton className="button-primary" onClick={() => void save()} disabled={!dirty || saving}>
         {saving ? t('warden.common.saving') : t('warden.common.save')}
-      </button>
+      </KeepFocusButton>
     </>
   );
 

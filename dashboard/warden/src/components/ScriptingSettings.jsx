@@ -11,6 +11,7 @@ import { SCRIPTING_FIELDS, scriptingUpdate, toScriptingDraft, validateScriptingD
 import { Card } from './PageHeader.jsx';
 import { Field } from './FilterBar.jsx';
 import { Badge } from './Badges.jsx';
+import KeepFocusButton from './KeepFocusButton.jsx';
 
 function LiveBadge({ live }) {
   const { t } = useTranslation();
@@ -64,9 +65,9 @@ export default function ScriptingSettings({ settings, onSaved }) {
       title={t('settings.scriptingSection')}
       help={t('settings.scriptingSectionHint')}
       actions={
-        <button type="button" className="button-primary" onClick={() => void save()} disabled={saving || !changed}>
+        <KeepFocusButton className="button-primary" onClick={() => void save()} disabled={saving || !changed}>
           {saving ? t('common.loading') : t('common.save')}
-        </button>
+        </KeepFocusButton>
       }
     >
       <dl className="detail-grid card-padded">

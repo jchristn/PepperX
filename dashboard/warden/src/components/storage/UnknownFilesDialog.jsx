@@ -6,15 +6,16 @@
  * is shown for the typed confirmation.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import { CopyableId } from '@components/CopyButton.jsx';
-import { ErrorBanner } from '@components/EmptyState.jsx';
+import { ErrorBanner, LoadingState } from '@components/EmptyState.jsx';
 import { Field, FilterGrid } from '@components/FilterBar.jsx';
+import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import Modal from '@components/Modal.jsx';
 import TableFrame from '@components/TableFrame.jsx';
 import { errorText } from '@utils/storage.js';
@@ -37,8 +38,8 @@ export default function UnknownFilesDialog({ open, nodes, volumes, labelOf, onCl
   const [hours, setHours] = useState(String(DEFAULT_HOURS));
   const [pageNumber, setPageNumber] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const [page, setPage] = useState({ items: [], totalCount: 0 });
-  const [matching, setMatching] = useState(null);
+  // The last answer, with the choice that it belongs to; null until there is one.
+  const [found, setFound] = useState(null);
   const [error, setError] = useState(null);
   const [refusal, setRefusal] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -46,6 +47,8 @@ export default function UnknownFilesDialog({ open, nodes, volumes, labelOf, onCl
   const [busy, setBusy] = useState(false);
 
   const olderThan = Number(hours);
+  const choice = `${nodeId}/${olderThan}`;
+  const lastRequest = useRef(0);
   const isValid = hours !== '' && Number.isInteger(olderThan) && olderThan >= minHours && olderThan <= MAX_HOURS;
 
   useEffect(() => {
@@ -53,6 +56,8 @@ export default function UnknownFilesDialog({ open, nodes, volumes, labelOf, onCl
     setNodeId('');
     setHours(String(DEFAULT_HOURS));
     setPageNumber(1);
+    setFound(null);
+    setError(null);
     setTyped('');
     setRefusal(null);
     void orElse(client.distributedSettings()).then((settings) => {
@@ -64,9 +69,11 @@ export default function UnknownFilesDialog({ open, nodes, volumes, labelOf, onCl
   }, [open, client]);
 
   const load = useCallback(async () => {
+    lastRequest.current += 1;
+    const request = lastRequest.current;
     setLoading(true);
     try {
-      const [loaded, refused] = await Promise.all([
+      const [page, refused] = await Promise.all([
         client.orphanShards({
           pageSize,
           skip: (pageNumber - 1) * pageSize,
@@ -80,15 +87,15 @@ export default function UnknownFilesDialog({ open, nodes, volumes, labelOf, onCl
           (caught) => (caught.errorType === 'DataLossConfirmationRequired' ? caught.context : null),
         ),
       ]);
-      setPage(loaded);
-      setMatching(refused);
+      if (request !== lastRequest.current) return;
+      setFound({ choice, page, matching: refused });
       setError(null);
     } catch (caught) {
-      setError(caught);
+      if (request === lastRequest.current) setError(caught);
     } finally {
-      setLoading(false);
+      if (request === lastRequest.current) setLoading(false);
     }
-  }, [client, pageNumber, pageSize, nodeId, olderThan]);
+  }, [client, pageNumber, pageSize, nodeId, olderThan, choice]);
 
   useEffect(() => {
     if (!open || !isValid) return undefined;
@@ -97,8 +104,17 @@ export default function UnknownFilesDialog({ open, nodes, volumes, labelOf, onCl
     return () => window.clearTimeout(timer);
   }, [open, isValid, load]);
 
-  const files = matching?.Files ?? page.totalCount;
-  const canDelete = isValid && typed === WORD && files > 0 && !busy && !loading;
+  const page = found?.page;
+  const matching = found?.matching;
+  const files = matching?.Files ?? page?.totalCount ?? 0;
+  // Nothing is deleted that the numbers on screen do not cover.
+  const isShown = found?.choice === choice;
+  const isSearching = !isShown && isValid && !error;
+  let summary = null;
+  if (isSearching) summary = t('storage.unknownFiles.searching');
+  else if (isShown && matching) summary = t('storage.unknownFiles.message', { count: matching.Files, bytes: formatters.bytes(matching.Bytes) });
+  else if (isShown) summary = t('storage.unknownFiles.matching', { count: files });
+  const canDelete = isValid && isShown && typed === WORD && files > 0 && !busy && !loading;
 
   const submit = async () => {
     if (!canDelete) return;
@@ -127,9 +143,9 @@ export default function UnknownFilesDialog({ open, nodes, volumes, labelOf, onCl
           <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
             {t('common.cancel')}
           </button>
-          <button type="button" className="button-danger" onClick={() => void submit()} disabled={!canDelete} aria-describedby={refusal ? 'unknown-files-refusal' : undefined}>
+          <KeepFocusButton className="button-danger" onClick={() => void submit()} disabled={!canDelete} aria-describedby={refusal ? 'unknown-files-refusal' : undefined}>
             {busy ? t('common.loading') : t('storage.unknownFiles.confirm')}
-          </button>
+          </KeepFocusButton>
         </>
       }
     >
@@ -179,33 +195,32 @@ export default function UnknownFilesDialog({ open, nodes, volumes, labelOf, onCl
         </Field>
       </FilterGrid>
       <ErrorBanner error={error} onRetry={() => void load()} />
-      <p role="status">
-        {matching
-          ? t('storage.unknownFiles.message', { count: matching.Files, bytes: formatters.bytes(matching.Bytes) })
-          : t('storage.unknownFiles.matching', { count: files })}
-      </p>
-      <TableFrame
-        items={page.items}
-        totalRecords={page.totalCount}
-        pageNumber={pageNumber}
-        pageSize={pageSize}
-        onPageChange={setPageNumber}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          setPageNumber(1);
-        }}
-        autoRefresh={false}
-        loading={loading}
-        rowId={(item) => `${item.VolumeId}/${item.ExtentId}/${item.ShardIndex}/${item.Generation}`}
-        emptyMessage={t('common.none')}
-        columns={[
-          { key: 'node', label: t('storage.unknownFiles.storageNode'), render: (item) => labelOf(item.StorageNodeId) },
-          { key: 'volume', label: t('storage.unknownFiles.volume'), render: (item) => <span className="mono volume-path">{volumes.get(item.VolumeId)?.Path ?? item.VolumeId}</span> },
-          { key: 'extent', label: t('storage.unknownFiles.extent'), render: (item) => <CopyableId value={item.ExtentId} /> },
-          { key: 'size', label: t('storage.unknownFiles.size'), align: 'right', render: (item) => formatters.bytes(item.SizeBytes) },
-          { key: 'written', label: t('storage.unknownFiles.lastWrite'), render: (item) => <When value={item.LastWriteUtc} /> },
-        ]}
-      />
+      <p role="status">{summary}</p>
+      {!page && isSearching ? <LoadingState /> : null}
+      {page ? (
+        <TableFrame
+          items={page.items}
+          totalRecords={page.totalCount}
+          pageNumber={pageNumber}
+          pageSize={pageSize}
+          onPageChange={setPageNumber}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPageNumber(1);
+          }}
+          autoRefresh={false}
+          loading={loading || isSearching}
+          rowId={(item) => `${item.VolumeId}/${item.ExtentId}/${item.ShardIndex}/${item.Generation}`}
+          emptyMessage={t('common.none')}
+          columns={[
+            { key: 'node', label: t('storage.unknownFiles.storageNode'), render: (item) => labelOf(item.StorageNodeId) },
+            { key: 'volume', label: t('storage.unknownFiles.volume'), render: (item) => <span className="mono volume-path">{volumes.get(item.VolumeId)?.Path ?? item.VolumeId}</span> },
+            { key: 'extent', label: t('storage.unknownFiles.extent'), render: (item) => <CopyableId value={item.ExtentId} /> },
+            { key: 'size', label: t('storage.unknownFiles.size'), align: 'right', render: (item) => formatters.bytes(item.SizeBytes) },
+            { key: 'written', label: t('storage.unknownFiles.lastWrite'), render: (item) => <When value={item.LastWriteUtc} /> },
+          ]}
+        />
+      ) : null}
       {files > 0 ? (
         <div className="form-field">
           <label htmlFor="unknown-files-word" className="as-typed">{t('storage.unknownFiles.type', { word: WORD })}</label>

@@ -149,8 +149,8 @@ async function tenantPass(page, prefix, failures) {
   if (await nav.getByText('Tenants', { exact: true }).count()) failures.push(`${prefix}/tenant: the sidebar lists Tenants`);
   await page.goto(`${APP}/dashboard/node`);
   await settle(page);
-  for (const name of ['Clients', 'Node settings']) {
-    if (await page.locator('.section-tabs').getByText(name, { exact: true }).count()) failures.push(`${prefix}/tenant: the Node tabs list ${name}`);
+  for (const name of ['Clients', 'Controller settings']) {
+    if (await page.locator('.section-tabs').getByText(name, { exact: true }).count()) failures.push(`${prefix}/tenant: the Controller tabs list ${name}`);
   }
   for (const name of NODE_ONLY_PAGES) {
     await page.goto(`${APP}/dashboard/${name}`);

@@ -1,7 +1,7 @@
 /** One rebalance plan: what it would move, the effect on the volumes, and how it runs. */
 
-import React, { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
@@ -18,10 +18,11 @@ import TableFrame from '@components/TableFrame.jsx';
 import DryRunDialog from '@components/storage/DryRunDialog.jsx';
 import { FillMeter, StateBadge, WorkMeter } from '@components/storage/Meters.jsx';
 import { DialogBanner } from '@components/storage/StorageActionDialog.jsx';
-import StoragePage from '@components/storage/StoragePage.jsx';
+import StoragePage, { PAGE_TITLE } from '@components/storage/StoragePage.jsx';
 import { allNodes, allVolumes, byId, orElse } from '@components/storage/loaders.js';
 import { MOVE_STATES, errorText, nodeLabels, reasonText, timeLeft } from '@utils/storage.js';
 import { MISSING_VALUE } from '../i18n/formatters.js';
+import { focusIfLost } from './ClusterView.jsx';
 
 const OLD_AFTER_MS = 3600000;
 
@@ -46,6 +47,7 @@ function FillRange({ label, min, max }) {
 export default function RebalancePlanView() {
   const { t } = useTranslation();
   const { id } = useParams();
+  const { state: arrival } = useLocation();
   const { client, notify } = useApp();
   const formatters = useFormatters();
   const list = useListState('storage.moves', ['state']);
@@ -72,6 +74,13 @@ export default function RebalancePlanView() {
   const plan = data?.plan;
   const labels = useMemo(() => nodeLabels(data?.nodes), [data]);
   const volumes = useMemo(() => byId(data?.volumes ?? []), [data]);
+
+  // The dialog that made the plan is gone, and so is the button that opened it.
+  const isArriving = Boolean(arrival?.takesFocus && plan?.Id === id);
+  useEffect(() => {
+    if (isArriving) focusIfLost(PAGE_TITLE);
+  }, [isArriving, id]);
+
   const volumeName = (volumeId) => {
     const volume = volumes.get(volumeId);
     return volume ? `${labels.get(volume.StorageNodeId) ?? volume.StorageNodeId} ${volume.Path}` : volumeId;
@@ -89,6 +98,8 @@ export default function RebalancePlanView() {
     setConfirming(null);
     notify(t(`storage.rebalance.${message}`), 'success');
     await live.reload();
+    // The state has other buttons now.
+    focusIfLost(PAGE_TITLE);
   };
   const ask = (kind) => {
     setRefusal(null);

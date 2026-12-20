@@ -13,6 +13,7 @@ import { DEFAULT_CHECKSUM_CHOICES, MAX_USER_METADATA_BYTES_LIMIT, S3_FIELDS, par
 import { Card } from './PageHeader.jsx';
 import { Field } from './FilterBar.jsx';
 import { Badge } from './Badges.jsx';
+import KeepFocusButton from './KeepFocusButton.jsx';
 
 function LiveBadge({ live }) {
   const { t } = useTranslation();
@@ -77,9 +78,9 @@ export default function S3Settings({ settings, onSaved }) {
       title={t('settings.s3Section')}
       help={t('settings.s3SectionHint')}
       actions={
-        <button type="button" className="button-primary" onClick={() => void save()} disabled={saving || !changed}>
+        <KeepFocusButton className="button-primary" onClick={() => void save()} disabled={saving || !changed}>
           {saving ? t('common.loading') : t('common.save')}
-        </button>
+        </KeepFocusButton>
       }
     >
       <dl className="detail-grid card-padded">

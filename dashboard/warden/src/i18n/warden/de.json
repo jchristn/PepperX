@@ -100,7 +100,7 @@
     "explorer": "API-Explorer",
     "proxy": "Proxy",
     "settings": "Einstellungen",
-    "nodeSettings": "Knoteneinstellungen",
+    "nodeSettings": "Controller-Einstellungen",
     "server": "Server",
     "setup": "Einrichtungsassistent",
     "section": {
@@ -108,7 +108,7 @@
       "tenancy": "Mandanten",
       "access": "Zugriff",
       "activity": "Aktivität",
-      "node": "Knoten",
+      "node": "Controller",
       "system": "System",
       "storage": "Speicher"
     },
@@ -403,7 +403,7 @@
       "backup": "Backup",
       "analytics": "Analytics",
       "requestHistory": "Anfrageverlauf",
-      "node": "Knoten",
+      "node": "Controller",
       "proxy": "Proxy",
       "settings": "Einstellungen"
     },
@@ -842,7 +842,7 @@
       "scripting": "Skripte"
     },
     "sectionHelp": {
-      "scripting": "Lua-Skripte und Funktionen über RESP sowie Skripte und Funktionsaufrufe über REST und WebSockets, für die der Knoten außerdem die Einstellung Resp.Scripting.AllowOnCommandInterface braucht. MCP führt keine Skripte aus. Solange enabled ausgeschaltet ist, lehnt Warden jeden Skriptbefehl ab. Alle Felder hier gelten sofort. 0 bei maxConcurrentPerTenant oder maxDurationMs bedeutet das Limit des Knotens."
+      "scripting": "Lua-Skripte und Funktionen über RESP sowie Skripte und Funktionsaufrufe über REST und WebSockets, für die der Controller außerdem die Einstellung Resp.Scripting.AllowOnCommandInterface braucht. MCP führt keine Skripte aus. Solange enabled ausgeschaltet ist, lehnt Warden jeden Skriptbefehl ab. Alle Felder hier gelten sofort. 0 bei maxConcurrentPerTenant oder maxDurationMs bedeutet das Limit des Controllers."
     },
     "notPersisted": "Auf den laufenden Server angewendet, aber die Einstellungsdatei konnte nicht geschrieben werden; die Änderung geht beim Neustart verloren.",
     "s3": {
@@ -874,7 +874,7 @@
     "retry": "Erneut ausführen",
     "completed": "Fertig. Alles unten Aufgeführte wurde gelöscht. Ein Audit-Eintrag dieser Aktion bleibt erhalten.",
     "incompleteTitle": "Nicht abgeschlossen.",
-    "scriptFailures": "Skripte und Funktionsbibliotheken konnten von diesen Knoten nicht entfernt werden:",
+    "scriptFailures": "Skripte und Funktionsbibliotheken konnten von diesen Controllern nicht entfernt werden:",
     "incompleteMessage_one": "{{count}} Backend-Container konnte nicht gelöscht werden. Der Mandant ist deaktiviert und bleibt bestehen; führen Sie das Löschen erneut aus, um es abzuschließen.",
     "incompleteMessage_other": "{{count}} Backend-Container konnten nicht gelöscht werden. Der Mandant ist deaktiviert und bleibt bestehen; führen Sie das Löschen erneut aus, um es abzuschließen.",
     "irreversible": "Dies kann nicht rückgängig gemacht werden, und es gibt keine Sicherung.",
@@ -911,11 +911,11 @@
   },
   "dataPlane": {
     "unavailableTitle": "Datenebene nicht verfügbar",
-    "unreachable": "Die REST-Datenebene von Warden unter {{url}} hat nicht geantwortet. Prüfen Sie die Datenebenen-URL auf der Anmeldeseite und ob Warden einen PepperX-Knoten erreicht.",
+    "unreachable": "Die REST-Datenebene von Warden unter {{url}} hat nicht geantwortet. Prüfen Sie die Datenebenen-URL auf der Anmeldeseite und ob Warden einen PepperX-Controller erreicht.",
     "failed": "Die REST-Datenebene von Warden unter {{url}} antwortete mit {{status}}: {{message}}"
   },
   "scripts": {
-    "notAllowed": "Warden oder der Knoten hat das Skript abgelehnt. Skripte brauchen die Berechtigung Script, die Warden-Einstellung scripting.enabled und die Knoteneinstellung Resp.Scripting.AllowOnCommandInterface."
+    "notAllowed": "Warden oder der Controller hat das Skript abgelehnt. Skripte brauchen die Berechtigung Script, die Warden-Einstellung scripting.enabled und die Controller-Einstellung Resp.Scripting.AllowOnCommandInterface."
   },
   "setup": {
     "progress": "Einrichtungsfortschritt",
@@ -930,7 +930,7 @@
       "tenant": "Alles Weitere wird in diesem Mandanten angelegt.",
       "user": "Eine Person, die sich bei Warden anmeldet und Zugangsdaten besitzt. Machen Sie sie zum Mandantenadministrator, damit sie den Mandanten verwalten kann.",
       "credential": "Ein Zugriffsschlüssel und ein geheimer Schlüssel, mit denen Anwendungen PepperX über Warden aufrufen. Der geheime Schlüssel wird nur einmal angezeigt.",
-      "container": "Ein Container enthält Objekte. Er wird über die Datenebene von Warden auf einem PepperX-Knoten angelegt.",
+      "container": "Ein Container enthält Objekte. Er wird über die Datenebene von Warden in PepperX angelegt.",
       "done": "Das hat der Assistent angelegt. Übersprungene Schritte können jederzeit auf ihren Seiten nachgeholt werden."
     },
     "tenantNew": "Neuen Mandanten anlegen",
@@ -977,31 +977,31 @@
     "tabs": "Ein Eintrag in der Seitenleiste kann mehrere Seiten enthalten. Sie erscheinen als Registerkarten oben auf der Seite, jede mit eigener Adresse, sodass die Zurück-Schaltfläche und Lesezeichen funktionieren. Sie sehen nur die Registerkarten, die Ihre Rolle nutzen darf."
   },
   "backups": {
-    "notSupportedTitle": "Dieser Knoten speichert keine Sicherungen",
-    "notSupportedMessage": "Der Knoten hat oben über Warden geantwortet. Ein Knoten im Memory-Modus hält keine Extents und kann daher keine Sicherungen erstellen, auflisten oder wiederherstellen. Sicherungen brauchen einen Knoten im Durable-Modus."
+    "notSupportedTitle": "Dieser Controller speichert keine Sicherungen",
+    "notSupportedMessage": "Der Controller hat oben über Warden geantwortet. Ein Controller im Memory-Modus hält keine Extents und kann daher keine Sicherungen erstellen, auflisten oder wiederherstellen. Sicherungen brauchen einen Controller im Durable-Modus."
   },
   "analytics": {
-    "tenantNote": "Analysen nur für die Container dieses Mandanten. Warden fragt den Knoten nach den Containern, deren Analysen Sie lesen dürfen, daher wird kein Datenverkehr anderer Mandanten gezählt. Der Knoten führt Werte pro Container nach Protokoll, nicht nach Operation oder Status; Diagramme, die diese brauchen, fragen nicht beim Knoten an und sagen, warum. Knotenweite Ansichten (Verbindungen, Uploads, Kapazität, Bestand, Schlüsselraum und der Anfrageverlauf des Knotens) sind Systemadministratoren vorbehalten.",
-    "systemNote": "Ansichten zu Datenverkehr, Latenz, Fehlern und Hotspots zeigen den in der oberen Leiste gewählten Mandanten, von Warden wie für dessen eigene Benutzer eingegrenzt. Verbindungen, Uploads, Kapazität, Bestand, Schlüsselraum und Anfrageverlauf sind Ansichten des Knotens selbst und umfassen alle Mandanten, mit Containern unter ihren Backend-Namen."
+    "tenantNote": "Analysen nur für die Container dieses Mandanten. Warden fragt den Controller nach den Containern, deren Analysen Sie lesen dürfen, daher wird kein Datenverkehr anderer Mandanten gezählt. Der Controller führt Werte pro Container nach Protokoll, nicht nach Operation oder Status; Diagramme, die diese brauchen, fragen nicht beim Controller an und sagen, warum. Ansichten von PepperX als Ganzem (Verbindungen, Uploads, Kapazität, Bestand, Schlüsselraum und der Anfrageverlauf) sind Systemadministratoren vorbehalten.",
+    "systemNote": "Ansichten zu Datenverkehr, Latenz, Fehlern und Hotspots zeigen den in der oberen Leiste gewählten Mandanten, von Warden wie für dessen eigene Benutzer eingegrenzt. Verbindungen, Uploads, Kapazität, Bestand, Schlüsselraum und Anfrageverlauf sind Ansichten von PepperX als Ganzem und umfassen alle Mandanten, mit Containern unter ihren Backend-Namen."
   },
   "nodePages": {
     "answeredBy": "{{name}} {{version}} im Modus {{mode}}, über die Warden-Datenebene unter {{url}}.",
-    "clientsNote": "Die Listener unten sind die des Knotens selbst, wie er sie meldet. In einer Warden-Installation veröffentlichen Knoten keinen Port: Clients verbinden sich stattdessen mit den Datenebenen-Ports von Warden und melden sich mit Warden-Anmeldedaten an (Zugriffsschlüssel und Geheimnis oder ein Sitzungstoken). Die REST-Beispiele nutzen bereits die Warden-Datenebene.",
-    "settingsNote": "Dies sind die Einstellungen des PepperX-Knotens, gelesen und gespeichert über die Admin-Routen, die Warden an Systemadministratoren weiterleitet. Eine Änderung wirkt nach einem Neustart des Knotens. Die Einstellungen von Warden selbst finden Sie hier:",
+    "clientsNote": "Die Listener unten sind die des Controllers selbst, wie er sie meldet. In einer Warden-Installation veröffentlichen Controller keinen Port: Clients verbinden sich stattdessen mit den Datenebenen-Ports von Warden und melden sich mit Warden-Anmeldedaten an (Zugriffsschlüssel und Geheimnis oder ein Sitzungstoken). Die REST-Beispiele nutzen bereits die Warden-Datenebene.",
+    "settingsNote": "Dies sind die Einstellungen des PepperX-Controllers, gelesen und gespeichert über die Admin-Routen, die Warden an Systemadministratoren weiterleitet. Eine Änderung wirkt nach einem Neustart des Controllers. Die Einstellungen von Warden selbst finden Sie hier:",
     "wardenSettingsLink": "Warden-Einstellungen",
     "clusterNote": "Die Controller und Speicherknoten hinter Warden, über alle Mandanten hinweg. Den Client-Verkehr zu einem Controller halten Sie auf der Proxy-Seite an:",
     "storageNote": "Alle Mandanten teilen sich den Speicher. Änderungen hier betreffen alle.",
     "proxyLink": "Proxy"
   },
   "capacity": {
-    "nodeNote": "Diese Werte gelten für den ganzen Knoten über alle Mandanten und nennen Container mit ihren Backend-Namen (wx-). Die Ansicht Mandant zeigt, was Warden für den in der oberen Leiste gewählten Mandanten zählt.",
+    "nodeNote": "Diese Werte gelten für ganz PepperX über alle Mandanten und nennen Container mit ihren Backend-Namen (wx-). Die Ansicht Mandant zeigt, was Warden für den in der oberen Leiste gewählten Mandanten zählt.",
     "tenantSubtitle": "Was Warden für {{tenant}} zählen kann: seine Container und die Objekte in jedem.",
     "objectsIncomplete": "Nur bis zu {{count}} Container gezählt, oder eine Zählung ist fehlgeschlagen",
     "noTenantBytes": "Nicht pro Mandant gemeldet",
-    "byContainerHelp": "Die Objektzahlen kommen aus der Datenebene, ein Container nach dem anderen. Der Knoten meldet Größen nur für den ganzen Knoten, daher zeigen Größen -.",
+    "byContainerHelp": "Die Objektzahlen kommen aus der Datenebene, ein Container nach dem anderen. PepperX meldet Größen nur für alle Container zusammen, daher zeigen Größen -.",
     "containersLimited": "{{shown}} von {{total}} Containern werden angezeigt.",
     "views": {
-      "node": "Knoten",
+      "node": "PepperX",
       "tenant": "Mandant"
     }
   },
