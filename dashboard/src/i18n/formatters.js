@@ -262,3 +262,14 @@ export function formatPercentOne(value, locale = DEFAULT_LOCALE, { percent = fal
     maximumFractionDigits: 1,
   }).format(percent ? number / 100 : number);
 }
+
+/**
+ * Format a duration given in milliseconds as one rounded whole unit in words ("7 minutes", "2 hours"), for estimates
+ * and ages where seconds would claim more than is known.
+ */
+export function formatApproximateDuration(milliseconds, locale = DEFAULT_LOCALE) {
+  if (milliseconds === null || milliseconds === undefined || !Number.isFinite(milliseconds)) return MISSING_VALUE;
+  const seconds = Math.max(1, Math.round(milliseconds / 1000));
+  const [unit, size] = TTL_UNITS.find(([, unitSize]) => seconds >= unitSize) ?? ['second', 1];
+  return numberFormatter(normalizeLocale(locale), { style: 'unit', unit, unitDisplay: 'long' }).format(Math.round(seconds / size));
+}

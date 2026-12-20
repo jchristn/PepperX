@@ -61,12 +61,12 @@ afterEach(() => {
 });
 
 describe('sidebar', () => {
-  it('lists five entries, with the grouped pages behind Data and Node', async () => {
+  it('lists seven entries, with the grouped pages behind Data, Storage, and Node', async () => {
     renderAt('/');
     await waitFor(() => expect(document.querySelector('.sidebar-nav')).not.toBeNull());
     const nav = document.querySelector('.sidebar-nav');
     const links = within(nav).getAllByRole('link').map((link) => link.textContent);
-    expect(links).toEqual(['Home', 'Data', 'Analytics', 'API Explorer', 'Node']);
+    expect(links).toEqual(['Home', 'Data', 'Analytics', 'API Explorer', 'Cluster', 'Storage', 'Node']);
   });
 
   it('keeps an entry active on every tab and detail page under it', async () => {
@@ -140,7 +140,7 @@ describe('old URLs', () => {
 describe('catalogs', () => {
   it('names the sections and the tab strip in every locale', () => {
     for (const [locale, { translation }] of Object.entries(resources)) {
-      for (const key of ['data', 'node', 'sectionTabs']) expect(translation.nav[key], `${locale} nav.${key}`).toBeTruthy();
+      for (const key of ['data', 'cluster', 'storage', 'node', 'sectionTabs']) expect(translation.nav[key], `${locale} nav.${key}`).toBeTruthy();
       expect(translation.nav.sectionTabs, locale).toContain('{{section}}');
     }
   });

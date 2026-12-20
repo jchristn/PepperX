@@ -113,7 +113,7 @@ Version numbers are not changed by any item. A release item proposes a version a
 | ST14 | Offline conversion from the legacy Disk driver | ST1, ST6, ST12 | M | Done on branch |
 | ST15 | Telemetry and Grafana | ST6 to ST11 | M | Done on branch |
 | ST16 | Admin REST API, OpenAPI, Postman, SDKs, MCP | ST3, ST4, ST9, ST11, ST26 | L | Done on branch |
-| ST17 | Node dashboard | ST16, ST25 | L | Not started |
+| ST17 | Node dashboard | ST16, ST25 | L | Done on branch |
 | ST18 | Warden | ST16, ST25 | M | In progress |
 | ST19 | Security: transport, cluster key, TLS | ST2 | M | In progress |
 | ST20 | Benchmarks | ST6, ST7, ST9 | L | In progress |
@@ -1075,19 +1075,29 @@ Log:
 
 ### ST17. Node dashboard
 
-Status: Not started · Depends on: ST16, ST25 · Size: L
+Status: Done on branch · Depends on: ST16, ST25 · Size: L
 
-- [ ] ST17.1 Route inventory per `DASHBOARD_STYLE_AND_USABILITY.md` before building.
-- [ ] ST17.2 Storage overview (topology by domain, health, capacity), Nodes, Volumes, Policies, Jobs, Rebalance,
+- [x] ST17.1 Route inventory per `DASHBOARD_STYLE_AND_USABILITY.md` before building.
+- [x] ST17.2 Storage overview (topology by domain, health, capacity), Nodes, Volumes, Policies, Jobs, Rebalance,
       Migration pages; container policy selector.
-- [ ] ST17.3 Strings in all six languages; responsive and accessibility checks; empty, loading, and error states.
-- [ ] ST17.4 Playwright coverage matching the existing dashboard tests.
+- [x] ST17.3 Strings in all six languages; responsive and accessibility checks; empty, loading, and error states.
+- [x] ST17.4 Playwright coverage matching the existing dashboard tests.
 
 Acceptance: every admin action in ST16 can be done from the dashboard with confirmation for destructive ones.
 
 Log:
 
-- (none yet)
+- 2026-12-19 (Claude): By an agent, reviewed and corrected. Pages Cluster (controllers, storage nodes, detail) and Storage (Overview, Volumes,
+  Policies, Jobs, Rebalance, plan), container protection, Home banners, Capacity, Settings, Backups; six languages; route inventory in
+  dashboard/README.md, written after the pages and not before. Tested against a real cluster with dashboard/qa/storage.mjs at three widths, light
+  and dark; unit tests 372 of 372. Differences from UX.md: in Memory mode Storage stays in the sidebar, read-only; used space is the sum that
+  storage nodes report. The live test found faults in the server, now fixed: a repair blocked by PolicyUnsatisfiable kept its extents from the
+  Reprotect job of a lowered policy for good (test Repair/LoweredPolicy fails without the fix); health and statistics counted capacity differently;
+  every controller recorded the disk gauges of the whole cluster, so the Analytics chart multiplied them (now a cluster gauge, and the chart has no
+  node selector); health did not tell lost extents from unavailable ones (new Extents.Lost and LostBytes, in the SDKs and the verdict too). A
+  blocked repair job is Running with an ErrorCode by design; the page shows it as Waiting. Suites: Repair 11 of 11; Rebalance, StorageTelemetry,
+  StorageAdmin, StorageCluster, AnalyticsProtocol, AnalyticsCluster, AnalyticsApi passed (2 skipped). Not run live: returning a whole drained
+  storage node, retiring after a completed drain. Open: errors of a volume are English text without a code (UX.md A2).
 
 ### ST18. Warden
 

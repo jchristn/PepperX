@@ -54,7 +54,7 @@ export function NotifyFlagsEditor({ value, onChange }) {
   );
 }
 
-function LiveBadge({ live }) {
+export function LiveBadge({ live }) {
   const { t } = useTranslation();
   return <Badge tone={live ? 'success' : 'warning'}>{live ? t('settings.appliesLive') : t('settings.needsRestart')}</Badge>;
 }

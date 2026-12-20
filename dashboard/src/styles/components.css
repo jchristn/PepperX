@@ -976,6 +976,13 @@
   font-size: var(--font-size-sm);
 }
 
+/* A long label must not squeeze its value to one letter per line. */
+@media (max-width: 640px) {
+  .detail-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
 .detail-grid.is-compact {
   font-size: var(--font-size-xs);
 }
@@ -1023,7 +1030,8 @@
   overflow: hidden;
 }
 
-.collapsible + .collapsible {
+.collapsible + .collapsible,
+.collapsible + .form-field {
   margin-top: var(--spacing-sm);
 }
 
@@ -3100,4 +3108,492 @@ mark {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* Cluster and Storage ---------------------------------------------------- */
+
+.text-danger {
+  color: var(--color-danger);
+}
+
+.text-success {
+  color: var(--color-success);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.stack > p {
+  margin: 0;
+}
+
+.badge-row,
+.title-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  margin: 0;
+}
+
+.title-row {
+  overflow-wrap: anywhere;
+}
+
+.storage-page .cell-stack {
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.storage-page .data-table td {
+  vertical-align: top;
+}
+
+/* The reason under a badge: prose, so it wraps where the mono second line of a cell does not. */
+.cell-note {
+  max-width: 32ch;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  white-space: normal;
+}
+
+.data-table .volume-path {
+  display: inline-block;
+  min-width: 18ch;
+  max-width: 34ch;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-sm);
+}
+
+.storage-page .data-table td.align-right,
+.modal .data-table td.align-right {
+  white-space: nowrap;
+}
+
+/* A card whose value is a link reads as a value: the accent color means trouble there. */
+.metric-value a:not([class]) {
+  color: inherit;
+}
+
+.storage-polling {
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.storage-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+}
+
+.storage-filters .filter-grid {
+  flex: 1 1 420px;
+}
+
+.storage-filters .form-field + .form-field {
+  margin-top: 0;
+}
+
+.card-link {
+  margin: 0;
+  padding-top: 0;
+}
+
+.footer-link {
+  margin-inline-end: auto;
+}
+
+.meter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-width: 105px;
+}
+
+.meter.is-wide {
+  display: flex;
+  width: 100%;
+}
+
+.meter-track {
+  flex: 1 1 auto;
+  height: 7px;
+  min-width: 48px;
+  border-radius: 999px;
+  background-color: var(--color-border);
+  overflow: hidden;
+}
+
+.meter-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background-color: var(--color-success);
+}
+
+.meter-track.is-warning > span {
+  background-color: var(--color-warning);
+}
+
+.meter-track.is-danger > span {
+  background-color: var(--color-danger);
+}
+
+.meter-track.is-work > span {
+  background-color: var(--color-info);
+}
+
+.meter-track.is-running > span {
+  background-image: linear-gradient(
+    90deg,
+    transparent 25%,
+    var(--color-info-soft) 50%,
+    transparent 75%
+  );
+  background-size: 200% 100%;
+  animation: meter-run 2s linear infinite;
+}
+
+@keyframes meter-run {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meter-track.is-running > span {
+    background-image: none;
+    animation: none;
+  }
+}
+
+.meter-value {
+  flex: 0 0 auto;
+  min-width: 4ch;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.banner-success {
+  background-color: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.banner p {
+  margin: 0;
+}
+
+.banner p + p {
+  margin-top: var(--spacing-xs);
+}
+
+.banner > svg {
+  flex: 0 0 auto;
+}
+
+.banner a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.modal-body > p + .detail-grid {
+  margin-top: var(--spacing-md);
+}
+
+.dialog-banner {
+  align-items: flex-start;
+  margin: var(--spacing-sm) 0;
+}
+
+.verdict {
+  align-items: flex-start;
+  gap: var(--spacing-md);
+  padding: var(--spacing-md) var(--spacing-lg);
+}
+
+.verdict-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.verdict-title {
+  margin: 0 0 var(--spacing-xs);
+  font-size: var(--font-size-lg);
+}
+
+.verdict-body p + p,
+.verdict-body .repair-line {
+  margin-top: var(--spacing-xs);
+}
+
+.verdict-body p,
+.verdict-body .repair-line {
+  color: var(--color-text);
+}
+
+.verdict-body .verdict-note {
+  max-width: 80ch;
+  color: var(--color-text-secondary);
+}
+
+.repair-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-md);
+}
+
+.repair-line .meter {
+  width: auto;
+  flex: 1 1 220px;
+  max-width: 420px;
+}
+
+.topology,
+.topology-nodes {
+  display: grid;
+  gap: var(--spacing-md);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.topology {
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+}
+
+.topology.is-flat {
+  grid-template-columns: 1fr;
+}
+
+.topology.is-flat .topology-nodes {
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+}
+
+.topology-zone h3,
+.topology-zone h4 {
+  margin: 0 0 var(--spacing-sm);
+  font-size: var(--font-size-sm);
+}
+
+.topology-zone h4 {
+  margin-top: var(--spacing-sm);
+  font-weight: 400;
+  color: var(--color-text-secondary);
+}
+
+.topology-nodes {
+  gap: var(--spacing-sm);
+}
+
+.topology-node {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-alt);
+}
+
+.topology-node-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
+  overflow-wrap: anywhere;
+}
+
+.fill-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 2fr) 3fr;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.steps {
+  margin: 0;
+  padding-inline-start: var(--spacing-lg);
+}
+
+.steps li + li {
+  margin-top: var(--spacing-md);
+}
+
+.steps p {
+  margin: 0 0 var(--spacing-xs);
+}
+
+.plain-fieldset {
+  margin-inline: 0;
+  padding: 0;
+  border: 0;
+}
+
+.plain-fieldset legend {
+  margin-bottom: var(--spacing-xs);
+  padding: 0;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.segmented.is-radio label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 var(--spacing-md);
+  font-size: var(--font-size-sm);
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.segmented.is-radio label.is-active {
+  color: var(--color-text-inverse);
+  background-color: var(--color-accent);
+}
+
+.segmented.is-radio label:focus-within {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+/* The control is the label; the input stays for the keyboard and for screen readers. */
+.segmented.is-radio input {
+  position: absolute;
+  width: 1px;
+  min-height: 0;
+  height: 1px;
+  opacity: 0;
+}
+
+.field-hint + .form-columns {
+  margin-top: var(--spacing-md);
+}
+
+.form-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-md);
+}
+
+.form-columns .form-field + .form-field {
+  margin-top: 0;
+}
+
+.policy-summary {
+  margin: var(--spacing-md) 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-alt);
+  font-size: var(--font-size-sm);
+}
+
+.policy-summary.is-warning {
+  background-color: var(--color-warning-soft);
+}
+
+.policy-summary p {
+  margin: 0;
+}
+
+.policy-summary p + p {
+  margin-top: var(--spacing-xs);
+}
+
+.action-menu {
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
+
+.action-menu-item[aria-disabled='true'] {
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+
+.action-menu-item:focus-visible {
+  background-color: var(--color-surface-hover);
+}
+
+.action-menu-stack {
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing-xs) 0;
+  text-align: start;
+  white-space: normal;
+  line-height: 1.3;
+}
+
+.action-menu-reason {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+@media (max-width: 720px) {
+  .storage-filters,
+  .form-columns {
+    align-items: stretch;
+  }
+
+  .storage-filters {
+    flex-direction: column;
+  }
+
+  .storage-filters .filter-grid {
+    flex: none;
+  }
+
+  .form-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .topology {
+    grid-template-columns: 1fr;
+  }
+
+  .node-cards .node-capacity {
+    order: -1;
+  }
+}
+
+/* A label that quotes what to type must not change its case. */
+.form-field label.as-typed {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.settings-form.is-grouped > .detail-heading,
+.settings-form.is-grouped > .banner,
+.settings-form.is-grouped > .collapsible {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.settings-form.is-nested {
+  padding: 0;
+}
+
+.settings-form .field-label {
+  display: block;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
 }

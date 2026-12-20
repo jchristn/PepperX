@@ -80,13 +80,14 @@ history) have a checkbox column with a select-all for the page, a bar with the c
 and "Clear selection", a confirmation that names the count, and a list of the rows that could not be
 deleted and why (they stay selected).
 
-**Related pages are tabs, not sidebar entries.** The sidebar has five entries: Home, Data, Analytics,
-API Explorer, and Node. Data (`/data/<tab>`) holds Containers, Objects, Uploads, Search, Query, and
-Backups; Node (`/node/<tab>`) holds Capacity, Connect, and Settings. Each tab is a link with its own
-URL (`SectionTabs.jsx`), so back, forward, and bookmarks land on it; `/data` and `/node` open the
-first tab. The old top-level URLs (`/containers`, `/containers/:container`, `/capacity`,
-`/settings#analytics-settings`, ...) redirect to their tabs and keep the query string and hash. A new
-page joins a section in `utils/navigation.js` rather than adding a sidebar entry.
+**Related pages are tabs, not sidebar entries.** The sidebar has seven entries: Home, Data, Analytics,
+API Explorer, Cluster, Storage, and Node. Data (`/data/<tab>`) holds Containers, Objects, Uploads, Search,
+Query, and Backups; Storage (`/storage/<tab>`) holds Overview, Volumes, Policies, Jobs, and Rebalance; Node
+(`/node/<tab>`) holds Capacity, Connect, and Settings. Each tab is a link with its own URL
+(`SectionTabs.jsx`), so back, forward, and bookmarks land on it; the section URL opens the first tab. The
+old top-level URLs (`/containers`, `/containers/:container`, `/capacity`, `/settings#analytics-settings`,
+...) redirect to their tabs and keep the query string and hash. A new page joins a section in
+`utils/navigation.js` rather than adding a sidebar entry.
 
 **Row menus are portaled.** `ActionMenu` renders into `document.body` with fixed positioning to
 escape the table's `overflow: auto` wrapper. The same applies to `Modal` and the toast host.
@@ -216,6 +217,37 @@ mock applies every filter before aggregating, exactly as the server will (groups
 chosen protocols, totals and percentiles recomputed, `excludeStatus`, a 400 for `protocol` on gauges).
 The page shows a "Mock data" badge while it is on. The production build compiles the check to `null`
 and never bundles the mock. Everything else (request history, Settings) still talks to the node.
+
+---
+
+## Cluster and Storage
+
+The controllers, the storage nodes, and the protection of stored data. The design is
+[`design/storage/UX.md`](../design/storage/UX.md). Route inventory:
+
+| Route | View | Reads | Changes |
+|---|---|---|---|
+| `/cluster` | `ClusterView` | `admin/cluster`, `storage/nodes`, `storage/health`, `storage/jobs` | drain, cancel drain, return to service, retire a storage node |
+| `/cluster/storage-nodes/:id` | `StorageNodeView` | `storage/nodes/{id}`, `storage/volumes`, `storage/jobs` | the same, and for its volumes |
+| `/storage/overview` | `StorageOverviewView` | `storage/health`, `storage/nodes`, `storage/policies`, `storage/orphans` | delete files without a record |
+| `/storage/volumes` | `VolumesView` | `storage/volumes` | drain, cancel drain, return to service, retire a volume |
+| `/storage/policies` (`?edit=ID`) | `PoliciesView` | `storage/policies` | create, edit, make default, delete, re-protect |
+| `/storage/jobs` (`?job=ID`) | `StorageJobsView` | `storage/jobs` | retry, cancel |
+| `/storage/rebalance` | `RebalanceView` | `storage/rebalance/plans` | new dry run |
+| `/storage/rebalance/:id` | `RebalancePlanView` | the plan and its moves | execute, pause, resume, cancel, discard, retry |
+
+Home has a banner and lines under Needs attention, Containers has the protection of a container, Capacity has
+the space left and used on disk, and Settings has the Storage nodes card of the connected controller.
+
+- **The rules are in `utils/storage.js`**, without React: names, what may be done in which state, what a policy
+  survives, and how a refusal reads. A refusal is translated from its `Error` and `Context`; the English
+  message of the server is the fallback.
+- **The server decides.** A dialog sends the request and shows the 409 inside, and stays open. Retiring with
+  data loss takes a second, typed confirmation that carries the numbers of the first answer.
+- **`useLive` keeps the last good answer** when a later load fails, with its age in a banner, and polls every
+  5 seconds while work is in progress and no dialog is open. Health that could not be loaded reads "Cannot
+  tell", never healthy.
+- **Memory mode shows the same pages read-only**: no create buttons, and the menu entries say why they are off.
 
 ---
 
