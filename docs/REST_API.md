@@ -2106,8 +2106,8 @@ curl -X POST http://127.0.0.1:8000/v1.0/admin/rehydrate \
 | `Repair` | Adds rows for extents found in storage, removes rows for extents that are gone |
 | `Rebuild` | As `Repair`. Run on an empty database, it reconstructs the metadata from storage, including structured values as of their last snapshot. It does not empty the database first. When storage still holds a replaced value next to the one that replaced it, the newer is restored and the older file is kept and reported |
 
-This works because extents are self-describing: every `.pxe` file carries its own key, labels, tags,
-metadata object, value type, and checksum in a header ahead of the payload, and a structured value's
+This works because extents are self-describing: every shard file on a storage node carries the key, labels, tags,
+metadata object, value type, and checksum of its extent, and a structured value's
 snapshot carries its members. Strings are restored exactly; a structured value is restored as of its
 last snapshot, which is at most `Storage.StructuredSnapshotDelaySeconds` behind its last change.
 

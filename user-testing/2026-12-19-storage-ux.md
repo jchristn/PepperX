@@ -215,12 +215,12 @@ the node dashboard in Chromium. A vanished disk was a renamed directory, not a r
 | UX-04 | `GET /v1.0/admin/storage/unreadable` lists the objects, and "Show the objects" opens the list from the verdict, Home, and a job. The repair of what is lost ends as Failed with `ExtentLost` and does not start again | 11 lost objects listed, no open job, Healthy after they were deleted |
 | UX-05 | "Used" counts everything on the disk, in the API and the pages. Of a disk that is gone it shows nothing | 54%, as the operating system says |
 | UX-06 | The card names the controller, says how to change all of them, and lists the controllers whose values differ | The second controller with another repair delay is named |
-| UX-08 to UX-18, UX-20, UX-22 to UX-26, Words | As proposed | By tests, and header actions at 390 px in five languages |
+| UX-08 to UX-18, UX-20, UX-22 to UX-27, Words | As proposed | By tests, and header actions at 390 px in five languages |
 | UX-21 | A job keeps the reason that an operator can act on, and Attempts counts its extents' attempts | By the repair suite |
 
 Open:
 
 - **UX-06**: settings of the cluster still live with each controller. Keeping them in the database would let one change reach all, and is a
   change of its own.
-- **UX-27**: the longer documents still say "node" for a controller in places.
+- Documents for developers (`bench`, `qa`, notes in `dashboard/warden`) still say "node" for a controller in places.
 - A controller serves an object that is listed as unreadable while it is in its read cache. The documents say so; the list does not.

@@ -1195,7 +1195,7 @@ Status: In progress · Depends on: all others · Size: M
 - [x] ST21.1 Compose files per [Deployment shapes](#deployment-shapes): `compose.yaml` becomes the scale-out shape,
       `compose.single.yaml` is added, `compose.memory.yaml` changes only inside the image; healthchecks and
       `depends_on` per the repository requirements; `update.*` and `factory/reset.*` take the new stacks.
-- [ ] ST21.6 Terminology: "controller" and "storage node" across `README.md`, `docs/`, dashboards (all six languages),
+- [x] ST21.6 Terminology: "controller" and "storage node" across `README.md`, `docs/`, dashboards (all six languages),
       and Docker Hub pages; code identifiers and the `nodes` table keep their names.
 - [x] ST21.2 `docs/STORAGE.md` (architecture, policies, operations, failure handling, sizing); updates to
       `HIGH_AVAILABILITY.md`, `OPERATIONS.md`, `BACKUPS.md`, `README.md`, both `DOCKERHUB_README.md` files, storage image
@@ -1238,6 +1238,10 @@ Log:
   DistributedStorage, StorageTelemetry, Repair 66/66, DistributedRehydration and Rehydration 9/9, dashboard 372/372.
 - 2026-12-19 (Claude): ST21.5 is the walk of ST27, on separate processes instead of the compose stack. ST21.6: both dashboards in six languages,
   README, and CACHING, VERSIONING, and DATA_TYPES are done; the longer documents follow.
+- 2026-12-19 (Claude): ST21.6 done: 34 documents say controller for a server process. The API, the settings, "single node" as a deployment shape,
+  and literal output keep their names. All links and anchors in the changed files resolve. Statements about per-controller disks and extent files
+  that the storage backend had made wrong are corrected, and the check for the removed disk selector is gone from both `qa/modals.mjs`. Left in
+  ST21: the release, which is the maintainer's.
 
 ### ST22. In-process storage node and the Memory backend
 

@@ -68,7 +68,7 @@ Default port: 6379.
 
 | | Memory mode | Durable mode |
 |---|---|---|
-| Where data lives | In the controller's memory; lost when the process stops | PostgreSQL (structured values and metadata) and extent files (strings) |
+| Where data lives | In the controller's memory; lost when the process stops | PostgreSQL (structured values and metadata) and storage nodes (strings) |
 | Controllers | One | Any number, sharing one PostgreSQL database |
 | Cost of a command | Served from memory | At least one PostgreSQL transaction |
 | Memory limit and eviction | `maxmemory` and every Redis eviction policy except `lrm` | None |
@@ -1189,9 +1189,9 @@ values in keys.
   answer an error, and it can still be listed, replaced, and deleted.
 - In Memory mode, if one function of a library uses `SELECT`, `MOVE`, `COPY ... DB`, or `FLUSHALL`, every function of that library holds
   all databases while it runs. Put such functions into a library of their own.
-- Every `FUNCTION LOAD` in Durable mode writes the copy of all libraries on the extent volume. With tens of megabytes of libraries that
+- Every `FUNCTION LOAD` in Durable mode writes the copy of all libraries to the storage nodes. With tens of megabytes of libraries that
   takes a few hundred milliseconds.
-- If the database is lost and the extent volume is not, the first change of the libraries puts the old ones back first, as
+- If the database is lost and the storage nodes are not, the first change of the libraries puts the old ones back first, as
   `rehydrate` does.
 
 ### Settings and limits

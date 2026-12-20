@@ -290,8 +290,8 @@ them. Because histograms merge exactly, the cluster p99 is the p99 of every requ
 - **Cluster-scope gauges** (database size, container and object counts, multipart uploads) are
   sampled by one controller only: the live controller with the lowest id. If it stops, the next takes over within
   one heartbeat interval.
-- **Disk gauges are per controller and never summed.** Two Durable controllers may or may not share one extent
-  volume, and PepperX cannot tell, so the capacity tab shows each controller's volume separately.
+- **Disk gauges are for the whole cluster**: what clients can store over all storage nodes, after copies or parity. They are
+  not kept per controller, so the capacity tab shows one series.
 - The `live` route reports this controller's connection counts read now, plus the other controllers' latest
   samples. It makes no call to other controllers.
 
