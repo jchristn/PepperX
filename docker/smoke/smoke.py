@@ -1,6 +1,6 @@
 """
-Smoke and load tests for the highly available PepperX stack (docker/compose.yaml: PepperX nodes behind
-Switchboard). Adapted from Switchboard's Docker/pepperx-ha/smoke.
+Smoke and load tests for the scale-out PepperX stack (docker/compose.yaml: controllers with separate storage
+nodes, behind Switchboard). Adapted from Switchboard's Docker/pepperx-ha/smoke.
 
   python -m venv .venv && .venv/bin/pip install -r requirements.txt
   .venv/bin/python smoke.py smoke                    # every surface once, with 1 GiB uploads

@@ -2,31 +2,42 @@
 
 | File | Used by |
 |---|---|
-| `node.json` | Every node of `compose.yaml` (Durable mode). All replicas mount the same file |
-| `memory.json` | The node of `compose.memory.yaml` (Memory mode) |
+| `node.json` | Every controller (the `node` service) of `compose.yaml`. All replicas mount the same file |
+| `single.json` | The controller of `compose.single.yaml` |
+| `memory.json` | The controller of `compose.memory.yaml` (Memory mode) |
+
+Storage nodes have no file here: `compose.yaml` sets what they need in their environment
+(`PEPPERX_STORAGE_NODE_*`). [docs/STORAGE.md](../../docs/STORAGE.md) lists every setting of a storage node.
 
 `node.json` pins no `Cluster.NodeId`: each node generates one at startup and registers it in the
-database, so every replica started from the one file is a distinct cluster member. Two settings differ
-from what a node writes for itself when it starts with no settings file:
+database, so every replica started from the one file is a distinct cluster member. Three settings differ
+from what a controller writes for itself when it starts with no settings file:
 
+- `Storage.Distributed.Seeds` names the storage nodes, `storage-1` to `storage-6`. Add a name here when you add a storage
+  node. The cluster key is not in the file: compose sets it from `PEPPERX_STORAGE_CLUSTER_KEY` in `.env`.
 - `Database.Hostname` is `postgres`, the compose service name, rather than `localhost`.
 - `Logging.FileLogging` is off. Container logs belong on stdout where `docker logs` and any log
   collector can see them; writing to a file inside a container hides them.
 
-Settings that `compose.yaml` sets through environment variables (telemetry, and the PROXY protocol
+`single.json` is for one controller. Its `Seeds` is empty, so the controller keeps the data itself, on the volume at
+`Storage.Distributed.InProcessStorageNode.Volumes`. Deletes are coordinated in the process
+(`Cluster.DeleteCoordinationMode` is `Local`) and events are not shared through PostgreSQL
+(`Notifications.ClusterFanout` is off). Set both as in `node.json` before you add a controller.
+
+Settings that the compose files set through environment variables (telemetry, the cluster key, and the PROXY protocol
 on RESP and MCP over TCP) override the file. See
 [docs/OPERATIONS.md](../../docs/OPERATIONS.md#configuration) for the variables.
 
 ## Changing configuration
 
-Edit the file and restart the nodes, one at a time so the cluster stays up:
+Edit the file and restart the controllers, one at a time so the cluster stays up:
 
 ```bash
 cd docker
 SB=http://127.0.0.1:9000 ./switchboard/rolling-restart.sh
 ```
 
-Settings are read once at startup. The dashboard's Settings page can edit a curated subset (log
+The file is read once at startup. The dashboard's Settings page can edit a curated subset (log
 level, checksum verification, delete-coordination mode, request-history options) and persist it here
 via `PUT /v1.0/admin/settings`; its **Restart node** button then exits the process so the container's
 `restart: unless-stopped` policy brings it back up on the new file. For that write to succeed the
@@ -74,7 +85,7 @@ Environment overrides: `PEPPERX_EXPIRY_SWEEPER_ENABLED`, `PEPPERX_EXPIRY_SWEEP_I
 
 ## Lua scripts
 
-`Resp.Scripting` turns Lua scripts off or limits them. A node uses the defaults when the block is absent, as it is in both files:
+`Resp.Scripting` turns Lua scripts off or limits them. A node uses the defaults when the block is absent, as it is in all three files:
 
 ```json
 "Resp": {
@@ -110,5 +121,5 @@ volumes:
   - /etc/pepperx/production.json:/app/pepperx.json:ro
 ```
 
-The database password and the S3 static keys are the two values worth protecting. Everything else is
-topology.
+The database password, the S3 static keys, and the cluster key of the storage nodes (in `.env`) are the values worth
+protecting. Everything else is topology.

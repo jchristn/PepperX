@@ -46,12 +46,13 @@ ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false
 WORKDIR /app
 COPY --from=build /publish ./
 
-# Extents live here. Mount a volume -- without one, deleting the container destroys the objects, and
-# the metadata database would then describe extents that no longer exist.
-RUN mkdir -p /app/data/extents
+# The in-process storage node keeps its shards here. Mount a volume: without one, deleting the container
+# destroys the objects, and the metadata database would then describe extents that no longer exist. A
+# controller whose storage nodes are separate containers (Storage.Distributed.Seeds) keeps nothing here.
+RUN mkdir -p /app/data/storage
 
-# Run unprivileged. Nothing the server does needs root, and the storage directory is the only path
-# it writes to.
+# Run unprivileged. Nothing the server does needs root; it writes only its settings file and the
+# directory above.
 RUN addgroup -S pepperx && adduser -S pepperx -G pepperx && chown -R pepperx:pepperx /app
 USER pepperx
 
@@ -60,6 +61,6 @@ USER pepperx
 EXPOSE 8000 8001 8002 8003 8004 6379
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD curl --fail --silent http://localhost:8000/v1.0/api/health || exit 1
+    CMD curl --fail --silent http://127.0.0.1:8000/v1.0/api/health || exit 1
 
 ENTRYPOINT ["dotnet", "PepperX.Server.dll"]

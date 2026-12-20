@@ -7,7 +7,7 @@ variables, profiles, factory reset, updates, backups, and troubleshooting.
 | Path | Contents |
 |---|---|
 | `warden.json` | Warden settings, shared by every replica (mounted at `/app/warden.json`) |
-| `node.json` | PepperX settings, shared by every node: `config/node.json` plus trust for Warden on the compose network |
+| `node.json` | PepperX settings, shared by every controller: `config/node.json` with this stack's three storage nodes in `Storage.Distributed.Seeds`, plus trust for Warden on the compose network |
 | `edge/sb.json` | The edge Switchboard: listeners, origins (the `warden` service), endpoints, TCP endpoints with PROXY v2 |
 | `postgres-init/10-warden.sql` | Creates the `warden` and `edge` roles and databases on a fresh PostgreSQL volume |
 | `grafana/dashboards.yaml` | Grafana dashboard providers for this stack: `PepperX.Warden`, `PepperX`, and the `Switchboard` folders |
@@ -39,6 +39,8 @@ Restarts the stack's containers one at a time without failing requests that are 
 ./warden/rolling-restart.sh --nodes-only     # or --wardens-only
 ```
 
+- The storage nodes are not restarted. Restart them one at a time, waiting for `Healthy` in between
+  ([Storage nodes](../README.md#storage-nodes)).
 - Each node is drained through Warden's management API (`POST /v1.0/proxy/nodes/{address}/drain` with
   `WARDEN_ADMIN_API_KEY`). Every replica applies the drain within about 10 seconds; the script reads each replica's
   own view with `docker exec <replica> curl` until every one shows the node draining with nothing in flight, restarts

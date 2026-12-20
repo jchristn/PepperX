@@ -1,0 +1,232 @@
+# PepperX on one machine: one controller that keeps the data itself, PostgreSQL, the dashboard, and an
+# optional observability stack. Data is durable; nothing here is highly available.
+#
+#   cd docker && docker compose -f compose.single.yaml up -d
+#   open http://127.0.0.1:3020  and connect to  http://127.0.0.1:8200
+#
+# The controller hosts its storage node in its own process (Storage.Distributed.Seeds is empty in
+# config/single.json) and stores one copy of everything on the storage-data volume. Losing that volume loses the
+# objects: back it up together with postgres-data (docker/README.md, "Data volumes and backups").
+#
+# One controller is the limit of this shape. "--scale node=2" is refused: a second controller, or a second
+# copy, needs storage nodes in containers of their own, as in compose.yaml. The storage-data volume has the same
+# format as the volume of such a container.
+#
+# This file reads docker/.env like compose.yaml does, but every host port it publishes has its own variable with
+# a default that differs from the other stacks, so they can run side by side on one host:
+#
+#   REST 8200, S3 8201, WS 8202, MCP 8203/8204, RESP 6382, dashboard 3020, Grafana 3021
+#
+# Only "telemetry" in COMPOSE_PROFILES means anything to this file.
+#
+# There is no authentication anywhere in this stack. Do not publish these ports to a public network.
+
+name: ${PEPPERX_SINGLE_PROJECT_NAME:-pepperx-single}
+
+services:
+
+  # PostgreSQL: PepperX's metadata. Not published; inspect it with
+  #   docker exec -it pepperx-single-postgres psql -U pepperx
+  postgres:
+    image: postgres:17
+    container_name: ${PEPPERX_SINGLE_PROJECT_NAME:-pepperx-single}-postgres
+    restart: unless-stopped
+    # The controller may open 125 connections (Database.MaxPoolSize 100 in config/single.json, and a quarter of
+    # it again for write intents); PostgreSQL's default limit is 100.
+    command: ["postgres", "-c", "max_connections=200"]
+    environment:
+      POSTGRES_USER: pepperx
+      POSTGRES_PASSWORD: pepperx
+      POSTGRES_DB: pepperx
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pepperx -d pepperx"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - pepperx
+
+  # The controller, with its storage node in the same process.
+  node:
+    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_VERSION:-v0.4.0}
+    container_name: ${PEPPERX_SINGLE_PROJECT_NAME:-pepperx-single}-node
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+        required: false
+    environment:
+      PEPPERX_TELEMETRY_ENABLED: "${PEPPERX_TELEMETRY_ENABLED:-true}"
+      PEPPERX_TELEMETRY_OTLP_ENDPOINT: "${PEPPERX_OTLP_ENDPOINT:-http://otel-collector:4317}"
+      PEPPERX_TELEMETRY_OTLP_PROTOCOL: "${PEPPERX_OTLP_PROTOCOL:-grpc}"
+    ports:
+      - "${PEPPERX_SINGLE_REST_PORT:-8200}:8000"       # REST
+      - "${PEPPERX_SINGLE_S3_PORT:-8201}:8001"         # S3
+      - "${PEPPERX_SINGLE_WS_PORT:-8202}:8002"         # WebSockets
+      - "${PEPPERX_SINGLE_MCP_HTTP_PORT:-8203}:8003"   # MCP over HTTP
+      - "${PEPPERX_SINGLE_MCP_TCP_PORT:-8204}:8004"    # MCP over TCP
+      - "${PEPPERX_SINGLE_RESP_PORT:-6382}:6379"       # Redis RESP
+    volumes:
+      # Read-write so the Settings page can persist edits (see config/README.md).
+      - ./config/single.json:/app/pepperx.json
+      # The volume of the in-process storage node.
+      - storage-data:/app/data/storage
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/v1.0/api/health"]
+      interval: 5s
+      timeout: 5s
+      start_period: 20s
+      retries: 2
+    networks:
+      - pepperx
+
+  dashboard:
+    image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_VERSION:-v0.4.0}
+    container_name: ${PEPPERX_SINGLE_PROJECT_NAME:-pepperx-single}-dashboard
+    restart: unless-stopped
+    environment:
+      # The browser resolves this address, so it is the host port of the node's REST listener.
+      PEPPERX_SERVER_URL: "${PEPPERX_SINGLE_DASHBOARD_SERVER_URL:-http://127.0.0.1:8200}"
+    ports:
+      - "${PEPPERX_SINGLE_DASHBOARD_PORT:-3020}:80"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:80/"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 2
+    networks:
+      - pepperx
+
+  # ---------------------------------------------------------------------------------------------------
+  # Observability stack, the "telemetry" profile, identical to compose.yaml's and built from the same
+  # config files. Only Grafana publishes a port.
+  # ---------------------------------------------------------------------------------------------------
+
+  otel-collector:
+    profiles: ["telemetry"]
+    image: otel/opentelemetry-collector-contrib:0.115.1
+    container_name: ${PEPPERX_SINGLE_PROJECT_NAME:-pepperx-single}-otel-collector
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      tempo:
+        condition: service_healthy
+      loki:
+        condition: service_started
+    networks:
+      - pepperx
+
+  prometheus:
+    profiles: ["telemetry"]
+    image: prom/prometheus:v3.1.0
+    container_name: ${PEPPERX_SINGLE_PROJECT_NAME:-pepperx-single}-prometheus
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yaml"
+      - "--storage.tsdb.retention.time=15d"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./prometheus/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      # The image has wget, not curl.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 2
+    networks:
+      - pepperx
+
+  tempo:
+    profiles: ["telemetry"]
+    image: grafana/tempo:2.7.0
+    container_name: ${PEPPERX_SINGLE_PROJECT_NAME:-pepperx-single}-tempo
+    restart: unless-stopped
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3200/ready"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 2
+    networks:
+      - pepperx
+
+  loki:
+    profiles: ["telemetry"]
+    image: grafana/loki:3.3.2
+    container_name: ${PEPPERX_SINGLE_PROJECT_NAME:-pepperx-single}-loki
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ./loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/loki
+    healthcheck:
+      # Loki reports ready only after its ingester settles (about 15 seconds), so its dependents wait for it
+      # to start, not to be ready.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3100/ready"]
+      interval: 5s
+      timeout: 5s
+      start_period: 60s
+      retries: 2
+    networks:
+      - pepperx
+
+  grafana:
+    profiles: ["telemetry"]
+    image: grafana/grafana:11.4.0
+    container_name: ${PEPPERX_SINGLE_PROJECT_NAME:-pepperx-single}-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_DEFAULT_THEME: dark
+      GF_INSTALL_PLUGINS: ""
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "${PEPPERX_SINGLE_GRAFANA_PORT:-3021}:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      tempo:
+        condition: service_healthy
+      loki:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 2
+    networks:
+      - pepperx
+
+volumes:
+  postgres-data:
+  storage-data:
+  prometheus-data:
+  tempo-data:
+  loki-data:
+  grafana-data:
+
+networks:
+  pepperx:
+    driver: bridge

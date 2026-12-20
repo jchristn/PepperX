@@ -1186,7 +1186,7 @@ Log:
 
 Status: In progress · Depends on: all others · Size: M
 
-- [ ] ST21.1 Compose files per [Deployment shapes](#deployment-shapes): `compose.yaml` becomes the scale-out shape,
+- [x] ST21.1 Compose files per [Deployment shapes](#deployment-shapes): `compose.yaml` becomes the scale-out shape,
       `compose.single.yaml` is added, `compose.memory.yaml` changes only inside the image; healthchecks and
       `depends_on` per the repository requirements; `update.*` and `factory/reset.*` take the new stacks.
 - [ ] ST21.6 Terminology: "controller" and "storage node" across `README.md`, `docs/`, dashboards (all six languages),
@@ -1210,6 +1210,14 @@ Log:
   replacing a disk with Initialize, executing a rebalance, a confirmed purge, the docker run examples of controllers, copies of compose volumes. The
   Docker Hub pages still name tag v0.4.0, which has the old format; they need the tag of the release (ST21.4). Documents say controller and storage
   node; "node" stays where the API, settings, and Memory mode say it.
+- 2026-12-19 (Claude): ST21.1: by an agent. compose.yaml is the scale-out shape (three controllers, six storage nodes in three zones),
+  compose.single.yaml is new, compose.memory.yaml and compose.warden.yaml follow. Run from empty: on 9844e964 each of the six storage nodes was
+  stopped for 20 s under REST and S3 traffic, 2551 writes and reads without a failure; on 92049c35 with images built again, two of them, 773 writes
+  without a failure. Single and memory keep or lose data as they should; Warden's smoke test with 26 breach checks passed, also with a storage node
+  stopped; dashboards and nine alert rules load (one seen firing); a 0.4.0 stack converted as documented. smoke/durability.py (PostgreSQL killed):
+  no acknowledged write lost, but writers needed 5.7 s and 6.8 s against a limit of 5 s; see the next entry. Not run: .bat files, a pull from the
+  registry, update.sh --warden to the end. The default image tags are those of 0.4.0 and do not fit these files until a release publishes new ones
+  (ST21.4).
 
 ### ST22. In-process storage node and the Memory backend
 

@@ -1,5 +1,5 @@
-# PepperX in Memory mode: one node that keeps everything in process memory, the dashboard, and an
-# optional observability stack. No PostgreSQL and no extent volume.
+# PepperX in Memory mode: one controller that keeps everything in process memory, the dashboard, and an
+# optional observability stack. No PostgreSQL, no storage node of its own, and no data volume.
 #
 #   cd docker && docker compose -f compose.memory.yaml up -d
 #   open http://127.0.0.1:3010  and connect to  http://127.0.0.1:8100
@@ -11,13 +11,14 @@
 #
 # Memory mode is single node by design (D2 in V020_PLAN.md): with no shared database a Memory node has
 # no peers to coordinate with. Two Memory nodes behind a load balancer are two unrelated datasets,
-# which is why this file has no "cluster" profile.
+# which is why this file has no "cluster" profile. The cluster views show the one controller and the
+# memory of its process as one in-process storage node.
 #
 # This file reads docker/.env like compose.yaml does, but every host port it publishes has its own
 # variable with a default that differs from the Durable stack, so the two stacks can run side by side
 # on one host without editing anything:
 #
-#   Durable (compose.yaml)          Memory (this file)
+#   Scale-out (compose.yaml)        Memory (this file)
 #   REST 8000, S3 8001, WS 8002     REST 8100, S3 8101, WS 8102
 #   MCP 8003/8004, RESP 6379        MCP 8103/8104, RESP 6381
 #   dashboard 3000, Grafana 3001    dashboard 3010, Grafana 3011
@@ -69,6 +70,10 @@ services:
       - ./config/memory.json:/app/pepperx.json
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    depends_on:
+      otel-collector:
+        condition: service_started
+        required: false
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/v1.0/api/health"]
       interval: 5s
@@ -87,6 +92,12 @@ services:
       PEPPERX_SERVER_URL: "${PEPPERX_MEMORY_DASHBOARD_SERVER_URL:-http://127.0.0.1:8100}"
     ports:
       - "${PEPPERX_MEMORY_DASHBOARD_PORT:-3010}:80"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:80/"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 2
     networks:
       - pepperx
 
@@ -108,9 +119,12 @@ services:
       - "${PEPPERX_MEMORY_OTLP_GRPC_PORT:-4327}:4317"
       - "${PEPPERX_MEMORY_OTLP_HTTP_PORT:-4328}:4318"
     depends_on:
-      - prometheus
-      - tempo
-      - loki
+      prometheus:
+        condition: service_healthy
+      tempo:
+        condition: service_healthy
+      loki:
+        condition: service_started
     networks:
       - pepperx
 
@@ -128,6 +142,13 @@ services:
       - prometheus-data:/prometheus
     ports:
       - "${PEPPERX_MEMORY_PROMETHEUS_PORT:-9091}:9090"
+    healthcheck:
+      # The image has wget, not curl.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 2
     networks:
       - pepperx
 
@@ -142,6 +163,12 @@ services:
       - tempo-data:/var/tempo
     ports:
       - "${PEPPERX_MEMORY_TEMPO_PORT:-3201}:3200"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3200/ready"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 2
     networks:
       - pepperx
 
@@ -156,6 +183,14 @@ services:
       - loki-data:/loki
     ports:
       - "${PEPPERX_MEMORY_LOKI_PORT:-3101}:3100"
+    healthcheck:
+      # Loki reports ready only after its ingester settles (about 15 seconds), so its dependents wait for it
+      # to start, not to be ready.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3100/ready"]
+      interval: 5s
+      timeout: 5s
+      start_period: 60s
+      retries: 2
     networks:
       - pepperx
 
@@ -176,9 +211,18 @@ services:
     ports:
       - "${PEPPERX_MEMORY_GRAFANA_PORT:-3011}:3000"
     depends_on:
-      - prometheus
-      - tempo
-      - loki
+      prometheus:
+        condition: service_healthy
+      tempo:
+        condition: service_healthy
+      loki:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 2
     networks:
       - pepperx
 
