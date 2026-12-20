@@ -97,6 +97,7 @@ namespace PepperX.Warden.Core.Database.Mysql.Implementations
             batch.Add(new SqlStatement(MysqlTenantQueries.Purge1).With("guid", tenantId));
             batch.Add(new SqlStatement(MysqlTenantQueries.Purge2).With("guid", tenantId));
             batch.Add(new SqlStatement(MysqlTenantQueries.Purge3).With("guid", tenantId));
+            batch.Add(new SqlStatement(MysqlTenantQueries.Purge4).With("guid", tenantId));
             await _Database.ExecuteAsync(batch, true, token).ConfigureAwait(false);
         }
 

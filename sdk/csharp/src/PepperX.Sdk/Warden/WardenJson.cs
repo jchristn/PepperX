@@ -4,6 +4,7 @@ namespace PepperX.Sdk.Warden
     using System.Globalization;
     using System.Text.Json;
     using System.Text.Json.Serialization;
+    using PepperX.Sdk.Models;
 
     /// <summary>
     /// JSON settings for Warden's management API: camelCase properties, enums as camelCase strings (read leniently:
@@ -66,6 +67,8 @@ namespace PepperX.Sdk.Warden
                 DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
             };
             options.Converters.Add(new LenientEnumFactory());
+            options.Converters.Add(new JsonStringEnumConverter<ProtectionSchemeEnum>(JsonNamingPolicy.CamelCase));
+            options.Converters.Add(new JsonStringEnumConverter<FailureDomainLevelEnum>(JsonNamingPolicy.CamelCase));
             return options;
         }
 

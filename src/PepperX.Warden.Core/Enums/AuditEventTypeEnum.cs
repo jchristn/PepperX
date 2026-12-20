@@ -316,6 +316,22 @@ namespace PepperX.Warden.Core.Enums
         /// <c>FUNCTION DELETE</c>). <c>RequestType</c> names the command; the description has the script's SHA1 or the
         /// library's name, and the size, never the arguments of a call.
         /// </summary>
-        ScriptManaged
+        ScriptManaged,
+
+        /// <summary>
+        /// The protection policy of a container was changed. The record's resource is the container.
+        /// </summary>
+        ContainerPolicyChanged,
+
+        /// <summary>
+        /// A system administrator changed which tenants may choose a protection policy. The record's resource is the policy.
+        /// </summary>
+        ProtectionPolicyPublished,
+
+        /// <summary>
+        /// A system administrator drained, undrained, or retired a storage node or one of its volumes. The record's
+        /// resource is the storage node or the volume.
+        /// </summary>
+        StorageNodeStateChanged
     }
 }

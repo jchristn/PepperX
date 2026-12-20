@@ -22,7 +22,19 @@ namespace PepperX.Warden.Core.Database.Sqlite.Queries
             return new List<SchemaMigration>
             {
                 new SchemaMigration(1, "Initial schema: identity, RBAC, audit, request history, containers, sessions, leases", Version1()),
-                new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2())
+                new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2()),
+                new SchemaMigration(3, "Protection policies published to tenants", Version3())
+            };
+        }
+
+        private static List<string> Version3()
+        {
+            return new List<string>
+            {
+                "CREATE TABLE IF NOT EXISTS protectionpolicypublications (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    guid TEXT NOT NULL,\n    policyguid TEXT NOT NULL,\n    tenantguid TEXT NOT NULL,\n    active INTEGER NOT NULL DEFAULT 1,\n    createdutc TEXT NOT NULL,\n    lastupdateutc TEXT NOT NULL\n)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_ppp_guid ON protectionpolicypublications (guid)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_ppp_policy_tenant ON protectionpolicypublications (policyguid, tenantguid)",
+                "CREATE INDEX IF NOT EXISTS ix_ppp_tenant ON protectionpolicypublications (tenantguid, policyguid)"
             };
         }
 

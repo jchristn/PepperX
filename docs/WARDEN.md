@@ -230,6 +230,24 @@ On top of the mapping:
 
 The registry and these operator routes are in [WARDEN_REST_API.md](WARDEN_REST_API.md#containers).
 
+### Protection of a tenant's containers
+
+PepperX stores data under protection policies (see [STORAGE.md](STORAGE.md)). Through Warden:
+
+- Creating policies, and everything else under `/v1.0/admin/storage`, is for system administrators.
+- A system administrator [publishes a policy](WARDEN_REST_API.md#protection-policies) to no tenant, all tenants, or named
+  tenants. A tenant lists what it is offered at `GET /v1.0/tenants/{tenantGuid}/protection-policies` on the management
+  API.
+- Whoever may create a container may name a published policy in `ProtectionPolicyId`. Whoever holds `Container:Update` on a
+  container may move it to one with `PUT /v1.0/containers/{name}/protection`, or the WebSocket operation
+  `ContainerProtectionUpdate`. A policy of `null` returns to the default, and a policy the container already has is kept
+  also when it is no longer published.
+- Only a system administrator may set `Volatile` or ask for `Reprotect`. A tenant's change leaves `Volatile` as it is, and
+  applies to what is written from then on.
+- Anything else is `403 ProtectionNotAllowed`, audited as a denial. The message is the same for a policy that is not
+  offered and one that does not exist.
+- When the storage cannot hold the policy, the answer is `409 PolicyUnsatisfiable`, without PepperX's count of hosts.
+
 ### Analytics through Warden
 
 PepperX keeps analytics per node, and Warden narrows the per-container views (`series`, `breakdown`, `histogram`,
@@ -791,7 +809,10 @@ creation and rotation, settings changes, restarts, audit purges, container provi
 release, reconciliation findings, and tenant and user nukes. On the data plane, only denials and refusals
 (`AuthorizationDenied`), container lifecycle (`ContainerProvisioned` and `ContainerDeleted`, whether by a REST or MCP
 container create or delete or an S3 `CreateBucket` or `DeleteBucket`), and permanent version deletes
-(`ObjectVersionDeleted`) are audited, and so are changes to scripts and function libraries (`ScriptManaged`). Successful object reads and writes are not audited on any protocol, by design,
+(`ObjectVersionDeleted`) are audited, and so are changes to scripts and function libraries (`ScriptManaged`),
+to the protection of a container (`ContainerPolicyChanged`), to which tenants may choose a protection policy
+(`ProtectionPolicyPublished`), and to storage nodes and volumes (`StorageNodeStateChanged`: drained, undrained, or
+retired). Successful object reads and writes are not audited on any protocol, by design,
 so audit volume does not grow with traffic: a REST, WebSocket, RESP, or MCP object write, and an S3 `PutObject`,
 `CopyObject`, `DeleteObject` or `DeleteObjects` that leaves a delete marker, `CompleteMultipartUpload`, or POST
 upload, each writes no audit record when it succeeds. Each such HTTP request is in request history (with its

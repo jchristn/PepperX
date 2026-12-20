@@ -87,6 +87,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             {
                 AuthorizationDecision system = await Surface.AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
                 if (!system.IsPermitted) return Answer(state, Surface.Denied(state, context, scope, system), null);
+                state.AcceptedAudit = StorageChanges.NodeRecord(context, scope.RequestType, WebsocketEnvelope.StringOf(request.Key));
                 return WebsocketDispatch.Send(WebsocketEnvelope.Canonical(request, request.Container), Pending(request, state, RestRewriteModeEnum.None));
             }
 
@@ -230,6 +231,14 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             }
 
             if (scope.ResourceType == ResourceTypeEnum.ObjectVersion) state.VersionDeleteContext = context;
+            if (request.Operation == StorageChanges.ProtectionUpdate)
+            {
+                JsonObject? change = request.BodyObject();
+                if (change == null) return BadRequest("Body must be an object.");
+                GatewayDecision? refusal = await StorageChanges.CheckProtectionAsync(Surface, state, context, container, change, token).ConfigureAwait(false);
+                if (refusal != null) return Answer(state, refusal, null);
+            }
+
             if (request.Operation == "ObjectList" || request.Operation == "ObjectEnumerate" || request.Operation == "ObjectVersionList")
             {
                 JsonObject? body = request.BodyObject();

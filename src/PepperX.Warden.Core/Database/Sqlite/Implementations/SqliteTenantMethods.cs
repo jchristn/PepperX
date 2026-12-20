@@ -97,6 +97,7 @@ namespace PepperX.Warden.Core.Database.Sqlite.Implementations
             batch.Add(new SqlStatement(SqliteTenantQueries.Purge1).With("guid", tenantId));
             batch.Add(new SqlStatement(SqliteTenantQueries.Purge2).With("guid", tenantId));
             batch.Add(new SqlStatement(SqliteTenantQueries.Purge3).With("guid", tenantId));
+            batch.Add(new SqlStatement(SqliteTenantQueries.Purge4).With("guid", tenantId));
             await _Database.ExecuteAsync(batch, true, token).ConfigureAwait(false);
         }
 

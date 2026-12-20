@@ -117,7 +117,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             RestRequestState? state = response.State as RestRequestState;
             if (state == null) return Task.CompletedTask;
             CorsPolicy.ReplaceForwarded(response.Headers, Surface.CorsOrigins(), state.Origin, _ExposedHeaders);
-            Surface.AuditVersionDelete(state, response.OriginStatusCode);
+            Surface.AuditAccepted(state, response.OriginStatusCode);
             string? denials = response.Headers.Get(RestScripts.DenialsHeader);
             response.Headers.Remove(RestScripts.DenialsHeader);
             RestScriptCall? script = state.TakeScript();
@@ -176,6 +176,13 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             bool error = response.StatusCode >= 400;
             if (state.Mode == RestRewriteModeEnum.ErrorsOnly && !error) return;
             string? text = response.GetBodyText();
+            if (error && state.HidesCluster && text != null)
+            {
+                JsonObject? failure = RestPayload.ParseObject(Encoding.UTF8.GetBytes(text));
+                StorageChanges.HideCluster(failure);
+                if (failure != null) response.ReplaceBodyText(text = RestPayload.ToText(failure), response.ContentType);
+            }
+
             string result = Surface.Rewriter.RewriteJson(text, state.Containers, !error && state.DropUnmapped, state.Target);
             if (!ReferenceEquals(result, text)) response.ReplaceBodyText(result, response.ContentType);
         }
@@ -249,6 +256,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 AuthorizationDecision system = await Surface.AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
                 if (!system.IsPermitted) return Surface.Denied(state, context, scope, system);
                 state.Mode = RestRewriteModeEnum.None;
+                string? changed = null;
+                parameters?.TryGetValue("id", out changed);
+                state.AcceptedAudit = StorageChanges.NodeRecord(context, scope.RequestType, changed);
                 return Surface.Forward(state, context, CanonicalPath(route, gateway.Path, null), null, false);
             }
 
@@ -390,6 +400,14 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                     return Surface.Error(state, context, 403, AuthorizationFailure.DeniedCode, RestScripts.UnavailableMessage);
                 }
 
+                replacement = RestPayload.ToBytes(body!);
+            }
+
+            if (scope.RequestType == StorageChanges.ProtectionUpdate)
+            {
+                GatewayDecision? refusal = Surface.ReadJson(gateway, state, context, out body);
+                if (refusal == null) refusal = await StorageChanges.CheckProtectionAsync(Surface, state, context, container, body!, token).ConfigureAwait(false);
+                if (refusal != null) return refusal;
                 replacement = RestPayload.ToBytes(body!);
             }
 

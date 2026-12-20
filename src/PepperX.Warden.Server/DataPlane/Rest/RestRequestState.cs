@@ -39,10 +39,20 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
         /// <summary>
         /// The context of a permitted permanent version delete (<c>ObjectVersion:Delete</c>), audited as
-        /// <c>ObjectVersionDeleted</c> when the node accepts it (<see cref="RestSurface.AuditVersionDelete"/>); null for
+        /// <c>ObjectVersionDeleted</c> when the node accepts it (<see cref="RestSurface.AuditAccepted"/>); null for
         /// every other request.
         /// </summary>
         public RequestContext? VersionDeleteContext { get; set; } = null;
+
+        /// <summary>
+        /// A record that is written when the node accepts the request, or null.
+        /// </summary>
+        public AuditRecord? AcceptedAudit { get; set; } = null;
+
+        /// <summary>
+        /// Whether errors of the node must not say how many storage nodes there are.
+        /// </summary>
+        public bool HidesCluster { get; set; } = false;
 
         /// <summary>
         /// The script call the node still has to report on, or null. <see cref="TakeScript"/> takes it once.

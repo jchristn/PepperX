@@ -76,6 +76,7 @@ namespace PepperX.Warden.Core.Database.Postgresql
             RequestHistory = new PostgresqlRequestHistoryMethods(this);
             Containers = new PostgresqlFrontendContainerMethods(this);
             ContainerRespIndexes = new PostgresqlContainerRespIndexMethods(this);
+            ProtectionPolicyPublications = new PostgresqlProtectionPolicyPublicationMethods(this);
         }
 
         /// <inheritdoc />

@@ -135,6 +135,14 @@ class WardenContainerState(_CaseInsensitiveEnum):
     DELETING = "deleting"
 
 
+class WardenPublicationScope(_CaseInsensitiveEnum):
+    """Who may choose a protection policy, system administrators aside."""
+
+    NONE = "none"
+    ALL = "all"
+    TENANTS = "tenants"
+
+
 class WardenReconcileFindingKind(_CaseInsensitiveEnum):
     """What the container reconciler found."""
 
@@ -208,6 +216,9 @@ class WardenAuditEventType(_CaseInsensitiveEnum):
     USER_NUKED = "userNuked"
     OBJECT_VERSION_DELETED = "objectVersionDeleted"
     SCRIPT_MANAGED = "scriptManaged"
+    CONTAINER_POLICY_CHANGED = "containerPolicyChanged"
+    PROTECTION_POLICY_PUBLISHED = "protectionPolicyPublished"
+    STORAGE_NODE_STATE_CHANGED = "storageNodeStateChanged"
 
 
 class WardenAuthScheme(_CaseInsensitiveEnum):

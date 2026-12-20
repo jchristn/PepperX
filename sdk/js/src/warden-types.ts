@@ -54,6 +54,9 @@ export type WardenResourceType =
 /** Operation types a permission names. */
 export type WardenOperationType = 'all' | 'create' | 'read' | 'write' | 'update' | 'delete' | 'execute' | 'admin' | (string & {});
 
+/** Who may choose a protection policy, system administrators aside. */
+export type WardenPublicationScope = 'none' | 'all' | 'tenants' | (string & {});
+
 /** State of a container in Warden's registry. */
 export type WardenContainerState = 'provisioning' | 'active' | 'deleting' | (string & {});
 
@@ -131,6 +134,9 @@ export type WardenAuditEventType =
   | 'userNuked'
   | 'objectVersionDeleted'
   | 'scriptManaged'
+  | 'containerPolicyChanged'
+  | 'protectionPolicyPublished'
+  | 'storageNodeStateChanged'
   | (string & {});
 
 // ------------------------------------------------------------------------------------- paging
@@ -575,6 +581,44 @@ export interface WardenContainer {
   active: boolean;
   createdUtc: Date;
   lastUpdateUtc: Date;
+}
+
+/** A protection policy that a tenant may choose for its containers. */
+export interface WardenTenantProtectionPolicy {
+  /** For `ProtectionPolicyId` when a container is created, and `PolicyId` of its protection. */
+  id: string;
+  name: string;
+  scheme: 'replication' | 'erasureCoding' | (string & {});
+  /** Copies, or absent with erasure coding. */
+  copies?: number | null;
+  /** Data shards, or absent with copies. */
+  dataShards?: number | null;
+  /** Parity shards, or absent with copies. */
+  parityShards?: number | null;
+  /** What two shards of an object never share. */
+  failureDomainLevel: 'zone' | 'rack' | 'host' | (string & {});
+  /** Bytes stored for each byte of data. */
+  storageOverhead: number;
+  /** Whether containers that name no policy follow this one. */
+  isDefault: boolean;
+  /** Whether the storage can hold the policy at the moment. */
+  available: boolean;
+}
+
+/** Which tenants may choose a protection policy. */
+export interface WardenProtectionPolicyPublication {
+  policyId: string;
+  policyName: string;
+  scope: WardenPublicationScope;
+  /** The tenants, when `scope` is `tenants`. */
+  tenantIds: string[];
+}
+
+/** Body of `PUT /v1.0/protection-policies/{policyId}/publication`. */
+export interface WardenProtectionPolicyPublicationRequest {
+  scope: WardenPublicationScope;
+  /** 1 to 1000 tenants, when `scope` is `tenants`. */
+  tenantIds?: string[];
 }
 
 /** A difference between Warden's registry and the node, found by reconciliation. */

@@ -299,6 +299,21 @@ namespace PepperX.Sdk.Warden
         /// <summary>
         /// A script or function library was loaded, removed, restored, or killed. The record's status description names it.
         /// </summary>
-        ScriptManaged
+        ScriptManaged,
+
+        /// <summary>
+        /// The protection policy of a container was changed.
+        /// </summary>
+        ContainerPolicyChanged,
+
+        /// <summary>
+        /// A system administrator changed which tenants may choose a protection policy.
+        /// </summary>
+        ProtectionPolicyPublished,
+
+        /// <summary>
+        /// A system administrator drained, undrained, or retired a storage node or a volume.
+        /// </summary>
+        StorageNodeStateChanged
     }
 }

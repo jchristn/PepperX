@@ -1401,7 +1401,7 @@ REST list forms, and the result is the REST body. `ConfirmDataLoss` is a body fi
 { "RequestId": "s1", "Type": "Response", "Success": true, "StatusCode": 202, "Result": { "Id": "job_mz1k9x0b_R4tYw8NcJ2s", "Kind": "Drain", "State": "Queued" } }
 ```
 
-In Warden's scope map all of these are system-administrator only, except `ContainerProtectionRead` (Container, Read).
+In Warden's scope map all of these are system-administrator only, except `ContainerProtectionRead` (Container, Read) and `ContainerProtectionUpdate` (Container, Update; a tenant may choose only among the policies published to it, see `docs/WARDEN.md`).
 
 ## MCP tools
 

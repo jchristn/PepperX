@@ -59,6 +59,8 @@ from .warden_models import (
     WardenHealth,
     WardenPermission,
     WardenPermissionRequest,
+    WardenProtectionPolicyPublication,
+    WardenProtectionPolicyPublicationRequest,
     WardenReadiness,
     WardenReconcileFinding,
     WardenRequestHistoryEntry,
@@ -73,6 +75,7 @@ from .warden_models import (
     WardenSettingsUpdateResult,
     WardenTenant,
     WardenTenantNukeResult,
+    WardenTenantProtectionPolicy,
     WardenTenantRequest,
     WardenUser,
     WardenUserNukeResult,
@@ -261,6 +264,16 @@ def _findings_call(
     if refresh is not None:
         params["refresh"] = "true" if refresh else "false"
     return _Call("GET", "/v1.0/containers/findings", _page(WardenReconcileFinding.from_wire), params=params)
+
+
+def _publication_call(
+    method: str, policy_id: str, request: WardenProtectionPolicyPublicationRequest | None = None
+) -> _Call[WardenProtectionPolicyPublication]:
+    if not policy_id:
+        raise ValueError("policy_id is required.")
+    path = f"/v1.0/protection-policies/{quote(policy_id, safe='')}/publication"
+    body = request.to_wire() if request is not None else None
+    return _Call(method, path, _record(WardenProtectionPolicyPublication.from_wire), body=body)
 
 
 REQUEST_HISTORY_PATH = "/v1.0/api/request-history"
@@ -536,6 +549,9 @@ class WardenTenantScope:
         )
         self.audit = WardenAuditCollection(client, _audit_ops(t))
         self.containers = WardenContainerCollection(client, _tenant_ops(t, "containers", WardenContainer.from_wire))
+        self.protection_policies: WardenListCollection[WardenTenantProtectionPolicy, WardenEnumerationQuery] = (
+            WardenListCollection(client, _tenant_ops(t, "protection-policies", WardenTenantProtectionPolicy.from_wire))
+        )
 
 
 class WardenManagementClient:
@@ -648,6 +664,16 @@ class WardenManagementClient:
             self.auth.sign_out(self._http)
 
     # ------------------------------------------------------------------ system
+
+    def policy_publication(self, policy_id: str) -> WardenProtectionPolicyPublication:
+        """Which tenants may choose a protection policy (system administrators)."""
+        return self._run(_publication_call("GET", policy_id))
+
+    def publish_policy(
+        self, policy_id: str, request: WardenProtectionPolicyPublicationRequest
+    ) -> WardenProtectionPolicyPublication:
+        """Replace which tenants may choose a policy (system administrators); containers that follow it keep it."""
+        return self._run(_publication_call("PUT", policy_id, request))
 
     def container_findings(
         self, query: WardenEnumerationQuery | None = None, refresh: bool | None = None
@@ -963,6 +989,11 @@ class AsyncWardenTenantScope:
         self.containers = AsyncWardenContainerCollection(
             client, _tenant_ops(t, "containers", WardenContainer.from_wire)
         )
+        self.protection_policies: AsyncWardenListCollection[WardenTenantProtectionPolicy, WardenEnumerationQuery] = (
+            AsyncWardenListCollection(
+                client, _tenant_ops(t, "protection-policies", WardenTenantProtectionPolicy.from_wire)
+            )
+        )
 
 
 class AsyncWardenManagementClient:
@@ -1065,6 +1096,16 @@ class AsyncWardenManagementClient:
         """Revoke this client's managed session, if any, and forget its token."""
         if self.auth is not None:
             await self.auth.sign_out_async(self._http)
+
+    async def policy_publication(self, policy_id: str) -> WardenProtectionPolicyPublication:
+        """Which tenants may choose a protection policy (system administrators)."""
+        return await self._run(_publication_call("GET", policy_id))
+
+    async def publish_policy(
+        self, policy_id: str, request: WardenProtectionPolicyPublicationRequest
+    ) -> WardenProtectionPolicyPublication:
+        """Replace which tenants may choose a policy (system administrators); containers that follow it keep it."""
+        return await self._run(_publication_call("PUT", policy_id, request))
 
     async def container_findings(
         self, query: WardenEnumerationQuery | None = None, refresh: bool | None = None

@@ -534,6 +534,7 @@ namespace PepperX.Warden.Server
                 new RbacRoutes(_Api).Register(_Management);
                 new AuditRoutes(_Api).Register(_Management);
                 new ContainerRoutes(_Api).Register(_Management);
+                new ProtectionPolicyRoutes(_Api).Register(_Management);
                 new SettingsRoutes(_Api).Register(_Management);
                 new ProxyRoutes(_Api).Register(_Management);
                 List<string> unmapped = _Api.UnmappedRoutes();
@@ -558,6 +559,7 @@ namespace PepperX.Warden.Server
             new string[] { "Assignments", "User role assignments, user role maps, and credential scopes" },
             new string[] { "Audit", "Audit records" },
             new string[] { "Containers", "The container registry, RESP indexes, findings, adopt, and release" },
+            new string[] { "Protection Policies", "Which tenants may choose which protection policy" },
             new string[] { "Settings", "Settings and restart" },
             new string[] { "Proxy", "PepperX nodes, node drain, and Warden replicas" },
             new string[] { "Request History", "Captured requests and summaries" }
@@ -570,7 +572,7 @@ namespace PepperX.Warden.Server
             {
                 typeof(Account), typeof(Administrator), typeof(Tenant), typeof(User), typeof(Credential), typeof(AuthSession), typeof(UserRole),
                 typeof(Permission), typeof(RolePermissionMap), typeof(UserRoleAssignment), typeof(UserRoleMap), typeof(CredentialScopeAssignment),
-                typeof(AuditRecord), typeof(ContainerRegistryEntry), typeof(ReconcileFinding), typeof(ProxyNode), typeof(WardenInstance)
+                typeof(AuditRecord), typeof(ContainerRegistryEntry), typeof(ReconcileFinding), typeof(ProxyNode), typeof(WardenInstance), typeof(TenantProtectionPolicy)
             };
             foreach (Type type in listed)
             {
@@ -584,7 +586,8 @@ namespace PepperX.Warden.Server
                 typeof(CredentialRequest), typeof(RoleRequest), typeof(PermissionRequest), typeof(RolePermissionMapRequest), typeof(UserRoleAssignmentRequest),
                 typeof(UserRoleMapRequest), typeof(CredentialScopeAssignmentRequest), typeof(ContainerAdoptRequest), typeof(RespIndexRequest),
                 typeof(AuditPruneRequest), typeof(TenantNukeRequest), typeof(CredentialSecret), typeof(EffectivePermissionsResponse), typeof(TenantNukeResult),
-                typeof(UserNukeResult), typeof(DeleteCountResponse), typeof(SettingsUpdateResult), typeof(ProxyNodeSurface)
+                typeof(UserNukeResult), typeof(DeleteCountResponse), typeof(SettingsUpdateResult), typeof(ProxyNodeSurface),
+                typeof(ProtectionPolicyPublicationRequest), typeof(ProtectionPolicyPublicationResponse)
             };
             foreach (Type type in others) ManagementOpenApi.AddSchema(schemas, type);
             SettingsRoutes.AddSchemas(schemas);
@@ -598,6 +601,7 @@ namespace PepperX.Warden.Server
             api.Namespace = _ContainerNamespace;
             api.Provisioning = _ContainerProvisioning;
             api.RespIndexes = _ContainerRespIndexes;
+            if (_ContainerBackend is IBackendPolicyClient policies) api.Publications = new ProtectionPublicationService(database, policies);
             api.Reconciler = _ContainerReconciler;
             if (_ContainerBackend != null) api.TenantNuke = new TenantNukeService(database, _ContainerBackend, _ContainerNamespace, Audit, _AuthzMonitor, _Logging);
             if (_Settings.DataPlane.Resp.Enabled)

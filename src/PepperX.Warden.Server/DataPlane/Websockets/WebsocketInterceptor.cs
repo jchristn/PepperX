@@ -412,12 +412,13 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
                 }
             }
 
-            if (success) _Owner.Operations.Surface.AuditVersionDelete(state, status);
+            if (success) _Owner.Operations.Surface.AuditAccepted(state, status);
             if (state.Mode == RestRewriteModeEnum.Json || (state.Mode == RestRewriteModeEnum.ErrorsOnly && !success))
             {
                 obj["Result"] = _Owner.Operations.Rewrite(WebsocketEnvelope.Take(obj, "Result"), state.Containers, state.DropUnmapped);
             }
 
+            if (state.HidesCluster) StorageChanges.HideCluster(RestPayload.Get(obj, "Error") as JsonObject);
             if (state.Mode != RestRewriteModeEnum.None)
             {
                 obj["Error"] = _Owner.Operations.Rewrite(WebsocketEnvelope.Take(obj, "Error"), state.Containers, false);

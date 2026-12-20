@@ -1095,9 +1095,9 @@ Status: In progress · Depends on: ST16, ST25 · Size: M
 
 - [x] ST18.1 Map every new route in the operation scope map (system administrator only, except policy listing and
       container policy assignment, which take a new tenant permission).
-- [ ] ST18.2 Publish policies to tenants; tenant policy selection; audit records for assignments.
+- [x] ST18.2 Publish policies to tenants; tenant policy selection; audit records for assignments.
 - [ ] ST18.3 Warden dashboard pages for system administrators; i18n.
-- [ ] ST18.4 Coverage suite updated so an unmapped route fails the build; breach-suite rows.
+- [x] ST18.4 Coverage suite updated so an unmapped route fails the build; breach-suite rows.
 
 Acceptance: a tenant administrator can choose only published policies and cannot see storage nodes.
 
@@ -1107,6 +1107,18 @@ Log:
   the protection of its container. Until policies can be published (ST18.2), assigning one is for system administrators too, and Warden refuses
   ProtectionPolicyId and Volatile in a tenant's request to create a container (403 ProtectionNotAllowed). Suites WardenCoverage,
   WardenAuthorization, WardenNamespace, WardenRest, WardenMcp, all passed.
+- 2026-12-19 (Claude): ST18.2 and ST18.4. Policies stay in PepperX; who may choose them is in Warden's database (table protectionpolicypublications,
+  schema version 3). Management API: GET and PUT /v1.0/protection-policies/{policyId}/publication (scope None, All, or Tenants), GET
+  /v1.0/tenants/{tenantGuid}/protection-policies and its enumerate. A tenant may name a published policy when it creates a container, and change it
+  later over REST and WebSockets (ContainerProtectionUpdate is now Container:Update). Volatile and Reprotect stay with system administrators; a
+  refusal is audited and does not tell whether the policy exists. A policy that is no longer published is kept by the containers that follow it.
+  PolicyUnsatisfiable reaches a tenant without host counts, and is no longer taken for a name collision when a container is created. New audit
+  events: ContainerPolicyChanged, ProtectionPolicyPublished, StorageNodeStateChanged (drain, undrain, and retire, of volumes too). Also: Warden
+  folder in Postman (not run against a live Warden yet), Warden clients of the three SDKs, docs/WARDEN.md, WARDEN_REST_API.md, REST_API.md. Breach
+  rows for protection and storage administration over REST, WebSocket, and MCP. Suites: WardenDatabase and WardenProtection 11 of 11 on each of
+  SQLite, PostgreSQL 17, MySQL 8.4, and SQL Server 2022; Namespace, Coverage, Authorization, Management, Rest, Websocket, Mcp, Versioning, Audit,
+  Breach and the end to end suites 118 of 120 (two outdated expectations of the schema version, fixed and run again); JsonAmbiguity, Harness,
+  Script, McpEndToEnd, Breach 39 of 39; SDKs: C# 133 passed and 72 skipped (no node), JS warden 20, Python test_warden 25.
 
 ### ST19. Security: transport, cluster key, TLS
 

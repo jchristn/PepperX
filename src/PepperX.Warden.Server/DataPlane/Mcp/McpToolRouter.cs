@@ -469,7 +469,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                 // forwarded, without the node's status.
                 await state.TakeSlotAsync(token).ConfigureAwait(false);
                 state.VersionDeleteContext = context;
-                _Surface.AuditVersionDelete(state, null);
+                _Surface.AuditAccepted(state, null);
             }
 
             RestPayload.Set(args, "container", container.BackendName);

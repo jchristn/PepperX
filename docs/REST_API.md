@@ -2983,12 +2983,16 @@ rest) stay exposed.
 
 **System administrators only.** The `/v1.0/admin/*` routes (stats, nodes, cluster, storage, settings, functions, memory, restart, rehydrate,
 node-wide analytics: `gauges`, `live`, `catalog`, and clearing analytics), request history
-(`/v1.0/api/request-history`), `PUT /v1.0/containers/{name}/protection`, and a backup without a `Container` are for Warden's system administrators; they are
+(`/v1.0/api/request-history`), and a backup without a `Container` are for Warden's system administrators; they are
 forwarded unchanged and show backend names. The per-container analytics views (`series`, `breakdown`, `histogram`,
 `slow-requests`, `top-keys`) are open to tenants with `Analytics:Read`. A system administrator calling a tenant
 route sends `x-tenant-guid` (or gets `400 TenantRequired`).
 
-**Limits.** Bodies Warden inspects (container create, enumerations, commands, transactions, backups) are limited to
+**Protection.** A tenant may create a container with a `ProtectionPolicyId` that is published to it, and change it later
+with `PUT /v1.0/containers/{name}/protection`. `Volatile` and `Reprotect` are for system administrators. See
+[Protection of a tenant's containers](WARDEN.md#protection-of-a-tenants-containers).
+
+**Limits.** Bodies Warden inspects (container create, protection, enumerations, commands, transactions, backups) are limited to
 `dataPlane.restProtocol.decisionBodyLimitBytes` (1 MiB by default; over it is `413`) and must carry a
 `Content-Length` (`411` otherwise). Object uploads and downloads stream through without a limit. A list page is at
 most `maxListResults` (1000) rows.

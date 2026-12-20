@@ -86,5 +86,9 @@ namespace PepperX.Warden.Core.Helpers
         /// <summary>Per-tenant RESP database index mapping ID (<c>cri_</c>).</summary>
         /// <returns>The ID.</returns>
         public static string ContainerRespIndexId() { return Generate("cri_"); }
+
+        /// <summary>Protection policy publication ID (<c>ppp_</c>).</summary>
+        /// <returns>The ID.</returns>
+        public static string ProtectionPolicyPublicationId() { return Generate("ppp_"); }
     }
 }

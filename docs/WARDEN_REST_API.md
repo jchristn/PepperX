@@ -42,6 +42,7 @@ PepperX node; IDs and timestamps are from that run, and tokens and secrets are s
 - [Audit](#audit)
 - [Request history](#request-history)
 - [Containers](#containers)
+- [Protection policies](#protection-policies)
 - [Settings and restart](#settings-and-restart)
 - [Proxy](#proxy)
 - [See also](#see-also)
@@ -1040,7 +1041,8 @@ Event types: `AuthSuccess`, `AuthFailure`, `AdminApiKeyUsed`, `RateLimited`, `Te
 `AuthorizationDenied`, `AuthorizationBypass`, `SettingsChanged`, `ConfigurationWarning`, `RestartRequested`,
 `ContainerProvisioned`, `ContainerProvisionFailed`, `ContainerDeleted`, `ContainerAdopted`, `ContainerReleased`,
 `ReconcileFinding`, `AuditPurged`, `AccountCreated`, `AccountUpdated`, `AccountDeleted`, `TenantNuked`,
-`TenantNukeIncomplete`, `UserNuked`, `NodeDrained`, `NodeUndrained`, `ObjectVersionDeleted`, `ScriptManaged`. In a body, an unknown event type is a `400`; records return them in camelCase.
+`TenantNukeIncomplete`, `UserNuked`, `NodeDrained`, `NodeUndrained`, `ObjectVersionDeleted`, `ScriptManaged`,
+`ContainerPolicyChanged`, `ProtectionPolicyPublished`, `StorageNodeStateChanged`. In a body, an unknown event type is a `400`; records return them in camelCase.
 
 There is no event type for a successful object read or write: on every protocol (REST, WebSockets, RESP, MCP, and
 S3, `PutObject`, `CopyObject`, `DeleteObject`, `DeleteObjects`, `CompleteMultipartUpload`, and POST uploads
@@ -1048,7 +1050,9 @@ included) a successful data-plane request is recorded in request history, not in
 `AuthorizationDenied` with its `requestType` (for example `ObjectWrite`), so filtering audit by `requestType` finds
 denials only. A denied request without credentials is recorded without a tenant, with the one it named in `details`
 (`claimed tenant: ten_...`). Container lifecycle (`ContainerProvisioned`, `ContainerDeleted`) and permanent version deletes
-(`ObjectVersionDeleted`) are the data-plane successes that are audited, with changes to scripts and function
+(`ObjectVersionDeleted`) are the data-plane successes that are audited, with changed container protection
+(`ContainerPolicyChanged`), storage nodes and volumes that were drained, undrained, or retired
+(`StorageNodeStateChanged`), and changes to scripts and function
 libraries (`ScriptManaged`: `statusDescription` names the SHA-1 or the library, and `details` holds the source of a
 loaded library when `scripting.auditFunctionSource` is on). See [WARDEN.md](WARDEN.md#accounting).
 
@@ -1300,6 +1304,46 @@ The reconciler runs on the replica holding the `reconciler` lease every `namespa
 `kind` is one of `orphaned` (a `wx-` backend container with no mapping), `missingBackend` (a mapping whose backend
 container is gone), `provisionCompleted`, `provisionRolledBack`, `deleteCompleted`, or `deleteRolledBack` (an
 interrupted create or delete the reconciler finished or undid). The reconciler never deletes backend data.
+
+---
+
+## Protection policies
+
+Protection policies belong to PepperX: copies or erasure coding, and how far apart the shards are (see
+[STORAGE.md](STORAGE.md)). A system administrator creates them on the REST data port
+(`/v1.0/admin/storage/policies`) and decides here which tenants may choose them. A new policy is published to nobody.
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/protection-policies/{policyId}/publication` | System administrators | ProtectionPolicyPublicationResponse |
+| `PUT /v1.0/protection-policies/{policyId}/publication` | System administrators | ProtectionPolicyPublicationResponse |
+| `GET /v1.0/tenants/{tenantGuid}/protection-policies` | `Container:Read` on at least one container | `EnumerationResult<TenantProtectionPolicy>` |
+| `POST /v1.0/tenants/{tenantGuid}/protection-policies/enumerate` | Same | Same |
+
+```bash
+curl -X PUT http://127.0.0.1:9000/v1.0/protection-policies/pol_mz1kb03e_Jx6Vd9MqC1s/publication \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"scope":"tenants","tenantIds":["ten_mxgodfhy_CXurpQqrgZ9"]}'
+```
+
+```json
+{ "policyId": "pol_mz1kb03e_Jx6Vd9MqC1s", "policyName": "archive", "scope": "tenants", "tenantIds": ["ten_mxgodfhy_CXurpQqrgZ9"] }
+```
+
+`scope` is `none`, `all` (every tenant, later ones included), or `tenants` with 1 to 1000 `tenantIds`. The `PUT` replaces
+the publication and writes a `ProtectionPolicyPublished` audit record. Containers that follow a policy keep it when it is
+no longer published. A tenant that does not exist, or `tenantIds` with another scope, is `400`; a policy PepperX does not
+have is `404`; `503 BackendUnavailable` means PepperX did not answer.
+
+A tenant sees what a policy does, and nothing about storage nodes, hosts, or other tenants:
+
+```json
+{ "id": "pol_mz1kb03e_Jx6Vd9MqC1s", "name": "archive", "scheme": "erasureCoding", "dataShards": 4, "parityShards": 2, "failureDomainLevel": "host", "storageOverhead": 1.5, "isDefault": false, "available": true }
+```
+
+The list is ordered by name; `search` matches a part of the name. `available` is `false` while the storage cannot hold the
+policy. The choice itself is made on the data plane: see
+[Protection of a tenant's containers](WARDEN.md#protection-of-a-tenants-containers).
 
 ---
 

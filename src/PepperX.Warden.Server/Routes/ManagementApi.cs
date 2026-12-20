@@ -86,6 +86,11 @@ namespace PepperX.Warden.Server.Routes
         public RespIndexService? RespIndexes { get; set; } = null;
 
         /// <summary>
+        /// Protection policies published to tenants, or null when the container services are not available.
+        /// </summary>
+        public ProtectionPublicationService? Publications { get; set; } = null;
+
+        /// <summary>
         /// The reconciler (W7.4), or null.
         /// </summary>
         public ContainerReconciler? Reconciler { get; set; } = null;

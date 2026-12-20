@@ -25,7 +25,7 @@ namespace Test.Shared.Suites.Warden
             "accounts", "tenants", "admins", "users", "credentials", "authsessions", "userroles", "userroleassignments",
             "userrolemaps", "credentialscopeassignments", "credentialscopeoperations", "credentialscoperesourcetypes",
             "permissions", "permissionresourcetypes", "permissionoperationtypes", "rolepermissionmaps", "auditrecords",
-            "requesthistory", "requesthistoryheaders", "requestnonces", "containers", "containerrespindexes",
+            "requesthistory", "requesthistoryheaders", "requestnonces", "containers", "containerrespindexes", "protectionpolicypublications",
             "backupownership", "mcpsessions", "leases", "authzversion"
         };
 
@@ -41,9 +41,9 @@ namespace Test.Shared.Suites.Warden
                 displayName: "Warden database (" + p + ")",
                 cases: new List<TestCaseDescriptor>
                 {
-                    new TestCaseDescriptor("WardenDatabase", "MigrateFromEmpty", p + ": a new database gets every table at schema version 2", _ => WithDatabaseAsync(async db =>
+                    new TestCaseDescriptor("WardenDatabase", "MigrateFromEmpty", p + ": a new database gets every table at schema version 3", _ => WithDatabaseAsync(async db =>
                     {
-                        Check.Equal(2, db.SchemaVersion, "schema version");
+                        Check.Equal(3, db.SchemaVersion, "schema version");
                         foreach (string table in Tables)
                         {
                             DataTable count = await db.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM " + table).ConfigureAwait(false);
@@ -51,7 +51,7 @@ namespace Test.Shared.Suites.Warden
                         }
 
                         DataTable applied = await db.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM schema_migrations").ConfigureAwait(false);
-                        Check.Equal(2L, RowReader.GetInt64(applied.Rows[0], "c"), "two migrations recorded");
+                        Check.Equal(3L, RowReader.GetInt64(applied.Rows[0], "c"), "three migrations recorded");
                     })),
 
                     new TestCaseDescriptor("WardenDatabase", "SecondStart", p + ": initializing an existing database changes nothing", async _ =>
@@ -66,9 +66,9 @@ namespace Test.Shared.Suites.Warden
 
                             await using (DatabaseDriverBase second = await WardenTestDatabase.OpenAsync(settings).ConfigureAwait(false))
                             {
-                                Check.Equal(2, second.SchemaVersion, "schema version");
+                                Check.Equal(3, second.SchemaVersion, "schema version");
                                 DataTable applied = await second.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM schema_migrations").ConfigureAwait(false);
-                                Check.Equal(2L, RowReader.GetInt64(applied.Rows[0], "c"), "still two migrations recorded");
+                                Check.Equal(3L, RowReader.GetInt64(applied.Rows[0], "c"), "still three migrations recorded");
                                 DataTable tenants = await second.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM tenants").ConfigureAwait(false);
                                 Check.Equal(1L, RowReader.GetInt64(tenants.Rows[0], "c"), "data kept");
                             }
@@ -89,12 +89,13 @@ namespace Test.Shared.Suites.Warden
                             {
                                 await first.AuditRecords.CreateAsync(old).ConfigureAwait(false);
                                 await first.ExecuteQueryAsync("ALTER TABLE auditrecords DROP COLUMN details").ConfigureAwait(false);
-                                await first.ExecuteQueryAsync("DELETE FROM schema_migrations WHERE version = 2").ConfigureAwait(false);
+                                await first.ExecuteQueryAsync("DROP TABLE protectionpolicypublications").ConfigureAwait(false);
+                                await first.ExecuteQueryAsync("DELETE FROM schema_migrations WHERE version >= 2").ConfigureAwait(false);
                             }
 
                             await using (DatabaseDriverBase second = await WardenTestDatabase.OpenAsync(settings).ConfigureAwait(false))
                             {
-                                Check.Equal(2, second.SchemaVersion, "schema version after the upgrade");
+                                Check.Equal(3, second.SchemaVersion, "schema version after the upgrade");
                                 AuditRecord? kept = await second.AuditRecords.ReadAsync(old.Id).ConfigureAwait(false);
                                 Check.Equal("before the upgrade", kept?.StatusDescription, "the record from before the upgrade");
                                 Check.True(kept!.Details == null, "it has no details");
@@ -120,9 +121,9 @@ namespace Test.Shared.Suites.Warden
                             List<Task<DatabaseDriverBase>> starts = new List<Task<DatabaseDriverBase>>();
                             for (int i = 0; i < 4; i++) starts.Add(Task.Run(() => WardenTestDatabase.OpenAsync(settings)));
                             drivers.AddRange(await Task.WhenAll(starts).ConfigureAwait(false));
-                            foreach (DatabaseDriverBase d in drivers) Check.Equal(2, d.SchemaVersion, "schema version");
+                            foreach (DatabaseDriverBase d in drivers) Check.Equal(3, d.SchemaVersion, "schema version");
                             DataTable applied = await drivers[0].ExecuteQueryAsync("SELECT COUNT(*) AS c FROM schema_migrations").ConfigureAwait(false);
-                            Check.Equal(2L, RowReader.GetInt64(applied.Rows[0], "c"), "two migrations recorded");
+                            Check.Equal(3L, RowReader.GetInt64(applied.Rows[0], "c"), "three migrations recorded");
                         }
                         finally
                         {

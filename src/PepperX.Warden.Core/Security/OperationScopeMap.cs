@@ -521,6 +521,12 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("GET", _Tenant + "/containers/{containerGuid}", Authorized("ContainerRegistryRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "containerGuid")));
             r.Add(new RouteTemplate("PUT", _Tenant + "/containers/{containerGuid}/resp-index", Authorized("ContainerRegistryRespIndex", ResourceTypeEnum.Container, OperationTypeEnum.Update, "containerGuid")));
 
+            // Protection policies published to tenants.
+            r.Add(new RouteTemplate("GET", "/v1.0/protection-policies/{policyId}/publication", SystemOnly("ProtectionPolicyPublicationRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/protection-policies/{policyId}/publication", SystemOnly("ProtectionPolicyPublicationUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", _Tenant + "/protection-policies", Listing("TenantProtectionPolicyList", ResourceTypeEnum.Container)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/protection-policies/enumerate", Listing("TenantProtectionPolicyEnumerate", ResourceTypeEnum.Container)));
+
             return Sort(r);
         }
 
@@ -633,9 +639,9 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("POST", "/v1.0/admin/restart", SystemOnly("NodeRestart", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/rehydrate", SystemOnly("NodeRehydrate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
 
-            // Storage administration. Tenants may read how their container is protected; changing it is left to system administrators.
+            // Storage administration. Tenants may read how their container is protected, and move it to a policy that is published to them.
             r.Add(new RouteTemplate("GET", c + "/protection", Authorized("ContainerProtectionRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container")));
-            r.Add(new RouteTemplate("PUT", c + "/protection", SystemOnly("ContainerProtectionUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update)));
+            r.Add(new RouteTemplate("PUT", c + "/protection", Authorized("ContainerProtectionUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
             r.Add(new RouteTemplate("GET", "/v1.0/admin/cluster", SystemOnly("ClusterRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/cluster/enumerate", SystemOnly("ClusterRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("GET", "/v1.0/admin/storage/health", SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
@@ -781,7 +787,7 @@ namespace PepperX.Warden.Core.Security
             d["ProtectionPolicyDelete"] = SystemOnly("ProtectionPolicyDelete", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["ProtectionPolicyUpdate"] = SystemOnly("ProtectionPolicyUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["ContainerProtectionRead"] = Authorized("ContainerProtectionRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
-            d["ContainerProtectionUpdate"] = SystemOnly("ContainerProtectionUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update);
+            d["ContainerProtectionUpdate"] = Authorized("ContainerProtectionUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container");
             d["StorageJobList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["StorageJobRead"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["StorageJobRetry"] = SystemOnly("StorageJobRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin);

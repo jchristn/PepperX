@@ -8,8 +8,10 @@ namespace PepperX.Warden.Core.Backend
     using System.Text;
     using System.Text.Json;
     using System.Text.Json.Nodes;
+    using System.Text.Json.Serialization;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Models;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Telemetry;
@@ -23,7 +25,7 @@ namespace PepperX.Warden.Core.Backend
     /// go to one node and move to the next when it cannot be connected to (<see cref="NodeEndpointList"/>). Each call is
     /// counted on <c>warden_backend_calls_total</c> (surface <c>container</c>) and traced. Thread-safe.
     /// </summary>
-    public sealed class RestBackendContainerClient : IBackendContainerClient, IDisposable
+    public sealed class RestBackendContainerClient : IBackendContainerClient, IBackendPolicyClient, IDisposable
     {
         /// <summary>
         /// Base URL, without a trailing slash: the node calls go to now.
@@ -39,6 +41,7 @@ namespace PepperX.Warden.Core.Backend
         private const string _Surface = "container";
         private const int _PageSize = 1000;
         private const int _MaxPages = 10000;
+        private static readonly JsonSerializerOptions _Json = CreateOptions();
         private readonly HttpClient _Http;
         private readonly bool _OwnsClient;
         private readonly string _BaseUrl = String.Empty;
@@ -197,6 +200,33 @@ namespace PepperX.Warden.Core.Backend
         }
 
         /// <inheritdoc />
+        public async Task<List<ProtectionPolicy>> ListPoliciesAsync(CancellationToken token = default)
+        {
+            List<ProtectionPolicy> policies = new List<ProtectionPolicy>();
+            for (int page = 0; page < _MaxPages; page++)
+            {
+                string path = "/v1.0/admin/storage/policies?maxResults=" + _PageSize + "&skip=" + policies.Count;
+                BackendResult result = await SendAsync(baseUrl => new HttpRequestMessage(HttpMethod.Get, baseUrl + path), "policies", token).ConfigureAwait(false);
+                if (!result.IsSuccess || String.IsNullOrEmpty(result.Body)) throw new BackendUnavailableException("Reading the protection policies failed: " + (result.Message ?? result.ToString()));
+                PepperX.Core.Enumeration.EnumerationResult<ProtectionPolicy>? answer;
+                try
+                {
+                    answer = JsonSerializer.Deserialize<PepperX.Core.Enumeration.EnumerationResult<ProtectionPolicy>>(result.Body, _Json);
+                }
+                catch (JsonException ex)
+                {
+                    throw new BackendUnavailableException("The list of protection policies was not valid JSON.", ex);
+                }
+
+                if (answer == null || answer.Objects.Count == 0) return policies;
+                policies.AddRange(answer.Objects);
+                if (answer.EndOfResults) return policies;
+            }
+
+            throw new BackendUnavailableException("The list of protection policies did not end after " + _MaxPages + " pages.");
+        }
+
+        /// <inheritdoc />
         public async Task<BackendResult> PutObjectAsync(string backendName, string key, string contentType, byte[] data, CancellationToken token = default)
         {
             ArgumentException.ThrowIfNullOrEmpty(backendName);
@@ -267,6 +297,13 @@ namespace PepperX.Warden.Core.Backend
             foreach (string key in drop) obj.Remove(key);
             obj["Name"] = backendName;
             return obj.ToJsonString();
+        }
+
+        private static JsonSerializerOptions CreateOptions()
+        {
+            JsonSerializerOptions options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+            options.Converters.Add(new JsonStringEnumConverter());
+            return options;
         }
 
         private async Task<BackendResult> SendAsync(Func<string, HttpRequestMessage> build, string operation, CancellationToken token)

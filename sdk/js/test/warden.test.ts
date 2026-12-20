@@ -150,6 +150,9 @@ describe('Warden collections', () => {
     await client.requestHistory.summary(5, new Date('2026-12-09T00:00:00Z'), '2026-12-10T00:00:00Z', { statusCode: 200 });
     await client.requestHistory.deleteMatching({ method: 'GET' });
     await client.containerFindings({ maxResults: 10 }, true);
+    await client.tenant('ten_1').protectionPolicies.list({ maxResults: 2 });
+    await client.getPolicyPublication('pol_1');
+    await client.publishPolicy('pol_1', { scope: 'tenants', tenantIds: ['ten_1'] });
     await client.getSettings();
     await client.restart();
 
@@ -183,6 +186,9 @@ describe('Warden collections', () => {
       'GET /v1.0/api/request-history/summary?statusCode=200&bucketMinutes=5&fromUtc=2026-12-09T00%3A00%3A00.000Z&toUtc=2026-12-10T00%3A00%3A00Z',
       'DELETE /v1.0/api/request-history?method=GET',
       'GET /v1.0/containers/findings?maxResults=10&refresh=true',
+      'GET /v1.0/tenants/ten_1/protection-policies?maxResults=2',
+      'GET /v1.0/protection-policies/pol_1/publication',
+      'PUT /v1.0/protection-policies/pol_1/publication',
       'GET /v1.0/settings',
       'POST /v1.0/restart',
     ]);

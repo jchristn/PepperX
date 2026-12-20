@@ -132,6 +132,11 @@ namespace PepperX.Warden.Core.Database
         public IContainerRespIndexMethods ContainerRespIndexes { get; protected set; } = null!;
 
         /// <summary>
+        /// Protection policies published to tenants.
+        /// </summary>
+        public IProtectionPolicyPublicationMethods ProtectionPolicyPublications { get; protected set; } = null!;
+
+        /// <summary>
         /// Instantiate the driver.
         /// </summary>
         /// <param name="settings">Database settings.</param>

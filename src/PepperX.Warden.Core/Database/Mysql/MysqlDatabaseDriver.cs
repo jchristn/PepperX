@@ -85,6 +85,7 @@ namespace PepperX.Warden.Core.Database.Mysql
             RequestHistory = new MysqlRequestHistoryMethods(this);
             Containers = new MysqlFrontendContainerMethods(this);
             ContainerRespIndexes = new MysqlContainerRespIndexMethods(this);
+            ProtectionPolicyPublications = new MysqlProtectionPolicyPublicationMethods(this);
         }
 
         /// <inheritdoc />
