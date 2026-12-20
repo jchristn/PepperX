@@ -31,6 +31,11 @@ namespace PepperX.Core.Storage.Distributed
 
         internal bool IsComplete { get; set; } = false;
 
+        /// <summary>
+        /// Whether the write did not wait as long for this shard as it usually does. Being late then says nothing about the storage node.
+        /// </summary>
+        internal bool IsCutShort { get; set; } = false;
+
         internal string? Error { get; set; } = null;
 
         internal long BodyBytes { get; set; } = 0;

@@ -116,7 +116,7 @@ gets its answer. Shards that did not make it are added by repair afterwards. Wit
 `503 StorageUnavailable`. The controller holds one stripe of an object in memory at a time, whatever its size.
 
 **Placement** prefers volumes with more free space and never puts two shards of an extent into the same failure domain. A storage node that
-failed to answer a moment ago is chosen last.
+failed to answer a moment ago is chosen last. When it has to be chosen all the same, because no other is left, writes hardly wait for it once enough shards are on disk.
 
 **A read** of a replicated object takes one copy, from the storage node that has been answering fastest. If it does not
 answer, or a checksum is wrong, the controller continues with another copy, in the middle of the stream if necessary, and

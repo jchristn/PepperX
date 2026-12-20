@@ -47,6 +47,7 @@ files in one directory that every server shares. A disk or a machine can fail wi
   one. Until then one controller alone cannot change it (`409`). `LogMinimumSeverity` now applies without a restart.
 - **Faster small writes.** On Linux (ext4, XFS, Btrfs) storage nodes flush small shards through a journal, and on macOS one flush answers for all writes that wait. 1 KiB writes with three copies
   were about 1.6 times as fast on Linux and 2 to 5 times on macOS in short checks. Nothing is confirmed before it is on the disk. `SmallWriteJournal` switches the journal off.
+- **Shorter pauses when a storage node vanishes.** With no spare storage node, every write waited 3 seconds for it until it counted as `Suspect`. Now only the first writes do, and again every few seconds.
 - **Cluster and Storage pages in the dashboard**, in six languages: health, storage nodes, volumes, policies, jobs, rebalancing, and the protection of each container.
 - **Policies for tenants** in PepperX.Warden: a system administrator publishes policies, and tenants choose among them for their containers.
 - **Metrics, Grafana dashboards, and alerts** for storage nodes, repair, and protection.

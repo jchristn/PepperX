@@ -1194,6 +1194,10 @@ Log:
   take 4.5 to 6.8 ms there, and the target of 1.5 times the old driver (2.8 and 9.3 ms in two runs) is still missed. docs/STORAGE.md has the figures and the rules that make the journal safe.
   Suites: ShardJournal 8/8, which plays power failures by destroying every unflushed file; all suites with storage nodes with the journal forced on, 90/90, and without it; ShardJournal, StorageNode, DistributedStorage, and Repair on Linux
   with ext4 and syncfs, 65/65; the protocol and Warden suites that Watson and the JSON change touch, 465 passed and 2 skipped.
+- 2026-12-19 (Claude): The Warden stack (2 Warden replicas, 2 controllers, 3 storage nodes) ran on freshly built images. Settings for the whole cluster work through the real proxy, by API and on the dashboard page with a
+  real sign-in. With a storage node killed under load, no write failed, every object read back whole, and all shards were durable again soon after. But writes stood still for 12 seconds, because each gave the storage node
+  3 seconds. ExtentShardWriter now gives 50 ms to one that this controller just failed to reach: one pause of 3 seconds in the same test. Suites: DistributedStorage (new case Vanished), Repair, StorageCluster,
+  DistributedRehydration, StorageAdmin 57/57.
 
 ### ST21. Compose, documentation, and rollout
 

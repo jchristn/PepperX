@@ -49,7 +49,8 @@ namespace Test.Shared.Suites
                 Case("System", "Manifests, expiry records, exports, and parts are kept, replaced, and deleted", SystemAsync),
                 Case("Vector", "The layout of a stripe that ends in the middle of a chunk stays as it is", VectorAsync),
                 Case("Concurrent", "Many writers and readers at once", ConcurrentAsync),
-                Case("Settles", "A write ends as soon as its shards have landed, however close together they land", SettlesAsync)
+                Case("Settles", "A write ends as soon as its shards have landed, however close together they land", SettlesAsync),
+                Case("Vanished", "One write waits for a storage node that stopped answering, the next ones do not, and it gets shards again when it returns", VanishedAsync)
             };
             return new TestSuiteDescriptor(_Suite, "Distributed storage (ST6, ST7, ST8, ST12)", cases);
         }
@@ -147,6 +148,51 @@ namespace Test.Shared.Suites
                         Check.True(took < 5000, "write " + i + " took " + took + " ms: it waited for its time limit");
                     }
                 }
+            }
+        }
+
+        private static async Task VanishedAsync(CancellationToken ct)
+        {
+            await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("Memory", 3, ct, Copies(3)).ConfigureAwait(false))
+            {
+                List<SlowStorageNodeClient> clients = cluster.Nodes.ConvertAll(node => new SlowStorageNodeClient(node.Client));
+                DistributedStorageSettings settings = new DistributedStorageSettings { ClusterKey = cluster.Settings.ClusterKey, RunBackgroundJobs = false, WriteTimeoutMs = 20000 };
+                DistributedExtentStorageDriver driver = new DistributedExtentStorageDriver(new StorageCluster(cluster.Db, settings, "node2", null, clients), cluster.Db.Shards!);
+                await using (driver.ConfigureAwait(false))
+                {
+                    await driver.InitializeAsync(ct).ConfigureAwait(false);
+                    // As after a power failure: nothing answers, and nothing refuses the connection either.
+                    clients[1].BeforeWrite = token => Task.Delay(Timeout.Infinite, token);
+                    KeyValuePair<double, int> first = await TimedWriteAsync(cluster, driver, ct).ConfigureAwait(false);
+                    Check.Equal(2, first.Value, "copies of the first write");
+                    Check.True(first.Key > 1500, "the first write gives the storage node time: " + first.Key + " ms");
+                    for (int i = 0; i < 20; i++)
+                    {
+                        KeyValuePair<double, int> next = await TimedWriteAsync(cluster, driver, ct).ConfigureAwait(false);
+                        Check.Equal(2, next.Value, "copies of write " + i);
+                        Check.True(next.Key < 1000, "write " + i + " waited " + next.Key + " ms");
+                    }
+
+                    // The short waits must not count against the storage node, or it would be avoided for as long as there are writes.
+                    clients[1].BeforeWrite = token => Task.Delay(300, token);
+                    long returned = Stopwatch.GetTimestamp();
+                    int copies = 2;
+                    while (copies < 3 && Stopwatch.GetElapsedTime(returned).TotalSeconds < 15) copies = (await TimedWriteAsync(cluster, driver, ct).ConfigureAwait(false)).Value;
+                    Check.Equal(3, copies, "copies after the storage node returned, slower than before");
+                }
+            }
+        }
+
+        private static async Task<KeyValuePair<double, int>> TimedWriteAsync(StorageClusterHarness cluster, DistributedExtentStorageDriver driver, CancellationToken ct)
+        {
+            ExtentHeader header = new ExtentHeader { ExtentId = IdGenerator.GenerateExtentId(), ContainerId = StorageClusterHarness.ContainerId, ContainerName = "test", Key = "k" };
+            long started = Stopwatch.GetTimestamp();
+            using (MemoryStream payload = new MemoryStream(RandomNumberGenerator.GetBytes(100), false))
+            {
+                await driver.WriteAsync(header, payload, false, ct).ConfigureAwait(false);
+                double took = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                List<ExtentShard> shards = await cluster.Db.Shards!.ReadAsync(new string[] { header.ExtentId }, ct).ConfigureAwait(false);
+                return new KeyValuePair<double, int>(took, shards.Count(shard => shard.State == ShardStateEnum.Durable));
             }
         }
 

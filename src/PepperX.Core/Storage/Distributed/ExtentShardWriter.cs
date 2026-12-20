@@ -32,6 +32,7 @@ namespace PepperX.Core.Storage.Distributed
         internal const string SystemContainerId = "_system";
 
         private static readonly TimeSpan _CancelGrace = TimeSpan.FromSeconds(2);
+        private static readonly TimeSpan _AvoidedGrace = TimeSpan.FromMilliseconds(50);
         private static readonly TimeSpan _TouchInterval = TimeSpan.FromMinutes(1);
         private static readonly PepperXSerializer _Serializer = new PepperXSerializer();
         private static readonly ConcurrentDictionary<int, ErasureCoder> _Coders = new ConcurrentDictionary<int, ErasureCoder>();
@@ -342,7 +343,7 @@ namespace PepperX.Core.Storage.Distributed
         {
             string nodeId = upload.Volume!.Node.Id;
             upload.Error = failure is OperationCanceledException ? "Storage node " + nodeId + " took too long." : failure.Message;
-            if (failure is OperationCanceledException || (failure is StorageNodeException error && error.Error == StorageNodeErrorEnum.Unavailable)) upload.Volume.Node.Link!.Failed();
+            if ((failure is OperationCanceledException && !upload.IsCutShort) || (failure is StorageNodeException error && error.Error == StorageNodeErrorEnum.Unavailable)) upload.Volume.Node.Link!.Failed();
             _Logging?.Debug("[ExtentShardWriter] shard " + upload.Index + " of " + request.ExtentId + " did not land on " + nodeId + ": " + upload.Error);
             await upload.CloseAsync().ConfigureAwait(false);
 
@@ -421,6 +422,14 @@ namespace PepperX.Core.Storage.Distributed
                         List<Task> open = uploads.ConvertAll(upload => upload.Current).FindAll(task => !task.IsCompleted);
                         if (uploads.Count(upload => upload.IsAlive && upload.Current.IsCompletedSuccessfully) >= request.Needed)
                         {
+                            // Nothing more is expected of a storage node that just failed to answer. Without this, every write waits for it
+                            // until the controllers agree that it is down. It still gets its chance, and being late does not count against it.
+                            List<ShardUpload> late = uploads.FindAll(upload => upload.IsAlive && !upload.Current.IsCompleted);
+                            if (late.Count > 0 && late.TrueForAll(upload => upload.Volume?.Node.Link?.IsAvoided == true))
+                            {
+                                foreach (ShardUpload upload in late) upload.IsCutShort = true;
+                                if (grace > _AvoidedGrace) grace = _AvoidedGrace;
+                            }
                             TimeSpan left = limit - Stopwatch.GetElapsedTime(started);
                             await Task.WhenAny(all, Task.Delay(left < grace ? left < TimeSpan.Zero ? TimeSpan.Zero : left : grace, timer.Token)).ConfigureAwait(false);
                             return;
