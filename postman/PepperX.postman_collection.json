@@ -385,6 +385,11 @@
       "type": "string"
     },
     {
+      "key": "unreadableToken",
+      "value": "",
+      "type": "string"
+    },
+    {
       "key": "orphanToken",
       "value": "",
       "type": "string"
@@ -19302,6 +19307,256 @@
                   },
                   "response": [],
                   "id": "cff7b34b-ab63-5ff8-a6d9-a87ab27719d1"
+                }
+              ]
+            },
+            {
+              "name": "Unreadable objects",
+              "description": "Objects with too few readable shards.",
+              "item": [
+                {
+                  "name": "List unreadable objects",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                          "const page = pm.response.json();",
+                          "pm.test(\"Is a page\", function () { pm.expect(page.Objects).to.be.an(\"array\"); pm.expect(page).to.include.keys([\"MaxResults\", \"EndOfResults\", \"TotalRecords\", \"RecordsRemaining\"]); });",
+                          "pm.collectionVariables.set('unreadableToken', page.ContinuationToken || '');"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/storage/unreadable?maxResults=2",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "storage",
+                        "unreadable"
+                      ],
+                      "query": [
+                        {
+                          "key": "maxResults",
+                          "value": "2",
+                          "description": "Records on the page, 1 to 1000. Default 100."
+                        },
+                        {
+                          "key": "isLost",
+                          "value": "true",
+                          "description": "Only what cannot return. Also: container.",
+                          "disabled": true
+                        }
+                      ]
+                    },
+                    "description": "Objects that cannot be read now, because too few of their shards are available. IsLost is true for those that cannot return: restore them from a copy, or delete them."
+                  },
+                  "response": [
+                    {
+                      "name": "200 OK",
+                      "status": "OK",
+                      "code": 200,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"Success\": true,\n  \"StartUtc\": \"2026-12-19T23:31:25.175992Z\",\n  \"EndUtc\": \"2026-12-19T23:31:25.176555Z\",\n  \"MaxResults\": 2,\n  \"EndOfResults\": true,\n  \"TotalRecords\": 0,\n  \"RecordsRemaining\": 0,\n  \"Objects\": []\n}",
+                      "originalRequest": {
+                        "method": "GET",
+                        "header": [],
+                        "url": {
+                          "raw": "{{baseUrl}}/v1.0/admin/storage/unreadable?maxResults=2",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "v1.0",
+                            "admin",
+                            "storage",
+                            "unreadable"
+                          ],
+                          "query": [
+                            {
+                              "key": "maxResults",
+                              "value": "2",
+                              "description": "Records on the page, 1 to 1000. Default 100."
+                            },
+                            {
+                              "key": "isLost",
+                              "value": "true",
+                              "description": "Only what cannot return. Also: container.",
+                              "disabled": true
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ],
+                  "id": "1c31b410-17c3-5eee-a1ac-30077cc93fb3"
+                },
+                {
+                  "name": "List unreadable objects, next page",
+                  "event": [
+                    {
+                      "listen": "prerequest",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "// Skipped when the page before was the last.",
+                          "if (!pm.collectionVariables.get('unreadableToken')) { pm.execution.skipRequest(); }"
+                        ]
+                      }
+                    },
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                          "const page = pm.response.json();",
+                          "pm.test(\"Is a page\", function () { pm.expect(page.Objects).to.be.an(\"array\"); pm.expect(page).to.include.keys([\"MaxResults\", \"EndOfResults\", \"TotalRecords\", \"RecordsRemaining\"]); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/storage/unreadable?maxResults=2&continuationToken={{unreadableToken}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "storage",
+                        "unreadable"
+                      ],
+                      "query": [
+                        {
+                          "key": "maxResults",
+                          "value": "2",
+                          "description": "Records on the page, 1 to 1000. Default 100."
+                        },
+                        {
+                          "key": "continuationToken",
+                          "value": "{{unreadableToken}}",
+                          "description": "ContinuationToken of the page before. Not together with skip."
+                        }
+                      ]
+                    },
+                    "description": "The next page: the same request with the ContinuationToken of the page before, until EndOfResults is true. Skipped when the page before was the last."
+                  },
+                  "response": [],
+                  "id": "ebffb12b-9730-5abd-8089-dc976382b633"
+                },
+                {
+                  "name": "Enumerate unreadable objects",
+                  "event": [
+                    {
+                      "listen": "test",
+                      "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                          "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                          "const page = pm.response.json();",
+                          "pm.test(\"Is a page\", function () { pm.expect(page.Objects).to.be.an(\"array\"); pm.expect(page).to.include.keys([\"MaxResults\", \"EndOfResults\", \"TotalRecords\", \"RecordsRemaining\"]); });"
+                        ]
+                      }
+                    }
+                  ],
+                  "request": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/storage/unreadable/enumerate",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "storage",
+                        "unreadable",
+                        "enumerate"
+                      ]
+                    },
+                    "description": "The POST form, only what is lost, oldest first.",
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"IsLost\": true,\n  \"Ordering\": \"CreatedAscending\",\n  \"MaxResults\": 100\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "response": [
+                    {
+                      "name": "200 OK",
+                      "status": "OK",
+                      "code": 200,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"Success\": true,\n  \"StartUtc\": \"2026-12-19T23:31:25.194884Z\",\n  \"EndUtc\": \"2026-12-19T23:31:25.195438Z\",\n  \"MaxResults\": 100,\n  \"EndOfResults\": true,\n  \"TotalRecords\": 0,\n  \"RecordsRemaining\": 0,\n  \"Objects\": []\n}",
+                      "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                          {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/v1.0/admin/storage/unreadable/enumerate",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "v1.0",
+                            "admin",
+                            "storage",
+                            "unreadable",
+                            "enumerate"
+                          ]
+                        },
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"IsLost\": true,\n  \"Ordering\": \"CreatedAscending\",\n  \"MaxResults\": 100\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "id": "f5b6734f-1628-5a66-bd58-a86355928110"
                 }
               ]
             },

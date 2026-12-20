@@ -49,6 +49,33 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
+        /// List the objects that cannot be read because too few of their shards are available (<c>POST /v1.0/admin/storage/unreadable/enumerate</c>).
+        /// Those with <c>IsLost</c> do not come back by themselves: restore them from a copy, or delete them.
+        /// </summary>
+        /// <param name="query">Filters, order, and page. Null uses defaults.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A page.</returns>
+        /// <exception cref="PepperXException">A filter or order is malformed or does not apply (400).</exception>
+        public async Task<EnumerationResult<UnreadableObject>> EnumerateUnreadableObjectsAsync(UnreadableObjectQuery? query = null, CancellationToken token = default)
+        {
+            using (HttpRequestMessage message = new HttpRequestMessage(HttpMethod.Post, Path("/v1.0/admin/storage/unreadable/enumerate")) { Content = JsonBody(query ?? new UnreadableObjectQuery()) })
+            {
+                return await SendAsync<EnumerationResult<UnreadableObject>>(message, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Enumerate every unreadable object that matches the query, across pages.
+        /// </summary>
+        /// <param name="query">Filters, order, and page size. Null uses defaults. Not modified.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The records, in the order of the query.</returns>
+        public IAsyncEnumerable<UnreadableObject> AllUnreadableObjectsAsync(UnreadableObjectQuery? query = null, CancellationToken token = default)
+        {
+            return StorageHelper.AllAsync<UnreadableObjectQuery, UnreadableObject>(EnumerateUnreadableObjectsAsync, query, token);
+        }
+
+        /// <summary>
         /// List files on storage nodes that no database row names (<c>POST /v1.0/admin/storage/orphans/enumerate</c>).
         /// Nothing deletes them by itself: after the database was restored from a backup they may be data.
         /// </summary>

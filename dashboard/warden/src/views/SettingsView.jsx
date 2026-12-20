@@ -52,7 +52,7 @@ export default function SettingsView() {
   const [settings, setSettings] = useState(null);
   const [draft, setDraft] = useState(toDraft(null));
   const [saving, setSaving] = useState(false);
-  const [controllerCount, setControllerCount] = useState(1);
+  const [controllers, setControllers] = useState([]);
   const [restartOpen, setRestartOpen] = useState(false);
 
   // The full configuration document, edited as raw JSON so every field (including ones with no form
@@ -72,7 +72,7 @@ export default function SettingsView() {
       })
       .catch(() => setSettings(null));
 
-    void orElse(allControllers(client), []).then((controllers) => setControllerCount(controllers.filter((member) => member.IsHealthy).length));
+    void orElse(allControllers(client), []).then((members) => setControllers(members.filter((member) => member.IsHealthy)));
 
     client
       .rawServerSettings()
@@ -211,7 +211,7 @@ export default function SettingsView() {
 
       <DistributedStorageSettings
         settings={settings}
-        controllerCount={controllerCount}
+        controllers={controllers}
         onSaved={(updated) => {
           if (updated) setSettings(updated);
         }}

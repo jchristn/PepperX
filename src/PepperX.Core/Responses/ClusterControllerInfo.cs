@@ -32,5 +32,10 @@ namespace PepperX.Core.Responses
         /// Storage node that it runs itself, or null.
         /// </summary>
         public string? InProcessStorageNodeId { get; set; } = null;
+
+        /// <summary>
+        /// The settings for storage nodes and repair that this controller uses, by name. They should be the same on every controller.
+        /// </summary>
+        public Dictionary<string, long> StorageSettings { get; set; } = new Dictionary<string, long>();
     }
 }

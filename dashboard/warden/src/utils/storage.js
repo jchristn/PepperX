@@ -31,11 +31,12 @@ export function wireText(t, prefix, value) {
   return value ? t(`${prefix}.${value}`, { defaultValue: String(value) }) : '';
 }
 
-/** Fill of a storage node in percent, or null when its size is unknown. */
+/** Fill of a storage node in percent, with what else is on its disks, or null when its size is unknown. */
 export function fillPercent(record) {
-  if (!record) return null;
+  // The size of a disk that is gone is 0.
+  if (!record || record.TotalBytes === 0) return null;
   if (record.FillPercent !== undefined) return record.FillPercent;
-  return record.TotalBytes > 0 ? (record.UsedBytes / record.TotalBytes) * 100 : null;
+  return record.TotalBytes > 0 ? (1 - (record.FreeBytes ?? record.TotalBytes - record.UsedBytes) / record.TotalBytes) * 100 : null;
 }
 
 /** What PepperX keeps on disk, with all copies and shards. Other files on the same disks do not count. */
@@ -138,6 +139,7 @@ export function reasonText(t, { code, context, message }, { form = 'policy' } = 
   if (code === 'PolicyUnsatisfiable' && context?.RequiredDomains === undefined) return t('warden.protection.notAvailable');
   if (code === 'InsufficientStorage') return t('storage.reason.noSpace');
   if (code === 'SourceUnavailable') return t('storage.reason.noSource');
+  if (code === 'ExtentLost') return t('storage.reason.lost');
   if (code === 'Unavailable') return t('storage.reason.targetDown');
   if (code === 'NotSupportedInMode') return t('storage.reason.memory');
   return message || code || t('common.error');

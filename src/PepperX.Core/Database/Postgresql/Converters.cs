@@ -2,6 +2,7 @@ namespace PepperX.Core.Database.Postgresql
 {
     using System;
     using System.Collections.Generic;
+    using System.Text.Json;
     using Npgsql;
     using NpgsqlTypes;
     using PepperX.Core.Enums;
@@ -336,7 +337,8 @@ namespace PepperX.Core.Database.Postgresql
                 Version = reader.GetString(reader.GetOrdinal("version")),
                 RunsBackgroundJobs = reader.GetBoolean(reader.GetOrdinal("runs_background_jobs")),
                 Protocols = new List<string>(reader.GetFieldValue<string[]>(reader.GetOrdinal("protocols"))),
-                InProcessStorageNodeId = reader.IsDBNull(storageOrdinal) ? null : reader.GetString(storageOrdinal)
+                InProcessStorageNodeId = reader.IsDBNull(storageOrdinal) ? null : reader.GetString(storageOrdinal),
+                StorageSettings = JsonSerializer.Deserialize<Dictionary<string, long>>(reader.GetString(reader.GetOrdinal("storage_settings"))) ?? new Dictionary<string, long>()
             };
         }
 

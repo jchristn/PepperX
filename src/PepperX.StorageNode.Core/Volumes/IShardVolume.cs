@@ -30,6 +30,12 @@ namespace PepperX.StorageNode.Core.Volumes
         long ReservedBytes { get; }
 
         /// <summary>
+        /// See whether the disk is still there, and change the health when it has gone or has come back.
+        /// </summary>
+        /// <returns>False when it is gone.</returns>
+        bool CheckPresence();
+
+        /// <summary>
         /// Every shard on the volume.
         /// </summary>
         IEnumerable<ShardInventoryEntry> Scan(CancellationToken token);

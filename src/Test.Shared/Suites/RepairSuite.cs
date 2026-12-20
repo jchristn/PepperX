@@ -39,6 +39,7 @@ namespace Test.Shared.Suites
                 Case("Blocked", "Repair without a free host says why, goes on trying, and succeeds when there is one", BlockedAsync),
                 Case("LoweredPolicy", "A lowered policy frees extents whose repair finds no host, when they are protected again", LoweredPolicyAsync),
                 Case("Lost", "Extents on a retired volume are lost, those on a volume that may return are not", LostAsync),
+                Case("LostJob", "The repair of extents that turn out to be lost ends and says so, and the others are repaired", LostJobAsync),
                 Case("Reader", "A reader of a shard that is replaced meanwhile gets every byte", ReaderAsync),
                 Case("Deleted", "An extent deleted while its repair is queued leaves nothing", DeletedAsync)
             };
@@ -215,6 +216,15 @@ namespace Test.Shared.Suites
                 string? error = (await JobAsync(cluster, ct).ConfigureAwait(false)).Error;
                 Check.True(error != null && error.Contains("Add 1 storage node(s) on other hosts", StringComparison.Ordinal), "error of the job: " + error);
 
+                // One extent fails for another reason. The job goes on showing the one that an operator can act on.
+                StorageJob parent = await JobAsync(cluster, ct).ConfigureAwait(false);
+                Check.Equal(1, parent.Attempts, "attempts of the job");
+                string child = (await cluster.Db.StorageJobs!.EnumerateAsync(new StorageJobQuery { ParentJobId = parent.Id }, ct).ConfigureAwait(false)).Objects[0].Id;
+                await DurableTestHelper.ExecAsync(cluster.Db, "UPDATE storage_jobs SET state = 'Running', node_id = 'node_other', attempts = 7 WHERE id = @p0;", ct, child).ConfigureAwait(false);
+                await cluster.Db.StorageJobs.FailAsync(child, "node_other", new StorageWorkError("SourceUnavailable", "No good copy."), 0, ct).ConfigureAwait(false);
+                parent = await JobAsync(cluster, ct).ConfigureAwait(false);
+                Check.Equal("PolicyUnsatisfiable 7", parent.ErrorCode + " " + parent.Attempts, "reason and attempts of the job");
+
                 StorageNodeHarness added = await cluster.AddNodeAsync("Http", ct).ConfigureAwait(false);
                 await DurableTestHelper.ExecAsync(cluster.Db, "UPDATE storage_jobs SET next_attempt_utc = now() WHERE extent_id IS NOT NULL;", ct).ConfigureAwait(false);
                 await cluster.SettleAsync(ct).ConfigureAwait(false);
@@ -273,6 +283,36 @@ namespace Test.Shared.Suites
                 Check.True(one.Lost > 0 && one.Lost < one.Unavailable, "only those on the retired volume are lost: " + one.Lost);
                 StorageHealthExtents both = await cluster.Db.StorageAudit.CountExtentsAsync(volumes, volumes, ct).ConfigureAwait(false);
                 Check.Equal(both.Unavailable + " " + both.UnavailableBytes, both.Lost + " " + both.LostBytes, "all of them");
+            }
+        }
+
+        private static async Task LostJobAsync(CancellationToken ct)
+        {
+            await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("Http", 5, ct, Copies(2)).ConfigureAwait(false))
+            {
+                await FillAsync(cluster, 30, ct).ConfigureAwait(false);
+                await cluster.LoseAsync(cluster.Nodes[0], ct).ConfigureAwait(false);
+                await cluster.ExpireRepairDelayAsync(ct).ConfigureAwait(false);
+                await cluster.Maintenance.PlanOnceAsync(ct).ConfigureAwait(false);
+                // The second one goes while the repair is planned, and neither comes back.
+                string[] gone = new string[] { cluster.Nodes[0].Service.StorageNodeId, cluster.Nodes[1].Service.StorageNodeId };
+                await cluster.LoseAsync(cluster.Nodes[1], ct).ConfigureAwait(false);
+                List<string> volumes = cluster.Cluster.Topology.Volumes.Values.Where(volume => gone.Contains(volume.Node.Row.Record.Id)).Select(volume => volume.Id).ToList();
+                await DurableTestHelper.ExecAsync(cluster.Db, "UPDATE storage_nodes SET admin_state = 'Retired' WHERE id = @p0 OR id = @p1;", ct, gone[0], gone[1]).ConfigureAwait(false);
+                await cluster.Cluster.ProbeAsync(ct).ConfigureAwait(false);
+                long lost = (await cluster.Db.StorageAudit!.CountExtentsAsync(volumes, volumes, ct).ConfigureAwait(false)).Lost;
+                Check.True(lost > 0 && lost < 30, "lost extents: " + lost);
+                await cluster.SettleAsync(ct).ConfigureAwait(false);
+
+                StorageHealthExtents after = await cluster.Db.StorageAudit.CountExtentsAsync(volumes, volumes, ct).ConfigureAwait(false);
+                Check.Equal(lost + " 0 0", after.Lost + " " + after.AtRisk + " " + after.Degraded, "only the lost ones are left");
+                List<StorageJob> jobs = (await cluster.Db.StorageJobs!.EnumerateAsync(new StorageJobQuery(), ct).ConfigureAwait(false)).Objects;
+                Check.True(jobs.TrueForAll(job => job.State == StorageJobStateEnum.Completed || job.State == StorageJobStateEnum.Failed), "every job has ended");
+                StorageJob failed = jobs.Single(job => job.State == StorageJobStateEnum.Failed);
+                Check.Equal("ExtentLost " + lost, failed.ErrorCode + " " + failed.FailedExtents, "the job says what was lost");
+                int count = jobs.Count;
+                await cluster.Maintenance.PlanOnceAsync(ct).ConfigureAwait(false);
+                Check.Equal(count, (await cluster.Db.StorageJobs.EnumerateAsync(new StorageJobQuery(), ct).ConfigureAwait(false)).Objects.Count, "no new job for them");
             }
         }
 

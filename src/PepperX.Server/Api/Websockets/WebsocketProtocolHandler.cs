@@ -634,6 +634,9 @@ namespace PepperX.Server.Api.Websockets
                 case WsOperationEnum.StorageHealth:
                     return Ok(request, await storage.Health.ReadAsync(ct).ConfigureAwait(false));
 
+                case WsOperationEnum.UnreadableObjectList:
+                    return Ok(request, await storage.Health.EnumerateUnreadableAsync(Bind<UnreadableObjectQuery>(request.Body) ?? new UnreadableObjectQuery(), ct).ConfigureAwait(false));
+
                 case WsOperationEnum.OrphanShardList:
                     return Ok(request, await storage.Jobs.EnumerateOrphansAsync(Bind<OrphanShardQuery>(request.Body) ?? new OrphanShardQuery(), ct).ConfigureAwait(false));
 

@@ -195,6 +195,11 @@ namespace PepperX.Server.Api.Websockets
         StorageHealth,
 
         /// <summary>
+        /// List objects that cannot be read (<c>POST .../unreadable/enumerate</c>). Body (optional): the query.
+        /// </summary>
+        UnreadableObjectList,
+
+        /// <summary>
         /// List files that no database row names (<c>POST .../orphans/enumerate</c>). Body (optional): the query.
         /// </summary>
         OrphanShardList,

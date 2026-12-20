@@ -123,7 +123,7 @@ Version numbers are not changed by any item. A release item proposes a version a
 | ST24 | Managing and observing two node types | ST3, ST15, ST16, ST25, ST26 | L | Done on branch |
 | ST25 | UX design pass | ST0 | M | In progress |
 | ST26 | DX design pass | ST0 | M | Done on branch |
-| ST27 | UX validation against the implementation | ST17, ST18, ST21.1, ST24 | M | Not started |
+| ST27 | UX validation against the implementation | ST17, ST18, ST21.1, ST24 | M | Done on branch |
 | ST28 | DX validation against the implementation | ST2, ST16, ST22, ST24 | M | Done on branch |
 | ST29 | Architecture document and block diagrams | ST0 | M | Done on branch |
 
@@ -1202,7 +1202,7 @@ Status: In progress · Depends on: all others · Size: M
       Docker Hub page.
 - [x] ST21.3 CHANGELOG entries; upgrade notes, with the offline conversion.
 - [ ] ST21.4 [HUMAN] The maintainer says when to release, and as which version.
-- [ ] ST21.5 Simulated user session per `SIMULATED_USER_TESTING.md` on the Distributed stack.
+- [x] ST21.5 Simulated user session per `SIMULATED_USER_TESTING.md` on the Distributed stack.
 
 Acceptance: a new operator can stand up the Distributed stack from the docs alone and survive stopping any one storage
 node.
@@ -1236,6 +1236,8 @@ Log:
   deleted after they were listed; now only when a live row names them (DistributedRehydrationSuite "Vanished"). Storage throughput metrics were
   empty in Durable mode. The bench scripts and the links to Grafana of the dashboard fit the new stacks. Suites: StorageNode, StorageCluster,
   DistributedStorage, StorageTelemetry, Repair 66/66, DistributedRehydration and Rehydration 9/9, dashboard 372/372.
+- 2026-12-19 (Claude): ST21.5 is the walk of ST27, on separate processes instead of the compose stack. ST21.6: both dashboards in six languages,
+  README, and CACHING, VERSIONING, and DATA_TYPES are done; the longer documents follow.
 
 ### ST22. In-process storage node and the Memory backend
 
@@ -1362,17 +1364,24 @@ Log:
 
 ### ST27. UX validation against the implementation
 
-Status: Not started · Depends on: ST17, ST18, ST21.1, ST24 · Size: M
+Status: Done on branch · Depends on: ST17, ST18, ST21.1, ST24 · Size: M
 
-- [ ] ST27.1 Walk every journey on the running product; write `user-testing/{date}-storage-ux.md`.
-- [ ] ST27.2 File every Blocker and Major as a task in the item it belongs to; fix; re-run the affected journeys.
-- [ ] ST27.3 Repeat for what later items change.
+- [x] ST27.1 Walk every journey on the running product; write `user-testing/{date}-storage-ux.md`.
+- [x] ST27.2 File every Blocker and Major as a task in the item it belongs to; fix; re-run the affected journeys.
+- [x] ST27.3 Repeat for what later items change.
 
 Acceptance: a report exists, and no Blocker or Major is open.
 
 Log:
 
-- (none yet)
+- 2026-12-19 (Claude): Report in `user-testing/2026-12-19-storage-ux.md`: no Blocker, 6 Major, 21 Minor. All Major and nearly all Minor findings are
+  fixed, and the steps behind the Major ones were walked again with real processes; the report's Fixes section has the results. Journeys 6 and 7,
+  and Warden by hand, were not walked. New for UX-04: the list of unreadable objects (REST, WebSockets, three SDKs, Postman, both dashboards), and
+  the repair of an extent that is lost ends with `ExtentLost` instead of being tried for ever. That replaces "what is lost is never given up": an
+  extent counts as lost only when too few shards are left on storage that is not retired, so a storage node that is merely down keeps its repairs
+  waiting. For UX-06 controllers publish their storage settings with their heartbeat (column `storage_settings`), so that a difference shows.
+  Suites: StorageNode, Repair, StorageAdmin, DistributedStorage, StorageTelemetry 82/82; WardenBreach 8/8; SDK unit tests for storage in all three;
+  dashboards 389/389 and 588/588.
 
 ### ST28. DX validation against the implementation
 

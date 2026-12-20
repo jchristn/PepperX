@@ -634,7 +634,7 @@ print("drained" if done.state is StorageJobState.COMPLETED else f"stopped: {done
 state, so check `state`. It raises `TimeoutError` after `timeout` seconds, when you give one.
 
 `enumerate_...` methods return one page and take a query. `iterate_storage_nodes`, `iterate_storage_volumes`,
-`iterate_storage_jobs`, `iterate_rebalance_moves`, and `iterate_orphan_shards` read every page; on the async clients use `async for`.
+`iterate_storage_jobs`, `iterate_rebalance_moves`, `iterate_unreadable_objects`, and `iterate_orphan_shards` read every page; on the async clients use `async for`.
 
 ```python
 from pepperx.models import StorageVolumeQuery

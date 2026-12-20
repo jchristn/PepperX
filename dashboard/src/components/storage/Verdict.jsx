@@ -11,6 +11,7 @@ import useFormatters from '@hooks/useFormatters.js';
 import { AlertIcon, CheckIcon } from '@components/Icons.jsx';
 import { TONES, reasonText, repairStatus, verdictKey } from '@utils/storage.js';
 import { WorkMeter } from './Meters.jsx';
+import UnreadableObjectsButton from './UnreadableObjectsDialog.jsx';
 
 /** What is lost for good, and what can be read again once its storage nodes return. */
 export function UnavailableText({ extents }) {
@@ -22,6 +23,9 @@ export function UnavailableText({ extents }) {
     <>
       {lost > 0 ? <p>{t('storage.verdictText.Lost', { count: lost, bytes: formatters.bytes(extents.LostBytes) })}</p> : null}
       {waiting > 0 ? <p>{t('storage.verdictText.Unavailable', { count: waiting, bytes: formatters.bytes(extents.UnavailableBytes - (extents.LostBytes ?? 0)) })}</p> : null}
+      <p>
+        <UnreadableObjectsButton />
+      </p>
     </>
   );
 }

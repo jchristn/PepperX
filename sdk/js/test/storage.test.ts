@@ -74,7 +74,7 @@ function checkRecord(value: Record<string, any>, record: Record<string, any>): v
   for (const [name, expected] of Object.entries(record)) {
     const actual = value[camel(name)];
     if (actual instanceof Date) expect(actual).toEqual(new Date(expected));
-    else if (expected && typeof expected === 'object' && !Array.isArray(expected) && !name.endsWith('Context')) {
+    else if (expected && typeof expected === 'object' && !Array.isArray(expected) && !name.endsWith('Context') && name !== 'StorageSettings') {
       checkRecord(actual, expected);
     } else expect(actual, name).toEqual(expected);
   }

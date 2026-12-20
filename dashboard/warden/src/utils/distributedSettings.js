@@ -76,3 +76,14 @@ export function distributedUpdate(distributed, draft) {
   if (distributedShape(distributed) === 'ScaleOut' && seeds.join('\n') !== before.Seeds) update.DistributedSeeds = seeds;
   return update;
 }
+
+/** The controllers whose own settings are not those of the one that answered: `[{ member, names }]`. */
+export function differingControllers(distributed, id, controllers = []) {
+  return controllers
+    .filter((member) => member.Id !== id)
+    .map((member) => {
+      const theirs = member.Controller?.StorageSettings ?? {};
+      return { member, names: fieldsOf(distributed).map((field) => field.name).filter((name) => theirs[name] !== undefined && theirs[name] !== distributed[name]) };
+    })
+    .filter(({ names }) => names.length > 0);
+}

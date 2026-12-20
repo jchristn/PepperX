@@ -40,6 +40,11 @@ namespace PepperX.StorageNode.Core.Volumes
             CapacityBytes = capacityBytes;
         }
 
+        public bool CheckPresence()
+        {
+            return true;
+        }
+
         public IEnumerable<ShardInventoryEntry> Scan(CancellationToken token)
         {
             foreach (KeyValuePair<ShardId, MemoryShard> shard in _Shards)

@@ -15,6 +15,10 @@ import TableFrame from '@components/TableFrame.jsx';
 import { errorText, isOpenJob, jobName, jobState, reasonText, timeLeft } from '@utils/storage.js';
 import { JobStateBadge, When, WorkMeter } from './Meters.jsx';
 import { DialogBanner } from './StorageActionDialog.jsx';
+import UnreadableObjectsButton from './UnreadableObjectsDialog.jsx';
+
+/** What a job says when there is too little left to copy from. */
+const UNREADABLE_CODES = ['ExtentLost', 'SourceUnavailable'];
 
 /** Why a job waits or failed, or null. */
 export function jobReason(t, job) {
@@ -154,7 +158,11 @@ export default function JobDialog({ id, names, controllers, onClose, onJson, onC
                 {left ? t('storage.timeLeft', { duration: formatters.approximate(left) }) : null}
               </p>
             ) : null}
-            {reason ? <p className={job.State === 'Failed' ? 'text-danger' : 'text-warning'}>{reason}</p> : null}
+            {reason ? (
+              <p className={job.State === 'Failed' ? 'text-danger' : 'text-warning'}>
+                {reason} {UNREADABLE_CODES.includes(job.ErrorCode) ? <UnreadableObjectsButton /> : null}
+              </p>
+            ) : null}
             <dl className="detail-grid">
               <dt>{t('storage.jobs.started')}</dt>
               <dd>

@@ -49,6 +49,8 @@ namespace Test.Shared.Suites
             }
             cases.Add(Case("Disk", "Scrub", "A scrub finds damage and loss that nobody read", ScrubAsync));
             cases.Add(Case("Disk", "Volumes", "Volumes keep their identity, and an empty path does not pass for a lost disk", VolumesAsync));
+            cases.Add(Case("Disk", "Gone", "A disk that goes away fails its volume and no other, and is used again when it returns", GoneAsync));
+            cases.Add(Case("Http", "Gone", "A disk that goes away fails its volume and no other, and is used again when it returns", GoneAsync));
             cases.Add(Case("Http", "Signing", "Requests without a valid signature are refused", SigningAsync));
             cases.Add(Case("Http", "Raw", "Raw reads serve ranges, HEAD, and 416", RawAsync));
             cases.Add(Case("Http", "Busy", "Requests over the limit get 429", BusyAsync));
@@ -333,6 +335,34 @@ namespace Test.Shared.Suites
             Check.Throws<InvalidOperationException>(() => new StorageNodeService(node.Settings).Dispose(), "volumes of another storage node");
             node.Settings.StorageNodeId = null;
             await node.StartAsync(ct).ConfigureAwait(false);
+        }
+
+        private static async Task GoneAsync(StorageNodeHarness node, CancellationToken ct)
+        {
+            node.Stop();
+            string path = Path.Combine(node.Root, "volume1");
+            node.Settings.Volumes.Add(new StorageVolumeSettings { Path = path, ReservedBytes = 0 });
+            await node.StartAsync(ct).ConfigureAwait(false);
+            for (int i = 0; i < 40; i++) await StorageNodeHarness.WriteAsync(node.Client, Head("ext_gone" + i, 0), new byte[10], false, ct).ConfigureAwait(false);
+            ShardId held = new ShardId("ext_gone" + Enumerable.Range(0, 40).First(i => node.FileOf(new ShardId("ext_gone" + i, 0, 1))!.StartsWith(path, StringComparison.Ordinal)), 0, 1);
+
+            Directory.Move(path, path + ".away");
+            // The directory that a disk was mounted on stays.
+            Directory.CreateDirectory(path);
+            await FailsAsync(StorageNodeErrorEnum.Unavailable, () => StorageNodeHarness.ReadAsync(node.Client, held, 0, 1, ct), "a shard on the missing disk").ConfigureAwait(false);
+            StorageNodeStatus status = await node.Client.GetStatusAsync(ct).ConfigureAwait(false);
+            Check.Equal("Healthy Failed", status.Volumes[0].Health + " " + status.Volumes[1].Health, "health");
+            Check.True(status.Volumes[1].HealthReason!.Contains(path, StringComparison.Ordinal) && status.Volumes[1].TotalBytes == 0, "the reason names the path: " + status.Volumes[1].HealthReason);
+            Check.True(status.Volumes[1].ShardCount > 0, "its shards are not forgotten");
+            Directory.Delete(path);
+            Check.Equal(VolumeHealthEnum.Failed, (await node.Client.GetStatusAsync(ct).ConfigureAwait(false)).Volumes[1].Health, "health without the directory");
+            for (int i = 0; i < 10; i++) await StorageNodeHarness.WriteAsync(node.Client, Head("ext_other" + i, 0), new byte[10], false, ct).ConfigureAwait(false);
+
+            Directory.Move(path + ".away", path);
+            status = await node.Client.GetStatusAsync(ct).ConfigureAwait(false);
+            Check.Equal("Healthy", status.Volumes[1].Health + (status.Volumes[1].HealthReason ?? String.Empty), "health when it is back");
+            Check.Equal(10, (await StorageNodeHarness.ReadAsync(node.Client, held, 0, 1, ct).ConfigureAwait(false)).Length, "the shard is there again");
+            Check.Equal(0, status.Findings.Count, "no shard was called missing");
         }
 
         private static async Task SigningAsync(StorageNodeHarness node, CancellationToken ct)

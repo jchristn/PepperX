@@ -40,6 +40,7 @@ files in one directory that every server shares. A disk or a machine can fail wi
   10 minutes are rebuilt on others. Repair pauses while more than half of the storage nodes are down.
 - **Storage administration** over REST, WebSockets, and MCP, and in the SDKs: storage nodes, volumes, policies, jobs, drains, retiring, rebalance plans, a health answer in plain words, and one
   list of all processes (`GET /v1.0/admin/cluster`). What would lose data needs `confirmDataLoss`.
+- **Objects that cannot be read** are listed by name (`GET /v1.0/admin/storage/unreadable`), and the list says which of them cannot return.
 - **Files without a database record** are counted and listed. Nothing deletes them but an operator's purge.
 - **Cluster and Storage pages in the dashboard**, in six languages: health, storage nodes, volumes, policies, jobs, rebalancing, and the protection of each container.
 - **Policies for tenants** in PepperX.Warden: a system administrator publishes policies, and tenants choose among them for their containers.

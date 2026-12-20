@@ -130,7 +130,7 @@ namespace Test.Shared.Suites.Warden
                 await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/api/request-history", null, "node request history", ct).ConfigureAwait(false);
                 await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/backups", "{\"Name\":\"node\"}", "a node-wide backup", ct).ConfigureAwait(false);
 
-                foreach (string read in new string[] { "/v1.0/admin/cluster", "/v1.0/admin/storage/health", "/v1.0/admin/storage/nodes", "/v1.0/admin/storage/volumes", "/v1.0/admin/storage/policies", "/v1.0/admin/storage/jobs", "/v1.0/admin/storage/orphans", "/v1.0/admin/storage/rebalance/plans" })
+                foreach (string read in new string[] { "/v1.0/admin/cluster", "/v1.0/admin/storage/health", "/v1.0/admin/storage/nodes", "/v1.0/admin/storage/volumes", "/v1.0/admin/storage/policies", "/v1.0/admin/storage/jobs", "/v1.0/admin/storage/orphans", "/v1.0/admin/storage/unreadable", "/v1.0/admin/storage/rebalance/plans" })
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, read, null, "storage administration " + read, ct).ConfigureAwait(false);
                 foreach (string change in new string[] { "nodes/stn_x/drain", "nodes/stn_x/undrain", "nodes/stn_x/retire", "volumes/vol_x/drain", "volumes/vol_x/retire", "policies", "orphans/purge", "rebalance/plans" })
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/admin/storage/" + change, "{}", "storage administration " + change, ct).ConfigureAwait(false);
@@ -357,6 +357,7 @@ namespace Test.Shared.Suites.Warden
             calls.Add(Ws(s.AdminA, "storage administration StorageVolumeList", "{\"RequestId\":\"$id\",\"Operation\":\"StorageVolumeList\"}"));
             calls.Add(Ws(s.AdminA, "storage administration ProtectionPolicyList", "{\"RequestId\":\"$id\",\"Operation\":\"ProtectionPolicyList\"}"));
             calls.Add(Ws(s.AdminA, "storage administration StorageJobList", "{\"RequestId\":\"$id\",\"Operation\":\"StorageJobList\"}"));
+            calls.Add(Ws(s.AdminA, "storage administration UnreadableObjectList", "{\"RequestId\":\"$id\",\"Operation\":\"UnreadableObjectList\"}"));
             calls.Add(Ws(s.AdminA, "storage administration OrphanShardList", "{\"RequestId\":\"$id\",\"Operation\":\"OrphanShardList\"}"));
             calls.Add(Ws(s.AdminA, "storage administration RebalancePlanList", "{\"RequestId\":\"$id\",\"Operation\":\"RebalancePlanList\"}"));
             calls.Add(Ws(s.AdminA, "storage administration StorageNodeDrain", "{\"RequestId\":\"$id\",\"Operation\":\"StorageNodeDrain\",\"Key\":\"stn_x\",\"Body\":{}}"));

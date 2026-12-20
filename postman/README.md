@@ -104,7 +104,7 @@ later folders depend on.
   `StructuredValues`, `RespDataTypes`, and `Scripting` blocks; a partial update that writes back the values it
   read and reports `AppliedLive` and `RestartRequired`; an out-of-range update refused with `400`.
 - **Storage**: storage administration ([REST_API.md](../docs/REST_API.md#storage)): health and cluster members, storage nodes, volumes,
-  protection policies, the protection of a container, jobs, orphan shards, and rebalance plans. Every list has a request for the first page, one
+  protection policies, the protection of a container, jobs, unreadable objects, orphan shards, and rebalance plans. Every list has a request for the first page, one
   for the next page (with the captured `ContinuationToken`, skipped when there is none), and the `POST .../enumerate` form;
   volumes also page with `skip`, fullest first. It shows `409 PolicyUnsatisfiable` with its `Context`, a purge and a delete of the default
   policy refused, and queries that are `400`. It works in its own container, `{{container}}-storage`, and deletes it and its policy

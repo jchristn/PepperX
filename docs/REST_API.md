@@ -2162,6 +2162,7 @@ Members and query parameters that these routes do not know are refused with `400
 | `GET /v1.0/admin/storage/jobs`, `POST .../enumerate` | [Storage jobs](#storage-jobs) |
 | `GET /v1.0/admin/storage/jobs/{id}` | One job |
 | `POST /v1.0/admin/storage/jobs/{id}/retry`, `/cancel` | `202`, `200`; the job |
+| `GET /v1.0/admin/storage/unreadable`, `POST .../enumerate` | [Objects that cannot be read](#unreadable-objects) |
 | `GET /v1.0/admin/storage/orphans`, `POST .../enumerate` | [Files without a database row](#orphan-shards) |
 | `POST /v1.0/admin/storage/orphans/purge` | `202` with the job that deletes them |
 | `GET /v1.0/admin/storage/rebalance/plans`, `POST .../enumerate` | [Rebalance plans](#rebalancing) |
@@ -2195,6 +2196,7 @@ body. Both return the [enumeration response](#response).
 | `storage/volumes` | `storageNodeId`, `state`, `health`, `minFillPercent` (0 to 100), and `fullestFirst` (bool), which replaces `ordering`. Retired ones are left out unless `state=Retired` |
 | `storage/policies` | `scheme`, `isDefault` |
 | `storage/jobs` | `kind`, `state`, `storageNodeId`, `container`, `parentJobId` |
+| `storage/unreadable` | `container`, `isLost` |
 | `storage/orphans` | `storageNodeId`, `volumeId`, `extentId`. The creation filters and orderings apply to `LastWriteUtc` |
 | `storage/rebalance/plans` | `state` |
 | `storage/rebalance/plans/{id}/moves` | `state` |
@@ -2232,7 +2234,9 @@ controllers only.
 }
 ```
 
-A controller that runs its own storage node has `Controller.InProcessStorageNodeId`. A member with `Role` `StorageNode` has
+`Controller.StorageSettings` has the settings for storage nodes and repair that the controller uses, by name, such as
+`RepairDelaySeconds`. Each controller has its own copy of them; where two controllers differ, set them to the same value. A controller
+that runs its own storage node has `Controller.InProcessStorageNodeId`. A member with `Role` `StorageNode` has
 `StorageNode` in place of `Controller`: the [complete record](#storage-nodes-and-volumes). `IsHealthy` says whether the member
 was heard of lately, so a storage node that is being drained is healthy.
 
@@ -2370,7 +2374,8 @@ A volume:
 
 `State` is what an operator wants (`Active`, `Draining`, `Drained`, `Retired`), and `Health` is what the storage node measured
 (`Healthy`, `ReadOnly` after a failed write, `Failed`). `DrainedByErrors` is true when PepperX drained the volume itself because it had
-too many errors. `LastError` and `DrainJobId` appear when they are set.
+too many errors. `LastError` and `DrainJobId` appear when they are set. `UsedBytes` is what the shards take, while `FillPercent` is the share
+of the disk that is in use by anything, shards or not.
 
 The same three actions work on a storage node and on a volume:
 
@@ -2501,7 +2506,7 @@ objects that are there. `ReprotectJobId` is present while such a job runs. [`PUT
 | `StorageNodeId`, `VolumeId`, `ContainerName`, `PolicyId`, `RebalancePlanId`, `ExtentId` | What the job is about, when it applies |
 | `NodeId` | The controller that works on it, or last did |
 | `Progress` | 0 to 100 |
-| `Error`, `ErrorCode`, `ErrorContext` | Why it failed or waits: as text, as a code (`PolicyUnsatisfiable`, `InsufficientStorage`, `SourceUnavailable`, `ExtentCorrupt`, `InternalError`, or the error that a storage node gave), and the numbers that belong to `PolicyUnsatisfiable` |
+| `Error`, `ErrorCode`, `ErrorContext` | Why it failed or waits: as text, as a code (`PolicyUnsatisfiable`, `InsufficientStorage`, `SourceUnavailable`, `ExtentCorrupt`, `ExtentLost`, `InternalError`, or the error that a storage node gave), and the numbers that belong to `PolicyUnsatisfiable` |
 | `NextAttemptUtc` | When it is tried again |
 
 A list without `parentJobId` gives jobs that belong to no other one: one per lost storage node, drain, re-protection, purge, or
@@ -2509,6 +2514,38 @@ rebalance. Their single extents are jobs too, listed with `parentJobId`.
 
 `retry` queues what a `Failed` or `Cancelled` job did not finish. `cancel` stops a `Reprotect` or `OrphanPurge` job. A drain is
 stopped with `undrain`, a rebalance through its plan, and a repair cannot be cancelled; those are `409 Conflict`.
+
+### Unreadable objects
+
+`GET /v1.0/admin/storage/unreadable` names the data behind `Extents.Unavailable` and `Extents.Lost` of the
+[storage health](#storage-health). It reads the rows of all extents with a missing shard, so on a large cluster with a storage node
+down it takes a while.
+
+```json
+{
+  "ExtentId": "ext_mz1k9x0b_R4tYw8NcJ2s",
+  "Kind": "Object",
+  "Container": "photos",
+  "Key": "2026/12/a.jpg",
+  "VersionId": "null",
+  "IsCurrent": true,
+  "SizeBytes": 48213,
+  "IsLost": true,
+  "ReadableShards": 1,
+  "NeededShards": 4,
+  "CreatedUtc": "2026-12-17T08:12:44.000000Z"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Kind` | `Object`, or what PepperX keeps for itself: `Part` of a multipart upload, `BackupExport`, `ContainerManifest`, `FunctionManifest`, `ExpiryRecord`. Those have `Name` in place of `Container`, `Key`, and `VersionId` |
+| `Key`, `KeyBase64` | The key; `Key` is null and `KeyBase64` has its bytes when it is not valid UTF-8 |
+| `IsCurrent` | False for an older version |
+| `IsLost` | False: it can be read again when storage that holds it returns. True: it cannot, because too few shards are left on storage nodes and volumes that are not retired. Restore the object from a copy, or delete it |
+| `ReadableShards`, `NeededShards` | Shards that can be read now, and how many reading takes |
+
+A controller that has such an object in its read cache still serves it. Repair of an extent that is lost ends as `Failed` with `ErrorCode` `ExtentLost`, and is not started again.
 
 ### Orphan shards
 

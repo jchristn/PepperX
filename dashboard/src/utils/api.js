@@ -413,6 +413,11 @@ export default class ApiClient {
     return this._storageAction('jobs', id, 'cancel');
   }
 
+  /** Objects that cannot be read now; `isLost` tells those that cannot return from the others. */
+  unreadableObjects(query = {}) {
+    return this._storageList('/v1.0/admin/storage/unreadable', query);
+  }
+
   /** Files on storage nodes that no database row names. */
   orphanShards(query = {}) {
     return this._storageList('/v1.0/admin/storage/orphans', query);

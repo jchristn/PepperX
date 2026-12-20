@@ -129,6 +129,7 @@ namespace PepperX.StorageNode.Core.Services
             };
             foreach (IShardVolume volume in _Volumes)
             {
+                CheckPresence(volume);
                 long used = _Inventory.BytesOf(volume);
                 status.Volumes.Add(new VolumeStatus
                 {
@@ -407,11 +408,13 @@ namespace PepperX.StorageNode.Core.Services
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
+                RequirePresence(id, record?.Volume);
                 Report(id, record?.Volume, FindingKindEnum.Unreadable, e.Message);
                 throw new StorageNodeException(StorageNodeErrorEnum.ShardCorrupt, "Shard " + Describe(id) + " cannot be read: " + e.Message, e);
             }
             if (content == null)
             {
+                RequirePresence(id, record?.Volume);
                 // A delete may have come in between, which is no finding.
                 if (record != null && ReferenceEquals(_Inventory.Find(id), record)) ReportMissing(id, record.Volume!);
                 throw new StorageNodeException(StorageNodeErrorEnum.NotFound, "Shard " + Describe(id) + " is not on this storage node.");
@@ -425,6 +428,21 @@ namespace PepperX.StorageNode.Core.Services
         private static string NameOr(string? value, string fallback)
         {
             return String.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
+        }
+
+        private bool CheckPresence(IShardVolume volume)
+        {
+            VolumeHealthEnum before = volume.Health;
+            bool isPresent = volume.CheckPresence();
+            if (!isPresent && before != VolumeHealthEnum.Failed) _Logging?.Error("[StorageNode] volume " + volume.VolumeId + " has failed: " + volume.HealthReason);
+            else if (isPresent && before == VolumeHealthEnum.Failed) _Logging?.Info("[StorageNode] volume " + volume.VolumeId + " at " + volume.Path + " is back");
+            return isPresent;
+        }
+
+        // A disk that is gone is one finding, its health, and not one for each shard.
+        private void RequirePresence(ShardId id, IShardVolume? volume)
+        {
+            if (volume != null && !CheckPresence(volume)) throw new StorageNodeException(StorageNodeErrorEnum.Unavailable, "Shard " + Describe(id) + " cannot be read. " + volume.HealthReason);
         }
 
         private static string Describe(ShardId id)
@@ -442,13 +460,14 @@ namespace PepperX.StorageNode.Core.Services
             if (volumeId != null)
             {
                 IShardVolume named = FindVolume(volumeId);
+                if (named.Health == VolumeHealthEnum.Failed) throw new StorageNodeException(StorageNodeErrorEnum.VolumeReadOnly, "Volume " + named.VolumeId + " has failed: " + named.HealthReason);
                 if (named.Health != VolumeHealthEnum.Healthy) throw new StorageNodeException(StorageNodeErrorEnum.VolumeReadOnly, "Volume " + named.VolumeId + " is read-only after an I/O error: " + named.HealthReason + ".");
                 if (named.FreeBytes <= 0) throw Full(named);
                 return named;
             }
             // In proportion to free space, so that all volumes fill up at the same time.
             List<IShardVolume> healthy = _Volumes.Where(v => v.Health == VolumeHealthEnum.Healthy).ToList();
-            if (healthy.Count == 0) throw new StorageNodeException(StorageNodeErrorEnum.VolumeReadOnly, "Every volume of this storage node is read-only after I/O errors.");
+            if (healthy.Count == 0) throw new StorageNodeException(StorageNodeErrorEnum.VolumeReadOnly, "Every volume of this storage node has failed or is read-only after I/O errors.");
             double total = healthy.Sum(v => (double)v.FreeBytes);
             if (total <= 0) throw Full(healthy[0]);
             double point = Random.Shared.NextDouble() * total;
@@ -541,6 +560,8 @@ namespace PepperX.StorageNode.Core.Services
                 {
                     List<ShardRecord> records = _Inventory.After(position, 256, volume, null);
                     if (records.Count == 0) break;
+                    // It goes on at the next interval, when the disk is back.
+                    if (!CheckPresence(volume)) return;
                     foreach (ShardRecord record in records)
                     {
                         await VerifyOneAsync(record.Id, async bytes =>

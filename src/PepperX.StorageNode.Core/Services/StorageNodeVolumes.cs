@@ -62,7 +62,7 @@ namespace PepperX.StorageNode.Core.Services
                 if (Directory.Exists(Path.Combine(path, "shards")) && Directory.EnumerateFileSystemEntries(Path.Combine(path, "shards")).Any())
                     throw new InvalidOperationException("Volume '" + volume.Path + "' holds shards but has no " + DiskShardVolume.LabelFile + ". Restore the file, or point Volumes at another path.");
                 if (missing != null && !volume.Initialize)
-                    throw new InvalidOperationException("Volume '" + volume.Path + "' has no label, but this storage node also had volume " + missing + ", which is missing. Mount its disk, or set Initialize to true for this path to start with an empty volume.");
+                    throw new InvalidOperationException("Volume '" + volume.Path + "' has no label, but this storage node also had volume " + missing + ", which is missing. Mount its disk, or set Initialize to true for this path to start with an empty volume. If that volume was retired, take this path out of Volumes (PEPPERX_STORAGE_NODE_VOLUMES) instead.");
                 labels[path] = new VolumeLabel { StorageNodeId = id, VolumeId = StorageNodeService.GenerateId(StorageNodeConstants.VolumeIdPrefix) };
             }
             if (missing != null) logging?.Warn("[StorageNode] volume " + missing + " is no longer among the volumes of this storage node");

@@ -473,7 +473,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 LastUpdateUtc = reader.GetDateTime(18),
                 AcceptedErrors = reader.GetInt64(19)
             };
-            if (volume.TotalBytes > 0) volume.FillPercent = Math.Round(100.0 * volume.UsedBytes / volume.TotalBytes, 1);
+            if (volume.TotalBytes > 0) volume.FillPercent = Math.Round(100.0 * (volume.TotalBytes - volume.FreeBytes) / volume.TotalBytes, 1);
             return volume;
         }
 

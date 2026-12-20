@@ -248,6 +248,7 @@ namespace PepperX.Core.Storage.Distributed
                 await RepairDamagedAsync(token).ConfigureAwait(false);
             }
             await DrainFailingVolumesAsync(token).ConfigureAwait(false);
+            await _Jobs.WakeDeletedAsync(token).ConfigureAwait(false);
             foreach (StorageJobRow row in await _Jobs.ListOpenAsync(token).ConfigureAwait(false)) await AdvanceAsync(row, token).ConfigureAwait(false);
             foreach (RebalancePlan plan in await _Db.Rebalance!.ListAsync(new RebalancePlanStateEnum[] { RebalancePlanStateEnum.Planning }, token).ConfigureAwait(false))
                 StartLong("plan:" + plan.Id, "compute rebalance plan " + plan.Id, () => _Planner.PlanAsync(plan, _Stop.Token));
@@ -298,7 +299,7 @@ namespace PepperX.Core.Storage.Distributed
 
         private async Task RepairVolumesAsync(List<string> volumeIds, StorageJob job, CancellationToken token)
         {
-            if (volumeIds.Count == 0 || (await _Jobs.ListExtentsOnAsync(volumeIds, null, 1, token).ConfigureAwait(false)).Count == 0) return;
+            if (volumeIds.Count == 0 || (await _Jobs.ListExtentsOnAsync(volumeIds, null, 1, false, token).ConfigureAwait(false)).Count == 0) return;
             job.Kind = StorageJobKindEnum.Repair;
             job.Reason = StorageJobReasonEnum.StorageNodeDown;
             await _Jobs.CreateAsync(new StorageJobRow { Job = job }, token).ConfigureAwait(false);
@@ -362,7 +363,7 @@ namespace PepperX.Core.Storage.Distributed
             {
                 List<string> extents = job.Kind == StorageJobKindEnum.Reprotect
                     ? await _Jobs.ListExtentsOfAsync(row.ContainerId, job.PolicyId, after, _PlanPage, token).ConfigureAwait(false)
-                    : await _Jobs.ListExtentsOnAsync(volumes, after, _PlanPage, token).ConfigureAwait(false);
+                    : await _Jobs.ListExtentsOnAsync(volumes, after, _PlanPage, job.Kind != StorageJobKindEnum.Repair, token).ConfigureAwait(false);
                 row.IsPlanned = extents.Count < _PlanPage;
                 after = row.IsPlanned ? null : extents[extents.Count - 1];
                 int added = await _Jobs.AddExtentsAsync(job.Id, extents, job.Kind == StorageJobKindEnum.Reprotect ? null : volumes, after, token).ConfigureAwait(false);
@@ -388,9 +389,9 @@ namespace PepperX.Core.Storage.Distributed
             }
             // Extents that another job had, or that were written while this one was planned. A volume that is back needs nothing more.
             bool isNeeded = job.Kind == StorageJobKindEnum.Drain || (volumes.Count > 0 && volumes.Exists(IsGivenUp));
-            if (isNeeded && volumes.Count > 0 && (await _Jobs.ListExtentsOnAsync(volumes, null, 1, token).ConfigureAwait(false)).Count > 0)
+            if (isNeeded && volumes.Count > 0 && (await _Jobs.ListExtentsOnAsync(volumes, null, 1, job.Kind != StorageJobKindEnum.Repair, token).ConfigureAwait(false)).Count > 0)
             {
-                await _Jobs.AddExtentsAsync(job.Id, await _Jobs.ListExtentsOnAsync(volumes, null, _PlanPage, token).ConfigureAwait(false), volumes, null, token).ConfigureAwait(false);
+                await _Jobs.AddExtentsAsync(job.Id, await _Jobs.ListExtentsOnAsync(volumes, null, _PlanPage, job.Kind != StorageJobKindEnum.Repair, token).ConfigureAwait(false), volumes, null, token).ConfigureAwait(false);
                 return;
             }
             if (job.Kind == StorageJobKindEnum.Drain)
@@ -641,7 +642,13 @@ namespace PepperX.Core.Storage.Distributed
             {
                 _Logging?.Debug(_Header + job.Kind + " of extent " + job.ExtentId + " failed: " + ex.Message);
                 DistributedStorageTelemetry.RecordJobExtent(job.Kind, Stopwatch.GetElapsedTime(started).TotalSeconds, false);
-                // What is lost is never given up: a storage node may come back, or a new one may join.
+                if (job.Kind == StorageJobKindEnum.Repair && await _Jobs.IsLostAsync(job.ExtentId!, token).ConfigureAwait(false))
+                {
+                    _Logging?.Error(_Header + "extent " + job.ExtentId + " is lost: too few of its shards are left");
+                    await _Jobs.FailAsync(job.Id, _Cluster.ControllerId, new StorageWorkError("ExtentLost", "Too few shards are left to rebuild some extents. GET /v1.0/admin/storage/unreadable?isLost=true lists the objects."), 1, token).ConfigureAwait(false);
+                    return;
+                }
+                // Anything else is never given up: a storage node may come back, or a new one may join.
                 await _Jobs.FailAsync(job.Id, _Cluster.ControllerId, StorageWorkError.Of(ex), job.Kind == StorageJobKindEnum.Repair ? 0 : _MaxAttempts, token).ConfigureAwait(false);
             }
         }

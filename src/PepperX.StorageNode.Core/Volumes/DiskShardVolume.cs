@@ -33,9 +33,9 @@ namespace PepperX.StorageNode.Core.Volumes
 
         internal VolumeLabel Label { get; private set; }
 
-        public long CapacityBytes => Drive()?.TotalSize ?? 0;
+        public long CapacityBytes => SpaceOf(drive => drive.TotalSize);
 
-        public long FreeBytes => Math.Max(0, (Drive()?.AvailableFreeSpace ?? 0) - ReservedBytes);
+        public long FreeBytes => Math.Max(0, SpaceOf(drive => drive.AvailableFreeSpace) - ReservedBytes);
 
         public long ReservedBytes { get; }
 
@@ -47,6 +47,8 @@ namespace PepperX.StorageNode.Core.Volumes
         private readonly ConcurrentDictionary<string, byte> _Durable = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
         private volatile VolumeHealthEnum _State = VolumeHealthEnum.Healthy;
         private volatile string? _HealthReason = null;
+        private volatile bool _IsGone = false;
+        private readonly object _HealthLock = new object();
         private long _ErrorCount = 0;
 
         private DiskShardVolume(string path, long reservedBytes, VolumeLabel label, FileStream held)
@@ -207,9 +209,46 @@ namespace PepperX.StorageNode.Core.Volumes
         public void CountError(string reason, bool isWriteError)
         {
             Interlocked.Increment(ref _ErrorCount);
-            if (!isWriteError || _State != VolumeHealthEnum.Healthy) return;
-            _HealthReason = reason;
-            _State = VolumeHealthEnum.ReadOnly;
+            if (!isWriteError) return;
+            lock (_HealthLock)
+            {
+                if (_State != VolumeHealthEnum.Healthy) return;
+                _HealthReason = reason;
+                _State = VolumeHealthEnum.ReadOnly;
+            }
+        }
+
+        public bool CheckPresence()
+        {
+            string? reason = null;
+            try
+            {
+                // Where a disk was mounted an empty directory can remain, which is a place on another disk.
+                VolumeLabel? found = ReadLabel(Path);
+                if (found == null) reason = "Its " + LabelFile + " is gone.";
+                else if (found.VolumeId != VolumeId) reason = "Volume " + found.VolumeId + " is there instead.";
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException || e is JsonException)
+            {
+                reason = e.Message;
+            }
+            lock (_HealthLock)
+            {
+                if (reason != null)
+                {
+                    _HealthReason = "The disk at " + Path + " is gone or cannot be read. " + reason + " Mount it again, or replace it and restart the storage node.";
+                    _State = VolumeHealthEnum.Failed;
+                    _IsGone = true;
+                }
+                else if (_IsGone)
+                {
+                    _HealthReason = null;
+                    _State = VolumeHealthEnum.Healthy;
+                    _IsGone = false;
+                    _Durable.Clear();
+                }
+            }
+            return reason == null;
         }
 
         public void Dispose()
@@ -232,16 +271,17 @@ namespace PepperX.StorageNode.Core.Volumes
             return System.IO.Path.Combine(_Shards, (hash & 0xFF).ToString("x2"), id + StorageNodeConstants.ShardExtension);
         }
 
-        private DriveInfo? Drive()
+        private long SpaceOf(Func<DriveInfo, long> read)
         {
+            if (_IsGone) return 0;
             try
             {
                 // The path itself, not its root: a volume is usually a mount point.
-                return new DriveInfo(Path);
+                return read(new DriveInfo(Path));
             }
             catch (Exception e) when (e is IOException || e is ArgumentException || e is UnauthorizedAccessException)
             {
-                return null;
+                return 0;
             }
         }
 

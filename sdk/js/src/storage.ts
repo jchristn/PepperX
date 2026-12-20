@@ -279,6 +279,8 @@ export interface ClusterControllerInfo {
   protocols: string[];
   /** Storage node that it runs itself, or null. */
   inProcessStorageNodeId: string | null;
+  /** The settings for storage nodes and repair that it uses, by name. They should be the same on every controller. */
+  storageSettings: Record<string, number>;
 }
 
 /** A member of the cluster: a controller, which serves clients, or a storage node, which holds their data. */
@@ -424,6 +426,36 @@ export interface StorageHealth {
   orphanBytes: number;
   /** Space. */
   capacity: StorageHealthCapacity;
+}
+
+/** An object, or other stored data, that cannot be read because too few of its shards are available. */
+export interface UnreadableObject {
+  /** The extent that holds the data. */
+  extentId: string;
+  /** `Object`, or what PepperX keeps there for itself, such as `BackupExport` or `Part`. */
+  kind: string;
+  /** Container of the object. Null for anything else. */
+  container: string | null;
+  /** Key of the object. Null for anything else, and for a binary key, which {@link keyBase64} carries. */
+  key: string | null;
+  /** The bytes of the key in base64 when it is not valid UTF-8. Otherwise null. */
+  keyBase64: string | null;
+  /** Version of the object. Null for anything else. */
+  versionId: string | null;
+  /** Whether it is the current version of the object. */
+  isCurrent: boolean;
+  /** What the data belongs to when it is not an object. */
+  name: string | null;
+  /** Size. */
+  sizeBytes: number;
+  /** Whether it is lost, because too few shards are left on storage that can return. */
+  isLost: boolean;
+  /** Shards that can be read now. */
+  readableShards: number;
+  /** Shards that reading it takes. */
+  neededShards: number;
+  /** When it was written. */
+  createdUtc: Date;
 }
 
 /** A shard file that no database row names. */
@@ -761,6 +793,14 @@ export interface RebalanceMoveQuery extends EnumerationQuery {
   state?: RebalanceMoveState;
 }
 
+/** Which unreadable objects to list. Absent filters match everything. */
+export interface UnreadableObjectQuery extends EnumerationQuery {
+  /** Name of the container. */
+  container?: string;
+  /** True for what is lost, false for what can be read again when storage returns. */
+  isLost?: boolean;
+}
+
 /** Which files without a row to list. Absent filters match everything. */
 export interface OrphanShardQuery extends EnumerationQuery {
   /** Storage node that has the file. */
@@ -880,6 +920,7 @@ export function toClusterControllerInfo(data: Record<string, any>): ClusterContr
     runBackgroundJobs: data.RunBackgroundJobs ?? false,
     protocols: data.Protocols ?? [],
     inProcessStorageNodeId: data.InProcessStorageNodeId ?? null,
+    storageSettings: data.StorageSettings ?? {},
   };
 }
 
@@ -978,6 +1019,25 @@ export function toStorageHealth(data: Record<string, any>): StorageHealth {
     orphanShards: data.OrphanShards ?? 0,
     orphanBytes: data.OrphanBytes ?? 0,
     capacity: toStorageHealthCapacity(data.Capacity ?? {}),
+  };
+}
+
+/** Map a {@link UnreadableObject}. */
+export function toUnreadableObject(data: Record<string, any>): UnreadableObject {
+  return {
+    extentId: data.ExtentId ?? '',
+    kind: data.Kind ?? 'Object',
+    container: data.Container ?? null,
+    key: data.Key ?? null,
+    keyBase64: data.KeyBase64 ?? null,
+    versionId: data.VersionId ?? null,
+    isCurrent: data.IsCurrent ?? true,
+    name: data.Name ?? null,
+    sizeBytes: data.SizeBytes ?? 0,
+    isLost: data.IsLost ?? false,
+    readableShards: data.ReadableShards ?? 0,
+    neededShards: data.NeededShards ?? 1,
+    createdUtc: toDate(data.CreatedUtc),
   };
 }
 
@@ -1160,6 +1220,7 @@ type AnyStorageQuery =
   | StorageJobQuery
   | RebalancePlanQuery
   | RebalanceMoveQuery
+  | UnreadableObjectQuery
   | OrphanShardQuery;
 
 /** The filters of the storage queries, by wire name. */
@@ -1178,6 +1239,7 @@ const QUERY_FIELDS: Readonly<Record<string, string>> = {
   ParentJobId: 'parentJobId',
   VolumeId: 'volumeId',
   ExtentId: 'extentId',
+  IsLost: 'isLost',
 };
 
 /** Wire form of any of the storage queries. */
@@ -1247,6 +1309,25 @@ export abstract class PepperXStorageClient extends PepperXDataTypeClient {
       path: '/v1.0/admin/storage/health',
       operation: 'StorageHealth',
     }))!);
+  }
+
+  /**
+   * List the objects that cannot be read because too few of their shards are available
+   * (`POST /v1.0/admin/storage/unreadable/enumerate`). Those with `isLost` do not come back by themselves: restore them
+   * from a copy, or delete them.
+   */
+  async enumerateUnreadableObjects(query: UnreadableObjectQuery = {}): Promise<EnumerationResult<UnreadableObject>> {
+    return toPage((await this.sendStorage({
+      method: 'POST',
+      path: '/v1.0/admin/storage/unreadable/enumerate',
+      operation: 'UnreadableObjectList',
+      body: storageQueryToWire(query),
+    }))!, toUnreadableObject);
+  }
+
+  /** Every unreadable object that matches the query, across pages. The query is not modified. */
+  allUnreadableObjects(query: UnreadableObjectQuery = {}): AsyncGenerator<UnreadableObject> {
+    return everyPage((page: UnreadableObjectQuery) => this.enumerateUnreadableObjects(page), query);
   }
 
   /**

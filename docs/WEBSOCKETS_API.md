@@ -197,6 +197,7 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `ObjectVersionRestore` | yes | yes | (the envelope's `VersionId`) | `POST .../object/restore` |
 | `AdminCluster` | | | enumeration query; `Role` | `POST /v1.0/admin/cluster/enumerate` |
 | `StorageHealth` | | | | `GET /v1.0/admin/storage/health` |
+| `UnreadableObjectList` | | | enumeration query; `Container`, `IsLost` | `POST /v1.0/admin/storage/unreadable/enumerate` |
 | `OrphanShardList` | | | enumeration query; `StorageNodeId`, `VolumeId`, `ExtentId` | `POST /v1.0/admin/storage/orphans/enumerate` |
 | `OrphanShardPurge` | | | `{ StorageNodeId, OlderThanHours, Confirm }` | `POST /v1.0/admin/storage/orphans/purge` |
 | `StorageNodeList` | | | enumeration query; `State`, `Zone` | `POST /v1.0/admin/storage/nodes/enumerate` |

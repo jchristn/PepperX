@@ -2245,6 +2245,8 @@ class ClusterControllerInfo:
     - ``run_background_jobs``: Whether it takes part in repair, drains, and rebalancing.
     - ``protocols``: Protocols that it listens on.
     - ``in_process_storage_node_id``: Storage node that it runs itself, or None.
+    - ``storage_settings``: The settings for storage nodes and repair that it uses, by name. They should be the same on
+      every controller.
     """
 
     started_utc: datetime = field(default_factory=lambda: datetime.min)
@@ -2252,6 +2254,7 @@ class ClusterControllerInfo:
     run_background_jobs: bool = False
     protocols: list[str] = field(default_factory=list)
     in_process_storage_node_id: str | None = None
+    storage_settings: dict[str, int] = field(default_factory=dict)
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ClusterControllerInfo:
@@ -2262,6 +2265,7 @@ class ClusterControllerInfo:
             run_background_jobs=data.get("RunBackgroundJobs", False),
             protocols=data.get("Protocols") or [],
             in_process_storage_node_id=data.get("InProcessStorageNodeId"),
+            storage_settings=data.get("StorageSettings") or {},
         )
 
 
@@ -2530,6 +2534,59 @@ class StorageHealth:
             orphan_shards=data.get("OrphanShards", 0),
             orphan_bytes=data.get("OrphanBytes", 0),
             capacity=StorageHealthCapacity.from_wire(data.get("Capacity") or {}),
+        )
+
+
+@dataclass
+class UnreadableObject:
+    """An object, or other stored data, that cannot be read because too few of its shards are available.
+
+    - ``extent_id``: The extent that holds the data.
+    - ``kind``: ``Object``, or what PepperX keeps there for itself, such as ``BackupExport`` or ``Part``.
+    - ``container``: Container of the object. None for anything else.
+    - ``key``: Key of the object. None for anything else, and for a binary key, which ``key_base64`` carries.
+    - ``key_base64``: The bytes of the key in base64 when it is not valid UTF-8. Otherwise None.
+    - ``version_id``: Version of the object. None for anything else.
+    - ``is_current``: Whether it is the current version of the object.
+    - ``name``: What the data belongs to when it is not an object.
+    - ``size_bytes``: Size.
+    - ``is_lost``: Whether it is lost, because too few shards are left on storage that can return.
+    - ``readable_shards``: Shards that can be read now.
+    - ``needed_shards``: Shards that reading it takes.
+    - ``created_utc``: When it was written.
+    """
+
+    extent_id: str = ""
+    kind: str = "Object"
+    container: str | None = None
+    key: str | None = None
+    key_base64: str | None = None
+    version_id: str | None = None
+    is_current: bool = True
+    name: str | None = None
+    size_bytes: int = 0
+    is_lost: bool = False
+    readable_shards: int = 0
+    needed_shards: int = 1
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> UnreadableObject:
+        """Build from the server's JSON representation."""
+        return UnreadableObject(
+            extent_id=data.get("ExtentId", ""),
+            kind=data.get("Kind", "Object"),
+            container=data.get("Container"),
+            key=data.get("Key"),
+            key_base64=data.get("KeyBase64"),
+            version_id=data.get("VersionId"),
+            is_current=data.get("IsCurrent", True),
+            name=data.get("Name"),
+            size_bytes=data.get("SizeBytes", 0),
+            is_lost=data.get("IsLost", False),
+            readable_shards=data.get("ReadableShards", 0),
+            needed_shards=data.get("NeededShards", 1),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
         )
 
 
@@ -3159,6 +3216,24 @@ class RebalanceMoveQuery(EnumerationQuery):
         """Serialize to the JSON shape the server expects."""
         body = super().to_wire()
         body.update(_compact({"State": self.state}))
+        return body
+
+
+@dataclass
+class UnreadableObjectQuery(EnumerationQuery):
+    """Which unreadable objects to list. Filters that are None match everything.
+
+    - ``container``: Name of the container.
+    - ``is_lost``: True for what is lost, False for what can be read again when storage returns.
+    """
+
+    container: str | None = None
+    is_lost: bool | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(_compact({"Container": self.container, "IsLost": self.is_lost}))
         return body
 
 

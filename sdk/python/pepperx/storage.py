@@ -41,6 +41,8 @@ from .models import (
     StorageNodeQuery,
     StorageVolume,
     StorageVolumeQuery,
+    UnreadableObject,
+    UnreadableObjectQuery,
 )
 
 T = TypeVar("T")
@@ -150,6 +152,33 @@ class StorageMethods:
         return StorageHealth.from_wire(
             self._storage(_StorageRequest("GET", "/v1.0/admin/storage/health", "StorageHealth"))
         )
+
+    def enumerate_unreadable_objects(
+        self, query: UnreadableObjectQuery | None = None
+    ) -> EnumerationResult[UnreadableObject]:
+        """List the objects that cannot be read because too few of their shards are available
+        (``POST /v1.0/admin/storage/unreadable/enumerate``). Those with ``is_lost`` do not come back by themselves:
+        restore them from a copy, or delete them."""
+        return _page(
+            self._storage(
+                _StorageRequest(
+                    "POST",
+                    "/v1.0/admin/storage/unreadable/enumerate",
+                    "UnreadableObjectList",
+                    body=(query or UnreadableObjectQuery()).to_wire(),
+                )
+            ),
+            UnreadableObject.from_wire,
+        )
+
+    def iterate_unreadable_objects(self, query: UnreadableObjectQuery | None = None) -> Iterator[UnreadableObject]:
+        """Every unreadable object that matches the query, across pages. The query is not modified."""
+        page = replace(query) if query else UnreadableObjectQuery()
+        while True:
+            result = self.enumerate_unreadable_objects(page)
+            yield from result.objects
+            if not _next_page(page, result):
+                return
 
     def enumerate_orphan_shards(self, query: OrphanShardQuery | None = None) -> EnumerationResult[OrphanShard]:
         """List files on storage nodes that no database row names (``POST /v1.0/admin/storage/orphans/enumerate``).
@@ -635,6 +664,36 @@ class AsyncStorageMethods:
         return StorageHealth.from_wire(
             await self._storage(_StorageRequest("GET", "/v1.0/admin/storage/health", "StorageHealth"))
         )
+
+    async def enumerate_unreadable_objects(
+        self, query: UnreadableObjectQuery | None = None
+    ) -> EnumerationResult[UnreadableObject]:
+        """List the objects that cannot be read because too few of their shards are available
+        (``POST /v1.0/admin/storage/unreadable/enumerate``). Those with ``is_lost`` do not come back by themselves:
+        restore them from a copy, or delete them."""
+        return _page(
+            await self._storage(
+                _StorageRequest(
+                    "POST",
+                    "/v1.0/admin/storage/unreadable/enumerate",
+                    "UnreadableObjectList",
+                    body=(query or UnreadableObjectQuery()).to_wire(),
+                )
+            ),
+            UnreadableObject.from_wire,
+        )
+
+    async def iterate_unreadable_objects(
+        self, query: UnreadableObjectQuery | None = None
+    ) -> AsyncIterator[UnreadableObject]:
+        """Every unreadable object that matches the query, across pages. The query is not modified."""
+        page = replace(query) if query else UnreadableObjectQuery()
+        while True:
+            result = await self.enumerate_unreadable_objects(page)
+            for item in result.objects:
+                yield item
+            if not _next_page(page, result):
+                return
 
     async def enumerate_orphan_shards(self, query: OrphanShardQuery | None = None) -> EnumerationResult[OrphanShard]:
         """List files on storage nodes that no database row names (``POST /v1.0/admin/storage/orphans/enumerate``).

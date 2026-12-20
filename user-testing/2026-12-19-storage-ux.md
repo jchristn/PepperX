@@ -201,3 +201,26 @@ The sidebar entry Node is kept by `design/storage/UX.md:192`, although its table
   Japanese, and Chinese texts read well; only layout and words were checked.
 - A disk that gives errors or is slow (only one that vanished), writes to a cluster whose disks are all full, and the notice for rebalance plans older than an hour.
 - The fixes in commits after `ab29d184`.
+
+## Fixes
+
+The steps behind the Major findings were walked again on 2026-12-19 with two controllers, four storage nodes (one with two volumes), and
+the node dashboard in Chromium. A vanished disk was a renamed directory, not a real disk. In Warden the same views were checked by their tests only.
+
+| Finding | Now | Walked again |
+|---|---|---|
+| UX-01 | A storage node that is not answering counts as unreadable in the health, not only one that is down | "Unavailable" 15 s after the process was killed, while the state was still Suspect. Through a controller without them in its cache, reads failed for the same number of objects as the new list had |
+| UX-02 | The volume is marked Failed with the path and what to do, the storage node stays Healthy with its other volumes, and the log says it once. The volume is used again when the disk is back | Failed after 4 s, healthy 3 s after the disk returned |
+| UX-03 | Both retire dialogs of a volume, the message at the start, and `docs/STORAGE.md` say to take the path out of `Volumes` | With the path the storage node does not start and says so. Without it, it starts |
+| UX-04 | `GET /v1.0/admin/storage/unreadable` lists the objects, and "Show the objects" opens the list from the verdict, Home, and a job. The repair of what is lost ends as Failed with `ExtentLost` and does not start again | 11 lost objects listed, no open job, Healthy after they were deleted |
+| UX-05 | "Used" counts everything on the disk, in the API and the pages. Of a disk that is gone it shows nothing | 54%, as the operating system says |
+| UX-06 | The card names the controller, says how to change all of them, and lists the controllers whose values differ | The second controller with another repair delay is named |
+| UX-08 to UX-18, UX-20, UX-22 to UX-26, Words | As proposed | By tests, and header actions at 390 px in five languages |
+| UX-21 | A job keeps the reason that an operator can act on, and Attempts counts its extents' attempts | By the repair suite |
+
+Open:
+
+- **UX-06**: settings of the cluster still live with each controller. Keeping them in the database would let one change reach all, and is a
+  change of its own.
+- **UX-27**: the longer documents still say "node" for a controller in places.
+- A controller serves an object that is listed as unreadable while it is in its read cache. The documents say so; the list does not.

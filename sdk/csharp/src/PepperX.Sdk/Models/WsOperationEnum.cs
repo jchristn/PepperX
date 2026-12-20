@@ -128,6 +128,9 @@ namespace PepperX.Sdk.Models
         /// <summary>Read whether stored data is safe.</summary>
         StorageHealth,
 
+        /// <summary>List the objects that cannot be read.</summary>
+        UnreadableObjectList,
+
         /// <summary>List files that no database row names.</summary>
         OrphanShardList,
 

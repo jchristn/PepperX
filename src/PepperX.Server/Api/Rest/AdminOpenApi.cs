@@ -132,6 +132,7 @@ namespace PepperX.Server.Api.Rest
             Add(s, typeof(StorageHealth), "Whether stored data is safe. Status is Healthy, Degraded (a shard is missing and another can still be lost), AtRisk (some data can lose no more), or Unavailable (some data cannot be read).", null);
             Add(s, typeof(StorageNodeRecord), "A storage node.", null, "StorageNode");
             Add(s, typeof(StorageVolumeRecord), "A volume of a storage node. State is set by operators, Health is measured.", null, "StorageVolume");
+            Add(s, typeof(UnreadableObject), "Data that cannot be read, and the object that it belongs to.", null);
             Add(s, typeof(OrphanShard), "A file on a storage node that no database row names.", null);
             Add(s, typeof(ProtectionPolicy), "A protection policy: how many copies, or data and parity shards, and what they must not share.", null);
             Add(s, typeof(ContainerProtection), "Which policy a container follows, and how much of it is stored that way.", null);
@@ -141,6 +142,7 @@ namespace PepperX.Server.Api.Rest
             Add(s, typeof(EnumerationResult<ClusterMember>), "A page of cluster members.", null, "ClusterMemberList");
             Add(s, typeof(EnumerationResult<StorageNodeRecord>), "A page of storage nodes.", null, "StorageNodeList");
             Add(s, typeof(EnumerationResult<StorageVolumeRecord>), "A page of volumes.", null, "StorageVolumeList");
+            Add(s, typeof(EnumerationResult<UnreadableObject>), "A page of objects that cannot be read.", null, "UnreadableObjectList");
             Add(s, typeof(EnumerationResult<OrphanShard>), "A page of files without a database row.", null, "OrphanShardList");
             Add(s, typeof(EnumerationResult<ProtectionPolicy>), "A page of protection policies.", null, "ProtectionPolicyList");
             Add(s, typeof(EnumerationResult<StorageJob>), "A page of storage jobs.", null, "StorageJobList");
@@ -149,6 +151,7 @@ namespace PepperX.Server.Api.Rest
             Add(s, typeof(ClusterQuery), "A query of cluster members.", new { Role = "StorageNode", MaxResults = 100 });
             Add(s, typeof(StorageNodeQuery), "A query of storage nodes.", new { State = "Down", MaxResults = 100 });
             Add(s, typeof(StorageVolumeQuery), "A query of volumes.", new { MinFillPercent = 80, FullestFirst = true });
+            Add(s, typeof(UnreadableObjectQuery), "A query of objects that cannot be read.", new { IsLost = true });
             Add(s, typeof(OrphanShardQuery), "A query of files without a database row.", new { MaxResults = 100 });
             Add(s, typeof(ProtectionPolicyQuery), "A query of protection policies.", new { Scheme = "ErasureCoding" });
             Add(s, typeof(StorageJobQuery), "A query of storage jobs.", new { Kind = "Repair", State = "Running" });

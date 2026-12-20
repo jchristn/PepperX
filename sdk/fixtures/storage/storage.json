@@ -37,6 +37,29 @@
       "Page": false
     },
     {
+      "Name": "EnumerateUnreadableObjects",
+      "Type": "UnreadableObjectQuery",
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "Ordering": "CreatedAscending",
+        "Prefix": "st",
+        "CaseInsensitive": false,
+        "Container": "photos",
+        "IsLost": true
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/storage/unreadable/enumerate"
+      },
+      "Websocket": {
+        "Operation": "UnreadableObjectList"
+      },
+      "Status": 200,
+      "Returns": "UnreadableObject",
+      "Page": true
+    },
+    {
       "Name": "EnumerateOrphanShards",
       "Type": "OrphanShardQuery",
       "Request": {
@@ -622,7 +645,11 @@
           "REST",
           "S3"
         ],
-        "InProcessStorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d"
+        "InProcessStorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",
+        "StorageSettings": {
+          "StorageNodeDownAfterSeconds": 60,
+          "RepairDelaySeconds": 600
+        }
       },
       "StorageNode": {
         "Id": "stn_mz1k4c2a_Qh7Tn2LxV9d",
@@ -713,6 +740,21 @@
         "UsableTotalBytes": 185,
         "UsableFreeBytes": 186
       }
+    },
+    "UnreadableObject": {
+      "ExtentId": "ext_mz1k9d3e_Kj5Hg6Fd7Sa",
+      "Kind": "Object",
+      "Container": "photos",
+      "Key": "2026/a.jpg",
+      "KeyBase64": "/w==",
+      "VersionId": "null",
+      "IsCurrent": true,
+      "Name": "Name text",
+      "SizeBytes": 193,
+      "IsLost": true,
+      "ReadableShards": 194,
+      "NeededShards": 195,
+      "CreatedUtc": "2026-12-01T10:03:14.123456Z"
     },
     "OrphanShard": {
       "StorageNodeId": "stn_mz1k4c2a_Qh7Tn2LxV9d",

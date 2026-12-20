@@ -27,6 +27,7 @@ import {
   availableDomains,
   bytesToMove,
   draftPolicy,
+  fillPercent,
   isReshaped,
   isWeaker,
   jobName,
@@ -545,8 +546,13 @@ describe('Settings, Storage nodes', () => {
 
   it('saves one change, never shows the key, and is left out in Memory mode', async () => {
     const updateServerSettings = vi.fn(async () => ({ Warnings: [] }));
-    renderWith({ updateServerSettings }, <DistributedStorageSettings settings={{ Distributed: distributed }} controllerCount={2} />);
-    expect(screen.getByText(/Change them on every controller/)).toBeInTheDocument();
+    renderWith({ updateServerSettings }, <DistributedStorageSettings settings={{ NodeId: 'node_a', Distributed: distributed }} controllers={[
+        { Id: 'node_a', Hostname: 'one', Controller: { StorageSettings: { RepairDelaySeconds: 1 } } },
+        { Id: 'node_b', Hostname: 'one', Controller: { StorageSettings: { RepairDelaySeconds: distributed.RepairDelaySeconds + 1, RebalanceTolerancePercent: distributed.RebalanceTolerancePercent } } },
+        { Id: 'node_c', Hostname: 'two', Controller: { StorageSettings: { RepairDelaySeconds: distributed.RepairDelaySeconds } } },
+      ]} />);
+    expect(screen.getByText(/those of controller one \(node_a\)/)).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([expect.stringMatching(/^one \(node_b\): [^,]+$/)]);
     expect(screen.queryByLabelText(/Cluster key/)).toBeNull();
     fireEvent.change(screen.getByLabelText(/Allowed spread/), { target: { value: '5' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -560,6 +566,29 @@ describe('Settings, Storage nodes', () => {
     renderWith({}, <DistributedStorageSettings settings={{ Distributed: { ...distributed, Seeds: [] } }} />);
     expect(screen.queryByText('Failure detection')).toBeNull();
     expect(screen.getByLabelText(/Integrity check every/)).toHaveValue(336);
+  });
+});
+
+describe('objects that cannot be read', () => {
+  const lost = { ExtentId: 'ext_1', Kind: 'Object', Container: 'photos', Key: 'a.jpg', IsCurrent: true, SizeBytes: 10, IsLost: true, ReadableShards: 1, NeededShards: 4, CreatedUtc: '2026-12-01T10:00:00Z' };
+  const backup = { ...lost, ExtentId: 'ext_2', Kind: 'BackupExport', Container: null, Key: null, Name: 'backups/bak_1', IsLost: false };
+
+  it('names them from the verdict, and shows only the lost ones on request', async () => {
+    const unreadableObjects = vi.fn(async ({ isLost }) => ({ items: isLost ? [lost] : [lost, backup], totalCount: isLost ? 1 : 2 }));
+    renderWith(fakeClient({ unreadableObjects }), <Verdict health={health({ Status: 'Unavailable', Extents: { Unavailable: 2, UnavailableBytes: 20, Lost: 1, LostBytes: 10 } })} controllers={[]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show the objects' }));
+    expect(await screen.findByText('a.jpg')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'photos' })).toHaveAttribute('href', '/data/containers/photos');
+    expect(screen.getByText('backups/bak_1')).toBeInTheDocument();
+    expect(screen.getAllByText('1 of 4 needed')).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'true' } });
+    await waitFor(() => expect(screen.queryByText('backups/bak_1')).toBeNull());
+    expect(unreadableObjects).toHaveBeenLastCalledWith(expect.objectContaining({ isLost: 'true', skip: 0 }));
+  });
+
+  it('counts files of others when it says how full a storage node is', () => {
+    expect(fillPercent({ TotalBytes: 100, UsedBytes: 10, FreeBytes: 20 })).toBe(80);
+    expect(fillPercent({ TotalBytes: 0, UsedBytes: 0, FreeBytes: 0 })).toBeNull();
   });
 });
 

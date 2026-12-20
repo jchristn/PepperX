@@ -121,7 +121,8 @@ namespace PepperX.Core.Services
                             HeartbeatAgeSeconds = Math.Round(age, 1),
                             RunBackgroundJobs = node.RunsBackgroundJobs,
                             Protocols = node.Protocols,
-                            InProcessStorageNodeId = node.InProcessStorageNodeId
+                            InProcessStorageNodeId = node.InProcessStorageNodeId,
+                            StorageSettings = node.StorageSettings
                         }
                     });
                 }

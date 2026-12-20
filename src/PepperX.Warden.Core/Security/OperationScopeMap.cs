@@ -645,7 +645,7 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("GET", "/v1.0/admin/cluster", SystemOnly("ClusterRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/cluster/enumerate", SystemOnly("ClusterRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("GET", "/v1.0/admin/storage/health", SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
-            foreach (string list in new string[] { "orphans", "nodes", "volumes", "policies", "jobs", "rebalance/plans", "rebalance/plans/{id}/moves" })
+            foreach (string list in new string[] { "unreadable", "orphans", "nodes", "volumes", "policies", "jobs", "rebalance/plans", "rebalance/plans/{id}/moves" })
             {
                 r.Add(new RouteTemplate("GET", "/v1.0/admin/storage/" + list, SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
                 r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/" + list + "/enumerate", SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
@@ -769,6 +769,7 @@ namespace PepperX.Warden.Core.Security
             d["ObjectVersionRestore"] = Authorized("ObjectVersionRestore", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             d["AdminCluster"] = SystemOnly("ClusterRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["StorageHealth"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["UnreadableObjectList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["OrphanShardList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["OrphanShardPurge"] = SystemOnly("OrphanShardPurge", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["StorageNodeList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);

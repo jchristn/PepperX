@@ -260,6 +260,7 @@ namespace PepperX.Core.Database.Postgresql
                 @"ALTER TABLE nodes ADD COLUMN IF NOT EXISTS runs_background_jobs boolean NOT NULL DEFAULT false;",
                 @"ALTER TABLE nodes ADD COLUMN IF NOT EXISTS protocols text[] NOT NULL DEFAULT '{}';",
                 @"ALTER TABLE nodes ADD COLUMN IF NOT EXISTS in_process_storage_node_id varchar(64);",
+                @"ALTER TABLE nodes ADD COLUMN IF NOT EXISTS storage_settings jsonb NOT NULL DEFAULT '{}';",
 
                 // Each controller writes down what it sees, and nobody else's row.
                 @"CREATE TABLE IF NOT EXISTS storage_node_observations (

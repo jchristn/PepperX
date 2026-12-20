@@ -354,7 +354,7 @@ What can be done there can also be done with the API calls below, and the other 
 ## When something fails
 
 Every controller asks every storage node for its status every 5 seconds. A storage node that has not answered for 15 seconds is `Suspect`: nothing new is
-written to it. After 60 seconds it is `Down`. More than half of the controllers must agree, so one controller with a network problem cannot take the cluster
+written to it, and the storage health counts its shards as unreadable. After 60 seconds it is `Down`. More than half of the controllers must agree, so one controller with a network problem cannot take the cluster
 apart.
 
 Ten minutes after that (`RepairDelaySeconds`), its shards are rebuilt on other storage nodes. The delay exists so that a reboot or an
@@ -365,7 +365,7 @@ meanwhile are deleted from it.
 |---|---|---|---|
 | One storage node, three copies | Reads and writes go on. Requests that were waiting for it take longer | Rebuilds its shards after the delay | Bring it back, or [retire](#retire-a-storage-node-that-is-lost) it |
 | Two of three storage nodes, three copies | Reads go on. Writes get `503` | Waits, see below | Bring one back |
-| One volume of several | Nothing | Marks it `Failed` and rebuilds its shards at once, without the delay | [Replace the disk](#replace-a-disk) |
+| One volume of several | Nothing | Marks it `Failed` at the next check, logs why, and rebuilds its shards at once, without the delay. The other volumes go on, and the volume is used again when the disk is back | [Replace the disk](#replace-a-disk) |
 | A volume that gives errors | Nothing | Uses it read-only after a failed write. Drains it after `VolumeErrorLimit` (10) errors | Replace the disk |
 | A full volume | Nothing while others have room. Then `503` for writes | Writes elsewhere. `ReservedBytes` (1 GiB) always stays free | Add storage nodes or volumes |
 | A damaged shard | Nothing. The read goes on with another shard | Writes a good copy | Watch the volume for more errors |
@@ -387,6 +387,18 @@ it succeeds. Any controller does the work. `RunBackgroundJobs` `false` excludes 
 `InsufficientStorage`, or `SourceUnavailable` (too few good shards are readable now). Repair keeps trying, with longer and longer pauses: at most 5 minutes for
 `PolicyUnsatisfiable` and an hour for the others. A new storage node therefore gets its shards soon after it joins. If you cannot add one, choose a policy
 that the remaining storage nodes can satisfy, or lower the one in use, with `Reprotect`. That takes over the extents that repair was stuck on.
+
+**Which objects cannot be read?** The health counts them, and this lists them with their containers and keys:
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/admin/storage/unreadable?maxResults=100'
+curl 'http://127.0.0.1:8000/v1.0/admin/storage/unreadable?isLost=true'
+```
+
+Those with `IsLost` `false` can be read again when the storage that holds them returns. The others cannot, because too few of their shards are left on storage nodes and
+volumes that are not retired. Restore them from a copy, or delete them. Their repair ends as `Failed` with `ExtentLost`, and the health stays
+`Unavailable` until they are replaced or deleted. A controller that still has such an object in its read cache goes on serving it, so copy it from there
+while you can.
 
 ---
 
@@ -478,6 +490,9 @@ again, empty its volumes, and it joins as a new storage node.
    curl 'http://127.0.0.1:8000/v1.0/admin/storage/volumes?health=Failed'
    curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/volumes/vol_mz1k4c7m_Wb3Kp8RtZ5f/retire'
    ```
+
+To take a disk out without a new one, drain the volume, retire it, remove its path from `Volumes`, and restart the storage node. With the path still
+in `Volumes` and no disk there, the storage node does not start.
 
 If the disk still works well enough to be read, drain the volume first. For a storage node with one volume, replacing the disk makes a
 new storage node: skip steps 2 and 3, and retire the old storage node instead of the volume.
@@ -662,6 +677,10 @@ receives it.
 | `InProcessStorageNode.Volumes` | `./data/storage` | 1 to 64 | no | `PEPPERX_STORAGE_VOLUMES` (paths) |
 | `InProcessStorageNode.Volumes[].Initialize` | `false` | [See above](#volumes-and-their-labels) | no | `PEPPERX_STORAGE_INITIALIZE_VOLUMES` (paths) |
 | `InProcessStorageNode.Scrub.IntervalHours`, `.BytesPerSecond` | 168, 52428800 | 1 to 8760, 1048576 to 10737418240 | yes | none |
+
+**Each controller has its own copy of these settings.** A change through the API or the dashboard reaches the controller that answers it and no other. To change all of
+them, send the change to each controller, or change the file or the variables that they share and restart them one after the other. `GET /v1.0/admin/cluster` shows
+what each controller uses, in `Controller.StorageSettings`. The detection and repair settings should be the same everywhere, because the controllers decide together.
 
 `HedgeAfterMs` helps when one slow storage node delays reads of copies: if the first has not answered after that many milliseconds, a second is asked as well, and the faster one wins.
 It costs extra requests, so it is off.

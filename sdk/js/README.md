@@ -668,7 +668,7 @@ console.log(done.state === 'Completed' ? 'drained' : `stopped: ${done.error}`);
 check `state`. After `timeoutMs`, when you give one, it rejects with an `Error` named `TimeoutError`.
 
 `enumerate...` methods return one page and take a query. `allStorageNodes`, `allStorageVolumes`, `allStorageJobs`,
-`allRebalanceMoves`, and `allOrphanShards` read every page.
+`allRebalanceMoves`, `allUnreadableObjects`, and `allOrphanShards` read every page.
 
 ```ts
 for await (const volume of client.allStorageVolumes({ minFillPercent: 80, fullestFirst: true })) {

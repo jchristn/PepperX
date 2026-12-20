@@ -702,7 +702,7 @@ Console.WriteLine(done.State == StorageJobStateEnum.Completed ? "drained" : "sto
 check `State`. It throws `TimeoutException` after `timeout`, when you give one.
 
 `Enumerate...Async` methods return one page and take a query (`StorageNodeQuery`, `StorageVolumeQuery`, `StorageJobQuery`, ...).
-`AllStorageNodesAsync`, `AllStorageVolumesAsync`, `AllStorageJobsAsync`, `AllRebalanceMovesAsync`, and `AllOrphanShardsAsync` read every page.
+`AllStorageNodesAsync`, `AllStorageVolumesAsync`, `AllStorageJobsAsync`, `AllRebalanceMovesAsync`, `AllUnreadableObjectsAsync`, and `AllOrphanShardsAsync` read every page.
 
 ```csharp
 StorageVolumeQuery full = new StorageVolumeQuery { MinFillPercent = 80, FullestFirst = true };

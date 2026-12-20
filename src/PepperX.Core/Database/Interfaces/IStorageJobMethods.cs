@@ -51,9 +51,10 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="volumeIds">Volumes.</param>
         /// <param name="after">Only extents after this one. Null: from the start.</param>
         /// <param name="limit">Most results.</param>
+        /// <param name="withLost">Also extents of which too few shards are left for any repair.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Extent identifiers.</returns>
-        Task<List<string>> ListExtentsOnAsync(IReadOnlyCollection<string> volumeIds, string? after, int limit, CancellationToken token = default);
+        Task<List<string>> ListExtentsOnAsync(IReadOnlyCollection<string> volumeIds, string? after, int limit, bool withLost, CancellationToken token = default);
 
         /// <summary>
         /// List the extents of a container or a policy, in order of their identifiers.
@@ -67,7 +68,7 @@ namespace PepperX.Core.Database.Interfaces
         Task<List<string>> ListExtentsOfAsync(string? containerId, string? policyId, string? after, int limit, CancellationToken token = default);
 
         /// <summary>
-        /// List extents with a missing or corrupt shard that no open job repairs, with the reason.
+        /// List extents with a missing or corrupt shard that can be repaired and that no open job repairs, with the reason.
         /// </summary>
         /// <param name="limit">Most results.</param>
         /// <param name="token">Cancellation token.</param>
@@ -142,6 +143,20 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
         Task FailAsync(string id, string controllerId, StorageWorkError error, int maxAttempts, CancellationToken token = default);
+
+        /// <summary>
+        /// Whether too few shards of an extent are left on storage that can return.
+        /// </summary>
+        /// <param name="extentId">Extent.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when it is lost.</returns>
+        Task<bool> IsLostAsync(string extentId, CancellationToken token = default);
+
+        /// <summary>
+        /// Let work that waits for its next attempt run now if its extent was deleted meanwhile, so that it ends.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        Task WakeDeletedAsync(CancellationToken token = default);
 
         /// <summary>
         /// Count the queued and running extents of a job.

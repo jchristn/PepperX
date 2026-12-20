@@ -9,6 +9,7 @@ namespace PepperX.Core.Services
     using System.Threading.Tasks;
     using PepperX.Core.Database;
     using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
@@ -88,6 +89,21 @@ namespace PepperX.Core.Services
             {
                 _Computing.Release();
             }
+        }
+
+        /// <summary>
+        /// List the objects that cannot be read now, and those that are lost.
+        /// </summary>
+        /// <param name="query">Query.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Page. Always empty in Memory mode.</returns>
+        /// <exception cref="ArgumentException">A filter or order does not apply.</exception>
+        public async Task<EnumerationResult<UnreadableObject>> EnumerateUnreadableAsync(UnreadableObjectQuery query, CancellationToken token = default)
+        {
+            StorageListPage.Check(query, "unreadable objects", false);
+            if (_Db.StorageAudit == null) return new EnumerationResult<UnreadableObject> { MaxResults = query.MaxResults };
+            StorageTopology topology = await _Topology.ReadAsync(token).ConfigureAwait(false);
+            return await _Db.StorageAudit.EnumerateUnreadableAsync(query, UnreadableOf(topology), RetiredOf(topology), token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -178,8 +194,7 @@ namespace PepperX.Core.Services
             List<TopologyVolume> inUse = topology.Volumes.Values.Where(volume => volume.Node.Row.AdminState != "Retired" && volume.Record.State != StorageVolumeStateEnum.Retired).ToList();
             int failed = inUse.Count(volume => volume.Record.Health == VolumeHealthEnum.Failed && volume.Node.Row.Health != "Down");
 
-            health.Extents = await audit.CountExtentsAsync(topology.Volumes.Values.Where(volume => !volume.IsReadable).Select(volume => volume.Id).ToList(),
-                topology.Volumes.Values.Where(volume => volume.Node.Row.AdminState == "Retired" || volume.Record.State == StorageVolumeStateEnum.Retired).Select(volume => volume.Id).ToList(), token).ConfigureAwait(false);
+            health.Extents = await audit.CountExtentsAsync(UnreadableOf(topology), RetiredOf(topology), token).ConfigureAwait(false);
             DateTime? startsUtc = health.Repair.StartsUtc;
             health.Repair = await audit.ReadRepairAsync(token).ConfigureAwait(false);
             health.Repair.PausedReason = _Maintenance?.PausedReason;
@@ -210,6 +225,17 @@ namespace PepperX.Core.Services
             else if (health.Extents.Degraded > 0 || health.StorageNodes.Suspect > 0 || health.StorageNodes.Down > 0 || failed > 0) health.Status = StorageHealthStatusEnum.Degraded;
             health.Summary = SummaryOf(health, failed);
             return health;
+        }
+
+        // Reads still try a storage node that does not answer, but nobody should be told that they work.
+        private static List<string> UnreadableOf(StorageTopology topology)
+        {
+            return topology.Volumes.Values.Where(volume => !volume.IsReadable || volume.Node.Row.Health == "Suspect").Select(volume => volume.Id).ToList();
+        }
+
+        private static List<string> RetiredOf(StorageTopology topology)
+        {
+            return topology.Volumes.Values.Where(volume => volume.Node.Row.AdminState == "Retired" || volume.Record.State == StorageVolumeStateEnum.Retired).Select(volume => volume.Id).ToList();
         }
 
         private static void AddCapacity(StorageHealth health, StorageTopology topology)

@@ -26,6 +26,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             "(p.scheme = 'Replication' AND (s.scheme <> 'Replication' OR s.shard_count <> p.copies)) OR " +
             "(p.scheme = 'ErasureCoding' AND NOT (s.scheme = 'ErasureCoding' AND s.data_shards = p.data_shards AND s.parity_shards = p.parity_shards AND (e.id IS NULL OR NOT " + _IsSmall + ")) " +
             "AND NOT (s.scheme = 'Replication' AND s.shard_count = p.parity_shards + 1 AND (e.id IS NULL OR " + _IsSmall + "))))";
+        // The extents that lack a shard, with how many can be read (@volumes cannot), how many are kept (@retired are not), and how many reading takes.
+        private const string _WithSeen =
+            "WITH bad AS (SELECT DISTINCT extent_id FROM extent_shards WHERE state IN ('Missing', 'Corrupt') UNION SELECT extent_id FROM extent_shards WHERE state = 'Durable' " +
+            "AND storage_node_id IN (SELECT storage_node_id FROM storage_volumes WHERE id = ANY(@volumes)) AND volume_id = ANY(@volumes)), " +
+            "seen AS (SELECT s.extent_id, max(s.extent_size_bytes) AS bytes, count(*) FILTER (WHERE s.state = 'Durable' AND NOT (s.volume_id = ANY(@volumes))) AS readable, count(*) FILTER (WHERE s.state = 'Durable' AND NOT (s.volume_id = ANY(@retired))) AS kept, " +
+            "max(CASE WHEN s.scheme = 'ErasureCoding' THEN s.data_shards ELSE 1 END) AS needed FROM bad b JOIN extent_shards s ON s.extent_id = b.extent_id AND s.state IN ('Durable', 'Missing', 'Corrupt') GROUP BY s.extent_id) ";
         private const string _WithPolicy =
             "extent_shards s LEFT JOIN extents e ON e.id = s.extent_id LEFT JOIN containers c ON c.id = e.container_id " +
             "LEFT JOIN protection_policies p ON p.id = COALESCE(c.policy_id, (SELECT d.id FROM protection_policies d WHERE d.is_default)) ";
@@ -207,6 +213,64 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<EnumerationResult<UnreadableObject>> EnumerateUnreadableAsync(UnreadableObjectQuery query, IReadOnlyCollection<string> unreadableVolumeIds, IReadOnlyCollection<string> retiredVolumeIds, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(query);
+            ArgumentNullException.ThrowIfNull(unreadableVolumeIds);
+            ArgumentNullException.ThrowIfNull(retiredVolumeIds);
+            List<string> conditions = new List<string> { "true" };
+            List<NpgsqlParameter> parameters = new List<NpgsqlParameter>();
+            Filter(conditions, parameters, "container = @container", "container", query.Container);
+            if (query.IsLost.HasValue) Filter(conditions, parameters, "is_lost = @lost", "lost", query.IsLost.Value);
+            if (query.CreatedAfterUtc.HasValue) Filter(conditions, parameters, "created_utc > @createdAfter", "createdAfter", Converters.AsUtc(query.CreatedAfterUtc.Value));
+            if (query.CreatedBeforeUtc.HasValue) Filter(conditions, parameters, "created_utc < @createdBefore", "createdBefore", Converters.AsUtc(query.CreatedBeforeUtc.Value));
+            string where = String.Join(" AND ", conditions);
+            bool isAscending = query.Ordering == EnumerationOrderEnum.CreatedAscending;
+            bool hasToken = !String.IsNullOrEmpty(query.ContinuationToken);
+            if (hasToken)
+            {
+                if (!query.ContinuationToken!.StartsWith(Constants.ExtentIdPrefix, StringComparison.Ordinal)) throw new ArgumentException("ContinuationToken is not one that this list returned.");
+                parameters.Add(new NpgsqlParameter("after", query.ContinuationToken));
+            }
+            string window = hasToken ? where + " AND extent_id " + (isAscending ? ">" : "<") + " @after" : where;
+
+            EnumerationResult<UnreadableObject> result = new EnumerationResult<UnreadableObject> { MaxResults = query.MaxResults };
+            List<UnreadableObject> page = new List<UnreadableObject>();
+            int skip = hasToken ? 0 : query.Skip;
+            // One row says how many there are, also when the page is empty.
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                _WithSeen.TrimEnd() + ", gone AS MATERIALIZED (SELECT u.extent_id, u.bytes, u.readable, u.needed, u.kept < u.needed AS is_lost, COALESCE(x.kind, 'Object') AS kind, c.name AS container, e.object_key, e.version_id, " +
+                "COALESCE(e.state = 'Active', true) AS is_current, CASE WHEN x.id IS NULL THEN NULL WHEN x.name = '' THEN x.scope ELSE x.scope || '/' || x.name END AS name, COALESCE(e.created_utc, x.created_utc) AS created_utc " +
+                "FROM seen u LEFT JOIN extents e ON e.id = u.extent_id LEFT JOIN containers c ON c.id = e.container_id LEFT JOIN system_extents x ON x.id = u.extent_id WHERE u.readable < u.needed), " +
+                "page AS (SELECT * FROM gone WHERE " + window + " ORDER BY extent_id " + (isAscending ? "ASC" : "DESC") + " LIMIT @limit OFFSET @skip) " +
+                "SELECT t.total, t.open, p.extent_id, p.bytes, p.readable::int, p.needed::int, p.is_lost, p.kind, p.container, p.object_key, p.version_id, p.is_current, p.name, p.created_utc " +
+                "FROM (SELECT (SELECT count(*) FROM gone WHERE " + where + ") AS total, (SELECT count(*) FROM gone WHERE " + window + ") AS open) t LEFT JOIN page p ON true ORDER BY p.extent_id " + (isAscending ? "ASC" : "DESC") + ";"))
+            {
+                cmd.CommandTimeout = 300;
+                cmd.Parameters.AddRange(parameters.ToArray());
+                cmd.Parameters.AddWithValue("volumes", unreadableVolumeIds.ToArray());
+                cmd.Parameters.AddWithValue("retired", retiredVolumeIds.ToArray());
+                cmd.Parameters.AddWithValue("limit", query.MaxResults);
+                cmd.Parameters.AddWithValue("skip", skip);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        result.TotalRecords = reader.GetInt64(0);
+                        result.RecordsRemaining = reader.GetInt64(1) - skip;
+                        if (!reader.IsDBNull(2)) page.Add(ReadUnreadable(reader));
+                    }
+                }
+            }
+            result.Objects = page;
+            result.RecordsRemaining = Math.Max(0, result.RecordsRemaining - page.Count);
+            result.EndOfResults = result.RecordsRemaining == 0 || page.Count == 0;
+            if (!result.EndOfResults) result.ContinuationToken = page[page.Count - 1].ExtentId;
+            result.EndUtc = DateTime.UtcNow;
+            return result;
+        }
+
+        /// <inheritdoc />
         public async Task<OrphanShardTotals> CountOrphansAsync(string? storageNodeId, DateTime? olderThanUtc, CancellationToken token = default)
         {
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
@@ -245,10 +309,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand(
                 "SELECT count(*), count(*) FILTER (WHERE s.shard_count = 1), count(*) FILTER (WHERE " + _IsOutdated + ") FROM " + _WithPolicy +
                 "WHERE " + _FirstShard + "; " +
-                "WITH bad AS (SELECT DISTINCT extent_id FROM extent_shards WHERE state IN ('Missing', 'Corrupt') UNION SELECT extent_id FROM extent_shards WHERE state = 'Durable' " +
-                "AND storage_node_id IN (SELECT storage_node_id FROM storage_volumes WHERE id = ANY(@volumes)) AND volume_id = ANY(@volumes)), " +
-                "seen AS (SELECT s.extent_id, max(s.extent_size_bytes) AS bytes, count(*) FILTER (WHERE s.state = 'Durable' AND NOT (s.volume_id = ANY(@volumes))) AS readable, count(*) FILTER (WHERE s.state = 'Durable' AND NOT (s.volume_id = ANY(@retired))) AS kept, " +
-                "max(CASE WHEN s.scheme = 'ErasureCoding' THEN s.data_shards ELSE 1 END) AS needed FROM bad b JOIN extent_shards s ON s.extent_id = b.extent_id AND s.state IN ('Durable', 'Missing', 'Corrupt') GROUP BY s.extent_id) " +
+                _WithSeen +
                 "SELECT count(*) FILTER (WHERE readable > needed), COALESCE(sum(bytes) FILTER (WHERE readable > needed), 0)::bigint, count(*) FILTER (WHERE readable = needed), " +
                 "COALESCE(sum(bytes) FILTER (WHERE readable = needed), 0)::bigint, count(*) FILTER (WHERE readable < needed), COALESCE(sum(bytes) FILTER (WHERE readable < needed), 0)::bigint, " +
                 "count(*) FILTER (WHERE readable < needed AND kept < needed), COALESCE(sum(bytes) FILTER (WHERE readable < needed AND kept < needed), 0)::bigint FROM seen; " +
@@ -370,6 +431,25 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         #endregion
 
         #region Private-Methods
+
+        private static UnreadableObject ReadUnreadable(NpgsqlDataReader reader)
+        {
+            return new UnreadableObject
+            {
+                ExtentId = reader.GetString(2),
+                SizeBytes = reader.GetInt64(3),
+                ReadableShards = reader.GetInt32(4),
+                NeededShards = reader.GetInt32(5),
+                IsLost = reader.GetBoolean(6),
+                Kind = reader.GetString(7),
+                Container = reader.IsDBNull(8) ? null : reader.GetString(8),
+                Key = reader.IsDBNull(9) ? null : PostgresqlKeys.Read(reader, 9),
+                VersionId = reader.IsDBNull(10) ? null : reader.GetString(10),
+                IsCurrent = reader.GetBoolean(11),
+                Name = reader.IsDBNull(12) ? null : reader.GetString(12),
+                CreatedUtc = reader.IsDBNull(13) ? DateTime.UtcNow : reader.GetDateTime(13)
+            };
+        }
 
         private static void Filter(List<string> conditions, List<NpgsqlParameter> parameters, string condition, string name, object? value)
         {

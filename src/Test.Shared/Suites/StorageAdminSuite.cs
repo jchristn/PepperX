@@ -11,6 +11,7 @@ namespace Test.Shared.Suites
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Settings;
+    using PepperX.StorageNode.Core.Models;
     using Touchstone.Core;
 
     /// <summary>
@@ -39,6 +40,7 @@ namespace Test.Shared.Suites
                 Case("Retire", "A storage node that is down is retired only with a confirmation, and its data is rebuilt", skip, 4, RetireDownAsync),
                 Case("Rebalance", "A rebalance plan is worked out, executed once, and cannot be executed again", skip, 3, RebalanceAsync),
                 Case("Orphans", "Files without a row are purged only with an age and a confirmation", skip, 3, OrphansAsync),
+                Case("Unreadable", "Objects that cannot be read are listed, and the repair of those that are lost ends", skip, 4, UnreadableAsync),
                 new TestCaseDescriptor(_Suite, "Protocols", "WebSocket and MCP answer what REST answers", ProtocolsAsync, skipReason: skip),
                 new TestCaseDescriptor(_Suite, "Memory", "Memory mode shows one storage node, and refuses every change", MemoryAsync),
                 Case("Misspelled", "Names and values that are not known are refused, and what is there is named", skip, 3, MisspelledAsync),
@@ -162,6 +164,7 @@ namespace Test.Shared.Suites
             Check.Equal("True", Text(controller, "IsHealthy"), "the controller is healthy");
             Check.Equal("[\"REST\"]", controller.GetProperty("Controller").GetProperty("Protocols").GetRawText().Replace(" ", String.Empty, StringComparison.Ordinal).Replace("\n", String.Empty, StringComparison.Ordinal), "protocols");
             Check.Equal("True", Text(controller.GetProperty("Controller"), "RunBackgroundJobs"), "background jobs");
+            Check.Equal("10", Text(controller.GetProperty("Controller").GetProperty("StorageSettings"), "StorageNodeDownAfterSeconds"), "settings of the controller");
 
             List<string> seen = new List<string>();
             string path = _Base + "nodes?maxResults=3";
@@ -180,6 +183,8 @@ namespace Test.Shared.Suites
             string id = storage[0].Service.StorageNodeId;
             JsonElement volumes = await GetAsync(server, _Base + "volumes?storageNodeId=" + id, ct).ConfigureAwait(false);
             Check.Equal("1", Text(volumes, "TotalRecords"), "volumes of a storage node");
+            JsonElement disk = volumes.GetProperty("Objects")[0];
+            Check.True(Math.Abs(100.0 * (1 - disk.GetProperty("FreeBytes").GetDouble() / disk.GetProperty("TotalBytes").GetDouble()) - disk.GetProperty("FillPercent").GetDouble()) < 1, "files of others count as used too: " + disk);
             Check.Equal("0", Text(await GetAsync(server, _Base + "volumes?minFillPercent=100", ct).ConfigureAwait(false), "TotalRecords"), "full volumes");
             Check.Equal("4", Text(await GetAsync(server, _Base + "volumes?fullestFirst=true", ct).ConfigureAwait(false), "TotalRecords"), "fullest first");
             Check.Equal(Ids(volumes)[0], Text(await GetAsync(server, _Base + "volumes/" + Ids(volumes)[0], ct).ConfigureAwait(false), "Id"), "volume by id");
@@ -379,6 +384,52 @@ namespace Test.Shared.Suites
             await WaitAsync(server, _Base + "jobs/" + job, "State", "Completed", ct).ConfigureAwait(false);
         }
 
+        private static async Task UnreadableAsync(RestTestServer server, List<StorageNodeHarness> storage, CancellationToken ct)
+        {
+            string policy = Text(await SendAsync(server, "POST", _Base + "policies", new { Name = "single", Copies = 1 }, 201, ct).ConfigureAwait(false), "Id");
+            await SendAsync(server, "PUT", "/v1.0/containers", new { Name = "data", ProtectionPolicyId = policy }, 201, ct).ConfigureAwait(false);
+            Dictionary<string, byte[]> objects = await WriteAsync(server, "data", 40, ct).ConfigureAwait(false);
+            Check.Equal("0", Text(await GetAsync(server, _Base + "unreadable", ct).ConfigureAwait(false), "TotalRecords"), "nothing is unreadable");
+            long unreadable = 0;
+            foreach (string key in objects.Keys)
+                using (HttpResponseMessage response = await server.Client.GetAsync("/v1.0/containers/data/object?key=" + key, ct).ConfigureAwait(false))
+                    if (storage[0].FileOf(new ShardId(response.Headers.GetValues("x-pepperx-extent-id").First(), 0, 1)) != null) unreadable++;
+            Check.True(unreadable > 1 && unreadable < 40, "objects on the storage node: " + unreadable);
+            string node = _Base + "nodes/" + storage[0].Service.StorageNodeId;
+            storage[0].Stop();
+
+            // Nobody is told that all data can be read while a storage node does not answer.
+            await WaitAsync(server, node, "State", "Suspect", ct).ConfigureAwait(false);
+            await WaitAsync(server, _Base + "health", "Status", "Unavailable", ct).ConfigureAwait(false);
+            await WaitAsync(server, node, "State", "Down", ct).ConfigureAwait(false);
+            JsonElement first = await GetAsync(server, _Base + "unreadable?maxResults=1", ct).ConfigureAwait(false);
+            Check.Equal(unreadable + " " + (unreadable - 1), Text(first, "TotalRecords") + " " + Text(first, "RecordsRemaining"), "unreadable objects");
+            JsonElement second = await GetAsync(server, _Base + "unreadable?maxResults=1000&continuationToken=" + Text(first, "ContinuationToken"), ct).ConfigureAwait(false);
+            Check.Equal("True", Text(second, "EndOfResults"), "end");
+            List<JsonElement> all = first.GetProperty("Objects").EnumerateArray().Concat(second.GetProperty("Objects").EnumerateArray()).ToList();
+            Check.Equal(unreadable, (long)all.Select(item => Text(item, "Key")).Distinct().Count(), "each object once");
+            foreach (JsonElement item in all)
+            {
+                Check.Equal("Object data True False 0 1", Text(item, "Kind") + " " + Text(item, "Container") + " " + Text(item, "IsCurrent") + " " + Text(item, "IsLost") + " " + Text(item, "ReadableShards") + " " + Text(item, "NeededShards"), "an unreadable object: " + item);
+                Check.Equal(objects[Text(item, "Key")].Length.ToString(), Text(item, "SizeBytes"), "size of " + item);
+            }
+            Check.Equal("0", Text(await GetAsync(server, _Base + "unreadable?isLost=true", ct).ConfigureAwait(false), "TotalRecords"), "nothing is lost yet");
+            Check.Equal("0", Text(await GetAsync(server, _Base + "unreadable?container=other", ct).ConfigureAwait(false), "TotalRecords"), "another container");
+            await RefusedAsync(server, "GET", _Base + "unreadable?prefix=k", null, 400, "BadRequest", "Prefix does not apply to unreadable objects", ct).ConfigureAwait(false);
+
+            await SendAsync(server, "POST", node + "/retire?confirmDataLoss=true", null, 200, ct).ConfigureAwait(false);
+            Check.Equal(unreadable.ToString(), Text(await SendAsync(server, "POST", _Base + "unreadable/enumerate", new { IsLost = true, Container = "data" }, 200, ct).ConfigureAwait(false), "TotalRecords"), "lost objects");
+            // No repair waits for what cannot be repaired.
+            await WaitAsync(server, _Base + "jobs?state=Running", "TotalRecords", "0", ct).ConfigureAwait(false);
+            await Task.Delay(3000, ct).ConfigureAwait(false);
+            foreach (string open in new string[] { "Queued", "Running" }) Check.Equal("0", Text(await GetAsync(server, _Base + "jobs?state=" + open, ct).ConfigureAwait(false), "TotalRecords"), open + " jobs");
+            Check.True(long.Parse(Text(await GetAsync(server, _Base + "jobs", ct).ConfigureAwait(false), "TotalRecords")) <= 1, "no job is made over and over");
+
+            foreach (JsonElement item in all) await SendAsync(server, "DELETE", "/v1.0/containers/data/object?key=" + Text(item, "Key"), null, 204, ct).ConfigureAwait(false);
+            Check.Equal("0", Text(await GetAsync(server, _Base + "unreadable", ct).ConfigureAwait(false), "TotalRecords"), "deleted objects are no longer listed");
+            await WaitAsync(server, _Base + "health", "Status", "Healthy", ct).ConfigureAwait(false);
+        }
+
         private static async Task MisspelledAsync(RestTestServer server, List<StorageNodeHarness> storage, CancellationToken ct)
         {
             await FillAsync(server, "data", 1, ct).ConfigureAwait(false);
@@ -469,6 +520,7 @@ namespace Test.Shared.Suites
                         await OperateAsync(ws, "ProtectionPolicyDelete", policy, null, 409, ct).ConfigureAwait(false);
                         await OperateAsync(ws, "StorageJobRetry", "job_none", null, 404, ct).ConfigureAwait(false);
                         Check.Equal("0", Text(await OperateAsync(ws, "OrphanShardList", null, null, 200, ct).ConfigureAwait(false), "TotalRecords"), "orphans");
+                        Check.Equal("0", Text(await OperateAsync(ws, "UnreadableObjectList", null, new { IsLost = true }, 200, ct).ConfigureAwait(false), "TotalRecords"), "unreadable objects");
                         await OperateAsync(ws, "OrphanShardPurge", null, new { OlderThanHours = 48 }, 409, ct).ConfigureAwait(false);
                         string plan = Text(await OperateAsync(ws, "RebalancePlanCreate", null, null, 202, ct).ConfigureAwait(false), "Id");
                         await WaitAsync(server, _Base + "rebalance/plans/" + plan, "State", "Ready", ct).ConfigureAwait(false);
@@ -518,7 +570,7 @@ namespace Test.Shared.Suites
                 Check.Equal("Memory Healthy 3", Text(health, "Mode") + " " + Text(health, "Status") + " " + Text(health.GetProperty("Extents"), "Total"), "health");
                 string policy = Ids(await GetAsync(server, _Base + "policies", ct).ConfigureAwait(false))[0];
                 Check.Equal("3", Text(await GetAsync(server, "/v1.0/containers/data/protection", ct).ConfigureAwait(false), "ExtentCount"), "protection of a container");
-                foreach (string empty in new string[] { "jobs", "orphans", "rebalance/plans" }) Check.Equal("0", Text(await GetAsync(server, _Base + empty, ct).ConfigureAwait(false), "TotalRecords"), empty);
+                foreach (string empty in new string[] { "jobs", "orphans", "unreadable", "rebalance/plans" }) Check.Equal("0", Text(await GetAsync(server, _Base + empty, ct).ConfigureAwait(false), "TotalRecords"), empty);
 
                 foreach (string path in new string[] { "nodes/" + Text(node, "Id") + "/drain", "nodes/" + Text(node, "Id") + "/undrain", "nodes/" + Text(node, "Id") + "/retire", "volumes/" + volume + "/drain", "volumes/" + volume + "/undrain", "volumes/" + volume + "/retire",
                     "jobs/job_x/retry", "jobs/job_x/cancel", "rebalance/plans/rbp_x/execute", "rebalance/plans/rbp_x/pause", "rebalance/plans/rbp_x/resume", "rebalance/plans/rbp_x/cancel", "rebalance/plans/rbp_x/retry" })
@@ -541,7 +593,7 @@ namespace Test.Shared.Suites
             Collect(document, schemas, missing);
             Check.Equal(String.Empty, String.Join(", ", missing.Distinct()), "schemas that are not there");
             int routes = document.GetProperty("paths").EnumerateObject().Count(path => path.Name.StartsWith(_Base, StringComparison.Ordinal));
-            Check.Equal(34, routes, "storage paths");
+            Check.Equal(36, routes, "storage paths");
         }
 
         private static void Collect(JsonElement element, HashSet<string> schemas, List<string> missing)

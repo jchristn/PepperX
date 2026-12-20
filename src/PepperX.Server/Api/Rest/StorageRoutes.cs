@@ -59,6 +59,7 @@ namespace PepperX.Server.Api.Rest
                 .WithTag(_Tag).WithDescription("Whether stored data is safe: Status and Summary, then the numbers behind them. Computed at most once per health interval; ComputedUtc says when.")
                 .WithResponse(200, DataTypeOpenApi.Json("Health", "StorageHealth")));
 
+            List<UnreadableObjectQuery, UnreadableObject>(server, _Base + "unreadable", _Tag, "UnreadableObject", "List the objects that cannot be read now, because too few of their shards are available. IsLost says which of them cannot return. Restore those from a copy, or delete them.", (query, request) => _Storage.Health.EnumerateUnreadableAsync(query, request.CancellationToken));
             List<OrphanShardQuery, OrphanShard>(server, _Base + "orphans", _Tag, "OrphanShard", "List files on storage nodes that no database row names. Nothing deletes them by itself: after the database was restored from a backup they may be data.", (query, request) => _Storage.Jobs.EnumerateOrphansAsync(query, request.CancellationToken));
             Post<OrphanPurgeRequest>(server, _Base + "orphans/purge", 202, "StorageJob", "Delete files that no database row names. This cannot be undone. After a database restore, run POST /v1.0/admin/rehydrate with Mode Repair first. Without Confirm true it answers 409 DataLossConfirmationRequired with the number of files.",
                 "OrphanPurgeRequest", async (body, request) => await _Storage.Jobs.PurgeOrphansAsync(body, request.CancellationToken).ConfigureAwait(false));

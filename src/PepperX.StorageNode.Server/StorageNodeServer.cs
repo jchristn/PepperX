@@ -7,6 +7,7 @@ namespace PepperX.StorageNode.Server
     using System.IO;
     using System.Linq;
     using System.Net.Http.Headers;
+    using System.Net.Sockets;
     using System.Security.Cryptography;
     using System.Threading;
     using System.Threading.Tasks;
@@ -120,7 +121,7 @@ namespace PepperX.StorageNode.Server
                     }
                     await SendErrorAsync(context, e.Error, e.Message).ConfigureAwait(false);
                 }
-                catch (Exception e) when (e is IOException || e is OperationCanceledException)
+                catch (Exception e) when (e is OperationCanceledException || (e is IOException && (e.InnerException is SocketException || context.Token.IsCancellationRequested)))
                 {
                     // The controller has gone away. There is nobody to answer.
                     _Logging.Debug(_Header + method + " " + path + " ended early: " + e.Message);

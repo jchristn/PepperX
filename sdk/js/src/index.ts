@@ -236,6 +236,7 @@ export {
   toStorageJob,
   toStorageNode,
   toStorageVolume,
+  toUnreadableObject,
 } from './storage.js';
 export type {
   ClusterControllerInfo,
@@ -281,6 +282,8 @@ export type {
   StorageVolume,
   StorageVolumeQuery,
   StorageVolumeState,
+  UnreadableObject,
+  UnreadableObjectQuery,
   VolumeHealth,
   WaitForStorageJobOptions,
 } from './storage.js';

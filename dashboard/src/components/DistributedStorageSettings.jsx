@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 
 import { useApp } from '@context/AppContext.jsx';
-import { distributedShape, distributedUpdate, fieldsOf, toDistributedDraft, validateDistributedDraft } from '@utils/distributedSettings.js';
+import { differingControllers, distributedShape, distributedUpdate, fieldsOf, toDistributedDraft, validateDistributedDraft } from '@utils/distributedSettings.js';
 import { errorText } from '@utils/storage.js';
 import Collapsible from './Collapsible.jsx';
 import { Field } from './FilterBar.jsx';
@@ -20,7 +20,7 @@ import { LiveBadge } from './StorageSettings.jsx';
 /** The anchor that other pages link to. */
 export const DISTRIBUTED_SETTINGS_ID = 'storage-node-settings';
 
-export default function DistributedStorageSettings({ settings, controllerCount = 1, onSaved }) {
+export default function DistributedStorageSettings({ settings, controllers = [], onSaved }) {
   const { t } = useTranslation();
   const { client, notify, mode } = useApp();
   const distributed = settings?.Distributed ?? null;
@@ -50,6 +50,9 @@ export default function DistributedStorageSettings({ settings, controllerCount =
   const update = distributedUpdate(distributed, draft);
   const hasAdvancedError = fields.some((field) => field.group === 'advanced' && errors[field.name]);
   const changed = Object.keys(update).length > 0;
+  const different = differingControllers(distributed, settings.NodeId, controllers);
+  // Two controllers on one machine have the same host name.
+  const nameOf = (member) => (member.Hostname ? `${member.Hostname} (${member.Id})` : member.Id);
 
   const set = (name, value) => {
     setDraft((previous) => ({ ...previous, [name]: value }));
@@ -108,7 +111,28 @@ export default function DistributedStorageSettings({ settings, controllerCount =
         }
       >
         <div className="settings-form is-grouped">
-          {controllerCount > 1 ? <p className="banner banner-info">{t('settings.distributedPerController')}</p> : null}
+          {controllers.length > 1 ? (
+            <div className="banner banner-info">
+              <div>
+                <p>{t('settings.distributedPerController', { name: nameOf(controllers.find((member) => member.Id === settings.NodeId) ?? { Id: settings.NodeId }) })}</p>
+                <p>{t('settings.distributedEverywhere')}</p>
+              </div>
+            </div>
+          ) : null}
+          {different.length > 0 ? (
+            <div className="banner banner-warning">
+              <div>
+                <p>{t('settings.distributedDiffers')}</p>
+                <ul>
+                  {different.map(({ member, names }) => (
+                    <li key={member.Id}>
+                      {nameOf(member)}: {names.map((name) => t(`settings.distributedField.${name}`)).join(', ')}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          ) : null}
           {isScaleOut ? (
             <>
               <h3 className="detail-heading">{t('settings.distributedGroup.connection')}</h3>

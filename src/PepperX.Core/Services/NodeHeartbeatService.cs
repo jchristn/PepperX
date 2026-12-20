@@ -1,6 +1,7 @@
 namespace PepperX.Core.Services
 {
     using System;
+    using System.Collections.Generic;
     using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
@@ -117,6 +118,20 @@ namespace PepperX.Core.Services
             {
                 _Node.LastHeartbeatUtc = DateTime.UtcNow;
                 _Node.RunsBackgroundJobs = _Storage != null && _Storage.RunBackgroundJobs;
+                if (_Storage != null)
+                {
+                    _Node.StorageSettings = new Dictionary<string, long>
+                    {
+                        [nameof(_Storage.StorageNodeSuspectAfterSeconds)] = _Storage.StorageNodeSuspectAfterSeconds,
+                        [nameof(_Storage.StorageNodeDownAfterSeconds)] = _Storage.StorageNodeDownAfterSeconds,
+                        [nameof(_Storage.RepairDelaySeconds)] = _Storage.RepairDelaySeconds,
+                        [nameof(_Storage.RepairConcurrency)] = _Storage.RepairConcurrency,
+                        [nameof(_Storage.RepairBytesPerSecond)] = _Storage.RepairBytesPerSecond,
+                        [nameof(_Storage.RebalanceTolerancePercent)] = _Storage.RebalanceTolerancePercent,
+                        [nameof(_Storage.VolumeErrorLimit)] = _Storage.VolumeErrorLimit,
+                        [nameof(_Storage.OrphanGraceSeconds)] = _Storage.OrphanGraceSeconds
+                    };
+                }
                 await _Db.Nodes.UpsertHeartbeatAsync(_Node, token).ConfigureAwait(false);
                 PepperXTelemetry.RecordHeartbeat(true);
             }

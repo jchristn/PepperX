@@ -76,6 +76,16 @@ namespace PepperX.Core.Database.Interfaces
         Task<EnumerationResult<OrphanShard>> EnumerateOrphansAsync(OrphanShardQuery query, CancellationToken token = default);
 
         /// <summary>
+        /// List what cannot be read, with the objects that it belongs to.
+        /// </summary>
+        /// <param name="query">Filters and page.</param>
+        /// <param name="unreadableVolumeIds">Volumes that cannot be read now.</param>
+        /// <param name="retiredVolumeIds">Volumes that do not return.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>One page.</returns>
+        Task<EnumerationResult<UnreadableObject>> EnumerateUnreadableAsync(UnreadableObjectQuery query, IReadOnlyCollection<string> unreadableVolumeIds, IReadOnlyCollection<string> retiredVolumeIds, CancellationToken token = default);
+
+        /// <summary>
         /// Count files without a row.
         /// </summary>
         /// <param name="storageNodeId">Storage node. Null: all.</param>

@@ -24,6 +24,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             "total_extents, completed_extents, failed_extents, total_bytes, completed_bytes, planned, attempts, error, next_attempt_utc, created_utc, started_utc, completed_utc, last_update_utc, error_code, error_context";
         private const string _IsOpen = "state IN ('Queued', 'Running')";
         private const string _Current = "state IN ('Durable', 'Missing', 'Corrupt')";
+        // Whether too few shards of s.extent_id are left on storage that can return. Null when the extent is gone.
+        private const string _IsLost = "(SELECT count(*) FILTER (WHERE o.state = 'Durable' AND NOT EXISTS (SELECT 1 FROM storage_volumes v JOIN storage_nodes n ON n.id = v.storage_node_id WHERE v.id = o.volume_id " +
+            "AND (v.state = 'Retired' OR n.admin_state = 'Retired'))) < max(CASE WHEN o.scheme = 'ErasureCoding' THEN o.data_shards ELSE 1 END) FROM extent_shards o WHERE o.extent_id = s.extent_id AND o." + _Current + ")";
         private readonly NpgsqlDataSource _DataSource;
 
         // Commits here do not wait for the disk. Work whose end is forgotten in a crash is done again, and finds nothing to do.
@@ -118,12 +121,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<List<string>> ListExtentsOnAsync(IReadOnlyCollection<string> volumeIds, string? after, int limit, CancellationToken token = default)
+        public async Task<List<string>> ListExtentsOnAsync(IReadOnlyCollection<string> volumeIds, string? after, int limit, bool withLost, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(volumeIds);
             await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand(
                 "SELECT DISTINCT s.extent_id FROM extent_shards s WHERE s.storage_node_id IN (SELECT v.storage_node_id FROM storage_volumes v WHERE v.id = ANY(@volumes)) AND s.volume_id = ANY(@volumes) " +
-                "AND s.extent_id > @after AND s." + _Current + " ORDER BY s.extent_id LIMIT @limit;"))
+                "AND s.extent_id > @after AND s." + _Current + (withLost ? String.Empty : " AND " + _IsLost + " IS NOT TRUE") + " ORDER BY s.extent_id LIMIT @limit;"))
             {
                 cmd.Parameters.AddWithValue("volumes", volumeIds.ToArray());
                 cmd.Parameters.AddWithValue("after", after ?? String.Empty);
@@ -157,7 +160,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             // A shard that its first write could not place has no error: only a shard that was there can be found missing.
             await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand(
                 "SELECT s.extent_id, bool_or(s.state = 'Corrupt'), bool_or(s.last_error IS NOT NULL) FROM extent_shards s WHERE s.state IN ('Missing', 'Corrupt') " +
-                "AND NOT EXISTS (SELECT 1 FROM storage_jobs j WHERE j.extent_id = s.extent_id AND j." + _IsOpen + ") GROUP BY s.extent_id LIMIT @limit;"))
+                "AND NOT EXISTS (SELECT 1 FROM storage_jobs j WHERE j.extent_id = s.extent_id AND j." + _IsOpen + ") AND " + _IsLost + " IS NOT TRUE GROUP BY s.extent_id LIMIT @limit;"))
             {
                 cmd.Parameters.AddWithValue("limit", limit);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
@@ -274,8 +277,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand(
                 "WITH failed AS (UPDATE storage_jobs SET state = CASE WHEN @max > 0 AND attempts >= @max THEN 'Failed' ELSE 'Queued' END, error = @error, error_code = @code, error_context = @context, claimed_until_utc = NULL, last_update_utc = now(), " +
                 "completed_utc = CASE WHEN @max > 0 AND attempts >= @max THEN now() END, next_attempt_utc = now() + least(CASE WHEN @code = 'PolicyUnsatisfiable' THEN interval '5 minutes' ELSE interval '1 hour' END, interval '5 seconds' * power(2, least(attempts, 12))) " +
-                "WHERE id = @id AND node_id = @controller AND state = 'Running' RETURNING parent_job_id, state) " +
-                "UPDATE storage_jobs p SET failed_extents = p.failed_extents + CASE WHEN f.state = 'Failed' THEN 1 ELSE 0 END, error = @error, error_code = @code, error_context = @context, last_update_utc = now() FROM failed f WHERE p.id = f.parent_job_id;"))
+                "WHERE id = @id AND node_id = @controller AND state = 'Running' RETURNING id, parent_job_id, state, attempts), " +
+                // The job shows one reason for all its extents: that some are lost, or else what an operator can act on.
+                "shown AS (SELECT f.*, NOT (@code <> 'ExtentLost' AND (p.error_code = 'ExtentLost' OR (@code <> 'PolicyUnsatisfiable' AND p.error_code = 'PolicyUnsatisfiable' AND EXISTS (" +
+                "SELECT 1 FROM storage_jobs o WHERE o.parent_job_id = p.id AND o.id <> f.id AND o." + _IsOpen + " AND o.error_code = 'PolicyUnsatisfiable')))) AS is_new FROM failed f JOIN storage_jobs p ON p.id = f.parent_job_id) " +
+                "UPDATE storage_jobs p SET failed_extents = p.failed_extents + CASE WHEN f.state = 'Failed' THEN 1 ELSE 0 END, attempts = greatest(p.attempts, f.attempts), error = CASE WHEN f.is_new IS FALSE THEN p.error ELSE @error END, " +
+                "error_code = CASE WHEN f.is_new IS FALSE THEN p.error_code ELSE @code END, error_context = CASE WHEN f.is_new IS FALSE THEN p.error_context ELSE @context END, last_update_utc = now() FROM shown f WHERE p.id = f.parent_job_id;"))
             {
                 cmd.Parameters.AddWithValue("id", id);
                 cmd.Parameters.AddWithValue("controller", controllerId);
@@ -283,6 +290,27 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("code", error.Code);
                 cmd.Parameters.Add(PostgresqlExtentShardMethods.Text("context", error.ContextJson));
                 cmd.Parameters.AddWithValue("max", maxAttempts);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> IsLostAsync(string extentId, CancellationToken token = default)
+        {
+            await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand("SELECT " + _IsLost + " IS TRUE FROM (SELECT @extent::varchar AS extent_id) s;"))
+            {
+                cmd.Parameters.AddWithValue("extent", extentId);
+                return (bool)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task WakeDeletedAsync(CancellationToken token = default)
+        {
+            await using (NpgsqlCommand cmd = _AsyncSource.CreateCommand(
+                "UPDATE storage_jobs j SET next_attempt_utc = now() WHERE j.extent_id IS NOT NULL AND j.state = 'Queued' AND j.error_code IS NOT NULL AND j.next_attempt_utc > now() " +
+                "AND NOT EXISTS (SELECT 1 FROM extent_shards s WHERE s.extent_id = j.extent_id AND s." + _Current + ");"))
+            {
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }
