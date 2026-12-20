@@ -98,6 +98,20 @@ namespace Test.Shared.Suites.Warden
                 await RefusedAsync(h, HttpMethod.Put, path, adminA, new { PolicyId = ids["bronze"], @volatile = true }, ct).ConfigureAwait(false);
                 Check.Equal("True", Text(await DataAsync(h, HttpMethod.Put, path, adminA, new { PolicyId = (string?)null }, 200, ct).ConfigureAwait(false), "IsInherited"), "back to the default");
 
+                // The default is named only where it is published.
+                string standard = Text(await DataAsync(h, HttpMethod.Get, path, rootInA, null, 200, ct).ConfigureAwait(false), "PolicyId");
+                Check.True(standard.Length > 0, "an administrator sees the default");
+                JsonElement inherited = await DataAsync(h, HttpMethod.Get, path, adminA, null, 200, ct).ConfigureAwait(false);
+                Check.Equal("||True", Text(inherited, "PolicyId") + "|" + Text(inherited, "PolicyName") + "|" + Text(inherited, "IsInherited"), "not for a tenant: " + inherited);
+                await using (WardenWsClient ws = await h.WebsocketAsync(adminA, ct).ConfigureAwait(false))
+                {
+                    JsonElement read = Parse(await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"ContainerProtectionRead\",\"Container\":\"photos\"}", ct).ConfigureAwait(false));
+                    Check.Equal("200||True", Text(read, "StatusCode") + "|" + Text(Member(read, "Result")!.Value, "PolicyName") + "|" + Text(Member(read, "Result")!.Value, "IsInherited"), "nor over WebSockets: " + read);
+                }
+                await ManageAsync(h, HttpMethod.Put, "/v1.0/protection-policies/" + standard + "/publication", root, new { Scope = "Tenants", TenantIds = new string[] { a.Id } }, 200, ct).ConfigureAwait(false);
+                Check.Equal(standard, Text(await DataAsync(h, HttpMethod.Get, path, adminA, null, 200, ct).ConfigureAwait(false), "PolicyId"), "a published default is named");
+                await ManageAsync(h, HttpMethod.Put, "/v1.0/protection-policies/" + standard + "/publication", root, new { Scope = "None" }, 200, ct).ConfigureAwait(false);
+
                 // A system administrator may set anything; a tenant keeps it, and does not undo what it may not set.
                 JsonElement gold = await DataAsync(h, HttpMethod.Put, path, rootInA, new { PolicyId = ids["gold"], Volatile = true }, 200, ct).ConfigureAwait(false);
                 Check.Equal("gold True", Text(gold, "PolicyName") + " " + Text(gold, "Volatile"), "set by the administrator");

@@ -231,6 +231,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             }
 
             if (scope.ResourceType == ResourceTypeEnum.ObjectVersion) state.VersionDeleteContext = context;
+            await StorageChanges.LimitPoliciesAsync(Surface, state, context, request.Operation, container.TenantId, token).ConfigureAwait(false);
             if (request.Operation == StorageChanges.ProtectionUpdate)
             {
                 JsonObject? change = request.BodyObject();

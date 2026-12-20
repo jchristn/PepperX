@@ -183,6 +183,13 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 if (failure != null) response.ReplaceBodyText(text = RestPayload.ToText(failure), response.ContentType);
             }
 
+            if (!error && state.VisiblePolicies != null && text != null)
+            {
+                JsonObject? protection = RestPayload.ParseObject(Encoding.UTF8.GetBytes(text));
+                StorageChanges.HidePolicy(protection, state.VisiblePolicies);
+                if (protection != null) response.ReplaceBodyText(text = RestPayload.ToText(protection), response.ContentType);
+            }
+
             string result = Surface.Rewriter.RewriteJson(text, state.Containers, !error && state.DropUnmapped, state.Target);
             if (!ReferenceEquals(result, text)) response.ReplaceBodyText(result, response.ContentType);
         }
@@ -403,6 +410,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 replacement = RestPayload.ToBytes(body!);
             }
 
+            await StorageChanges.LimitPoliciesAsync(Surface, state, context, scope.RequestType, container.TenantId, token).ConfigureAwait(false);
             if (scope.RequestType == StorageChanges.ProtectionUpdate)
             {
                 GatewayDecision? refusal = Surface.ReadJson(gateway, state, context, out body);

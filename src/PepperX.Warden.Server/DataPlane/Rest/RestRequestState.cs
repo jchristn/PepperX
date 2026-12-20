@@ -55,6 +55,11 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         public bool HidesCluster { get; set; } = false;
 
         /// <summary>
+        /// Protection policies whose names the caller may see in the answer, by ID. Null: the answer is not about protection, or the caller may see all.
+        /// </summary>
+        public HashSet<string>? VisiblePolicies { get; set; } = null;
+
+        /// <summary>
         /// The script call the node still has to report on, or null. <see cref="TakeScript"/> takes it once.
         /// </summary>
         public RestScriptCall? Script

@@ -1,6 +1,7 @@
 namespace PepperX.Warden.Server.DataPlane.Rest
 {
     using System;
+    using System.Collections.Generic;
     using System.Net.Http;
     using System.Text.Json;
     using System.Text.Json.Nodes;
@@ -23,6 +24,11 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// Request type that changes the protection of a container.
         /// </summary>
         public const string ProtectionUpdate = "ContainerProtectionUpdate";
+
+        /// <summary>
+        /// Request type of reading the protection of a container.
+        /// </summary>
+        public const string ProtectionRead = "ContainerProtectionRead";
 
         private static readonly OperationScope _Update = OperationScopeMap.ClassifyRest("PUT", "/v1.0/containers/c/protection", out _);
 
@@ -124,6 +130,49 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             record.ResourceType = EnumText.Of(ResourceTypeEnum.Node);
             record.StatusDescription = what;
             return record;
+        }
+
+        /// <summary>
+        /// Note which protection policies a tenant may see in the answer to a request about the protection of its container.
+        /// </summary>
+        /// <param name="surface">Surface.</param>
+        /// <param name="state">State of the request.</param>
+        /// <param name="context">Request context.</param>
+        /// <param name="requestType">Request type.</param>
+        /// <param name="tenantId">Tenant that the container belongs to.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        public static async Task LimitPoliciesAsync(RestSurface surface, RestRequestState state, RequestContext context, string? requestType, string tenantId, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(surface);
+            ArgumentNullException.ThrowIfNull(state);
+            ArgumentNullException.ThrowIfNull(context);
+            if ((requestType != ProtectionRead && requestType != ProtectionUpdate) || AdminFlagPolicy.IsSystemAdministrator(context)) return;
+            HashSet<string> visible = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ProtectionPolicyPublication record in await surface.Namespace.Database.ProtectionPolicyPublications.ListByTenantAsync(tenantId, token).ConfigureAwait(false))
+            {
+                if (record.Active) visible.Add(record.PolicyId);
+            }
+            state.VisiblePolicies = visible;
+        }
+
+        /// <summary>
+        /// Take out of a container's protection what a tenant has no business with: the default policy when it is not published, and the ID of a job that only administrators can read.
+        /// </summary>
+        /// <param name="protection">Answer of PepperX. Changed in place.</param>
+        /// <param name="visible">Policies that the tenant may see.</param>
+        public static void HidePolicy(JsonObject? protection, HashSet<string> visible)
+        {
+            ArgumentNullException.ThrowIfNull(visible);
+            if (protection == null) return;
+            if (RestPayload.Get(protection, "ReprotectJobId") != null) RestPayload.Set(protection, "ReprotectJobId", null);
+            // A policy that the container was given stays visible, also after it is no longer published.
+            if (RestPayload.Get(protection, "IsInherited")?.GetValueKind() == JsonValueKind.False) return;
+            string? id = RestPayload.GetString(protection, "PolicyId");
+            if (id != null && visible.Contains(id)) return;
+            RestPayload.Set(protection, "PolicyId", String.Empty);
+            RestPayload.Set(protection, "PolicyName", String.Empty);
         }
 
         /// <summary>

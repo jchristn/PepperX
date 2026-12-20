@@ -418,6 +418,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
                 obj["Result"] = _Owner.Operations.Rewrite(WebsocketEnvelope.Take(obj, "Result"), state.Containers, state.DropUnmapped);
             }
 
+            if (success && state.VisiblePolicies != null) StorageChanges.HidePolicy(RestPayload.Get(obj, "Result") as JsonObject, state.VisiblePolicies);
             if (state.HidesCluster) StorageChanges.HideCluster(RestPayload.Get(obj, "Error") as JsonObject);
             if (state.Mode != RestRewriteModeEnum.None)
             {
