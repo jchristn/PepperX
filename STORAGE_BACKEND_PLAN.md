@@ -1250,7 +1250,7 @@ says which is which.
 - [x] ST24.1 `GET /v1.0/admin/cluster`: controllers (ID, host, version, protocols enabled, background jobs on or off,
       heartbeat, in-process storage node if any) and storage nodes (ID, address, domain, backend, state, capacity, error
       counts); paged; WebSockets, MCP, SDKs, Postman.
-- [ ] ST24.2 Node dashboard **Cluster** page: both node types, state badges, drain and retire for storage nodes with
+- [x] ST24.2 Node dashboard **Cluster** page: both node types, state badges, drain and retire for storage nodes with
       confirmation, links into Storage pages and Grafana; Home shows degraded-data and down-node banners.
 - [ ] ST24.3 Warden dashboard: `system/proxy` gains a node-type column and shows storage nodes (read-only; Switchboard
       never routes to them); a system **Storage** page mirrors ST17 for global administrators; `ROUTES.md` and
@@ -1279,6 +1279,9 @@ Log:
   and PepperX.StorageNode, because existing dashboards select by them. One trace covers a write on the controller and on each storage node (tested).
   Nine provisioned alerts. There is no orphan sweeper to alert on, and a storage node with another protocol version counts as down, which has an
   alert. Open: the dashboards (ST24.2, ST24.3, ST24.7), and loading the alerts in a running Grafana (with ST21).
+- 2026-12-19 (Claude): ST24.2 is built with ST17. Decided on UX.md A2: volumes get no LastErrorCode. Their Health is the code; LastError is the text
+  of the operating system, which has no code of ours. Storage nodes, jobs, and moves have codes. ST24.3 and the Warden half of ST24.7 are in work
+  with ST18.3.
 
 ### ST25. UX design pass
 
