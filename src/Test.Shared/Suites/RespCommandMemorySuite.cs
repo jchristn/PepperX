@@ -399,7 +399,14 @@ namespace Test.Shared.Suites
         private static async Task DurableAlterAsync(RestTestServer shared, string p, CancellationToken token)
         {
             if (TestTarget.Current == TestTargetEnum.Memory) return;
-            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, s => s.Resp.Scripting.MaxDurationMs = 1000, token).ConfigureAwait(false);
+            // Two controllers on one database share a storage node.
+            string root = String.Empty;
+            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, s =>
+            {
+                s.Resp.Scripting.MaxDurationMs = 1000;
+                root = s.Storage.Disk.RootDirectory;
+                TestStorage.ShareAsync(s, root, token).GetAwaiter().GetResult();
+            }, token).ConfigureAwait(false);
             using RespPushClient client = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
             await client.CommandAsync("SELECT", "0").ConfigureAwait(false);
             Check.Equal("+OK\r\n", await client.CommandAsync("FT.CREATE", p + "ix", "PREFIX", "1", p + "d", "SCHEMA", "t", "TEXT").ConfigureAwait(false), "create");
@@ -425,7 +432,11 @@ namespace Test.Shared.Suites
             Check.True(executed.Contains("is not allowed in a script or MULTI in Durable mode", StringComparison.Ordinal) || executed.StartsWith("-EXECABORT", StringComparison.Ordinal), "MULTI: " + executed);
 
             // A node that loads the index from PostgreSQL sees the same.
-            await using RestTestServer other = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, s => s.Database = server.Settings!.Database, token).ConfigureAwait(false);
+            await using RestTestServer other = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, s =>
+            {
+                s.Database = server.Settings!.Database;
+                TestStorage.ShareAsync(s, root, token).GetAwaiter().GetResult();
+            }, token).ConfigureAwait(false);
             using RespPushClient second = await ConnectAsync(other.RespPort, token).ConfigureAwait(false);
             await second.CommandAsync("SELECT", "0").ConfigureAwait(false);
             string loaded = await second.CommandAsync("FT.INFO", p + "ix").ConfigureAwait(false);
@@ -437,7 +448,14 @@ namespace Test.Shared.Suites
         private static async Task DurableCatalogAsync(RestTestServer shared, string p, CancellationToken token)
         {
             if (TestTarget.Current == TestTargetEnum.Memory) return;
-            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, s => s.Resp.Scripting.MaxDurationMs = 1000, token).ConfigureAwait(false);
+            // Two controllers on one database share a storage node.
+            string root = String.Empty;
+            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, s =>
+            {
+                s.Resp.Scripting.MaxDurationMs = 1000;
+                root = s.Storage.Disk.RootDirectory;
+                TestStorage.ShareAsync(s, root, token).GetAwaiter().GetResult();
+            }, token).ConfigureAwait(false);
             using RespPushClient client = await ConnectAsync(server.RespPort, token).ConfigureAwait(false);
             await client.CommandAsync("SELECT", "0").ConfigureAwait(false);
             Check.Equal("+OK\r\n", await client.CommandAsync("FT.CREATE", p + "ix", "PREFIX", "1", p + "d", "SCHEMA", "t", "TEXT").ConfigureAwait(false), "create");
@@ -472,7 +490,11 @@ namespace Test.Shared.Suites
             }
 
             // Nothing changed on this node, nor on a node that loads the indexes from PostgreSQL.
-            await using RestTestServer other = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, s => s.Database = server.Settings!.Database, token).ConfigureAwait(false);
+            await using RestTestServer other = await RestTestServer.StartAsync(TestTarget.Current, false, true, false, false, s =>
+            {
+                s.Database = server.Settings!.Database;
+                TestStorage.ShareAsync(s, root, token).GetAwaiter().GetResult();
+            }, token).ConfigureAwait(false);
             using RespPushClient second = await ConnectAsync(other.RespPort, token).ConfigureAwait(false);
             await second.CommandAsync("SELECT", "0").ConfigureAwait(false);
             foreach (RespPushClient node in new RespPushClient[] { client, second })

@@ -67,7 +67,7 @@ namespace Test.Shared.Suites.Warden
                                     {
                                         Check.Equal(200, (int)ready.StatusCode, "ready with node");
                                         string body = await ready.Content.ReadAsStringAsync().ConfigureAwait(false);
-                                        Check.True(body.Contains("\"name\":\"database\"") && body.Contains("schema version 2"), "database check reported");
+                                        Check.True(body.Contains("\"name\":\"database\"") && body.Contains("schema version " + server.Database!.SchemaVersion), "database check reported: " + body);
                                     }
 
                                     Check.NotNull(server.Database, "database opened");
