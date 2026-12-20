@@ -99,6 +99,15 @@ namespace PepperX.StorageNode.Server.Settings
                 // A volume that the file describes too keeps its other settings.
                 settings.Volumes = paths.Select(p => settings.Volumes.Find(x => x.Path == p) ?? new StorageVolumeSettings { Path = p }).ToList();
             });
+            Text(read, "INITIALIZE_VOLUMES", v =>
+            {
+                foreach (string path in v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    StorageVolumeSettings? volume = settings.Volumes.Find(x => x.Path == path);
+                    if (volume == null) throw Invalid("INITIALIZE_VOLUMES", path, "use paths that are in Volumes");
+                    volume.Initialize = true;
+                }
+            });
             Number(read, "RESERVED_BYTES", 0, 1099511627776, v => settings.Volumes.ForEach(x => x.ReservedBytes = v));
             Number(read, "MEMORY_MAX_BYTES", 0, 1099511627776, v => settings.Memory.MaxMemoryBytes = v);
             Number(read, "SCRUB_INTERVAL_HOURS", 1, 8760, v => settings.Scrub.IntervalHours = (int)v);

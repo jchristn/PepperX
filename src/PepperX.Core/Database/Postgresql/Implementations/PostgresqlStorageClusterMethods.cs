@@ -150,10 +150,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task<List<StorageNodeTransition>> AgreeAsync(TimeSpan suspectAfter, TimeSpan downAfter, TimeSpan voteLifetime, CancellationToken token = default)
         {
             List<StorageNodeTransition> transitions = new List<StorageNodeTransition>();
+            // A view is as old as its last probe, not as now: a controller that stopped would otherwise vote against every storage node until its votes expire.
             // A controller that has never reached a storage node, because it just started, cannot make it look better than it was known to be.
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
                 "WITH views AS (SELECT o.storage_node_id, greatest(" +
-                "CASE WHEN COALESCE(o.last_success_utc, o.first_observed_utc) < now() - @down THEN 2 WHEN COALESCE(o.last_success_utc, o.first_observed_utc) < now() - @suspect THEN 1 ELSE 0 END, " +
+                "CASE WHEN COALESCE(o.last_success_utc, o.first_observed_utc) < o.observed_utc - @down THEN 2 WHEN COALESCE(o.last_success_utc, o.first_observed_utc) < o.observed_utc - @suspect THEN 1 ELSE 0 END, " +
                 "CASE WHEN o.last_success_utc IS NOT NULL THEN 0 WHEN n.health = 'Down' THEN 2 WHEN n.health = 'Suspect' THEN 1 ELSE 0 END) AS vote " +
                 "FROM storage_node_observations o JOIN storage_nodes n ON n.id = o.storage_node_id WHERE o.observed_utc > now() - @fresh), " +
                 "votes AS (SELECT storage_node_id, count(*) AS total, count(*) FILTER (WHERE vote = 2) AS down, count(*) FILTER (WHERE vote >= 1) AS bad FROM views GROUP BY storage_node_id), " +

@@ -349,6 +349,22 @@ namespace Test.Shared.Suites
                 Check.Equal(HttpStatusCode.Unauthorized, await SendAsync(http, HttpMethod.Delete, url + path, headers, ct).ConfigureAwait(false), "the same nonce again");
                 headers = StorageRequestSigner.CreateHeaders(StorageNodeHarness.ClusterKey, "DELETE", path, String.Empty, id, StorageRequestSigner.EmptySha256);
                 Check.Equal(HttpStatusCode.Unauthorized, await SendAsync(http, HttpMethod.Delete, url + StorageNodeHttp.ShardsPath + "ext_b/0/1", headers, ct).ConfigureAwait(false), "a signature for another path");
+
+                ShardHead head = Head("ext_signed", 0);
+                byte[] chunk = RandomNumberGenerator.GetBytes(100);
+                byte[] shard = ShardFrame.Create(ShardFrameTypeEnum.Head, StorageNodeJson.Serialize(head)).Concat(ShardFrame.Create(ShardFrameTypeEnum.Data, chunk))
+                    .Concat(ShardFrame.Create(ShardFrameTypeEnum.Trailer, StorageNodeHarness.TrailerOf(chunk))).Concat(ShardFrame.Create(ShardFrameTypeEnum.End, ReadOnlySpan<byte>.Empty)).ToArray();
+                string shardPath = StorageNodeHttp.ShardsPath + "ext_signed/0/1";
+                foreach (string digest in new string[] { StorageRequestSigner.EmptySha256, Convert.ToHexStringLower(SHA256.HashData(shard)) })
+                {
+                    using (HttpRequestMessage put = new HttpRequestMessage(HttpMethod.Put, url + shardPath) { Content = new ByteArrayContent(shard) })
+                    {
+                        put.Content.Headers.TryAddWithoutValidation("Content-Type", StorageNodeConstants.ShardMediaType);
+                        foreach (KeyValuePair<string, string> header in StorageRequestSigner.CreateHeaders(StorageNodeHarness.ClusterKey, "PUT", shardPath, String.Empty, id, digest)) put.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                        using (HttpResponseMessage answer = await http.SendAsync(put, ct).ConfigureAwait(false))
+                            Check.Equal(digest == StorageRequestSigner.EmptySha256 ? HttpStatusCode.Unauthorized : HttpStatusCode.Created, answer.StatusCode, "a shard with the digest " + digest);
+                    }
+                }
                 string date = DateTime.UtcNow.AddHours(-1).ToString("yyyy-MM-ddTHH:mm:ssZ");
                 headers[StorageRequestSigner.DateHeader] = date;
                 headers[StorageRequestSigner.SignatureHeader] = StorageRequestSigner.Sign(StorageNodeHarness.ClusterKey, "DELETE", path, String.Empty, date, headers[StorageRequestSigner.NonceHeader], id, StorageRequestSigner.EmptySha256);
@@ -439,6 +455,11 @@ namespace Test.Shared.Suites
                 Check.Equal("east", settings.FailureDomain.Zone, "zone");
                 Check.Equal(1, StorageNodeSettingsManager.Load(file, name => name.EndsWith("_CLUSTER_KEY", StringComparison.Ordinal) && !name.Contains("PREVIOUS") ? StorageNodeHarness.ClusterKey : null).Volumes.Count, "the list in the file replaces the default");
                 Check.Throws<InvalidDataException>(() => StorageNodeSettingsManager.Load(file, _ => null), "no cluster key");
+                environment["PEPPERX_STORAGE_NODE_INITIALIZE_VOLUMES"] = "/data/b";
+                Check.Equal("False,True", String.Join(",", StorageNodeSettingsManager.Load(file, name => environment.GetValueOrDefault(name)).Volumes.Select(v => v.Initialize)), "volumes to initialize");
+                environment["PEPPERX_STORAGE_NODE_INITIALIZE_VOLUMES"] = "/data/c";
+                Check.Throws<InvalidDataException>(() => StorageNodeSettingsManager.Load(file, name => environment.GetValueOrDefault(name)), "a volume that is not in the list");
+                environment.Remove("PEPPERX_STORAGE_NODE_INITIALIZE_VOLUMES");
                 environment["PEPPERX_STORAGE_NODE_PORT"] = "eighty";
                 Check.Throws<InvalidDataException>(() => StorageNodeSettingsManager.Load(file, name => environment.GetValueOrDefault(name)), "a port that is no number");
             }

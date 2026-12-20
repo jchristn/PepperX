@@ -34,6 +34,7 @@ namespace Test.Shared.Suites
             {
                 Case("Health", "A storage node that stops is suspected, then down, on every controller within the configured times, and healthy again when it returns", HealthAsync),
                 Case("OneBlind", "One controller that cannot reach a storage node does not declare it down for the others", OneBlindAsync),
+                Case("StoppedControllers", "Controllers that were stopped do not vote against storage nodes", StoppedControllersAsync),
                 Case("Seeds", "Controllers find storage nodes through seeds, and one that moves to another address is the same one", SeedsAsync),
                 Case("Grow", "A storage node inside a controller becomes one of its own on the same volumes", GrowAsync),
                 Case("WrongKey", "A storage node with another cluster key is not used, and the reason says what to do", WrongKeyAsync),
@@ -108,6 +109,23 @@ namespace Test.Shared.Suites
                     await cluster.Cluster.ProbeAsync(ct).ConfigureAwait(false);
                     Check.Equal("Healthy", cluster.Cluster.Topology.StorageNodes[id].Row.Health, "one of three does not decide");
                 }
+            }
+        }
+
+        private static async Task StoppedControllersAsync(CancellationToken ct)
+        {
+            await using (StorageClusterHarness cluster = await StorageClusterHarness.StartAsync("Http", 3, ct, Copies(3)).ConfigureAwait(false))
+            {
+                // Two of three controllers last looked a minute ago, when all was well.
+                foreach (string controller in new string[] { "node2", "node3" })
+                {
+                    await DurableTestHelper.ExecAsync(cluster.Db, "INSERT INTO storage_node_observations (storage_node_id, controller_id, last_success_utc, first_observed_utc, observed_utc) " +
+                        "SELECT id, @p0, now() - interval '1 minute', now() - interval '1 hour', now() - interval '1 minute' FROM storage_nodes;", ct, controller).ConfigureAwait(false);
+                }
+                Check.True(cluster.Settings.StorageNodeSuspectAfterSeconds < 60, "their view is older than a suspicion takes");
+                await cluster.Cluster.ProbeAsync(ct).ConfigureAwait(false);
+                foreach (TopologyNode node in cluster.Cluster.Topology.StorageNodes.Values) Check.Equal("Healthy", node.Row.Health, "health of " + node.Id);
+                await cluster.WriteAsync(RandomNumberGenerator.GetBytes(1000), ct).ConfigureAwait(false);
             }
         }
 

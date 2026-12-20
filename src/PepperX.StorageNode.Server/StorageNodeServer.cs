@@ -7,6 +7,7 @@ namespace PepperX.StorageNode.Server
     using System.IO;
     using System.Linq;
     using System.Net.Http.Headers;
+    using System.Security.Cryptography;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.StorageNode.Core;
@@ -219,7 +220,10 @@ namespace PepperX.StorageNode.Server
                 throw new StorageNodeException(StorageNodeErrorEnum.UnsupportedMediaType, "Send the shard as " + StorageNodeConstants.ShardMediaType + ".");
             CancellationToken token = context.Token;
             bool defer = FlagOf(query, "deferFlush", false);
-            Stream body = context.Request.ChunkedTransfer ? new ChunkedRequestStream(context.Request) : context.Request.Data;
+            Stream raw = context.Request.ChunkedTransfer ? new ChunkedRequestStream(context.Request) : context.Request.Data;
+            string? digest = context.Request.RetrieveHeaderValue(StorageRequestSigner.ContentHeader);
+            using (SHA256? hash = digest == StorageRequestSigner.UnsignedPayload ? null : SHA256.Create())
+            using (Stream body = hash == null ? raw : new CryptoStream(raw, hash, CryptoStreamMode.Read, true))
             using (ShardFrameReader frames = new ShardFrameReader(body))
             {
                 await frames.ReadAsync(ShardFrameTypeEnum.Head, token).ConfigureAwait(false);
@@ -246,7 +250,9 @@ namespace PepperX.StorageNode.Server
                     byte[] trailer = frames.Content.ToArray();
                     await frames.ReadAsync(ShardFrameTypeEnum.End, token).ConfigureAwait(false);
                     // The end of the HTTP message, so that the connection can be used again.
-                    await body.ReadAsync(new byte[1], token).ConfigureAwait(false);
+                    int more = await body.ReadAsync(new byte[1], token).ConfigureAwait(false);
+                    if (hash != null && (more > 0 || !String.Equals(Convert.ToHexStringLower(hash.Hash!), digest, StringComparison.Ordinal)))
+                        throw new StorageNodeException(StorageNodeErrorEnum.NotAuthorized, StorageRequestSigner.ContentHeader + " does not match the body.");
                     ShardWriteResult result = await writer.CompleteAsync(trailer, CancellationToken.None).ConfigureAwait(false);
                     context.Response.StatusCode = 201;
                     await SendJsonAsync(context, result).ConfigureAwait(false);

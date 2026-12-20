@@ -1,12 +1,9 @@
 # Target architecture for the storage backend
 
-None of this is built. These are the target diagrams for
-[`STORAGE_BACKEND_PLAN.md`](../../STORAGE_BACKEND_PLAN.md) (ST29.2 and ST29.3), drawn so that the UX and DX design passes
-work from one picture. The product as it runs today is in [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md), and each
-part moves there when its code lands (ST29.4).
-
-The diagrams follow the plan as it stands on 2026-12-19. Where [`REVIEW.md`](REVIEW.md) recommends something else, the
-text below says so and gives the finding's number. Those recommendations have not been accepted yet.
+These are the diagrams that [`STORAGE_BACKEND_PLAN.md`](../../STORAGE_BACKEND_PLAN.md) (ST29.2 and ST29.3) was built
+from. [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md) has the product as it runs. One thing was built differently:
+in Memory mode payloads stay in `MemoryStore`, and the storage node that the API shows there is the process itself.
+Where [`REVIEW.md`](REVIEW.md) recommended something else, the text below says so and gives the finding's number.
 
 Every deployment gets at least one **storage node**, the only thing that holds payload bytes. The PepperX server is
 called a **controller** here. It serves the protocols, plans where bytes go, and runs repair, but keeps no payload

@@ -205,7 +205,7 @@ namespace PepperX.StorageNode.Core.Clients
 
         internal StorageNodeException Unavailable(Exception e)
         {
-            return new StorageNodeException(StorageNodeErrorEnum.Unavailable, "Storage node " + StorageNodeId + " at " + Address + " does not answer: " + (e.InnerException?.Message ?? e.Message), e);
+            return new StorageNodeException(StorageNodeErrorEnum.Unavailable, Where + " does not answer: " + (e.InnerException?.Message ?? e.Message), e);
         }
 
         internal async Task<T> ReadJsonAsync<T>(HttpResponseMessage response, CancellationToken token) where T : class
@@ -267,23 +267,25 @@ namespace PepperX.StorageNode.Core.Clients
             }
         }
 
+        // The first contact is with whatever storage node is at the address.
+        private string Where => (StorageNodeId == StorageRequestSigner.AnyStorageNode ? "The storage node" : "Storage node " + StorageNodeId) + " at " + Address;
+
         private async Task<StorageNodeException> ErrorOfAsync(HttpResponseMessage response, CancellationToken token)
         {
-            string where = "Storage node " + StorageNodeId + " at " + Address;
             try
             {
                 byte[] body = await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
                 if (body.Length > 0)
                 {
                     StorageNodeErrorResponse error = StorageNodeJson.Deserialize<StorageNodeErrorResponse>(body);
-                    if (!String.IsNullOrEmpty(error.Message)) return new StorageNodeException(error.Error, where + ": " + error.Message);
+                    if (!String.IsNullOrEmpty(error.Message)) return new StorageNodeException(error.Error, Where + ": " + error.Message);
                 }
             }
             catch (Exception e) when (e is InvalidDataException || e is HttpRequestException || e is IOException)
             {
                 // The status code says enough.
             }
-            return new StorageNodeException(response.StatusCode == HttpStatusCode.NotFound ? StorageNodeErrorEnum.NotFound : StorageNodeErrorEnum.InternalError, where + " answered " + (int)response.StatusCode + ".");
+            return new StorageNodeException(response.StatusCode == HttpStatusCode.NotFound ? StorageNodeErrorEnum.NotFound : StorageNodeErrorEnum.InternalError, Where + " answered " + (int)response.StatusCode + ".");
         }
     }
 }

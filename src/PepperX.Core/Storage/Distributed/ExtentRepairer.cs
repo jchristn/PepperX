@@ -93,7 +93,7 @@ namespace PepperX.Core.Storage.Distributed
             int available = topology.CountDomains(level, null, !mayUseRam);
             if (available >= extent.Layout.ShardCount)
                 throw new InsufficientStorageException("Extent '" + extentId + "' needs " + bytes + " bytes on each of " + wanted + " more " + NameOf(level) + ", and only " + found + " have them free. Add storage nodes or free space.");
-            throw new PolicyUnsatisfiableException("Policy '" + name + "' keeps " + extent.Layout.ShardCount + " shards on different " + NameOf(level) + ", but only " + available + " are healthy and active. Add "
+            throw new PolicyUnsatisfiableException("Policy '" + name + "' keeps " + extent.Layout.ShardCount + " shards on different " + NameOf(level) + ", but only " + available + (available == 1 ? " is" : " are") + " healthy and active. Add "
                 + (extent.Layout.ShardCount - available) + " storage node(s) on other " + NameOf(level) + ".", PolicyUnsatisfiableException.ContextOf(name, level, extent.Layout.ShardCount, available));
         }
 

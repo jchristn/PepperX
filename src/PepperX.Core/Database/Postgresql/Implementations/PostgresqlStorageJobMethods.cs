@@ -318,7 +318,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             // What a cancelled job had planned is planned again if it is retried.
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "WITH ended AS (UPDATE storage_jobs SET state = @state, error = @error, completed_utc = now(), last_update_utc = now(), " +
+                "WITH ended AS (UPDATE storage_jobs SET state = @state, error = @error, error_code = CASE WHEN @state = 'Completed' THEN NULL ELSE error_code END, error_context = CASE WHEN @state = 'Completed' THEN NULL ELSE error_context END, completed_utc = now(), last_update_utc = now(), " +
                 "planned = CASE WHEN @state = 'Cancelled' THEN false ELSE planned END, plan_after = NULL WHERE id = @id AND parent_job_id IS NULL AND " + _IsOpen + " RETURNING id), " +
                 "gone AS (DELETE FROM storage_jobs c USING ended e WHERE c.parent_job_id = e.id AND c.state = 'Queued') SELECT count(*) FROM ended;"))
             {

@@ -115,8 +115,8 @@ Version numbers are not changed by any item. A release item proposes a version a
 | ST16 | Admin REST API, OpenAPI, Postman, SDKs, MCP | ST3, ST4, ST9, ST11, ST26 | L | Done on branch |
 | ST17 | Node dashboard | ST16, ST25 | L | Done on branch |
 | ST18 | Warden | ST16, ST25 | M | In progress |
-| ST19 | Security: transport, cluster key, TLS | ST2 | M | In progress |
-| ST20 | Benchmarks | ST6, ST7, ST9 | L | In progress |
+| ST19 | Security: transport, cluster key, TLS | ST2 | M | Done on branch |
+| ST20 | Benchmarks | ST6, ST7, ST9 | L | Done on branch |
 | ST21 | Compose, documentation, and rollout | all others | M | Not started |
 | ST22 | In-process storage node and the Memory backend | ST2, ST6, ST26 | L | In progress |
 | ST23 | Retire the legacy Disk driver | ST14, ST22 | M | In progress |
@@ -1132,12 +1132,12 @@ Log:
 
 ### ST19. Security: transport, cluster key, TLS
 
-Status: In progress · Depends on: ST2 · Size: M
+Status: Done on branch · Depends on: ST2 · Size: M
 
 - [x] ST19.1 HMAC signing and verification with timestamp and nonce cache.
 - [x] ST19.2 Optional TLS on storage nodes; certificate settings; documented rotation of `ClusterKey` with two keys
       accepted during rotation.
-- [ ] ST19.3 Threat model section added to `docs/STORAGE.md`.
+- [x] ST19.3 Threat model section added to `docs/STORAGE.md`.
 
 Acceptance: requests with a wrong key, a stale timestamp, or a reused nonce are refused and counted.
 
@@ -1147,16 +1147,23 @@ Log:
   twice, another path). New suite StorageSecurity (2): TLS with a CA file, with certificates from another CA, from no known CA, and for another
   address refused; and a rotation with one process at a time, with writes and reads all the way and refused signatures counted afterwards. The
   rotation is described in DX.md and goes into docs/STORAGE.md with ST19.3.
+- 2026-12-19 (Claude): ST19.3: docs/STORAGE.md, "Threat model" and "Rotating the cluster key" (the rotation was run as written; TLS setup was not).
+  Faults that writing the documents found, fixed: a stopped controller kept voting on storage nodes with a view that grew older, so going from three
+  controllers to one made every storage node Suspect for about 10 seconds and refused writes; a view is now as old as its last probe (test
+  StorageCluster/StoppedControllers fails without it). A signed digest of a shard that did not match its body was accepted; it is refused now (the
+  product's own client sends UNSIGNED-PAYLOAD, and frames carry checksums). PEPPERX_STORAGE_NODE_INITIALIZE_VOLUMES was in the design and missing.
+  Completed jobs no longer keep an error code. S3 answers ServiceUnavailable with a text of its own. Suites: StorageNode, StorageCluster,
+  StorageSecurity, Repair, DistributedStorage 64 of 64.
 
 ### ST20. Benchmarks
 
-Status: In progress · Depends on: ST6, ST7, ST9 · Size: L
+Status: Done on branch · Depends on: ST6, ST7, ST9 · Size: L
 
 - [x] ST20.1 ~~Arms in `bench/` for Disk on local SSD, Disk on NFS, Distributed replicated, Distributed EC 4+2.~~
       `bench/storage-check`: the legacy Disk driver, an in-process storage node, three copies, and 4+2, a few seconds each.
 - [x] ST20.2 ~~Scenarios for H-P1 to H-P6, paired runs, confidence intervals, provenance; images rebuilt every pass.~~
       Short checks of H-P2 to H-P7 on one machine; the maintainer wants no long benchmarks.
-- [ ] ST20.3 Results and analysis in `docs/STORAGE.md`; hypotheses confirmed or corrected.
+- [x] ST20.3 Results and analysis in `docs/STORAGE.md`; hypotheses confirmed or corrected.
 
 Acceptance: each hypothesis has a measured answer.
 
@@ -1172,6 +1179,8 @@ Log:
   HTTP took about 30 s and succeeded; 35 further starts with the same load did not show it again. The likely cause is a statement that PostgreSQL
   never received, behind Docker's port forwarding on the Mac: the batch times out after 30 s and its items run again. That was silent and is now
   logged as a warning. Open: ST20.3.
+- 2026-12-19 (Claude): ST20.3: docs/STORAGE.md, "Performance checks": results of the short checks, with what met its target, what missed it (parts
+  of H-P2 and H-P7), and what was not measured (H-P1).
 
 ### ST21. Compose, documentation, and rollout
 

@@ -224,7 +224,7 @@ namespace PepperX.Core.Storage.Distributed
             string level = request.Level == FailureDomainLevelEnum.Zone ? "zones" : request.Level == FailureDomainLevelEnum.Rack ? "racks" : "hosts";
             string? reason = uploads?.Find(upload => upload.Error != null)?.Error;
             return new StorageUnavailableException("Cannot write: policy '" + request.PolicyName + "' needs " + request.Needed + " " + level + " to accept the write, and only " + count
-                + " are available. Nothing was stored. Retry, and check GET /v1.0/admin/storage/health." + (reason == null ? String.Empty : " The first failure: " + reason));
+                + (count == 1 ? " is" : " are") + " available. Nothing was stored. Retry, and check GET /v1.0/admin/storage/health." + (reason == null ? String.Empty : " The first failure: " + reason));
         }
 
         private async Task GiveUpAsync(List<ShardUpload> uploads, List<Task> naming)

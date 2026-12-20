@@ -757,7 +757,7 @@ Storage nodes answer `{ Error, Message, StatusCode }` from their own `StorageNod
 | `TooManyRequests` | 429, `Retry-After: 1` | `{n} requests are in progress, the limit (Rest.MaxConcurrentRequests). Retry after 1 second.` | Next candidate |
 | `ShardCorrupt` | 500 | `Shard {extentId}/{index}/{generation} failed its checksum at chunk {c}. Read another shard; repair will replace this one.` | Next replica; queues repair |
 | `InternalError` | 500 | `{reason}` | Next candidate |
-| `InventoryNotReady` | 503, `Retry-After: 5` | `The inventory is being rebuilt ({p}%). Retry after 5 seconds.` | Asks again later |
+| `InventoryNotReady` | 503, `Retry-After: 5` | `The inventory is being rebuilt. Retry after 5 seconds.` | Asks again later |
 | `VolumeReadOnly` | 503 | `Volume {id} is read-only after an I/O error: {reason}.` | Next candidate |
 | `InsufficientStorage` | 507 | `Volume {id} has {free} bytes free after its reserve of {reserved}; the shard needs {n}.` | Next candidate |
 
@@ -1131,7 +1131,7 @@ Every controller polls `GET /v1.0/status?protocolVersion=1.0`. The parameter is 
 
 `Kind` is `Corrupt`, `Unreadable`, or `Missing`. `InventoryReady` is false while the volumes are scanned after a start; shards can
 be read and written, but `GET /v1.0/inventory` answers `503` until then, so that a partial list is never taken for a
-whole one. That is the error `InventoryNotReady`, `The inventory is being rebuilt ({p}%). Retry after 5 seconds.`, with
+whole one. That is the error `InventoryNotReady`, `The inventory is being rebuilt. Retry after 5 seconds.`, with
 `Retry-After: 5`.
 
 At most 100 findings are returned, oldest first, and `FindingsRemaining` counts the rest. A finding is repeated in every
@@ -1200,7 +1200,7 @@ Head:
 `ErasureCoding`, `DataShards` and `ParityShards` are set, `ShardCount` is their sum, and an index of `DataShards` or more is
 parity. `LayoutVersion` rises only when an extent is rewritten with another scheme; shards of different versions never
 combine. `SystemKind` is null for a client's extent, otherwise `ExpiryRecord`, `ContainerManifest`, `FunctionManifest`,
-`BackupExport`, or `MultipartPart`. `SystemName` is the record's name within its kind, and the highest `SystemVersion` of a
+`BackupExport`, or `Part`. `SystemName` is the record's name within its kind, and the highest `SystemVersion` of a
 name is the current one.
 
 Trailer, on every shard, parity included:
@@ -1215,7 +1215,7 @@ Trailer, on every shard, parity included:
 ```
 
 `Header` is the whole existing `ExtentHeader`, shortened here, with `KeyBase64` for a binary key, and null for a system
-extent. A head or trailer may have 96 MiB (`MaxMetadataBytes`), which has to hold the largest `Storage.MaxMetadataObjectBytes`, and a
+extent. A head or trailer may have 80 MiB (`MaxMetadataBytes`), which has to hold the largest `Storage.MaxMetadataObjectBytes`, and a
 data frame 16 MiB (`MaxChunkBytes`).
 
 ### Writing a shard
