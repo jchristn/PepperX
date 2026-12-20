@@ -1,11 +1,15 @@
 # PepperX Operations
 
-How to run PepperX day to day: deploying it, configuring it, scaling, restarting and upgrading nodes
-without downtime, backing up, monitoring, and troubleshooting. The commands use the Docker stack in
-[`docker/`](../docker/), but every procedure also applies to nodes you run another way. When the nodes sit
+How to run PepperX day to day: deploying it, configuring it, scaling, restarting and upgrading without
+downtime, backing up, monitoring, and troubleshooting. The commands use the Docker stack in
+[`docker/`](../docker/), but every procedure also applies to processes you run another way. When PepperX sits
 behind PepperX.Warden, most of this still holds; [The Warden stack](#the-warden-stack) covers what changes.
 
-For the cluster design and its failure behavior, see [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md).
+A **controller** (`pepperx-server`) answers clients. A **storage node** (`pepperx-storage`) holds the data, unless a single
+controller does that itself. The API, the settings, and the compose service `node` call a controller a node.
+
+[HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md) describes the cluster design and its failure behavior, and
+[STORAGE.md](STORAGE.md) how data is protected and how storage nodes and disks are looked after.
 
 ## Contents
 
@@ -16,6 +20,7 @@ For the cluster design and its failure behavior, see [HIGH_AVAILABILITY.md](HIGH
 - [Rolling restarts and draining](#rolling-restarts-and-draining)
 - [The Warden stack](#the-warden-stack)
 - [Upgrading](#upgrading)
+- [Converting the storage of 0.4.0 or earlier](#converting-the-storage-of-040-or-earlier)
 - [Backups](#backups)
 - [Persistence and recovery](#persistence-and-recovery)
 - [Monitoring](#monitoring)
@@ -32,19 +37,20 @@ For the cluster design and its failure behavior, see [HIGH_AVAILABILITY.md](HIGH
 
 | Shape | How | Use it for |
 |---|---|---|
-| **Highly available, Durable** | `docker/compose.yaml`: Switchboard in front of `PEPPERX_NODES` nodes (2 by default), PostgreSQL, and the shared extent volume | The default. Anything you want to keep running |
-| **Single Durable node** | `PEPPERX_NODES=1` in `docker/.env` (Switchboard stays in front), or one node of your own against PostgreSQL | Small installations. No failover, and no rolling restarts |
-| **Behind Warden** | `docker/compose.warden.yaml`: an edge Switchboard, `WARDEN_REPLICAS` Warden replicas (2), and `WARDEN_NODES` nodes (2) with no published ports | Several tenants, or anyone who needs authentication and access control ([WARDEN.md](WARDEN.md)) |
+| **Scale-out, Durable** | `docker/compose.yaml`: Switchboard in front of `PEPPERX_NODES` controllers (3 by default), six storage nodes, and PostgreSQL | Anything you want to keep running |
+| **Single node, Durable** | `docker/compose.single.yaml`: one controller with its storage node in the same process, and PostgreSQL. Or one controller of your own against PostgreSQL | Small installations. One copy of the data, no failover, and no rolling restarts |
+| **Behind Warden** | `docker/compose.warden.yaml`: an edge Switchboard, `WARDEN_REPLICAS` Warden replicas (2), `WARDEN_NODES` controllers (2), and three storage nodes, all without published ports | Several tenants, or anyone who needs authentication and access control ([WARDEN.md](WARDEN.md)) |
 | **Memory** | `docker/compose.memory.yaml`: one node, nothing persisted | Caches, tests, and data you can lose ([MEMORY_MODE.md](MEMORY_MODE.md)) |
 | **From source** | `dotnet run --project src/PepperX.Server` | Development |
 
-A node started from source with no settings file writes `pepperx.json` with the defaults (Durable mode,
-PostgreSQL on `localhost:5432`, database, user, and password `pepperx`) and then starts on it. Edit
+A controller started from source with no settings file writes `pepperx.json` with the defaults (Durable mode,
+PostgreSQL on this machine, port 5432, database, user, and password `pepperx`, and data in
+`./data/storage`) and then starts on it. Edit
 that file, or point `PEPPERX_SETTINGS_FILE` at another one.
 
-Growing from one node to several needs no migration: start more nodes against the same database and
-extent store. Every node must see the same extent store; nodes on separate volumes serve `404`s for
-each other's objects.
+Growing from one node to several needs no copying: the storage node inside the controller becomes a process of its own
+on the same volume ([STORAGE.md](STORAGE.md#from-one-node-to-separate-storage-nodes)). Several controllers always need separate
+storage nodes. A second controller that would store data itself does not start.
 
 ---
 
@@ -52,19 +58,19 @@ each other's objects.
 
 ### The settings file
 
-A node reads `pepperx.json` from its working directory once, at startup (`/app/pepperx.json` in the
-image), or the file named by `PEPPERX_SETTINGS_FILE`. In `docker/compose.yaml` every node mounts
+A controller reads `pepperx.json` from its working directory once, at startup (`/app/pepperx.json` in the
+image), or the file named by `PEPPERX_SETTINGS_FILE`. In `docker/compose.yaml` every controller mounts
 [`docker/config/node.json`](../docker/config/node.json); see
 [`docker/config/README.md`](../docker/config/README.md).
 
 Settings that can change without editing the file:
 
-- **The dashboard's Settings page** (`PUT /v1.0/admin/settings`) edits a curated subset (log level,
-  checksum verification, delete coordination, request history, analytics, memory limits) and saves it
-  to the file. Most apply at once on the node that received the change; the response lists the ones
-  that need a restart. In the compose stack every node shares the file, so restart all of them (a
-  [rolling restart](#rolling-restarts-and-draining)) to apply a change everywhere.
-- **RESP `CONFIG SET`** changes the node that received it only and is lost on restart.
+- **`PUT /v1.0/admin/settings`**, which the dashboard's Settings page uses, changes a subset and saves it to the file: log
+  level, checksum verification, delete coordination, request history, analytics, memory limits, and, over the API, the settings of
+  distributed storage. Most apply at once, **on the controller that received the change and on no other**. The response lists the
+  ones that need a restart. Send a change to each controller, or, in the compose stack, where every controller shares the file, do a
+  [rolling restart](#rolling-restarts-and-draining) to apply it everywhere.
+- **RESP `CONFIG SET`** changes the controller that received it only and is lost on restart.
 
 Keep production settings out of the repository and mount your own file:
 
@@ -75,20 +81,25 @@ volumes:
 
 ### Environment variables
 
-Each overrides the matching setting at startup.
+These are for controllers. Each overrides the matching setting at startup, so a change that you save through the settings API lasts only
+until the next start if a variable sets the same value. Storage nodes have their own file and variables
+([STORAGE.md](STORAGE.md#settings)).
 
 | Variable | Setting |
 |---|---|
 | `PEPPERX_SETTINGS_FILE` | The settings file path |
 | `PEPPERX_MODE` | `Memory` or `Durable`: sets `Storage.Driver` and `Database.Type` together |
-| `PEPPERX_NODE_ID` | `Cluster.NodeId` (leave unset; each node generates one) |
+| `PEPPERX_NODE_ID` | `Cluster.NodeId` (leave unset; each controller generates one) |
 | `PEPPERX_DB_HOSTNAME`, `PEPPERX_DB_PORT`, `PEPPERX_DB_DATABASE`, `PEPPERX_DB_USERNAME`, `PEPPERX_DB_PASSWORD` | `Database.*` |
-| `PEPPERX_STORAGE_ROOT` | `Storage.Disk.RootDirectory` |
+| `PEPPERX_STORAGE_SEEDS`, `PEPPERX_STORAGE_CLUSTER_KEY`, `PEPPERX_STORAGE_CA_CERTIFICATE_FILE` | `Storage.Distributed`: the storage nodes to use and the key they share with the controllers |
+| `PEPPERX_STORAGE_VOLUMES`, `PEPPERX_STORAGE_INITIALIZE_VOLUMES`, `PEPPERX_STORAGE_IN_PROCESS_STORAGE_NODE_ID` | `Storage.Distributed.InProcessStorageNode`: where a single controller keeps its data |
+| The other `PEPPERX_STORAGE_*` variables | `Storage.Distributed`: timeouts, failure detection, repair, and whether this controller runs storage jobs ([the full list](STORAGE.md#settings)) |
+| `PEPPERX_STORAGE_ROOT` | `Storage.Disk.RootDirectory`: the old files that `convert-storage` reads. Nothing else uses it |
 | `PEPPERX_REST_PORT`, `PEPPERX_S3_PORT`, `PEPPERX_WS_PORT`, `PEPPERX_MCP_HTTP_PORT`, `PEPPERX_MCP_TCP_PORT`, `PEPPERX_RESP_PORT` | Listener ports |
 | `PEPPERX_RESP_PROXY_PROTOCOL`, `PEPPERX_RESP_TRUSTED_PROXIES` | `Resp.ProxyProtocol` ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol)) |
 | `PEPPERX_MCP_TCP_PROXY_PROTOCOL`, `PEPPERX_MCP_TCP_TRUSTED_PROXIES` | `Mcp.ProxyProtocol` |
 | `PEPPERX_S3_ALLOW_ANONYMOUS`, `PEPPERX_S3_STATIC_ACCESS_KEY`, `PEPPERX_S3_STATIC_SECRET_KEY` | `S3.AllowAnonymous` (`false` requires signed requests), `S3.StaticAccessKey`, `S3.StaticSecretKey` ([S3_API.md](S3_API.md#s3allowanonymous)) |
-| `PEPPERX_S3_BEHIND_WARDEN` | `S3.BehindWarden`: `true` on a node whose S3 port only Warden reaches ([S3_API.md](S3_API.md#through-warden)) |
+| `PEPPERX_S3_BEHIND_WARDEN` | `S3.BehindWarden`: `true` on a controller whose S3 port only Warden reaches ([S3_API.md](S3_API.md#through-warden)) |
 | `PEPPERX_S3_BASE_DOMAINS` | `S3.BaseDomains`, comma-separated: host names under which S3 requests are virtual-hosted style ([S3_API.md](S3_API.md#virtual-hosted-style-addressing)) |
 | `PEPPERX_S3_CORS_ORIGINS` | `S3.CorsOrigins`, comma-separated: origins (`https://app.example.com`, or `*`) a browser page may call the S3 listener from; empty, the default, sends no CORS ([S3_API.md](S3_API.md#browser-access-cors)) |
 | `PEPPERX_S3_VERIFY_CHUNK_SIGNATURES` | `S3.VerifyChunkSignatures` (`true`, the default, verifies chunk and trailer signatures with `S3.AllowAnonymous` false; [S3_API.md](S3_API.md#chunk-and-trailer-signatures)) |
@@ -106,12 +117,13 @@ Each overrides the matching setting at startup.
 
 List variables take commas (spaces and semicolons also separate). Switches read `1`, `true`, `yes`, or
 `on` as on and anything else as off; `PEPPERX_ANALYTICS_ENABLED`, `PEPPERX_S3_ALLOW_ANONYMOUS`, and
-`PEPPERX_S3_BEHIND_WARDEN` are stricter and stop the node when the value is not a boolean. A port or count that is not a whole number is ignored and the setting keeps its
+`PEPPERX_S3_BEHIND_WARDEN` are stricter and stop the controller when the value is not a boolean. A port or count that is not a whole number is ignored and the setting keeps its
 value, except that `PEPPERX_MEMORY_MAX_BYTES`, `PEPPERX_MAX_JSON_DOCUMENT_BYTES`,
 `PEPPERX_VECTOR_EXACT_SCAN_THRESHOLD`, `PEPPERX_MODE`, `PEPPERX_MEMORY_EVICTION_POLICY`, and
-`PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` stop the node with a message when they cannot be read.
+`PEPPERX_S3_DEFAULT_CHECKSUM_ALGORITHM` stop the controller with a message when they cannot be read. The variables with a
+number for `Storage.Distributed`, such as `PEPPERX_STORAGE_REPAIR_CONCURRENCY`, do so as well, also when the number is out of range.
 
-Invalid settings stop the node at startup with a line naming the field and the fix.
+Invalid settings stop the controller at startup with a line naming the field and the fix.
 
 ### Limits worth knowing
 
@@ -122,10 +134,10 @@ Invalid settings stop the node at startup with a line naming the field and the f
 | `Resp.MaxValueBytes` | 64 MiB | Largest value a RESP command may write |
 | `Resp.Scripting.MaxDurationMs`, `MaxCommandsPerScript`, `MaxMemoryBytes` | 30 s, 100,000, 64 MiB | Run time, commands, and memory of one script ([Lua scripts](#lua-scripts)) |
 | `Websocket.MaxMessageBytes` | 128 MiB | Largest WebSocket message |
-| `Websocket.MaxConcurrentRequests` | 32 | Requests of one WebSocket connection in progress at once, until their responses are sent. Beyond that the node stops reading from the connection until one is finished. 1 to 10,000 |
+| `Websocket.MaxConcurrentRequests` | 32 | Requests of one WebSocket connection in progress at once, until their responses are sent. Beyond that the controller stops reading from the connection until one is finished. 1 to 10,000 |
 | `Mcp.MaxInlineBytes` | 8 MiB | Largest object an MCP tool returns inline |
-| `Database.MaxPoolSize` | 100 | PostgreSQL connections per node, plus a quarter as many again in a separate pool for write intents (125 in all by default). Nodes × that total must fit within PostgreSQL's `max_connections` |
-| `Database.MaxAutoPrepare` | 256 | Statements each PostgreSQL connection keeps prepared once used twice, so PostgreSQL parses and plans them once. 0 to 1000. Connect nodes to PostgreSQL directly or through a pooler in session mode: PepperX uses `LISTEN` and session locks, which PgBouncer in transaction mode breaks whatever this is set to |
+| `Database.MaxPoolSize` | 100 | PostgreSQL connections per controller, plus a quarter as many again in a separate pool for write intents (125 in all by default). Controllers × that total must fit within PostgreSQL's `max_connections` |
+| `Database.MaxAutoPrepare` | 256 | Statements each PostgreSQL connection keeps prepared once used twice, so PostgreSQL parses and plans them once. 0 to 1000. Connect controllers to PostgreSQL directly or through a pooler in session mode: PepperX uses `LISTEN` and session locks, which PgBouncer in transaction mode breaks whatever this is set to |
 
 ---
 
@@ -133,17 +145,20 @@ Invalid settings stop the node at startup with a line naming the field and the f
 
 | Check | What it tells you |
 |---|---|
-| `GET /v1.0/api/health` | The node can serve: `200` with its mode. This is what Switchboard and the compose health check use |
-| `GET /v1.0/admin/nodes` | Every node registered in the database, with its last heartbeat and `IsAlive` |
-| Switchboard `GET /_sb/v1.0/origins/pepperx-rest/health` | Each node as Switchboard sees it: health, latency, connections, drain state |
+| `GET /v1.0/api/health` | The controller can serve: `200` with its mode. This is what Switchboard and the compose health check use |
+| `GET /v1.0/admin/storage/health` | Whether the data is safe: `Status`, a `Summary` in words, and the numbers behind them ([STORAGE.md](STORAGE.md#health)) |
+| `GET /v1.0/admin/cluster` | Controllers and storage nodes in one list, with `IsHealthy` |
+| `GET /v1.0/admin/nodes` | Every controller registered in the database, with its last heartbeat and `IsAlive` |
+| Switchboard `GET /_sb/v1.0/origins/pepperx-rest/health` | Each controller as Switchboard sees it: health, latency, connections, drain state |
 
 ```bash
 curl -s http://127.0.0.1:8000/v1.0/api/health
-curl -s http://127.0.0.1:8000/v1.0/admin/nodes
+curl -s http://127.0.0.1:8000/v1.0/admin/cluster
+curl -s http://127.0.0.1:8000/v1.0/admin/storage/health
 curl -s -H 'Authorization: Bearer sbadmin' http://127.0.0.1:9000/_sb/v1.0/origins/pepperx-rest/health
 ```
 
-Nodes send a heartbeat every `Cluster.HeartbeatIntervalSeconds` (5). A node with no heartbeat for
+Controllers send a heartbeat every `Cluster.HeartbeatIntervalSeconds` (5). A controller with no heartbeat for
 `Cluster.NodeDeadAfterSeconds` (60) is listed as dead until the janitor removes it. The dashboard's
 Capacity view shows the same list.
 
@@ -151,23 +166,30 @@ Capacity view shows the same list.
 
 ## Scaling
 
+More controllers answer more requests. More storage nodes hold more data and spread its disk work. Each grows without the other.
+
 ```bash
 cd docker
-docker compose up -d --scale node=3     # add a node
-docker compose up -d --scale node=2     # remove the highest-numbered node
+docker compose up -d --scale node=4     # add a controller
+docker compose up -d --scale node=3     # remove the highest-numbered one
 ```
 
-A new node registers itself, and Switchboard adds it within 5 seconds, once it passes two health
+A new controller registers itself, and Switchboard adds it within 5 seconds, once it passes two health
 checks. Nothing else changes: no settings, no Switchboard configuration. Running `docker compose up -d`
 without `--scale` returns to `PEPPERX_NODES`.
 
-Removing a node closes its open TCP connections, and their clients reconnect to another node. HTTP
-requests sent to it while it stops are retried on another node. To remove one with no failed attempts
+Removing a controller closes its open TCP connections, and their clients reconnect to another controller. HTTP
+requests sent to it while it stops are retried on another controller. To remove one with no failed attempts
 at all, [drain it](#draining-one-node) first.
 
-Each node is a separate PostgreSQL client. Check `Database.MaxPoolSize` against `max_connections`
-before adding many; a node opens up to 1.25 times that number. The bundled PostgreSQL in `docker/compose.yaml`
-allows 600 connections, enough for three nodes at the default pool size plus Switchboard; the comment there shows the sizing.
+Each controller is a separate PostgreSQL client. Check `Database.MaxPoolSize` against `max_connections`
+before adding many; a controller opens up to 1.25 times that number. The bundled PostgreSQL in `docker/compose.yaml`
+allows 600 connections, enough for three controllers at the default pool size plus Switchboard, and the comment there shows the sizing:
+raise it by 125 for each further one. Storage nodes do not connect to PostgreSQL.
+
+**Storage nodes** are the services `storage-1` to `storage-6` in `docker/compose.yaml`, each with its own volume. To add one, copy a
+service and its volume, add its name to `Seeds` in `config/node.json`, start it, and restart the controllers. Then rebalance if the
+others are full. To remove one, drain and retire it first: its container holds data. [STORAGE.md](STORAGE.md#operations) has the calls.
 
 ---
 
@@ -178,24 +200,39 @@ cd docker
 SB=http://127.0.0.1:9000 ./switchboard/rolling-restart.sh
 ```
 
-For each node in turn, the script:
+For each controller in turn, the script:
 
-1. Drains the node in Switchboard. New requests and connections go to the other nodes.
+1. Drains the controller in Switchboard. New requests and connections go to the other controllers.
 2. Waits until it has no HTTP requests in flight and its MCP session pins have moved, or for
    `MAX_WAIT` seconds.
 3. Restarts the container.
-4. Waits for the node's health check and a passing Switchboard check, then returns it to rotation.
+4. Waits for the controller's health check and a passing Switchboard check, then returns it to rotation.
 
-Open RESP and MCP over TCP connections do not hold the restart back: they close when the node restarts,
-and their clients reconnect to another node. Set `MAX_WAIT` to the TCP endpoints' `DrainTimeoutMs`
+Open RESP and MCP over TCP connections do not hold the restart back: they close when the controller restarts,
+and their clients reconnect to another controller. Set `MAX_WAIT` to the TCP endpoints' `DrainTimeoutMs`
 (300 seconds) to wait for them instead. `PROJECT` names the compose project (default `pepperx`), and
 `SB_TOKEN` names the admin token (default `sbadmin`). The script requires `jq`.
 
 Use a rolling restart after editing `config/node.json` and after saving settings that need a restart.
-It does not move a node to a new image: `docker restart` keeps the container's image
+It does not move a controller to a new image: `docker restart` keeps the container's image
 ([Upgrading](#upgrading)).
 
+### Restarting storage nodes
+
+`rolling-restart.sh` restarts controllers only. Restart storage nodes one at a time, and wait until the storage health is `Healthy` before the next:
+
+```bash
+docker compose restart storage-1
+curl -s http://127.0.0.1:8000/v1.0/admin/storage/health
+```
+
+Reads and writes continue while one is away. Nothing is copied unless it stays away for longer than
+`Storage.Distributed.RepairDelaySeconds` (10 minutes).
+
 ### Draining one node
+
+Draining here means that Switchboard sends no more traffic to a controller. Draining a storage node is something else: it
+moves data away ([STORAGE.md](STORAGE.md#take-a-storage-node-or-a-disk-out-of-use)).
 
 ```bash
 ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' pepperx-node-2)
@@ -204,16 +241,16 @@ curl -s -H 'Authorization: Bearer sbadmin' "http://127.0.0.1:9000/_sb/v1.0/origi
 curl -s -X POST -H 'Authorization: Bearer sbadmin' "http://127.0.0.1:9000/_sb/v1.0/origins/pepperx-rest%40$ip/undrain"
 ```
 
-Draining the node's REST instance drains its other surfaces with it. A drain is held by the Switchboard
+Draining the controller's REST instance drains its other surfaces with it. A drain is held by the Switchboard
 instance that received it, so with several Switchboard instances, drain on each.
 
 ---
 
 ## The Warden stack
 
-[PepperX.Warden](WARDEN.md) adds a tier between Switchboard and the nodes. The nodes are the same nodes, so their
+[PepperX.Warden](WARDEN.md) adds a tier between Switchboard and the controllers. The controllers are the same controllers, so their
 settings, backups, persistence, and upgrades work as described in the rest of this file. Three things change
-day to day: the nodes publish no ports, every request needs credentials, and draining goes through Warden instead of
+day to day: the controllers publish no ports, every request needs credentials, and draining goes through Warden instead of
 Switchboard.
 
 ```bash
@@ -225,21 +262,21 @@ curl -s -H "x-api-key: $WARDEN_ADMIN_API_KEY" http://127.0.0.1:9000/v1.0/proxy/n
 docker compose -f compose.warden.yaml up -d --scale warden=3 --scale node=3
 ```
 
-Because the nodes publish nothing, the node checks earlier in this file (`/v1.0/admin/nodes`, `CLIENT LIST`,
+Because the controllers publish nothing, the controller checks earlier in this file (`/v1.0/admin/nodes`, `CLIENT LIST`,
 `redis-cli -p 6379`) have to go through Warden with a system administrator's credentials, or be run inside the
 compose network with `docker exec`. Warden's own management API is on 9000 and the edge's on 9001.
 
-**Health.** `GET /v1.0/api/ready` on a replica answers `503` while it has no database, no healthy node, or is
+**Health.** `GET /v1.0/api/ready` on a replica answers `503` while it has no database, no healthy controller, or is
 shutting down, and the edge uses it to choose replicas. Losing `wx-system-state`, the reserved container Warden keeps
 its rate-limit counters in, marks the `sharedstate` check degraded but leaves the replica ready. `GET
-/v1.0/proxy/nodes` shows each node as the answering replica sees it, with requests, TCP sessions, and WebSockets in
+/v1.0/proxy/controllers` shows each controller as the answering replica sees it, with requests, TCP sessions, and WebSockets in
 flight on that replica only.
 
-**Draining and rolling restarts.** Drain a node with `POST /v1.0/proxy/nodes/{nodeId}/drain` on the management API
+**Draining and rolling restarts.** Drain a controller with `POST /v1.0/proxy/nodes/{nodeId}/drain` on the management API
 (system administrators only; [WARDEN_REST_API.md](WARDEN_REST_API.md#proxy)). Every replica applies the drain
-within about 10 seconds, and WebSockets to the node are closed at the drain deadline so clients move. Undrain with
+within about 10 seconds, and WebSockets to the controller are closed at the drain deadline so clients move. Undrain with
 `.../undrain`. Warden replicas are drained on the edge (`/_sb/v1.0/origins/warden-rest@<address>/drain` on 9001).
-`docker/warden/rolling-restart.sh` does both, nodes first and then replicas, one at a time:
+`docker/warden/rolling-restart.sh` does both, controllers first and then replicas, one at a time:
 
 ```bash
 cd docker
@@ -248,11 +285,11 @@ cd docker
 ```
 
 It needs `docker`, `curl`, and `jq`, and reads `WARDEN_ADMIN_API_KEY` and the ports from `docker/.env`. It refuses to
-drain the last node or replica in rotation unless given `--force`. On Windows, run it from Git Bash or WSL.
+drain the last controller or replica in rotation unless given `--force`. On Windows, run it from Git Bash or WSL.
 
 **Upgrading.** `./update.sh --warden` pulls the images and restarts the stack, keeping its volumes. It is for registry
 images: for a local build, run its `docker build` commands again and then `docker compose -f compose.warden.yaml up -d`
-([docker/README.md](../docker/README.md#operations)). Upgrade the nodes first, as in [Upgrading](#upgrading), then
+([docker/README.md](../docker/README.md#operations)). Upgrade the controllers first, as in [Upgrading](#upgrading), then
 Warden. Warden migrates its own database at start under a cross-process lock, so replicas starting together are safe.
 
 **Factory reset.** `./factory/reset.sh --warden` (or `reset.bat --warden`) deletes the stack's volumes, starts it,
@@ -266,7 +303,7 @@ production), and the `example` container with `hello.txt` that Warden puts in th
 (Overview, Authentication, Authorization, Protocols, Backend, High availability) next to the `PepperX` and
 `Switchboard` folders. Warden's audit records and request history are on its management API and in the Warden
 dashboard; the stack keeps request history 60 days (`requestHistory.retentionDays` in `warden/warden.json`) and
-leaves health and readiness probes out of it. Worth alerting on, besides the node alerts in [Monitoring](#monitoring): a replica out of the edge's
+leaves health and readiness probes out of it. Worth alerting on, besides the controller alerts in [Monitoring](#monitoring): a replica out of the edge's
 rotation, a rise in authentication failures or `429`s, `warden_audit_write_errors_total`, and
 `warden_history_dropped_total`.
 
@@ -280,7 +317,7 @@ unreadable. The committed values are development keys.
 ## Upgrading
 
 Read the release's CHANGELOG entry first. It says whether the release changes the database schema or
-the extent format.
+the format of the stored files.
 
 **A release with no schema or format change** (a patch release) can be applied while the cluster
 serves:
@@ -288,28 +325,31 @@ serves:
 ```bash
 cd docker
 # set PEPPERX_VERSION in .env
-docker compose pull node
+docker compose pull
 docker compose up -d --no-deps node
 ```
 
-`docker restart`, and so `rolling-restart.sh`, keeps a container's image, so the nodes must be
+`docker restart`, and so `rolling-restart.sh`, keeps a container's image, so the controllers must be
 recreated to move to the pulled one. Compose recreates them all together, without waiting on health
-checks. Measured under load with two nodes: 5 of about 4,300 HTTP requests failed with `502`, and an
+checks. Measured under load with two controllers: 5 of about 4,300 HTTP requests failed with `502`, and an
 MCP over TCP client reconnected after 6 seconds. RESP clients reconnected without an error. For an
-image upgrade with no failed requests, run the nodes under an orchestrator that replaces them one at a
+image upgrade with no failed requests, run the controllers under an orchestrator that replaces them one at a
 time and waits for health (Docker Swarm's `update_config`, a Kubernetes Deployment), behind the same
 Switchboard configuration.
 
-**A release that changes the schema or the extent format** (for example 0.2.0 to 0.3.0, or 0.3.0 to
-0.4.0) needs every node stopped first. Never run two versions against the same database at once: an
-older node does not know the newer data, and would serve it incorrectly.
+Upgrade storage nodes one at a time, with `docker compose up -d --no-deps storage-1` and so on, and wait for `Healthy` between them. They
+may run beside controllers of a neighboring version ([protocol versions](STORAGE_NODE_API.md#protocol-versions)).
 
-1. Copy both volumes ([Backups](#backups)). There is no supported downgrade: once a migration has run,
+**A release that changes the schema or the file format** (for example 0.2.0 to 0.3.0, or 0.3.0 to
+0.4.0) needs every controller stopped first. Never run two versions against the same database at once: an
+older controller does not know the newer data, and would serve it incorrectly.
+
+1. Copy the volumes ([Backups](#backups)). There is no supported downgrade: once a migration has run,
    the way back is to restore this copy.
-2. Stop the nodes and keep the volumes: `docker compose stop node`.
+2. Stop the controllers and keep the volumes: `docker compose stop node`.
 3. Set `PEPPERX_VERSION` in `.env` and run `docker compose pull`.
-4. Start one node, so it applies the migrations alone, then the rest. Each pending migration runs in
-   its own transaction. Nodes take turns under a database lock; `v0.3.0` images published before
+4. Start one controller, so it applies the migrations alone, then the rest. Each pending migration runs in
+   its own transaction. Controllers take turns under a database lock; `v0.3.0` images published before
    2026-12-16 do not, so two of them starting at the same moment can collide on the same migration.
 
    ```bash
@@ -399,14 +439,101 @@ connection, so do it in a maintenance window or run two Switchboard instances
 
 ---
 
+## Converting the storage of 0.4.0 or earlier
+
+Up to 0.4.0, Durable nodes kept their data as `.pxe` files in one directory that all of them shared (`Storage.Driver` `Disk`). This
+version keeps it on [storage nodes](STORAGE.md) and does not start on the old files:
+
+```text
+PepperX cannot start: Storage.Driver is Disk, which this version no longer runs. Stop every controller, run "dotnet PepperX.Server.dll convert-storage", then set Storage.Driver to Distributed.
+```
+
+The command `convert-storage` reads each old file, writes it to the storage nodes in the new format, and reads it back before the database
+points to it. PepperX is offline meanwhile. Nothing is deleted: the old files stay until you say so, so there has to be room for
+both. A Memory-mode node has nothing to convert.
+
+**Decide first where the data goes.** One controller can keep it itself, as one copy, in `./data/storage` or the directories in
+`PEPPERX_STORAGE_VOLUMES`. Several controllers need [separate storage nodes](STORAGE.md#separate-storage-nodes). Then the command needs the same seeds and
+cluster key as the controllers, and it writes three copies.
+
+1. **Back up** the database and the old directory. Once the new version has opened the database, going back means restoring both.
+2. **Stop every node** of the old version and wait a minute. The command refuses to run while the database has seen one in the
+   last 60 seconds (`Cluster.NodeDeadAfterSeconds`).
+3. **Check the files.** This changes no object. It exits with code 2 if files are damaged, and lists them in `convert-damaged.csv` next to
+   the old directory:
+
+   ```bash
+   dotnet PepperX.Server.dll convert-storage --verify-only
+   ```
+
+4. **Convert.** The command shows from where, to where, under which policy, and how much space it needs, and asks before it starts. Without a
+   terminal, add `--yes`. It can be stopped with Ctrl+C at any time, and the same command goes on where it stopped.
+
+   ```text
+   PepperX storage conversion
+     From        /app/data/extents (old Disk format)
+     To          6 storage nodes
+     Policy      default (3 copies)
+     To convert  48211 extents, 92.4 GiB
+     Free space  547.2 GiB; 282.8 GiB needed. The old files stay until you delete them.
+   ```
+
+5. **Change the settings file**: set `Storage.Driver` to `Distributed`, or remove the line. Start PepperX, and check your data and
+   `GET /v1.0/admin/storage/health`.
+6. **Delete the old files** when you are sure that you will not go back. Stop the controllers for it, as in step 2:
+
+   ```bash
+   dotnet PepperX.Server.dll convert-storage --delete-old-files
+   ```
+
+The command reads the settings file and the variables that the server uses. The old directory is `Storage.Disk.RootDirectory`, or
+`PEPPERX_STORAGE_ROOT`.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Done |
+| 1 | Refused, or stopped before the end. Nothing is half converted; run it again |
+| 2 | Everything else is converted, but some files are damaged or missing. PepperX does not start until you restore them from a copy and run the command again, or give them up with `--skip-damaged` |
+
+`convert-unreferenced.csv` lists old files that no database row names. They are not converted.
+
+### In the Docker stack
+
+The new [`docker/compose.yaml`](../docker/compose.yaml) has storage nodes and no longer mounts the old volume `extent-data`, which Docker keeps. Mount it for the conversion. From the
+directory of the **old** stack, with its project name (`pepperx` by default):
+
+```bash
+docker compose stop node
+```
+
+Wait a minute. Then, in the `docker/` directory of the new version, with the same `PEPPERX_PROJECT_NAME`:
+
+```bash
+docker compose pull
+mkdir -p conversion && chmod 777 conversion          # the lists of damaged files are written here
+
+docker compose run --rm -v pepperx_extent-data:/old/extents -v "$PWD/conversion":/old \
+  -e PEPPERX_STORAGE_ROOT=/old/extents node convert-storage --verify-only
+docker compose run --rm -v pepperx_extent-data:/old/extents -v "$PWD/conversion":/old \
+  -e PEPPERX_STORAGE_ROOT=/old/extents node convert-storage
+
+docker compose up -d --wait
+curl http://127.0.0.1:8000/v1.0/admin/storage/health
+```
+
+`docker compose run` starts PostgreSQL and the storage nodes first, and applies the migrations. If you keep a settings file of your own, change its `Storage` section
+like that of `docker/config/node.json` before. Later, `docker volume rm pepperx_extent-data` deletes the old files.
+
+---
+
 ## Backups
 
 PepperX backups and volume copies protect against different failures.
 
 **PepperX backups** are records in the database that pin a point-in-time view of a container or the
-whole node. They copy no payloads: the extents they reference are kept on disk while any backup needs
+whole cluster. They copy no payloads: the extents they reference are kept on the storage nodes while any backup needs
 them. They recover from mistakes such as a deleted container or an overwritten key. They do not
-protect against losing a volume, because they live on the same volumes.
+protect against losing more storage nodes than the protection policy allows, because they live on the same ones.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/v1.0/backups -H 'Content-Type: application/json' \
@@ -418,25 +545,32 @@ curl -X POST http://127.0.0.1:8000/v1.0/backups/<id>/restore -H 'Content-Type: a
 
 See [BACKUPS.md](BACKUPS.md) for the reference, retention, and restoring into a fresh database.
 
-**Volume copies** protect against losing a disk or a host. Stop writes, then copy both stores:
+**Copies of an object on several storage nodes** protect against losing a disk or a machine, without any action of yours
+([STORAGE.md](STORAGE.md#protection-policies)). They do not help after a deletion by mistake or when everything is lost.
+
+**Volume copies** protect against losing everything. Stop the controllers and the storage nodes, then copy the volumes of all of them and the
+database:
 
 ```bash
 cd docker
-docker compose stop node
+docker compose stop node storage-1 storage-2 storage-3 storage-4 storage-5 storage-6
 docker exec pepperx-postgres pg_dump -U pepperx -d pepperx -Fc > pepperx-metadata.dump
-docker run --rm -v pepperx_extent-data:/data:ro -v "$PWD":/out alpine tar czf /out/pepperx-extents.tgz -C /data .
-docker compose start node
+for i in 1 2 3 4 5 6; do
+  docker run --rm -v pepperx_storage-$i-data:/data:ro -v "$PWD":/out alpine tar czf /out/storage-$i.tgz -C /data .
+done
+docker compose up -d --wait
 ```
 
-The extent store matters most. From it alone, a rehydrate rebuilds the database. The database dump
-alone cannot bring back payloads.
+In the single-node stack there is one volume, `pepperx-single_storage-data`. The volumes matter most. From them alone, a rehydrate rebuilds the
+database. The database dump alone cannot bring back payloads. Restore a volume completely, with its `volume.json`, which says which storage node it belongs
+to.
 
 **Object versioning** is a third, finer layer: a versioned container keeps every overwritten,
 changed, or deleted value (strings and structured values alike) as a noncurrent version that a client can restore on its own ([VERSIONING.md](VERSIONING.md)).
 It lives on the same volumes, so it is not a backup either. Noncurrent versions use disk (or, in
 Memory mode, memory) until they are deleted, so give versioned containers a retention setting. The
 version retention sweep applies those settings every `Storage.VersionRetentionSweepIntervalSeconds`
-(default 300, 10 to 86,400; `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS`), on one node at a time
+(default 300, 10 to 86,400; `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS`), on one controller at a time
 in Durable mode. A container's `NoncurrentBytes` and `NoncurrentVersionCount` show what history costs.
 
 ---
@@ -445,21 +579,22 @@ in Durable mode. A container's `NoncurrentBytes` and `NoncurrentVersionCount` sh
 
 | Volume | Contents | If it is lost |
 |---|---|---|
-| `extent-data` | Object payloads and data-type snapshots | The data is gone. Restore from a copy |
-| `postgres-data` | Metadata, members, cluster state, analytics, Switchboard's database | Recoverable: `POST /v1.0/admin/rehydrate` with `{"Mode":"Rebuild"}` reconstructs PepperX's metadata from the extent headers, with structured values as of their last snapshot. Retained extents need `rehydrate --from-backup <id>`. Switchboard's database is rebuilt from `sb.json` |
+| `storage-1-data` to `storage-6-data`, one for each storage node | Object payloads and data-type snapshots, as shards | One or two of them: nothing is lost with three copies, and repair makes new ones. More: what had all its copies there is gone |
+| `storage-data` (`compose.single.yaml`) | The same, as the only copy | The data is gone. Restore from a copy |
+| `postgres-data` | Metadata, members, cluster state, analytics, Switchboard's database | Recoverable: `POST /v1.0/admin/rehydrate` with `{"Mode":"Rebuild"}` reconstructs PepperX's metadata from the shards, with structured values as of their last snapshot. Retained extents need `rehydrate --from-backup <id>`. Switchboard's database is rebuilt from `sb.json` |
 
-`docker compose down` keeps both volumes; `docker compose down -v` destroys them. Extent files that no
-database row names are reported by the janitor and never deleted automatically. A Memory-mode node
+`docker compose down` keeps the volumes; `docker compose down -v` destroys them. Files that no database row names are counted and
+never deleted automatically ([STORAGE.md](STORAGE.md#files-without-a-database-record)). A Memory-mode node
 keeps nothing on disk.
 
-`FLUSHDB`, `FLUSHALL`, and transactions that delete more than 64 keys reply when the keys are deleted in PostgreSQL. The node then
-removes the files and rows in the background, about 4,000 a second. If it stops meanwhile, the janitor of any node goes on. With
+`FLUSHDB`, `FLUSHALL`, and transactions that delete more than 64 keys reply when the keys are deleted in PostgreSQL. The controller then
+removes the files and rows in the background, about 4,000 a second. If it stops meanwhile, the janitor of any controller goes on. With
 fewer keys the files are removed before the reply, except that of a value that somebody still reads: it goes after the last reader.
 
 **Deleted keys can come back in a rebuild from files.** Only PostgreSQL knows that a key is deleted while its file still exists. If
 the database is lost in that time and you run `rehydrate` with `Rebuild`, these keys are live again, although the client had its
-reply. After a `FLUSHDB` of a million keys that time is about four minutes, and longer if all nodes stop. It does not matter as long
-as the database exists, also after a crash of a node or of PostgreSQL. To see whether files are left, count the rows:
+reply. After a `FLUSHDB` of a million keys that time is about four minutes, and longer if all controllers stop. It does not matter as long
+as the database exists, also after a crash of a controller or of PostgreSQL. To see whether files are left, count the rows:
 `SELECT count(*) FROM extents WHERE state = 'Deleting';`. After a rebuild in such a case, run the `FLUSHDB` again before clients
 write.
 
@@ -471,9 +606,22 @@ seconds. A `pg_dump` or a forgotten session can stay open much longer. To find i
 `SELECT pid, backend_type, state, xact_start, query FROM pg_stat_activity WHERE backend_xmin IS NOT NULL ORDER BY xact_start;`.
 Afterwards only a few milliseconds remain, until the next vacuum of the table `extents`.
 
-The rehydrate modes are `Verify` (report differences), `Repair` (fix them), and `Rebuild` (start from
-storage alone). They run through the REST endpoint, or on the command line in a one-off container:
-`docker compose run --rm node rehydrate --mode Verify`.
+### Rebuild metadata from storage
+
+A rehydrate compares the database with the shards on the storage nodes. `Verify` reports differences, `Repair` adds what the database lacks, and `Rebuild` is for
+an empty database. Use `Repair` after you restored an older copy of the database.
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1.0/admin/rehydrate -H 'Content-Type: application/json' -d '{"Mode":"Verify"}'
+docker compose run --rm node rehydrate --mode Verify          # the same from a container of its own
+```
+
+With an empty database, run `rehydrate --mode Rebuild` before the controllers start. The command needs the storage nodes to be up. It gives back objects,
+containers, function libraries, and structured values as of their last snapshot, and the protection policies that containers had of their own. The default
+policy is made anew, with three copies for separate storage nodes.
+
+A single controller holds its volume locked while it runs. The command then answers `PepperX cannot rehydrate: Volume '...' is in use by another process`, so use the
+route, or stop the controller first.
 
 ---
 
@@ -483,15 +631,19 @@ storage alone). They run through the REST endpoint, or on the command line in a 
 |---|---|---|
 | **Grafana** | PepperX dashboards (HTTP, S3, RESP, MCP, storage, database, runtime, logs, and more) and Switchboard dashboards (traffic, latency, TCP connections, origins, failover) | http://127.0.0.1:3001 ([TELEMETRY.md](TELEMETRY.md)) |
 | **Analytics** | Requests, errors, latency, throughput, top keys, and capacity from the last hour to the last month, with no telemetry stack needed | The dashboard's Analytics page, or `GET /v1.0/admin/analytics/*` ([ANALYTICS.md](ANALYTICS.md)) |
+| **Cluster and Storage** | Controllers, storage nodes, volumes, repair, and whether the data is safe | The dashboard's Cluster and Storage pages, `GET /v1.0/admin/cluster`, and `GET /v1.0/admin/storage/health` |
 | **Request history** | Every REST request with its status and timings | The dashboard's Request history page |
 | **Switchboard dashboard** | Origins, health, drain state, live traffic | http://127.0.0.1:3002 |
 | **Logs** | `docker compose logs -f node`, `docker compose logs -f switchboard`, or Loki in Grafana | |
 
 What to alert on:
 
-- A node not healthy in Switchboard, or `IsAlive` false in `GET /v1.0/admin/nodes`.
+- A storage health other than `Healthy`: `AtRisk` and `Unavailable` at once, `Degraded` if it stays. The bundled Grafana has alerts for this, for
+  volumes that fill up or fail, and for repair that cannot go on ([TELEMETRY.md](TELEMETRY.md#alerts)).
+- A controller not healthy in Switchboard, or `IsAlive` false in `GET /v1.0/admin/nodes`.
 - A rise in 5xx responses or in p99 latency (`PepperX - Overview`, Switchboard's `00 Overview`).
-- Free space on the extent store (`DiskFreeBytes` in analytics, `PepperX - Storage`).
+- Free space (`Capacity` in the storage health, `PepperX - Storage`, or `DiskFreeBytes` in analytics, one series for the whole cluster).
+- `Extents.Lost` above 0 in the storage health: those objects have to come from a copy.
 - PostgreSQL connections close to `max_connections`, and slow queries (`PepperX - Database`).
 - Snapshot lag for structured values (`PepperX - Data Types`).
 - Scripts that end in a limit or in `busy` (`pepperx_script_runs` by `pepperx_outcome`), and in Durable mode a rise in
@@ -507,7 +659,7 @@ What to alert on:
 What applications can do with scripts is in [SCRIPTING.md](SCRIPTING.md). This section is about running them.
 
 **Settings.** `Resp.Scripting` in the settings file, the variables `PEPPERX_RESP_SCRIPTING_*`, or the dashboard's Settings page
-([the full list](RESP_API.md#settings-and-limits)). Every node of a cluster must have the same values. A node logs what it
+([the full list](RESP_API.md#settings-and-limits)). Every controller of a cluster must have the same values. A controller logs what it
 uses when it starts: `scripts are on for RESP: 30000 ms, 67108864 bytes each, 536870912 bytes in all, 100000 commands, 18 at once`.
 
 **Memory.** Scripts may use `MaxTotalMemoryBytes` (512 MiB), and compiled scripts and function libraries `MaxCacheBytes` (64 MiB)
@@ -531,9 +683,9 @@ default and never more than a quarter of `Database.MaxPoolSize`, so scripts cann
 [TELEMETRY.md](TELEMETRY.md) describes the metrics. `groupBy=scriptCommand` in [analytics](ANALYTICS.md) shows which commands
 scripts call.
 
-**Stopping a script.** Connect to any node, select the database in which the script runs, and send `SCRIPT KILL`, or
+**Stopping a script.** Connect to any controller, select the database in which the script runs, and send `SCRIPT KILL`, or
 `FUNCTION KILL` for a function. It stops every script in that database that has run longer than `BusyReplyThresholdMs` (5
-seconds), on every node.
+seconds), on every controller.
 
 - `NOTBUSY` means that there is none in that database.
 - In Durable mode the writes of the script are undone. It can be stopped at any time before its commit, also while it waits for keys,
@@ -543,12 +695,12 @@ seconds), on every node.
   stopped, if the script has not written before it. `SHUTDOWN`, which the
   message names, does not exist in PepperX. If you cannot wait, restart the container, which loses all data of a Memory node.
 
-**When a node fails (Durable mode).** PostgreSQL undoes the scripts that were running on it, and releases their keys when it
+**When a controller fails (Durable mode).** PostgreSQL undoes the scripts that were running on it, and releases their keys when it
 notices that the connection is gone. Their clients get a connection error and do not know whether the script was done just
-before. Scripts, libraries, and finished work are in PostgreSQL, so the other nodes go on with them. See
+before. Scripts, libraries, and finished work are in PostgreSQL, so the other controllers go on with them. See
 [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#scripts-and-job-queues).
 
-**Turning scripts off.** `Resp.Scripting.Enabled` `false` and a restart of each node. Stored libraries stay.
+**Turning scripts off.** `Resp.Scripting.Enabled` `false` and a restart of each controller. Stored libraries stay.
 
 ---
 
@@ -587,7 +739,7 @@ curl -s -o /dev/null -w '%{http_code}\n' --max-time 3 \
 ([`docker/README.md`](../docker/README.md#smoke-and-load-tests)).
 
 A refused connection on one surface while REST answers usually means that listener's `Hostname` is not
-`"*"` in the node's settings: in a container it must be.
+`"*"` in the controller's settings: in a container it must be.
 
 ---
 
@@ -595,8 +747,8 @@ A refused connection on one surface while REST answers usually means that listen
 
 Checked by hand before a release, against the highly available stack and the Memory stack.
 
-**Highly available stack:** `smoke.py smoke` passes. `smoke.py load` shows no failures while one node is
-stopped and started, while the stack scales from 2 to 3 nodes, and during `rolling-restart.sh`.
+**Highly available stack:** `smoke.py smoke` passes. `smoke.py load` shows no failures while one controller is
+stopped and started, while the stack scales from 2 to 3 controllers, and during `rolling-restart.sh`.
 
 **RedisInsight**, connected to `127.0.0.1:6379` (through Switchboard) and `127.0.0.1:6381` (Memory):
 
@@ -619,22 +771,29 @@ stopped and started, while the stack scales from 2 to 3 nodes, and during `rolli
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
-| Reads `404` intermittently behind the load balancer | Nodes on different extent stores | Mount the same store on every node |
-| A node exits at startup with a settings error | An invalid or contradictory setting | The log line names the field and the fix |
-| `502` from Switchboard on every request | No healthy node | `docker compose ps`, then `docker compose logs node` |
+| A controller does not start: `This controller would host its storage node in-process, but in-process storage node '...' of another controller is also running on this database` | Two controllers without `Seeds` | Start separate storage nodes and set `PEPPERX_STORAGE_SEEDS` on every controller ([STORAGE.md](STORAGE.md#from-one-node-to-separate-storage-nodes)) |
+| A controller does not start: `Storage.Distributed.Seeds is empty, but this database has N separate storage nodes` | `Seeds` is missing in its settings | Set it as on the others |
+| A controller does not start and names `convert-storage` | Data or settings of 0.4.0 or earlier | [Convert the storage](#converting-the-storage-of-040-or-earlier) |
+| Writes answer `503 StorageUnavailable` | Fewer storage nodes are reachable than the policy needs for a write | `GET /v1.0/admin/storage/nodes` shows `State` and `LastError` of each |
+| Every storage node is `Suspect` or `Down`, with `The signature does not match` | The cluster key differs | Use the same key on controllers and storage nodes |
+| The same with `x-pepperx-date is N seconds from this storage node's clock` | The clocks differ by more than 5 minutes | Synchronize them |
+| A storage node exits with code 2 | Its settings or volumes cannot be used | The line after `PepperX storage node cannot start:` says what to do |
+| The storage health stays `Degraded` although all storage nodes are up | Repair cannot place a shard | `Repair.BlockedReason` and `Repair.PausedReason` in the storage health. With too few storage nodes for the policy, add one, or lower the policy with `Reprotect` ([STORAGE.md](STORAGE.md#when-something-fails)) |
+| A controller exits at startup with a settings error | An invalid or contradictory setting | The log line names the field and the fix |
+| `502` from Switchboard on every request | No healthy controller | `docker compose ps`, then `docker compose logs node` |
 | `CLIENT LIST` shows one address for every client | PROXY protocol is off | [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol) |
-| Every RESP connection closes at once after turning on PROXY protocol | Switchboard sends the header and the node does not accept it (PepperX v0.2.0, or `Enabled` false, or Switchboard's address not in `TrustedProxies`) | Turn it on in PepperX first, then in Switchboard |
+| Every RESP connection closes at once after turning on PROXY protocol | Switchboard sends the header and the controller does not accept it (PepperX v0.2.0, or `Enabled` false, or Switchboard's address not in `TrustedProxies`) | Turn it on in PepperX first, then in Switchboard |
 | An MCP over TCP client is disconnected about 40 seconds after `initialize` | The client does not answer the server's pings | Answer `ping` requests ([MCP_API.md](MCP_API.md#keepalive-pings)) |
-| An MCP over HTTP client gets "session not found" | Its session's node was restarted | The client runs `initialize` again; MCP SDKs do this |
+| An MCP over HTTP client gets "session not found" | Its session's controller was restarted | The client runs `initialize` again; MCP SDKs do this |
 | S3 upload refused with `EntityTooLarge` | The object is larger than `Storage.MaxObjectBytes` (or 128 MiB on PepperX v0.2.0) | Use a multipart upload, or raise the limit |
 | The dashboard's connect screen cannot reach the server | `PEPPERX_DASHBOARD_SERVER_URL` is not reachable from the browser | Use the REST address the browser can reach (`http://127.0.0.1:8000`) |
 | Warden answers `401` to a valid token on some requests, or to every token after a restart | The replicas have different `Auth.TokenEncryptionKey` values, or the key changed | Give every replica the same key; keep the old one in `auth.previousTokenEncryptionKeys` while rotating |
-| Warden readiness reports `0 of N nodes healthy` | The replica cannot reach the nodes at `backend.nodeHostname` | `docker compose -f compose.warden.yaml logs node`, then check the host name and ports in `warden/warden.json` |
+| Warden readiness reports `0 of N nodes healthy` | The replica cannot reach the controllers at `backend.nodeHostname` | `docker compose -f compose.warden.yaml logs node`, then check the host name and ports in `warden/warden.json` |
 | Every Warden password sign-in answers `400` | `x-password` and `x-secret-key` are refused without TLS | Put TLS on the edge and set `security.allowSecretsWithoutTls` (the stack sets it), or sign in with a token or a signed request |
-| `ERR unknown command 'EVAL'` from some connections | Nodes older than 0.4.0 behind the same load balancer, or `Resp.Scripting.Enabled` `false` | Upgrade every node ([Upgrading to 0.4.0](#upgrading-to-040)) |
+| `ERR unknown command 'EVAL'` from some connections | Controllers older than 0.4.0 behind the same load balancer, or `Resp.Scripting.Enabled` `false` | Upgrade every controller ([Upgrading to 0.4.0](#upgrading-to-040)) |
 | Clients get `BUSY` | A long script in Memory mode, or more scripts at once than `MaxConcurrent` allows | [Lua scripts](#lua-scripts) |
 | `FLUSHDB` or `FLUSHALL` answers `ERR 40P01: deadlock detected` | Other clients wrote several keys of the database at once, or it has a search index; the flush was run four times and lost each time. Nothing was flushed | Send it again, or pause the writers first |
-| PostgreSQL `too many clients` | Nodes × `Database.MaxPoolSize` exceeds `max_connections` | Lower the pool size or raise `max_connections` |
+| PostgreSQL `too many clients` | Controllers × `Database.MaxPoolSize` exceeds `max_connections` | Lower the pool size or raise `max_connections` |
 
 ---
 
@@ -642,7 +801,7 @@ stopped and started, while the stack scales from 2 to 3 nodes, and during `rolli
 
 PepperX has no authentication of its own: it is backend infrastructure meant to sit behind a service
 that does its own access control. [PepperX.Warden](WARDEN.md) is that service when you want one from this
-repository: `docker/compose.warden.yaml` authenticates and authorizes every request on every protocol, and its nodes
+repository: `docker/compose.warden.yaml` authenticates and authorizes every request on every protocol, and its controllers
 publish no port. In the plain Docker stack:
 
 - Only Switchboard publishes ports. Put authentication there (API keys or JWT validation on the
@@ -650,6 +809,8 @@ publish no port. In the plain Docker stack:
 - Change Switchboard's `AdminToken` and `SecretEncryptionKey` in `switchboard/sb.json`, the PostgreSQL
   passwords (in `compose.yaml`, `config/node.json`, `postgres-init/`, and `sb.json`), and Grafana's
   admin password. The committed values are public.
+- Change the cluster key (`PEPPERX_STORAGE_CLUSTER_KEY` in `docker/.env`). Whoever has it can read and delete all data on the
+  storage nodes. Let only controllers reach port 8010 ([STORAGE.md](STORAGE.md#threat-model)).
 - Trust only your load balancers' addresses in `TrustedProxies`.
 
 See [Security](../README.md#security).

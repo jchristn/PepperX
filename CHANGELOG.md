@@ -4,6 +4,60 @@ All notable changes to PepperX are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Durable mode gets a storage backend of its own. Objects are kept on **storage nodes**, as copies or with erasure coding, instead of as
+files in one directory that every server shares. A disk or a machine can fail without losing data, and the server processes, now called
+**controllers**, need no shared file system. A single server still works without any storage node beside it. `docs/STORAGE.md` describes it all.
+
+**Upgrading needs an offline conversion.** Servers with this change do not start on data of 0.4.0 or earlier. See the upgrade notes.
+
+### Upgrade notes
+
+- **Convert the data.** Stop every node, wait a minute, and run `dotnet PepperX.Server.dll convert-storage`. It copies every extent from the old
+  `.pxe` files to the storage nodes, with their default protection policy, and checks each one. It can be stopped and run again, `--verify-only` changes nothing,
+  and the old files stay until `--delete-old-files`. There has to be room for both. The steps, also for the Docker stack, are in
+  `docs/OPERATIONS.md`, "Converting the storage of 0.4.0 or earlier".
+- **Copy the database and the extent volume before that.** Migrations run at the first start, and there is no downgrade.
+- **Decide on storage nodes.** More than one server needs separate storage nodes (`jchristn77/pepperx-storage`), `Storage.Distributed.Seeds`, and a cluster key. One
+  server keeps the data itself in `./data/storage`, as a single copy, and can move to separate storage nodes later without copying.
+- **`Storage.Driver` `Disk` is refused**, with a message that names the command. Set it to `Distributed`, which is the default now, or remove it.
+  `Storage.Disk.RootDirectory` (`PEPPERX_STORAGE_ROOT`) only tells the conversion where the old files are.
+- **The Docker stack has changed.** `docker/compose.yaml` has three controllers and six storage nodes, and no volume `extent-data`. A single Durable node
+  has its own file, `docker/compose.single.yaml`. Change `PEPPERX_STORAGE_CLUSTER_KEY` before you keep anything in it.
+- **Free space means something else.** The capacity figures in `GET /v1.0/admin/stats`, the metrics, and analytics are what clients can store after copies or
+  parity. The space of the disks is in fields of its own. `DiskTotalBytes` and `DiskFreeBytes` in analytics are one series for the cluster, not one for each node.
+- Memory mode has nothing to convert.
+
+### Added
+
+- **Storage nodes**, a process and an image of their own. Each keeps shards on one or more volumes, flushes them before it answers, and checks all of them
+  regularly. Requests from controllers are signed with a cluster key, which can be changed without a failed request, and can use TLS. `docs/STORAGE_NODE_API.md`
+  describes the protocol.
+- **Protection policies**: two or more copies, or erasure coding with 2 to 16 data and 1 to 4 parity shards, across hosts, racks, or zones. One is the default, and
+  containers can have their own. `Reprotect` rewrites stored objects after a change. A container marked `Volatile` may be kept in RAM by storage nodes that do so; no other data ever is.
+- **Repair without an operator.** A read that meets a damaged or missing shard goes on with another one. Damaged shards are replaced, and the shards of a storage node that stays away for
+  10 minutes are rebuilt on others. Repair pauses while more than half of the storage nodes are down.
+- **Storage administration** over REST, WebSockets, and MCP, and in the SDKs: storage nodes, volumes, policies, jobs, drains, retiring, rebalance plans, a health answer in plain words, and one
+  list of all processes (`GET /v1.0/admin/cluster`). What would lose data needs `confirmDataLoss`.
+- **Files without a database record** are counted and listed. Nothing deletes them but an operator's purge.
+- **Cluster and Storage pages in the dashboard**, in six languages: health, storage nodes, volumes, policies, jobs, rebalancing, and the protection of each container.
+- **Policies for tenants** in PepperX.Warden: a system administrator publishes policies, and tenants choose among them for their containers.
+- **Metrics, Grafana dashboards, and alerts** for storage nodes, repair, and protection.
+- `convert-storage`, as above.
+
+### Changed
+
+- An object whose data cannot be read at the moment is `503 StorageUnavailable`, never `404`. Over S3 it is `503 ServiceUnavailable`.
+- Every read checks the CRC32C of what it returns. Large reads of a single node from the page cache were 17 to 19% slower than before in a short check. 1 MiB writes were
+  faster. `docs/STORAGE.md`, "Performance checks", has the results, including the targets that were missed.
+- Backups write their export to the storage nodes. `ExportLocation` is `backups/<backup id>`.
+- Documents say controller for a server process. The API, the settings, and the database table still say node.
+
+### Removed
+
+- The shared extent directory of Durable mode. Only `convert-storage` reads it.
+
 ## [0.4.0] - 2026-12-18
 
 PepperX 0.4.0 adds **Lua scripting and functions** (`EVAL`, `EVALSHA`, `SCRIPT`, `FCALL`, `FUNCTION`) over RESP, in

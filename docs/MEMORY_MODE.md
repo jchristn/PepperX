@@ -1,7 +1,7 @@
 # PepperX Memory mode
 
 Memory mode runs a single PepperX node that keeps every container, object, and data-type value in
-process memory. It needs no PostgreSQL and no extent volume, it enforces a memory limit with Redis's
+process memory. It needs no PostgreSQL, no storage nodes, and no data volume, it enforces a memory limit with Redis's
 eviction policies, and it serves the same five protocols (REST, S3, WebSockets, MCP, and RESP) as a
 Durable node.
 
@@ -41,8 +41,8 @@ This document covers PepperX v0.4.0, which is alpha software.
 | | Durable mode | Memory mode |
 |---|---|---|
 | Metadata | PostgreSQL | Process memory |
-| Payloads | Extent files on disk | Process memory |
-| Nodes | Any number, sharing one database and one extent volume | One |
+| Payloads | Files on [storage nodes](STORAGE.md), or on the disk of a single node | Process memory |
+| Nodes | Any number of controllers and storage nodes, sharing one database | One |
 | Survives a restart | Yes | No |
 | Memory limit and eviction | None; capacity is disk and PostgreSQL | `Storage.Memory.MaxMemoryBytes` with Redis's eight policies |
 | Expiry clock | PostgreSQL's clock, swept by the expiry sweeper | The node's UTC clock, lazy checks plus an active sampler |
@@ -73,7 +73,7 @@ Use Memory mode when:
 
 Use Durable mode when:
 
-- the data has to survive a restart, a crash, or a lost database (extent files can rebuild it);
+- the data has to survive a restart, a crash, or a lost database (the stored files can rebuild it);
 - you need more than one node, or backups;
 - values are large (gigabytes per object) or the total is larger than memory.
 
@@ -89,13 +89,13 @@ The mode is the pair `Storage.Driver` and `Database.Type` (decision D1 in [`arch
 | `Storage.Driver` | `Database.Type` | Mode |
 |---|---|---|
 | `Memory` | `Memory` | Memory |
-| `Disk` | `Postgresql` | Durable |
+| `Distributed` | `Postgresql` | Durable |
 | any other pair | | Refused at startup |
 
 A mixed pair stops the node before it opens a port. It prints one line and exits with code 2:
 
 ```
-PepperX cannot start: Storage.Driver is Memory but Database.Type is Postgresql: set both to Memory for Memory mode, or Storage.Driver to Disk and Database.Type to Postgresql for Durable mode (or set PEPPERX_MODE to Memory or Durable).
+PepperX cannot start: Storage.Driver is Memory but Database.Type is Postgresql: set both to Memory for Memory mode, or Storage.Driver to Distributed and Database.Type to Postgresql for Durable mode (or set PEPPERX_MODE to Memory or Durable).
 ```
 
 Because both fields must change together, editing one field cannot switch a Durable node to Memory
@@ -198,7 +198,7 @@ The other blocks every node reads (`Storage.MaxStructuredWriteBytes`, `Storage.M
 `Storage.MaxJsonDocumentBytes`, and the `Resp` data-type settings) apply in Memory mode too; see
 [`DATA_TYPES.md`](DATA_TYPES.md) and [`RESP_API.md`](RESP_API.md). Durable-only settings
 (`Storage.StructuredSnapshotDelaySeconds`, `Storage.PendingExtentTimeoutSeconds`,
-`Storage.VectorExactScanThreshold`, `Backups.*`, `Storage.Disk`, and `Database` connection fields)
+`Storage.VectorExactScanThreshold`, `Backups.*`, `Storage.Distributed`, `Storage.Disk`, and `Database` connection fields)
 are accepted and ignored.
 
 ---

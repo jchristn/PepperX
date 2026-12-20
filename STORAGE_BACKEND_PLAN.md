@@ -117,9 +117,9 @@ Version numbers are not changed by any item. A release item proposes a version a
 | ST18 | Warden | ST16, ST25 | M | In progress |
 | ST19 | Security: transport, cluster key, TLS | ST2 | M | Done on branch |
 | ST20 | Benchmarks | ST6, ST7, ST9 | L | Done on branch |
-| ST21 | Compose, documentation, and rollout | all others | M | Not started |
-| ST22 | In-process storage node and the Memory backend | ST2, ST6, ST26 | L | In progress |
-| ST23 | Retire the legacy Disk driver | ST14, ST22 | M | In progress |
+| ST21 | Compose, documentation, and rollout | all others | M | In progress |
+| ST22 | In-process storage node and the Memory backend | ST2, ST6, ST26 | L | Done on branch |
+| ST23 | Retire the legacy Disk driver | ST14, ST22 | M | Done on branch |
 | ST24 | Managing and observing two node types | ST3, ST15, ST16, ST25, ST26 | L | In progress |
 | ST25 | UX design pass | ST0 | M | In progress |
 | ST26 | DX design pass | ST0 | M | Done on branch |
@@ -1184,17 +1184,17 @@ Log:
 
 ### ST21. Compose, documentation, and rollout
 
-Status: Not started · Depends on: all others · Size: M
+Status: In progress · Depends on: all others · Size: M
 
 - [ ] ST21.1 Compose files per [Deployment shapes](#deployment-shapes): `compose.yaml` becomes the scale-out shape,
       `compose.single.yaml` is added, `compose.memory.yaml` changes only inside the image; healthchecks and
       `depends_on` per the repository requirements; `update.*` and `factory/reset.*` take the new stacks.
 - [ ] ST21.6 Terminology: "controller" and "storage node" across `README.md`, `docs/`, dashboards (all six languages),
       and Docker Hub pages; code identifiers and the `nodes` table keep their names.
-- [ ] ST21.2 `docs/STORAGE.md` (architecture, policies, operations, failure handling, sizing); updates to
+- [x] ST21.2 `docs/STORAGE.md` (architecture, policies, operations, failure handling, sizing); updates to
       `HIGH_AVAILABILITY.md`, `OPERATIONS.md`, `BACKUPS.md`, `README.md`, both `DOCKERHUB_README.md` files, storage image
       Docker Hub page.
-- [ ] ST21.3 CHANGELOG entries; upgrade notes, with the offline conversion.
+- [x] ST21.3 CHANGELOG entries; upgrade notes, with the offline conversion.
 - [ ] ST21.4 [HUMAN] The maintainer says when to release, and as which version.
 - [ ] ST21.5 Simulated user session per `SIMULATED_USER_TESTING.md` on the Distributed stack.
 
@@ -1203,11 +1203,17 @@ node.
 
 Log:
 
-- (none yet)
+- 2026-12-19 (Claude): ST21.2 and ST21.3: docs/STORAGE.md, docs/STORAGE_NODE_API.md, and docs/DOCKERHUB_STORAGE_README.md are new;
+  HIGH_AVAILABILITY, OPERATIONS, ARCHITECTURE, BACKUPS, MEMORY_MODE, README, both Docker Hub pages, and CHANGELOG ([Unreleased], no version) are
+  updated. Examples run: upgrade of a 0.4.0 stack, backup and rebuild, refusals of the conversion, growing from one node, killing storage nodes,
+  repair, drain, retire, key rotation, every example of the storage node API, the quick start of the storage node image. Not run: TLS setup,
+  replacing a disk with Initialize, executing a rebalance, a confirmed purge, the docker run examples of controllers, copies of compose volumes. The
+  Docker Hub pages still name tag v0.4.0, which has the old format; they need the tag of the release (ST21.4). Documents say controller and storage
+  node; "node" stays where the API, settings, and Memory mode say it.
 
 ### ST22. In-process storage node and the Memory backend
 
-Status: In progress · Depends on: ST2, ST6, ST26 · Size: L
+Status: Done on branch · Depends on: ST2, ST6, ST26 · Size: L
 
 - [x] ST22.1 `IStorageNodeClient` with HTTP and in-process implementations; the driver uses only the interface.
 - [x] ST22.2 `InProcessStorageNode` setting; the controller hosts `PepperX.StorageNode.Core` and registers it in the
@@ -1216,7 +1222,7 @@ Status: In progress · Depends on: ST2, ST6, ST26 · Size: L
       `MemoryExtentStorageDriver` with the in-process Memory storage node (D14). Readers that hold a payload after a
       delete keep working: today's Memory driver relies on garbage collection for that, so the storage node must hold
       the bytes until the last reader closes.~~ Memory mode keeps its store and shows it as one in-process storage node.
-- [ ] ST22.4 Single node to scale-out: start a `pepperx-storage` container on the in-process volume with the same
+- [x] ST22.4 Single node to scale-out: start a `pepperx-storage` container on the in-process volume with the same
       `StorageNodeId`, switch the controller from `InProcessStorageNode` to `Seeds`; documented and tested.
 - [x] ST22.5 `Volatile` containers and the policy guard (D13).
 - [x] ST22.6 The storage, object, and RESP suites against both in-process shapes; H-P7 and H-P8 measured.
@@ -1232,14 +1238,16 @@ Log:
 - 2026-12-19 (Claude): Every Durable suite runs on an in-process storage node, as the test server does, and Memory mode keeps its own store, so H-P8
   has nothing to compare. H-P7 is in ST20. Tested in StorageCluster/Grow: pepperx-storage on the volumes of the in-process storage node keeps its
   ID, two more join, and what was stored is read without copying. Open: the documentation of that (ST22.4).
+- 2026-12-19 (Claude): ST22.4: docs/STORAGE.md, "From one node to separate storage nodes", run as written: no data copied, then the policy raised to
+  three copies.
 
 ### ST23. Retire the legacy Disk driver
 
-Status: In progress · Depends on: ST14, ST22 · Size: M
+Status: Done on branch · Depends on: ST14, ST22 · Size: M
 
 - [x] ST23.1 [HUMAN] Confirm when the legacy Disk driver is removed: in the same work (maintainer, 2026-12-19).
 - [x] ST23.2 Startup refuses a database that still holds legacy Disk extents, naming the ST14 tool.
-- [ ] ST23.3 (code done, documents open) Remove `DiskExtentStorageDriver`, the `StorageDriverTypeEnum.Disk` writers, the shared `extent-data`
+- [x] ST23.3 (code done, documents open) Remove `DiskExtentStorageDriver`, the `StorageDriverTypeEnum.Disk` writers, the shared `extent-data`
       volume, and the shared-volume sections of `HIGH_AVAILABILITY.md`.
 
 Acceptance: no code path writes `.pxe` files from a controller.
@@ -1248,6 +1256,8 @@ Log:
 
 - 2026-12-19 (Claude): The driver moved to the tests, where it makes files for the conversion suite. Open: the extent-data volume in Compose and
   HIGH_AVAILABILITY.md (ST21).
+- 2026-12-19 (Claude): ST23.3: documents done. HIGH_AVAILABILITY, OPERATIONS, and ARCHITECTURE describe no shared volume any more, except where they
+  tell how to convert.
 
 ### ST24. Managing and observing two node types
 
@@ -1368,9 +1378,9 @@ Deployment modes this plan draws or changes: Memory (controller with in-process 
 - [x] ST29.2 Draw the target block diagrams for every mode this plan changes in `design/storage/ARCHITECTURE.md`, before
       the UX and DX design passes close, so both reviews work from them.
 - [x] ST29.3 Add flow diagrams for a replicated write, an erasure-coded write, a degraded read, repair after a storage node is lost, and moving from single node to scale-out; and a table of every component, which mode runs it, and how it scales.
-- [ ] ST29.4 When an item lands, move what it built from the target diagrams into `docs/ARCHITECTURE.md`, redraw every
+- [x] ST29.4 When an item lands, move what it built from the target diagrams into `docs/ARCHITECTURE.md`, redraw every
       mode it changed, and remove what no longer exists. The document never describes something that is not built.
-- [ ] ST29.5 `README.md` has an Architecture section that explains the deployment modes in a few paragraphs, shows the
+- [x] ST29.5 `README.md` has an Architecture section that explains the deployment modes in a few paragraphs, shows the
       default mode's diagram, and links to `docs/ARCHITECTURE.md`; `docs/README.md` lists it; both
       `DOCKERHUB_README.md` files link to it by its GitHub URL. Updated whenever ST29.4 changes a mode.
 - [ ] ST29.6 The DX validation reviewer checks each diagram against the shipped compose files and settings: every
@@ -1382,6 +1392,8 @@ introduced and linked from the README.
 Log:
 
 - 2026-12-19 (Claude): docs/ARCHITECTURE.md, design/storage/ARCHITECTURE.md. The target diagrams move into docs when the rest is done.
+- 2026-12-19 (Claude): ST29.4 and ST29.5: docs/ARCHITECTURE.md draws every mode as built; README has an Architecture section with the diagram of the
+  default stack; docs/README and the Docker Hub pages link to it. The Mermaid blocks were not rendered. ST29.6 waits for the compose files.
 
 ## Rollout
 

@@ -1,0 +1,706 @@
+# PepperX storage
+
+How PepperX keeps the bytes of your objects in Durable mode: where they are written, how many disks and machines may fail, what
+PepperX repairs by itself, and what an operator does. Memory mode keeps everything in RAM and is described in
+[MEMORY_MODE.md](MEMORY_MODE.md).
+
+Two kinds of process are involved. A **controller** (`pepperx-server`) serves clients, decides where data goes, and
+repairs it. A **storage node** (`pepperx-storage`) holds the bytes on its own disks. A small installation runs one controller with a
+storage node inside its process. A larger one runs several of each, and either can be added without the other. PostgreSQL
+holds the metadata, the members of structured values, and the record of where every piece of data is.
+
+## Contents
+
+- [Terms](#terms)
+- [Architecture](#architecture)
+- [How data is written, read, and deleted](#how-data-is-written-read-and-deleted)
+- [Protection policies](#protection-policies)
+- [Setting up](#setting-up)
+- [From one node to separate storage nodes](#from-one-node-to-separate-storage-nodes)
+- [Health](#health)
+- [When something fails](#when-something-fails)
+- [Operations](#operations)
+- [Integrity checks](#integrity-checks)
+- [Files without a database record](#files-without-a-database-record)
+- [Sizing](#sizing)
+- [Threat model](#threat-model)
+- [Rotating the cluster key](#rotating-the-cluster-key)
+- [Performance checks](#performance-checks)
+- [Settings](#settings)
+- [Converting data of earlier versions](#converting-data-of-earlier-versions)
+- [See also](#see-also)
+
+---
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| Controller | A `pepperx-server` process. The API and the `nodes` table call it a node, and its ID starts with `nod_` |
+| Storage node | A `pepperx-storage` process, or the one inside a controller. Its ID starts with `stn_` |
+| Volume | One directory of a storage node, normally one disk. Its ID starts with `vol_` |
+| Extent | The immutable stored form of one object version, or of one snapshot of a structured value |
+| Shard | One file on a volume: a complete copy of an extent, or one data or parity piece of it |
+| Protection policy | How many copies, or which erasure coding, and what the shards may not share |
+| Failure domain | The zone, rack, and host of a storage node |
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TB
+    clients["Clients: REST, S3, RESP, WebSockets, MCP"]
+    lb["Load balancer"]
+    subgraph tier["Controllers"]
+        c1["controller 1"]
+        c2["controller 2"]
+    end
+    pg[("PostgreSQL<br/>metadata, shard locations, policies, jobs")]
+    subgraph za["zone a"]
+        s1["storage node 1<br/>own disks"]
+    end
+    subgraph zb["zone b"]
+        s2["storage node 2<br/>own disks"]
+    end
+    subgraph zc["zone c"]
+        s3["storage node 3<br/>own disks"]
+    end
+    clients --> lb
+    lb --> c1
+    lb --> c2
+    c1 --> pg
+    c2 --> pg
+    tier -->|"HTTP 8010, signed"| za
+    tier -->|"HTTP 8010, signed"| zb
+    tier -->|"HTTP 8010, signed"| zc
+```
+
+Controllers talk to every storage node directly. Storage nodes never talk to each other, to a controller, or to PostgreSQL: they
+answer requests and look after their own disks. No volume is shared, so no network file system is needed.
+
+| Shape | Controllers | Storage nodes | What survives |
+|---|---|---|---|
+| Durable, single node | 1 | 1, inside the controller | A restart. The default policy keeps one copy, so losing the disk loses the objects on it |
+| Durable, scale-out | 1 or more | 1 or more separate ones, 3 for the default policy | With three copies, the loss of any storage node, and reads go on after the loss of two |
+| [Memory](MEMORY_MODE.md) | 1 | None to run. The API shows the process as one Memory storage node | Nothing: a restart empties it |
+
+`Storage.Distributed.Seeds` decides between the first two. While it is empty, the controller runs a storage node in its own
+process. Once it names storage nodes, the controller uses those.
+
+Other things that PepperX stores follow the same path as objects: the manifests from which a database can be rebuilt, backup exports, and the
+uploaded parts of multipart uploads. They are protected by the default policy.
+
+### On a volume
+
+```text
+/data/volume1/
+  volume.json                                the label: which storage node and volume this is
+  .lock                                      held by the one process that uses the volume
+  shards/5b/ext_mz1k9x0b_R4tYw8NcJ2s.0.1.pxs extent, index, generation
+  tmp/                                       writes in progress; emptied at every start
+```
+
+A shard file describes itself. It has the header of the object, a CRC32C for each chunk, and SHA-256 digests, so data can be checked and the
+database can be rebuilt from the files alone.
+
+---
+
+## How data is written, read, and deleted
+
+**A write** goes to several storage nodes at once, as the bytes arrive. The controller first records in PostgreSQL where the shards will be. Each
+storage node writes a temporary file, moves it into place, flushes the file and its directory to disk, and only then answers. When
+enough shards are on disk (`MinWriteShards` of the policy), one database transaction makes the object visible, and the client
+gets its answer. Shards that did not make it are added by repair afterwards. With too few, nothing becomes visible and the client gets
+`503 StorageUnavailable`. The controller holds one stripe of an object in memory at a time, whatever its size.
+
+**Placement** prefers volumes with more free space and never puts two shards of an extent into the same failure domain. A storage node that
+failed to answer a moment ago is chosen last.
+
+**A read** of a replicated object takes one copy, from the storage node that has been answering fastest. If it does not
+answer, or a checksum is wrong, the controller continues with another copy, in the middle of the stream if necessary, and
+queues a repair of the bad one. With erasure coding it reads the data shards and calculates missing ones from parity.
+
+**A delete** removes the object for every client when its transaction commits. The files follow a little later, after readers that may still
+hold them are done. A storage node that is down at that time gets its deletes when it returns.
+
+An object whose shards cannot be read now is a `503`, never a `404`, on every protocol. Over S3 that is `503 ServiceUnavailable`, which the AWS
+SDKs retry.
+
+---
+
+## Protection policies
+
+A policy belongs to a container, or is the default for every container that has none of its own. One policy always exists, `pol_default`, named
+`default`. PepperX creates it at the first start: with one copy if the controller runs its own storage node, and with three copies if it has
+separate ones.
+
+| | Replication, 3 copies | Erasure coding 4+2 |
+|---|---|---|
+| Disk space for 1 TB of objects | 3 TB | 1.5 TB |
+| Storage nodes needed, in different failure domains | 3 | 6 |
+| May be lost before data is | 2 | 2 |
+| Must be on disk before a write succeeds, by default | 2 | 5 |
+| Read with everything healthy | One storage node | Up to 4 storage nodes |
+| Read with one lost | Another copy | Calculated from the others |
+| Suits | Small or busy objects | Large objects that are read less often |
+
+With erasure coding, an object smaller than `SmallObjectReplicationBelowBytes` (1 MiB) is kept as copies, one more than there are parity shards. Coding
+it would save almost nothing and cost several requests for each read.
+
+`FailureDomainLevel` says what the shards of an extent may not share. `Host`, the default, survives the loss of machines but may put all copies into one
+zone. `Zone` survives the loss of a zone and needs as many zones as the policy has shards.
+
+### Choosing
+
+- With one or two storage nodes, only policies with at most that many copies can be satisfied. Two copies need both storage
+  nodes for every write, because `MinWriteShards` is then 2.
+- Three copies on three or more hosts suit most installations. Writes go on while one storage node is away.
+- For erasure coding, have more storage nodes than `DataShards + ParityShards`. Repair needs a place for the lost shard, and a write
+  needs `DataShards + 1` of them at least. With one parity shard that is all of them, so writes to exactly
+  `DataShards + 1` storage nodes stop as soon as one is down.
+
+### Creating and assigning
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/policies' -H 'Content-Type: application/json' \
+  -d '{"Name":"archive","Scheme":"ErasureCoding","DataShards":4,"ParityShards":2}'
+
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/reports/protection' -H 'Content-Type: application/json' \
+  -d '{"PolicyId":"pol_mz1kb03e_Jx6Vd9MqC1s","Reprotect":true}'
+```
+
+A policy that the storage nodes cannot satisfy is refused, with the numbers:
+
+```json
+{
+  "Error": "PolicyUnsatisfiable",
+  "Message": "Policy 'archive' needs 6 hosts, but only 3 are healthy and active. Add 3 storage nodes on other hosts, or choose a policy that needs at most 3.",
+  "StatusCode": 409,
+  "Context": { "PolicyName": "archive", "FailureDomainLevel": "Host", "RequiredDomains": 6, "AvailableDomains": 3 }
+}
+```
+
+A changed policy applies to new writes at once. Stored objects stay as they were written until something rewrites them, which is what `Reprotect` is for:
+it starts a job that rewrites every extent that does not match. Objects remain readable meanwhile. `OutdatedExtentCount` of the policy
+counts what is left. [REST_API.md](REST_API.md#protection-policies) has every field and its range.
+
+Behind PepperX.Warden, system administrators create the policies and publish them to all tenants or to some. A tenant then chooses among
+those for its own containers. `Volatile` and `Reprotect` stay with system administrators. See
+[Protection of a tenant's containers](WARDEN.md#protection-of-a-tenants-containers) and the
+[routes for publishing](WARDEN_REST_API.md#protection-policies).
+
+### Storage nodes that use RAM
+
+A separate storage node may keep its shards in memory (`Backend` `Memory`), which loses them at every restart. PepperX never puts
+data of a container there unless the container is marked `Volatile`. If a policy could only be met with such storage nodes, it is refused with
+`PolicyUnsatisfiable`. When you take the mark away, a job moves what was in RAM to disks.
+
+```bash
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/scratch/protection' -H 'Content-Type: application/json' -d '{"Volatile":true}'
+```
+
+---
+
+## Setting up
+
+Both shapes have a ready compose file: [`docker/compose.single.yaml`](../docker/compose.single.yaml) for one controller, and
+[`docker/compose.yaml`](../docker/compose.yaml) for three controllers and six storage nodes. The commands below show what such a file has to contain.
+
+### One node
+
+A controller needs its database settings and a disk, nothing else. It keeps its shards in `./data/storage`, which is
+`/app/data/storage` in the container image. `PEPPERX_STORAGE_VOLUMES` names other directories, with commas between them. Give it one directory
+per disk: PepperX does not know that two directories share one.
+
+```bash
+docker network create pepperx
+docker run -d --name controller --network pepperx -p 127.0.0.1:8000:8000 \
+  -v pepperx-storage:/app/data/storage \
+  -e PEPPERX_DB_HOSTNAME=postgres -e PEPPERX_DB_PASSWORD="$DB_PASSWORD" \
+  jchristn77/pepperx-server
+```
+
+Only one controller can run this way on a database. A second one does not start and asks for separate storage nodes.
+
+### Separate storage nodes
+
+Every storage node and every controller has the same cluster key. Each storage node gets its own disks and says where it is:
+
+```bash
+KEY=$(openssl rand -hex 32)      # once; the same value everywhere
+
+# On each storage host
+docker run -d --name storage-1 --network pepperx -v storage-1:/data/volume1 \
+  -e PEPPERX_STORAGE_NODE_CLUSTER_KEY="$KEY" \
+  -e PEPPERX_STORAGE_NODE_ZONE=a \
+  -e PEPPERX_STORAGE_NODE_HOST=host-a1 \
+  jchristn77/pepperx-storage
+
+# On each controller
+docker run -d --name controller-1 --network pepperx -p 127.0.0.1:8000:8000 \
+  -e PEPPERX_DB_HOSTNAME=postgres -e PEPPERX_DB_PASSWORD="$DB_PASSWORD" \
+  -e PEPPERX_STORAGE_SEEDS=storage-1,storage-2,storage-3 \
+  -e PEPPERX_STORAGE_CLUSTER_KEY="$KEY" \
+  jchristn77/pepperx-server
+
+curl 'http://127.0.0.1:8000/v1.0/admin/storage/health'
+```
+
+Set `PEPPERX_STORAGE_NODE_HOST` to the name of the physical machine. In a container, the default is the name of the container, and then two
+storage nodes on one machine look like two hosts and may get both copies of an object. The storage node warns at startup when the
+variable is missing in a container.
+
+A seed is `host`, `host:port`, or a URL with `http` or `https`. The default port is 8010. A name that resolves to several addresses adds each
+of them. Seeds are read again with every probe, so a storage node that gets a new address is found again by its name.
+
+### Volumes and their labels
+
+At its first start a storage node writes a label, `volume.json`, to each volume. The identity of the storage node is in the labels,
+so it keeps its ID when it moves to another machine with its disks. A lock file stops two processes from using one volume.
+
+If a storage node with several volumes finds one of them empty, it does not start, because the disk may just not be mounted. Mount
+it, or, if you replaced the disk, set `Initialize` to `true` for that path in the settings file. The new disk becomes a new volume, and the
+shards of the old one are rebuilt elsewhere. Set it back to `false` afterwards.
+
+A storage node with one volume cannot notice that. If its disk is not mounted, it starts as a new and empty storage node, and the old one
+goes `Down`. Mount the disk so that the configured path does not exist without it, for example by using a subdirectory of the mount
+point. A controller with its own storage node is safer here: it compares with the database and refuses to start.
+
+---
+
+## From one node to separate storage nodes
+
+A single node becomes a cluster without copying its data. The storage node inside the controller turns into a separate process on the same
+volume, and keeps its ID and its shards. Clients are cut off only between steps 1 and 3.
+
+1. **Stop the controller.** Its storage node lets go of the volume.
+2. **Start `pepperx-storage` on that volume**, and more storage nodes on other machines, all with the same new cluster key:
+
+   ```bash
+   docker stop controller
+   docker run -d --name storage-1 --network pepperx -v pepperx-storage:/data/volume1 \
+     -e PEPPERX_STORAGE_NODE_CLUSTER_KEY="$KEY" -e PEPPERX_STORAGE_NODE_HOST=host-a1 \
+     jchristn77/pepperx-storage
+   ```
+
+   Its log shows the ID that the controller had, and the shards that were there:
+
+   ```text
+   [StorageNode] stn_mz1k4c2a_Qh7Tn2LxV9d started with 1 volume(s): vol_mz1k4c7m_Wb3Kp8RtZ5f at /data/volume1
+   [StorageNode] inventory of 260533 shard(s) built in 412 ms
+   ```
+
+3. **Start the controller with `PEPPERX_STORAGE_SEEDS` and `PEPPERX_STORAGE_CLUSTER_KEY`.** Everything stored before is readable at once. Forgetting the
+   seeds does no harm: the volume is in use or the database knows about the separate storage nodes, and the controller refuses to start.
+4. **Raise the default policy.** It still keeps one copy, because PepperX does not change a policy by itself:
+
+   ```bash
+   curl -X PUT 'http://127.0.0.1:8000/v1.0/admin/storage/policies/pol_default' -H 'Content-Type: application/json' \
+     -d '{"Copies":3,"Reprotect":true}'
+   ```
+
+   `Reprotect` adds the missing copies of existing objects. Until that job is done they still have one copy. `MinWriteShards` moves to 2.
+5. **Add controllers** with the same database, seeds, and key, behind a [load balancer](HIGH_AVAILABILITY.md).
+
+The volume must be readable and writable for the user of the storage image, which runs unprivileged as the server image does. If you bind-mount a host directory
+instead of using a named volume, change its owner first.
+
+---
+
+## Health
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/admin/storage/health'
+```
+
+`Status` and `Summary` answer whether your data is safe. The summary is a sentence to act on, such as:
+
+```text
+All data is readable. 36 extents can lose no more shards. 1 of 4 storage nodes is down, and 38 extents are missing a shard.
+Repair starts at 2026-12-19T15:14:05Z.
+```
+
+| `Status` | Meaning | What to do |
+|---|---|---|
+| `Healthy` | Every extent has all the shards that its policy asks for | Nothing |
+| `Degraded` | Something is missing, and all data can still lose another shard | Bring the storage node back, or let repair run |
+| `AtRisk` | Some extents can lose no more shards | Postpone restarts and maintenance until repair is done |
+| `Unavailable` | Some extents cannot be read | Bring storage nodes back now. See `Extents.Lost` below |
+
+Data kept as one copy by policy counts as healthy, since that is what the policy asks for. `Extents.SingleCopy` counts it, and the summary says that
+losing its disk loses it.
+
+**Unavailable or lost.** `Extents.Unavailable` counts what cannot be read now. `Extents.Lost` and `LostBytes` are the part of it that no storage
+node can bring back: too few shards are left once retired storage nodes and volumes are left out. Restore those objects from a
+copy. The rest is readable again when its storage nodes return.
+
+**Capacity.** `GET /v1.0/admin/stats` and the `pepperx_storage_capacity_*` metrics show what clients can store: raw space divided
+by the overhead of the default policy. Nine terabytes of disks with three copies show as three. `Capacity` in the storage health has the same figures, as `Usable...`, and the space of the disks, as `Raw...`.
+Both count the active volumes of active storage nodes, without failed ones. The room on a volume that takes no new shards at the moment is not free. A container
+with another policy uses its own share of the raw space, so the usable number is exact only while the default policy rules.
+
+[TELEMETRY.md](TELEMETRY.md#distributed-storage-controllers) lists the metrics, the Grafana dashboards, and the alerts that the
+bundled stack has for storage.
+
+In the dashboard, **Storage** shows the same: one sentence on whether the data is safe, what repair is doing, the space left, and where the data lives. Its
+other tabs are for volumes, policies, jobs, and rebalancing. **Cluster** lists the controllers and storage nodes and is the place to drain or retire one.
+What can be done there can also be done with the API calls below, and the other way round.
+
+---
+
+## When something fails
+
+Every controller asks every storage node for its status every 5 seconds. A storage node that has not answered for 15 seconds is `Suspect`: nothing new is
+written to it. After 60 seconds it is `Down`. More than half of the controllers must agree, so one controller with a network problem cannot take the cluster
+apart.
+
+Ten minutes after that (`RepairDelaySeconds`), its shards are rebuilt on other storage nodes. The delay exists so that a reboot or an
+upgrade does not copy terabytes. If the storage node returns earlier, it is compared with the database, and only what it missed is written. If it returns later, the shards that were rebuilt
+meanwhile are deleted from it.
+
+| What fails | What clients notice | What PepperX does | What you do |
+|---|---|---|---|
+| One storage node, three copies | Reads and writes go on. Requests that were waiting for it take longer | Rebuilds its shards after the delay | Bring it back, or [retire](#retire-a-storage-node-that-is-lost) it |
+| Two of three storage nodes, three copies | Reads go on. Writes get `503` | Waits, see below | Bring one back |
+| One volume of several | Nothing | Marks it `Failed` and rebuilds its shards at once, without the delay | [Replace the disk](#replace-a-disk) |
+| A volume that gives errors | Nothing | Uses it read-only after a failed write. Drains it after `VolumeErrorLimit` (10) errors | Replace the disk |
+| A full volume | Nothing while others have room. Then `503` for writes | Writes elsewhere. `ReservedBytes` (1 GiB) always stays free | Add storage nodes or volumes |
+| A damaged shard | Nothing. The read goes on with another shard | Writes a good copy | Watch the volume for more errors |
+| The disk of a single node | Its objects are gone | Nothing: there was one copy | Restore from a copy of the volume |
+| A controller | Nothing behind a load balancer | Another controller takes over its jobs | Restart it |
+| PostgreSQL | All requests fail until it is back. Storage nodes keep their files | Reconnects | Run PostgreSQL with its own high availability |
+
+**Automatic repair pauses while more than half of the storage nodes are down.** Then the network or the power is the likelier cause than dead
+machines, and copying everything to the rest would fill their disks. The log and `Repair.PausedReason` say so:
+
+```text
+2 of 3 storage nodes are down. Repair continues when at least half of them answer, or the lost ones are retired.
+```
+
+Repair itself is limited to `RepairBytesPerSecond` (100 MiB/s) for each controller, starts with the extents that have the fewest spare shards, and tries again until
+it succeeds. Any controller does the work. `RunBackgroundJobs` `false` excludes a controller from it, but at least one has to have it on.
+
+`Repair.BlockedReason` in the storage health says when repair cannot go on by itself: `PolicyUnsatisfiable` (too few failure domains are left),
+`InsufficientStorage`, or `SourceUnavailable` (too few good shards are readable now). Repair keeps trying, with longer and longer pauses: at most 5 minutes for
+`PolicyUnsatisfiable` and an hour for the others. A new storage node therefore gets its shards soon after it joins. If you cannot add one, choose a policy
+that the remaining storage nodes can satisfy, or lower the one in use, with `Reprotect`. That takes over the extents that repair was stuck on.
+
+---
+
+## Operations
+
+The commands below ask one controller, which may be any of them. Work that takes time answers `202` with a job. Read the job until its `State` is
+`Completed`:
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/admin/storage/jobs/job_mz1k9x0b_R4tYw8NcJ2s'
+```
+
+### Add a storage node or a volume
+
+Start the storage node with the cluster key. If its name is not covered by a seed yet, add it to `Seeds`. Seeds can change on a
+running controller, but **a settings change over the API reaches only the controller that received it**, so send it to each one, and change the
+environment or the settings file too if those set the value:
+
+```bash
+curl -X PUT 'http://127.0.0.1:8000/v1.0/admin/settings' -H 'Content-Type: application/json' \
+  -d '{"DistributedSeeds":["storage-1","storage-2","storage-3","storage-4"]}'
+```
+
+To add a disk to a storage node, add its path to `Volumes` and restart the storage node.
+
+New objects go to the emptier volumes more often. Existing ones stay where they are until you rebalance.
+
+### Rebalance
+
+A plan works out which shards to move and moves nothing. Look at the fill levels before and after, then execute it:
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/rebalance/plans'
+curl 'http://127.0.0.1:8000/v1.0/admin/storage/rebalance/plans/rbp_mz1kc5ta_Gm2Xs6FvE8h'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/rebalance/plans/rbp_mz1kc5ta_Gm2Xs6FvE8h/execute'
+```
+
+A running plan can be paused, resumed, and cancelled. It gives way to repairs, drains, and re-protection.
+
+### Restart or upgrade storage nodes
+
+Restart one at a time, and wait until it is `Healthy` again before the next. A restart that is shorter than `RepairDelaySeconds` copies nothing except
+what was written meanwhile. If the health is `AtRisk`, wait for repair first. Controllers and storage nodes need not have the same version: their
+[protocol](STORAGE_NODE_API.md#protocol-versions) may differ by one minor version.
+
+### Take a storage node or a disk out of use
+
+Drain it, wait for the job, then retire it. Draining moves its shards to others first, so the data is never short of a copy:
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/nodes/stn_mz1k4c2a_Qh7Tn2LxV9d/drain'
+curl 'http://127.0.0.1:8000/v1.0/admin/storage/jobs/job_mz1k9x0b_R4tYw8NcJ2s'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/nodes/stn_mz1k4c2a_Qh7Tn2LxV9d/retire'
+```
+
+**A drain can show `Progress` 100 and still be `Running` for up to about a minute.** Every shard is in its new place by then, and the old files are deleted last,
+because a reader may still hold them. Stop the process only when the storage node is `Drained` or, after the last command, `Retired`.
+
+A drain that would leave too few failure domains for a policy in use is refused with `409 PolicyUnsatisfiable`: with three copies on three storage nodes, none of
+them can be drained. Add one first. `undrain` takes it back into use. The same three actions exist for a single
+volume, under `/v1.0/admin/storage/volumes/{id}`.
+
+### Retire a storage node that is lost
+
+A machine that will not come back can be retired while it is `Down`. If all its shards have been rebuilt, the call succeeds. Otherwise it tells you what you would give up:
+
+```json
+{
+  "Error": "DataLossConfirmationRequired",
+  "Message": "Storage node 'stn_mz1k4c2a_Qh7Tn2LxV9d' holds 38 shard(s) that are not rebuilt elsewhere, and 0 extent(s) would be lost. Bring it back or wait for repair, or repeat with ?confirmDataLoss=true to give them up.",
+  "StatusCode": 409,
+  "Context": { "UnrebuiltShards": 38, "LostExtents": 0, "LostBytes": 0 }
+}
+```
+
+`LostExtents` is the number that matters. At 0, every object can still be read and rebuilt from other shards, and retiring with `?confirmDataLoss=true` only starts the repair
+earlier. Above 0, those objects have no other complete set of shards. Retiring is for good: the ID is never accepted again. To use the machine
+again, empty its volumes, and it joins as a new storage node.
+
+### Replace a disk
+
+1. Stop the storage node, replace the disk, and mount the new one at the same path.
+2. Set `Initialize` to `true` for that path in the settings file of the storage node, and start it. The path becomes a new volume. The old
+   one is `Failed`, and its shards are rebuilt at once.
+3. Set `Initialize` back to `false`.
+4. When repair is done, retire the old volume:
+
+   ```bash
+   curl 'http://127.0.0.1:8000/v1.0/admin/storage/volumes?health=Failed'
+   curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/volumes/vol_mz1k4c7m_Wb3Kp8RtZ5f/retire'
+   ```
+
+If the disk still works well enough to be read, drain the volume first. For a storage node with one volume, replacing the disk makes a
+new storage node: skip steps 2 and 3, and retire the old storage node instead of the volume.
+
+### Back up and rebuild
+
+Copies protect against broken disks, not against deleted or overwritten objects. [Backups](BACKUPS.md) and [versions](VERSIONING.md) do that, and they live on the same
+storage nodes as the objects. For the loss of everything, dump PostgreSQL as well and copy the volumes to another place.
+
+If the database is lost, PepperX rebuilds it from the shards. See
+[OPERATIONS.md](OPERATIONS.md#rebuild-metadata-from-storage).
+
+---
+
+## Integrity checks
+
+Disks sometimes return wrong bytes without an error. Every storage node therefore reads each of its volumes completely once in a week
+(`Scrub.IntervalHours`, 168), at 50 MiB/s at most for each volume (`Scrub.BytesPerSecond`), and checks every checksum. Reads check the
+bytes that they return as well.
+
+A storage node does this by itself. There is no job to start or to schedule, and it does not appear among the storage jobs. What it finds is in its
+status, from where controllers record it and queue a repair from a good shard. The health shows `Scrub.OldestCompletedUtc`, which is absent
+until every volume has been read once, and `Scrub.UnresolvedFindings`.
+
+At 50 MiB/s a volume with 8 TB of shards takes about two days. Raise the limit if a volume needs longer than the interval.
+
+---
+
+## Files without a database record
+
+After a crash, or when an older copy of the database is restored, a storage node can hold shards that no database row names. **PepperX never
+deletes such a file by itself.** In the second case they may be the only copies of your newest objects. It counts them in the storage health
+(`OrphanShards`, `OrphanBytes`) and lists them once they are older than a day:
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/admin/storage/orphans?maxResults=10'
+```
+
+If you have restored the database, run a repair of the metadata first. It brings the objects back that the files belong to:
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/rehydrate' -H 'Content-Type: application/json' -d '{"Mode":"Repair"}'
+```
+
+What is left then can be purged. Without `Confirm` the answer says how many files and bytes it would delete. With it, they are gone for good:
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/storage/orphans/purge' -H 'Content-Type: application/json' \
+  -d '{"OlderThanHours":48,"Confirm":true}'
+```
+
+---
+
+## Sizing
+
+**Disks.** Multiply the size of your objects by the overhead of their policy: 3 for three copies, 1.5 for 4+2, 1 for a single copy. Add the
+noncurrent versions you keep and the objects that only backups still hold. Leave room for a repair: after the loss of one of `n` storage nodes,
+the others have to take its shards, so keep more than `1/n` of the space free. A cluster of exactly as many storage nodes as the policy has
+shards has nowhere to rebuild a lost one and waits until it returns, so one more is worth its price.
+
+**Small objects** cost more than their bytes. A shard file has about 1 KB of header and checksums beside the data, more with much metadata, and each
+shard is a row in PostgreSQL. A million objects with three copies are three million files and rows.
+
+**Storage nodes.** Each write waits for a flush to disk, so use SSDs with power-loss protection if latency matters. The network of a controller carries a write once for each
+copy. Use one volume per disk and no RAID underneath: PepperX replaces a lost disk by itself and spreads its work over all others.
+
+**Repair time** follows from `RepairBytesPerSecond`. Three controllers at 100 MiB/s each rebuild a lost terabyte in about an hour, if disks and
+network allow it. Raise it if losing a second disk in that time worries you, and lower it if repair slows your clients down.
+
+**Memory.** A controller needs a few stripes for each request under way, independent of the size of objects. A storage node keeps a list of its
+shards in memory and is otherwise small.
+
+---
+
+## Threat model
+
+What protects what, and what nothing protects.
+
+| Attacker or accident | Protection | What remains |
+|---|---|---|
+| Somebody on the storage network without the key | Every request needs an HMAC-SHA256 signature with the cluster key. Without one, only the liveness route answers | They can read the traffic, unless it uses TLS |
+| Somebody who records requests | Dates, nonces, and the ID of the storage node are signed. Old requests expire after 5 minutes, and a write or delete cannot be repeated | A recorded read can be repeated until it expires |
+| Somebody who changes traffic | With TLS, nothing can be changed. The method, path, query, and JSON bodies are signed in any case | Without TLS, the bytes of a shard on its way are not protected against a deliberate change. Checksums find accidents only |
+| Somebody who has the cluster key | Nothing. The key allows every operation on every shard | Keep the key out of images and logs, and [rotate](#rotating-the-cluster-key) it |
+| Somebody with access to a disk | PepperX does not encrypt shards | Use encrypted disks or file systems. Wipe or destroy disks that you replace |
+| Somebody who reaches a controller | **A controller has no authentication.** Its ports allow everything, including the storage routes above and `GET /v1.0/admin/settings/raw`, which shows the cluster key | Keep controllers on a private network, behind your application or [PepperX.Warden](WARDEN.md) |
+| A failing disk or bit rot | Checksums on every read and in the weekly check, then repair | With one copy there is nothing to repair from |
+| An operator's mistake | Retiring with data on it, and purging files, must be confirmed | A confirmed action cannot be undone |
+
+Three rules follow. Only controllers may reach port 8010: put storage nodes on a network of their own and do not publish the port. Use a key from `openssl rand -hex 32`, and a
+different one for each cluster. Synchronize the clocks of all machines, because requests with a date more than 5 minutes off are refused.
+
+### TLS between controllers and storage nodes
+
+Give each storage node a certificate in a PFX file, and write the seeds as `https` URLs. The certificate must be valid for the host
+name in the seed. With a private certificate authority, name its PEM file on the controllers:
+
+| Process | Setting | Variable |
+|---|---|---|
+| Storage node | `Rest.Ssl` `true` | `PEPPERX_STORAGE_NODE_SSL` |
+| Storage node | `Rest.PfxCertificateFile`, `Rest.PfxCertificatePassword` | `PEPPERX_STORAGE_NODE_PFX_CERTIFICATE_FILE`, `PEPPERX_STORAGE_NODE_PFX_CERTIFICATE_PASSWORD` |
+| Controller | `Storage.Distributed.Seeds`, such as `https://storage-1:8010` | `PEPPERX_STORAGE_SEEDS` |
+| Controller | `Storage.Distributed.CaCertificateFile` | `PEPPERX_STORAGE_CA_CERTIFICATE_FILE` |
+
+Certificates are not checked for revocation. The health check of the storage image uses plain HTTP, so replace it when you turn TLS on.
+
+---
+
+## Rotating the cluster key
+
+A controller signs with one key. A storage node accepts two, `ClusterKey` and `PreviousClusterKey`, so the key can be changed
+without a failed request. Storage nodes go first.
+
+1. Make a key with `openssl rand -hex 32`.
+2. On each storage node, set `PEPPERX_STORAGE_NODE_CLUSTER_KEY` to the new key and `PEPPERX_STORAGE_NODE_PREVIOUS_CLUSTER_KEY` to the old one. Restart
+   them one at a time, and wait until each is `Healthy`.
+3. On each controller, set `PEPPERX_STORAGE_CLUSTER_KEY` to the new key and restart it, one at a time.
+4. Check that every storage node is asked with the new key only. `Previous` means that a controller still uses the old one:
+
+   ```bash
+   curl 'http://127.0.0.1:8000/v1.0/admin/storage/nodes'      # "ClusterKeyMatch": "Current" on each
+   ```
+
+5. Remove `PEPPERX_STORAGE_NODE_PREVIOUS_CLUSTER_KEY` and restart the storage nodes again, one at a time.
+
+A controller with a wrong key does not stop. It logs the refusal, treats the storage nodes as unavailable, and shows why in their `LastError`:
+
+```text
+The signature does not match. Check that Storage.Distributed.ClusterKey on the controller equals Auth.ClusterKey here.
+```
+
+If a key has leaked, do the same without waiting between the steps, and look in the logs of the storage nodes for requests that you cannot explain.
+
+---
+
+## Performance checks
+
+Before the storage backend was built, its plan set targets. A short check (`bench/storage-check`, 70 seconds in all, run twice) compared them with the code. It
+ran on one Mac with one SSD, with all storage nodes and PostgreSQL on that disk. The numbers show how the drivers compare on that machine. They do not predict what your
+hardware does.
+
+| Target | Result | Verdict |
+|---|---|---|
+| 1 MiB writes with copies are as fast as the old driver on a shared NFS volume | There was no NFS volume to test with | Not measured |
+| The slowest 1% of 1 KiB writes, with three copies, take at most 1.5 times as long as with the old driver on a local SSD | 231 to 270 ms against 44 to 47 ms | **Missed.** The three storage nodes shared one disk, where their flushes wait for each other. Separate machines were not tested |
+| Erasure coding 4+2 encodes at 2 GB/s or more on one core | 14.8 and 16.8 GiB/s | Met |
+| With one storage node down, the slowest 1% of reads take at most 1.2 times as long | 4.4 to 5.0 ms against 4.5 to 4.8 ms, with one of four stopped | Met |
+| Repair reaches at least 80% of its limit | 20.1 and 20.2 MiB/s at a limit of 20 | Met |
+| A 10 GiB upload needs less than 64 MiB more memory in the controller | 1 MiB of managed memory more, during 1 GiB | Met for 1 GiB. The check did not write 10 GiB |
+| A single node is within 5% of the old driver | 1 MiB writes 9% and 40% faster, 1 KiB writes 3% and 7% faster. The slowest 1% vary too much between runs to say. Reads from the page cache 17 to 19% slower (21 against 26 GiB/s) | **Missed for reads**, because each chunk's checksum is now verified. Writes met it |
+| Memory mode is within 2% of before | Memory mode keeps its own store and did not change | Nothing to compare |
+
+In one of the two runs a single 1 KiB write took about 30 seconds and then succeeded. It did not happen again in 35 more starts. The likely cause is a statement that PostgreSQL never received, behind the
+port forwarding of Docker on the Mac. Such a delay is now logged as a warning.
+
+---
+
+## Settings
+
+Controllers read `Storage.Distributed` from `pepperx.json`, and the variables override the file. Variables with a number must have a valid one: a bad value stops the process. The
+column "Live" says whether [`PUT /v1.0/admin/settings`](REST_API.md#put-v10adminsettings) changes the value without a restart, on the controller that
+receives it.
+
+| Setting | Default | Range | Live | Variable |
+|---|---|---|:---:|---|
+| `Seeds` | empty | Names, `host:port`, or URLs | Between two lists that are not empty | `PEPPERX_STORAGE_SEEDS` |
+| `ClusterKey` | empty | 32 to 512 printable ASCII characters without spaces. Required with seeds | no | `PEPPERX_STORAGE_CLUSTER_KEY` |
+| `CaCertificateFile` | none | A PEM file, trusted in addition to the system's | no | `PEPPERX_STORAGE_CA_CERTIFICATE_FILE` |
+| `WriteTimeoutMs` | 30000 | 1000 to 600000 | yes | `PEPPERX_STORAGE_WRITE_TIMEOUT_MS` |
+| `HedgeAfterMs` | 0, off | 0 to 10000 | yes | `PEPPERX_STORAGE_HEDGE_AFTER_MS` |
+| `StorageNodeHealthIntervalSeconds` | 5 | 1 to 60 | yes | `PEPPERX_STORAGE_HEALTH_INTERVAL_SECONDS` |
+| `StorageNodeSuspectAfterSeconds` | 15 | 5 to 600 | yes | `PEPPERX_STORAGE_SUSPECT_AFTER_SECONDS` |
+| `StorageNodeDownAfterSeconds` | 60 | 10 to 3600, more than the one above | yes | `PEPPERX_STORAGE_DOWN_AFTER_SECONDS` |
+| `RepairDelaySeconds` | 600 | 0 to 86400 | yes | `PEPPERX_STORAGE_REPAIR_DELAY_SECONDS` |
+| `RepairConcurrency` | 4 | 1 to 256 | yes | `PEPPERX_STORAGE_REPAIR_CONCURRENCY` |
+| `RepairBytesPerSecond` | 104857600 | 1048576 to 10737418240 | yes | `PEPPERX_STORAGE_REPAIR_BYTES_PER_SECOND` |
+| `OrphanGraceSeconds` | 86400 | 3600 to 2592000 | yes | `PEPPERX_STORAGE_ORPHAN_GRACE_SECONDS` |
+| `RebalanceTolerancePercent` | 10 | 1 to 50 | yes | `PEPPERX_STORAGE_REBALANCE_TOLERANCE_PERCENT` |
+| `VolumeErrorLimit` | 10 | 1 to 10000 | yes | `PEPPERX_STORAGE_VOLUME_ERROR_LIMIT` |
+| `RunBackgroundJobs` | `true` | | yes | `PEPPERX_STORAGE_RUN_BACKGROUND_JOBS` |
+| `InProcessStorageNode.StorageNodeId` | from the label | | no | `PEPPERX_STORAGE_IN_PROCESS_STORAGE_NODE_ID` |
+| `InProcessStorageNode.Volumes` | `./data/storage` | 1 to 64 | no | `PEPPERX_STORAGE_VOLUMES` (paths) |
+| `InProcessStorageNode.Volumes[].Initialize` | `false` | [See above](#volumes-and-their-labels) | no | `PEPPERX_STORAGE_INITIALIZE_VOLUMES` (paths) |
+| `InProcessStorageNode.Scrub.IntervalHours`, `.BytesPerSecond` | 168, 52428800 | 1 to 8760, 1048576 to 10737418240 | yes | none |
+
+`HedgeAfterMs` helps when one slow storage node delays reads of copies: if the first has not answered after that many milliseconds, a second is asked as well, and the faster one wins.
+It costs extra requests, so it is off.
+
+A storage node reads `pepperx-storage.json`, or the file that `PEPPERX_STORAGE_NODE_SETTINGS_FILE` names, and writes one with defaults if there is none. It has no
+settings API. Change the file or the variables and restart it.
+
+| Setting | Default | Range | Variable, after `PEPPERX_STORAGE_NODE_` |
+|---|---|---|---|
+| `StorageNodeId` | from the label | | `ID` |
+| `Rest.Hostname`, `Rest.Port` | `*`, 8010 | | `HOSTNAME`, `PORT` |
+| `Rest.Ssl`, `.PfxCertificateFile`, `.PfxCertificatePassword` | `false` | | `SSL`, `PFX_CERTIFICATE_FILE`, `PFX_CERTIFICATE_PASSWORD` |
+| `Rest.MaxConcurrentRequests` | 256 | 1 to 65536 | `MAX_CONCURRENT_REQUESTS` |
+| `Auth.ClusterKey`, `Auth.PreviousClusterKey` | none; the first is required | 32 to 512 characters | `CLUSTER_KEY`, `PREVIOUS_CLUSTER_KEY` |
+| `Auth.ClockSkewSeconds` | 300 | 30 to 3600 | `CLOCK_SKEW_SECONDS` |
+| `FailureDomain.Zone`, `.Rack`, `.Host` | `default`, `default`, the host name | 1 to 64 characters | `ZONE`, `RACK`, `HOST` |
+| `Backend` | `Disk` | `Disk`, `Memory` | `BACKEND` |
+| `Volumes[].Path` | `./data/storage`; `/data/volume1` in the image | 1 to 64 | `VOLUMES` (paths) |
+| `Volumes[].ReservedBytes` | 1073741824 | 0 to 1099511627776 | `RESERVED_BYTES` (for all) |
+| `Volumes[].Initialize` | `false` | | `INITIALIZE_VOLUMES` (paths) |
+| `Memory.MaxMemoryBytes` | 0: 75% of the memory that the process may use | 0, or 16777216 to 1099511627776 | `MEMORY_MAX_BYTES` |
+| `Scrub.IntervalHours` | 168 | 1 to 8760 | `SCRUB_INTERVAL_HOURS` |
+| `Scrub.BytesPerSecond` | 52428800 | 1048576 to 10737418240 | `SCRUB_BYTES_PER_SECOND` |
+| `Telemetry.Enabled`, `.OtlpEndpoint`, `.OtlpProtocol` | `false`, `http://127.0.0.1:4317`, `grpc` | | `TELEMETRY_ENABLED`, `TELEMETRY_OTLP_ENDPOINT`, `TELEMETRY_OTLP_PROTOCOL` |
+
+The process ends with code 2 when its settings or volumes cannot be used, and 1 after another fatal error. It prints the reason after
+`PepperX storage node cannot start:`.
+
+---
+
+## Converting data of earlier versions
+
+Up to 0.4.0, Durable nodes shared one directory of `.pxe` files, the `Disk` driver. This version does not read that directory. A command converts the files while all controllers are
+stopped, and the old files stay until you delete them. [OPERATIONS.md](OPERATIONS.md#converting-the-storage-of-040-or-earlier) has the steps.
+
+---
+
+## See also
+
+- [REST_API.md](REST_API.md#storage): every storage route of a controller
+- [STORAGE_NODE_API.md](STORAGE_NODE_API.md): the internal API of a storage node
+- [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md): controllers behind a load balancer
+- [TELEMETRY.md](TELEMETRY.md): metrics, dashboards, and alerts
+- [BACKUPS.md](BACKUPS.md): backups and restores

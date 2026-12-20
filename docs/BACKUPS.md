@@ -2,7 +2,7 @@
 
 A PepperX backup is a record in the metadata database that names every extent the backed-up objects
 were made of at one point in time. Taking a backup copies no payloads. While a backup exists, the
-extents it names are kept on disk even after their objects are deleted, replaced, expired, or flushed,
+extents it names are kept on the storage nodes even after their objects are deleted, replaced, expired, or flushed,
 so the backup can be restored byte for byte later.
 
 Backups are a Durable-mode feature. A Memory-mode node refuses them (see [Memory mode](#memory-mode)).
@@ -36,17 +36,17 @@ This document covers PepperX v0.4.0, which is alpha software. The design is deci
 ## What a backup protects against
 
 A backup recovers from mistakes: a deleted container, an overwritten or deleted key, a bad bulk
-update, a flushed database. It lives on the same extent volume and the same PostgreSQL database as the
-data it protects, so it does not protect against losing that volume or that database. For those,
-copy the volumes as described in [`docker/README.md`](../docker/README.md).
+update, a flushed database. It lives on the same storage nodes and in the same PostgreSQL database as the
+data it protects. Losing a disk or a machine is the concern of the [protection policy](STORAGE.md#protection-policies), not of a
+backup. To survive the loss of everything, copy the volumes as described in [OPERATIONS.md](OPERATIONS.md#backups).
 
 ---
 
 ## How it works
 
-Strings in PepperX are stored as immutable extent files, and structured values (hashes, lists, JSON
+Strings in PepperX are stored as immutable extents, which [storage nodes](STORAGE.md) keep as files, and structured values (hashes, lists, JSON
 documents, and the other types in [`DATA_TYPES.md`](DATA_TYPES.md)) live in PostgreSQL member tables
-with periodic snapshot extents on disk. A backup:
+with periodic snapshot extents. A backup:
 
 1. creates a record in the `backups` table in state `Creating`;
 2. in one statement, references the extent of every live string in scope;
@@ -54,7 +54,8 @@ with periodic snapshot extents on disk. A backup:
    value's current version, or writes a new snapshot first and references that;
 4. writes a metadata export (each object's key, labels, tags, metadata object, content type, expiry,
    and extent, and for a string its user metadata, content headers, checksum, and part layout)
-   through the storage driver to `.backups/<backup id>.json` on the extent volume. A key
+   to an extent of its own on the storage nodes, under the default protection policy. The backup's `ExportLocation` is
+   `backups/<backup id>`. A key
    that is valid UTF-8 is written as `Key`; any other key as `"Key": null` plus `KeyBase64`, its bytes
    in base64, so a restore (including `rehydrate --from-backup`) recreates binary keys exactly;
 5. moves the record to `Completed`.
@@ -70,7 +71,7 @@ Whether an extent is referenced is computed when it matters, with indexed `EXIST
 `backup_extents` and against rows restored from it. No reference count is stored, so nothing can drift
 after a crash.
 
-A restore creates new live objects that point at the same extent files. Restoring copies no payloads
+A restore creates new live objects that point at the same extents. Restoring copies no payloads
 either.
 
 ---
@@ -182,7 +183,7 @@ answers `202` at once with the record in state `Creating`; read it to follow `Pr
 | `Error` | Why a `Failed` backup failed |
 
 A backup of a missing container is `404`. A backup that fails releases its references and keeps its
-record in state `Failed` so the error can be read. If the node taking a backup dies, the janitor marks
+record in state `Failed` so the error can be read. If the controller taking a backup dies, the janitor marks
 the backup `Failed` once it has made no progress for `Backups.StaleCreatingSeconds`.
 
 ---
@@ -299,11 +300,12 @@ event.
 
 ## Restoring into a fresh database
 
-The export on the extent volume holds everything a restore needs beyond the files themselves. If the
-database is lost or replaced by an older copy, a backup can still be restored as long as the extent
-volume survives.
+The export on the storage nodes holds everything a restore needs beyond the files themselves. If the
+database is lost or replaced by an older copy, a backup can still be restored as long as the storage nodes
+have the data.
 
-From the command line, with the node's settings file:
+From the command line, with the controller's settings file. If the controller keeps the data itself, stop it first, because it has its volume
+locked:
 
 ```bash
 dotnet PepperX.Server.dll rehydrate --from-backup bkp_01JNIGHTLY
@@ -325,7 +327,7 @@ curl -X POST http://127.0.0.1:8000/v1.0/admin/rehydrate \
 
 The response is the restore result above instead of a rehydration report.
 
-`rehydrate --mode Rebuild` (rebuilding the database from extent files alone) restores live objects
+`rehydrate --mode Rebuild` (rebuilding the database from the storage nodes alone) restores live objects
 only. It does not bring back objects whose extents are `Retained`; use `--from-backup` for those.
 Keys deleted shortly before the database was lost can come back, because their files may still have been there. After a large
 `FLUSHDB` that can be all of its keys: see [Persistence and recovery](OPERATIONS.md#persistence-and-recovery).
@@ -413,7 +415,7 @@ The dashboard has a Backups page, and the C#, Python, and JavaScript SDKs have b
 |---|---|---|---|
 | `Backups.RetentionDays` | `0` | 0 to 36,500 | Days a new backup is kept, unless its request says otherwise. `0` keeps it until deleted. Set on each backup when it is created (its `ExpiresUtc`), so changing it does not affect existing backups. |
 | `Backups.MaxBackups` | `0` | 0 to 100,000 | Most completed backups kept; the oldest beyond it are deleted. `0` for no limit. |
-| `Backups.StaleCreatingSeconds` | `900` | 60 to 86,400 | A backup in `Creating` with no progress for this long is marked `Failed` (its node died). |
+| `Backups.StaleCreatingSeconds` | `900` | 60 to 86,400 | A backup in `Creating` with no progress for this long is marked `Failed` (its controller died). |
 | `Storage.PendingExtentTimeoutSeconds` | `3600` | 60 to 604,800 | How long a write intent may stay uncommitted before the janitor reclaims it and its file. Must be longer than any write can take. |
 
 Values outside a range are clamped. These settings are read from the settings file at startup.
@@ -430,7 +432,7 @@ exactly as `DELETE /v1.0/backups/{id}` does and publishes `BackupDeleted`.
 
 ## The janitor
 
-The janitor runs every `Cluster.JanitorIntervalSeconds` on each node. For backups and references it:
+The janitor runs every `Cluster.JanitorIntervalSeconds` on each controller. For backups and references it:
 
 - reclaims `Pending` rows older than `Storage.PendingExtentTimeoutSeconds` and their files (a write
   that committed has already consumed its intent, so it is never touched);
@@ -438,11 +440,11 @@ The janitor runs every `Cluster.JanitorIntervalSeconds` on each node. For backup
 - runs retention and fails stale `Creating` backups;
 - publishes the reference figures for the statistics and gauges.
 
-Once an hour it also lists extent files that no row names and that are older than an hour. These
-unreferenced files are logged at Warn and counted in the `pepperx.storage.unreferenced_files` and
-`pepperx.storage.unreferenced_bytes` gauges. They are never deleted, because the database may be an
-older copy that does not know them. `rehydrate --mode Verify` lists them, and `rehydrate --mode Repair` adopts
-them. This replaces the orphan-file deletion of earlier v0.2.0 builds.
+Once an hour it also lists extents that the database has shards of but no row for. They are logged at Warn and
+counted in the `pepperx.storage.unreferenced_files` and `pepperx.storage.unreferenced_bytes` gauges. `rehydrate --mode Verify` lists
+them, and `rehydrate --mode Repair` adopts them. Files on a storage node that the database does not know at all are counted apart, in
+`OrphanShards` of the storage health. PepperX deletes neither by itself, because the database may be an older copy:
+[STORAGE.md](STORAGE.md#files-without-a-database-record) says how to look at them and purge them.
 
 ---
 
@@ -459,7 +461,7 @@ them. This replaces the orphan-file deletion of earlier v0.2.0 builds.
 | `RetainedExtents`, `RetainedBytes` | Extents kept only because a backup or a restored object references them |
 | `PendingExtents` | Write intents not yet committed |
 | `SnapshotExtents` | Current structured-value snapshot extents |
-| `UnreferencedFiles`, `UnreferencedBytes` | Files no row names, as of the janitor's last pass |
+| `UnreferencedFiles`, `UnreferencedBytes` | Extents that no row names, and their bytes, as of the janitor's last pass |
 
 Metrics, exported when telemetry is on (see [`TELEMETRY.md`](TELEMETRY.md)):
 
@@ -470,7 +472,7 @@ Metrics, exported when telemetry is on (see [`TELEMETRY.md`](TELEMETRY.md)):
 | `pepperx.backup.bytes` | Counter (bytes), tagged `pepperx.operation` | Bytes captured or restored |
 | `pepperx.backup.count` | Gauge | Backups |
 | `pepperx.storage.retained_extents`, `pepperx.storage.retained_bytes` | Gauges | Retained extents and their bytes |
-| `pepperx.storage.unreferenced_files`, `pepperx.storage.unreferenced_bytes` | Gauges | Files no row names (reported, never deleted) |
+| `pepperx.storage.unreferenced_files`, `pepperx.storage.unreferenced_bytes` | Gauges | Extents that no row names (reported, never deleted) |
 
 The Grafana dashboards have a Backups row.
 
@@ -522,7 +524,7 @@ The WebSocket operations and MCP tools return the same error, `POST /v1.0/admin/
   expired, so it was not made live, and its file stays for the janitor and any backup that needs it.
 - **A storage-only rebuild does not recover `Retained` objects.** `rehydrate --mode Rebuild` rebuilds
   live objects only; use `rehydrate --from-backup` to bring back what a backup holds.
-- **Backups share the volume.** A backup and its data are on the same extent volume and in the same
+- **Backups share the storage.** A backup and its data are on the same storage nodes and in the same
   database; copy the volumes for disaster recovery.
 - **Durable mode only.** See [Memory mode](#memory-mode).
 
@@ -535,4 +537,5 @@ The WebSocket operations and MCP tools return the same error, `POST /v1.0/admin/
 - [`VERSIONING.md`](VERSIONING.md): object versioning, and its noncurrent versions and delete markers
 - [`MEMORY_MODE.md`](MEMORY_MODE.md): why Memory mode refuses backups
 - [`TELEMETRY.md`](TELEMETRY.md): metrics and dashboards
-- [`docker/README.md`](../docker/README.md): copying volumes for disaster recovery
+- [`STORAGE.md`](STORAGE.md): how extents are kept and protected
+- [`OPERATIONS.md`](OPERATIONS.md#backups): copying volumes for disaster recovery

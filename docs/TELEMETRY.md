@@ -464,7 +464,7 @@ values last published by the janitor and the backup service.
 | `pepperx_backup_bytes` | counter (bytes) | `pepperx_operation`; object bytes captured by a backup or restored from one |
 | `pepperx_backup_count` | gauge | none; backups |
 | `pepperx_storage_retained_extents` / `pepperx_storage_retained_bytes` | gauge | none; extents kept only because a backup or a restored object still references them |
-| `pepperx_storage_unreferenced_files` / `pepperx_storage_unreferenced_bytes` | gauge | none; extent files that no database row names. They are reported, never deleted |
+| `pepperx_storage_unreferenced_files` / `pepperx_storage_unreferenced_bytes` | gauge | none; extents that have shards in the database but belong to no object, backup, or upload. They are reported, never deleted. Files that the database does not know at all are in `GET /v1.0/admin/storage/orphans` |
 
 #### Query Engine (`pepperx_search_query*`, `pepperx_search_indexing`, `pepperx_search_indexes`)
 | Metric | Type | Labels |
@@ -827,7 +827,7 @@ A storage node whose protocol version a controller cannot speak counts as down, 
 | Memory used reaches the limit, then writes fail with `OOM` | The policy is `noeviction` (the default), so nothing is evicted. Raise `Storage.Memory.MaxMemoryBytes`, delete or expire keys, or choose an eviction policy. `pepperx_memory_oom_rejections` counts the refused writes, and the log carries a rate-limited warning. |
 | Low keyspace hit ratio with steady evictions | The working set is larger than the limit. Raise the limit, or use `allkeys-lfu` if a small set of keys gets most reads. |
 | `pepperx_snapshot_lag_seconds` keeps growing | The snapshot writer cannot keep up, or a node holding dirty values stopped (any node picks them up). Check `pepperx_snapshot_writes{pepperx_outcome="failed"}` and the snapshot lag warnings in the log. Until lag recovers, a rebuild from extent files would restore older structured values. Commands are not affected. |
-| `pepperx_storage_unreferenced_files` above zero | Extent files exist that no database row names, for example after restoring an older database dump over newer storage. They are never deleted. `rehydrate --mode Verify` lists them, and a rehydrate adopts them. |
+| `pepperx_storage_unreferenced_files` above zero | Extents have shards in the database but belong to no object, backup, or upload. They are never deleted. `rehydrate --mode Verify` lists them, and a rehydrate adopts them. |
 | `pepperx_storage_retained_bytes` keeps growing | Backups are keeping the extents of deleted or replaced objects. Delete backups you no longer need, or set `Backups.RetentionDays` or `Backups.MaxBackups`. |
 | Port already in use | The stack avoids the data-plane ports; if you changed node ports, re-check against the [ports table](#services-and-ports). Grafana is `3001`, not `3000`. |
 
