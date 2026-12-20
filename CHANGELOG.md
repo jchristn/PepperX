@@ -68,6 +68,11 @@ files in one directory that every server shares. A disk or a machine can fail wi
   1 MiB uploads 5 to 10%.
 - Documents say controller for a server process. The API, the settings, and the database table still say node.
 
+### Fixed
+
+- Snapshots of hashes, lists, sets, sorted sets, and streams could wait for each other for a database connection until every request that needed one timed out. It took a small
+  `Database.MaxPoolSize` or a pool that was nearly used up. The claims of the snapshot writer have connections of their own now.
+
 ### Removed
 
 - The shared extent directory of Durable mode. Only `convert-storage` reads it.

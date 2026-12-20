@@ -238,7 +238,9 @@ namespace Test.Shared.Suites
                         using (StructuredSnapshotWriter writer = DurableTestHelper.Writer(stack, 0)) await writer.WriteSnapshotAsync(h.Id, ct);
                         string path = PathOf(root, (await stack.Db.Extents.ReadByIdAsync(h.Id, ct))!.StorageLocation);
                         byte[] file = File.ReadAllBytes(path);
-                        file[file.Length - 40] ^= 0xFF;
+                        int at = file.AsSpan().IndexOf("value"u8);
+                        Check.True(at > 0, "the value is in the file");
+                        file[at] ^= 0xFF;
                         File.WriteAllBytes(path, file);
 
                         await DurableTestHelper.WithFreshDriverAsync(async fresh =>
@@ -347,6 +349,24 @@ namespace Test.Shared.Suites
                             Check.False(await writer.WriteSnapshotAsync(h.Id, ct), "writer skips a claimed value");
                             await held!.DisposeAsync();
                             Check.True(await writer.WriteSnapshotAsync(h.Id, ct), "written once released");
+                        }
+                    }),
+
+                    Case("T-DSN-29", "More snapshots at once than the pool has connections do not wait for each other", async (stack, root, ct) =>
+                    {
+                        ContainerResponse c = await DurableTestHelper.NewContainerAsync(stack, ct);
+                        using (StructuredSnapshotWriter writer = DurableTestHelper.Writer(stack, 3600))
+                        {
+                            writer.WriteConcurrency = 64;
+                            for (int i = 0; i < 64; i++)
+                            {
+                                Extent h = await DurableTestHelper.SeedAsync(stack.Db, c.Id, "h" + i, DurableTestHelper.Hash("a", "1"), ct);
+                                await writer.NotifyChangedAsync(h.Id, ct);
+                            }
+                            Stopwatch elapsed = Stopwatch.StartNew();
+                            Check.Equal(64, await writer.FlushAsync(ct), "written");
+                            Check.Equal(0L, writer.SnapshotsFailed, "no failures");
+                            Check.True(elapsed.Elapsed < TimeSpan.FromSeconds(10), "no wait for a connection: " + elapsed.Elapsed);
                         }
                     }),
 

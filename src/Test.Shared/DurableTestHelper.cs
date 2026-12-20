@@ -273,6 +273,24 @@ namespace Test.Shared
         }
 
         /// <summary>
+        /// Lose the rows of a container's extents, as a damaged database does. A plain delete would hand their files over for removal.
+        /// </summary>
+        /// <param name="driver">Driver.</param>
+        /// <param name="containerId">Container.</param>
+        /// <param name="noncurrentOnly">True to keep the current versions.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public static async Task LoseExtentRowsAsync(IMetadataDatabaseDriver driver, string containerId, bool noncurrentOnly, CancellationToken token)
+        {
+            string rows = "container_id = @p0" + (noncurrentOnly ? " AND state = 'Noncurrent'" : String.Empty);
+            string sql = "BEGIN; SET LOCAL session_replication_role = replica; ";
+            // Without triggers nothing cascades.
+            foreach (string table in new string[] { "extent_labels", "extent_tags", "extent_user_metadata", "extent_parts" })
+                sql += "DELETE FROM " + table + " WHERE extent_id IN (SELECT id FROM extents WHERE " + rows + "); ";
+            await ExecAsync(driver, sql + "DELETE FROM extents WHERE " + rows + "; COMMIT;", token, containerId).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Run a body over a fresh database, a fresh storage root, and a service stack on both, then drop them.
         /// Used where a case scans the whole database or storage (rehydration, stale pickup, orphans).
         /// </summary>

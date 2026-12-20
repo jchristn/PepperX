@@ -156,6 +156,7 @@ namespace PepperX.Core.Database.Postgresql
 
         private NpgsqlDataSource? _DataSource;
         private NpgsqlDataSource? _IntentSource;
+        private NpgsqlDataSource? _ClaimSource;
         private IContainerMethods? _Containers;
         private IExtentMethods? _Extents;
         private IReadLeaseMethods? _ReadLeases;
@@ -226,7 +227,11 @@ namespace PepperX.Core.Database.Postgresql
             _ClusterSettings = new PostgresqlClusterSettingsMethods(_DataSource, _Events);
             _Scripts = new PostgresqlScriptMethods(_DataSource);
             _Functions = new PostgresqlFunctionMethods(_DataSource);
-            _Structured = new PostgresqlStructuredValueMethods(_DataSource, Hashes, Lists, Sets, SortedSets, Streams);
+            // A snapshot claim holds its connection while the writer reads and records through the main pool.
+            NpgsqlConnectionStringBuilder claim = new NpgsqlConnectionStringBuilder(intent.ConnectionString);
+            claim.ApplicationName = intent.ApplicationName!.Substring(0, intent.ApplicationName.Length - "-intents".Length) + "-claims";
+            _ClaimSource = NpgsqlDataSource.Create(claim.ConnectionString);
+            _Structured = new PostgresqlStructuredValueMethods(_DataSource, _ClaimSource, Hashes, Lists, Sets, SortedSets, Streams);
             _Backups = new PostgresqlBackupMethods(_DataSource, _Structured);
 
 
@@ -281,6 +286,11 @@ namespace PepperX.Core.Database.Postgresql
                 await _IntentSource.DisposeAsync().ConfigureAwait(false);
                 _IntentSource = null;
             }
+            if (_ClaimSource != null)
+            {
+                await _ClaimSource.DisposeAsync().ConfigureAwait(false);
+                _ClaimSource = null;
+            }
             if (_ShardSource != null)
             {
                 await _ShardSource.DisposeAsync().ConfigureAwait(false);
@@ -303,6 +313,8 @@ namespace PepperX.Core.Database.Postgresql
             _DataSource = null;
             _IntentSource?.Dispose();
             _IntentSource = null;
+            _ClaimSource?.Dispose();
+            _ClaimSource = null;
             _ShardSource?.Dispose();
             _ShardSource = null;
             _ShardChangeSource?.Dispose();
@@ -321,6 +333,8 @@ namespace PepperX.Core.Database.Postgresql
             _DataSource = null;
             if (_IntentSource != null) await _IntentSource.DisposeAsync().ConfigureAwait(false);
             _IntentSource = null;
+            if (_ClaimSource != null) await _ClaimSource.DisposeAsync().ConfigureAwait(false);
+            _ClaimSource = null;
             if (_ShardSource != null) await _ShardSource.DisposeAsync().ConfigureAwait(false);
             _ShardSource = null;
             if (_ShardChangeSource != null) await _ShardChangeSource.DisposeAsync().ConfigureAwait(false);

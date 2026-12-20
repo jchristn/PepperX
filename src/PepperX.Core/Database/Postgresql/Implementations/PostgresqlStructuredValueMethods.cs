@@ -27,6 +27,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         private static readonly string _SnapshotLockNamespace = "pepperx/snapshot";
         private readonly NpgsqlDataSource _DataSource;
+        private readonly NpgsqlDataSource _ClaimSource;
         private readonly PostgresqlHashMethods _Hashes;
         private readonly PostgresqlListMethods _Lists;
         private readonly PostgresqlSetMethods _Sets;
@@ -43,15 +44,17 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// Instantiate structured value methods.
         /// </summary>
         /// <param name="dataSource">Data source.</param>
+        /// <param name="claimSource">Data source of the snapshot claims.</param>
         /// <param name="hashes">Hash row methods.</param>
         /// <param name="lists">List row methods.</param>
         /// <param name="sets">Set row methods.</param>
         /// <param name="sortedSets">Sorted-set row methods.</param>
         /// <param name="streams">Stream row methods.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public PostgresqlStructuredValueMethods(NpgsqlDataSource dataSource, PostgresqlHashMethods hashes, PostgresqlListMethods lists, PostgresqlSetMethods sets, PostgresqlSortedSetMethods sortedSets, PostgresqlStreamMethods streams)
+        public PostgresqlStructuredValueMethods(NpgsqlDataSource dataSource, NpgsqlDataSource claimSource, PostgresqlHashMethods hashes, PostgresqlListMethods lists, PostgresqlSetMethods sets, PostgresqlSortedSetMethods sortedSets, PostgresqlStreamMethods streams)
         {
             _DataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
+            _ClaimSource = claimSource ?? throw new ArgumentNullException(nameof(claimSource));
             _Hashes = hashes ?? throw new ArgumentNullException(nameof(hashes));
             _Lists = lists ?? throw new ArgumentNullException(nameof(lists));
             _Sets = sets ?? throw new ArgumentNullException(nameof(sets));
@@ -302,8 +305,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (String.IsNullOrEmpty(extentId)) throw new ArgumentNullException(nameof(extentId));
 
             // A transaction-scoped lock on a dedicated connection: released when the claim is disposed, and
-            // also if the connection breaks, so a crashed writer never strands a claim.
-            NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false);
+            // also if the connection breaks, so a crashed writer never strands a claim. The connection is not one of
+            // the main pool: who holds a claim waits for that pool, and claims that fill it would wait forever.
+            NpgsqlConnection connection = await _ClaimSource.OpenConnectionAsync(token).ConfigureAwait(false);
             NpgsqlTransaction? tx = null;
             try
             {

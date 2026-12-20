@@ -37,6 +37,7 @@ namespace Test.Shared.Suites
                 Case("DiskReturns", "Shards that were only in memory when the disk went are there when it returns", DiskReturnsAsync),
                 Case("Newer", "A newer file with the same ID is not replaced, and a damaged one is", NewerAsync),
                 Case("StopWhileBusy", "A stop in the middle of writes loses nothing that was confirmed", StopWhileBusyAsync),
+                Case("GivenUp", "Writers that are closed during a flush do not fail the flush of others", GivenUpAsync),
                 Case("Clean", "A clean stop leaves nothing to write back, and large shards do not use the journal", CleanAsync)
             });
         }
@@ -307,6 +308,32 @@ namespace Test.Shared.Suites
             {
                 Check.True(Read(volume, new ShardId("ext_small", 0, 1))?.AsSpan().SequenceEqual(small) == true, "the small shard");
                 Check.Equal(300000, Read(volume, new ShardId("ext_large", 0, 1))?.Length, "the large shard");
+            }
+        }
+
+        private static async Task GivenUpAsync(string root, CancellationToken ct)
+        {
+            using (DiskShardVolume volume = DiskShardVolume.Open(Path.Combine(root, "a"), 0, Label(), new JournalOptions { IsEnabled = false }))
+            {
+                byte[] body = RandomNumberGenerator.GetBytes(1000);
+                await Parallel.ForEachAsync(Enumerable.Range(0, 400), new ParallelOptions { MaxDegreeOfParallelism = 16, CancellationToken = ct }, async (i, token) =>
+                {
+                    if (i % 2 == 0)
+                    {
+                        await WriteAsync(volume, "ext_kept" + i, body, token).ConfigureAwait(false);
+                        return;
+                    }
+                    Task<ShardWriteResult> complete;
+                    await using (IShardWriter writer = volume.Create(new ShardHead { ExtentId = "ext_left" + i, ContainerId = "ctr_test", ShardIndex = 0, ShardCount = 3, ChunkBytes = 65536, PolicyId = "pol_test" }, false, _ => { }, _ => { }))
+                    {
+                        await writer.WriteChunkAsync(body, Crc32C.Compute(body), token).ConfigureAwait(false);
+                        complete = writer.CompleteAsync(StorageNodeHarness.TrailerOf(body), token);
+                        if (i % 4 == 1) await Task.Delay(i % 7, token).ConfigureAwait(false);
+                    }
+                    await complete.ConfigureAwait(false);
+                }).ConfigureAwait(false);
+                Check.Equal(0L, volume.ErrorCount, "errors: " + volume.HealthReason);
+                for (int i = 0; i < 400; i += 2) Check.True(Read(volume, new ShardId("ext_kept" + i, 0, 1))?.AsSpan().SequenceEqual(body) == true, "shard " + i);
             }
         }
 

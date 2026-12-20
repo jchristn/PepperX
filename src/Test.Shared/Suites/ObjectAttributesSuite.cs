@@ -570,7 +570,7 @@ namespace Test.Shared.Suites
                 await MultipartAsync(stack, container, "k", Full(ChecksumTypeEnum.FullObject, 0), ct);
                 await WriteAsync(stack, container, "s", "single", Meta("one", "1"), ct);
                 Container row = await RowAsync(stack, container, ct);
-                await DurableTestHelper.ExecAsync(stack.Db, "DELETE FROM extents WHERE container_id = @p0;", ct, row.Id);
+                await DurableTestHelper.LoseExtentRowsAsync(stack.Db, row.Id, false, ct);
                 await DurableTestHelper.ExecAsync(stack.Db, "DELETE FROM container_counters WHERE container_id = @p0;", ct, row.Id);
                 Check.Equal(0L, Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM extent_parts p JOIN extents e ON e.id = p.extent_id WHERE e.container_id = @p0;", ct, row.Id)), "child rows cascade with the extent");
 

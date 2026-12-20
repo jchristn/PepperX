@@ -35,6 +35,7 @@ namespace PepperX.StorageNode.Core.Volumes
         private JournalTicket? _Ticket = null;
         // The one that gave the ticket. The volume has another one when its disk was away meanwhile.
         private ShardJournal? _Journal = null;
+        private Task? _Flush = null;
         private bool _IsComplete = false;
         private bool _IsDisposed = false;
 
@@ -106,24 +107,8 @@ namespace PepperX.StorageNode.Core.Volumes
             _Published(new ShardInventoryEntry { ExtentId = _Head.ExtentId, ShardIndex = _Head.ShardIndex, Generation = _Head.Generation, VolumeId = _Volume.VolumeId, FileSizeBytes = _Offset, LastWriteUtc = DateTime.UtcNow });
             if (!_DeferFlush)
             {
-                SafeFileHandle file = _File!;
-                try
-                {
-                    long started = Stopwatch.GetTimestamp();
-                    JournalTicket? ticket = _Ticket;
-                    _Ticket = null;
-                    if (ticket == null || !await _Journal!.AppendAsync(ticket, _Whole!).ConfigureAwait(false))
-                        await _Volume.Flushes.FlushAsync(file, Path.GetDirectoryName(_Final)!).ConfigureAwait(false);
-                    StorageNodeTelemetry.FlushDuration.Record(Stopwatch.GetElapsedTime(started).TotalSeconds);
-                }
-                catch (IOException e)
-                {
-                    // The pages may be gone, and a second flush would not say so.
-                    _IsComplete = false;
-                    TryDelete(_Final);
-                    _Volume.CountError("A flush failed: " + e.Message, true);
-                    throw new StorageNodeException(StorageNodeErrorEnum.VolumeReadOnly, "Shard " + _Head.ToId() + " could not be flushed to volume " + _Volume.VolumeId + ": " + e.Message, e);
-                }
+                _Flush = FlushAsync(_File!);
+                await _Flush.ConfigureAwait(false);
             }
             return new ShardWriteResult { ExtentId = _Head.ExtentId, ShardIndex = _Head.ShardIndex, Generation = _Head.Generation, VolumeId = _Volume.VolumeId, BodySizeBytes = _Image.BodyLength, BodySha256 = Convert.ToHexStringLower(sha), ChunkCount = _Image.Crcs.Count, Flushed = !_DeferFlush };
         }
@@ -132,6 +117,21 @@ namespace PepperX.StorageNode.Core.Volumes
         {
             if (_IsDisposed) return ValueTask.CompletedTask;
             _IsDisposed = true;
+            // Who gave up on the write closes it while the flush runs. The file stays open until then, because a flush through it may answer for
+            // other writers too, and nobody waits for that, because the disk may hang.
+            if (_Flush != null && !_Flush.IsCompleted) _ = CloseAfterFlushAsync(_Flush);
+            else Close();
+            return ValueTask.CompletedTask;
+        }
+
+        private async Task CloseAfterFlushAsync(Task flush)
+        {
+            await flush.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            Close();
+        }
+
+        private void Close()
+        {
             _File?.Dispose();
             if (_Ticket != null) _Journal!.Cancel(_Ticket);
             if (_Held != null) ArrayPool<byte>.Shared.Return(_Held);
@@ -139,7 +139,27 @@ namespace PepperX.StorageNode.Core.Volumes
             _Image.Dispose();
             if (!_IsComplete) TryDelete(_Temp);
             _Ended(_IsComplete);
-            return ValueTask.CompletedTask;
+        }
+
+        private async Task FlushAsync(SafeFileHandle file)
+        {
+            try
+            {
+                long started = Stopwatch.GetTimestamp();
+                JournalTicket? ticket = _Ticket;
+                _Ticket = null;
+                if (ticket == null || !await _Journal!.AppendAsync(ticket, _Whole!).ConfigureAwait(false))
+                    await _Volume.Flushes.FlushAsync(file, Path.GetDirectoryName(_Final)!).ConfigureAwait(false);
+                StorageNodeTelemetry.FlushDuration.Record(Stopwatch.GetElapsedTime(started).TotalSeconds);
+            }
+            catch (IOException e)
+            {
+                // The pages may be gone, and a second flush would not say so.
+                _IsComplete = false;
+                TryDelete(_Final);
+                _Volume.CountError("A flush failed: " + e.Message, true);
+                throw new StorageNodeException(StorageNodeErrorEnum.VolumeReadOnly, "Shard " + _Head.ToId() + " could not be flushed to volume " + _Volume.VolumeId + ": " + e.Message, e);
+            }
         }
 
         private void Check(Action action)

@@ -39,7 +39,7 @@ namespace Test.Shared.Suites
                         string targetDb = await PostgresTestFixture.CreateDatabaseAsync(ct);
                         try
                         {
-                            ServiceStack stack = await ServiceStack.CreateAsync(source, root, DeleteCoordinationModeEnum.Cluster, "srcnode", ct);
+                            using ServiceStack stack = await ServiceStack.CreateAsync(source, root, DeleteCoordinationModeEnum.Cluster, "srcnode", ct);
                             string cA = await NewContainerAsync(stack, ct);
                             string cB = await NewContainerAsync(stack, ct);
                             // A container with a distinctive, non-default cache config to confirm a Rebuild
@@ -172,7 +172,7 @@ namespace Test.Shared.Suites
                         {
                             await using (IMetadataDatabaseDriver driver = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(dbName), null, ct))
                             {
-                                ServiceStack stack = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, "driftnode", ct);
+                                using ServiceStack stack = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, "driftnode", ct);
                                 string container = await NewContainerAsync(stack, ct);
                                 await Write(stack, container, "keep", "x", null, null, null, ct);
                                 await Write(stack, container, "orphan", "y", null, null, null, ct);

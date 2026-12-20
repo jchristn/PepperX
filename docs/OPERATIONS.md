@@ -144,7 +144,7 @@ Invalid settings stop the controller at startup with a line naming the field and
 | `Websocket.MaxMessageBytes` | 128 MiB | Largest WebSocket message |
 | `Websocket.MaxConcurrentRequests` | 32 | Requests of one WebSocket connection in progress at once, until their responses are sent. Beyond that the controller stops reading from the connection until one is finished. 1 to 10,000 |
 | `Mcp.MaxInlineBytes` | 8 MiB | Largest object an MCP tool returns inline |
-| `Database.MaxPoolSize` | 100 | PostgreSQL connections per controller, plus a quarter as many again in a separate pool for write intents (125 in all by default). Controllers × that total must fit within PostgreSQL's `max_connections` |
+| `Database.MaxPoolSize` | 100 | PostgreSQL connections per controller, plus up to a quarter as many again in each of four separate pools: write intents, snapshot claims, and two for shard records (at most 200 in all by default). Controllers × that total must fit within PostgreSQL's `max_connections` |
 | `Database.MaxAutoPrepare` | 256 | Statements each PostgreSQL connection keeps prepared once used twice, so PostgreSQL parses and plans them once. 0 to 1000. Connect controllers to PostgreSQL directly or through a pooler in session mode: PepperX uses `LISTEN` and session locks, which PgBouncer in transaction mode breaks whatever this is set to |
 
 ---
