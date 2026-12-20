@@ -79,6 +79,7 @@ namespace Test.Shared
                     ExtentFormatSuite.Build(),
                     DriverRegistrySuite.Build(),
                     StorageNodeSuite.Build(),
+                    ShardJournalSuite.Build(),
                     DistributedStorageSuite.Build(),
                     RepairSuite.Build(),
                     RebalanceSuite.Build(),

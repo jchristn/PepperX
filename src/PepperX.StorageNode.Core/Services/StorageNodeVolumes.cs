@@ -78,7 +78,7 @@ namespace PepperX.StorageNode.Core.Services
                     label!.Volumes = all;
                     try
                     {
-                        opened.Add(DiskShardVolume.Open(path, volume.ReservedBytes, label));
+                        opened.Add(DiskShardVolume.Open(path, volume.ReservedBytes, label, settings.Journal));
                     }
                     catch (Exception e) when (IsUnusable(e))
                     {

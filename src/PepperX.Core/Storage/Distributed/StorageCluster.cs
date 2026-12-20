@@ -412,7 +412,8 @@ namespace PepperX.Core.Storage.Distributed
                 Backend = StorageBackendEnum.Disk,
                 Volumes = settings.Volumes,
                 FailureDomain = settings.FailureDomain,
-                Scrub = settings.Scrub
+                Scrub = settings.Scrub,
+                SmallWriteJournal = settings.SmallWriteJournal
             };
             InProcessNode = new StorageNodeService(node, _Logging);
             _Direct.Add(new InProcessStorageNodeClient(InProcessNode));

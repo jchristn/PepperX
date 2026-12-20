@@ -63,6 +63,27 @@ namespace PepperX.StorageNode.Core.Settings
         public StorageScrubSettings Scrub { get; set; } = new StorageScrubSettings();
 
         /// <summary>
+        /// Whether small shards go through a journal on each volume, where the system can do that safely: Linux 5.8 or later with ext4, XFS, or Btrfs. Default true. A change takes effect at
+        /// the next start, which writes back whatever a journal still has.
+        /// </summary>
+        public bool SmallWriteJournal
+        {
+            get
+            {
+                return Journal.IsEnabled;
+            }
+            set
+            {
+                Journal.IsEnabled = value;
+            }
+        }
+
+        /// <summary>
+        /// More about the journal, for tests.
+        /// </summary>
+        internal PepperX.StorageNode.Core.Volumes.JournalOptions Journal { get; } = new PepperX.StorageNode.Core.Volumes.JournalOptions();
+
+        /// <summary>
         /// Telemetry.
         /// </summary>
         public StorageNodeTelemetrySettings Telemetry { get; set; } = new StorageNodeTelemetrySettings();

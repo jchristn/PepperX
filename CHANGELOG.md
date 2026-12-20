@@ -45,6 +45,8 @@ files in one directory that every server shares. A disk or a machine can fail wi
 - **Settings for the whole cluster.** `PUT /v1.0/admin/settings?scope=cluster` gives settings one value for every controller: they use it at once, and when they start or join later. The
   interval and the speed of scrubbing reach separate storage nodes as well. `GET /v1.0/admin/settings/cluster` shows who uses them, and `DELETE /v1.0/admin/settings/cluster/{name}` releases
   one. Until then one controller alone cannot change it (`409`). `LogMinimumSeverity` now applies without a restart.
+- **Faster small writes.** On Linux (ext4, XFS, Btrfs) storage nodes flush small shards through a journal, and on macOS one flush answers for all writes that wait. 1 KiB writes with three copies
+  were about 1.6 times as fast on Linux and 2 to 5 times on macOS in short checks. Nothing is confirmed before it is on the disk. `SmallWriteJournal` switches the journal off.
 - **Cluster and Storage pages in the dashboard**, in six languages: health, storage nodes, volumes, policies, jobs, rebalancing, and the protection of each container.
 - **Policies for tenants** in PepperX.Warden: a system administrator publishes policies, and tenants choose among them for their containers.
 - **Metrics, Grafana dashboards, and alerts** for storage nodes, repair, and protection.
@@ -58,6 +60,11 @@ files in one directory that every server shares. A disk or a machine can fail wi
 - Backups write their export to the storage nodes. `ExportLocation` is `backups/<backup id>`.
 - **Misspelled names are refused** with `400` in `PUT /v1.0/admin/settings` and the storage routes, instead of being ignored. A WebSocket message without `Operation` is also `400`;
   it used to be answered like `Health`.
+- **MCP listens on `127.0.0.1` by default**, not on `localhost`, which on macOS could be the IPv6 address only. A settings file that says `localhost` keeps it. `PEPPERX_MCP_HOSTNAME` sets it.
+- JSON in REST answers carries apostrophes and letters outside ASCII as they are, not as `\u0027`. Both forms mean the same to a JSON parser.
+- A controller or storage node logs a warning at the start for each name in its settings file that is not a setting, and for each number out of range, with the value that it uses instead.
+- Watson 8.1.1, which no longer closes a connection after a request body that was read as a stream. In short checks on one machine, 1 KiB uploads over REST were about 20% faster and
+  1 MiB uploads 5 to 10%.
 - Documents say controller for a server process. The API, the settings, and the database table still say node.
 
 ### Removed

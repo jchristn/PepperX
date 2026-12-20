@@ -62,6 +62,14 @@ namespace Test.Shared
             if (zone != null) settings.FailureDomain.Zone = zone;
             settings.Memory.MaxMemoryBytes = 64 * 1024 * 1024;
             settings.Volumes = new List<StorageVolumeSettings>();
+            if (Environment.GetEnvironmentVariable("PEPPERX_TEST_JOURNAL") == "0") settings.SmallWriteJournal = false;
+            if (Environment.GetEnvironmentVariable("PEPPERX_TEST_JOURNAL") == "1")
+            {
+                // Every suite with storage nodes can run with the journal, on every system.
+                settings.Journal.IsForced = true;
+                settings.Journal.StartAfter = 0;
+                settings.Journal.SegmentBytes = 1048576;
+            }
             for (int i = 0; i < volumes; i++) settings.Volumes.Add(new StorageVolumeSettings { Path = Path.Combine(root, "volume" + i), ReservedBytes = 0 });
             StorageNodeHarness harness = new StorageNodeHarness(settings, root, kind.StartsWith("Http", StringComparison.Ordinal));
             await harness.StartAsync(token).ConfigureAwait(false);

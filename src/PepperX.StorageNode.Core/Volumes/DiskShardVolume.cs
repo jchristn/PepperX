@@ -5,6 +5,7 @@ namespace PepperX.StorageNode.Core.Volumes
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.IO;
+    using System.Linq;
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
@@ -39,7 +40,19 @@ namespace PepperX.StorageNode.Core.Volumes
 
         public long ReservedBytes { get; }
 
+        /// <summary>
+        /// Journal for small shards, or null when the volume has none.
+        /// </summary>
+        internal ShardJournal? Journal => _Journal;
+
+        /// <summary>
+        /// Flushes files.
+        /// </summary>
+        internal FlushGroup Flushes { get; } = new FlushGroup();
+
         private const int _FlushParallelism = 16;
+        private readonly JournalOptions _JournalOptions;
+        private volatile ShardJournal? _Journal = null;
         private readonly string _Shards;
         private readonly string _Temp;
         private readonly FileStream _Lock;
@@ -51,8 +64,9 @@ namespace PepperX.StorageNode.Core.Volumes
         private readonly object _HealthLock = new object();
         private long _ErrorCount = 0;
 
-        private DiskShardVolume(string path, long reservedBytes, VolumeLabel label, FileStream held)
+        private DiskShardVolume(string path, long reservedBytes, VolumeLabel label, FileStream held, JournalOptions journal)
         {
+            _JournalOptions = journal;
             Path = path;
             Label = label;
             ReservedBytes = reservedBytes;
@@ -78,7 +92,7 @@ namespace PepperX.StorageNode.Core.Volumes
         /// Open a volume, and write its label when it is new or the node's volumes have changed.
         /// </summary>
         /// <exception cref="InvalidOperationException">Another process has the volume open.</exception>
-        internal static DiskShardVolume Open(string path, long reservedBytes, VolumeLabel label)
+        internal static DiskShardVolume Open(string path, long reservedBytes, VolumeLabel label, JournalOptions journal)
         {
             Directory.CreateDirectory(path);
             FileStream held;
@@ -90,13 +104,14 @@ namespace PepperX.StorageNode.Core.Volumes
             {
                 throw new InvalidOperationException("Volume '" + path + "' is in use by another process. One storage node, or one in-process controller, may open a volume at a time. (" + e.Message + ")", e);
             }
-            DiskShardVolume volume = new DiskShardVolume(path, reservedBytes, label, held);
+            DiskShardVolume volume = new DiskShardVolume(path, reservedBytes, label, held, journal);
             try
             {
                 volume.EnsureDirectory(volume._Shards);
                 volume.EnsureDirectory(volume._Temp);
                 foreach (string stale in Directory.EnumerateFiles(volume._Temp)) File.Delete(stale);
                 volume.SaveLabel(label);
+                volume.OpenJournal();
                 return volume;
             }
             catch (Exception)
@@ -104,6 +119,87 @@ namespace PepperX.StorageNode.Core.Volumes
                 held.Dispose();
                 throw;
             }
+        }
+
+        // What is in a journal is written back on every system, also where the volume will not have one from now on.
+        private void OpenJournal()
+        {
+            ShardJournal journal = new ShardJournal(this, _JournalOptions);
+            try
+            {
+                int recovered = journal.Recover();
+                if (recovered < 0) CountError("A part of the journal cannot be read. Shards of the last moments before the volume was closed may be missing.", false);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                CountError("The journal could not be written back: " + e.Message, true);
+                return;
+            }
+            if (_JournalOptions.IsForced || (_JournalOptions.IsEnabled && ShardJournal.IsSupported(Path))) _Journal = journal;
+        }
+
+        /// <summary>
+        /// Write shards from the journal to their files, and flush them.
+        /// </summary>
+        /// <param name="shards">Whole files by shard.</param>
+        /// <exception cref="IOException">One could not be written.</exception>
+        internal void WriteRecovered(Dictionary<ShardId, byte[]> shards)
+        {
+            foreach (string directory in shards.Keys.Select(id => System.IO.Path.GetDirectoryName(FileOf(id))!).Distinct()) EnsureDirectory(directory);
+            try
+            {
+                Parallel.ForEach(shards, new ParallelOptions { MaxDegreeOfParallelism = _FlushParallelism }, shard =>
+                {
+                    string path = FileOf(shard.Key);
+                    if (IsAnother(shard.Key, path, shard.Value)) return;
+                    string temp = System.IO.Path.Combine(_Temp, shard.Key + ".journal.tmp");
+                    using (SafeFileHandle file = File.OpenHandle(temp, FileMode.Create, FileAccess.Write))
+                    {
+                        RandomAccess.Write(file, shard.Value, 0);
+                        RandomAccess.FlushToDisk(file);
+                    }
+                    File.Move(temp, path, true);
+                });
+            }
+            catch (AggregateException e)
+            {
+                throw new IOException(e.InnerException!.Message, e.InnerException);
+            }
+            foreach (string directory in shards.Keys.Select(id => System.IO.Path.GetDirectoryName(FileOf(id))!).Distinct()) DirectorySync.Flush(directory);
+        }
+
+        // A whole shard with the same ID and other bytes was written after the one in the journal was deleted, and was flushed by itself.
+        private bool IsAnother(ShardId id, string path, byte[] image)
+        {
+            try
+            {
+                if (!File.Exists(path) || File.ReadAllBytes(path).AsSpan().SequenceEqual(image)) return false;
+                using (ShardContent? content = Open(id, _ => 0, _ => -1))
+                {
+                    if (content == null) return false;
+                    content.Body.CopyTo(Stream.Null);
+                    return true;
+                }
+            }
+            catch (Exception e) when (e is StorageNodeException || e is IOException || e is InvalidDataException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Flush the files of shards, except those that were deleted meanwhile.
+        /// </summary>
+        /// <param name="ids">Shards.</param>
+        /// <exception cref="IOException">A flush failed.</exception>
+        internal async Task FlushPresentAsync(IReadOnlyList<ShardId> ids)
+        {
+            ConcurrentQueue<Exception> errors = new ConcurrentQueue<Exception>();
+            await FlushAsync(ids, (id, error) =>
+            {
+                if (error != null && !(error is FileNotFoundException)) errors.Enqueue(error);
+            }, CancellationToken.None).ConfigureAwait(false);
+            if (errors.TryPeek(out Exception? first)) throw new IOException(first.Message, first);
         }
 
         internal void SaveLabel(VolumeLabel label)
@@ -168,8 +264,31 @@ namespace PepperX.StorageNode.Core.Volumes
 
         public async Task FlushAsync(IReadOnlyList<ShardId> ids, Action<ShardId, Exception?> done, CancellationToken token)
         {
-            ConcurrentDictionary<string, ConcurrentQueue<ShardId>> directories = new ConcurrentDictionary<string, ConcurrentQueue<ShardId>>(StringComparer.Ordinal);
             ParallelOptions options = new ParallelOptions { MaxDegreeOfParallelism = _FlushParallelism, CancellationToken = token };
+            if (OperatingSystem.IsMacOS())
+            {
+                await Parallel.ForEachAsync(ids, options, async (id, ct) =>
+                {
+                    string path = FileOf(id);
+                    try
+                    {
+                        using (SafeFileHandle file = File.OpenHandle(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+                        {
+                            long started = Stopwatch.GetTimestamp();
+                            await Flushes.FlushAsync(file, System.IO.Path.GetDirectoryName(path)!).ConfigureAwait(false);
+                            StorageNodeTelemetry.FlushDuration.Record(Stopwatch.GetElapsedTime(started).TotalSeconds);
+                        }
+                        done(id, null);
+                    }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                    {
+                        done(id, e);
+                    }
+                }).ConfigureAwait(false);
+                return;
+            }
+            // Elsewhere a directory is flushed once for all of its files.
+            ConcurrentDictionary<string, ConcurrentQueue<ShardId>> directories = new ConcurrentDictionary<string, ConcurrentQueue<ShardId>>(StringComparer.Ordinal);
             await Parallel.ForEachAsync(ids, options, async (id, ct) =>
             {
                 string path = FileOf(id);
@@ -203,6 +322,7 @@ namespace PepperX.StorageNode.Core.Volumes
             string path = FileOf(id);
             if (!File.Exists(path)) return false;
             File.Delete(path);
+            _Journal?.Delete(id);
             return true;
         }
 
@@ -239,13 +359,18 @@ namespace PepperX.StorageNode.Core.Volumes
                     _HealthReason = "The disk at " + Path + " is gone or cannot be read. " + reason + " Mount it again, or replace it and restart the storage node.";
                     _State = VolumeHealthEnum.Failed;
                     _IsGone = true;
+                    _Journal?.Abandon();
                 }
                 else if (_IsGone)
                 {
+                    _Durable.Clear();
+                    // What was confirmed and only in memory when the disk went is in the journal on it.
+                    if (_Journal != null && !_Journal.Close()) return false;
+                    _Journal = null;
                     _HealthReason = null;
                     _State = VolumeHealthEnum.Healthy;
                     _IsGone = false;
-                    _Durable.Clear();
+                    OpenJournal();
                 }
             }
             return reason == null;
@@ -253,6 +378,7 @@ namespace PepperX.StorageNode.Core.Volumes
 
         public void Dispose()
         {
+            _Journal?.Dispose();
             _Lock.Dispose();
         }
 

@@ -28,5 +28,10 @@ namespace PepperX.Core.Settings
         /// How it looks for damage.
         /// </summary>
         public StorageScrubSettings Scrub { get; set; } = new StorageScrubSettings();
+
+        /// <summary>
+        /// Whether small shards go through a journal on each volume, where the system can do that safely: Linux 5.8 or later with ext4, XFS, or Btrfs. Default true.
+        /// </summary>
+        public bool SmallWriteJournal { get; set; } = true;
     }
 }

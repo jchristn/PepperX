@@ -2,7 +2,6 @@ namespace PepperX.StorageNode.Core.Volumes
 {
     using System;
     using System.Buffers;
-    using System.Collections.Generic;
     using System.Diagnostics;
     using System.IO;
     using System.Threading;
@@ -32,6 +31,10 @@ namespace PepperX.StorageNode.Core.Volumes
         private byte[]? _Held = null;
         private int _HeldLength = 0;
         private long _Offset = 0;
+        private byte[]? _Whole = null;
+        private JournalTicket? _Ticket = null;
+        // The one that gave the ticket. The volume has another one when its disk was away meanwhile.
+        private ShardJournal? _Journal = null;
         private bool _IsComplete = false;
         private bool _IsDisposed = false;
 
@@ -77,11 +80,12 @@ namespace PepperX.StorageNode.Core.Volumes
                 if (_File == null)
                 {
                     Open();
-                    List<ReadOnlyMemory<byte>> parts = new List<ReadOnlyMemory<byte>> { _Image.Start };
-                    if (_Held != null) parts.Add(_Held.AsMemory(0, _HeldLength));
-                    parts.Add(end);
-                    RandomAccess.Write(_File!, parts, 0);
-                    _Offset = _Image.Start.Length + _HeldLength + end.Length;
+                    _Whole = new byte[_Image.Start.Length + _HeldLength + end.Length];
+                    _Image.Start.CopyTo(_Whole);
+                    if (_Held != null) _Held.AsMemory(0, _HeldLength).CopyTo(_Whole.AsMemory(_Image.Start.Length));
+                    end.CopyTo(_Whole.AsMemory(_Image.Start.Length + _HeldLength));
+                    RandomAccess.Write(_File!, _Whole, 0);
+                    _Offset = _Whole.Length;
                 }
                 else
                 {
@@ -89,6 +93,11 @@ namespace PepperX.StorageNode.Core.Volumes
                     Append(end);
                 }
                 _Volume.EnsureDirectory(Path.GetDirectoryName(_Final)!);
+                if (_Whole != null && !_DeferFlush && _Whole.Length <= ShardJournal.MaxImageBytes)
+                {
+                    _Journal = _Volume.Journal;
+                    _Ticket = _Journal?.Register(_Head.ToId());
+                }
                 // Moved first, then flushed: on a journaling file system the flush of the file carries its new name too. Nobody is told of
                 // the shard before both flushes are done, and a file that a crash left torn fails its checksums.
                 File.Move(_Temp, _Final, false);
@@ -100,13 +109,12 @@ namespace PepperX.StorageNode.Core.Volumes
                 SafeFileHandle file = _File!;
                 try
                 {
-                    await FlushThreads.RunAsync(() =>
-                    {
-                        long started = Stopwatch.GetTimestamp();
-                        RandomAccess.FlushToDisk(file);
-                        DirectorySync.Flush(Path.GetDirectoryName(_Final)!);
-                        StorageNodeTelemetry.FlushDuration.Record(Stopwatch.GetElapsedTime(started).TotalSeconds);
-                    }).ConfigureAwait(false);
+                    long started = Stopwatch.GetTimestamp();
+                    JournalTicket? ticket = _Ticket;
+                    _Ticket = null;
+                    if (ticket == null || !await _Journal!.AppendAsync(ticket, _Whole!).ConfigureAwait(false))
+                        await _Volume.Flushes.FlushAsync(file, Path.GetDirectoryName(_Final)!).ConfigureAwait(false);
+                    StorageNodeTelemetry.FlushDuration.Record(Stopwatch.GetElapsedTime(started).TotalSeconds);
                 }
                 catch (IOException e)
                 {
@@ -125,6 +133,7 @@ namespace PepperX.StorageNode.Core.Volumes
             if (_IsDisposed) return ValueTask.CompletedTask;
             _IsDisposed = true;
             _File?.Dispose();
+            if (_Ticket != null) _Journal!.Cancel(_Ticket);
             if (_Held != null) ArrayPool<byte>.Shared.Return(_Held);
             _Held = null;
             _Image.Dispose();

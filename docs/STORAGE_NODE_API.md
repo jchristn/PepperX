@@ -331,7 +331,7 @@ the object before its bytes, and the storage node already has the trailer.
 | Field | Meaning |
 |---|---|
 | `Scheme` | How this extent is stored: `Replication` or `ErasureCoding`. A small object under an erasure coding policy is kept as copies and says `Replication` |
-| `ShardCount` | The number of copies, or `DataShards` plus `ParityShards` |
+| `ShardCount` | The number of copies, 1 or more, or `DataShards` plus `ParityShards` |
 | `ShardIndex` | With erasure coding, an index of `DataShards` or more is a parity shard |
 | `LayoutVersion` | Rises when the extent is rewritten with another scheme. Shards of different layout versions never belong together |
 | `ChunkBytes` | 65,536 to 16,777,216 |
@@ -414,7 +414,7 @@ python3 frames.py hello.txt ext_mz1k9x0b_R4tYw8NcJ2s ctr_mry4fbo6_4XrvQxXgOey gr
 PXS_HASH=UNSIGNED-PAYLOAD pxs PUT $SHARD '' -H 'Content-Type: application/vnd.pepperx.shard' --data-binary @shard.bin
 ```
 
-The answer is `201`, sent only after the file and its directory are flushed, unless `deferFlush` was set:
+The answer is `201`, sent only after the shard is on the disk (its file and directory, or the [journal](STORAGE.md#journal-for-small-shards)), unless `deferFlush` was set:
 
 ```json
 {
@@ -573,7 +573,7 @@ InventoryNotReady` with `Retry-After: 5`. `InventoryReady` in the status says wh
 | Status | `Error` | When | What a controller does |
 |---|---|---|---|
 | 400 | `BadRequest` | A parameter or body is wrong | Fails the operation |
-| 400 | `InvalidFrame` | A frame is malformed or out of order, or the body ends early | Counts the shard as failed |
+| 400 | `InvalidFrame` | A frame is malformed or out of order, the body ends early, bytes follow the end frame, or `ShardCount` or `ChunkBytes` of the head is not allowed | Counts the shard as failed |
 | 400 | `ChecksumMismatch` | A frame or the body does not match its digest. Nothing was stored | Counts the shard as failed |
 | 401 | `NotAuthorized` | [The signature was refused](#what-is-checked) | Does not use the storage node, and shows the message as its `LastError` |
 | 404 | `NotFound` | The shard is not here, or the route does not exist. A `DELETE` never gets it for a shard | Looks up the shards again, then reads another one |

@@ -325,6 +325,7 @@ namespace PepperX.Core.Settings
             distributed.RunBackgroundJobs = OverrideBool("PEPPERX_STORAGE_RUN_BACKGROUND_JOBS", distributed.RunBackgroundJobs);
 
             InProcessStorageNodeSettings inProcess = distributed.InProcessStorageNode;
+            distributed.InProcessStorageNode.SmallWriteJournal = OverrideBool("PEPPERX_STORAGE_SMALL_WRITE_JOURNAL", distributed.InProcessStorageNode.SmallWriteJournal);
             string? storageNodeId = Environment.GetEnvironmentVariable("PEPPERX_STORAGE_IN_PROCESS_STORAGE_NODE_ID");
             if (!String.IsNullOrEmpty(storageNodeId)) inProcess.StorageNodeId = storageNodeId;
             List<string> paths = OverridePaths("PEPPERX_STORAGE_VOLUMES");

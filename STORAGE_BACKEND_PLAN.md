@@ -1187,6 +1187,13 @@ Log:
   PostgreSQL never received, behind Docker's port forwarding on the Mac.~~ Wrong: it was a race in our own write path, see the log of ST21. Open: ST20.3.
 - 2026-12-19 (Claude): ST20.3: docs/STORAGE.md, "Performance checks": results of the short checks, with what met its target, what missed it (parts
   of H-P2 and H-P7), and what was not measured (H-P1).
+- 2026-12-19 (Claude): A closer look at speed, at the maintainer's request, in short runs only. (1) Watson 8.1.0 closed the connection after each request body that was read as a stream, and a pipelined
+  request could stall. Fixed in Watson 8.1.1, which the maintainer had released; 1 KiB uploads over REST are about 20% faster and 1 MiB 5 to 10%. The workaround in the storage node is gone.
+  (2) H-P2 was mostly macOS: there each flush empties the cache of the drive. One flush now answers for all that wait: 2 to 5 times as many small writes with three copies.
+  (3) On Linux, flushing was over half the time of a small write. Shards up to 128 KiB go through a journal per volume (ShardJournal): about 1.6 times as many writes with three copies. The slowest 1%
+  take 4.5 to 6.8 ms there, and the target of 1.5 times the old driver (2.8 and 9.3 ms in two runs) is still missed. docs/STORAGE.md has the figures and the rules that make the journal safe.
+  Suites: ShardJournal 8/8, which plays power failures by destroying every unflushed file; all suites with storage nodes with the journal forced on, 90/90, and without it; ShardJournal, StorageNode, DistributedStorage, and Repair on Linux
+  with ext4 and syncfs, 65/65; the protocol and Warden suites that Watson and the JSON change touch, 465 passed and 2 skipped.
 
 ### ST21. Compose, documentation, and rollout
 
@@ -1335,6 +1342,9 @@ Log:
   with ST18.3.
 - 2026-12-19 (Claude): ST24.3 and the Warden half of ST24.7: see the log of ST18. Not done: a screen reader, and a review of the translations by
   native speakers.
+- 2026-12-19 (Claude): Settings can be set for the whole cluster: `PUT /v1.0/admin/settings?scope=cluster`, with `GET` and `DELETE /v1.0/admin/settings/cluster`. The database keeps them (migration 19), every controller applies
+  them and reports its state, and scrub settings reach separate storage nodes. A change on one controller of a setting that the cluster has is refused with 409, as the maintainer decided. In the three SDKs, Postman, and both dashboards.
+  Suites: ClusterSettings 8/8, WardenCoverage 2/2; dashboards 409/409 and 608/608.
 
 ### ST25. UX design pass
 
@@ -1400,9 +1410,11 @@ Acceptance: a report exists, and no Blocker or Major is open.
 Log:
 
 - 2026-12-19 (Claude): The report is user-testing/2026-12-19-storage-dx.md: every task can be done from the documents, 0 Blocker, 6 Major, 20 Minor.
-  All Major and 15 of the Minor findings are fixed, and the report lists what stays open (DX-08, DX-14, DX-15, DX-19, DX-24) and why. The worst was
+  All Major and 15 of the Minor findings are fixed, and the report lists what stayed open then (DX-08, DX-14, DX-15, DX-19, DX-24) and why. The worst was
   that misspelled names were ignored: a purge with StorageNode instead of StorageNodeId purged every storage node. Storage routes, settings, and
   WebSocket messages now refuse names they do not know. Suites: StorageAdmin, StorageNode, StorageCluster, ModeSettings: 97 of 97.
+- 2026-12-19 (Claude): The maintainer decided the five open findings, and all are fixed: DX-08 refused with 400 InvalidFrame, DX-14 plain text in all REST answers, DX-15 `127.0.0.1` and `PEPPERX_MCP_HOSTNAME`, DX-19 a warning for each
+  name and number in a settings file that has no effect, DX-24 the object and its container in the error of a failed read. No finding is open. Suites: StorageNode, ModeSettings, StorageAdmin.
 
 ### ST29. Architecture document and block diagrams
 

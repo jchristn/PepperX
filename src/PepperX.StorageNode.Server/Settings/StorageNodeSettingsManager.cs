@@ -127,6 +127,7 @@ namespace PepperX.StorageNode.Server.Settings
             Number(read, "MEMORY_MAX_BYTES", 0, 1099511627776, v => settings.Memory.MaxMemoryBytes = v);
             Number(read, "SCRUB_INTERVAL_HOURS", 1, 8760, v => settings.Scrub.IntervalHours = (int)v);
             Number(read, "SCRUB_BYTES_PER_SECOND", 1048576, 10737418240, v => settings.Scrub.BytesPerSecond = v);
+            Flag(read, "SMALL_WRITE_JOURNAL", v => settings.SmallWriteJournal = v);
             Flag(read, "TELEMETRY_ENABLED", v => settings.Telemetry.Enabled = v);
             Text(read, "TELEMETRY_OTLP_ENDPOINT", v => settings.Telemetry.OtlpEndpoint = v);
             Text(read, "TELEMETRY_OTLP_PROTOCOL", v => settings.Telemetry.OtlpProtocol = v);

@@ -99,6 +99,7 @@ uploaded parts of multipart uploads. They are protected by the default policy.
   .lock                                      held by the one process that uses the volume
   shards/5b/ext_mz1k9x0b_R4tYw8NcJ2s.0.1.pxs extent, index, generation
   tmp/                                       writes in progress; emptied at every start
+  journal/                                   small shards whose files are not flushed yet (Linux)
 ```
 
 A shard file describes itself. It has the header of the object, a CRC32C for each chunk, and SHA-256 digests, so data can be checked and the
@@ -109,7 +110,7 @@ database can be rebuilt from the files alone.
 ## How data is written, read, and deleted
 
 **A write** goes to several storage nodes at once, as the bytes arrive. The controller first records in PostgreSQL where the shards will be. Each
-storage node writes a temporary file, moves it into place, flushes the file and its directory to disk, and only then answers. When
+storage node writes a temporary file, moves it into place, flushes the file and its directory to disk (a [journal](#journal-for-small-shards) can take their place), and only then answers. When
 enough shards are on disk (`MinWriteShards` of the policy), one database transaction makes the object visible, and the client
 gets its answer. Shards that did not make it are added by repair afterwards. With too few, nothing becomes visible and the client gets
 `503 StorageUnavailable`. The controller holds one stripe of an object in memory at a time, whatever its size.
@@ -126,6 +127,21 @@ hold them are done. A storage node that is down at that time gets its deletes wh
 
 An object whose shards cannot be read now is a `503`, never a `404`, on every protocol. Over S3 that is `503 ServiceUnavailable`, which the AWS
 SDKs retry.
+
+### Journal for small shards
+
+A flush takes longer than writing a small shard. On Linux 5.8 or later, with volumes on ext4, XFS, or Btrfs, a storage node therefore also writes every shard file of up to 128 KiB to a
+journal on the same volume, and flushes the journal instead of the file. One flush answers for all shards that wait at that moment.
+
+- **Nothing is confirmed earlier.** A storage node answers when the shard is on the disk, in the journal or in its own file.
+- **After a crash or a power failure** the storage node writes every shard in the journal to its file again, before it serves anything. A clean stop leaves the journal empty.
+- The journal is two files of 32 MiB. One is emptied only after the kernel has reported that the whole file system is on the disk, while the other one takes new shards. When both are full, files are
+  flushed one by one.
+- When a flush fails, nobody is told that the shard is stored, the volume becomes `ReadOnly`, and the journal stays as it is for the next start.
+- It is created after 100 small shards, and only on a volume with more than 1.25 GiB free. Elsewhere, for example on macOS, Windows, NFS, or overlay file systems, every file is flushed.
+
+`SmallWriteJournal` switches it off (`PEPPERX_STORAGE_NODE_SMALL_WRITE_JOURNAL`, or `PEPPERX_STORAGE_SMALL_WRITE_JOURNAL` for the storage node inside a single controller). Copy a volume only while its storage
+node is stopped, and copy all of it, with `journal/`.
 
 ---
 
@@ -648,6 +664,19 @@ hardware does.
 In one of the two runs a single 1 KiB write took about 30 seconds and then succeeded. That was a fault in the controller: a write whose last copies landed at the same moment could wait for
 `WriteTimeoutMs`. It is corrected. The check was run a third time after that, with the same verdicts (1 KiB writes 251 ms against 56 ms).
 
+**Small writes since then.** The table is from macOS, where a flush empties the cache of the whole drive. One such flush now answers for all writes that wait, and on Linux
+small shards go through a [journal](#journal-for-small-shards). Runs of 3 seconds, twice each, on the same Mac, with everything on one disk; Linux in a container on ext4. The runs differ by up to 40%:
+
+| 1 KiB writes | Before | Now |
+|---|---|---|
+| Linux, 3 copies, 8 at a time | 2,490 to 2,600 per second, slowest 1% 5.7 to 6.5 ms | 3,775 to 4,390 per second, 4.5 to 6.8 ms |
+| Linux, 3 copies, 32 at a time | 2,420 to 2,904 per second, 16 to 41 ms | 3,756 to 5,287 per second, 12 to 33 ms |
+| Linux, single node, 32 at a time | 7,053 to 7,549 per second, 9 to 11 ms | 7,186 to 12,371 per second, 7 to 22 ms |
+| macOS, 3 copies, 8 at a time | 92 to 98 per second, 175 to 244 ms | 212 to 291 per second, 61 to 277 ms |
+| macOS, 3 copies, 32 at a time | 81 to 99 per second, 604 to 1,086 ms | 325 to 465 per second, 119 to 184 ms |
+
+The target for the slowest 1% of small writes is still missed on Linux: the old driver, with one copy, needed 2.8 ms in one run and 9.3 ms in the other.
+
 ---
 
 ## Settings
@@ -676,6 +705,7 @@ column "Live" says whether [`PUT /v1.0/admin/settings`](REST_API.md#put-v10admin
 | `InProcessStorageNode.Volumes` | `./data/storage` | 1 to 64 | no | `PEPPERX_STORAGE_VOLUMES` (paths) |
 | `InProcessStorageNode.Volumes[].Initialize` | `false` | [See above](#volumes-and-their-labels) | no | `PEPPERX_STORAGE_INITIALIZE_VOLUMES` (paths) |
 | `InProcessStorageNode.Scrub.IntervalHours`, `.BytesPerSecond` | 168, 52428800 | 1 to 8760, 1048576 to 10737418240 | yes | none |
+| `InProcessStorageNode.SmallWriteJournal` | `true` | [Journal for small shards](#journal-for-small-shards) | no | `PEPPERX_STORAGE_SMALL_WRITE_JOURNAL` |
 
 **Each controller has its own copy of these settings.** To change all of them at once, send the change with
 [`?scope=cluster`](REST_API.md#for-every-controller-scopecluster): the database keeps the value, and every controller uses it, also after a restart. Without it, a change reaches the
@@ -705,6 +735,7 @@ file or the variables and restart it. The interval and the speed of scrubbing ca
 | `Memory.MaxMemoryBytes` | 0: 75% of the memory that the process may use | 0, or 16777216 to 1099511627776 | `MEMORY_MAX_BYTES` |
 | `Scrub.IntervalHours` | 168 | 1 to 8760 | `SCRUB_INTERVAL_HOURS` |
 | `Scrub.BytesPerSecond` | 52428800 | 1048576 to 10737418240 | `SCRUB_BYTES_PER_SECOND` |
+| `SmallWriteJournal` | `true` | [Journal for small shards](#journal-for-small-shards) | `SMALL_WRITE_JOURNAL` |
 | `Telemetry.Enabled`, `.OtlpEndpoint`, `.OtlpProtocol` | `false`, `http://127.0.0.1:4317`, `grpc` | | `TELEMETRY_ENABLED`, `TELEMETRY_OTLP_ENDPOINT`, `TELEMETRY_OTLP_PROTOCOL` |
 
 The process ends with code 2 when its settings or volumes cannot be used, and 1 after another fatal error. It prints the reason after
