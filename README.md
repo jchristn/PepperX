@@ -76,10 +76,10 @@ PepperX runs in one of two modes, chosen at startup. See [MEMORY_MODE.md](docs/M
 | Persistence | Full. Survives restarts; the database can be rebuilt from the stored files | **None. Data is lost when the process stops** |
 | Limits | Disk and PostgreSQL capacity | A memory limit with Redis's eight eviction policies |
 | Backups | Yes ([BACKUPS.md](docs/BACKUPS.md)) | Refused |
-| Use it for | Data you need to keep, at any size | A cache, session store, rate limiter, queue, or leaderboard on one node, at lower latency |
+| Use it for | Data you need to keep, at any size | A cache, session store, rate limiter, queue, or leaderboard on one controller, at lower latency |
 
 Both modes run the same data types, commands, and protocols with the same replies. A **controller** is a server process that answers clients; a **storage node** holds the bytes. The API calls a controller a
-node. A Memory node shares nothing with any other node, so two Memory-mode nodes behind a load balancer are two unrelated
+controller. A Memory controller shares nothing with any other controller, so two Memory-mode controllers behind a load balancer are two unrelated
 datasets.
 
 <details>
@@ -211,7 +211,7 @@ A guided tour walks through each area of the dashboard, and a setup wizard creat
 
 ### Standard dashboard: home
 
-![Standard PepperX dashboard home for a Memory-mode node with keys by type and memory use](assets/screenshots/standard-home.webp)
+![Standard PepperX dashboard home for a Memory-mode controller with keys by type and memory use](assets/screenshots/standard-home.webp)
 
 Without Warden, the PepperX dashboard connects to one controller and shows keys by type, memory, and the last hour of traffic.
 
@@ -308,7 +308,7 @@ deployments, both supported, both run from the Docker files in [`docker/`](docke
 | Audit | Request history on the controller | Audit records for every sign-in, change, and denial, plus request history per tenant |
 | Network | Private only: **never expose a bare controller to untrusted networks** | Warden's ports may face clients (put TLS in front, or enable it on Warden's listeners) |
 | Overhead | None | One extra hop; see the benchmark summary in [WARDEN.md](docs/WARDEN.md) |
-| Docker | `compose.yaml` (scale-out), `compose.single.yaml` (one Durable node), `compose.memory.yaml` (one Memory node) | `compose.warden.yaml` |
+| Docker | `compose.yaml` (scale-out), `compose.single.yaml` (one Durable controller), `compose.memory.yaml` (one Memory controller) | `compose.warden.yaml` |
 | Dashboard | PepperX dashboard, no sign-in | Warden dashboard, sign-in per user, tenant switcher |
 | Choose it when | You already have an application tier with its own users and access control | You want to offer storage to several teams, customers, or tools, or to clients you do not control |
 
@@ -366,7 +366,7 @@ access control and business logic. PepperX.Warden is that layer, built in this r
   rather than pretend. There are no bucket policies, no real ACLs (every bucket reports Object Ownership
   `BucketOwnerEnforced`, and an ACL other than the owner's full control is `400 AccessControlListNotSupported`),
   no KMS or customer-key encryption, no object lock, no storage classes other than `STANDARD`, no replication,
-  no website hosting, no S3 Select, and no per-bucket CORS configuration (one node-wide `S3.CorsOrigins` instead).
+  no website hosting, no S3 Select, and no per-bucket CORS configuration (one controller-wide `S3.CorsOrigins` instead).
   Lifecycle configuration covers only what PepperX enforces: expiring noncurrent versions, removing expired delete
   markers, and aborting incomplete multipart uploads. A header that asks for one of the missing guarantees is
   refused (`501 NotImplemented` or `400`), never silently ignored, so a client is not told its data is encrypted or
@@ -385,7 +385,7 @@ access control and business logic. PepperX.Warden is that layer, built in this r
 | **Lua scripts and functions** | `EVAL`, `EVALSHA`, `SCRIPT`, `FCALL`, and `FUNCTION` as in Redis 8.12, in both modes, with limits for time and memory. BullMQ, Redisson, asynq, Sidekiq, redis-py's locks, and node-redlock are tested against it. In Durable mode a script is atomic across controllers, and one that is stopped is undone. On by default over RESP, off over REST, WebSockets, and MCP. See [SCRIPTING.md](docs/SCRIPTING.md). |
 | **Binary-safe keys** | A key is a byte string, as in Redis: keys that are not valid UTF-8 and the empty key work over RESP and the command interface in both modes, and the JSON protocols carry such keys as `KeyBase64`. See [RESP_API.md](docs/RESP_API.md#keys-and-values). |
 | **JSON on every protocol** | REST, S3, WebSockets, and MCP read any structured value as a JSON envelope and write one by sending the same envelope. REST, WebSockets, and MCP also run single commands and atomic transactions through a command interface. |
-| **Memory mode** | One node, everything in memory, with `Storage.Memory.MaxMemoryBytes` and Redis's eviction policies (`noeviction`, `allkeys-lru`, `allkeys-lfu`, `allkeys-random`, `volatile-lru`, `volatile-lfu`, `volatile-random`, `volatile-ttl`), changeable without a restart. |
+| **Memory mode** | One controller, everything in memory, with `Storage.Memory.MaxMemoryBytes` and Redis's eviction policies (`noeviction`, `allkeys-lru`, `allkeys-lfu`, `allkeys-random`, `volatile-lru`, `volatile-lfu`, `volatile-random`, `volatile-ttl`), changeable without a restart. |
 | **Object versioning** | Per container and off by default: an overwrite, or any command that changes a hash, list, or other structured value, keeps the previous value as a noncurrent version, and a delete leaves a delete marker, so anything can be read back or restored by version ID. It follows Amazon S3's model on S3 (the AWS CLI's version commands and `ListObjectVersions` work unchanged) and applies on every other protocol too, with retention rules, also settable as S3 lifecycle rules, to bound the history. See [VERSIONING.md](docs/VERSIONING.md). |
 | **Object metadata** | Beside labels, tags, and the JSON object, a string object keeps S3 user metadata (`x-amz-meta-*`, 2 KB by default) and the content headers `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`, and `Expires`, per version. They are set and returned over S3, REST, WebSockets, and MCP, and S3's `response-*` overrides rename a download. See [S3_API.md](docs/S3_API.md#user-metadata-and-content-headers). |
 | **Conditional requests** | `If-Match`, `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` on S3 and REST reads (`304`, `412`), and `If-None-Match: *` and `If-Match` on writes for create-only writes and compare-and-swap, checked again under the key lock as the write commits, across every controller. See [S3_API.md](docs/S3_API.md#conditional-writes). |
@@ -533,11 +533,11 @@ with PepperXClient("http://127.0.0.1:8000") as client:
 |---|---|
 | **Scale-out** (default) | `docker compose up -d`: `PEPPERX_NODES` controllers (3) behind Switchboard, and six storage nodes. Add a controller with `docker compose up -d --scale node=4` |
 | **Single Durable node** | `docker compose -f compose.single.yaml up -d`: one controller that stores the data itself, on REST 8200, S3 8201, WebSockets 8202, MCP 8203 and 8204, RESP 6382, dashboard 3020 |
-| **Memory mode** | `docker compose -f compose.memory.yaml up -d`: one Memory-mode node on REST 8100, S3 8101, WebSockets 8102, MCP 8103 and 8104, RESP 6381, dashboard 3010. It runs beside the other stacks |
+| **Memory mode** | `docker compose -f compose.memory.yaml up -d`: one Memory-mode controller on REST 8100, S3 8101, WebSockets 8102, MCP 8103 and 8104, RESP 6381, dashboard 3010. It runs beside the other stacks |
 | **No bundled telemetry** | `COMPOSE_PROFILES=` and `PEPPERX_OTLP_ENDPOINT` pointing at your collector |
-| **One node inside your own compose file** | Mount a settings file at `/app/pepperx.json` (see [`docker/config/`](docker/config/)) and do not publish ports beyond the host's loopback or your application's network |
+| **One controller inside your own compose file** | Mount a settings file at `/app/pepperx.json` (see [`docker/config/`](docker/config/)) and do not publish ports beyond the host's loopback or your application's network |
 
-A single node in your own setup, for example a Memory-mode node published only on the loopback address:
+A single node in your own setup, for example a Memory-mode controller published only on the loopback address:
 
 ```bash
 docker run -d --name pepperx \

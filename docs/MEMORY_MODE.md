@@ -1,11 +1,11 @@
 # PepperX Memory mode
 
-Memory mode runs a single PepperX node that keeps every container, object, and data-type value in
+Memory mode runs a single PepperX controller that keeps every container, object, and data-type value in
 process memory. It needs no PostgreSQL, no storage nodes, and no data volume, it enforces a memory limit with Redis's
 eviction policies, and it serves the same five protocols (REST, S3, WebSockets, MCP, and RESP) as a
-Durable node.
+Durable controller.
 
-**A Memory-mode node does not persist data.** Everything it holds is lost when the process stops,
+**A Memory-mode controller does not persist data.** Everything it holds is lost when the process stops,
 restarts, or is upgraded. This is by design: when data has to survive a restart, use Durable mode.
 Snapshot persistence (RDB- or AOF-style) for Memory mode is not planned.
 
@@ -23,10 +23,10 @@ This document covers PepperX v0.4.0, which is alpha software.
 - [Eviction policies](#eviction-policies)
 - [Versioned containers](#versioned-containers)
 - [When memory runs out](#when-memory-runs-out)
-- [Expiry and the node clock](#expiry-and-the-node-clock)
+- [Expiry and the controller clock](#expiry-and-the-controller-clock)
 - [Single node only](#single-node-only)
 - [Restart, rehydrate, backups, and the cache](#restart-rehydrate-backups-and-the-cache)
-- [Observing a Memory node](#observing-a-memory-node)
+- [Observing a Memory controller](#observing-a-memory-controller)
 - [Analytics in Memory mode](#analytics-in-memory-mode)
 - [Sizing and operating](#sizing-and-operating)
 - [Running it in Docker](#running-it-in-docker)
@@ -45,7 +45,7 @@ This document covers PepperX v0.4.0, which is alpha software.
 | Nodes | Any number of controllers and storage nodes, sharing one database | One |
 | Survives a restart | Yes | No |
 | Memory limit and eviction | None; capacity is disk and PostgreSQL | `Storage.Memory.MaxMemoryBytes` with Redis's eight policies |
-| Expiry clock | PostgreSQL's clock, swept by the expiry sweeper | The node's UTC clock, lazy checks plus an active sampler |
+| Expiry clock | PostgreSQL's clock, swept by the expiry sweeper | The controller's UTC clock, lazy checks plus an active sampler |
 | Backups, rehydrate | Yes ([`BACKUPS.md`](BACKUPS.md)) | Refused |
 | Per-container read cache | Strings only | Not built |
 | Data types, transactions, pub/sub, notifications, blocking commands, search | Yes | Yes |
@@ -69,12 +69,12 @@ Use Memory mode when:
   replay, leaderboards recomputed from a source of record);
 - you want Redis data types and commands, plus PepperX's REST, S3, WebSockets, and MCP access to the
   same keys, and labels, tags, and metadata search over them;
-- one node is enough.
+- one controller is enough.
 
 Use Durable mode when:
 
 - the data has to survive a restart, a crash, or a lost database (the stored files can rebuild it);
-- you need more than one node, or backups;
+- you need more than one controller, or backups;
 - values are large (gigabytes per object) or the total is larger than memory.
 
 Use Redis when you need anything on the [not supported](#differences-from-redis) list: modules beyond the types PepperX implements, replication, Redis Cluster, persistence
@@ -92,17 +92,17 @@ The mode is the pair `Storage.Driver` and `Database.Type` (decision D1 in [`arch
 | `Distributed` | `Postgresql` | Durable |
 | any other pair | | Refused at startup |
 
-A mixed pair stops the node before it opens a port. It prints one line and exits with code 2:
+A mixed pair stops the controller before it opens a port. It prints one line and exits with code 2:
 
 ```
 PepperX cannot start: Storage.Driver is Memory but Database.Type is Postgresql: set both to Memory for Memory mode, or Storage.Driver to Distributed and Database.Type to Postgresql for Durable mode (or set PEPPERX_MODE to Memory or Durable).
 ```
 
-Because both fields must change together, editing one field cannot switch a Durable node to Memory
+Because both fields must change together, editing one field cannot switch a Durable controller to Memory
 mode by accident.
 
 `PEPPERX_MODE=Memory` (or `Durable`) sets both fields at once and wins over the settings file. Any
-other value stops the node with `PEPPERX_MODE '<value>' is not valid: use Memory or Durable.`
+other value stops the controller with `PEPPERX_MODE '<value>' is not valid: use Memory or Durable.`
 
 The repository ships [`docker/config/memory.json`](../docker/config/memory.json), a complete
 Memory-mode settings file. Point the server at it with `PEPPERX_SETTINGS_FILE`:
@@ -111,15 +111,15 @@ Memory-mode settings file. Point the server at it with `PEPPERX_SETTINGS_FILE`:
 PEPPERX_SETTINGS_FILE=docker/config/memory.json dotnet run --project src/PepperX.Server
 ```
 
-On start, the node logs a banner such as:
+On start, the controller logs a banner such as:
 
 ```
 PepperX v0.4.0 started in Memory mode (node <id>): data is held in memory only and is lost when the process stops; limit 1207959552 bytes, policy noeviction
 ```
 
 `PUT /v1.0/admin/settings` with a `Mode` field changes the mode for the next start. The response
-carries a data-loss warning, because switching in either direction starts the node on an empty
-dataset (Memory mode has nothing to carry over, and a Durable node does not import a Memory node's
+carries a data-loss warning, because switching in either direction starts the controller on an empty
+dataset (Memory mode has nothing to carry over, and a Durable controller does not import a Memory controller's
 data).
 
 ---
@@ -159,7 +159,7 @@ Memory mode reads `Storage.Memory`:
 | `RequestHistory.MemoryMaxEntries` | `10000` | 0 to 1,000,000 | Size of the request-history ring buffer. `0` turns capture off. Never counted against the memory limit. | Live |
 
 Out-of-range numbers are clamped. An unknown eviction policy, or `MaxObjectBytes` above
-`Storage.MaxObjectBytes`, fails validation: at startup the node prints the reason and exits with
+`Storage.MaxObjectBytes`, fails validation: at startup the controller prints the reason and exits with
 code 2, and `PUT /v1.0/admin/settings` answers `400` naming the field.
 
 `Storage.Memory.MaxObjectBytes` may be larger than the memory limit, as `proto-max-bulk-len` may be
@@ -174,7 +174,7 @@ larger than `maxmemory` in Redis. A write that could never fit is refused at adm
 | `PEPPERX_MEMORY_EVICTION_POLICY` | `Storage.Memory.EvictionPolicy` |
 | `PEPPERX_SETTINGS_FILE` | The settings file path (default `pepperx.json`) |
 
-### Changing settings on a running node
+### Changing settings on a running controller
 
 The live settings above change without a restart through any of:
 
@@ -187,14 +187,14 @@ The live settings above change without a restart through any of:
   `ActiveExpiryIntervalMs`, `ActiveExpirySampleSize`), also saved to the settings file. It answers
   with the memory report after the change.
 - RESP `CONFIG SET maxmemory`, `maxmemory-policy`, `maxmemory-samples`, `lfu-log-factor`, and
-  `lfu-decay-time`. These change the running node only; they are not written to the settings file.
+  `lfu-decay-time`. These change the running controller only; they are not written to the settings file.
   `CONFIG GET` reflects every change. `maxmemory` accepts Redis's units (`100mb`, `2gb`).
 
 Lowering the limit below current usage starts eviction in the background under an evicting policy.
 Under `noeviction` nothing is removed, and writes that grow memory are refused until usage falls
 below the new limit.
 
-The other blocks every node reads (`Storage.MaxStructuredWriteBytes`, `Storage.MaxRenderMembers`,
+The other blocks every controller reads (`Storage.MaxStructuredWriteBytes`, `Storage.MaxRenderMembers`,
 `Storage.MaxJsonDocumentBytes`, and the `Resp` data-type settings) apply in Memory mode too; see
 [`DATA_TYPES.md`](DATA_TYPES.md) and [`RESP_API.md`](RESP_API.md). Durable-only settings
 (`Storage.StructuredSnapshotDelaySeconds`, `Storage.PendingExtentTimeoutSeconds`,
@@ -310,7 +310,7 @@ evicting, and scale PepperX's `MaxMemoryBytes` down by that ratio.
 
 ## Eviction policies
 
-When a write would take used bytes past the limit, the node applies the eviction policy. The names
+When a write would take used bytes past the limit, the controller applies the eviction policy. The names
 and behavior are Redis's:
 
 | Policy | Evicts from | Chooses |
@@ -333,7 +333,7 @@ at more CPU per eviction.
 
 The limit is global: eviction draws from every container. A key whose lock is held by a running
 command or `EXEC` is skipped, so eviction never waits on a client. If a write cannot fit even after
-every evictable key is gone (for example, one value larger than the limit), the node refuses it
+every evictable key is gone (for example, one value larger than the limit), the controller refuses it
 without evicting anything.
 
 Each eviction:
@@ -350,7 +350,7 @@ Choosing a policy:
 - **Cache** (every key can be rebuilt): `allkeys-lru`, or `allkeys-lfu` when a small set of hot keys
   should stay regardless of recent misses.
 - **Mixed** (some keys are a cache with a TTL, others must stay until deleted): a `volatile-*`
-  policy, and give the cache keys an expiry. Under a `volatile-*` policy, a full node with no
+  policy, and give the cache keys an expiry. Under a `volatile-*` policy, a full controller with no
   expiring keys refuses writes as `noeviction` does.
 - **Primary data** (nothing may disappear silently): `noeviction`, and size the limit with headroom.
 
@@ -381,7 +381,7 @@ same memory as everything else:
   any write does. Copying a vector set is the most expensive case, since its graph is rebuilt, and
   `RENAME` and `MOVE` copy the value instead of moving it. Keep large or busy structured values in an
   unversioned container, or set retention.
-- **Evicted history is gone.** An evicted noncurrent version cannot be restored. On a node near its
+- **Evicted history is gone.** An evicted noncurrent version cannot be restored. On a controller near its
   limit, the history a versioned container keeps is whatever memory the current data leaves over. Set
   [retention](VERSIONING.md#retention) to keep it bounded and predictable, and size the limit with the
   history in mind.
@@ -413,9 +413,9 @@ Refusals count in `OomRejections` (`GET /v1.0/admin/memory`), `pepperx_memory_oo
 
 ---
 
-## Expiry and the node clock
+## Expiry and the controller clock
 
-Memory mode uses Redis's expiry model on the node's UTC clock with millisecond precision:
+Memory mode uses Redis's expiry model on the controller's UTC clock with millisecond precision:
 
 - **Lazy:** every access checks the key's expiry first. An expired key is invisible on every
   protocol from the moment it expires, and is removed on access.
@@ -427,7 +427,7 @@ Memory mode uses Redis's expiry model on the node's UTC clock with millisecond p
 Removals publish `Expired` events and the `expired` keyspace notification (`hexpired` for hash
 fields), and count in `expired_keys` and `expired_subkeys` (`INFO stats`).
 
-Durable mode judges expiry by PostgreSQL's clock instead. Because Memory mode uses the node's own
+Durable mode judges expiry by PostgreSQL's clock instead. Because Memory mode uses the controller's own
 clock, changing the system time changes when keys expire. As in Redis, `DBSIZE` counts an expired key
 until it is removed.
 
@@ -435,15 +435,15 @@ until it is removed.
 
 ## Single node only
 
-A Memory node has no shared database, so it cannot coordinate with another node. At startup it forces
+A Memory controller has no shared database, so it cannot coordinate with another controller. At startup it forces
 two settings and logs a warning for each one it had to change:
 
 - `Cluster.DeleteCoordinationMode` is forced to `Local`.
 - `Notifications.ClusterFanout` is forced to `false`.
 
-**Two Memory nodes behind a load balancer are two unrelated datasets.** A key written through one is
+**Two Memory controllers behind a load balancer are two unrelated datasets.** A key written through one is
 missing on the other, a `WATCH` on one does not see the other, and pub/sub messages do not cross
-between them. Run one Memory node per dataset. If you need several nodes, use Durable mode.
+between them. Run one Memory controller per dataset. If you need several controllers, use Durable mode.
 
 ### Embedding the engine
 
@@ -458,7 +458,7 @@ reply at once, so RESP traffic allocates nothing extra.
 
 ## Restart, rehydrate, backups, and the cache
 
-**Restart.** `POST /v1.0/admin/restart` refuses on a Memory node unless the request says it accepts
+**Restart.** `POST /v1.0/admin/restart` refuses on a Memory controller unless the request says it accepts
 the loss:
 
 ```bash
@@ -486,7 +486,7 @@ settings are accepted and stored but ignored, and `GET /v1.0/containers/{contain
 
 ---
 
-## Observing a Memory node
+## Observing a Memory controller
 
 ### REST
 
@@ -536,7 +536,7 @@ has `Container`, `Key`, `ValueType`, `AccountedBytes`, `MemberCount`, `ExpiresUt
 
 `GET /v1.0/admin/stats` carries the same report in its `Memory` section, with `Mode` and `KeysByType`.
 
-On a Durable node both `GET` routes answer `200` with `"Applicable": false`, and
+On a Durable controller both `GET` routes answer `200` with `"Applicable": false`, and
 `PUT /v1.0/admin/memory` answers `409 NotSupportedInMode`. See [`REST_API.md`](REST_API.md).
 
 ### WebSockets and MCP
@@ -557,7 +557,7 @@ and `CONFIG GET maxmemory*`.
 
 ### Telemetry
 
-With telemetry on, the node exports:
+With telemetry on, the controller exports:
 
 | Instrument | Meaning |
 |---|---|
@@ -579,7 +579,7 @@ pressure and OOM refusals also produce rate-limited log lines. See [`TELEMETRY.m
 
 ## Analytics in Memory mode
 
-A Memory node records analytics like a Durable node (request counts, latency, throughput, gauges,
+A Memory controller records analytics like a Durable controller (request counts, latency, throughput, gauges,
 slow requests, and top keys for every protocol; see [ANALYTICS.md](ANALYTICS.md)), but keeps the
 rollups in process memory instead of PostgreSQL.
 
@@ -592,12 +592,12 @@ rollups in process memory instead of PostgreSQL.
 - **When the bound is reached**, the oldest 1-minute buckets are dropped first, then 15-minute, hour,
   and six-hour buckets, so the long ranges survive longest. Slow requests are kept to at most 1,000
   entries.
-- **Lost on restart**, like the data. A restarted node starts with empty charts.
-- **Mode-specific gauges.** A Memory node samples `MemoryLimitBytes`, `MemoryUsedBytes`,
+- **Lost on restart**, like the data. A restarted controller starts with empty charts.
+- **Mode-specific gauges.** A Memory controller samples `MemoryLimitBytes`, `MemoryUsedBytes`,
   `MemoryRssBytes`, and the keyspace counters (hits, misses, evictions, expirations, `OOM`
   rejections); the disk, database, and cache gauges belong to Durable mode and stay empty.
 
-To turn analytics off on a Memory node, set `Analytics.Enabled` to `false` in the settings file or
+To turn analytics off on a Memory controller, set `Analytics.Enabled` to `false` in the settings file or
 with `PUT /v1.0/admin/settings` (`AnalyticsEnabled`), or start it with
 `PEPPERX_ANALYTICS_ENABLED=false`.
 
@@ -607,16 +607,16 @@ with `PUT /v1.0/admin/settings` (`AnalyticsEnabled`), or start it with
 
 1. **Leave headroom between the limit and the machine.** The limit covers accounted bytes only. The
    runtime, garbage collector, connection buffers, request history, and search indexes need memory
-   too. With `MaxMemoryBytes: 0` the node takes 75% of what the .NET runtime may use. In a container
+   too. With `MaxMemoryBytes: 0` the controller takes 75% of what the .NET runtime may use. In a container
    the runtime itself is capped at 75% of the cgroup limit, so a `2g` container gets a data limit of
    about 1.1 GiB. If you set an exact limit, keep it well below the container's memory limit,
-   or the kernel can kill the process before the node evicts.
+   or the kernel can kill the process before the controller evicts.
 2. **Compare `used_memory` and `used_memory_rss` under real load.** The accounting is an estimate.
    If `mem_fragmentation_ratio` stays high, lower the limit.
 3. **Estimate a dataset** by writing a representative sample and reading `UsedBytes` and
    `BytesByType`, or by summing the formula above. Small strings cost about 120 bytes plus twice the
    key length plus the value.
-4. **Pick the policy before the node fills.** Under `noeviction`, a full node refuses writes until
+4. **Pick the policy before the controller fills.** Under `noeviction`, a full controller refuses writes until
    you delete keys or raise the limit.
 5. **Watch `OomRejections` and `EvictedKeys`.** A steady rise in either means the limit is too low for
    the workload.
@@ -629,7 +629,7 @@ with `PUT /v1.0/admin/settings` (`AnalyticsEnabled`), or start it with
 
 ## Running it in Docker
 
-`docker/compose.memory.yaml` runs one Memory node with its own dashboard, on ports that do not clash
+`docker/compose.memory.yaml` runs one Memory controller with its own dashboard, on ports that do not clash
 with the Durable stack:
 
 ```bash
@@ -640,7 +640,7 @@ redis-cli -p 6381 INFO memory
 
 It sets `PEPPERX_MODE=Memory`, mounts `docker/config/memory.json`, and sizes the container with
 `mem_limit` from `PEPPERX_MEMORY_LIMIT` (default `2g`). `PEPPERX_MEMORY_MAX_BYTES` and
-`PEPPERX_MEMORY_EVICTION_POLICY` pass through to the node. The `telemetry` profile starts the stack's
+`PEPPERX_MEMORY_EVICTION_POLICY` pass through to the controller. The `telemetry` profile starts the stack's
 own collector, Prometheus, Tempo, Loki, and Grafana. Ports, variables, and running beside the Durable
 stack are in [`docker/README.md`](../docker/README.md#memory-mode).
 
@@ -691,7 +691,7 @@ What a Redis user is most likely to meet in Memory mode:
 
 - **No persistence, by design.** No RDB, no AOF, no `SAVE` or `BGSAVE`. `INFO persistence` reports
   `pepperx_persistence:disabled`. Use Durable mode for data that must survive a restart.
-- **No replication, no Redis Cluster, one node.** See [Single node only](#single-node-only).
+- **No replication, no Redis Cluster, one controller.** See [Single node only](#single-node-only).
 - **Not supported:** `WAIT` and `WAITAOF`, `MEMORY STATS` (only
   `MEMORY USAGE`), the `lrm` eviction policies, `MONITOR`, `ACL`, `MODULE`, and the other commands
   listed in [`RESP_API.md`](RESP_API.md).

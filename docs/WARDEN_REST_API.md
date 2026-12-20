@@ -1,7 +1,7 @@
 # PepperX.Warden management API
 
 Warden's control plane: tenants, accounts, administrators, users, credentials, sessions, roles and permissions,
-audit, request history, the container registry, node status and drain, and settings. It listens on its own port
+audit, request history, the container registry, controller status and drain, and settings. It listens on its own port
 (9000 by default, `management.port` in `warden.json`), apart from the data-plane ports that carry PepperX's own APIs
 (decision D7 in [`archive/WARDEN_PLAN.md`](../archive/WARDEN_PLAN.md)). What Warden is and how a request flows through it is in
 [`WARDEN.md`](WARDEN.md). How PepperX's REST API behaves through Warden's data port is in
@@ -15,7 +15,7 @@ A running Warden serves its own description of this API, generated from the same
 If this file and `/openapi.json` disagree, the OpenAPI document wins for the list of routes and their shapes. The
 places where this file knows more than the OpenAPI document (filters it leaves out, the ordering values it does not
 list) are called out where they apply. Every example below was captured from a real Warden in front of a real
-PepperX node; IDs and timestamps are from that run, and tokens and secrets are shortened.
+PepperX controller; IDs and timestamps are from that run, and tokens and secrets are shortened.
 
 ---
 
@@ -275,9 +275,9 @@ tracing is on. `details` appears on some errors and is described with them.
 | `TooManyRequests` | 429 | Too many failed sign-ins; see `Retry-After` |
 | `Cancelled` | 499 | The client went away before the answer was ready |
 | `TenantNukeIncomplete` | 503 | A tenant nuke could not delete every backend container or the tenant's scripts; `details` is the nuke result |
-| `TenantScriptsRemain` | 503 | A tenant delete could not remove the tenant's scripts and function libraries from every node |
+| `TenantScriptsRemain` | 503 | A tenant delete could not remove the tenant's scripts and function libraries from every controller |
 | `BackendUnavailable`, `Unavailable` | 503 | The container services, the audit service, or restart are not available in this process |
-| `DataPlaneUnavailable` | 503 | A node drain or undrain on a replica with no data plane running |
+| `DataPlaneUnavailable` | 503 | A controller drain or undrain on a replica with no data plane running |
 
 ---
 
@@ -301,7 +301,7 @@ curl http://127.0.0.1:9000/v1.0/api/health
 ```
 
 Readiness has five checks (`nodes`, `database`, `sharedstate`, `proxy`, `dataplane`; what each means is in
-[WARDEN.md](WARDEN.md#health-and-readiness)). With the node stopped it answers `503`:
+[WARDEN.md](WARDEN.md#health-and-readiness)). With the controller stopped it answers `503`:
 
 ```json
 {
@@ -330,7 +330,7 @@ public).
 ## Tokens
 
 The six token routes answer on the management port and on the REST data port, with the same behaviour. Warden
-answers them itself; they never reach a PepperX node.
+answers them itself; they never reach a PepperX controller.
 
 | Route | Who | Does |
 |---|---|---|
@@ -533,11 +533,11 @@ containers left it answers `409`:
 ```
 
 The refusal is deliberate. A plain delete never touches PepperX data, so it cannot leave a tenant's containers
-orphaned on the nodes. Delete the containers through the data plane, release them, or use the nuke.
+orphaned on the controllers. Delete the containers through the data plane, release them, or use the nuke.
 
 With scripting enabled, the delete first disables the tenant, waits about two seconds until every Warden replica must have
-noticed, and removes the tenant's scripts and function libraries from every node. If a node cannot do that, the answer is
-`503 TenantScriptsRemain`, and the tenant stays and is enabled again if it was; send the request again when the node is back.
+noticed, and removes the tenant's scripts and function libraries from every controller. If a controller cannot do that, the answer is
+`503 TenantScriptsRemain`, and the tenant stays and is enabled again if it was; send the request again when the controller is back.
 
 ### Nuking a tenant
 
@@ -592,8 +592,8 @@ behind points at the deleted tenant. After a completed nuke the tenant ID answer
 if you send it again: the nuke is resumable (see below), not idempotent, so a repeat after success is `404 NotFound`
 rather than `200`.
 
-**When a nuke cannot finish.** Backend containers are deleted first, one by one, through the nodes. If one cannot be
-deleted (a node is down, or answers an error), Warden stops before removing any identity record, leaves the tenant in
+**When a nuke cannot finish.** Backend containers are deleted first, one by one, through the controllers. If one cannot be
+deleted (a controller is down, or answers an error), Warden stops before removing any identity record, leaves the tenant in
 place but disabled, so nobody in it can sign in or reach data, and answers `503` with the result in `details`:
 
 ```json
@@ -615,13 +615,13 @@ place but disabled, so nobody in it can sign in or reach data, and answers `503`
 }
 ```
 
-With scripting enabled, the tenant's scripts and function libraries have to be gone from every node as well.
-`scriptFailures` lists the nodes where that failed, and the answer is the same `503`. With scripting disabled they are
+With scripting enabled, the tenant's scripts and function libraries have to be gone from every controller as well.
+`scriptFailures` lists the controllers where that failed, and the answer is the same `503`. With scripting disabled they are
 listed but do not stop the nuke.
 
 A `tenantNukeIncomplete` system audit record is written. The remaining containers are left in the `Deleting` state.
 Fix the cause and send the same request again: the nuke is resumable, and a backend container that is already gone
-counts as deleted. In the run above, the second attempt after the node came back answered `200` with
+counts as deleted. In the run above, the second attempt after the controller came back answered `200` with
 `"completed": true` and `"containersDeleted": 2`.
 
 ---
@@ -1263,7 +1263,7 @@ tenant's containers, not only those you can read; page by `continuationToken` an
 ### RESP index
 
 `PUT .../resp-index` with `{ "index": 3 }` maps the tenant's RESP database 3 to this container, so `SELECT 3`
-reaches it; `{ "index": null }` clears the mapping. It changes only the tenant's mapping and never reaches a node.
+reaches it; `{ "index": null }` clears the mapping. It changes only the tenant's mapping and never reaches a controller.
 An index outside 0 to `namespace.respDatabasesPerTenant - 1` is `400 IndexOutOfRange`; an index another container
 holds is `409 IndexInUse`. The REST data port's `PUT /v1.0/containers/{name}/resp-index` does the same by name.
 
@@ -1286,7 +1286,7 @@ curl -X POST http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/contain
 |---|---|
 | A frontend name that breaks PepperX's naming rules (3 to 63 lowercase letters, digits, or hyphens) | `400 InvalidName` |
 | A reserved backend name (`wx-system-*`, or `namespace.reservedNames`) | `400 ReservedName` |
-| No such backend container on the nodes | `404 BackendContainerNotFound` |
+| No such backend container on the controllers | `404 BackendContainerNotFound` |
 | A caller that is not a system administrator | `403 AuthorizationDenied`, with `details` like every other denial |
 
 Release removes the container from the tenant and keeps the backend container and its data. A released `wx-`
@@ -1440,7 +1440,7 @@ by hand, it simply stops.
 
 ## Proxy
 
-The PepperX nodes behind Warden, as the embedded Switchboard sees them, and the Warden replicas that share the
+The PepperX controllers behind Warden, as the embedded Switchboard sees them, and the Warden replicas that share the
 database. System administrators only: a tenant administrator gets `403` with `"reason": "system administrators only"`,
 like every other system route.
 
@@ -1457,13 +1457,13 @@ flight, TCP sessions, WebSocket connections) belong to the replica that answered
 To see every replica's view, ask each one on its own management port; `docker/warden/rolling-restart.sh` does that
 with `docker exec`.
 
-### Nodes
+### Controllers
 
-A node is one address that `backend.nodeHostname` resolves to, or, with a static list (`backend.nodes`,
-[WARDEN.md](WARDEN.md#a-static-node-list)), one listed node, whose `id` is its `name` and whose `hostname` is its
-configured host. Each node has an instance of every data-plane origin (`node-rest`, `node-s3`, `node-ws`,
-`node-mcp-http`, `node-mcp-tcp`, `node-resp`; a listed node's instances are `node-rest@{name}` and so on), and every
-surface takes its health from REST, so a node is healthy or not as a whole:
+A controller is one address that `backend.nodeHostname` resolves to, or, with a static list (`backend.nodes`,
+[WARDEN.md](WARDEN.md#a-static-controller-list)), one listed controller, whose `id` is its `name` and whose `hostname` is its
+configured host. Each controller has an instance of every data-plane origin (`node-rest`, `node-s3`, `node-ws`,
+`node-mcp-http`, `node-mcp-tcp`, `node-resp`; a listed controller's instances are `node-rest@{name}` and so on), and every
+surface takes its health from REST, so a controller is healthy or not as a whole:
 
 ```bash
 curl http://127.0.0.1:9000/v1.0/proxy/nodes -H "x-api-key: $ADMIN_API_KEY"
@@ -1507,11 +1507,11 @@ curl http://127.0.0.1:9000/v1.0/proxy/nodes -H "x-api-key: $ADMIN_API_KEY"
 }
 ```
 
-That capture is from a replica whose node was stopped, which is why `healthy` is false and `lastError` is set.
-`port` is the node's REST port. `present` is false for a node that is drained in the database but no longer resolves (or, with `backend.nodes`, is no longer listed)
-(its address changed after a restart, say); undrain it to remove the record. `draining` says the node takes no new
+That capture is from a replica whose controller was stopped, which is why `healthy` is false and `lastError` is set.
+`port` is the controller's REST port. `present` is false for a controller that is drained in the database but no longer resolves (or, with `backend.nodes`, is no longer listed)
+(its address changed after a restart, say); undrain it to remove the record. `draining` says the controller takes no new
 work on this replica, whether drained through Warden or leaving the DNS answer; `drainRequested` says a drain is
-recorded in the database. `idle` is true when nothing is in flight to the node on this replica. `drainStartedUtc` and
+recorded in the database. `idle` is true when nothing is in flight to the controller on this replica. `drainStartedUtc` and
 `drainDeadlineUtc` appear while a drain is recorded. Without a running data plane the list is empty.
 
 ### Instances
@@ -1533,8 +1533,8 @@ Every replica renews a heartbeat lease every 10 seconds, and the list is read fr
 }
 ```
 
-`self` marks the replica that answered this request. Behind a load balancer, the node list and this list can be
-answered by different replicas, so a client that shows both should mark the replica named by a node's `reportedBy`
+`self` marks the replica that answered this request. Behind a load balancer, the controller list and this list can be
+answered by different replicas, so a client that shows both should mark the replica named by a controller's `reportedBy`
 rather than trust `self` (the Warden dashboard does). Every replica publishes its `version` with its heartbeat, so the
 list carries every replica's version; it is null only for a replica running a build that does not publish it.
 
@@ -1546,8 +1546,8 @@ the edge Switchboard is not visible to Warden. `leases` lists the singleton jobs
 
 ### Drain and undrain
 
-`{nodeId}` is the node's address (`10.0.0.7`) or any of its instance names (`node-rest@10.0.0.7`); with
-`backend.nodes`, the node's name (`node-1`) or any of its instance names (`node-rest@node-1`). Draining a node
+`{nodeId}` is the controller's address (`10.0.0.7`) or any of its instance names (`node-rest@10.0.0.7`); with
+`backend.nodes`, the controller's name (`node-1`) or any of its instance names (`node-rest@node-1`). Draining a controller
 stops new requests and connections to it on every surface; requests in flight finish. The drain is stored in Warden's
 database, so every replica applies it: the one that answered at once, the others at once when the shared state
 container is reachable (they hear it on the `wx.proxy` channel), and otherwise on their next maintenance tick, within
@@ -1557,19 +1557,19 @@ container is reachable (they hear it on the `wx.proxy` channel), and otherwise o
 curl -X POST http://127.0.0.1:9000/v1.0/proxy/nodes/127.0.0.1/drain -H "x-api-key: $ADMIN_API_KEY"
 ```
 
-The answer is the node, now with `"draining": true`, `"drainRequested": true`, `drainStartedUtc`, and
+The answer is the controller, now with `"draining": true`, `"drainRequested": true`, `drainStartedUtc`, and
 `drainDeadlineUtc`, and every surface reporting `"draining": true`. The deadline is the drain start plus
 `shutdown.drainTimeoutMs` (30 seconds by default). Each replica hands that one deadline to its embedded Switchboard,
-which at the deadline closes the WebSockets to the node with code `1001`, closes TCP sessions (RESP, MCP over TCP),
-and moves MCP session pins; the clients reconnect to another node. An undrain before the deadline cancels the closes.
+which at the deadline closes the WebSockets to the controller with code `1001`, closes TCP sessions (RESP, MCP over TCP),
+and moves MCP session pins; the clients reconnect to another controller. An undrain before the deadline cancels the closes.
 
-Before stopping the node, poll `GET /v1.0/proxy/nodes` on every replica until the node shows `"idle": true`.
-Undrain when it is back; the node rejoins rotation once its health check passes. Both routes are audited
+Before stopping the controller, poll `GET /v1.0/proxy/nodes` on every replica until the controller shows `"idle": true`.
+Undrain when it is back; the controller rejoins rotation once its health check passes. Both routes are audited
 (`nodeDrained`, `nodeUndrained`).
 
 | Refusal | Answer |
 |---|---|
-| A node this replica does not know | `404 NotFound`, `"No node 10.9.9.9 is known to this replica."` |
+| A controller this replica does not know | `404 NotFound`, `"No node 10.9.9.9 is known to this replica."` |
 | No data plane running on this replica | `503 DataPlaneUnavailable` |
 | A caller that is not a system administrator | `403 AuthorizationDenied` |
 

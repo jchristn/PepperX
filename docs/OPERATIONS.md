@@ -40,7 +40,7 @@ controller does that itself. The API, the settings, and the compose service `nod
 | **Scale-out, Durable** | `docker/compose.yaml`: Switchboard in front of `PEPPERX_NODES` controllers (3 by default), six storage nodes, and PostgreSQL | Anything you want to keep running |
 | **Single node, Durable** | `docker/compose.single.yaml`: one controller with its storage node in the same process, and PostgreSQL. Or one controller of your own against PostgreSQL | Small installations. One copy of the data, no failover, and no rolling restarts |
 | **Behind Warden** | `docker/compose.warden.yaml`: an edge Switchboard, `WARDEN_REPLICAS` Warden replicas (2), `WARDEN_NODES` controllers (2), and three storage nodes, all without published ports | Several tenants, or anyone who needs authentication and access control ([WARDEN.md](WARDEN.md)) |
-| **Memory** | `docker/compose.memory.yaml`: one node, nothing persisted | Caches, tests, and data you can lose ([MEMORY_MODE.md](MEMORY_MODE.md)) |
+| **Memory** | `docker/compose.memory.yaml`: one controller, nothing persisted | Caches, tests, and data you can lose ([MEMORY_MODE.md](MEMORY_MODE.md)) |
 | **From source** | `dotnet run --project src/PepperX.Server` | Development |
 
 A controller started from source with no settings file writes `pepperx.json` with the defaults (Durable mode,
@@ -182,7 +182,7 @@ without `--scale` returns to `PEPPERX_NODES`.
 
 Removing a controller closes its open TCP connections, and their clients reconnect to another controller. HTTP
 requests sent to it while it stops are retried on another controller. To remove one with no failed attempts
-at all, [drain it](#draining-one-node) first.
+at all, [drain it](#draining-one-controller) first.
 
 Each controller is a separate PostgreSQL client. Check `Database.MaxPoolSize` against `max_connections`
 before adding many; a controller opens up to 1.25 times that number. The bundled PostgreSQL in `docker/compose.yaml`
@@ -231,7 +231,7 @@ curl -s http://127.0.0.1:8000/v1.0/admin/storage/health
 Reads and writes continue while one is away. Nothing is copied unless it stays away for longer than
 `Storage.Distributed.RepairDelaySeconds` (10 minutes).
 
-### Draining one node
+### Draining one controller
 
 Draining here means that Switchboard sends no more traffic to a controller. Draining a storage node is something else: it
 moves data away ([STORAGE.md](STORAGE.md#take-a-storage-node-or-a-disk-out-of-use)).
@@ -366,24 +366,24 @@ older controller does not know the newer data, and would serve it incorrectly.
 
 0.4.0 brings Lua scripts and seven schema migrations: 11 ("Lua scripts"), 12 ("Function libraries"), 13 ("Function
 library sizes"), 14 ("Search changes logged at commit"), 15 ("Search changes: indexing writes, any isolation, flushes"), 16 ("Search
-changes: marks that survive a move to another cluster"), and 17 ("Values whose last change missed their snapshot"). They run when the first 0.4.0 node starts. 11 to 13 only add tables; 14 to 16 change columns of the search catalog and change log and
+changes: marks that survive a move to another cluster"), and 17 ("Values whose last change missed their snapshot"). They run when the first 0.4.0 controller starts. 11 to 13 only add tables; 14 to 16 change columns of the search catalog and change log and
 replace the change-log triggers. A database that the 0.3.0 images of 2026-12-18 have opened already has 14 to 17, so only 11 to 13
-run. 17 marks structured values whose file on disk lacks the last change (see the changelog); the nodes then write those files again. Follow the steps above.
+run. 17 marks structured values whose file on disk lacks the last change (see the changelog); the controllers then write those files again. Follow the steps above.
 
-**Stop every node of a 0.3.0 image from before 2026-12-18 before the first newer node starts.** Two things go wrong otherwise:
+**Stop every controller of a 0.3.0 image from before 2026-12-18 before the first newer controller starts.** Two things go wrong otherwise:
 
-- Migration 14 needs the `extents` table for itself. While an older node writes, the new node can exit with `deadlock detected`. The
-  migration is then rolled back, and the node starts once the older nodes are stopped.
-- An older node that keeps running, or is started again, removes change-log rows that the newer nodes need: `SKIPINITIALSCAN` indexes
-  lose keys, and `FT.INFO` `max_doc_id` becomes too low. Stop the older node and create those indexes again.
+- Migration 14 needs the `extents` table for itself. While an older controller writes, the new controller can exit with `deadlock detected`. The
+  migration is then rolled back, and the controller starts once the older controllers are stopped.
+- An older controller that keeps running, or is started again, removes change-log rows that the newer controllers need: `SKIPINITIALSCAN` indexes
+  lose keys, and `FT.INFO` `max_doc_id` becomes too low. Stop the older controller and create those indexes again.
 
 Migrations 14 and 16 also wait for every open transaction that has read `extents`, such as a running `pg_dump` or an open `psql` session. After
-30 seconds the new node gives up and exits, and the migration is rolled back. Start the node again once that transaction has ended.
+30 seconds the new controller gives up and exits, and the migration is rolled back. Start the controller again once that transaction has ended.
 
 **Create some `SKIPINITIALSCAN` indexes again.** Migration 16 keeps what each index holds, but it cannot bring back what was lost before.
 That concerns an index on a database that an unreleased 0.4.0 build of before 2026-12-18 has opened, and one that was moved to another
 PostgreSQL cluster with `pg_dump` while it had migration 15 but not 16. `FT.DROPINDEX` it and create it again. From migration 16 on, such
-a move loses nothing. Stop every node while you replace the database under them.
+a move loses nothing. Stop every controller while you replace the database under them.
 
 **Write in `READ COMMITTED`.** The search change log relies on it. Leave PostgreSQL's `default_transaction_isolation` at
 `read committed` (the default) for the PepperX database. PepperX sets it explicitly for RESP commands and `MULTI`; its other
@@ -391,45 +391,45 @@ writing transactions (backups, the expiry sweeper, object writes) use the server
 `repeatable read` or `serializable`, but then every write of a hash or JSON value adds a row to the change log, also in a container
 with no search index, until the row is an hour old.
 
-Scripting is on by default over RESP. Let applications use scripts only when every node runs 0.4.0:
+Scripting is on by default over RESP. Let applications use scripts only when every controller runs 0.4.0:
 
-- A node on an older version answers `ERR unknown command 'EVAL'`, so behind a load balancer some calls would fail.
-- The locks that keep scripts, `MULTI`, and object writes over REST and S3 apart work only when every node takes them.
+- A controller on an older version answers `ERR unknown command 'EVAL'`, so behind a load balancer some calls would fail.
+- The locks that keep scripts, `MULTI`, and object writes over REST and S3 apart work only when every controller takes them.
 
-To start without scripts, set `PEPPERX_RESP_SCRIPTING_ENABLED=false` on every node, or `Resp.Scripting.Enabled` to `false` in the
-settings file. The script commands are then unknown, as before. Set it back to `true` and restart the nodes when you want them.
+To start without scripts, set `PEPPERX_RESP_SCRIPTING_ENABLED=false` on every controller, or `Resp.Scripting.Enabled` to `false` in the
+settings file. The script commands are then unknown, as before. Set it back to `true` and restart the controllers when you want them.
 Libraries that were stored in the meantime are kept.
 
 ### Upgrading to 0.3.0
 
 0.3.0 brings three schema migrations: 8 ("Object versioning"), 9 ("Object attributes", the S3 user
 metadata, content headers, checksum, and multipart part layout of each object), and 10 ("Container counter
-slots"). They run when the first 0.3.0 node starts, and only add columns and tables. Every existing container comes up
+slots"). They run when the first 0.3.0 controller starts, and only add columns and tables. Every existing container comes up
 unversioned, and every existing object reads as version `null` with empty attributes. Coming from
 0.2.0, migration 8 fills `version_seq` for every existing row, so the first start on a large database
 takes longer than usual.
 
 The `v0.3.0` images were first published on 2026-12-11 with migration 8 only, and republished on
 2026-12-13 with migration 9 as well, and twice on 2026-12-16: first with fixes, then with migration 10 and
-the fix for Durable nodes that crashed under their first load. The publication of 2026-12-17 adds security fixes for PepperX.Warden and
+the fix for Durable controllers that crashed under their first load. The publication of 2026-12-17 adds security fixes for PepperX.Warden and
 no migration.
 The tag did not change, so `docker compose pull` fetches the new
-images with `PEPPERX_VERSION` still at `v0.3.0`, and a node that has not been recreated since keeps
+images with `PEPPERX_VERSION` still at `v0.3.0`, and a controller that has not been recreated since keeps
 running the old one. Check that `schema_migrations` lists version 10.
 
-Upgrade every Durable node together, as above. A node still on an image from before this release,
+Upgrade every Durable controller together, as above. A controller still on an image from before this release,
 the 2026-12-11 `v0.3.0` images included, starts against the upgraded database without complaint but
 knows nothing of the new fields. If it updates an object's tags or metadata, it writes the object back
 without its user metadata, content headers, checksum, and part layout, and they are gone. Recreate
-every node on the new image before any client relies on those fields. From 0.2.0 or 0.1.x the
-procedure is the same, and the first node runs every migration the database lacks: 8 and 9 from
+every controller on the new image before any client relies on those fields. From 0.2.0 or 0.1.x the
+procedure is the same, and the first controller runs every migration the database lacks: 8 and 9 from
 0.2.0, and 7, 8, and 9 from 0.1.x.
 
 There is no downgrade. An earlier `v0.3.0` image still starts against the migrated database, but it
 drops the new fields as described, and an image older than 0.3.0 does not know versions or delete
 markers at all. Restore the volume copy instead.
 
-A Memory-mode node has no database and needs no migration. It starts empty on the new image, as it
+A Memory-mode controller has no database and needs no migration. It starts empty on the new image, as it
 does on every restart.
 
 New settings always have defaults, so the settings file needs no change unless you want a different
@@ -443,7 +443,7 @@ connection, so do it in a maintenance window or run two Switchboard instances
 
 ## Converting the storage of 0.4.0 or earlier
 
-Up to 0.4.0, Durable nodes kept their data as `.pxe` files in one directory that all of them shared (`Storage.Driver` `Disk`). This
+Up to 0.4.0, Durable controllers kept their data as `.pxe` files in one directory that all of them shared (`Storage.Driver` `Disk`). This
 version keeps it on [storage nodes](STORAGE.md) and does not start on the old files:
 
 ```text
@@ -452,14 +452,14 @@ PepperX cannot start: Storage.Driver is Disk, which this version no longer runs.
 
 The command `convert-storage` reads each old file, writes it to the storage nodes in the new format, and reads it back before the database
 points to it. PepperX is offline meanwhile. Nothing is deleted: the old files stay until you say so, so there has to be room for
-both. A Memory-mode node has nothing to convert.
+both. A Memory-mode controller has nothing to convert.
 
 **Decide first where the data goes.** One controller can keep it itself, as one copy, in `./data/storage` or the directories in
 `PEPPERX_STORAGE_VOLUMES`. Several controllers need [separate storage nodes](STORAGE.md#separate-storage-nodes). Then the command needs the same seeds and
 cluster key as the controllers, and it writes three copies.
 
 1. **Back up** the database and the old directory. Once the new version has opened the database, going back means restoring both.
-2. **Stop every node** of the old version and wait a minute. The command refuses to run while the database has seen one in the
+2. **Stop every controller** of the old version and wait a minute. The command refuses to run while the database has seen one in the
    last 60 seconds (`Cluster.NodeDeadAfterSeconds`).
 3. **Check the files.** This changes no object. It exits with code 2 if files are damaged, and lists them in `convert-damaged.csv` next to
    the old directory:
@@ -586,7 +586,7 @@ in Durable mode. A container's `NoncurrentBytes` and `NoncurrentVersionCount` sh
 | `postgres-data` | Metadata, members, cluster state, analytics, Switchboard's database | Recoverable: `POST /v1.0/admin/rehydrate` with `{"Mode":"Rebuild"}` reconstructs PepperX's metadata from the shards, with structured values as of their last snapshot. Retained extents need `rehydrate --from-backup <id>`. Switchboard's database is rebuilt from `sb.json` |
 
 `docker compose down` keeps the volumes; `docker compose down -v` destroys them. Files that no database row names are counted and
-never deleted automatically ([STORAGE.md](STORAGE.md#files-without-a-database-record)). A Memory-mode node
+never deleted automatically ([STORAGE.md](STORAGE.md#files-without-a-database-record)). A Memory-mode controller
 keeps nothing on disk.
 
 `FLUSHDB`, `FLUSHALL`, and transactions that delete more than 64 keys reply when the keys are deleted in PostgreSQL. The controller then
@@ -695,7 +695,7 @@ seconds), on every controller.
 - In Memory mode a script that has written cannot be stopped (`UNKILLABLE`). `MaxDurationMs` ends it. A time series write
   (`TS.ADD`, `TS.MADD`, `TS.INCRBY`, `TS.DECRBY`, `TS.DEL`) in progress is the exception: it goes back, and the script is
   stopped, if the script has not written before it. `SHUTDOWN`, which the
-  message names, does not exist in PepperX. If you cannot wait, restart the container, which loses all data of a Memory node.
+  message names, does not exist in PepperX. If you cannot wait, restart the container, which loses all data of a Memory controller.
 
 **When a controller fails (Durable mode).** PostgreSQL undoes the scripts that were running on it, and releases their keys when it
 notices that the connection is gone. Their clients get a connection error and do not know whether the script was done just

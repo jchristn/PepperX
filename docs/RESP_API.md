@@ -68,8 +68,8 @@ Default port: 6379.
 
 | | Memory mode | Durable mode |
 |---|---|---|
-| Where data lives | In the node's memory; lost when the process stops | PostgreSQL (structured values and metadata) and extent files (strings) |
-| Nodes | One | Any number, sharing one PostgreSQL database |
+| Where data lives | In the controller's memory; lost when the process stops | PostgreSQL (structured values and metadata) and extent files (strings) |
+| Controllers | One | Any number, sharing one PostgreSQL database |
 | Cost of a command | Served from memory | At least one PostgreSQL transaction |
 | Memory limit and eviction | `maxmemory` and every Redis eviction policy except `lrm` | None |
 | Command complexity | Redis's | A few commands cost more; see [Semantics by mode](#semantics-by-mode) |
@@ -122,13 +122,13 @@ selectable. See [`REST_API.md`](REST_API.md#put-v10containerscontainerresp-index
 
 ### When a container is deleted
 
-A connection stays usable when its container is deleted, through any protocol and on any node. Its next
+A connection stays usable when its container is deleted, through any protocol and on any controller. Its next
 command looks the index or the name up again and runs in the container found, or created, under it.
 
-- On the node that ran the delete this holds as soon as the delete has answered. The other nodes hear of it
-  by a PostgreSQL notification, normally within milliseconds. Until then a read on such a node can still
+- On the controller that ran the delete this holds as soon as the delete has answered. The other controllers hear of it
+  by a PostgreSQL notification, normally within milliseconds. Until then a read on such a controller can still
   answer from the deleted container (no key), a write finds the new container by itself, and a script or a
-  transaction can fail once with `was not found`. A node that lost its notification connection looks every
+  transaction can fail once with `was not found`. A controller that lost its notification connection looks every
   container up again at least every 2 seconds until it is connected again; it notices a connection that went
   silent within about a minute.
 - `EXEC` replies with a null array when the container of a watched key was deleted after `WATCH`.
@@ -190,7 +190,7 @@ await db.StringSetAsync("thumb:1", "...");
 ### Rules for the scripts of a connection (`PEPPERX.SCRIPTCONTEXT`)
 
 A proxy that authorizes commands, such as PepperX.Warden, sees `EVAL` but not the commands that the script calls. With
-`PEPPERX.SCRIPTCONTEXT <json>` it tells the node what the scripts and functions of a connection may do. For REST and
+`PEPPERX.SCRIPTCONTEXT <json>` it tells the controller what the scripts and functions of a connection may do. For REST and
 WebSockets, the same document goes [with each request](REST_API.md#rules-from-a-proxy-scriptcontext).
 
 ```json
@@ -211,14 +211,14 @@ WebSockets, the same document goes [with each request](REST_API.md#rules-from-a-
 
 | Property | Meaning |
 | --- | --- |
-| `Scope` | Required, at most 128 characters. Scripts and function libraries with the same scope see each other, and no others. Empty for the node's own |
+| `Scope` | Required, at most 128 characters. Scripts and function libraries with the same scope see each other, and no others. Empty for the controller's own |
 | `Containers` | The only containers scripts may use. `Database` is the number that `SELECT` in a script uses; leave it out for a container without one. The connection's own container must be listed, or its scripts may run nothing |
 | `CommandSets` | Lists of command names as in `COMMAND LIST`. `Commands` in a container is a position in this list. Whatever is not listed is refused |
-| `AnyDatabase` | Instead of `Containers`: a position in `CommandSets` that applies to every database of the node |
+| `AnyDatabase` | Instead of `Containers`: a position in `CommandSets` that applies to every database of PepperX |
 | `AllowCrossDatabase` | Allows `MOVE` and `COPY ... DB`. The command must also be allowed in the target |
 | `ChannelPrefix` | Put before the channel of `PUBLISH` and `SPUBLISH` in a script |
-| `AllowLog` | Lets `redis.log` write to the node's log |
-| `MaxDurationMs`, `MaxConcurrent` | Lower the node's limits for this scope. They cannot raise them. 0 means the node's limit. A scope never gets the last slot of a node that has more than one, so that another scope can run a script |
+| `AllowLog` | Lets `redis.log` write to the controller's log |
+| `MaxDurationMs`, `MaxConcurrent` | Lower the controller's limits for this scope. They cannot raise them. 0 means the controller's limit. A scope never gets the last slot of a controller that has more than one, so that another scope can run a script |
 
 - It answers `OK`, runs at once inside `MULTI`, and replaces the context before it. `RESET` removes the context.
 - A document with an error or an unknown property is refused, and the context before it stays.
@@ -294,7 +294,7 @@ RedisValue next = await db.ListLeftPopAsync("jobs");
   [Warden](#through-warden) in front of it.
 - **No TLS.** The RESP listener speaks plain TCP and has no TLS setting, and it listens on every
   interface (`Resp.Port`, or `PEPPERX_RESP_PORT`; there is no `Hostname` setting). Terminate TLS in front
-  of the node, for example at Warden ([`WARDEN.md`](WARDEN.md#listener-tls)).
+  of the controller, for example at Warden ([`WARDEN.md`](WARDEN.md#listener-tls)).
 - **Handshakes.** `HELLO`, `CLIENT SETNAME`, `CLIENT SETINFO`, `COMMAND`, `COMMAND DOCS`,
   `CONFIG GET`, and `INFO` return real values, so clients that probe the server at connect time work
   unchanged.
@@ -327,16 +327,16 @@ The environment variables `PEPPERX_RESP_PROXY_PROTOCOL` (`true` or `false`) and
   to on the load balancer as `laddr`, and analytics records the client's address.
 - A malformed header, or one that does not finish within `HeaderTimeoutMs`, closes the connection. Version 1
   (text) headers are not accepted.
-- A PROXY header the node does not honour (the feature is off, or the peer is not trusted) is read as malformed
+- A PROXY header the controller does not honour (the feature is off, or the peer is not trusted) is read as malformed
   RESP, so the connection gets no reply and is closed.
 
 ---
 
 ## Through Warden
 
-PepperX.Warden ([`WARDEN.md`](WARDEN.md)) is a multi-tenant proxy in front of PepperX nodes. Its RESP listener
-(6379 by default) speaks the same protocol as a node, so the clients and examples above work unchanged; Warden
-authenticates each connection, authorizes each command, and maps the tenant's view onto the node. Unlike a node's,
+PepperX.Warden ([`WARDEN.md`](WARDEN.md)) is a multi-tenant proxy in front of PepperX controllers. Its RESP listener
+(6379 by default) speaks the same protocol as a controller, so the clients and examples above work unchanged; Warden
+authenticates each connection, authorizes each command, and maps the tenant's view onto the controller. Unlike a controller's,
 Warden's RESP listener can terminate TLS ([`WARDEN.md`](WARDEN.md#listener-tls)). This section lists what differs.
 
 ### Authentication
@@ -354,9 +354,9 @@ Before `AUTH`, Warden answers only `AUTH`, `HELLO`, `PING`, `QUIT`, and `RESET`.
 Email and password are not accepted over RESP; get a token from the management API first (on a fresh install the
 bootstrap administrator is `admin@pepperx` with the password `password`, and the default tenant's ID is `default`;
 see [`WARDEN.md`](WARDEN.md#first-run)). A failure answers `-WRONGPASS ...` (also after too many failures from one
-address or access key). Warden connects to a node only after a
+address or access key). Warden connects to a controller only after a
 successful `AUTH`. `AUTH` again on an open connection may refresh the token but cannot change the tenant.
-`RESET` closes the node connection and returns the connection to the unauthenticated state.
+`RESET` closes the controller connection and returns the connection to the unauthenticated state.
 
 ```
 redis-cli -h warden.example.com -p 6379
@@ -371,10 +371,10 @@ Redis replication and needs a channel permission. `SELECT` works through Warden,
 ### Databases and containers
 
 Each tenant has `Namespace.RespDatabasesPerTenant` databases (default 16, 1 to 256). `SELECT n` selects the tenant's container for
-database `n` and Warden rewrites it to `PEPPERX.SELECT <container>` on the node; `PEPPERX.SELECT <name>` selects
+database `n` and Warden rewrites it to `PEPPERX.SELECT <container>` on the controller; `PEPPERX.SELECT <name>` selects
 one of the tenant's containers by name. Tenants never see each other's keys, and `CONFIG GET databases` reports
 the tenant's count. `SELECT` outside the range answers `-ERR DB index is out of range`. A command that names
-another database by number could reach another tenant's container on the node, so it is refused for every tenant
+another database by number could reach another tenant's container on the controller, so it is refused for every tenant
 connection: `COPY ... DB n` answers `-NOPERM COPY ... DB is not available through Warden` and `MOVE` answers
 `-NOPERM MOVE is not available through Warden`. (`SWAPDB` is not a PepperX command; see
 [Not supported](#not-supported).)
@@ -390,21 +390,21 @@ OK
 ```
 
 Selecting an index or a name the tenant has no container for creates one at once, when the principal holds
-`Container:Create`, the way a node creates `resp<n>` on first use. A principal without it gets `-NOPERM` at
+`Container:Create`, the way a controller creates `resp<n>` on first use. A principal without it gets `-NOPERM` at
 `SELECT` instead (`this principal cannot use database <n>`, or `this principal cannot use that container` for
 `PEPPERX.SELECT`). The name always resolves inside the caller's tenant: naming another tenant's container gives you
 a new, empty container of your own, never theirs.
 
-Warden waits for the node's answer to a command that changes the state of the connection before it looks at the next one:
+Warden waits for the controller's answer to a command that changes the state of the connection before it looks at the next one:
 `SELECT`, `PEPPERX.SELECT`, `HELLO`, and the subscribe and unsubscribe commands. You may still pipeline them; each costs one
-more round trip between Warden and the node. `MULTI`, `EXEC`, and `DISCARD` do not change the container, so the commands that
+more round trip between Warden and the controller. `MULTI`, `EXEC`, and `DISCARD` do not change the container, so the commands that
 read or write keys, and the next `MULTI`, do not wait for their answers. Any other command behind them does (`PING`,
 `COPY`, a script, a command that Warden refuses), as does an `EXEC` or `DISCARD` of a transaction with a script or a refused
-command. At most 8 scripts of a connection are on their way to the node at once, outside `MULTI`; the next one is checked when
+command. At most 8 scripts of a connection are on their way to the controller at once, outside `MULTI`; the next one is checked when
 one of them has answered, so that a pipeline of scripts stops soon after a permission is revoked. At `EXEC`, Warden checks
 every queued command again; if one is no longer permitted, nothing runs and the answer is `-EXECABORT`.
-If a node's answer leaves the state in doubt, Warden closes the connection. While no container is selected, the node
-connection is on a name that no container has, never on a database of the node itself, and commands that need a container answer `-NOPERM no container is selected ...`.
+If a controller's answer leaves the state in doubt, Warden closes the connection. While no container is selected, the controller
+connection is on a name that no container has, never on a database of the controller itself, and commands that need a container answer `-NOPERM no container is selected ...`.
 
 ### Permissions
 
@@ -412,10 +412,10 @@ Every command needs a permission on the selected container (or on the tenant's c
 the principal's roles. A command the principal may not run answers `-NOPERM ...` naming the command and the
 permission it needs; the denial is audited and the connection stays open. Commands Warden does not recognize,
 which include every command in [Not supported](#not-supported) (`SWAPDB`, `WAIT`, `DEBUG`, `CLIENT KILL`, and
-the rest), are refused for every principal (`-NOPERM '<command>' is not available through Warden`). Node-wide
+the rest), are refused for every principal (`-NOPERM '<command>' is not available through Warden`). Controller-wide
 commands (`FLUSHALL`, `CONFIG SET`, `CONFIG RESETSTAT`, `CLIENT UNBLOCK`, `FT.CONFIG GET`, and `FT.CONFIG SET`)
 are reserved to system administrators; `INFO`, `CONFIG GET`, and `CLIENT LIST` are too, but Warden answers them
-itself for tenants ([below](#node-wide-commands-answered-by-warden)).
+itself for tenants ([below](#controller-wide-commands-answered-by-warden)).
 
 Scripts and functions are refused until an administrator sets `scripting.enabled` on Warden, which also covers REST and
 WebSockets. After that, a script may
@@ -427,7 +427,7 @@ When a principal's session or credential stops being valid (deleted, deactivated
 `-ERR Warden closed the connection: its session or credential is no longer valid` and closes the connection.
 Role changes apply to the next command.
 
-### Node-wide commands answered by Warden
+### Controller-wide commands answered by Warden
 
 For tenants, Warden answers these itself, so client libraries that call them at connect keep working without
 seeing other tenants:
@@ -437,14 +437,14 @@ seeing other tenants:
 | `INFO [section ...]` | `server` (Redis-compatible version, `os:PepperX.Warden`, `pepperx_warden:1`), `clients` (this connection), `replication` (`role:master`), `modules`, `cluster` (`cluster_enabled:0`), and an empty `keyspace`. No memory, CPU, or statistics. |
 | `CONFIG GET <pattern ...>` | `databases`, `replica-read-only`, `slave-read-only`, and `timeout`; anything else is an empty reply. |
 | `CLIENT LIST` | This connection only. `CLIENT LIST ID` lists it only when its ID is named. |
-| `CLIENT INFO` | This connection, with the database number rather than the node's container name. |
+| `CLIENT INFO` | This connection, with the database number rather than the controller's container name. |
 
-System administrators get the node's own replies.
+System administrators get the controller's own replies.
 
 ### Pub/sub
 
 Channel names are private to the tenant: `SUBSCRIBE news` in one tenant and `PUBLISH news` in another never
-meet. On the node, Warden prefixes every channel with `t:<tenant id>:` (so `news` in the tenant `default` is
+meet. On the controller, Warden prefixes every channel with `t:<tenant id>:` (so `news` in the tenant `default` is
 `t:default:news`), and every pattern with the same prefix, its glob characters escaped, so a pattern matches only
 the tenant's channels. Messages, confirmations, `PUBSUB CHANNELS`,
 `PUBSUB SHARDCHANNELS`, `PUBSUB NUMSUB`, and `PUBSUB SHARDNUMSUB` show the names the tenant used.
@@ -454,7 +454,7 @@ the tenant's channels. Messages, confirmations, `PUBSUB CHANNELS`,
 
 ### Transactions
 
-`MULTI`, `EXEC`, `DISCARD`, and `WATCH` behave as on a node. A command inside `MULTI` that the principal may not
+`MULTI`, `EXEC`, `DISCARD`, and `WATCH` behave as on a controller. A command inside `MULTI` that the principal may not
 run answers `-NOPERM ...` at once, and the following `EXEC` answers
 `-EXECABORT Transaction discarded because of previous errors.` without running anything, as Redis does for a
 command rejected while queuing. `SELECT`, `PEPPERX.SELECT`, `AUTH`, `HELLO`, the subscribe and unsubscribe
@@ -465,7 +465,7 @@ script of a transaction.
 
 ### Blocking commands and draining
 
-Blocking commands (`BLPOP`, `XREAD BLOCK`, and the rest) wait on the node as usual. When a Warden replica shuts
+Blocking commands (`BLPOP`, `XREAD BLOCK`, and the rest) wait on the controller as usual. When a Warden replica shuts
 down, it closes each RESP connection once nothing is pending, it is not inside `MULTI`, and it holds no
 subscriptions; clients reconnect to another replica.
 
@@ -519,7 +519,7 @@ lists the top-level commands PepperX answers; subcommands are in parentheses. `C
 PepperX speaks the standalone protocol only: `INFO cluster` reports `cluster_enabled:0`, and `CLUSTER`
 commands fail as unknown commands. A cluster client sends `CLUSTER SLOTS` or `CLUSTER SHARDS` when it
 connects, so it fails before running any command. Use each library's standalone client, with a
-single address (a load balancer's, for several Durable nodes):
+single address (a load balancer's, for several Durable controllers):
 
 | Library | Use | Not |
 |---|---|---|
@@ -545,7 +545,7 @@ front PepperX, leave it off.
   `ERR unknown subcommand`.
 - `CLIENT NO-EVICT` is accepted and shown in `CLIENT LIST`, and has no other effect: PepperX never
   evicts client connections.
-- `CLIENT UNBLOCK` wakes a client blocked on this node.
+- `CLIENT UNBLOCK` wakes a client blocked on this controller.
 
 ### Server
 
@@ -565,8 +565,8 @@ front PepperX, leave it off.
   accounted total (see [`MEMORY_MODE.md`](MEMORY_MODE.md)); in Durable mode it is the process's
   managed heap. In Durable mode `INFO keyspace` reports `keys` but always `expires=0` and
   `avg_ttl=0`.
-- **`CONFIG SET`** changes the running node only. It is not written to the settings file and, in
-  Durable mode, does not reach other nodes. To change a setting durably, use
+- **`CONFIG SET`** changes the running controller only. It is not written to the settings file and, in
+  Durable mode, does not reach other controllers. To change a setting durably, use
   `PUT /v1.0/admin/settings` ([`REST_API.md`](REST_API.md)). Parameters that change behavior:
   `notify-keyspace-events`, `busy-reply-threshold` (and its alias `lua-time-limit`), `stream-node-max-entries` (0 to 1,000,000), `stream-node-max-bytes`
   (a memory value, 0 to 9223372036854775807, as in Redis), `proto-max-bulk-len`, and in
@@ -586,9 +586,9 @@ front PepperX, leave it off.
   A [versioned container](VERSIONING.md) is much slower, because each key gets a delete marker: about 700 to 1,000 keys a
   second. With the default `MaxDurationMs` of 30 seconds, a script can flush about 20,000 such keys; with more it is stopped and
   nothing is deleted. Send `FLUSHDB` outside of a script then.
-  If PostgreSQL ends the connection while the events are sent, the node reads the rest again for up to 30 seconds. Events are lost
-  if PostgreSQL stays away longer, if the node stops, or for keys whose rows another node has removed by then.
-- **`LASTSAVE`** returns the node's start time. There is no `SAVE` or `BGSAVE`.
+  If PostgreSQL ends the connection while the events are sent, the controller reads the rest again for up to 30 seconds. Events are lost
+  if PostgreSQL stays away longer, if the controller stops, or for keys whose rows another controller has removed by then.
+- **`LASTSAVE`** returns the controller's start time. There is no `SAVE` or `BGSAVE`.
 
 ### Strings
 
@@ -598,7 +598,7 @@ front PepperX, leave it off.
 
 - `SET` takes every Redis 8.12.1 option: `NX`, `XX`, `GET`, the expiry options, `KEEPTTL`, and the
   compare options (`IFEQ` and related). `DELEX` and `DIGEST` use the same XXH3 digest as Redis.
-- The `INCR` family is atomic in both modes, across all nodes in Durable mode. (Before 0.2.0 it was a
+- The `INCR` family is atomic in both modes, across all controllers in Durable mode. (Before 0.2.0 it was a
   compare-and-swap loop; `Resp.CasRetryCount` is no longer used.)
 - `INCRBYFLOAT` adds in decimal (28 digits, 17 of them after the point) where Redis uses long double, so `0.1` plus `0.2` is
   `0.3` and 64-bit integers stay exact. Results beyond about 7.9e28 are added as 64-bit doubles and can differ in the last digits.
@@ -670,9 +670,9 @@ Expiry is stored on the object, so a TTL set over RESP is visible over REST
 reverse. A container's default TTL (`PUT /v1.0/containers/{container}/default-ttl`) applies to a
 new key written without an expiry option.
 
-**Clocks.** In Memory mode expiry uses the node's clock. In Durable mode an expiry is judged against
-the PostgreSQL server's clock, which every node shares; `TTL` is computed on the node from the stored
-time, so a node with a skewed clock reports a skewed remaining time but never changes when the key
+**Clocks.** In Memory mode expiry uses the controller's clock. In Durable mode an expiry is judged against
+the PostgreSQL server's clock, which every controller shares; `TTL` is computed on the controller from the stored
+time, so a controller with a skewed clock reports a skewed remaining time but never changes when the key
 expires.
 
 **Removal.** Memory mode removes expired keys lazily and with an active cycle, as Redis does
@@ -872,8 +872,8 @@ the same distance may come back in a different order when `COUNT` cuts the resul
   from Redis by one unit in the last place, and `VSIM` results with equal scores may come back in a
   different order.
 - `COPY` of a vector set fails with `ERR not supported for this module key`, as in Redis.
-- **Durable mode:** elements are rows, and each node keeps an HNSW graph in a cache that is rebuilt
-  when another node changed the set. `VSIM` with `TRUTH`, or on a set smaller than
+- **Durable mode:** elements are rows, and each controller keeps an HNSW graph in a cache that is rebuilt
+  when another controller changed the set. `VSIM` with `TRUTH`, or on a set smaller than
   `Storage.VectorExactScanThreshold` (1,000 by default), is an exact scan; ties then come back oldest
   first.
 
@@ -905,7 +905,7 @@ the same distance may come back in a different order when `COUNT` cuts the resul
   `FT.DICTDEL`, `FT.CONFIG SET`) are refused with
   `ERR FT.CREATE is not allowed in a script or MULTI in Durable mode: its change cannot be undone with them. Run it on its own`
   (with the name of the command), and nothing of them is done. They change PostgreSQL in a transaction of their own, or the
-  settings of the node, so a script that stopped or ran again could not undo them. Redis runs them in a script. Send them on
+  settings of the controller, so a script that stopped or ran again could not undo them. Redis runs them in a script. Send them on
   their own. In Memory mode they run in a script or `MULTI`, as in Redis, where a script is not undone either.
 - The `FILTER` of an index may use, for one document, 64 MiB plus 16 times the size of the fields that it reads. A document that
   needs more is not indexed and counts as an indexing failure: `FT.INFO` shows it in `hash_indexing_failures` and
@@ -942,11 +942,11 @@ data between Redis and PepperX; see [`MEMORY_MODE.md`](MEMORY_MODE.md#moving-a-w
 - A blocked client is served when a push arrives, in arrival order, with the same timeout and reply
   rules as Redis. Inside `MULTI` a blocking command runs without blocking, as in Redis.
 - A woken client gets `WRONGTYPE` when Redis would send it (the key was replaced by another type).
-- `CLIENT UNBLOCK` wakes a client blocked on the same node.
-- **Durable mode:** a client blocked on node B is woken by a push on node A: the push publishes a
-  small wake-up message through PostgreSQL, and node B retries the pop inside its own key lock.
-  Fairness is per node: clients blocked on the same node are served in arrival order, but there
-  is no global order across nodes, so a client that blocked earlier on another node may be served
+- `CLIENT UNBLOCK` wakes a client blocked on the same controller.
+- **Durable mode:** a client blocked on controller B is woken by a push on controller A: the push publishes a
+  small wake-up message through PostgreSQL, and controller B retries the pop inside its own key lock.
+  Fairness is per controller: clients blocked on the same controller are served in arrival order, but there
+  is no global order across controllers, so a client that blocked earlier on another controller may be served
   later.
 - Blocking commands are RESP only. The REST, WebSocket, and MCP command interfaces refuse them
   (`XREAD` and `XREADGROUP` without `BLOCK` are allowed there).
@@ -958,7 +958,7 @@ data between Redis and PepperX; see [`MEMORY_MODE.md`](MEMORY_MODE.md#moving-a-w
 - `EXEC` runs the queue atomically and isolated. In Memory mode it takes the lock of every key in the
   queue (or the container's gate for a container-wide command). In Durable mode the whole queue is
   one PostgreSQL transaction holding every key's advisory lock, so it is atomic and isolated across
-  nodes. The string files the queue writes are flushed to disk together, in parallel, just before the
+  controllers. The string files the queue writes are flushed to disk together, in parallel, just before the
   transaction commits (as are those of a multi-key command such as `MSET`); a 1,000-`SET` `EXEC` takes
   about 3 to 4.5 s on a laptop, most of it one PostgreSQL round trip after another. When the queue's
   strings exceed 64 MiB in memory, the oldest go to their files at once, and their files are removed
@@ -966,7 +966,7 @@ data between Redis and PepperX; see [`MEMORY_MODE.md`](MEMORY_MODE.md#moving-a-w
 - A command that fails to queue (unknown command, wrong arity) aborts the transaction with
   `EXECABORT`; a runtime error is returned in its slot and the other commands still run, as in Redis.
   `EXEC` with the wrong arity also aborts.
-- `WATCH` sees changes from every protocol and node, plus expiry and eviction: each write bumps the
+- `WATCH` sees changes from every protocol and controller, plus expiry and eviction: each write bumps the
   key's version, and `EXEC` compares versions inside its locks. An aborted `EXEC` returns a null array
   (RESP2 `*-1`, RESP3 `_`).
 - At most `Resp.MaxTransactionCommands` commands (10,000 by default) can be queued.
@@ -989,11 +989,11 @@ data between Redis and PepperX; see [`MEMORY_MODE.md`](MEMORY_MODE.md#moving-a-w
   default). A subscriber whose unsent output exceeds `Resp.PubSubOutputBufferBytes` (32 MiB) is
   disconnected, like Redis's `client-output-buffer-limit pubsub`.
 - **Memory mode:** an in-process broker.
-- **Durable mode:** messages fan out to every node through PostgreSQL `LISTEN`/`NOTIFY`. PostgreSQL
+- **Durable mode:** messages fan out to every controller through PostgreSQL `LISTEN`/`NOTIFY`. PostgreSQL
   caps a notification at 8,000 bytes, so a message over 7,900 bytes is refused with
-  `ERR message exceeds 7900 bytes in Durable mode`. Delivery to other nodes is best effort and at most
-  once, as Redis pub/sub is; messages from one node arrive in the order they were published.
-  `PUBLISH`'s reply and the `PUBSUB` counts cover the node that answers, not the cluster.
+  `ERR message exceeds 7900 bytes in Durable mode`. Delivery to other controllers is best effort and at most
+  once, as Redis pub/sub is; messages from one controller arrive in the order they were published.
+  `PUBLISH`'s reply and the `PUBSUB` counts cover the controller that answers, not the cluster.
 - Pub/sub is RESP only. For change notifications in an application, WebSockets `Subscribe` is often
   simpler; see [`WEBSOCKETS_API.md`](WEBSOCKETS_API.md).
 
@@ -1081,7 +1081,7 @@ A script is atomic. Nothing on any protocol sees or changes what it uses until i
 | A script that is stopped (limit, kill) | Keeps what it wrote | Everything is undone. Inside `MULTI`, so is the whole transaction, and `EXEC` answers `EXECABORT`. |
 | `SCRIPT KILL` after a write | `UNKILLABLE` | Works |
 | The client disconnects | The script ends if it has not written | The script ends and is undone |
-| After a restart | Scripts are gone, as in Redis | `EVALSHA` still finds them, on every node |
+| After a restart | Scripts are gone, as in Redis | `EVALSHA` still finds them, on every controller |
 
 Things to know when you write scripts:
 
@@ -1099,7 +1099,7 @@ Things to know when you write scripts:
   stopped, `pcall` cannot catch that, and everything is undone. With the default of 64 MiB, a script can write about 50 MiB of strings.
   To write more, use several scripts or raise `MaxMemoryBytes`. In
   Memory mode the values are data of the database at once and count toward `maxmemory` instead.
-- `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every node. In Durable
+- `SCRIPT KILL` stops the scripts that run in the selected database and have passed `busy-reply-threshold`, on every controller. In Durable
   mode it works until the commit, also while a script waits for keys or is about to run again. The same holds for `FUNCTION KILL`, and
   for scripts and functions in `MULTI`.
 - In Durable mode `MaxDurationMs` is one limit for all runs of a script together, and starts before it waits for its first key. For `MULTI`
@@ -1114,11 +1114,11 @@ Things to know when you write scripts:
   `no-writes` and `allow-oom`, and scripts without a `#!` line whose source names every command as a string and no command that adds
   data. Such scripts may read and delete.
 - `SCRIPT DEBUG YES` and `SYNC` are refused. There is no debugger.
-- Upgrade every node before applications start to use scripts. Older nodes do not know the commands.
+- Upgrade every controller before applications start to use scripts. Older controllers do not know the commands.
 
 ### Scripts that use only their declared keys
 
-This is off by default. Set `Resp.Scripting.SharedPathEnabled` to `true` to turn it on; that works while the node runs.
+This is off by default. Set `Resp.Scripting.SharedPathEnabled` to `true` to turn it on; that works while the controller runs.
 
 In Memory mode a script holds its whole container, because it could touch any key. With this setting PepperX reads each script when it
 compiles it. If the source shows that the script touches only the keys in `KEYS` and is short, other commands and scripts on other keys run
@@ -1173,19 +1173,19 @@ In Durable mode the setting changes nothing: scripts lock their keys one by one.
 
 `FUNCTION LOAD|DELETE|LIST|STATS|DUMP|RESTORE|FLUSH|KILL|HELP`, `FCALL`, and `FCALL_RO` work as in Redis 8.12. `FUNCTION DUMP` writes
 Redis's format, so libraries move between Redis and PepperX in both directions. In Durable mode a library is in PostgreSQL and
-every node uses it as soon as `FUNCTION LOAD` has answered. In Memory mode it is gone after a
-restart, unless it is a `.lua` file in `Resp.Scripting.FunctionDirectory`: the node loads those when it starts, and does not start if
-one is not valid. A backup of the whole node includes all libraries, and `rehydrate --mode Rebuild` puts them back.
+every controller uses it as soon as `FUNCTION LOAD` has answered. In Memory mode it is gone after a
+restart, unless it is a `.lua` file in `Resp.Scripting.FunctionDirectory`: the controller loads those when it starts, and does not start if
+one is not valid. A backup of all containers includes all libraries, and `rehydrate --mode Rebuild` puts them back.
 
 **One difference from Redis:** the local variables of a library do not keep their values between calls. Each call starts with the
 values that the library had when it was loaded. In Redis a counter in such a variable goes on until the server restarts. Keep such
 values in keys.
 
-`FUNCTION STATS` shows a function that runs on this node. `FUNCTION KILL` reaches every node, like `SCRIPT KILL`.
+`FUNCTION STATS` shows a function that runs on this controller. `FUNCTION KILL` reaches every controller, like `SCRIPT KILL`.
 
 - A library may take 500 ms to load, and all libraries of one `FUNCTION RESTORE` 5 seconds together. `MaxDurationMs` can lower both.
 - Names of libraries and functions may have at most 1,024 characters. Redis has no limit.
-- A node compiles a library from another node when one of its functions is called. If that fails, only the functions of that library
+- A controller compiles a library from another controller when one of its functions is called. If that fails, only the functions of that library
   answer an error, and it can still be listed, replaced, and deleted.
 - In Memory mode, if one function of a library uses `SELECT`, `MOVE`, `COPY ... DB`, or `FLUSHALL`, every function of that library holds
   all databases while it runs. Put such functions into a library of their own.
@@ -1203,9 +1203,9 @@ The limits are in `Resp.Scripting`:
 | `Enabled` | `true` | `false` removes the script commands |
 | `MaxDurationMs` | 30000 | Run time of one script; 0 for no limit |
 | `BusyReplyThresholdMs` | 5000 | See above. `CONFIG SET busy-reply-threshold` (or `lua-time-limit`) changes it until the restart |
-| `MaxConcurrent` | 0 | Scripts that run at once on the node; 0 for the number of processors. In Durable mode never more than a quarter of `Database.MaxPoolSize` |
+| `MaxConcurrent` | 0 | Scripts that run at once on the controller; 0 for the number of processors. In Durable mode never more than a quarter of `Database.MaxPoolSize` |
 | `MaxMemoryBytes` | 64 MiB | Memory of one script. In Durable mode with what its transaction holds until the commit |
-| `MaxTotalMemoryBytes` | 512 MiB | Memory of all scripts on the node, counted in the same way, with their replies until they begin to be sent. [Replies that clients have not read](#replies-that-clients-do-not-read) may take as much again |
+| `MaxTotalMemoryBytes` | 512 MiB | Memory of all scripts on the controller, counted in the same way, with their replies until they begin to be sent. [Replies that clients have not read](#replies-that-clients-do-not-read) may take as much again |
 | `MaxCommandsPerScript` | 100000 | `redis.call` and `redis.pcall` in one script |
 | `MaxScriptBytes` | 1 MiB | Size of the source |
 | `MaxReplyDepth` | 128 | Nesting of the reply |
@@ -1220,12 +1220,12 @@ Other limits have no setting:
 
 - The scripts of one `MULTI` share `MaxDurationMs`. It starts with the first one. `SCRIPT KILL` also stops the ones after it.
 - In Durable mode one script can lock half as many keys as PostgreSQL has room for (`max_locks_per_transaction` times the sum of
-  `max_connections` and `max_prepared_transactions`), and all scripts of a node three quarters. With PostgreSQL's defaults that is
+  `max_connections` and `max_prepared_transactions`), and all scripts of a controller three quarters. With PostgreSQL's defaults that is
   3,200 and 4,800 keys. A script that wants more is undone and gets an error. Raise `max_locks_per_transaction` for larger scripts.
 - A command that a script calls is stopped while it builds its result, not afterwards: the memory that it needs on the way and its
   reply count toward `MaxMemoryBytes`, and its loops look at `MaxDurationMs`. A small command can ask for a lot, such as
   `SRANDMEMBER key -50000000`, `MGET` with one large key many times, or `TS.RANGE ... EMPTY`.
-- A script can log 50 messages with `redis.log`, and all scripts of a node 100 in a second. The log says how many were dropped.
+- A script can log 50 messages with `redis.log`, and all scripts of a controller 100 in a second. The log says how many were dropped.
 - `INFO errorstats` counts the error codes that scripts make up, such as `MYERR`, up to 128 different codes. Other codes, and first
   words that are no code (32 characters at most: capital letters, digits, and `_`), are counted as `OTHER`.
 
@@ -1237,9 +1237,9 @@ All replies of 16 KiB or more that clients have not read yet, over RESP, REST, a
 until they fit, as `maxmemory-clients` does in Redis:
 
 1. first clients that take nothing for 10 seconds, or less than 64 KiB a second on average over at least 10 seconds, the slowest first.
-   Over WebSockets the node sees only when a whole message has been taken, so there it is a client that has not taken its current message
+   Over WebSockets the controller sees only when a whole message has been taken, so there it is a client that has not taken its current message
    after 10 seconds and one more for each 256 KiB;
-2. then the slowest of the tenant, or of the whole node without PepperX.Warden, that holds the most.
+2. then the slowest of the tenant, or of the whole controller without PepperX.Warden, that holds the most.
 
 The script has run by then, so a client that is closed must not assume that nothing was written. Each is logged as a warning.
 `INFO memory` shows `script_unread_reply_bytes` and `script_unread_replies_closed`. Replies over MCP are not counted.
@@ -1258,13 +1258,13 @@ These reply exactly as Redis does to an unknown command, `ERR unknown command '<
 beginning with: ...`:
 
 - **Replication and durability waits:** `WAIT`, `WAITAOF`, `REPLICAOF`, `SLAVEOF`, `FAILOVER`.
-  They do not apply to PepperX's design. Durable nodes share one storage layer instead of copying
+  They do not apply to PepperX's design. Durable controllers share one storage layer instead of copying
   data to replicas, and a write is durable when its reply is sent, so there is nothing to wait for
-  and no replica to promote; any node serves any key. Memory mode is a single node with no
+  and no replica to promote; any controller serves any key. Memory mode is a single node with no
   persistence. Code that calls `WAIT` after a write to confirm durability can drop the call against
   Durable mode.
 - **Cluster:** `CLUSTER`, and the cluster redirection protocol. Durable mode scales by running more
-  nodes against one database, not by sharding. See
+  controllers against one database, not by sharding. See
   [Clients that default to cluster mode](#clients-that-default-to-cluster-mode).
 - **Persistence commands:** `SAVE`, `BGSAVE`, `BGREWRITEAOF`. Durable mode persists every write;
   Memory mode persists nothing.
@@ -1284,7 +1284,7 @@ beginning with: ...`:
 (multi-key commands take theirs in ascending order; container-wide commands such as `FLUSHDB` and
 `KEYS` take the container's gate). Durable mode runs each command as one PostgreSQL transaction
 holding a transaction-scoped advisory lock per key, taken in ascending order, so a command is atomic
-across all nodes. A Durable command is visible to every node as soon as it returns.
+across all controllers. A Durable command is visible to every controller as soon as it returns.
 
 **Complexity.** Memory mode keeps Redis's complexity. Durable mode works over rows, and a few
 operations cost more:
@@ -1308,11 +1308,11 @@ evicted, with `-OOM command not allowed when used memory > 'maxmemory'.`. Durabl
 
 **Expiry.** See [Expiry](#expiry) for the clock each mode uses and how expired keys are removed.
 
-**Blocking and pub/sub across nodes.** See [Blocking commands](#blocking-commands) (fairness is per
-node) and [Pub/sub](#pubsub) (7,900-byte cap and per-node counts in Durable mode).
+**Blocking and pub/sub across controllers.** See [Blocking commands](#blocking-commands) (fairness is per
+controller) and [Pub/sub](#pubsub) (7,900-byte cap and per-controller counts in Durable mode).
 
 **Restart.** Memory mode starts empty. Durable mode keeps everything, including stream consumer
-groups and search indexes, which each node rebuilds in memory from PostgreSQL.
+groups and search indexes, which each controller rebuilds in memory from PostgreSQL.
 
 ---
 
@@ -1332,7 +1332,7 @@ Both modes:
   `FT.SUG*` is refused; see [`SEARCH.md`](SEARCH.md#differences-from-redis) for the rest.
 - Keyspace notification flags `o`, `c`, and `m` produce no events, and neither do the flags for hash fields (`S`, `T`, `I`, and
   `V`, the `__subkey...` channels). `CONFIG SET` accepts them.
-- `CONFIG SET` is not saved and, in Durable mode, applies to one node. `stream-node-max-entries`
+- `CONFIG SET` is not saved and, in Durable mode, applies to one controller. `stream-node-max-entries`
   accepts 0 to 1,000,000, and changing it or `stream-node-max-bytes` re-lays existing streams.
 - `SADD` and `ZADD` do not use the argument count as an encoding size hint; lists are modelled as one
   quicklist node. Both only affect `OBJECT ENCODING`.
@@ -1367,8 +1367,8 @@ Durable mode:
 - Small mixed sets are not in insertion order.
 - `expired` notifications come from the sweeper.
 - A key is capped at `Storage.MaxKeyBytes` bytes (default 1024, at most 2048).
-- Pub/sub messages are capped at 7,900 bytes, and `PUBLISH` and `PUBSUB` counts are per node.
-- Blocking fairness is per node.
+- Pub/sub messages are capped at 7,900 bytes, and `PUBLISH` and `PUBSUB` counts are per controller.
+- Blocking fairness is per controller.
 - `TS.INFO` chunk fields are computed, and retention trims once per chunk's worth of samples.
 - `RESTORE` ignores `IDLETIME` and `FREQ`.
 - `SCAN` cursor values differ from Redis's (the guarantees do not).
@@ -1393,7 +1393,7 @@ the differences above. It is checked four ways:
   `tests/ioredis/interop.mjs` exercise `redis-py` and `ioredis`.
 - **Libraries that use Lua scripts.** `tests/ScriptClientMatrix.sh` (`.bat`) runs redis-py, ioredis, BullMQ, node-redlock,
   StackExchange.Redis, DistributedLock.Redis, asynq, Sidekiq, and Redisson in containers against the addresses you give it. A target with two addresses
-  is two Durable nodes, with producers on one and consumers on the other. The versions are in `tests/clients.env`.
+  is two Durable controllers, with producers on one and consumers on the other. The versions are in `tests/clients.env`.
 
   ```
   tests/ScriptClientMatrix.sh --target memory=127.0.0.1:6381 --target durable=127.0.0.1:6379,127.0.0.1:6380

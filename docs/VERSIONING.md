@@ -560,7 +560,7 @@ the copy of the hash does not fit. Nothing is changed when that happens. An evic
 version is gone for good, so in Memory mode, history is only as deep as the memory left over after the
 current data; set retention, or size the limit with the history in mind.
 
-A Memory-mode node keeps nothing across a restart, versions included.
+A Memory-mode controller keeps nothing across a restart, versions included.
 
 ---
 
@@ -627,7 +627,7 @@ audited as `ObjectVersionDeleted` with the version IDs. The full mapping per pro
 
 ## Dashboards
 
-The node dashboard and the Warden dashboard have the same versioning features. The Warden dashboard
+The PepperX dashboard and the Warden dashboard have the same versioning features. The Warden dashboard
 hides or disables each one when the signed-in user lacks its permission.
 
 - **Containers.** A container's detail has a Versioning section: the state, Enable versioning and

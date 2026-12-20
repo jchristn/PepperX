@@ -163,7 +163,7 @@ curl -O https://raw.githubusercontent.com/jchristn/PepperX/main/docker/config/me
 docker compose up -d
 ```
 
-**A Memory-mode node is a single node.** Two of them behind a load balancer are two unrelated
+**A Memory-mode controller is a single node.** Two of them behind a load balancer are two unrelated
 datasets. Restarting, recreating, or upgrading the container discards everything in it, and backups and
 rehydration are refused.
 
@@ -180,7 +180,7 @@ volumes:
 
 Configuration is file-based: the settings are nested and typed, and flattening them into dozens of
 variables would make a full configuration harder to read. Start from the
-[file for one Durable node](https://raw.githubusercontent.com/jchristn/PepperX/main/docker/config/single.json), the
+[file for one Durable controller](https://raw.githubusercontent.com/jchristn/PepperX/main/docker/config/single.json), the
 [file for controllers with storage nodes](https://raw.githubusercontent.com/jchristn/PepperX/main/docker/config/node.json), or the
 [Memory file](https://raw.githubusercontent.com/jchristn/PepperX/main/docker/config/memory.json).
 
@@ -265,7 +265,7 @@ All are configurable in `pepperx.json`; these are the defaults.
 
 ## Converting the storage of 0.4.0 or earlier
 
-Up to 0.4.0, Durable nodes shared one volume of extent files at `/app/data/extents`. Servers with storage nodes do not read it, and do not start on a
+Up to 0.4.0, Durable controllers shared one volume of extent files at `/app/data/extents`. Servers with storage nodes do not read it, and do not start on a
 database that points to it. Change your compose file as in [the quick start](#quick-start-durable-mode), with `storage-data` and the new settings file, and
 leave the volume `extent-data` where it is. Then stop PepperX, wait a minute, and convert with the new image:
 
@@ -282,29 +282,29 @@ The command shows what it will do and asks first. The old files stay until you d
 
 ## Upgrading to 0.4.0
 
-Copy the PostgreSQL and extent volumes (there is no downgrade), stop every Durable node, then start every node on `v0.4.0`. The first
+Copy the PostgreSQL and extent volumes (there is no downgrade), stop every Durable controller, then start every controller on `v0.4.0`. The first
 one applies the schema migrations that the database lacks: 11 to 13 (Lua scripts and function libraries), and 14 to 17 if it has not been
 opened by the `v0.3.0` images of 2026-12-18. You can upgrade from 0.2.0 directly; migrations 8 to 10 then run as well, and the notes on
-0.3.0 below apply too. Do not start an older image on the database afterwards. Memory mode needs no migration. Let applications use scripts only when every node runs `v0.4.0`. See
+0.3.0 below apply too. Do not start an older image on the database afterwards. Memory mode needs no migration. Let applications use scripts only when every controller runs `v0.4.0`. See
 [Upgrading to 0.4.0](https://github.com/jchristn/PepperX/blob/main/docs/OPERATIONS.md#upgrading-to-040).
 
 ## Upgrading to 0.3.0, or from its first images
 
-Stop every Durable node, then start every node on `v0.3.0`; do not run different images against the same
-database. The first node to start applies schema migrations 8 (object versioning), 9 (object
+Stop every Durable controller, then start every controller on `v0.3.0`; do not run different images against the same
+database. The first controller to start applies schema migrations 8 (object versioning), 9 (object
 attributes: user metadata, content headers, checksums, part layout), 10 (container counters), and 14 to 17 (the change log of search, and values whose last change missed their file; 11 to 13 belong to 0.4.0). From 0.1.x the same steps apply, and the first
-node runs migration 7 as well. Copy the PostgreSQL and extent volumes first: there is no downgrade. See
+controller runs migration 7 as well. Copy the PostgreSQL and extent volumes first: there is no downgrade. See
 [Upgrading a Durable stack](https://github.com/jchristn/PepperX/blob/main/docker/README.md#upgrading-a-durable-stack-to-030).
 
-If you pulled `v0.3.0` before the publication of 2026-12-18, pull it again and stop every Durable node before you start one on the new
+If you pulled `v0.3.0` before the publication of 2026-12-18, pull it again and stop every Durable controller before you start one on the new
 images. They fix rebuilds from files, large flushes, and search, and run migrations 14 to 17. Do not start an older image on the
 database afterwards.
 
-If you pulled it before the publication of 2026-12-17, pull it again: it fixes security faults in PepperX.Warden, and nodes that
-could stop answering. If your images are from 2026-12-16 or before, restart every Durable node together, because they may lack
-migration 10 and the fix for Durable nodes that crashed under their first load. Behind Warden, upgrade Warden before its nodes or together
-with them, and set `PEPPERX_S3_BEHIND_WARDEN=true` on every node. If you pulled it before 2026-12-13, restart every
-Durable node together. The new image runs migration 9; a node left on the old image that changes an object's tags or metadata
+If you pulled it before the publication of 2026-12-17, pull it again: it fixes security faults in PepperX.Warden, and controllers that
+could stop answering. If your images are from 2026-12-16 or before, restart every Durable controller together, because they may lack
+migration 10 and the fix for Durable controllers that crashed under their first load. Behind Warden, upgrade Warden before its controllers or together
+with them, and set `PEPPERX_S3_BEHIND_WARDEN=true` on every controller. If you pulled it before 2026-12-13, restart every
+Durable controller together. The new image runs migration 9; a controller left on the old image that changes an object's tags or metadata
 drops the object's new fields. A few S3 answers changed on purpose (`DeleteObject` of a missing key is `204`, headers
 PepperX cannot honor are refused, uploads get a CRC64NVME checksum by default, ACLs other than the owner's are
 `400`); the [CHANGELOG](https://github.com/jchristn/PepperX/blob/main/CHANGELOG.md#030---2026-12-13) lists them.
@@ -326,7 +326,7 @@ profile. Use
 a collector you already run (for example `http://host.docker.internal:4317`) to leave the bundled stack out. See
 [Running beside another stack](https://github.com/jchristn/PepperX/blob/main/docker/README.md#running-beside-another-stack).
 [`docker/compose.memory.yaml`](https://github.com/jchristn/PepperX/blob/main/docker/compose.memory.yaml)
-runs a Memory node on different ports, so both modes can run on one host.
+runs a Memory controller on different ports, so both modes can run on one host.
 
 ---
 

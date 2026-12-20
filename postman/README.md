@@ -13,24 +13,24 @@ behavior it shows: why object keys are a query parameter, why deletes wait, why 
    - `PepperX.postman_collection.json`
    - `PepperX.postman_environment.json`
 2. Select the **PepperX (local)** environment.
-3. Run **REST > Health > Server info** first. It confirms the endpoint is a PepperX node and records
-   the node's mode (`Durable` or `Memory`) in `serverMode`, which later requests use to pick their
+3. Run **REST > Health > Server info** first. It confirms the endpoint is a PepperX controller and records
+   the controller's mode (`Durable` or `Memory`) in `serverMode`, which later requests use to pick their
    expectations.
 
 ## Variables
 
 | Variable | Default | Notes |
 |---|---|---|
-| `baseUrl` | `http://127.0.0.1:8000` | REST endpoint of the node under test (Durable or Memory mode) |
-| `memoryBaseUrl` | `http://127.0.0.1:8100` | REST endpoint of a Memory-mode node (`docker/compose.memory.yaml` publishes it on 8100). Used by the **Memory mode** folder and the backup refusal. Empty: use `baseUrl` when it is a Memory node, otherwise skip those requests. |
-| `s3BaseUrl` | `http://127.0.0.1:8001` | S3 endpoint of the node under test |
-| `s3AccessKey`, `s3SecretKey`, `s3Region` | `pepperx`, `pepperx`, `us-west-1` | The node's `S3.StaticAccessKey`, `S3.StaticSecretKey`, and `S3.Region` defaults, in the collection and the environment. Any pair works while `S3.AllowAnonymous` is `true` (the default); with `false` the node verifies every signature (header, presigned URL, and POST policy), so they must match its static credentials |
-| `s3AllowAnonymous`, `s3BaseDomain`, `s3CorsOrigin` | *(captured)* | Captured by **S3 > Buckets > Read the node's S3 settings** from `GET /v1.0/admin/settings`: `S3.AllowAnonymous`, the first `S3.BaseDomains` entry, and an origin `S3.CorsOrigins` allows. Requests whose answer depends on them read them, and the virtual-hosted and preflight requests skip themselves when the node has no base domain or no CORS origin. Do not set them in an environment: an environment value hides the captured one |
+| `baseUrl` | `http://127.0.0.1:8000` | REST endpoint of the controller under test (Durable or Memory mode) |
+| `memoryBaseUrl` | `http://127.0.0.1:8100` | REST endpoint of a Memory-mode controller (`docker/compose.memory.yaml` publishes it on 8100). Used by the **Memory mode** folder and the backup refusal. Empty: use `baseUrl` when it is a Memory controller, otherwise skip those requests. |
+| `s3BaseUrl` | `http://127.0.0.1:8001` | S3 endpoint of the controller under test |
+| `s3AccessKey`, `s3SecretKey`, `s3Region` | `pepperx`, `pepperx`, `us-west-1` | The controller's `S3.StaticAccessKey`, `S3.StaticSecretKey`, and `S3.Region` defaults, in the collection and the environment. Any pair works while `S3.AllowAnonymous` is `true` (the default); with `false` the controller verifies every signature (header, presigned URL, and POST policy), so they must match its static credentials |
+| `s3AllowAnonymous`, `s3BaseDomain`, `s3CorsOrigin` | *(captured)* | Captured by **S3 > Buckets > Read the node's S3 settings** from `GET /v1.0/admin/settings`: `S3.AllowAnonymous`, the first `S3.BaseDomains` entry, and an origin `S3.CorsOrigins` allows. Requests whose answer depends on them read them, and the virtual-hosted and preflight requests skip themselves when the controller has no base domain or no CORS origin. Do not set them in an environment: an environment value hides the captured one |
 | `s3ChecksumSha256`, `s3ContentMd5` | *(set)* | The base64 SHA-256 and MD5 of the bodies the flexible checksum and `Content-MD5` requests send |
 | `container` | `telemetry` | Container used throughout. Use a throwaway name: the run deletes it. |
 | `objectKey` | `metrics/cpu.json` | Object key. URL-encode reserved characters. |
 | `serverMode` | *(set by Server info)* | `Durable` or `Memory`. Set it yourself to force the expectations. |
-| `allowRestart` | `false` | `true` lets **Memory mode > Restart with confirmation** end the Memory node process |
+| `allowRestart` | `false` | `true` lets **Memory mode > Restart with confirmation** end the Memory controller process |
 | `allowStorageChanges` | `false` | `true` runs the **Storage** requests that drain, undrain, and retire a storage node or volume, or execute a rebalance plan. Use a test cluster |
 | `allowOrphanPurge` | `false` | `true` runs **Storage > Orphan shards > Purge orphan shards**, which deletes files for good |
 | `requestId` | *(captured)* | A request-history record id, captured by **Request history > List requests** |
@@ -68,7 +68,7 @@ later folders depend on.
   `{{container}}-search` (created and deleted by the folder); one request shows `FT.CREATE` refused
   in the main container with Redis's `Cannot create index on db != 0`.
 - **Backups**: create (sync and async), list, read, restore into a new container, delete, and the
-  `409 NotSupportedInMode` refusal on a Memory node. On a Memory `baseUrl` the requests that need a
+  `409 NotSupportedInMode` refusal on a Memory controller. On a Memory `baseUrl` the requests that need a
   backup id are skipped.
 - **Binary and empty keys**: a key that is not valid UTF-8 through the command interface
   (`KeyBase64` in the body, `?keyBase64=`, a `KEYS` reply with `"ReplyEncoding": "Base64"`), `Key`
@@ -93,13 +93,13 @@ later folders depend on.
   (`400 InvalidVersioningTransition`), and the container deleted with `force=true`. It runs on its
   own and in either mode.
 - **Memory mode**: health and stats mode, memory statistics (keys by type, per-container usage) and
-  top keys filtered by container and value type, the same routes on a Durable node (`200` with
+  top keys filtered by container and value type, the same routes on a Durable controller (`200` with
   `Applicable: false`, and `409 NotSupportedInMode` for `PUT /admin/memory`), a live eviction policy
   and limit change through settings (`AppliedLive`) and a sampling change through
   `PUT /admin/memory` (the folder restores the values it read), a `507 InsufficientStorage` write
   over a 16 MiB limit, cache `Applicable: false`, rehydrate refused, and restart without and (last,
   only with `allowRestart`) with `confirmDataLoss`. It runs against `memoryBaseUrl`; it changes that
-  node's settings file.
+  controller's settings file.
 - **Admin**: statistics with `KeysByType`, `Snapshots`, and `Backups`; settings with the `Memory`,
   `StructuredValues`, `RespDataTypes`, and `Scripting` blocks; a partial update that writes back the values it
   read and reports `AppliedLive` and `RestartRequired`; an out-of-range update refused with `400`.
@@ -108,7 +108,7 @@ later folders depend on.
   for the next page (with the captured `ContinuationToken`, skipped when there is none), and the `POST .../enumerate` form;
   volumes also page with `skip`, fullest first. It shows `409 PolicyUnsatisfiable` with its `Context`, a purge and a delete of the default
   policy refused, and queries that are `400`. It works in its own container, `{{container}}-storage`, and deletes it and its policy
-  again. On a Memory node the reads run, and the changes are `409 NotSupportedInMode` or skipped.
+  again. On a Memory controller the reads run, and the changes are `409 NotSupportedInMode` or skipped.
 
 - **Analytics**: the built-in analytics routes under `/v1.0/admin/analytics` (see
   [ANALYTICS.md](../docs/ANALYTICS.md)): the catalog, a series for each metric over each preset range
@@ -119,7 +119,7 @@ later folders depend on.
   against the catalog's `CaptureKeys`), the `400` cases (range together with a window, more than
   1,000 points, an unknown metric), and reset without and then with `confirm=true`. The reset is
   last in the folder because it clears what the other requests read. Every request has a saved
-  example written from the M25 contract; until a node serves these routes they answer `404`.
+  example written from the M25 contract; until a controller serves these routes they answer `404`.
 
 The **S3** folder mirrors the S3-compatible surface (`{{s3BaseUrl}}`): Buckets, Objects, Multipart,
 Versioning, then its own Cleanup. Requests are signed with Postman's `awsv4` auth; presigned URLs and POST policies are
@@ -128,12 +128,12 @@ signed with Signature Version 4 in their pre-request scripts, the way an SDK's p
 - **Buckets** starts with **Read the node's S3 settings** (REST), which records `S3.AllowAnonymous`, `S3.BaseDomains`,
   and `S3.CorsOrigins` for the requests that depend on them. Then `CreateBucket`, `ListBuckets` paged with
   `max-buckets` and `prefix` over two buckets (the first page's `ContinuationToken` sent back as
-  `continuation-token`, and a token the node did not issue, `400`), `HeadBucket`, location, `ListObjectsV2`, tagging,
+  `continuation-token`, and a token the controller did not issue, `400`), `HeadBucket`, location, `ListObjectsV2`, tagging,
   and the ACL and ownership probes: `GetBucketAcl` (the owner's `FULL_CONTROL`), `PutBucketAcl` `private` (accepted)
   and `public-read` (`400 AccessControlListNotSupported`), `GetBucketOwnershipControls` (`BucketOwnerEnforced`),
   `ObjectWriter` refused (`400`), `DeleteBucketOwnershipControls` and `?cors` (`501`).
 - **Objects**: put, get, and head; conditional reads (`304`, `412`); `partNumber` on a single-part object; copy; the
-  unsigned browser form upload (refused with `403` when the node verifies signatures) and a signed one, plus a key
+  unsigned browser form upload (refused with `403` when the controller verifies signatures) and a signed one, plus a key
   outside the policy (`403`); tagging; user metadata and the five content headers round trip (`x-amz-meta-*` names
   come back lowercase); `response-content-disposition` and `response-content-type`; a `CopyObject` with
   `REPLACE`; a reserved `pepperx-` metadata name and too much metadata (`400`); conditional writes (`If-None-Match: *`
@@ -144,7 +144,7 @@ signed with Signature Version 4 in their pre-request scripts, the way an SDK's p
   malformed one (`400`); refused headers (SSE-C on a write and a read and SSE-KMS `501`, `GLACIER`
   `400 InvalidStorageClass`, a `public-read` ACL `400`, nothing stored); `GetObjectAcl`; a foreign
   `x-amz-expected-bucket-owner` (`403`); presigned `GET`, `GET` with `response-content-disposition`, and `PUT`, and a
-  tampered and an expired URL (`403` when the node verifies signatures, `200` when `S3.AllowAnonymous` is `true`);
+  tampered and an expired URL (`403` when the controller verifies signatures, `200` when `S3.AllowAnonymous` is `true`);
   virtual-hosted `PutObject`, `GetObject`, and `ListObjectsV2` (`Host: {{container}}.{{s3BaseDomain}}`); and CORS: a
   preflight from an allowed origin, a `PATCH` preflight (`403 AccessForbidden`), and a `GetObject` with `Origin`
   (`Access-Control-Expose-Headers` names the object's `x-amz-meta-*` headers; no CORS headers when `S3.CorsOrigins`
@@ -165,9 +165,9 @@ signed with Signature Version 4 in their pre-request scripts, the way an SDK's p
 - **Cleanup** deletes the objects (the same key twice, `204` both times, and a version the key does not have, `204`),
   the bucket, and the paging bucket.
 
-The virtual-hosted and CORS requests need a node started with a base domain and a CORS origin, for example
+The virtual-hosted and CORS requests need a controller started with a base domain and a CORS origin, for example
 `PEPPERX_S3_BASE_DOMAINS=s3.localhost` and `PEPPERX_S3_CORS_ORIGINS=https://app.example.com` (`*.localhost`
-resolves to the loopback address); against a node without them those requests are skipped. The run is green with
+resolves to the loopback address); against a controller without them those requests are skipped. The run is green with
 `S3.AllowAnonymous` either way.
 
 Data types and Redis 8 types and search each start with **Create container (when missing)**, so
@@ -175,7 +175,7 @@ they also run on their own. Backups reads values Data types wrote, so run Data t
 
 ## Newman
 
-`tests/newman.sh` (and `tests\newman.bat` on Windows) runs the collection against nodes that are
+`tests/newman.sh` (and `tests\newman.bat` on Windows) runs the collection against controllers that are
 already running and exits non-zero on any failure. It uses `newman` from `PATH`, or `npx newman@6`.
 
 ```bash
@@ -206,7 +206,7 @@ after `--` goes to Newman unchanged, for example `-- --reporters cli,json`.
 ## A warning worth repeating
 
 PepperX has no authentication outside the S3 listener's optional static key pair (`S3.AllowAnonymous` false). Every
-request in this collection works against any node you can reach, including the ones marked DESTRUCTIVE. There is no
+request in this collection works against any controller you can reach, including the ones marked DESTRUCTIVE. There is no
 confirmation step and no undo.
 
 ## Staying current
@@ -241,11 +241,11 @@ Write query values URL-encoded: the script signs the query exactly as it is writ
 `PepperX.Warden.postman_collection.json` (249 requests in 22 folders) and
 `PepperX.Warden.postman_environment.json` cover the
 Warden management API ([docs/WARDEN_REST_API.md](../docs/WARDEN_REST_API.md)), the token routes on
-both ports, node status and drain refusals, and one container create through Warden's REST data
+both ports, controller status and drain refusals, and one container create through Warden's REST data
 port, followed by object versioning on that container: the `ObjectVersion:Delete` permission
 (granted and denied in **Permissions**, absent from an `Editor`'s effective permissions), and an
 `Editor` refused a permanent version delete (`403`) that the tenant administrator then makes, and the S3 data port
-(**S3 through Warden**, below). Unlike the node, Warden authenticates everything, so the collection uses a bearer token at the
+(**S3 through Warden**, below). Unlike the controller, Warden authenticates everything, so the collection uses a bearer token at the
 collection level. Its pre-request script signs in as `adminEmail` and `adminPassword` when `token`
 is empty and refreshes the token when under a minute is left (administrator tokens live 15 minutes).
 Requests that show what another caller may do (a tenant administrator, a credential, the API key)
@@ -273,7 +273,7 @@ Credentials, Sessions, Roles, Permissions, Role permission maps, User role assig
 maps, Credential scope assignments, Effective permissions, Containers, Audit, Request history,
 Settings, S3 through Warden, Proxy, and Nuke and cleanup. A run creates an account, an administrator, and a tenant with two
 users, a credential, roles, permissions, grants, and one container, then deletes them; the tenant
-nuke at the end deletes the container's data on the nodes. Settings changes are put back.
+nuke at the end deletes the container's data on the controllers. Settings changes are put back.
 
 **Settings** also reads `dataPlane.s3Protocol`, changes `baseDomains`, `postObjectEnabled`, and
 `verifyChunkSignatures` live (`appliedLive`), shows a base domain that is not a domain name refused with the field
@@ -281,7 +281,7 @@ named, and puts the three back.
 
 **S3 through Warden** signs S3 requests with a tenant credential (Postman's `awsv4` auth from `s3AccessKey` and
 `s3SecretKey`). **Setup** creates a user with `TenantAdmin` and a `SignedRequest` credential with a `TenantAdmin`
-grant, and adds `s3TestBaseDomain` and `s3TestOrigin` to the live settings. Then the flows the node collection's S3
+grant, and adds `s3TestBaseDomain` and `s3TestOrigin` to the live settings. Then the flows the PepperX collection's S3
 folder covers, through Warden: an unsigned request (`403`), `CreateBucket` and the same name again (`409`),
 `ListBuckets` paged over two buckets (owner and `BucketRegion` from Warden), the ACL (owner the tenant), ownership,
 versioning, and `?cors` (`501`) probes; user metadata and content headers, `response-content-disposition`,
@@ -296,12 +296,12 @@ that one, and an `x-tenant-guid` naming the other tenant (`400`); and the audit 
 protocol or a non-numeric status code is `400`) and request history by protocol. **Cleanup** deletes the folder's
 buckets, credential, and user and restores the settings.
 
-The POST upload through Warden needs the node behind it to list Warden in `S3.TrustedProxies`
-(`PEPPERX_S3_TRUSTED_PROXIES`), since the node honors Warden's `x-pepperx-post-policy-verified` only from a trusted
+The POST upload through Warden needs the controller behind it to list Warden in `S3.TrustedProxies`
+(`PEPPERX_S3_TRUSTED_PROXIES`), since the controller honors Warden's `x-pepperx-post-policy-verified` only from a trusted
 address.
 
-The run needs a Warden in front of at least one healthy PepperX node (the container create goes
-through to a node), and, because the credential requests send `x-secret-key` over plain HTTP,
+The run needs a Warden in front of at least one healthy PepperX controller (the container create goes
+through to a controller), and, because the credential requests send `x-secret-key` over plain HTTP,
 `security.allowSecretsWithoutTls` set to `true` unless the listeners use TLS. The request with a
 wrong password counts toward the failed-login limit (10 in 300 seconds per address), so many runs in
 a row from one address can hit `429`.

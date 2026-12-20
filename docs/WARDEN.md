@@ -1,16 +1,16 @@
 # PepperX.Warden
 
-PepperX has no authentication, no tenants, and no access control. That is deliberate: a PepperX node is meant to
+PepperX has no authentication, no tenants, and no access control. That is deliberate: a PepperX controller is meant to
 sit behind something that decides who may call it. Without that something, anyone who can reach a port can run
-`FLUSHALL`, delete a container, or read the node's raw settings.
+`FLUSHALL`, delete a container, or read the controller's raw settings.
 
 PepperX.Warden is that something. It is a separate .NET server that takes over every port a PepperX deployment
 exposes (REST, S3, WebSockets, MCP over HTTP, MCP over TCP, and RESP), embeds Switchboard to relay traffic to the
-nodes, and puts authentication, tenant resolution, role-based access control, name rewriting, and accounting in
+controllers, and puts authentication, tenant resolution, role-based access control, name rewriting, and accounting in
 the middle of every call. The design gives each tenant its own container namespace, so two tenants can each own a
 container called `images` and never see each other's data.
 
-Warden first ships in PepperX 0.3.0. All six data planes, the management API, node drain, the dashboard, and the
+Warden first ships in PepperX 0.3.0. All six data planes, the management API, controller drain, the dashboard, and the
 Docker stack are built, and the [failover drills](#failover-drills) have been run. The table below lists each part. The plan, with its decisions and progress logs, is [`archive/WARDEN_PLAN.md`](../archive/WARDEN_PLAN.md), and
 every management route is documented in [`WARDEN_REST_API.md`](WARDEN_REST_API.md).
 
@@ -50,7 +50,7 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | Audit records, request history, metrics, traces, and log export over OTLP | Built |
 | Token routes and `whoami` on the management port and the REST data port | Built |
 | Health and readiness on the management port and the REST data port | Built |
-| Embedded Switchboard with all six data-plane listeners, node origins, and health checks | Built |
+| Embedded Switchboard with all six data-plane listeners, controller origins, and health checks | Built |
 | TLS on the management port and every data-plane listener, from a PFX file or PEM certificate and key | Built: see [Listener TLS](#listener-tls) |
 | Leases for singleton jobs, the shared state store, cross-replica authorization invalidation | Built |
 | Container namespace: frontend and backend containers, the reconciler, per-tenant RESP indexes, adoption (W7) | Built, used by every data plane and the management API |
@@ -58,12 +58,12 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | S3 data plane (W9) | Built: see [Through Warden](S3_API.md#through-warden) in `S3_API.md` |
 | WebSocket data plane (W11) | Built: see [Through Warden](WEBSOCKETS_API.md#through-warden) in `WEBSOCKETS_API.md` |
 | RESP data plane (W12) | Built: see [Through Warden](RESP_API.md#through-warden) in `RESP_API.md` |
-| MCP over HTTP data plane (W10) | Built: see [Through Warden](MCP_API.md#through-warden) in `MCP_API.md`. A session's node is shared between replicas through the shared state store (W10.5), and replies the node streams are rewritten event by event |
+| MCP over HTTP data plane (W10) | Built: see [Through Warden](MCP_API.md#through-warden) in `MCP_API.md`. A session's controller is shared between replicas through the shared state store (W10.5), and replies the controller streams are rewritten event by event |
 | MCP over TCP data plane (W13) | Built: see [MCP over TCP through Warden](MCP_API.md#mcp-over-tcp-through-warden) in `MCP_API.md` |
 | Management API: accounts, administrators, tenants (with delete and nuke), users (with the admin flags and user nuke), credentials, sessions, roles, permissions, assignments, audit, request history, the container registry, settings, and restart (W15) | Built: see [`WARDEN_REST_API.md`](WARDEN_REST_API.md) |
-| Node status and drain through the API (W14.5), `docker/warden/rolling-restart.sh` (W14.6) | Built: see [Proxy](WARDEN_REST_API.md#proxy) |
+| Controller status and drain through the API (W14.5), `docker/warden/rolling-restart.sh` (W14.6) | Built: see [Proxy](WARDEN_REST_API.md#proxy) |
 | Failover drills under load (W14.7) | Run on 2026-12-16: see [Failover drills](#failover-drills) |
-| Warden dashboard (W16) | Built under `dashboard/warden`, every page wired: the data pages (Backups, Analytics, and Capacity included) through the REST data plane, and Clients and node settings for system administrators |
+| Warden dashboard (W16) | Built under `dashboard/warden`, every page wired: the data pages (Backups, Analytics, and Capacity included) through the REST data plane, and Clients and controller settings for system administrators |
 | `docker/compose.warden.yaml`, images, factory reset, Grafana dashboards (W17) | Built ([`docker/README.md`](../docker/README.md#pepperxwarden)), with seed data (`factory/reset.sh --warden`, W17.6) and `smoke.py --warden` with breach checks (W17.8) |
 
 The data-plane listeners all open, and each one refuses anything it cannot classify. The REST, S3, WebSocket,
@@ -71,7 +71,7 @@ MCP over HTTP, RESP, and MCP over TCP ports forward PepperX's APIs for authentic
 the fail-closed rule (decision D6): a request, message, command, or tool Warden has no row for is refused, never
 forwarded, and audited. On the REST port, a method and path that PepperX itself does not serve gets `404 NotFound`;
 a route PepperX has but Warden refuses (a system-only route for a tenant caller, a command Warden has not mapped)
-gets `403`. On the S3 port, an operation PepperX does not implement gets `501 NotImplemented`, the answer the node
+gets `403`. On the S3 port, an operation PepperX does not implement gets `501 NotImplemented`, the answer the controller
 itself would give; Warden answers it after authentication, audits it, and never forwards it. An unsigned S3 request
 is `403 AccessDenied` before that.
 
@@ -80,7 +80,7 @@ is `403 AccessDenied` before that.
 ## Topology
 
 The deployment (decision D3) is one compose file with a vanilla Switchboard at the edge, two or more Warden
-replicas behind it, and two or more PepperX nodes behind those:
+replicas behind it, and two or more PepperX controllers behind those:
 
 ```
                       clients, browsers, operators
@@ -110,26 +110,26 @@ services, ports, and default credentials.
 |---|---|
 | **Edge Switchboard** | The standalone Switchboard image and the only container that publishes ports. HTTP is passed through to the `warden` service, health-checked at `/v1.0/api/ready`. RESP and MCP over TCP are passed through at layer 4 with a PROXY protocol v2 header, so Warden learns the client's address. Configured in `docker/warden/edge/sb.json`. |
 | **Warden replica** | One `PepperX.Warden` process. It runs a Watson server for the management API (port 9000) and one embedded `SwitchboardDaemon` for the six data-plane listeners. Replicas are interchangeable: anything they must agree on lives in the Warden database or the shared state container. |
-| **PepperX nodes** | Ordinary PepperX nodes in Durable mode. In the Warden stack they publish no port (decision D12), so the only way in is through Warden. A node that is reachable directly is exactly as open as it is without Warden. |
+| **PepperX controllers** | Ordinary PepperX controllers in Durable mode. In the Warden stack they publish no port (decision D12), so the only way in is through Warden. A controller that is reachable directly is exactly as open as it is without Warden. |
 | **Warden database** | Warden's own database, separate from PepperX's: identity, sessions, signed-request nonces, roles and grants, audit records, request history, leases, and the authorization version counters. SQLite by default; MySQL, PostgreSQL, and SQL Server are supported. Every replica must point at the same server database. |
 | **`wx-system-state`** | A reserved PepperX container that holds hot shared state: rate-limit counters and the authorization change channel. Warden reaches it directly over RESP, not through its own data plane. |
 
 Inside a replica, the embedded Switchboard has one origin per surface, all pointing at `Backend.NodeHostname` with
-DNS expansion, so every address that name resolves to becomes a node (or, with `Backend.Nodes`, one origin per surface
-for each listed node; see [A static node list](#a-static-node-list)). Only the REST origin is health-checked
-(`GET /v1.0/api/health` every `Backend.HealthCheckIntervalMs`); the other five take their health from it, so a node
-leaves and rejoins every surface together. Only that health check takes a node out of rotation: a node that passes it but fails
-requests keeps receiving traffic until you [drain](#draining-a-node) it. Switchboard's own management API, request history, and analytics are
+DNS expansion, so every address that name resolves to becomes a controller (or, with `Backend.Nodes`, one origin per surface
+for each listed controller; see [A static controller list](#a-static-controller-list)). Only the REST origin is health-checked
+(`GET /v1.0/api/health` every `Backend.HealthCheckIntervalMs`); the other five take their health from it, so a controller
+leaves and rejoins every surface together. Only that health check takes a controller out of rotation: a controller that passes it but fails
+requests keeps receiving traffic until you [drain](#draining-a-controller) it. Switchboard's own management API, request history, and analytics are
 turned off, and its configuration lives in an in-memory store, so Warden needs no second database for it. Warden
-sends a PROXY v2 header to the nodes' RESP and MCP over TCP ports when `Backend.ProxyProtocol` is true (the default),
-so a node that accepts the header records the real client address rather than Warden's
+sends a PROXY v2 header to the controllers' RESP and MCP over TCP ports when `Backend.ProxyProtocol` is true (the default),
+so a controller that accepts the header records the real client address rather than Warden's
 ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol)).
 
-### A static node list
+### A static controller list
 
-DNS discovery needs one name that resolves to every node, with every node on the same ports. When that does not fit
-(nodes on hosts with no shared DNS name, a fixed inventory you would rather list, or several nodes on one host, each on
-its own ports), list the nodes in `backend.nodes` instead:
+DNS discovery needs one name that resolves to every controller, with every controller on the same ports. When that does not fit
+(controllers on hosts with no shared DNS name, a fixed inventory you would rather list, or several controllers on one host, each on
+its own ports), list the controllers in `backend.nodes` instead:
 
 ```json
 "backend": {
@@ -145,23 +145,23 @@ its own ports), list the nodes in `backend.nodes` instead:
 
 | Field | Meaning |
 |---|---|
-| `name` | Required. The node's ID in the proxy API (`/v1.0/proxy/nodes/node-1/drain`) and the suffix of its origins. 1 to 32 lowercase letters, digits, and hyphens, starting and ending with a letter or digit; unique in the list |
-| `hostname` | Required. A host name or address. It names one node: unlike `nodeHostname`, it is not expanded to every address it resolves to |
-| `restPort`, `s3Port`, `websocketsPort`, `mcpHttpPort`, `mcpTcpPort`, `respPort` | The node's port for that surface. 0 or left out takes the `backend` port of the same name, so nodes on their own hosts need only a name and a host |
+| `name` | Required. The controller's ID in the proxy API (`/v1.0/proxy/nodes/node-1/drain`) and the suffix of its origins. 1 to 32 lowercase letters, digits, and hyphens, starting and ending with a letter or digit; unique in the list |
+| `hostname` | Required. A host name or address. It names one controller: unlike `nodeHostname`, it is not expanded to every address it resolves to |
+| `restPort`, `s3Port`, `websocketsPort`, `mcpHttpPort`, `mcpTcpPort`, `respPort` | The controller's port for that surface. 0 or left out takes the `backend` port of the same name, so controllers on their own hosts need only a name and a host |
 
 An empty list (the default) keeps `nodeHostname` discovery exactly as described above. A non-empty list replaces it:
-`nodeHostname` and `dnsRefreshSeconds` are not used. Each listed node becomes one origin per surface, named
-`node-rest@node-1`, `node-s3@node-1`, and so on; the node's REST origin is health-checked and its other five follow it,
-so a listed node leaves and rejoins every surface together, as an expanded one does. Every surface balances across all
-listed nodes and fails over between them, with the same health checks, retries, PROXY v2, concurrency limits, drains,
-and MCP session affinity as DNS discovery. The proxy API names a listed node by its `name` (or by any of its origin
+`nodeHostname` and `dnsRefreshSeconds` are not used. Each listed controller becomes one origin per surface, named
+`node-rest@node-1`, `node-s3@node-1`, and so on; the controller's REST origin is health-checked and its other five follow it,
+so a listed controller leaves and rejoins every surface together, as an expanded one does. Every surface balances across all
+listed controllers and fails over between them, with the same health checks, retries, PROXY v2, concurrency limits, drains,
+and MCP session affinity as DNS discovery. The proxy API names a listed controller by its `name` (or by any of its origin
 names, `node-rest@node-1`), and `hostname` in its answer is the configured host.
 
-Warden's own calls to the nodes (container create and delete, the container reconciler, the reads the REST data plane
+Warden's own calls to the controllers (container create and delete, the container reconciler, the reads the REST data plane
 makes for itself, the `nodes` readiness check, and the `wx-system-state` connection) use the list too: the readiness
-check probes every listed node, and the other calls go to one node and move to the next listed node only when a
-connection cannot be made, so they never wait on a node that is down. The list is checked when the settings load:
-a node without a name or host, a repeated name, two nodes on one REST endpoint, or more than 64 nodes stops startup.
+check probes every listed controller, and the other calls go to one controller and move to the next listed controller only when a
+connection cannot be made, so they never wait on a controller that is down. The list is checked when the settings load:
+a controller without a name or host, a repeated name, two controllers on one REST endpoint, or more than 64 controllers stops startup.
 Changing the list through `PUT /v1.0/settings` is saved and needs a restart, like every other `backend` field.
 
 ---
@@ -178,9 +178,9 @@ Every data-plane request passes through the same eight stages, whatever the prot
 4. **Authorize.** Bypass rules first, then the principal's effective permissions, with explicit deny winning.
 5. **Rewrite in.** Frontend container names become backend names: in the path, the query, the body, the S3 bucket,
    the WebSocket `Container` field, RESP `SELECT`, and pub/sub channels.
-6. **Forward.** Switchboard picks a healthy node and relays.
+6. **Forward.** Switchboard picks a healthy controller and relays.
 7. **Rewrite out.** Backend names become frontend names, and rows for containers the caller cannot read are dropped.
-   On S3 the owner changes too: a node calls itself `pepperx`, so in listings and ACLs Warden reports the tenant
+   On S3 the owner changes too: a controller calls itself `pepperx`, so in listings and ACLs Warden reports the tenant
    instead (its GUID as `Owner/ID`, its name as `DisplayName`), and it checks `x-amz-expected-bucket-owner` against
    the tenant GUID before forwarding.
 8. **Record.** Denials and control-plane changes become audit records; HTTP requests land in request history; metrics
@@ -222,7 +222,7 @@ On top of the mapping:
   mapping as `Orphaned` findings. It never deletes backend data on its own. System administrators read the findings
   at `GET /v1.0/containers/findings`.
 - RESP database indexes are per tenant. `SELECT 3` in tenant A resolves to one of tenant A's containers, and Warden
-  sends `PEPPERX.SELECT <backend name>` to the node. Each tenant gets `Namespace.RespDatabasesPerTenant` indexes
+  sends `PEPPERX.SELECT <backend name>` to the controller. Each tenant gets `Namespace.RespDatabasesPerTenant` indexes
   (16 by default).
 - Names starting `wx-system-` are reserved for Warden and can never be mapped into a tenant. Containers created
   before Warden, through the plain stacks, stay invisible to tenants until a system administrator adopts one into a
@@ -250,21 +250,21 @@ PepperX stores data under protection policies (see [STORAGE.md](STORAGE.md)). Th
 
 ### Analytics through Warden
 
-PepperX keeps analytics per node, and Warden narrows the per-container views (`series`, `breakdown`, `histogram`,
+PepperX keeps analytics per controller, and Warden narrows the per-container views (`series`, `breakdown`, `histogram`,
 `slow-requests`, `top-keys`, over REST, WebSockets, and MCP) to the containers the caller may read analytics for
-(`Analytics:Read`). The node always receives a `containers` list, so another tenant's traffic is never counted:
+(`Analytics:Read`). The controller always receives a `containers` list, so another tenant's traffic is never counted:
 
 - **No container named.** Warden sends every container of the tenant the caller can read analytics for. A tenant
-  with no containers yet gets the node's empty answer, `200`, not a `403`.
+  with no containers yet gets the controller's empty answer, `200`, not a `403`.
 - **`containers` named.** The list is narrowed to the caller's own names; when none is left the answer is
   `403 AuthorizationDenied` ("the caller can read analytics for none of the named containers").
 - **`container` named.** A name the tenant does not have is `404`.
-- **Groupings the node does not keep per container.** With a container list, `groupBy` `operation`, `statusClass`,
+- **Groupings the controller does not keep per container.** With a container list, `groupBy` `operation`, `statusClass`,
   `statusCode`, `commandFamily`, `client`, or `errorKind`, the `operation` filter, and a histogram `measure` other
-  than `total` answer the node's `400`. The Warden dashboard does not ask for them: those charts say
+  than `total` answer the controller's `400`. The Warden dashboard does not ask for them: those charts say
   "Not kept per container".
 
-A system administrator who sends `x-tenant-guid` sees that tenant's containers, as its principals do. The node-wide
+A system administrator who sends `x-tenant-guid` sees that tenant's containers, as its principals do. The controller-wide
 views (`gauges`, `live`, `catalog`, and clearing analytics) are for system administrators only. The details are in
 [REST_API.md, Through Warden](REST_API.md#through-warden) and
 [ANALYTICS.md](ANALYTICS.md#restricting-to-a-set-of-containers).
@@ -381,8 +381,8 @@ backend name and a row in the container registry), so REST, S3, the other data p
 like any other, and it is audited as a `ContainerProvisioned` system event with no principal. Delete it whenever
 you like.
 
-- **When.** Nodes are often not up when Warden starts, so the seeding runs in the background once readiness passes
-  (the data plane listening and at least one node healthy), retrying with backoff (1 second doubling to 30) for
+- **When.** Controllers are often not up when Warden starts, so the seeding runs in the background once readiness passes
+  (the data plane listening and at least one controller healthy), retrying with backoff (1 second doubling to 30) for
   about half an hour. It never delays or fails startup. If it gives up, it logs a warning, records nothing, and the
   next start tries again.
 - **Once.** A replica takes the lease `bootstrap:example-data` before it does anything and checks again under it, so
@@ -420,8 +420,8 @@ Warden uses the identity resource types from `AUTHENTICATION.md` (`Account`, `Te
 | `Backup` | Container backups and restores | Yes |
 | `Analytics` | Per-container analytics and top keys | Yes |
 | `RequestHistory` | Warden's request history | No |
-| `Node` | PepperX node administration (system administrators only) | No |
-| `Proxy` | Warden's node status and drain | No |
+| `Node` | PepperX controller administration (system administrators only) | No |
+| `Proxy` | Warden's controller status and drain | No |
 | `Settings` | Warden settings and restart | No |
 
 Operations are `Create`, `Read`, `Update`, `Delete`, `Execute`, `Admin`, and `All`. `Write` is shorthand for Create,
@@ -479,7 +479,7 @@ and forwards it unchanged. A body it cannot read (too large, malformed, or with 
 treated as naming a version, so it needs `ObjectVersion:Delete`. RESP has no command that addresses a version.
 
 A denied permanent delete is audited with the version IDs in the record's status description, and a permanent delete
-the node accepts is audited as `ObjectVersionDeleted` with the same detail (on MCP, when Warden forwards the call).
+the controller accepts is audited as `ObjectVersionDeleted` with the same detail (on MCP, when Warden forwards the call).
 `ListVersionsResult` has its bucket rewritten to the frontend name, as `ListBucketResult` does.
 
 The "meant for" column is advice, not a rule: any assignment carries its own scope. One consequence of `Channel`
@@ -497,7 +497,7 @@ included. What runs depends on the port:
 | Port | With `scripting.enabled` |
 |---|---|
 | RESP | All of these commands |
-| REST and WebSockets | `EVAL`, `EVALSHA`, `FCALL`, and their `_RO` forms in `/command` and `/transaction`, if the node's `Resp.Scripting.AllowOnCommandInterface` is also true. `SCRIPT` and `FUNCTION` are denied |
+| REST and WebSockets | `EVAL`, `EVALSHA`, `FCALL`, and their `_RO` forms in `/command` and `/transaction`, if the controller's `Resp.Scripting.AllowOnCommandInterface` is also true. `SCRIPT` and `FUNCTION` are denied |
 | MCP | Nothing |
 
 The permissions are the same on every port:
@@ -513,10 +513,10 @@ The permissions are the same on every port:
 | `SCRIPT DEBUG` | Always denied |
 
 `Script:Read` lets a caller run a script; it does not add any right to the commands in it. Before the first script of
-a connection, Warden sends the node a list of the commands the caller may run in each of its containers
+a connection, Warden sends the controller a list of the commands the caller may run in each of its containers
 ([`PEPPERX.SCRIPTCONTEXT`](RESP_API.md#rules-for-the-scripts-of-a-connection-pepperxscriptcontext)), worked out by the
 same evaluator that decides direct commands. Over RESP, Warden sends a new list when the caller's permissions change, and checks
-again before `EXEC` for scripts and commands queued in `MULTI`. If the node does not accept the list, Warden denies the script.
+again before `EXEC` for scripts and commands queued in `MULTI`. If the controller does not accept the list, Warden denies the script.
 [REST and WebSockets](#scripts-over-rest-and-websockets) send it with each request.
 
 A command is allowed inside a script exactly when the caller may send it directly, with these exceptions for tenant
@@ -529,28 +529,28 @@ callers:
 
 Each tenant has its own cached scripts and function libraries, and cannot see, run, flush, or kill another tenant's. A
 script's `PUBLISH` reaches only the tenant's own channels, and `SELECT` in a script uses the tenant's database numbers.
-`maxConcurrentPerTenant` and `maxDurationMs` can lower the node's limits but not raise them. System administrators
-without a tenant use the node's own databases, scripts, and limits.
+`maxConcurrentPerTenant` and `maxDurationMs` can lower the controller's limits but not raise them. System administrators
+without a tenant use the controller's own databases, scripts, and limits.
 
-A script can hide a refused command from its caller with `pcall`, but not from the audit: Warden asks the node after the
+A script can hide a refused command from its caller with `pcall`, but not from the audit: Warden asks the controller after the
 script and records each refused command as `AuthorizationDenied` with the script's SHA-1 or the function's name, and how
-often it was refused. Keys and arguments are not recorded. The node lists at most 32 different refusals at a time; one more
+often it was refused. Keys and arguments are not recorded. The controller lists at most 32 different refusals at a time; one more
 record then says how many others there were.
 Loading, removing, restoring, and killing is recorded as `ScriptManaged`,
-also when the transaction it was queued in is discarded or the connection ends before the node answers; the record says so.
+also when the transaction it was queued in is discarded or the connection ends before the controller answers; the record says so.
 
 #### Scripts over REST and WebSockets
 
 Each request carries its own list, which names only the container of the request
-([how the node reads it](REST_API.md#rules-from-a-proxy-scriptcontext)). Compared with RESP:
+([how the controller reads it](REST_API.md#rules-from-a-proxy-scriptcontext)). Compared with RESP:
 
 - `SELECT`, `MOVE`, `FLUSHALL`, and `COPY` to another database are refused in the script.
 - A `/command` script in a container that does not exist is `404`. A transaction creates the container, as any other
   transaction that writes does, and needs `Object:Update` on it.
 - A caller that sends a `ScriptContext` property or a `PEPPERX.*` command gets `403`, and the attempt is audited.
-- A node that is too old to know these rules, or that does not allow scripts on REST, does not run the script. The
+- A controller that is too old to know these rules, or that does not allow scripts on REST, does not run the script. The
   caller gets `403` with `Scripts are not available: Warden could not give the node the caller's permissions.`
-- The node reports the commands it refused with its response. Warden audits them and removes the report. If the
+- The controller reports the commands it refused with its response. Warden audits them and removes the report. If the
   connection ends before the report arrives, Warden records that instead.
 
 Scripts need a tenant here, because the rules belong to one. With `security.requireTenantHeaderForAdmins` false, a
@@ -558,11 +558,11 @@ system administrator can send commands without a tenant, but a script then gets 
 `/command` and `/transaction` bodies of these administrators too, and the limits for inspected bodies
 (`dataPlane.restProtocol.decisionBodyLimitBytes`, and `411` without a `Content-Length`) apply to them.
 
-Warden refuses scripts over MCP, whatever the node allows, because a tool result has no separate place for the node's report
+Warden refuses scripts over MCP, whatever the controller allows, because a tool result has no separate place for the controller's report
 of refused commands.
 
-Nuking or deleting a tenant also removes its scripts and libraries from every node, if the RESP port is enabled. While
-scripting is enabled, a node that cannot be reached leaves the tenant in place (`503`), so that you can run it again. With scripting enabled, both take about two seconds longer:
+Nuking or deleting a tenant also removes its scripts and libraries from every controller, if the RESP port is enabled. While
+scripting is enabled, a controller that cannot be reached leaves the tenant in place (`503`), so that you can run it again. With scripting enabled, both take about two seconds longer:
 the tenant is disabled first, and Warden waits until every replica must have noticed before it removes the scripts.
 
 ### How a request is decided
@@ -576,7 +576,7 @@ The order is fixed:
    `IsTenantAdmin` passes inside their own tenant only. A credential never inherits its owner's bypass.
 3. **The tenant check.** The principal's tenant must be the request's tenant.
 4. **Authenticated-only operations** pass for any principal without an RBAC check: connection housekeeping such as
-   `PING`, MCP `initialize`, token refresh, and `whoami`. Operations gated `SystemOnly` (node administration, Warden
+   `PING`, MCP `initialize`, token refresh, and `whoami`. Operations gated `SystemOnly` (controller administration, Warden
    settings, proxy control, accounts, tenants, and administrators) are never permitted by tenant RBAC, whatever a
    role grants.
 5. **RBAC.** Warden computes the principal's effective permissions: each active assignment's role is found by ID,
@@ -678,7 +678,7 @@ and the old token stops working at once, because the session's token nonce chang
 | `GET /v1.0/whoami` | The caller, their roles, and their effective permissions |
 
 All six answer on the management port and on the REST data port. Warden answers them itself; they never reach a
-node (decision D7).
+controller (decision D7).
 
 ### Signed requests
 
@@ -910,12 +910,12 @@ only its own tenant, and only system administrators may name another tenant with
 (`auth_requests_total`, `session_events_total`, `rbac_mutations_total`, `authz_requests_total`, `authz_denials_total`)
 and its own `warden_*` instruments (requests, stage durations, rewrite errors, backend and shared-state calls, cache
 events, connections, containers, and reconcile findings), from a meter and an activity source both named
-`PepperX.Warden`. The S3 data plane adds the S3 outcome counters a node keeps (see S3 outcomes in
+`PepperX.Warden`. The S3 data plane adds the S3 outcome counters a controller keeps (see S3 outcomes in
 [TELEMETRY.md](TELEMETRY.md)), seen from the proxy: `warden_s3_requests_total` (`operation`, `status_class` with
 `not_modified` for a `304`, `auth`), `warden_s3_conditional_requests_total` (`operation`, `outcome`),
-`warden_s3_checksums_total` (`operation`, `algorithm`, `outcome`: the node's verdict on a checksum the client sent,
+`warden_s3_checksums_total` (`operation`, `algorithm`, `outcome`: the controller's verdict on a checksum the client sent,
 read from its answer), and `warden_s3_refused_headers_total` (`operation`, `header_family`, `refused_by`: `warden`
-before forwarding, or `node` for an ACL header or `AES256` the node refused), and
+before forwarding, or `node` for an ACL header or `AES256` the controller refused), and
 `warden_s3_chunk_signatures_total` (`operation`, `outcome`: `verified` when every chunk and trailer signature of a
 signed streaming upload verified as Warden forwarded it, `failed` when it refused one with `403 SignatureDoesNotMatch`;
 S19.3). The span of a forwarded conditional or checksummed request carries
@@ -954,10 +954,10 @@ anyone else can take over. On shutdown, a replica releases its leases so another
 renews a heartbeat lease, which is how `GET /v1.0/proxy/instances` lists the replicas.
 
 **Hot shared state lives in `wx-system-state`.** Warden opens its own RESP connection to `Backend.NodeHostname` on
-`Backend.RespPort` (with `Backend.Nodes`, to one listed node, moving to the next when it cannot connect), selects the reserved container with `PEPPERX.SELECT`, and prefixes every key with `wx:`.
+`Backend.RespPort` (with `Backend.Nodes`, to one listed controller, moving to the next when it cannot connect), selects the reserved container with `PEPPERX.SELECT`, and prefixes every key with `wx:`.
 Rate-limit counters, the `wx.authz` channel, the `wx.containers` name-cache channel, and the `wx.proxy` drain
-channel live there. Any node can serve
-it, because PepperX keeps data and pub/sub cluster-wide; a broken connection is reopened and may land on another node.
+channel live there. Any controller can serve
+it, because PepperX keeps data and pub/sub cluster-wide; a broken connection is reopened and may land on another controller.
 Messages published while a replica's subscription is down are lost, which is why authorization invalidation also polls
 the database every second.
 
@@ -978,16 +978,16 @@ How MCP over HTTP sessions are routed between replicas is covered in
 
 Both are anonymous. Readiness reports five checks:
 
-- `nodes`: at least one PepperX node answers its health route.
+- `nodes`: at least one PepperX controller answers its health route.
 - `database`: Warden's database answers, with its provider and schema version.
 - `sharedstate`: `wx-system-state` is reachable. When it is not, the check is degraded but stays ready.
-- `proxy`: how many nodes are in rotation (healthy and not drained). Degraded, but still ready, when none is, and
-  when a node that is not drained fails its health checks (the detail names it): the replica still serves through
-  the other nodes, but has lost capacity. A drained node is out of rotation on purpose and does not count.
-- `dataplane`: the embedded Switchboard is listening, and its own health checks see a healthy node for every
-  enabled surface, so the first data-plane request after a `200` finds a node on any protocol.
+- `proxy`: how many controllers are in rotation (healthy and not drained). Degraded, but still ready, when none is, and
+  when a controller that is not drained fails its health checks (the detail names it): the replica still serves through
+  the other controllers, but has lost capacity. A drained controller is out of rotation on purpose and does not count.
+- `dataplane`: the embedded Switchboard is listening, and its own health checks see a healthy controller for every
+  enabled surface, so the first data-plane request after a `200` finds a controller on any protocol.
 
-With two healthy nodes and the shared state container reachable, the answer looks like this:
+With two healthy controllers and the shared state container reachable, the answer looks like this:
 
 ```bash
 curl http://127.0.0.1:9000/v1.0/api/ready
@@ -1015,14 +1015,14 @@ On `SIGTERM` or `SIGINT`, a replica marks itself draining, so readiness answers 
 health checks to notice, stops the embedded Switchboard and the management listener, releases its leases, flushes
 the request history queue, and exits.
 
-### Draining a node
+### Draining a controller
 
-A system administrator drains a PepperX node with `POST /v1.0/proxy/nodes/{nodeId}/drain`. The drain is a row in the
+A system administrator drains a PepperX controller with `POST /v1.0/proxy/nodes/{nodeId}/drain`. The drain is a row in the
 Warden database, so every replica applies it: the one that answered at once, the others when the `wx.proxy` message
-arrives or within 10 seconds. New requests and connections go to the other nodes while those in flight finish.
-Each replica drains the node in its embedded Switchboard with one deadline, the drain start plus
+arrives or within 10 seconds. New requests and connections go to the other controllers while those in flight finish.
+Each replica drains the controller in its embedded Switchboard with one deadline, the drain start plus
 `Shutdown.DrainTimeoutMs`: at that moment Switchboard moves MCP session pins, closes TCP sessions, and closes the
-node's WebSockets with `1001`, and the clients reconnect elsewhere. A replica that applies the drain later uses the
+controller's WebSockets with `1001`, and the clients reconnect elsewhere. A replica that applies the drain later uses the
 same deadline, and an undrain before it cancels the closes. The
 routes are in [WARDEN_REST_API.md](WARDEN_REST_API.md#proxy), and `docker/warden/rolling-restart.sh` uses them to
 restart a whole stack one container at a time.
@@ -1030,17 +1030,17 @@ restart a whole stack one container at a time.
 ### Failover drills
 
 `smoke.py load --warden --failover` stops one part of the stack at a time while REST, S3, WebSocket, RESP, and both
-MCP transports are under load. Run on 2026-12-16 on the Docker stack (two nodes, two Warden replicas, the edge on
+MCP transports are under load. Run on 2026-12-16 on the Docker stack (two controllers, two Warden replicas, the edge on
 Switchboard 7.6.1), each part stopped for 8 seconds in a 140-second run:
 
 | Stopped | What clients saw |
 |---|---|
-| A PepperX node | One failed request (an MCP call answered `502` as the node stopped) |
+| A PepperX controller | One failed request (an MCP call answered `502` as the controller stopped) |
 | A Warden replica | No failures |
-| The node that holds the shared state | One MCP over HTTP session answered `404 Session not found`, so its client must initialize again; one MCP over TCP connection dropped and was back within 1 second |
+| The controller that holds the shared state | One MCP over HTTP session answered `404 Session not found`, so its client must initialize again; one MCP over TCP connection dropped and was back within 1 second |
 | PostgreSQL (restarted) | Errors on every protocol but RESP `SET`/`GET` and pub/sub for about 4 seconds, then everything recovered without help |
 
-Redis clients in a counting loop (`INCR`) through Warden while each node was stopped for 5 seconds:
+Redis clients in a counting loop (`INCR`) through Warden while each controller was stopped for 5 seconds:
 
 | Client | Acknowledged | Failed | Longest gap | Final count |
 |---|---:|---:|---:|---|
@@ -1048,7 +1048,7 @@ Redis clients in a counting loop (`INCR`) through Warden while each node was sto
 | redis-py | 3,879 | 0 | 2.1 s | Exact |
 | StackExchange.Redis | 4,659 | 2 | 1.0 s | Exact |
 
-`PUBLISH` through Warden returns the number of subscribers on the node it reached, not in the whole stack
+`PUBLISH` through Warden returns the number of subscribers on the controller it reached, not in the whole stack
 ([RESP_API.md](RESP_API.md)), so a client test that expects `1` can see `0`.
 
 ---
@@ -1056,14 +1056,14 @@ Redis clients in a counting loop (`INCR`) through Warden while each node was sto
 ## Performance
 
 What Warden costs, measured with `bench/warden.sh` (W19) on the Docker stack: the same workloads sent to one
-PepperX node (`direct`), a vanilla Switchboard in front of both nodes (`switchboard`, today's stack), one Warden
+PepperX controller (`direct`), a vanilla Switchboard in front of both controllers (`switchboard`, today's stack), one Warden
 replica (`warden`), and the whole stack through the edge (`edge`). The Warden arms authenticate every HTTP request
 with an access key and secret key, and RESP once per connection with `AUTH`. Sixteen closed-loop workers, 10
 seconds measured after 3 seconds of warmup, three runs per arm in rotating order, the median run by throughput.
 The full results, with commit, image digests, and host, are in
 `bench/results/warden-0b7f9c3+dirty-20261210T033322Z.json`; the method is in [bench/README.md](../bench/README.md).
 
-Docker Desktop on an Apple silicon Mac (18 CPUs, 7.7 GiB for the VM), nodes in Durable mode on PostgreSQL 17,
+Docker Desktop on an Apple silicon Mac (18 CPUs, 7.7 GiB for the VM), controllers in Durable mode on PostgreSQL 17,
 Switchboard 7.2.0 at the edge and 7.2.1 inside Warden.
 
 | Workload | `switchboard` ops/s | `warden` ops/s | `warden` / `switchboard` | p50 added by Warden | `edge` ops/s |
@@ -1088,7 +1088,7 @@ Against the hypotheses written before the first run:
 Where the REST and S3 time goes. Under this load Warden's `authenticate` stage averages 12.6 ms
 (`warden_request_duration_seconds{stage="authenticate"}`); authorization, classification, and rewriting together
 stay under 0.03 ms. Authenticating an access key read two failed-sign-in counters (the client address and the
-key) from the shared state container on a node, then the credential, its owner, and the tenant from Warden's
+key) from the shared state container on a controller, then the credential, its owner, and the tenant from Warden's
 database, and every request writes a request history row. The same requests with a bearer token run about 2.4
 times faster. The first round found the shared state store sending every command over one connection behind a
 lock; it now keeps a pool (this table is after that fix: before it, the stack reached 733 REST GETs a second with
@@ -1097,7 +1097,7 @@ client that reconnects for every command pays it every time (`resp-connect-auth`
 
 The table above was measured before the [access key cache](#access-key-cache) (UT-05), which removes the database
 reads and, on most requests, the counter reads from an access key's requests. Measured in process on an Apple
-silicon Mac (one Warden replica on SQLite with shared state on, one Memory node, REST GET of a 1 KiB object with an
+silicon Mac (one Warden replica on SQLite with shared state on, one Memory controller, REST GET of a 1 KiB object with an
 access key and secret, 16 closed-loop clients, 10 seconds after 3 seconds of warmup, median of three runs), the
 cache took REST GETs from 541 a second with `auth.keyCacheSeconds` at 0 to 15,078 a second, and the p50 from
 29.2 ms to 1.04 ms. The same requests with a bearer token ran at 333 a second in both runs.
@@ -1121,8 +1121,8 @@ A bearer token costs more than an access key, because its session is read from W
 the same stack (PostgreSQL), listing containers with 16 clients ran at 1,500 to 2,100 requests a second with a token and
 2,400 to 3,200 with a key. The 333 a second above is Warden on SQLite.
 
-S3 through Warden after the S3 work (S27, rerun after S31). `bench/s3.sh` runs a Warden in front of its own node,
-natively on one host (Apple M5 Max, macOS 26.6, nodes in Durable mode, Warden on SQLite with its defaults), for the
+S3 through Warden after the S3 work (S27, rerun after S31). `bench/s3.sh` runs a Warden in front of its own controller,
+natively on one host (Apple M5 Max, macOS 26.6, controllers in Durable mode, Warden on SQLite with its defaults), for the
 build before the S3 work (`4f7d1814`) and after it. Round 1 measured `497508e1`, round 2 `60f90c66` (after S31, on a
 busier host). Medians of three runs, one 1 GiB object at a time:
 
@@ -1130,7 +1130,7 @@ busier host). Medians of three runs, one 1 GiB object at a time:
 |---|---:|---:|---:|---:|
 | `GetObject`, 1 GiB, round 1 | 2,726 MiB/s | 2,197 MiB/s | 3,698 MiB/s | 3,479 MiB/s |
 | `GetObject`, 1 GiB, round 2 | 2,408 MiB/s | 1,675 MiB/s | 3,315 MiB/s | 2,825 MiB/s |
-| Node's peak memory during that `GetObject` | +2,043 MiB | +2,043 MiB | +3 MiB | +3 MiB or less |
+| Controller's peak memory during that `GetObject` | +2,043 MiB | +2,043 MiB | +3 MiB | +3 MiB or less |
 | `PutObject`, 1 GiB, no checksum sent, round 1 | 492 MiB/s | 485 MiB/s | 378 MiB/s | 371 MiB/s |
 | `PutObject`, 1 GiB, no checksum sent, round 2 | 483 MiB/s | 418 MiB/s | 595 MiB/s | 630 MiB/s |
 | `PutObject`, 1 GiB, `x-amz-checksum-sha256`, round 1 | 493 MiB/s | 467 MiB/s | 423 MiB/s | 411 MiB/s |
@@ -1141,14 +1141,14 @@ busier host). Medians of three runs, one 1 GiB object at a time:
 Warden's own working set stayed within 2 MiB of its starting value during every 1 GiB transfer. In round 1 Warden
 cost 3 to 6 percent of large-object throughput on both builds; round 2 ran while other jobs loaded the host, and its
 direct and Warden rows differ by up to 15 percent in either direction, which is that load rather than Warden. A
-`before` node ignores `If-Match`, so its row is an unconditional overwrite. Round 1's slower `after` uploads were the
-node's default CRC64NVME checksum and its hashes in series, not Warden; S31 removed both costs (see
+`before` controller ignores `If-Match`, so its row is an unconditional overwrite. Round 1's slower `after` uploads were the
+controller's default CRC64NVME checksum and its hashes in series, not Warden; S31 removed both costs (see
 [S3_API.md](S3_API.md#performance) and `bench/README.md`). Warden verifies chunk signatures as well
-([By protocol](#by-protocol)), but these runs measured that cost on a node only (`S3.VerifyChunkSignatures`), not
+([By protocol](#by-protocol)), but these runs measured that cost on a controller only (`S3.VerifyChunkSignatures`), not
 through Warden.
 
 Caveats. In some runs the `direct` arm drove PostgreSQL past its 100 connections (`53300: sorry, too many clients
-already`, surfacing as 500s from the node) and the connect-heavy arms ran the harness out of ephemeral ports; the
+already`, surfacing as 500s from the controller) and the connect-heavy arms ran the harness out of ephemeral ports; the
 median runs above carry at most 160 such errors out of 74,788 operations. The S3 object is 256 MiB rather than
 W19's 1 GiB, to fit the 7.7 GiB VM.
 
@@ -1253,23 +1253,23 @@ variables.
 
 | Section | What it controls | Notes for this version |
 |---|---|---|
-| `management` | The management API listener (port 9000), its TLS certificate ([Listener TLS](#listener-tls)), and `corsOrigins`, the origins allowed by CORS. The same list governs the REST, S3, and MCP over HTTP data ports: Warden answers their preflights itself and replaces a node's CORS headers with its own (S3 preflights follow S3's rules, as on a node with `S3.CorsOrigins`) | `corsOrigins` changes apply live through `PUT /v1.0/settings` |
+| `management` | The management API listener (port 9000), its TLS certificate ([Listener TLS](#listener-tls)), and `corsOrigins`, the origins allowed by CORS. The same list governs the REST, S3, and MCP over HTTP data ports: Warden answers their preflights itself and replaces a controller's CORS headers with its own (S3 preflights follow S3's rules, as on a controller with `S3.CorsOrigins`) | `corsOrigins` changes apply live through `PUT /v1.0/settings` |
 | `dataPlane` | One listener per surface, on PepperX's own ports so clients only add credentials, each with its own TLS certificate settings ([Listener TLS](#listener-tls)). `acceptProxyProtocol` and `trustedProxies` take the client address from the edge: PROXY v2 on RESP and MCP over TCP, `X-Forwarded-For` on the HTTP surfaces. `hookTimeoutMs` bounds each Switchboard hook call. `hookBufferBudgetBytes` (default 1 GiB, 0 for no limit) bounds the memory every surface holds at once for bodies, replies, events, and WebSocket messages being inspected; when it is spent, a REST or MCP body is `503` with `Retry-After: 1` and a WebSocket closes with `1013`. The inspection limits of `restProtocol`, `mcpProtocol`, and `websocketProtocol` go up to 128 MiB, PepperX's largest message | Changing a listener, `hookTimeoutMs`, or `hookBufferBudgetBytes` needs a restart |
-| `backend` | The PepperX nodes: hostname (resolved to every address it has) or a static list of nodes (`nodes`, see [A static node list](#a-static-node-list)), ports, DNS refresh, health checks (`healthCheckIntervalMs`, default 2000, from 250 to 60000; the embedded Switchboard's probe timeout is capped at the interval; two failed checks in a row take a node out of rotation and two passed ones bring it back, and failed requests never do, because a client can cause them), PROXY v2 toward the nodes, per-node concurrency, request timeout, and retries. `maxParallelRequests` (default 256) is the most HTTP requests Warden sends to one node at once; further ones wait, and beyond four times that number (at least 1,024) they get `429`. `tenantShare` is how many of them one tenant may have under way over REST, S3, and MCP over HTTP, on all nodes together for each replica: a fraction below 1 of `maxParallelRequests` (at least 1 request), a whole number of requests from 1 to 65536, or 0 for no limit, for a deployment with one tenant. The default, 0.5, is half, so **two tenants together can still use every request and make the others wait**. To prevent that, set a smaller share, such as 0.25, with which it takes four tenants, or 0.1, with which it takes ten; each tenant then also has fewer requests at once when the node is idle. A request counts until its response is sent in full, so slow downloads of one tenant leave the rest to others; a further request of that tenant waits up to 2 seconds (at most half of `dataPlane.hookTimeoutMs`) for one of its own to end, and then gets `429` with `Retry-After: 1`, over S3 `503 SlowDown`, with nothing changed. A request keeps its place for as long as it runs; there is no time limit. Should the embedded Switchboard ever drop the report that a request ended (its queue holds 100,000), Warden logs a warning, and the place comes back once a request other than `GET /` or `HEAD /` arrives while its listener serves nothing else. On a listener that is never that quiet, and for a lost `GET /` or `HEAD /` (over S3, `ListBuckets`), it stays taken until Warden restarts. WebSocket connections are not counted | `PUT /v1.0/settings` saves changes and its answer says which apply live and which need a restart |
+| `backend` | The PepperX controllers: hostname (resolved to every address it has) or a static list of controllers (`nodes`, see [A static controller list](#a-static-controller-list)), ports, DNS refresh, health checks (`healthCheckIntervalMs`, default 2000, from 250 to 60000; the embedded Switchboard's probe timeout is capped at the interval; two failed checks in a row take a controller out of rotation and two passed ones bring it back, and failed requests never do, because a client can cause them), PROXY v2 toward the controllers, per-controller concurrency, request timeout, and retries. `maxParallelRequests` (default 256) is the most HTTP requests Warden sends to one controller at once; further ones wait, and beyond four times that number (at least 1,024) they get `429`. `tenantShare` is how many of them one tenant may have under way over REST, S3, and MCP over HTTP, on all controllers together for each replica: a fraction below 1 of `maxParallelRequests` (at least 1 request), a whole number of requests from 1 to 65536, or 0 for no limit, for a deployment with one tenant. The default, 0.5, is half, so **two tenants together can still use every request and make the others wait**. To prevent that, set a smaller share, such as 0.25, with which it takes four tenants, or 0.1, with which it takes ten; each tenant then also has fewer requests at once when the controller is idle. A request counts until its response is sent in full, so slow downloads of one tenant leave the rest to others; a further request of that tenant waits up to 2 seconds (at most half of `dataPlane.hookTimeoutMs`) for one of its own to end, and then gets `429` with `Retry-After: 1`, over S3 `503 SlowDown`, with nothing changed. A request keeps its place for as long as it runs; there is no time limit. Should the embedded Switchboard ever drop the report that a request ended (its queue holds 100,000), Warden logs a warning, and the place comes back once a request other than `GET /` or `HEAD /` arrives while its listener serves nothing else. On a listener that is never that quiet, and for a lost `GET /` or `HEAD /` (over S3, `ListBuckets`), it stays taken until Warden restarts. WebSocket connections are not counted | `PUT /v1.0/settings` saves changes and its answer says which apply live and which need a restart |
 | `database` | Warden's own database: `sqlite`, `mysql`, `postgresql`, or `sqlServer`. Port 0 means the provider's default. `maxPoolSize` (default 100, from 1 to 1000) caps the connections each replica opens to a database server; replicas × `maxPoolSize`, plus every other client of the same server, must fit within its connection limit (PostgreSQL's `max_connections`) | Migrations run at start, under a cross-process lock |
 | `auth` | Token and secret keys, previous token keys for rotation, administrator API keys, token and session lifetimes, signed-request clock skew, failed-login limits, and `keyCacheSeconds`, the longest a replica keeps an authenticated access key ([Access key cache](#access-key-cache); default 30, 0 to 300, 0 turns it off) | Administrator tokens are capped at 900 seconds whatever `accessTokenLifetimeSeconds` says. `keyCacheSeconds` needs a restart |
-| `dataPlane.s3Protocol` | S3 data plane: accepted regions and service, clock skew, longest presigned expiry, buffer limits for list and error bodies Warden rewrites and for `DeleteObjects` bodies and [browser form uploads](S3_API.md#browser-based-post-uploads) it inspects (64 KiB to 64 MiB; a larger form is `400 EntityTooLarge`, and form uploads also need the node to list Warden in `S3.TrustedProxies`), `baseDomains`, host names shared by every tenant under which a request is [virtual-hosted style](S3_API.md#virtual-hosted-style-addressing) (a tenant's own `s3BaseDomain` works too), `postObjectEnabled` (default `true`; `false` refuses browser form uploads with `403 AccessDenied`), and `verifyChunkSignatures` (default `true`: the chunk and trailer signatures of a signed streaming upload are [verified as Warden forwards it](S3_API.md#through-warden), each chunk held until it verifies; `false` checks only the seed signature). Every field here applies at once when changed through `PUT /v1.0/settings` | |
+| `dataPlane.s3Protocol` | S3 data plane: accepted regions and service, clock skew, longest presigned expiry, buffer limits for list and error bodies Warden rewrites and for `DeleteObjects` bodies and [browser form uploads](S3_API.md#browser-based-post-uploads) it inspects (64 KiB to 64 MiB; a larger form is `400 EntityTooLarge`, and form uploads also need the controller to list Warden in `S3.TrustedProxies`), `baseDomains`, host names shared by every tenant under which a request is [virtual-hosted style](S3_API.md#virtual-hosted-style-addressing) (a tenant's own `s3BaseDomain` works too), `postObjectEnabled` (default `true`; `false` refuses browser form uploads with `403 AccessDenied`), and `verifyChunkSignatures` (default `true`: the chunk and trailer signatures of a signed streaming upload are [verified as Warden forwards it](S3_API.md#through-warden), each chunk held until it verifies; `false` checks only the seed signature). Every field here applies at once when changed through `PUT /v1.0/settings` | |
 | `dataPlane.mcpProtocol`, `dataPlane.websocketProtocol` | MCP over HTTP and WebSocket limits and policy: body and reply buffers, session lifetimes, message size, closing after denials, the browser `access_token` parameter, the credential recheck interval | Described in [MCP_API.md](MCP_API.md#through-warden) and [WEBSOCKETS_API.md](WEBSOCKETS_API.md#through-warden) |
-| `dataPlane.restProtocol` | REST data plane limits: `decisionBodyLimitBytes` (bodies Warden inspects: container create, enumerations, commands, transactions, backups; default 1 MiB, at most 128 MiB), `responseBufferLimitBytes` (JSON responses Warden rewrites; default 8 MiB), `errorBufferLimitBytes` (error bodies on streamed routes; default 64 KiB), `maxListResults` (page cap; default 1000) | A command or transaction body over the limit is refused with `413`. Object bodies are not inspected and have no Warden size limit: REST and S3 uploads stream to the node, which enforces `Storage.MaxObjectBytes` |
+| `dataPlane.restProtocol` | REST data plane limits: `decisionBodyLimitBytes` (bodies Warden inspects: container create, enumerations, commands, transactions, backups; default 1 MiB, at most 128 MiB), `responseBufferLimitBytes` (JSON responses Warden rewrites; default 8 MiB), `errorBufferLimitBytes` (error bodies on streamed routes; default 64 KiB), `maxListResults` (page cap; default 1000) | A command or transaction body over the limit is refused with `413`. Object bodies are not inspected and have no Warden size limit: REST and S3 uploads stream to the controller, which enforces `Storage.MaxObjectBytes` |
 | `security` | `allowSecretsWithoutTls`, `allowInsecureDefaultKeys`, and `requireTenantHeaderForAdmins` | `requireTenantHeaderForAdmins` is enforced on the REST data plane: an administrator calling a tenant route without `x-tenant-guid` gets `400 TenantRequired` |
 | `namespace` | Backend name prefix, RESP indexes per tenant, reserved frontend names, how long a replica caches a resolved name (`cacheSeconds` with the shared channel, `fallbackCacheMs` without), the reconciler interval, and how long an in-flight create or delete is left alone before the reconciler acts (`pendingGraceSeconds`) | |
-| `sharedState` | Whether the `wx-system-state` container is used, its name, the authorization channel, and the container-name invalidation channel. It also holds learned MCP session routes (`MCP-Session-Id` to node), so every replica sends a session to the node that issued it | When `enabled` is false, each replica keeps its rate limits and MCP session routes in memory |
+| `sharedState` | Whether the `wx-system-state` container is used, its name, the authorization channel, and the container-name invalidation channel. It also holds learned MCP session routes (`MCP-Session-Id` to controller), so every replica sends a session to the controller that issued it | When `enabled` is false, each replica keeps its rate limits and MCP session routes in memory |
 | `requestHistory` | Recording, body capture and size cap, retention (`retentionDays`, default 30, from 1 to 3650), sampling of data-plane requests, queue size, prune interval, and `captureHealthChecks` (default false: health and readiness probes on the management port and the REST data port are not recorded) | The Docker stack keeps 60 days. `retentionDays` applies live through `PUT /v1.0/settings` |
-| `scripting` | [Scripts and functions](#scripts-and-functions) over RESP, REST, and WebSockets: `enabled` (default false); `maxConcurrentPerTenant` (default 4, 0 to 1024) and `maxDurationMs` (default 5000, 0 to 600000), where 0 means the node's limit; `auditFunctionSource` (default false) keeps the source of each loaded library, up to 64 KiB, in the audit record's `details`; `allowLog` (default false) lets `redis.log` write to the node's log | Applies live |
+| `scripting` | [Scripts and functions](#scripts-and-functions) over RESP, REST, and WebSockets: `enabled` (default false); `maxConcurrentPerTenant` (default 4, 0 to 1024) and `maxDurationMs` (default 5000, 0 to 600000), where 0 means the controller's limit; `auditFunctionSource` (default false) keeps the source of each loaded library, up to 64 KiB, in the audit record's `details`; `allowLog` (default false) lets `redis.log` write to the controller's log | Applies live |
 | `audit` | Retention in days; `credentialUsedIntervalSeconds`, the shortest gap between two `CredentialUsed` records for one credential (0 turns them off); and the [throttle of callers refused too often](#accounting): `throttleRefusals` (default 100, 0 to 1,000,000, 0 turns it off), `throttleWindowSeconds` (default 5, 1 to 3600), and `throttleSeconds` (default 5, 1 to 3600) | The throttle settings need a restart |
 | `logging` | Console and file logging, minimum severity, syslog servers as `host:port` | A syslog server that does not resolve at start is skipped with a warning |
 | `telemetry` | OTLP export of metrics (`enableMetrics`), traces (`enableTracing`), and log lines (`enableLogs`) to `otlpEndpoint` | Nothing is exported until `otlpEndpoint` is set |
-| `shutdown` | `readinessGraceMs`, the wait for the edge to notice a stopping replica, and `drainTimeoutMs`, the one drain deadline: how long a drained node keeps its WebSockets, TCP sessions, and MCP session pins, and how long a stopping replica waits for work in flight before closing its WebSockets with `1001` | A changed `drainTimeoutMs` applies to the next node drain at once and to shutdown after a restart |
+| `shutdown` | `readinessGraceMs`, the wait for the edge to notice a stopping replica, and `drainTimeoutMs`, the one drain deadline: how long a drained controller keeps its WebSockets, TCP sessions, and MCP session pins, and how long a stopping replica waits for work in flight before closing its WebSockets with `1001` | A changed `drainTimeoutMs` applies to the next controller drain at once and to shutdown after a restart |
 | `bootstrap` | The [first run](#first-run): whether it runs, whether it seeds the [example data](#example-data) (`exampleData`), the default account and tenant names, the administrator's email, password, and password file | |
 
 The authorization options are not in `warden.json` in this version; they run at their defaults: the owner ceiling
@@ -1325,17 +1325,17 @@ for five seconds and exits.
 
 Three things catch people out on one machine.
 
-First, Warden's data ports default to PepperX's own ports, and Warden looks for nodes at the host name `node`, which
-only resolves inside the compose network. To put Warden in front of a node on the same host, move one set of ports.
+First, Warden's data ports default to PepperX's own ports, and Warden looks for controllers at the host name `node`, which
+only resolves inside the compose network. To put Warden in front of a controller on the same host, move one set of ports.
 Pointing `backend.nodeHostname` at `127.0.0.1` without doing so makes Warden probe its own REST port and its own RESP
-port: readiness then reports `1 of 1 nodes healthy` while no node is involved at all. To run two or more nodes on
-this machine behind one Warden, give each node its own ports and list them in
-[`backend.nodes`](#a-static-node-list), all with `"hostname": "127.0.0.1"`; a hostname cannot do it, because every
+port: readiness then reports `1 of 1 nodes healthy` while no controller is involved at all. To run two or more controllers on
+this machine behind one Warden, give each controller its own ports and list them in
+[`backend.nodes`](#a-static-controller-list), all with `"hostname": "127.0.0.1"`; a hostname cannot do it, because every
 address it resolves to gets the same ports.
 
-Second, the PROXY header. Warden sends one to the node's RESP and MCP over TCP ports, and a node does not expect it by
+Second, the PROXY header. Warden sends one to the controller's RESP and MCP over TCP ports, and a controller does not expect it by
 default. `AUTH` then fails after 15 seconds with `ERR the PepperX node did not answer`, while REST and S3 work. Either set `backend.proxyProtocol` to `false`, or let
-the node accept the header, which also gives it the real client addresses
+the controller accept the header, which also gives it the real client addresses
 ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol)):
 
 ```json
@@ -1371,6 +1371,6 @@ and use any data port: REST, S3, WebSockets, MCP over HTTP, RESP, or MCP over TC
 - [`HIGH_AVAILABILITY.md`](HIGH_AVAILABILITY.md#behind-warden): the PepperX cluster Warden sits in front of, and how the Warden tier fails over
 - [`RESP_API.md`](RESP_API.md#through-warden): RESP through Warden, and `PEPPERX.SELECT`, which Warden uses to reach containers by name
 - [`REST_API.md`](REST_API.md#through-warden), [`S3_API.md`](S3_API.md#through-warden), [`WEBSOCKETS_API.md`](WEBSOCKETS_API.md#through-warden), [`MCP_API.md`](MCP_API.md#through-warden): each protocol through Warden
-- [`OPERATIONS.md`](OPERATIONS.md): running and operating PepperX nodes
+- [`OPERATIONS.md`](OPERATIONS.md): running and operating PepperX controllers
 - [`TELEMETRY.md`](TELEMETRY.md): the observability stack Warden's metrics and traces feed
 - [`docker/README.md`](../docker/README.md#pepperxwarden): the Warden compose stack, its ports, and its default credentials

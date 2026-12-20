@@ -104,7 +104,7 @@ published defaults, all of which can be moved in `docker/.env`.
 ### Memory
 
 `docker/compose.memory.yaml` runs one process and a dashboard. There is no database, no data volume, and no load
-balancer, because a second Memory node would be a second, unrelated dataset. Clients connect to the process itself. The
+balancer, because a second Memory controller would be a second, unrelated dataset. Clients connect to the process itself. The
 only volumes belong to telemetry.
 
 ```mermaid
@@ -299,7 +299,7 @@ file has a `bench` profile as well, with a second Switchboard (`bench-switchboar
 ### Memory behind Warden
 
 Warden forwards to controllers over the ordinary PepperX ports and does not depend on their mode, so it can front a single
-Memory node. No compose file ships this shape. You run Warden yourself and point `backend` at the controller
+Memory controller. No compose file ships this shape. You run Warden yourself and point `backend` at the controller
 ([WARDEN.md](WARDEN.md#configuration)).
 
 ```mermaid
@@ -381,7 +381,7 @@ also checks whether a backup or a restored object still refers to it. Such an ex
 Each Durable controller runs the same background work, and no controller is a leader. Where two controllers could collide, locks or claims
 in PostgreSQL decide. The janitor finishes deletes, reclaims abandoned writes and uploads, purges expired leases and
 dead controllers, and reports extents that no row names. It does not delete those. The other loops sweep expired keys, write
-structured snapshots, apply version retention, and send heartbeats. A Memory node expires keys on access and with a
+structured snapshots, apply version retention, and send heartbeats. A Memory controller expires keys on access and with a
 sampling loop.
 
 Storage has background work of its own, which any controller with `Storage.Distributed.RunBackgroundJobs` may do: deleting old shards, repairing and

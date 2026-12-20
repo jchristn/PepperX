@@ -36,7 +36,7 @@ conventions:
 | Typed write | `WriteValueAsync` | `write_value` | `writeValue` |
 | One command | `ExecuteCommandAsync` | `execute_command` | `executeCommand` |
 | Transaction with watched keys | `ExecuteTransactionAsync` | `execute_transaction` | `executeTransaction` |
-| Lua scripts, when the node allows them | `EvalAsync`, `EvalShaAsync`, `FCallAsync` | `eval`, `evalsha`, `fcall` | `eval`, `evalSha`, `fcall` |
+| Lua scripts, when the controller allows them | `EvalAsync`, `EvalShaAsync`, `FCallAsync` | `eval`, `evalsha`, `fcall` | `eval`, `evalSha`, `fcall` |
 | Backups | `CreateBackupAsync` and friends | `create_backup` and friends | `createBackup` and friends |
 | Server mode | `ServerModeAsync` | `server_mode` | `mode` |
 
@@ -47,13 +47,13 @@ conventions:
 - New typed errors: insufficient storage, not supported in mode, data loss confirmation required,
   invalid value envelope (with the JSON path of the problem), command error (with the Redis message
   verbatim), and command not allowed.
-- Each SDK ships a data types walkthrough that runs against a node in either mode.
+- Each SDK ships a data types walkthrough that runs against a controller in either mode.
 
 The memory statistics and top-keys calls (`GET /v1.0/admin/memory` and
-`/v1.0/admin/memory/top-keys`) answer on either mode: a Durable node returns 200 with `Applicable`
+`/v1.0/admin/memory/top-keys`) answer on either mode: a Durable controller returns 200 with `Applicable`
 false and no data, because Durable mode has no memory limit. Only changing memory settings
-(`PUT /v1.0/admin/memory`) is refused on a Durable node, with 409 `NotSupportedInMode`. Each SDK
-also reads and updates node settings (`GET` and `PUT /v1.0/admin/settings`), with typed `Memory`,
+(`PUT /v1.0/admin/memory`) is refused on a Durable controller, with 409 `NotSupportedInMode`. Each SDK
+also reads and updates controller settings (`GET` and `PUT /v1.0/admin/settings`), with typed `Memory`,
 `StructuredValues`, `RespDataTypes`, and `Scripting` blocks and the `AppliedLive` and `RestartRequired` lists.
 
 The C# SDK targets `net10.0`, the Python SDK needs Python 3.9 or newer, and the JavaScript SDK needs
@@ -98,7 +98,7 @@ expose a refused field's name (`DataPlane.S3Protocol.BaseDomains`), and filter a
 
 ## Analytics
 
-Since 0.2.0 every SDK reads the node's built-in analytics (see [ANALYTICS.md](../docs/ANALYTICS.md)) over
+Since 0.2.0 every SDK reads the controller's built-in analytics (see [ANALYTICS.md](../docs/ANALYTICS.md)) over
 REST and WebSockets, with the same names adjusted to each language:
 
 | View | C# | Python | JavaScript |
@@ -121,7 +121,7 @@ operation names `ObjectReadPart` and `ObjectExistsPart`, the names of requests r
 operation runs (`CreateMultipartUpload`, `UploadPart`, ...), `304` and `412` status rows, and an error-kind
 breakdown. [`fixtures/objects/`](fixtures/objects/) holds object metadata and REST and WebSocket exchanges
 for the attributes and conditions, and [`fixtures/warden/`](fixtures/warden/) the Warden S3 settings and a
-filtered audit page, all captured from a live node and Warden.
+filtered audit page, all captured from a live controller and Warden.
 
 ## Versioning
 
@@ -174,27 +174,27 @@ its WebSocket message, and a record of each type.
 
 ## Running the SDK tests
 
-Each SDK has unit tests that need no server, live tests against a running node, and Warden tests that
-start their own node and Warden. The live tests use the same environment variables in all three SDKs:
+Each SDK has unit tests that need no server, live tests against a running controller, and Warden tests that
+start their own controller and Warden. The live tests use the same environment variables in all three SDKs:
 
 | Variable | Effect |
 |---|---|
-| `PEPPERX_URL`, `PEPPERX_WS_URL` | The node under test. Default `http://127.0.0.1:8000` and `ws://127.0.0.1:8002/`. |
+| `PEPPERX_URL`, `PEPPERX_WS_URL` | The controller under test. Default `http://127.0.0.1:8000` and `ws://127.0.0.1:8002/`. |
 | `PEPPERX_TOKEN` | Send this bearer token (a Warden session token) on every live request. |
 | `PEPPERX_EMAIL`, `PEPPERX_PASSWORD` | Sign in for a Warden session, refreshed as needed. Used when `PEPPERX_TOKEN` is unset. |
 | `PEPPERX_ACCESS_KEY`, `PEPPERX_SECRET_KEY` | Send a Warden credential's keys directly. Used when neither of the above is set. |
 | `PEPPERX_TENANT` | Tenant GUID sent with the credentials above (`x-tenant-guid`), for example `default`. |
 | `PEPPERX_S3_URL` | The S3 endpoint for the S3 example and its live test. Default `http://127.0.0.1:8001`. |
-| `PEPPERX_S3_ACCESS_KEY`, `PEPPERX_S3_SECRET_KEY` | S3 signing keys. Default `PEPPERX_ACCESS_KEY` and `PEPPERX_SECRET_KEY`, else placeholders for a node with `S3.AllowAnonymous`. |
+| `PEPPERX_S3_ACCESS_KEY`, `PEPPERX_S3_SECRET_KEY` | S3 signing keys. Default `PEPPERX_ACCESS_KEY` and `PEPPERX_SECRET_KEY`, else placeholders for a controller with `S3.AllowAnonymous`. |
 | `PEPPERX_S3_REGION`, `PEPPERX_S3_ADDRESSING` | Region (default `us-west-1`) and `path` (default) or `virtual` addressing. |
 
-Without credentials the live tests expect a bare, unauthenticated node; they first list containers and
+Without credentials the live tests expect a bare, unauthenticated controller; they first list containers and
 skip, with the reason, when the server answers 401 or 403 (PepperX.Warden, or any authenticated
 deployment), so a Warden stack on the default ports no longer makes them fail. With credentials every
-live client in the suite applies them. Through Warden, node administration calls (statistics, nodes,
-memory, settings) and the node's own health fields are not served to tenant users; the suites detect
+live client in the suite applies them. Through Warden, controller administration calls (statistics, nodes,
+memory, settings) and the controller's own health fields are not served to tenant users; the suites detect
 that from the server (health response shape, or 403/404 on `GET /v1.0/admin/stats`) and skip those
-tests with the reason. Run them against a bare node. See the testing section of each SDK's README.
+tests with the reason. Run them against a bare controller. See the testing section of each SDK's README.
 
 ## Which client to use
 
@@ -220,13 +220,13 @@ and [MCP_API.md](../docs/MCP_API.md). The SDKs have no MCP client.
 ### Using S3
 
 Each SDK README has a "Using S3" section and an S3 example written with that language's AWS SDK, which the
-SDK's own test harness runs against a node and, with the harness's own node and Warden, through Warden in
+SDK's own test harness runs against a controller and, with the harness's own controller and Warden, through Warden in
 both addressing styles. The configuration those runs use:
 
-| Setting | Against a node | Through Warden |
+| Setting | Against a controller | Through Warden |
 |---|---|---|
-| Endpoint | The node's S3 port (default 8001) | Warden's S3 data plane port |
-| Credentials | Any access key and secret while `S3.AllowAnonymous` is true (the default). When it is false, the node's static pair (`S3.StaticAccessKey`, `S3.StaticSecretKey`), and every signature is verified | A Warden credential's access key and secret. Its user and the credential each need a role grant, for example `TenantAdmin` |
+| Endpoint | The controller's S3 port (default 8001) | Warden's S3 data plane port |
+| Credentials | Any access key and secret while `S3.AllowAnonymous` is true (the default). When it is false, the controller's static pair (`S3.StaticAccessKey`, `S3.StaticSecretKey`), and every signature is verified | A Warden credential's access key and secret. Its user and the credential each need a role grant, for example `TenantAdmin` |
 | Region | `us-west-1` (`S3.Region`) | One of `dataPlane.s3Protocol.regions`, default `us-west-1` |
 | Addressing | Path-style (`ForcePathStyle`, `addressing_style="path"`, `forcePathStyle: true`); virtual-hosted once `S3.BaseDomains` is set | Path-style, or virtual-hosted on a shared base domain (`dataPlane.s3Protocol.baseDomains`) or the tenant's `s3BaseDomain` |
 | Checksums | Leave the SDK defaults: the AWS SDKs send a CRC checksum on uploads and PepperX verifies and stores it (CRC64NVME when none is sent); ask for `ChecksumMode` `ENABLED` on reads to have the SDK validate it | Same; Warden passes the checksum headers through |

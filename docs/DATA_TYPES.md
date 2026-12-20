@@ -139,7 +139,7 @@ The rules that apply to every envelope:
 ## Envelopes by type
 
 Every envelope is a JSON object with a `Type`. The examples below are responses captured from a running
-node, reformatted for reading. The server writes them on one line.
+controller, reformatted for reading. The server writes them on one line.
 
 ### Hash
 
@@ -622,7 +622,7 @@ The reply is the command's RESP3 reply, converted to JSON:
 | Any other map | Array of `[key, value]` pairs |
 | Error nested in an array (for example one reply of a transaction) | `{ "Error": "<Redis text>" }` |
 
-Examples from a running node:
+Examples from a running controller:
 
 | Command | Reply |
 |---|---|

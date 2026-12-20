@@ -89,7 +89,7 @@ delete leaves a marker instead of destroying anything. Old versions can be read,
 the AWS CLI's usual version commands, or over REST, WebSockets, and MCP, and retention settings expire them on a
 schedule. See [VERSIONING.md](https://github.com/jchristn/PepperX/blob/main/docs/VERSIONING.md).
 
-**A fast single-node cache.** Memory mode keeps everything in RAM on one node, with Redis's eviction policies and a
+**A fast single-node cache.** Memory mode keeps everything in RAM on one controller, with Redis's eviction policies and a
 memory limit you can change without a restart.
 
 PepperX runs Lua scripts and functions from v0.4.0
@@ -156,7 +156,7 @@ may do. For a platform that clients connect to directly with their own credentia
 
 ## Getting started
 
-### One Memory-mode node
+### One Memory-mode controller
 
 The quickest way to try PepperX. Start from the repository's Memory settings file, which binds every listener inside
 the container (MCP's default, `localhost`, would not be reachable from outside it), and bind the ports to `127.0.0.1`
@@ -217,7 +217,7 @@ sign-in.
 
 <img src="https://raw.githubusercontent.com/jchristn/PepperX/main/assets/screenshots/standard-objects.webp" alt="The PepperX dashboard's objects view" width="900">
 
-### A Durable node with your own settings
+### A Durable controller with your own settings
 
 One controller can keep the data itself, under `/app/data/storage`. Mount a volume there and a settings file at
 `/app/pepperx.json`, and point it at your PostgreSQL:

@@ -1,6 +1,6 @@
 # PepperX Dashboard
 
-An administrative console for operating a PepperX node in either mode (Durable or Memory):
+An administrative console for operating a PepperX controller in either mode (Durable or Memory):
 containers and objects with a viewer and editor for every data type, a command console, the Query
 Engine, backups, cross-container metadata search, capacity, memory, and cluster health, request
 history, and an API explorer. Version 0.4.0, alpha.
@@ -10,9 +10,9 @@ npm install
 npm run dev      # http://127.0.0.1:3000
 ```
 
-The dashboard is a static single-page app. It talks to a node directly from the browser and has no
-backend of its own. The node address is entered on the connect screen at runtime, not baked in at
-build time, so one build can point at any node.
+The dashboard is a static single-page app. It talks to a controller directly from the browser and has no
+backend of its own. The controller address is entered on the connect screen at runtime, not baked in at
+build time, so one build can point at any controller.
 
 ---
 
@@ -109,7 +109,7 @@ because label width varies widely across locales.
 
 The range control is `components/TimeRangeControl.jsx`, an `aria-pressed` button group inside
 `role="group"`: last hour, day, week, or month everywhere, and "Last 90 days" on Analytics.
-`ActivityChart` renders it by default (`showRangeControl`), so Home keeps the four presets (a node keeps
+`ActivityChart` renders it by default (`showRangeControl`), so Home keeps the four presets (a controller keeps
 30 days of request history by default); the Analytics page turns it off and puts one control in its
 toolbar instead.
 
@@ -118,9 +118,9 @@ toolbar instead.
 ## Analytics
 
 The Analytics page, `/analytics/:tab` (`views/AnalyticsView.jsx`) in the Observability group of the
-sidebar, charts the node's built-in analytics: requests, errors, latency (time to first byte and
+sidebar, charts the controller's built-in analytics: requests, errors, latency (time to first byte and
 total), throughput, connections, capacity, keyspace counters, and hot spots, over the last hour, day,
-week, month, or 90 days. The node's `range` stops at `month`, so "Last 90 days" is sent as `fromUtc`,
+week, month, or 90 days. The controller's `range` stops at `month`, so "Last 90 days" is sent as `fromUtc`,
 `toUtc`, and `bucketMinutes=360` (the six-hour tier keeps 90 days). It reads only the rollups of Phase M25 from `GET /v1.0/admin/analytics/{series,
 breakdown,histogram,gauges,live,slow-requests,top-keys,catalog}` through `ApiClient.analytics*()`
 methods, one per route, with the field names of the M25.6 contract; the catalog fills the filters.
@@ -140,7 +140,7 @@ aria-labelledby>`) is labelled by that heading. Only the active panel mounts, an
 
 **One toolbar, outside every chart.** The layout is header, toolbar, panel. The toolbar is one
 wrapping row: the view selector, the range control, the custom window chip, the TTFB/Total switch on
-Latency, the protocol, operation, container, and node (Durable only) filters filled from `/catalog`,
+Latency, the protocol, operation, container, and controller (Durable only) filters filled from `/catalog`,
 auto refresh (key `analytics`, default 30 s, skipping a tick while a load is running), and a refresh
 button. A filter that is set is outlined and shows as a removable chip under the row, with "Clear
 filters". Every chart on a view reads its window and filters from the toolbar through
@@ -158,13 +158,13 @@ narrow says so in a note ("Not narrowed by Protocol: ..."). Connection gauges ca
 dimension, so the Connections view narrows them to the chosen protocols itself. Hide 404 on Error rates
 sends `excludeStatus=404`, so chart, tiles, and table agree.
 
-**Not kept per container.** With the container filter set, the charts that need figures the node keeps
-node-wide only (RESP command families, the "by API" tables, the size and first-byte histograms, the
+**Not kept per container.** With the container filter set, the charts that need figures the controller keeps
+controller-wide only (RESP command families, the "by API" tables, the size and first-byte histograms, the
 status code, error kind, and client tables, and the "hide 404" toggle) say "Not kept per container"
-without asking the node, and every other chart on the tab loads. A `403` shows "Not available for your
+without asking the controller, and every other chart on the tab loads. A `403` shows "Not available for your
 role" rather than an error banner.
 
-**Disk per node.** On Capacity (Durable), "Disk used and free" shows one controller or, under "All controllers"
+**Disk per controller.** On Capacity (Durable), "Disk used and free" shows one controller or, under "All controllers"
 (the default), the per-bucket sum of used and of free over every controller, with a note that controllers sharing
 a volume count it once each. Its controller selector writes the same `node` URL parameter as the toolbar's
 Controller filter, so the two can never disagree; controllers that are not live are marked. Memory mode shows the
@@ -182,8 +182,8 @@ that width as its coordinate space, so labels keep their size on a phone and no 
 **ChartFrame.** Every chart sits in `components/analytics/ChartFrame.jsx`: a `<figure>` with title,
 legend, a `<figcaption>` summary sentence built from the data, a "Show data table" toggle, a share
 menu, and the states: loading, error with retry, no data in the window, analytics disabled (with a link to
-Settings), not applicable in this mode, partial (`Partial: true`), and not available on this node (the
-node answers 404 for the analytics routes, for example a build without them). Gaps (`SampleCount: 0`)
+Settings), not applicable in this mode, partial (`Partial: true`), and not available on this controller (the
+controller answers 404 for the analytics routes, for example a build without them). Gaps (`SampleCount: 0`)
 are drawn as gaps, never as zeros.
 
 **Share menu.** Each frame's header has a share button (`components/analytics/ShareMenu.jsx`,
@@ -203,7 +203,7 @@ intervals, retention per tier, the Memory-mode limit, slow requests, key and cli
 through the flat `Analytics*` fields of `PUT /v1.0/admin/settings`, and a typed-confirmation reset
 (`DELETE /v1.0/admin/analytics?confirm=true`).
 
-**Mock mode (development only).** Until a node serves the analytics routes, a development build can
+**Mock mode (development only).** Until a controller serves the analytics routes, a development build can
 answer them itself from `utils/analyticsMock.js`, shaped exactly like the contract:
 
 ```bash
@@ -212,11 +212,11 @@ localStorage.setItem('pepperx.analyticsMock', 'data')   # data, empty, disabled,
 ```
 
 `?analyticsMock=data` in the URL works too, and `localStorage.setItem('pepperx.analyticsMockMode',
-'Durable')` makes it answer as a three-node Durable cluster (one node not live) on a Memory node. The
+'Durable')` makes it answer as a three-controller Durable cluster (one controller not live) on a Memory controller. The
 mock applies every filter before aggregating, exactly as the server will (groups restricted to the
 chosen protocols, totals and percentiles recomputed, `excludeStatus`, a 400 for `protocol` on gauges).
 The page shows a "Mock data" badge while it is on. The production build compiles the check to `null`
-and never bundles the mock. Everything else (request history, Settings) still talks to the node.
+and never bundles the mock. Everything else (request history, Settings) still talks to the controller.
 
 ---
 
@@ -268,12 +268,12 @@ npm test          # component, formatter, and Analytics tests
 npm run lint
 ```
 
-Set `PEPPERX_ANALYTICS_MOCK=data` for the sweeps to cover the Analytics tabs against a node that does
+Set `PEPPERX_ANALYTICS_MOCK=data` for the sweeps to cover the Analytics tabs against a controller that does
 not serve the analytics routes yet (see [`qa/README.md`](qa/README.md)).
 
 The Playwright sweeps in [`qa/`](qa/) catch what unit tests cannot: layout that breaks at a
 particular width, a theme that renders unreadable text, a locale that overflows its container. They
-need a running node and dev server:
+need a running controller and dev server:
 
 ```bash
 npm install --no-save playwright
@@ -305,12 +305,12 @@ for a working configuration.
 
 ## Per-container caching
 
-Each container has an in-memory read cache for strings in Durable mode (a Memory-mode node has no
+Each container has an in-memory read cache for strings in Durable mode (a Memory-mode controller has no
 cache, and the panel says so), configured from the Containers view. The create
 modal exposes a Caching section that mirrors the server's defaults (enabled, LRU, 1,000 objects, a
 256 MiB memory cap, evict 10, and a 1 MiB per-object ceiling); leaving it on creates the container
 exactly as the server would by default. The container detail modal reads the live settings and
-per-node statistics through `ApiClient.containerCache(name)` (hit rate, cached-object count, cache
+per-controller statistics through `ApiClient.containerCache(name)` (hit rate, cached-object count, cache
 memory, hits, misses, and evictions), and its edit mode saves changes via
 `ApiClient.updateContainerCache(name, settings)` and refreshes the displayed stats. A memory cap or
 per-object ceiling of `0` means no limit. All labels live under the `cache.*` translation keys.
@@ -319,13 +319,13 @@ per-object ceiling of `0` means no limit. All labels live under the `cache.*` tr
 
 A container can be addressed over the RESP protocol by an explicit database index: a Redis client
 that issues `SELECT n` with a container's assigned index reaches that container instead of the
-default `resp{n}`. The index is unique across all containers and must fall within the node's
+default `resp{n}`. The index is unique across all containers and must fall within the controller's
 `Resp.DatabaseCount` (16 by default) to be reachable. The Containers view exposes this in both the
 create modal (an optional field, blank means unset) and the container detail modal, read in
 view mode ("Not set" when unassigned) and editable in edit mode, where clearing the field releases
 the index. Edits save through `ApiClient.updateContainerRespIndex(name, index)` (`null` to clear); a
 `409` means the index is already claimed by another container and a `400` means it was negative. The
-dashboard validates only that the value is a whole number `>= 0`; it does not know the node's
+dashboard validates only that the value is a whole number `>= 0`; it does not know the controller's
 `DatabaseCount`, so the upper bound is left to the server. All strings live under the `resp.*`
 translation keys.
 
@@ -389,7 +389,7 @@ falls back to an em dash rather than surfacing an error when statistics are unav
 
 ## Data types and modes
 
-The console follows the node's mode, read from `GET /` (`Mode`, through `useApp().mode`).
+The console follows the controller's mode, read from `GET /` (`Mode`, through `useApp().mode`).
 
 - **Memory mode** shows a banner on every page that cannot be dismissed (`ModeBanner`). Home and
   Capacity show memory used against the limit with marks at 50, 80, and 95 percent (`MemoryGauge`),
@@ -412,7 +412,7 @@ client-side and lists each problem by JSON path, as the server does. The **Conso
 through `POST /containers/{c}/command`, bound to the open key or free-standing, with history.
 
 **Query** (`/data/query`) lists a container's search indexes, shows `FT.INFO`, and runs `FT.SEARCH` and
-`FT.AGGREGATE` built from forms (`utils/search.js`). On a node without the Query Engine it explains
+`FT.AGGREGATE` built from forms (`utils/search.js`). On a controller without the Query Engine it explains
 that search is unavailable instead of showing raw errors. **Connect** (`/node/clients`) explains the
 mode and shows client snippets for redis-cli, Python, Node.js, C#, and curl (`utils/snippets.js`).
 

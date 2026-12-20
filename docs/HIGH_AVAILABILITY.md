@@ -13,7 +13,7 @@ one, and what to change for production. How objects are protected, and how disks
 [STORAGE.md](STORAGE.md). For day-to-day procedures (scaling, rolling restarts, upgrades) see
 [OPERATIONS.md](OPERATIONS.md).
 
-Memory mode is not covered here: a Memory-mode node shares nothing and must run alone
+Memory mode is not covered here: a Memory-mode controller shares nothing and must run alone
 ([MEMORY_MODE.md](MEMORY_MODE.md)).
 
 The same cluster can sit behind PepperX.Warden, which adds authentication, tenants, and access control. Warden
@@ -350,9 +350,9 @@ the name resolves to is a controller, re-resolved every `backend.dnsRefreshSecon
 is what the compose stack does, and scaling the `node` service needs no Warden change.
 
 Where there is no such name, list the controllers instead in `backend.nodes`, each with a `name`, a `hostname`, and,
-where they differ from the `backend` defaults, its own ports ([WARDEN.md](WARDEN.md#a-static-node-list)). Typical
+where they differ from the `backend` defaults, its own ports ([WARDEN.md](WARDEN.md#a-static-controller-list)). Typical
 cases are controllers on separate hosts or networks with no shared DNS name, a fixed inventory managed by configuration, and
-several controllers on one host (the in-process test harness runs two Memory nodes on 127.0.0.1 this way). A listed controller
+several controllers on one host (the in-process test harness runs two Memory controllers on 127.0.0.1 this way). A listed controller
 gets one origin per surface (`node-rest@node-1`, ...), takes its other surfaces' health from its REST check, is
 balanced, failed over, and drained like an expanded controller, and is named by its `name` in the proxy API. Warden's own
 calls to the controllers (container provisioning, the reconciler, `wx-system-state`) move to the next listed controller when one
@@ -361,7 +361,7 @@ Warden replicas, where DNS discovery picks new controllers up within `dnsRefresh
 
 Warden assigns no controller to a container or an object and keeps no placement or affinity for them (MCP over HTTP sessions
 are the one exception: they are routed to the controller that issued them). Any controller may serve any request, which is
-correct because Durable controllers share PostgreSQL and the storage nodes. Memory-mode nodes share nothing and must not be
+correct because Durable controllers share PostgreSQL and the storage nodes. Memory-mode controllers share nothing and must not be
 put behind one Warden in production: a write served by one controller would be missing on the other.
 
 ### When something stops
@@ -405,7 +405,7 @@ describes how the code is built to behave, not a measured result. Outside Docker
 two in-process controllers behind one Warden through `backend.nodes` and checks that requests are balanced across both
 (counted in each controller's own request history), that reads right after a controller stops still succeed and later ones all
 land on the other controller while readiness turns degraded, and that a drain moves new traffic off a controller. It runs Memory
-nodes without load, so it covers Warden's routing, not the drills.
+controllers without load, so it covers Warden's routing, not the drills.
 
 ## Switchboard configuration
 
@@ -491,5 +491,5 @@ read-heavy work use the controllers' object cache ([CACHING.md](CACHING.md)).
 - [OPERATIONS.md](OPERATIONS.md): scaling, rolling restarts, upgrades, backups, monitoring
 - [WARDEN.md](WARDEN.md): PepperX.Warden, the authenticating tier in front of the controllers
 - [`docker/README.md`](../docker/README.md): the stack, its variables, and the smoke tests
-- [CACHING.md](CACHING.md): the per-node object cache and its coherence
+- [CACHING.md](CACHING.md): the per-controller object cache and its coherence
 - [`archive/HA_PLAN.md`](../archive/HA_PLAN.md): the evaluation and plan this deployment came from

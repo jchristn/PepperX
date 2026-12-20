@@ -19,7 +19,7 @@ use the cache.
   PostgreSQL member tables, not extent reads, so a cache would not save anything.
 - **Never stale.** A cached hit is checked against the database before it is served, so a replace or
   delete on any controller is seen at once by every other controller.
-- **Durable mode only.** A Memory-mode node keeps every value in memory already and builds no cache.
+- **Durable mode only.** A Memory-mode controller keeps every value in memory already and builds no cache.
   It accepts cache settings and stores them, but ignores them.
 
 ## How a read, write, and delete use the cache
@@ -103,7 +103,7 @@ container.
 ### From the dashboard
 
 **Containers** → open a container → **Cache**. The panel shows the settings and this controller's hit rate,
-cached-object count, and memory in use. A cap or ceiling of `0` means no limit. On a Memory-mode node
+cached-object count, and memory in use. A cap or ceiling of `0` means no limit. On a Memory-mode controller
 the panel explains that there is no cache.
 
 ## Watching the cache
@@ -129,7 +129,7 @@ answered:
 }
 ```
 
-`Applicable` is `false` on a Memory-mode node. Behind a load balancer, each request may be answered by
+`Applicable` is `false` on a Memory-mode controller. Behind a load balancer, each request may be answered by
 a different controller, so the numbers move between requests. Use these instead for the whole cluster:
 
 - **Analytics:** the `CacheHits`, `CacheMisses`, and `CacheEvictions` gauges, per container and per

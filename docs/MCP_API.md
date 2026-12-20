@@ -52,7 +52,7 @@ The shipped Docker configuration already does this. On Windows, binding all inte
 The HTTP listener is built on `HttpListener`, which matches a request's `Host` header against the
 bound name. With `*` any `Host` is accepted; with a specific hostname the `Host` header must name it
 (another name gets `404`), as for the WebSocket listener. With the default, a request must therefore address
-the node as `localhost`; the examples in this file use `http://127.0.0.1:8003`, which works with `*` (the
+the controller as `localhost`; the examples in this file use `http://127.0.0.1:8003`, which works with `*` (the
 Docker setting) or with `Hostname` set to `127.0.0.1`. The TCP transport has no `Host` header; it binds every
 interface with `*` and loopback otherwise.
 
@@ -132,7 +132,7 @@ curl -s -D headers.txt http://127.0.0.1:8003/mcp \
 ```
 
 The `Accept` header must include both `application/json` and `text/event-stream`; Streamable HTTP may
-answer either way and a request that accepts only one is rejected with `406`. An `MCP-Session-Id` the node
+answer either way and a request that accepts only one is rejected with `406`. An `MCP-Session-Id` the controller
 does not know gets `404`, so the client starts a new session. Any path other than `/mcp`, `/rpc`, and
 `/events` is `404`.
 
@@ -286,13 +286,13 @@ name, or a value with a control character, is a tool error with the message only
 |---|---|---|
 | `pepperx_search` | | `containers`, `prefix`, `labelsFilter`, `tagsFilter`, `maxResults`, `continuationToken` |
 | `pepperx_stats` | | Aggregate statistics, including `Mode`, `KeysByType`, and the `Memory`, `Snapshots`, and `Backups` sections |
-| `pepperx_nodes` | | Cluster nodes and liveness |
+| `pepperx_nodes` | | Controllers and liveness |
 
 ### Backups
 
 | Tool | Required | Notes |
 |---|---|---|
-| `pepperx_backup_create` | | `name`, `container` (omit for the whole node), `retentionDays`, `includeVersions` (keep every version and delete marker). Waits for the backup to complete |
+| `pepperx_backup_create` | | `name`, `container` (omit for all containers), `retentionDays`, `includeVersions` (keep every version and delete marker). Waits for the backup to complete |
 | `pepperx_backup_list` | | `container`, `containers` (an array of at most 1000 names: only backups of those containers; more is a tool error), `maxResults` (1 to 1000, default 100), `continuationToken`. Newest first |
 | `pepperx_backup_read` | `backupId` | State and progress |
 | `pepperx_backup_delete` | `backupId` | Extents only this backup kept are reclaimed |
@@ -302,9 +302,9 @@ name, or a value with a control character, is a tool error with the message only
 
 | Tool | Required | Notes |
 |---|---|---|
-| `pepperx_memory_stats` | | The memory report; `Applicable: false` on a Durable node |
+| `pepperx_memory_stats` | | The memory report; `Applicable: false` on a Durable controller |
 | `pepperx_memory_top_keys` | | `count` (1 to 1000, default 20), `container`, `valueType`. Largest keys first |
-| `pepperx_memory_update` | | `maxMemoryBytes`, `evictionPolicy`, `evictionSampleSize`. Refused on a Durable node |
+| `pepperx_memory_update` | | `maxMemoryBytes`, `evictionPolicy`, `evictionSampleSize`. Refused on a Durable controller |
 
 ### Analytics
 
@@ -333,7 +333,7 @@ with an empty result (`{}`) on the handshake-era revisions; `2026-07-28` removed
 JSON-RPC method returns `-32601`.
 
 Every tool publishes a full JSON Schema with per-argument descriptions, and the descriptions of the
-data-type, stats, and memory tools explain the data types and the node's mode (Durable or Memory), so
+data-type, stats, and memory tools explain the data types and the controller's mode (Durable or Memory), so
 an agent can learn how to call them from `tools/list` alone. Prefer `pepperx_object_read_metadata`
 over `pepperx_object_read` when you only need to know what an object is; it avoids pulling the payload
 into the context window.
@@ -441,11 +441,11 @@ does not parse cancels the whole transaction (`EXECABORT`). See
 Blocking commands (`BLPOP` and the rest, and `XREAD`/`XREADGROUP` with `BLOCK`), pub/sub, connection,
 server, and `MULTI`/`EXEC`/`WATCH` are refused with `CommandNotAllowed`.
 
-Lua scripts and functions (`EVAL`, `EVALSHA`, `FCALL`, and their `_RO` forms) are refused too, unless the node's
+Lua scripts and functions (`EVAL`, `EVALSHA`, `FCALL`, and their `_RO` forms) are refused too, unless the controller's
 `Resp.Scripting.AllowOnMcp` is `true`. It is `false` by default and separate from the setting for REST and WebSockets: with it
 on, an agent can write and run code against the stored data. Leave `key` out of a script call and put the script, the
 number of keys, the keys, and the other arguments in `arguments`. The rest is as [on REST](REST_API.md#lua-scripts).
-PepperX.Warden refuses scripts over MCP, whatever the node allows.
+PepperX.Warden refuses scripts over MCP, whatever the controller allows.
 
 ### Binary keys and the empty key
 
@@ -478,12 +478,12 @@ backup holds and what restoring does.
   `PlannedObjects`, `ProcessedObjects`, `Progress`, `ExportLocation`, `Error`, and `LastUpdateUtc`.
   `retentionDays: 0` keeps it until deleted; omitted, `Backups.RetentionDays` applies.
 - `pepperx_backup_restore` restores into the original containers, or into `targetContainer`
-  (created when missing). For a whole-node backup holding several containers, `sourceContainer` picks
+  (created when missing). For a backup of all containers holding several containers, `sourceContainer` picks
   one. `clearTarget: true` deletes every object in each restored container first. The result is
   `{ BackupId, ObjectsRestored, StructuredRestored, ExpiredSkipped, Failed, BytesRestored,
   Registered, Containers, Warnings, DurationMs }`.
 
-A Memory-mode node refuses every backup tool with a `NotSupportedInMode` error.
+A Memory-mode controller refuses every backup tool with a `NotSupportedInMode` error.
 
 ---
 
@@ -523,7 +523,7 @@ unknown one is a `NoSuchVersion` error; a delete marker's version ID on `pepperx
 
 ## Memory mode
 
-`pepperx_memory_stats` returns the memory report of a Memory-mode node: `MaxMemoryBytes`,
+`pepperx_memory_stats` returns the memory report of a Memory-mode controller: `MaxMemoryBytes`,
 `UsedBytes`, `EntryBytes`, `StagedBytes`, `UsedMemoryRssBytes`, `BytesByType`, `KeysByType`,
 `EvictionPolicy`, `EvictionSampleSize`, `MaxObjectBytes`, the active-expiry settings, `LockStripes`,
 per-container `Containers`, request-history counts, and the eviction, expiry, out-of-memory, and
@@ -537,14 +537,14 @@ MiB to 1 TiB), the policy (`evictionPolicy`: `noeviction`, `allkeys-lru`, `allke
 size (`evictionSampleSize`, 1 to 64) at once, saves the change to the settings file, and returns the
 memory report. The active-expiry settings are not exposed here; change them over REST or WebSockets.
 
-On a Durable node the two reports return `Applicable: false` and `pepperx_memory_update` fails with
+On a Durable controller the two reports return `Applicable: false` and `pepperx_memory_update` fails with
 `NotSupportedInMode`. See [`MEMORY_MODE.md`](MEMORY_MODE.md#configuration).
 
 ---
 
 ## Analytics
 
-`pepperx_analytics` reads the node's built-in analytics: request counts, errors, throughput, latency
+`pepperx_analytics` reads the controller's built-in analytics: request counts, errors, throughput, latency
 (time to first byte and total), gauges, slow requests, and top keys, for every protocol. Its
 `Result` is the body the matching REST route returns
 (`GET /v1.0/admin/analytics/{view}`); what the fields mean is in [`ANALYTICS.md`](ANALYTICS.md).
@@ -592,7 +592,7 @@ to pass on as it is. When it is not `Healthy`, `pepperx_cluster` with `role` `St
 ```
 
 The results have the shapes of [`REST_API.md`](REST_API.md#storage), one page at a time as described under [Paging](#paging). All four
-work on a Memory-mode node too, and describe its one in-process storage node.
+work on a Memory-mode controller too, and describe its one in-process storage node.
 
 ---
 
@@ -682,7 +682,7 @@ When the failure carries a PepperX error code, the text starts with it, as `<Err
 | `InvalidValueEnvelope` | A structured write's envelope is malformed; the message names the problem and its JSON path |
 | `StorageUnavailable` | Too few storage nodes could be reached to read the data, or to write it safely. Try again later |
 | `InsufficientStorage` | No volume has room for the write; or, in Memory mode, the write would exceed the memory limit and nothing can be evicted |
-| `NotSupportedInMode` | A backup tool on a Memory-mode node, or `pepperx_memory_update` on a Durable node |
+| `NotSupportedInMode` | A backup tool on a Memory-mode controller, or `pepperx_memory_update` on a Durable controller |
 | `InvalidVersioningTransition` | A versioned container was asked to return to `Unversioned` |
 | `NoSuchVersion` | The key has no version with the `versionId` given |
 | `MethodNotAllowed` | `versionId` names a delete marker, which has no content |
@@ -697,7 +697,7 @@ structured value are tool errors with the message only (no code prefix).
 ## Through Warden
 
 PepperX.Warden ([`WARDEN.md`](WARDEN.md)) serves the HTTP transport on its MCP data port (8003 by default), in
-front of the PepperX nodes, for many tenants at once. The paths (`POST /mcp`, `GET /mcp`, `DELETE /mcp`,
+front of the PepperX controllers, for many tenants at once. The paths (`POST /mcp`, `GET /mcp`, `DELETE /mcp`,
 `POST /rpc`, `GET /events`), the tools, their arguments, and their results are the ones in this file. Any other
 path is refused (`403`). MCP over TCP is covered in [MCP over TCP through Warden](#mcp-over-tcp-through-warden)
 below. What changes:
@@ -706,7 +706,7 @@ below. What changes:
 `POST /v1.0/token` on Warden's REST port), or a credential's `x-access-key` with `x-secret-key` (TLS only unless
 `security.allowSecretsWithoutTls` is set), on every request, including `initialize` and the event stream. A request
 without them is `401` with `WWW-Authenticate: Bearer` and JSON-RPC error `-32040`. Credential headers are removed
-before the request reaches a node. A system administrator calling tenant tools sends `x-tenant-guid` (for
+before the request reaches a controller. A system administrator calling tenant tools sends `x-tenant-guid` (for
 example `default`, the tenant Warden creates on first run, whose `example` container holds `hello.txt`).
 
 ```json
@@ -721,7 +721,7 @@ example `default`, the tenant Warden creates on first run, whose `example` conta
 }
 ```
 
-**Sessions belong to whoever opened them.** The `MCP-Session-Id` a node issues at `initialize` is bound to your
+**Sessions belong to whoever opened them.** The `MCP-Session-Id` a controller issues at `initialize` is bound to your
 principal and tenant (table `mcpsessions`, shared by every Warden replica). Presenting it as anyone else, from
 another tenant, or after it lapsed is `404` with `-32001`, so the client starts a new session; the attempt is
 audited. A binding lives `dataPlane.mcpProtocol.sessionTtlSeconds` (3600) without use and is removed by
@@ -729,7 +729,7 @@ audited. A binding lives `dataPlane.mcpProtocol.sessionTtlSeconds` (3600) withou
 
 **Container names are your tenant's own.** Tenant A's `images` and tenant B's `images` are different containers;
 neither tenant can name, list, search, back up, or see analytics for the other's. `container` arguments (and
-`containers`, `sourceContainer`, `targetContainer`) are rewritten to the node's names, and results, the JSON text
+`containers`, `sourceContainer`, `targetContainer`) are rewritten to the controller's names, and results, the JSON text
 block, `structuredContent`, and error messages are rewritten back. Container `Id` and object `ContainerId` values are Warden's (`wct_...`).
 Results of `pepperx_command`, `pepperx_transaction`, and `pepperx_object_read` are your data and pass as stored;
 only their errors are rewritten.
@@ -749,16 +749,16 @@ system administrator tools (`pepperx_stats`, `pepperx_nodes`, `pepperx_memory_*`
 `pepperx_storage_*`) appear only for system administrators. A principal with no role sees an empty list.
 
 **Lists and searches are narrowed.** `pepperx_container_list` and `pepperx_container_enumerate` are answered by
-Warden from its own records (counts and sizes come from the node) and show only containers you can read; they take
+Warden from its own records (counts and sizes come from the controller) and show only containers you can read; they take
 `prefix`, `names`, `maxResults`, and `continuationToken`. `pepperx_container_create` and `pepperx_container_delete`
 go through Warden's container namespace. `pepperx_search` searches only the containers you can read: no
 `containers` means all of them, and a search that selects none (none named are readable, or you can read none) is
 `-32041`. `pepperx_analytics` takes `container` and `containers` the same way, with one difference: when you name
 none and can read none (a tenant with no containers yet), a caller with the tenant's `Analytics:Read` gets the
-node's empty answer rather than `-32041`. Naming only containers you cannot read is still `-32041`, and an unknown
-`view` is `-32041`. Because Warden always sends the node a container filter, the per-container limits of
+controller's empty answer rather than `-32041`. Naming only containers you cannot read is still `-32041`, and an unknown
+`view` is `-32041`. Because Warden always sends the controller a container filter, the per-container limits of
 [`containers`](ANALYTICS.md#restricting-to-a-set-of-containers) apply: `breakdown` needs `groupBy` of `protocol`,
-`container`, or `node` (its default, `operation`, is a `BadRequest` tool error). The node-wide views (`gauges`,
+`container`, or `node` (its default, `operation`, is a `BadRequest` tool error). The controller-wide views (`gauges`,
 `live`, `catalog`) are for system administrators. `pepperx_backup_list` takes `container` and `containers` and shows
 only backups of containers you can read backups for, and the backup tools by ID check the backup's container.
 
@@ -770,7 +770,7 @@ other than the five above is `403` with `-32041`. On the stateless revision, `Mc
 match the body (`-32600` otherwise).
 
 **Batches** (revisions before `2025-06-18`) are checked message by message: the messages Warden allows go to the
-node together, and the reply array holds the node's replies and Warden's refusals, one per request, in any order.
+controller together, and the reply array holds the controller's replies and Warden's refusals, one per request, in any order.
 
 **Event streams.** `GET /mcp` (and `GET /events`) open only with your own session. Each server-sent event is
 rewritten like a result, and an event that names a container you cannot read is dropped.
@@ -782,25 +782,25 @@ the limit (12 MiB by default). Bodies being inspected count against `dataPlane.h
 that does not fit while it is spent is `503` with `Retry-After: 1`. A reply is
 held to rewrite it up to `dataPlane.mcpProtocol.responseBufferLimitBytes` (32 MiB by default, up to 128 MiB); a larger
 one is `502` rather than
-relayed unrewritten. A reply the node sends as a server-sent event stream (a tool call that outlasts the node's
+relayed unrewritten. A reply the controller sends as a server-sent event stream (a tool call that outlasts the controller's
 keep-alive interval, or one that reports progress) is relayed as a stream: each reply event is rewritten like a JSON
 reply, keep-alive comments and progress notifications pass, and Warden's own replies to the rest of a batch arrive
 as the last events. One event is at most the same limit. Keep PepperX's `Mcp.MaxInlineBytes` under a
 third of that limit, since an object read carries the payload twice.
 
-**Affinity.** Warden learns which node issued a session from the `MCP-Session-Id` response header and sends the
+**Affinity.** Warden learns which controller issued a session from the `MCP-Session-Id` response header and sends the
 session's requests there for `dataPlane.mcpProtocol.affinityTtlSeconds` (300) after its last use. With
 `sharedState.enabled` (the default), the learned route is kept in the `wx-system-state` container, so every replica
-routes the session to the same node and a session can move between replicas freely; its binding is in the shared
+routes the session to the same controller and a session can move between replicas freely; its binding is in the shared
 database. Each replica restarts the route's lifetime at most once every quarter of it. Without shared state, each
 replica learns on its own. Affinity is routing, not access control (bindings decide who may use a session), so it
 fails open: while the store is unreachable, a replica keeps routing the sessions it served itself from memory and
-balances the rest, and a session sent to a node that does not hold it answers `404` (`-32001`) so the client starts
-a new one. A replica that briefly sees the session's node as unhealthy balances that request but keeps the route. When a session ends (`DELETE /mcp`), its binding lapses, or Warden cannot bind it, Warden forgets its route on every replica sharing the store.
+balances the rest, and a session sent to a controller that does not hold it answers `404` (`-32001`) so the client starts
+a new one. A replica that briefly sees the session's controller as unhealthy balances that request but keeps the route. When a session ends (`DELETE /mcp`), its binding lapses, or Warden cannot bind it, Warden forgets its route on every replica sharing the store.
 
 **CORS.** Warden answers `OPTIONS` preflights itself and applies its management port's CORS policy
 (`management.corsOrigins`, read live) to the preflight, to every answer it builds itself, and to every reply it
-forwards from a node, whose own CORS headers are replaced: `*` allows any origin, a listed origin is echoed back with
+forwards from a controller, whose own CORS headers are replaced: `*` allows any origin, a listed origin is echoed back with
 `Vary: Origin`, and any other origin gets no CORS headers. `MCP-Session-Id` and `WWW-Authenticate` are exposed to
 scripts.
 
@@ -835,27 +835,27 @@ password are not accepted, and any other parameter is refused (`-32602`).
 The reply is `{"authenticated":true,"tenantGuid":"...","principalType":"credential","isAdmin":false}`. A failure is
 `-32040` with `data.status` (`401`, `400`, or `429` with `data.retryAfterSeconds`) and is audited; the connection stays
 open for another attempt. Before authenticating, every other request is `-32040` and notifications are dropped;
-nothing reaches a node. `warden/authenticate` cannot be batched, and once a connection has authenticated it cannot
+nothing reaches a controller. `warden/authenticate` cannot be batched, and once a connection has authenticated it cannot
 change principal (`-32600`): open a new connection. A connection that has not authenticated within 30 seconds is
 closed.
 
-**One connection, one node session.** After authenticating, Warden opens one connection to a node (with a PROXY v2
-header, so the node sees the client's address), and the client sends `initialize` and the rest as usual. The
+**One connection, one controller session.** After authenticating, Warden opens one connection to a controller (with a PROXY v2
+header, so the controller sees the client's address), and the client sends `initialize` and the rest as usual. The
 connection is the session: there is no `MCP-Session-Id`. Request IDs must be unique among requests still in flight
 (`-32600` otherwise).
 
-**Keepalive pings pass through.** The node's `ping` requests reach the client and the client's answers reach the
-node, so [Keepalive pings](#keepalive-pings) apply unchanged. A notification from the node that names a container you
+**Keepalive pings pass through.** The controller's `ping` requests reach the client and the client's answers reach the
+controller, so [Keepalive pings](#keepalive-pings) apply unchanged. A notification from the controller that names a container you
 cannot read is dropped.
 
-**Batches** come back as one array: the node's replies and Warden's refusals together.
+**Batches** come back as one array: the controller's replies and Warden's refusals together.
 
 **Revocation.** When your session token is revoked, your user or credential is disabled or deleted, or your tenant
 is disabled, Warden writes `{"jsonrpc":"2.0","id":null,"error":{"code":-32040,"message":"Warden closed the
 connection: its session or credential is no longer valid."}}` and closes the connection.
 
 **Limits.** A message is at most `dataPlane.mcpProtocol.decisionBodyLimitBytes` (16 MiB by default; over it is `-32043` with a
-`null` ID and the connection closes), and a node message at most `dataPlane.mcpProtocol.responseBufferLimitBytes`
+`null` ID and the connection closes), and a controller message at most `dataPlane.mcpProtocol.responseBufferLimitBytes`
 (32 MiB; over it is `-32603` and the connection closes). Each connection is one request history entry, with its
 message and denial counts.
 

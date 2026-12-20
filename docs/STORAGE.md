@@ -713,7 +713,7 @@ The process ends with code 2 when its settings or volumes cannot be used, and 1 
 
 ## Converting data of earlier versions
 
-Up to 0.4.0, Durable nodes shared one directory of `.pxe` files, the `Disk` driver. This version does not read that directory. A command converts the files while all controllers are
+Up to 0.4.0, Durable controllers shared one directory of `.pxe` files, the `Disk` driver. This version does not read that directory. A command converts the files while all controllers are
 stopped, and the old files stay until you delete them. [OPERATIONS.md](OPERATIONS.md#converting-the-storage-of-040-or-earlier) has the steps.
 
 ---

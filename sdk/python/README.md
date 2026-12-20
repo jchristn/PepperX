@@ -16,7 +16,7 @@ envelopes for every Redis type, the command interface with typed replies and wra
 and backups. See [Data types](#data-types).
 
 PepperX is unauthenticated by design. It is backend infrastructure, and access control belongs to
-the application in front of it. Against a bare node there are no credentials to configure; to reach
+the application in front of it. Against a bare controller there are no credentials to configure; to reach
 PepperX through PepperX.Warden, see [Authenticating through Warden](#authenticating-through-warden).
 
 ## Install
@@ -391,9 +391,9 @@ reply = client.eval("app", "return redis.call('incrby', KEYS[1], ARGV[1])", keys
 print(reply.as_integer())
 ```
 
-`eval` sends the SHA-1 of the script and, when the node does not know it, the source. `evalsha` sends only the SHA-1 (from
+`eval` sends the SHA-1 of the script and, when the controller does not know it, the source. `evalsha` sends only the SHA-1 (from
 `script_sha1`); an unknown script raises a `CommandError` whose `is_no_script` is true. `fcall` calls a function of a library
-loaded over RESP. All three take `read_only=True` for the `_RO` commands. The node refuses scripts with
+loaded over RESP. All three take `read_only=True` for the `_RO` commands. The controller refuses scripts with
 `CommandNotAllowedError` unless its setting `Resp.Scripting.AllowOnCommandInterface` is on. See
 [REST_API.md](../../docs/REST_API.md#lua-scripts).
 
@@ -592,7 +592,7 @@ See [examples/versioning.py](examples/versioning.py).
 ## Backups
 
 A backup references the extents of every object at one point in time, so taking one copies no
-payload. Backups are a Durable-mode feature; a Memory-mode node raises `NotSupportedInModeError`.
+payload. Backups are a Durable-mode feature; a Memory-mode controller raises `NotSupportedInModeError`.
 
 ```python
 from pepperx import BackupCreateRequest, BackupRestoreRequest
@@ -686,7 +686,7 @@ shards on them were not rebuilt elsewhere, and `purge_orphan_shards(OrphanPurgeR
 
 ## Server mode and memory
 
-A node runs in Durable mode (PostgreSQL and extent files) or Memory mode (process memory only; data
+A controller runs in Durable mode (PostgreSQL and extent files) or Memory mode (process memory only; data
 is lost when the process stops). `health_info()` and `statistics()` report it:
 
 ```python
@@ -699,14 +699,14 @@ if client.server_mode() is ServerMode.MEMORY:
 
 `memory_statistics()` (`GET /v1.0/admin/memory`) and `top_keys(count, container, value_type)`
 (`GET /v1.0/admin/memory/top-keys`), and the WebSocket client's `memory_statistics()` and `top_keys()`
-(the `Memory` and `MemoryTopKeys` operations), work in either mode. A Durable node answers without
+(the `Memory` and `MemoryTopKeys` operations), work in either mode. A Durable controller answers without
 an error: the result has `applicable` False, zero counters, and no keys, because Durable mode has no
-memory limit. Check `applicable` before reading the numbers. Restarting a Memory-mode node discards
+memory limit. Check `applicable` before reading the numbers. Restarting a Memory-mode controller discards
 its data, so `client.restart()` raises `DataLossConfirmationRequiredError` unless you pass
 `confirm_data_loss=True`.
 
-`update_memory()` changes a Memory-mode node's limit, eviction policy, or sampling at once, as Redis
-`CONFIG SET` does (REST `PUT /v1.0/admin/memory`, WebSocket `MemoryUpdate`). A Durable node raises
+`update_memory()` changes a Memory-mode controller's limit, eviction policy, or sampling at once, as Redis
+`CONFIG SET` does (REST `PUT /v1.0/admin/memory`, WebSocket `MemoryUpdate`). A Durable controller raises
 `NotSupportedInModeError`.
 
 ```python
@@ -717,13 +717,13 @@ after = client.update_memory(MemoryUpdateRequest(eviction_policy="allkeys-lru"))
 
 ### Settings
 
-`read_settings()` returns the node's settings, including the `memory`, `structured_values`, and
-`resp_data_types` blocks. `update_settings()` applies a partial update and saves it to the node's
+`read_settings()` returns the controller's settings, including the `memory`, `structured_values`, and
+`resp_data_types` blocks. `update_settings()` applies a partial update and saves it to the controller's
 settings file; only the fields you set are sent. The result lists what took effect at once in
 `applied_live` and what waits for the next start in `restart_required` (both by settings-file path,
 such as `Storage.Memory.EvictionPolicy`). `warnings` carries only the data-loss notice of a mode
 switch. `mode` is the mode in the settings file, which can differ from the running mode until the
-node restarts.
+controller restarts.
 
 ```python
 from pepperx import SettingsUpdateRequest
@@ -733,7 +733,7 @@ print(updated.applied_live, updated.restart_required)
 ```
 
 `statistics()` also reports `keys_by_type` and a `snapshots` section (structured-value snapshot lag
-and counters; `applicable` is False on a Memory-mode node).
+and counters; `applicable` is False on a Memory-mode controller).
 
 ## Errors
 
@@ -745,8 +745,8 @@ classifications raise a subclass, so you can catch exactly what you handle:
 | `InsufficientStorageError` | `INSUFFICIENT_STORAGE` | 507 | Memory mode: the memory limit is reached and nothing can be evicted. Otherwise no volume has room |
 | `StorageUnavailableError` | `STORAGE_UNAVAILABLE` | 503 | Too few storage nodes can be reached to read or write the object now. Try again later |
 | `PolicyUnsatisfiableError` | `POLICY_UNSATISFIABLE` | 409 | A protection policy needs more failure domains than there are; `policy_name`, `failure_domain_level`, `required_domains`, and `available_domains` say what is missing |
-| `NotSupportedInModeError` | `NOT_SUPPORTED_IN_MODE` | 409 | Backups, rehydrate, or a storage change in Memory mode; changing memory settings (`PUT /v1.0/admin/memory`) on a Durable node |
-| `DataLossConfirmationRequiredError` | `DATA_LOSS_CONFIRMATION_REQUIRED` | 409 | Restarting a Memory-mode node, retiring a storage node or volume whose data is not rebuilt, or purging orphan shards, without confirmation |
+| `NotSupportedInModeError` | `NOT_SUPPORTED_IN_MODE` | 409 | Backups, rehydrate, or a storage change in Memory mode; changing memory settings (`PUT /v1.0/admin/memory`) on a Durable controller |
+| `DataLossConfirmationRequiredError` | `DATA_LOSS_CONFIRMATION_REQUIRED` | 409 | Restarting a Memory-mode controller, retiring a storage node or volume whose data is not rebuilt, or purging orphan shards, without confirmation |
 | `InvalidValueEnvelopeError` | `INVALID_VALUE_ENVELOPE` | 400 | A malformed envelope; `json_path` names the spot, for example `$.Value[0].Score` |
 | `CommandError` | `COMMAND_ERROR` | 400 | A Redis error from a command; `redis_message` is the Redis text, for example `WRONGTYPE ...` |
 | `InvalidVersioningTransitionError` | `INVALID_VERSIONING_TRANSITION` | 400 | Returning a versioned container to `Unversioned` |
@@ -754,7 +754,7 @@ classifications raise a subclass, so you can catch exactly what you handle:
 | `MethodNotAllowedError` | `METHOD_NOT_ALLOWED` | 405 | Reading or restoring a delete marker's version ID |
 | `PreconditionFailedError` | `PRECONDITION_FAILED` | 412 | A conditional write or read whose condition did not hold |
 | `ConditionalWriteConflictError` | `CONFLICT` | 409 | A conditional write lost a race to another write; read again and retry |
-| `CommandNotAllowedError` | `COMMAND_NOT_ALLOWED` | 400 | Blocking, pub/sub, connection, server, or transaction-control commands, which run only over RESP, or a script on a node that does not allow scripts here |
+| `CommandNotAllowedError` | `COMMAND_NOT_ALLOWED` | 400 | Blocking, pub/sub, connection, server, or transaction-control commands, which run only over RESP, or a script on a controller that does not allow scripts here |
 
 ```python
 from pepperx import CommandError, InvalidValueEnvelopeError
@@ -767,7 +767,7 @@ except CommandError as exc:
 
 ## Analytics
 
-The node's built-in analytics (see [ANALYTICS.md](../../docs/ANALYTICS.md)): request counts, errors,
+The controller's built-in analytics (see [ANALYTICS.md](../../docs/ANALYTICS.md)): request counts, errors,
 throughput, and latency split into time to first byte and total, for every protocol, plus gauges,
 slow requests, and top keys. `PepperXClient` and `AsyncPepperXClient` have `analytics_series`,
 `analytics_breakdown`, `analytics_histogram`, `analytics_gauges`, `analytics_live`,
@@ -1008,7 +1008,7 @@ successful S3 `PutObject` leaves no audit record, while a denied one is audited 
 The client also covers `audit` (`delete_matching`, `prune`), `request_history` (`summary`,
 `delete_matching`), `container_findings`, `get_settings`, `update_settings`, `restart`, and the
 token helpers (`issue_token`, `refresh_token`, `validate_token`, `token_details`, `logout`, and the
-rest). Node status and drain (`/v1.0/proxy/...`) are not wrapped yet; call them over HTTP as
+rest). Controller status and drain (`/v1.0/proxy/...`) are not wrapped yet; call them over HTTP as
 `docs/WARDEN_REST_API.md` shows.
 
 ## Using S3
@@ -1016,7 +1016,7 @@ rest). Node status and drain (`/v1.0/proxy/...`) are not wrapped yet; call them 
 PepperX speaks S3 on its own port (8001 by default), and PepperX.Warden fronts it with SigV4 credentials. This SDK
 does not wrap S3: use `boto3`. The S3 surface and the REST client share one namespace (a bucket is a container, and
 user metadata, content headers, and checksums are the same fields). [examples/s3.py](examples/s3.py) is the tested
-walkthrough; the test suite runs it against a node and through Warden, path-style and virtual-hosted.
+walkthrough; the test suite runs it against a controller and through Warden, path-style and virtual-hosted.
 
 ```python
 import boto3
@@ -1034,10 +1034,10 @@ s3 = boto3.client(
 
 The configuration the tests run (boto3 1.44):
 
-- **Endpoint and region.** The node's or Warden's S3 port, region `us-west-1` (the default of both; a node accepts
+- **Endpoint and region.** The controller's or Warden's S3 port, region `us-west-1` (the default of both; a controller accepts
   any credentials while `S3.AllowAnonymous` is on).
 - **Addressing.** Path-style (`addressing_style: "path"`) works everywhere. Virtual-hosted (`"virtual"`, so
-  requests go to `http://{bucket}.s3.example.com:{port}`) needs the endpoint's host to be a base domain: the node's
+  requests go to `http://{bucket}.s3.example.com:{port}`) needs the endpoint's host to be a base domain: the controller's
   `S3.BaseDomains`, or Warden's `dataPlane.s3Protocol.baseDomains` (`update_s3_settings` above). The Warden tests
   use `s3.localhost`, since `*.localhost` resolves to 127.0.0.1.
 - **Through Warden.** The tests give the credential's user a `TenantAdmin` role assignment *and* the credential a
@@ -1056,7 +1056,7 @@ The configuration the tests run (boto3 1.44):
 - **Headers.** `head_object` also lists `pepperx-value-type` among `Metadata` (PepperX's own `x-amz-meta-pepperx-*`
   header); names starting `pepperx-` are reserved.
 
-Run the example against a node (set `PEPPERX_URL` too to read the object back over REST):
+Run the example against a controller (set `PEPPERX_URL` too to read the object back over REST):
 
 ```bash
 PEPPERX_S3_URL=http://127.0.0.1:8001 PEPPERX_URL=http://127.0.0.1:8000 python examples/s3.py
@@ -1084,21 +1084,21 @@ PEPPERX_S3_URL=http://127.0.0.1:8001 python examples/s3.py   # boto3 against Pep
 ruff check . && mypy pepperx
 ```
 
-The live tests run only when the node answers and serves data-plane requests: before running them the
+The live tests run only when the controller answers and serves data-plane requests: before running them the
 suite (`tests/live.py`) lists containers with the configured credentials (none by default). When the server answers 401 or
 403, as PepperX.Warden does without credentials, the live tests skip with that reason (for example "the
 server at http://127.0.0.1:8000 requires authentication") instead of failing. Point `PEPPERX_URL` and
-`PEPPERX_WS_URL` at a bare node, or set credentials to run them through Warden:
+`PEPPERX_WS_URL` at a bare controller, or set credentials to run them through Warden:
 
 | Variable | Effect |
 |---|---|
-| `PEPPERX_URL`, `PEPPERX_WS_URL` | The node under test. Default `http://127.0.0.1:8000` and `ws://127.0.0.1:8002/`. |
+| `PEPPERX_URL`, `PEPPERX_WS_URL` | The controller under test. Default `http://127.0.0.1:8000` and `ws://127.0.0.1:8002/`. |
 | `PEPPERX_TOKEN` | Send this bearer token (a Warden session token) on every live request. |
 | `PEPPERX_EMAIL`, `PEPPERX_PASSWORD` | Sign in for a Warden session, refreshed as needed. Used when `PEPPERX_TOKEN` is unset. |
 | `PEPPERX_ACCESS_KEY`, `PEPPERX_SECRET_KEY` | Send a Warden credential's keys directly. Used when neither of the above is set. |
 | `PEPPERX_TENANT` | Tenant GUID sent with the credentials above (`x-tenant-guid`), for example `default`. |
 | `PEPPERX_S3_URL` | The S3 endpoint the S3 example test (`tests/test_s3.py`) runs against. Default `http://127.0.0.1:8001`. |
-| `PEPPERX_S3_ACCESS_KEY`, `PEPPERX_S3_SECRET_KEY` | The S3 credential. Default `PEPPERX_ACCESS_KEY` and `PEPPERX_SECRET_KEY` when set, else a placeholder an anonymous node accepts. |
+| `PEPPERX_S3_ACCESS_KEY`, `PEPPERX_S3_SECRET_KEY` | The S3 credential. Default `PEPPERX_ACCESS_KEY` and `PEPPERX_SECRET_KEY` when set, else a placeholder an anonymous controller accepts. |
 | `PEPPERX_S3_REGION` | The SigV4 region. Default `us-west-1`. |
 | `PEPPERX_S3_ADDRESSING` | `path` (default) or `virtual` (the endpoint's host must be a configured base domain). |
 
@@ -1106,16 +1106,16 @@ The S3 test needs boto3 (in the `dev` extra) and skips, with the reason, when th
 refuses the configured credentials (401 or 403).
 
 Through Warden, use a tenant administrator (or a user with equivalent roles) in the tenant named by
-`PEPPERX_TENANT`. Node administration calls (statistics, nodes, memory, settings) and the node's own
+`PEPPERX_TENANT`. Controller administration calls (statistics, nodes, memory, settings) and the controller's own
 health fields are not served to tenant users on Warden's data plane. The suite detects that from the
-server (health without the node's `Status`, or 403/404 on `GET /v1.0/admin/statistics`) and skips the
-node-admin tests with that reason; run them against a bare node.
+server (health without the controller's `Status`, or 403/404 on `GET /v1.0/admin/statistics`) and skips the
+controller-admin tests with that reason; run them against a bare controller.
 
-The Warden tests (`tests/test_warden_live.py`) start their own Memory-mode PepperX node and Warden
+The Warden tests (`tests/test_warden_live.py`) start their own Memory-mode PepperX controller and Warden
 on free ports on 127.0.0.1, with SQLite in a temporary directory, once per run, and stop them at
 the end. They need `dotnet` on PATH and the repository's `src` directory, and build
 `src/PepperX.Server` and `src/PepperX.Warden.Server` first. Both serve S3: Warden's S3 data plane forwards to the
-node's S3 port with `s3.localhost` as a base domain, and the suite runs the S3 example through it path-style and
+controller's S3 port with `s3.localhost` as a base domain, and the suite runs the S3 example through it path-style and
 virtual-hosted, checks the S3 audit filters, and reads and changes (then restores) the S3 settings. Environment
 variables:
 

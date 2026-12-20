@@ -26,7 +26,7 @@ their own and run beside either.
 
 **Words used here.** A *controller* is a `pepperx-server` container: it answers every protocol. A *storage node* is a
 `pepperx-storage` container: it keeps the data and talks only to controllers. The compose service of the controllers
-is named `node`, and where this page says node without more, it means a controller.
+is named `node`.
 
 > [!WARNING]
 > **The stacks without Warden have no authentication.** Anyone who can reach their ports can read and delete
@@ -136,7 +136,7 @@ docker compose down -v               # stop and delete everything, data included
 ```
 
 - **Controllers.** `node` is one scalable service with `PEPPERX_NODES` replicas (3 by default). Every
-  replica mounts `config/node.json`. Each one generates its own cluster node ID at startup, so the replicas are
+  replica mounts `config/node.json`. Each one generates its own controller ID at startup, so the replicas are
   distinct cluster members. Containers are named `<project>-node-<n>`. They keep no data.
 - **Storage nodes.** `storage-1` to `storage-6` are services of their own, because each has its own volume and its
   own zone and host name. The controllers find them by name (`Storage.Distributed.Seeds` in `config/node.json`) and
@@ -236,7 +236,7 @@ else; see [Security](../docs/OPERATIONS.md#security). PepperX itself has none.
 | What | Where you use it | Credential | Where to change it |
 |---|---|---|---|
 | PepperX REST, WebSockets, MCP, RESP, and the dashboard (http://127.0.0.1:3000) | | None: PepperX has no authentication. Connect the dashboard to `http://127.0.0.1:8000` | Put your application, or Warden, in front |
-| S3 (`http://127.0.0.1:8001`) | AWS CLI and SDKs | Access key `pepperx`, secret key `pepperx`, region `us-west-1`. The nodes run with `S3.AllowAnonymous` true: anonymous requests are accepted and no signature is checked. To turn authentication on, set `AllowAnonymous` false and change `StaticAccessKey` and `StaticSecretKey` in `config/node.json` (or set `PEPPERX_S3_ALLOW_ANONYMOUS`, `PEPPERX_S3_STATIC_ACCESS_KEY`, and `PEPPERX_S3_STATIC_SECRET_KEY` on the nodes) and restart. `CorsOrigins` (or `PEPPERX_S3_CORS_ORIGINS`) lists the browser origins allowed to call S3 | `config/node.json`, `S3` |
+| S3 (`http://127.0.0.1:8001`) | AWS CLI and SDKs | Access key `pepperx`, secret key `pepperx`, region `us-west-1`. The controllers run with `S3.AllowAnonymous` true: anonymous requests are accepted and no signature is checked. To turn authentication on, set `AllowAnonymous` false and change `StaticAccessKey` and `StaticSecretKey` in `config/node.json` (or set `PEPPERX_S3_ALLOW_ANONYMOUS`, `PEPPERX_S3_STATIC_ACCESS_KEY`, and `PEPPERX_S3_STATIC_SECRET_KEY` on the controllers) and restart. `CorsOrigins` (or `PEPPERX_S3_CORS_ORIGINS`) lists the browser origins allowed to call S3 | `config/node.json`, `S3` |
 | Storage nodes | Controllers sign every request with it; nothing else does | `pepperx-storage-dev-cluster-key-not-for-production` | `PEPPERX_STORAGE_CLUSTER_KEY` in `.env` ([Changing the cluster key](#changing-the-cluster-key)) |
 | Switchboard dashboard (http://127.0.0.1:3002), password sign-in | Server URL `http://127.0.0.1:9000` | `admin@switchboard` (or `admin`) / `password` | Switchboard's database, on first start. Change it on the **Users** page |
 | Switchboard dashboard, token sign-in, and the management API | `Authorization: Bearer sbadmin` on `http://127.0.0.1:9000/_sb/v1.0/...` | `sbadmin` | `switchboard/sb.json`, `Management.AdminToken` |
@@ -262,16 +262,16 @@ need images that have storage nodes. The `v0.4.0` images published up to 2026-12
 ### PROXY protocol
 
 RESP and MCP over TCP are proxied at the TCP level. Their origins in `switchboard/sb.json` set
-`MaxParallelRequests` to 10000: for a TCP origin it caps the open connections per node, and Switchboard's
-default of 10 refused the 21st RESP client of a two-node stack.
+`MaxParallelRequests` to 10000: for a TCP origin it caps the open connections per controller, and Switchboard's
+default of 10 refused the 21st RESP client of a two-controller stack.
 
-Without help, a node would see Switchboard's address as every client's address. Switchboard can send a PROXY
-protocol v2 header with the client's real address, and PepperX can accept it. The nodes are already configured to
+Without help, a controller would see Switchboard's address as every client's address. Switchboard can send a PROXY
+protocol v2 header with the client's real address, and PepperX can accept it. The controllers are already configured to
 accept it from the compose network (`PEPPERX_PROXY_PROTOCOL`, `PEPPERX_TRUSTED_PROXIES`).
 
 To turn it on, set `"ProxyProtocol": "V2"` on the `pepperx-resp` and `pepperx-mcp-tcp` TCP endpoints in
 `switchboard/sb.json` and restart Switchboard. `CLIENT LIST` then shows each client's own address.
-**This needs a PepperX server of version 0.3.0 or later.** A v0.2.0 node closes connections that start with
+**This needs a PepperX server of version 0.3.0 or later.** A v0.2.0 controller closes connections that start with
 the header, so leave it at `None` until the image is upgraded.
 
 ---
@@ -318,13 +318,13 @@ docker compose -f compose.memory.yaml ps
 docker compose -f compose.memory.yaml down       # stop; the data is gone
 ```
 
-**A Memory-mode node does not persist data**, and **it is single node by design**. Restarting the node container
-empties it. A Memory node shares nothing, so two of them behind a load balancer would be two unrelated datasets.
+**A Memory-mode controller does not persist data**, and **it is single node by design**. Restarting the controller container
+empties it. A Memory controller shares nothing, so two of them behind a load balancer would be two unrelated datasets.
 That is why this stack has no Switchboard, and each container publishes its own ports, on every host interface.
 
 | Container | Host port | What it is | Credentials |
 |---|---|---|---|
-| `pepperx-memory-node` | `8100` REST, `8101` S3, `8102` WebSockets, `8103` MCP over HTTP, `8104` MCP over TCP, `6381` RESP | The node | S3 `pepperx` / `pepperx` (`config/memory.json`); otherwise none |
+| `pepperx-memory-node` | `8100` REST, `8101` S3, `8102` WebSockets, `8103` MCP over HTTP, `8104` MCP over TCP, `6381` RESP | The controller | S3 `pepperx` / `pepperx` (`config/memory.json`); otherwise none |
 | `pepperx-memory-dashboard` | `3010` | PepperX dashboard (connect to `http://127.0.0.1:8100`) | None |
 | `pepperx-memory-grafana` | `3011` | Grafana (`telemetry`) | `admin` / `admin` |
 | `pepperx-memory-otel-collector` | `4327` (gRPC), `4328` (HTTP) | OTLP collector (`telemetry`) | None |
@@ -337,7 +337,7 @@ curl 'http://127.0.0.1:8100/v1.0/containers/resp0/object?key=greeting'
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PEPPERX_MEMORY_LIMIT` | `2g` | The node container's memory limit |
+| `PEPPERX_MEMORY_LIMIT` | `2g` | The controller container's memory limit |
 | `PEPPERX_MEMORY_MAX_BYTES` | `0` | `Storage.Memory.MaxMemoryBytes`; `0` = 75% of what the .NET runtime may use (about 1.1 GiB with `2g`) |
 | `PEPPERX_MEMORY_EVICTION_POLICY` | `noeviction` | Redis's policy names |
 | `PEPPERX_MEMORY_PROJECT_NAME` | `pepperx-memory` | Compose project |
@@ -347,7 +347,7 @@ curl 'http://127.0.0.1:8100/v1.0/containers/resp0/object?key=greeting'
 | `PEPPERX_MEMORY_DASHBOARD_PORT`, `PEPPERX_MEMORY_DASHBOARD_SERVER_URL` | `3010`, `http://127.0.0.1:8100` | |
 | `PEPPERX_MEMORY_OTLP_GRPC_PORT`, `_OTLP_HTTP_PORT`, `_PROMETHEUS_PORT`, `_GRAFANA_PORT`, `_LOKI_PORT`, `_TEMPO_PORT` | `4327`, `4328`, `9091`, `3011`, `3101`, `3201` | `telemetry` profile |
 
-The node's settings file, `config/memory.json`, is mounted read-write so the dashboard's Settings page can save
+The controller's settings file, `config/memory.json`, is mounted read-write so the dashboard's Settings page can save
 changes. The Memory stack uses its own project name and ports, so it runs beside the other stacks with no edits.
 
 ---
@@ -400,7 +400,7 @@ docker compose -f compose.warden.yaml down -v       # delete everything: tenants
 ```
 
 The first start takes up to a minute: PostgreSQL and the storage nodes, then the controllers, then the replicas (each waits for a healthy
-node), then the edge. `factory/reset.sh --warden` does the same from scratch and waits for readiness for you
+controller), then the edge. `factory/reset.sh --warden` does the same from scratch and waits for readiness for you
 ([Factory reset and seed data](#factory-reset-and-seed-data)).
 
 ### Signing in
@@ -456,11 +456,11 @@ continues from here: create a tenant, a user, and a credential, then use it over
 
 - **The edge** is the vanilla Switchboard image and the only container that publishes ports (Prometheus and Tempo
   aside). It resolves the service name `warden` into one origin per replica and checks each replica's
-  `/v1.0/api/ready` every 2 seconds; a replica that is not ready (no database, no healthy node, or draining) gets
+  `/v1.0/api/ready` every 2 seconds; a replica that is not ready (no database, no healthy controller, or draining) gets
   no traffic on any surface. RESP and MCP over TCP carry each client's address to Warden in a PROXY v2 header.
 - **Warden** runs `WARDEN_REPLICAS` replicas (2). Each one serves the management API on 9000 and the six
   data planes through an embedded Switchboard, whose origins are the `node` service. Replicas share the
-  token and secret keys, the database, and a shared state container (`wx-system-state`) on the nodes for
+  token and secret keys, the database, and a shared state container (`wx-system-state`) on the controllers for
   rate limits, MCP session routes, and cache invalidation. Singleton jobs (pruning, the reconciler, the example
   data) run on whichever replica holds the database lease.
 - **The controllers** (`node`, `WARDEN_NODES`, 2) publish nothing: in this stack PepperX is reachable only through
@@ -510,7 +510,7 @@ else.
 | Edge secret encryption | Encrypts secrets the edge stores | All-zero key | `warden/edge/sb.json`, `Management.SecretEncryptionKey` |
 | Grafana (http://127.0.0.1:3001) | Sign-in | `admin` / `admin` | `compose.warden.yaml`, `GF_SECURITY_ADMIN_USER` and `GF_SECURITY_ADMIN_PASSWORD` |
 | Storage nodes | Controllers sign every request with it | `pepperx-storage-dev-cluster-key-not-for-production` | `PEPPERX_STORAGE_CLUSTER_KEY` in `.env` ([Changing the cluster key](#changing-the-cluster-key)) |
-| Node S3 static keys | Not reachable from outside: nodes publish no port | `pepperx` / `pepperx` | `warden/node.json`, `S3` |
+| Controller S3 static keys | Not reachable from outside: controllers publish no port | `pepperx` / `pepperx` | `warden/node.json`, `S3` |
 
 `warden/warden.json` also sets `security.allowSecretsWithoutTls`: passwords and secrets cross the edge
 without TLS. Put TLS on the edge's listeners, or on Warden's own (each listener takes a PFX file or a PEM
@@ -557,21 +557,21 @@ docker compose -f compose.warden.yaml up -d --scale warden=3 --scale node=3
 ```
 
 - **Readiness and draining.** `GET /v1.0/api/ready` on a replica's 8000 or 9000 answers 503 while the
-  replica has no database or no healthy node, and for `shutdown.readinessGraceMs` (5 seconds) after a
+  replica has no database or no healthy controller, and for `shutdown.readinessGraceMs` (5 seconds) after a
   stop signal, so the edge moves traffic away before the replica stops. Compose's healthcheck uses the
   same URL. Losing the shared state container only marks the check `degraded`; the replica stays ready.
 - **Restarting a replica** (`docker restart pepperx-warden-warden-1`) drops only what it was serving at
   that moment; the edge already sends new requests to the other replica. The service's `stop_grace_period` (45 s)
   covers the readiness grace and the session drain (`shutdown.drainTimeoutMs`, 30 s), so `docker stop` does not
-  kill a replica the edge still routes to. `warden/rolling-restart.sh` restarts every node (drained through
+  kill a replica the edge still routes to. `warden/rolling-restart.sh` restarts every controller (drained through
   Warden's `/v1.0/proxy/nodes/{address}/drain`) and then every replica (drained on the edge), one at a time;
   `--dry-run` shows the steps first ([warden/README.md](warden/README.md#rolling-restartsh)).
 - **Scaling.** Each added controller or replica adds database connections (125 per controller, 50 per replica; a storage node has none). PostgreSQL's
-  `max_connections` is 600 in `compose.warden.yaml`, which leaves room for a third node and a third replica; raise
+  `max_connections` is 600 in `compose.warden.yaml`, which leaves room for a third controller and a third replica; raise
   it before scaling further.
 - **Observability.** With the `telemetry` profile, Grafana (http://127.0.0.1:3001) has a
   `PepperX.Warden` folder (Overview, Authentication, Authorization, Protocols, Backend, High
-  availability), the `PepperX` folder for the nodes, and the `Switchboard` folders for the edge.
+  availability), the `PepperX` folder for the controllers, and the `Switchboard` folders for the edge.
   Warden's metric names are listed in `src/PepperX.Warden.Core/Telemetry/WardenTelemetry.cs`.
 - **Configuration.** [warden/README.md](warden/README.md) describes `warden.json`, `node.json`, and `edge/sb.json`.
 
@@ -596,7 +596,7 @@ The Memory stack's variables are in [Memory mode](#memory-mode), the Warden stac
 | `PEPPERX_STORAGE_PREVIOUS_CLUSTER_KEY` | empty | The old key, only while [changing it](#changing-the-cluster-key) |
 | `SWITCHBOARD_VERSION` | `v7.6.1` | Tag of `switchboard` and `switchboard-ui` (both stacks) |
 | `SWITCHBOARD_IMAGE`, `SWITCHBOARD_UI_IMAGE` | `jchristn77/switchboard`, `jchristn77/switchboard-ui` | |
-| `PEPPERX_PROXY_PROTOCOL` | `true` | Nodes accept a PROXY protocol v2 header on RESP and MCP over TCP |
+| `PEPPERX_PROXY_PROTOCOL` | `true` | Controllers accept a PROXY protocol v2 header on RESP and MCP over TCP |
 | `PEPPERX_TRUSTED_PROXIES` | `172.16.0.0/12,192.168.0.0/16,10.0.0.0/8` | Addresses allowed to send the header |
 | `PEPPERX_TELEMETRY_ENABLED` | `true` | Whether controllers and storage nodes export OTLP (also in the Warden stack) |
 | `PEPPERX_OTLP_ENDPOINT` | `http://otel-collector:4317` | Where they send metrics, traces, and logs |
@@ -658,7 +658,7 @@ Optional services are grouped in compose profiles, chosen with `COMPOSE_PROFILES
 | Profile | Stacks | Starts |
 |---|---|---|
 | `telemetry` (on by default) | all four | otel-collector, Prometheus, Tempo, Loki, and Grafana, with the dashboards provisioned. In `compose.yaml` only Grafana is published (3001, through Switchboard), and in `compose.single.yaml` too (3021); in the Warden stack Grafana is on 3001 through the edge and Prometheus (`127.0.0.1:9090`) and Tempo (`127.0.0.1:3200`) are published on the loopback address for the dashboard's links; the Memory stack publishes each on its own port |
-| `bench` | `compose.warden.yaml` | A vanilla Switchboard in front of the same nodes and a .NET harness container, for `bench/warden.sh` (Warden's overhead benchmark). Neither publishes a port; the script starts and removes them ([bench/README.md](../bench/README.md)) |
+| `bench` | `compose.warden.yaml` | A vanilla Switchboard in front of the same controllers and a .NET harness container, for `bench/warden.sh` (Warden's overhead benchmark). Neither publishes a port; the script starts and removes them ([bench/README.md](../bench/README.md)) |
 
 Without `telemetry`, controllers, storage nodes, and Warden still try to export to `PEPPERX_OTLP_ENDPOINT` and
 `WARDEN_OTLP_ENDPOINT`: point them at your collector, or set `PEPPERX_TELEMETRY_ENABLED=false` and
@@ -709,7 +709,7 @@ deployment**; it is for development and demos.
 |---|---|---|
 | `./factory/reset.sh` | `compose.yaml` | `factory/seed.py`: containers, objects of every type, and traffic, through the REST port |
 | `./factory/reset.sh --single` | `compose.single.yaml` | The same, on its controller (port 8200) |
-| `./factory/reset.sh --memory` | `compose.memory.yaml` | The same, on the Memory node (port 8100) |
+| `./factory/reset.sh --memory` | `compose.memory.yaml` | The same, on the Memory controller (port 8100) |
 | `./factory/reset.sh --warden` | `compose.warden.yaml` | `factory/seed_warden.py`, through Warden's management API and REST port (below) |
 | any of the above with `--empty` | | Nothing: the stack comes back empty (the Warden stack still gets its first-run `example` container) |
 
@@ -743,9 +743,9 @@ Volumes survive, so stored objects, tenants, and users are kept.
 Each runs `pull`, `down`, and `up -d`, in that order, so a failed pull changes nothing.
 
 To move to a new release, change `PEPPERX_VERSION` (and `WARDEN_VERSION`, `WARDEN_NODE_VERSION`) in `.env` first,
-and read the release's CHANGELOG entry. The rolling-restart scripts do not move a node to a new image: they use
+and read the release's CHANGELOG entry. The rolling-restart scripts do not move a controller to a new image: they use
 `docker restart`, which keeps the container's image. A release with no schema change can be applied while the stack
-serves by recreating the nodes (`docker compose pull node`, then `docker compose up -d --no-deps node`) and then the storage nodes one at a time
+serves by recreating the controllers (`docker compose pull node`, then `docker compose up -d --no-deps node`) and then the storage nodes one at a time
 (`docker compose up -d --no-deps storage-1`, and so on, waiting for `Healthy` in between); see
 [docs/OPERATIONS.md](../docs/OPERATIONS.md#upgrading).
 
@@ -755,7 +755,7 @@ before touching the stack. Update a local build as in [Running a local build](#r
 
 ### Upgrading from 0.4.0 or earlier
 
-Up to 0.4.0, all Durable nodes kept their data in one shared volume, `extent-data`. Now each storage node has a volume
+Up to 0.4.0, all Durable controllers kept their data in one shared volume, `extent-data`. Now each storage node has a volume
 of its own, and the old files have to be converted once while PepperX is stopped. Until then the controllers do not
 start on the old database. The old volume is left alone, so there has to be room for both.
 
@@ -770,11 +770,11 @@ For the Warden stack, add `-f compose.warden.yaml` and use the volume `pepperx-w
 
 ### Upgrading a Durable stack to 0.4.0
 
-0.4.0 adds Lua scripts and the schema migrations 11 to 17; the 0.3.0 images of 2026-12-18 already have 14 to 17. Stop every node of an
-older 0.3.0 image before the first 0.4.0 node starts: the migration can fail with `deadlock detected` while an older node writes, and an
-older node removes rows that search in the newer ones needs. Use the commands under
-[0.3.0](#upgrading-a-durable-stack-to-030) with `PEPPERX_VERSION=v0.4.0`: copy the volumes, stop every node, start one, then the
-rest. The last query should list versions 11 to 17. Let applications use scripts only when every node runs 0.4.0
+0.4.0 adds Lua scripts and the schema migrations 11 to 17; the 0.3.0 images of 2026-12-18 already have 14 to 17. Stop every controller of an
+older 0.3.0 image before the first 0.4.0 controller starts: the migration can fail with `deadlock detected` while an older controller writes, and an
+older controller removes rows that search in the newer ones needs. Use the commands under
+[0.3.0](#upgrading-a-durable-stack-to-030) with `PEPPERX_VERSION=v0.4.0`: copy the volumes, stop every controller, start one, then the
+rest. The last query should list versions 11 to 17. Let applications use scripts only when every controller runs 0.4.0
 ([docs/OPERATIONS.md](../docs/OPERATIONS.md#upgrading-to-040)).
 
 ### Upgrading a Durable stack to 0.3.0
@@ -782,7 +782,7 @@ rest. The last query should list versions 11 to 17. Let applications use scripts
 0.3.0 changes the database schema six times: migration 8 (object versioning), migration 9 (object attributes: each
 object's S3 user metadata, content headers, checksum, and multipart part layout), migration 10 (container counter
 slots), and migrations 14 to 17 (the change log of search, and values whose last change missed their file). 11 to 13 belong to 0.4.0 and are missing on purpose. All run on the
-first 0.3.0 node to start. Stop every node first and do not run older and 0.3.0 nodes against one
+first 0.3.0 controller to start. Stop every controller first and do not run older and 0.3.0 controllers against one
 database at the same time. Copy both volumes first; there is no downgrade.
 
 ```bash
@@ -795,34 +795,34 @@ docker compose up -d --wait                  # then the rest
 docker exec pepperx-postgres psql -U pepperx -d pepperx -c 'SELECT version, description FROM schema_migrations ORDER BY version'
 ```
 
-`update.sh` does the same in one step but starts every node at once. That is safe: the nodes take turns at the migrations
+`update.sh` does the same in one step but starts every controller at once. That is safe: the controllers take turns at the migrations
 under a database lock (`v0.3.0` images published before 2026-12-16 do not, so pull first). The Warden stack's
-nodes follow the same steps with `docker compose -f compose.warden.yaml`, `WARDEN_NODE_VERSION`, and the `pepperx-warden-postgres` container.
+controllers follow the same steps with `docker compose -f compose.warden.yaml`, `WARDEN_NODE_VERSION`, and the `pepperx-warden-postgres` container.
 
 **If you installed 0.3.0 before 2026-12-13.** The `v0.3.0` images were first published on 2026-12-11 with migration
 8 only, and republished on 2026-12-13 with migration 9. The tag is the same, so `docker compose pull` fetches the new
-images without any change to `.env`, but a node keeps running the old image until it is recreated. Upgrade every node
-before clients rely on the new fields: a node still on the 2026-12-11 image starts against the migrated database, and
+images without any change to `.env`, but a controller keeps running the old image until it is recreated. Upgrade every controller
+before clients rely on the new fields: a controller still on the 2026-12-11 image starts against the migrated database, and
 when it updates an object's tags or metadata it writes the object back without them. The check above should list
 versions 9 and 10.
 
 **If you installed 0.3.0 before the end of 2026-12-16.** The images were republished twice on 2026-12-16 under the same
-tag. The second publication adds migration 10 and fixes Durable nodes that crashed under their first load. Stop every
-node, pull, and recreate them all: an older node running beside the new ones reports wrong object counts. The check
-above should list version 10. In the Warden stack, upgrade Warden before its nodes or together with them, and
+tag. The second publication adds migration 10 and fixes Durable controllers that crashed under their first load. Stop every
+controller, pull, and recreate them all: an older controller running beside the new ones reports wrong object counts. The check
+above should list version 10. In the Warden stack, upgrade Warden before its controllers or together with them, and
 make sure `warden/node.json` has `"BehindWarden": true` in its `S3` section.
 
 **If you installed 0.3.0 before 2026-12-18.** The images of 2026-12-18 add migrations 14 to 17 under the same tag. Run
-`docker compose down` before you start them: a new node that starts while an older one writes can exit with `deadlock
+`docker compose down` before you start them: a new controller that starts while an older one writes can exit with `deadlock
 detected`. Do not start an older image on the database afterwards. The check above should list versions 10 and 14 to 17.
 
-The Memory stack has no database and needs no migration; its node starts empty on the new image, as on every
+The Memory stack has no database and needs no migration; its controller starts empty on the new image, as on every
 restart. [docs/OPERATIONS.md](../docs/OPERATIONS.md#upgrading-to-030) has the details.
 
 ### Upgrading a Durable stack to 0.2.0
 
-0.2.0 changed the database schema. Stop every node before starting 0.2.0 nodes against the database, and do not
-run 0.1.x and 0.2.0 nodes against one database at the same time: set `PEPPERX_VERSION` and run `./update.sh`, which
+0.2.0 changed the database schema. Stop every controller before starting 0.2.0 controllers against the database, and do not
+run 0.1.x and 0.2.0 controllers against one database at the same time: set `PEPPERX_VERSION` and run `./update.sh`, which
 stops the whole stack first. [docs/OPERATIONS.md](../docs/OPERATIONS.md#upgrading) has the details.
 
 ---
@@ -833,7 +833,7 @@ stops the whole stack first. [docs/OPERATIONS.md](../docs/OPERATIONS.md#upgradin
 |---|---|---|
 | `compose.yaml` | `postgres-data`, `storage-1-data` to `storage-6-data`, `switchboard-logs`, `prometheus-data`, `tempo-data`, `loki-data`, `grafana-data` | PostgreSQL (`pepperx` and `switchboard`), the data of each storage node, Switchboard's logs, and the telemetry history |
 | `compose.single.yaml` | `postgres-data`, `storage-data`, `prometheus-data`, `tempo-data`, `loki-data`, `grafana-data` | PostgreSQL (`pepperx`), the one copy of the data, and the telemetry history |
-| `compose.memory.yaml` | `prometheus-data`, `tempo-data`, `loki-data`, `grafana-data` | Telemetry history only. The node keeps nothing on disk |
+| `compose.memory.yaml` | `prometheus-data`, `tempo-data`, `loki-data`, `grafana-data` | Telemetry history only. The controller keeps nothing on disk |
 | `compose.warden.yaml` | `postgres-data`, `storage-1-data` to `storage-3-data`, `edge-logs`, `prometheus-data`, `tempo-data`, `loki-data`, `grafana-data` (and `bench-nuget`, `bench-build` for the `bench` profile) | PostgreSQL (`pepperx`, `warden`, and `edge`), the data of each storage node, the edge's logs, and the telemetry history |
 
 `docker compose down` keeps the volumes; `down -v` (and `factory/reset.sh`) deletes them. The data that matters is
@@ -896,11 +896,11 @@ The script reads the same `PEPPERX_*_PORT` variables as compose (load them with
 `set -a; . ./ha-test.env; set +a`), or takes `--host` and `--rest-port` and the other `--*-port` options.
 
 - **`smoke`:** REST CRUD; a WebSocket round trip; MCP over HTTP (checking that a session stays on one
-  node); MCP over TCP; RESP `SET`/`GET`, pub/sub across two connections, and `BLPOP` woken from another
+  controller); MCP over TCP; RESP `SET`/`GET`, pub/sub across two connections, and `BLPOP` woken from another
   connection; an S3 single upload, an S3 multipart upload, and a REST upload, each read back and
   compared by SHA-256.
 - **`load`:** keeps every surface busy and reports failures per surface, with the time of each. Use it while you
-  stop a node, scale, or run `switchboard/rolling-restart.sh`.
+  stop a controller, scale, or run `switchboard/rolling-restart.sh`.
 
 For the Warden stack, seed it first (`factory/reset.sh --warden`), then add `--warden`:
 
@@ -915,8 +915,8 @@ For the Warden stack, seed it first (`factory/reset.sh --warden`), then add `--w
 - **Breach checks** (in `smoke`, or alone with `breach`), per protocol: no credentials and a wrong
   secret are refused, `acme`'s Viewer credential cannot write, and `globex` cannot read, list, select,
   or subscribe its way to `acme`'s containers, keys, or messages, even under the same names.
-- **Failover drills** (`--failover`, needs `docker`): while the load runs, stop one node, then one
-  Warden replica, then the other node, starting each again after `--drill-seconds` (20), then restart
+- **Failover drills** (`--failover`, needs `docker`): while the load runs, stop one controller, then one
+  Warden replica, then the other controller, starting each again after `--drill-seconds` (20), then restart
   PostgreSQL. The per-surface counts and a per-drill summary show what failed and for how long.
 - The four wrong-secret checks count as failed sign-ins. Warden refuses every sign-in from an address
   after 10 failures in 5 minutes (the administrator API key too), so run the breach checks at most
@@ -929,16 +929,16 @@ For the Warden stack, seed it first (`factory/reset.sh --warden`), then add `--w
 | Symptom | Stack | Likely cause | What to do |
 |---|---|---|---|
 | `Bind for 0.0.0.0:8000 failed: port is already allocated` | any | Another stack (often the other of `compose.yaml` and `compose.warden.yaml`) or a local process holds the port | Stop the other stack, or move this one ([Running beside another stack](#running-beside-another-stack)) |
-| `502` from Switchboard or the edge on every request | `compose.yaml`, Warden | No healthy node (or, in the Warden stack, no ready replica) | `docker compose ps`, then `docker compose logs node` (and `logs warden`) |
+| `502` from Switchboard or the edge on every request | `compose.yaml`, Warden | No healthy controller (or, in the Warden stack, no ready replica) | `docker compose ps`, then `docker compose logs node` (and `logs warden`) |
 | Writes answer `503 StorageUnavailable` | `compose.yaml`, Warden | Fewer storage nodes answer than a write needs (two for the default policy) | `docker compose ps`, `docker compose logs storage-1`, and `GET /v1.0/admin/storage/nodes`, whose `LastError` says why |
 | A storage node restarts over and over | `compose.yaml`, Warden | A missing or short cluster key, or a volume that belongs to another storage node | Its log says which: `docker compose logs storage-1` |
 | A storage node is `Down` with `NotAuthorized` | `compose.yaml`, Warden | It has another cluster key than the controllers | Give both the same `PEPPERX_STORAGE_CLUSTER_KEY` ([Changing the cluster key](#changing-the-cluster-key)) |
 | A controller exits with `The database holds ... extents in the old .pxe format` | `compose.yaml`, Warden | The volumes are from 0.4.0 or earlier | [Upgrading from 0.4.0 or earlier](#upgrading-from-040-or-earlier) |
-| A node exits at startup with a settings error | any | An invalid or contradictory setting in `config/*.json` or `warden/node.json` | The log line names the field and the fix |
+| A controller exits at startup with a settings error | any | An invalid or contradictory setting in `config/*.json` or `warden/node.json` | The log line names the field and the fix |
 | The dashboard's connect screen cannot reach the server | `compose.yaml`, Memory | `PEPPERX_DASHBOARD_SERVER_URL` is not reachable from the browser | Use the REST address the browser can reach (`http://127.0.0.1:8000`, or `:8100` for Memory) |
 | `pull access denied for pepperx-warden` | Warden | `WARDEN_IMAGE` and `WARDEN_VERSION` name a local build that was never built, or `update.sh` was run on a local build | Build the images ([Warden images](#warden-images)) and keep the `WARDEN_*IMAGE` and `_VERSION` variables set, or unset them to use the published images |
-| `curl http://127.0.0.1:8000/v1.0/api/ready` answers `503` | Warden | The replica has no database, no healthy node yet, or is draining; the first start takes up to a minute | Wait; then `docker compose -f compose.warden.yaml logs warden`. The body lists each check |
-| Readiness reports `0 of N nodes healthy` | Warden | The replicas cannot reach the nodes at `backend.nodeHostname` | `docker compose -f compose.warden.yaml logs node`, then check the host name and ports in `warden/warden.json` |
+| `curl http://127.0.0.1:8000/v1.0/api/ready` answers `503` | Warden | The replica has no database, no healthy controller yet, or is draining; the first start takes up to a minute | Wait; then `docker compose -f compose.warden.yaml logs warden`. The body lists each check |
+| Readiness reports `0 of N nodes healthy` | Warden | The replicas cannot reach the controllers at `backend.nodeHostname` | `docker compose -f compose.warden.yaml logs node`, then check the host name and ports in `warden/warden.json` |
 | `admin@pepperx` / `password` is refused | Warden | The database predates the current defaults (its administrator is `admin@pepperx.warden`), or the password was changed | `./factory/reset.sh --warden` for a fresh database, or use the changed password |
 | `401 NotAuthorized` to a valid token, on some requests or after a restart | Warden | The replicas have different `WARDEN_TOKEN_KEY` values, or the key changed | Give every replica the same key; keep the old one in `auth.previousTokenEncryptionKeys` while rotating |
 | `429 TooManyRequests` on sign-in | Warden | 10 failed sign-ins in 5 minutes from one address, email, or access key | Wait for `Retry-After`; check the audit log for what failed |
@@ -947,8 +947,8 @@ For the Warden stack, seed it first (`factory/reset.sh --warden`), then add `--w
 | `404 NotFound` from Warden for a route PepperX has | Warden | The method or path matches no PepperX route Warden knows, or the container belongs to another tenant | Check the path against [REST_API.md](../docs/REST_API.md); container names are per tenant |
 | `501 NotImplemented` on S3 | any | An S3 operation PepperX does not implement (bucket policies, website, replication, encryption configuration, object lock) | See [S3_API.md](../docs/S3_API.md) |
 | S3 `SignatureDoesNotMatch` through the Warden stack | Warden | A client signing for another host or region, or a modified `edge/sb.json` without `PreserveHost` | Use the endpoint the client signs for, region `us-west-1`, and path-style addressing (virtual-hosted style needs `PEPPERX_WARDEN_S3_BASE_DOMAINS` and wildcard DNS; see [S3_API.md](../docs/S3_API.md#virtual-hosted-style-addressing)) |
-| PostgreSQL `53300: too many clients` (a node answers `500`) | `compose.yaml`, Warden | Nodes and replicas times their pool sizes exceed `max_connections` (600) | Raise `max_connections` in the compose file, or lower `Database.MaxPoolSize` and `database.maxPoolSize` |
-| An MCP over HTTP client gets "session not found" | any | Its session's node was restarted | The client runs `initialize` again; MCP SDKs do this |
+| PostgreSQL `53300: too many clients` (a controller answers `500`) | `compose.yaml`, Warden | Controllers and replicas times their pool sizes exceed `max_connections` (600) | Raise `max_connections` in the compose file, or lower `Database.MaxPoolSize` and `database.maxPoolSize` |
+| An MCP over HTTP client gets "session not found" | any | Its session's controller was restarted | The client runs `initialize` again; MCP SDKs do this |
 
 More in [docs/OPERATIONS.md](../docs/OPERATIONS.md#troubleshooting).
 
@@ -994,7 +994,7 @@ A named provider that is not running fails the run rather than falling back to S
 
 ## Configuration, operations, and security
 
-- **Node settings:** [`config/README.md`](config/README.md), and
+- **Controller settings:** [`config/README.md`](config/README.md), and
   [docs/OPERATIONS.md](../docs/OPERATIONS.md#configuration).
 - **Warden settings:** [`warden/README.md`](warden/README.md) and [docs/WARDEN.md](../docs/WARDEN.md).
 - **Scaling, rolling restarts, upgrades, backups, factory reset, troubleshooting:**

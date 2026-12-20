@@ -36,7 +36,7 @@ Through PepperX.Warden it also needs Warden's own setting ([WARDEN.md](WARDEN.md
 
 ## Quick start
 
-The examples use port 6379. The [Docker stacks](../docker/README.md) publish RESP on 6379 (two Durable nodes) and 6381
+The examples use port 6379. The [Docker stacks](../docker/README.md) publish RESP on 6379 (two Durable controllers) and 6381
 (Memory mode).
 
 ### redis-cli
@@ -102,14 +102,14 @@ await redis.quit();
 ### REST
 
 Scripts over REST and WebSockets are off by default. Turn them on with `Resp.Scripting.AllowOnCommandInterface` in the
-settings file, or on a running node:
+settings file, or on a running controller:
 
 ```bash
 curl -X PUT http://127.0.0.1:8000/v1.0/admin/settings \
   -H 'Content-Type: application/json' -d '{"ScriptingAllowOnCommandInterface":true}'
 ```
 
-The change applies at once on the node that received it. With several nodes, restart the others so that they read the file
+The change applies at once on the controller that received it. With several controllers, restart the others so that they read the file
 again ([OPERATIONS.md](OPERATIONS.md#the-settings-file)). Everyone who can reach the port can then run scripts.
 
 ```bash
@@ -124,8 +124,8 @@ curl -X POST http://127.0.0.1:8000/v1.0/containers/resp0/command \
 
 ## Client libraries
 
-These libraries send Lua scripts and are tested against PepperX in Memory mode and against two Durable nodes, with
-producers on one node and consumers on the other:
+These libraries send Lua scripts and are tested against PepperX in Memory mode and against two Durable controllers, with
+producers on one controller and consumers on the other:
 
 | Library | Tested version | What it uses scripts for |
 |---|---|---|
@@ -139,7 +139,7 @@ producers on one node and consumers on the other:
 | Sidekiq | 8.1.8 | Scheduled and retried jobs |
 | Redisson | 4.9.0 | Locks and collections |
 
-Run the same checks against your own nodes with `tests/ScriptClientMatrix.sh`. Docker and Python 3.10 or later are enough:
+Run the same checks against your own controllers with `tests/ScriptClientMatrix.sh`. Docker and Python 3.10 or later are enough:
 
 ```bash
 tests/ScriptClientMatrix.sh --target memory=127.0.0.1:6381 --target durable=127.0.0.1:6379
@@ -152,7 +152,7 @@ not have, such as `MONITOR`, `CLIENT KILL`, and `WAIT` ([Not supported](RESP_API
 
 ## Atomicity
 
-No other client, on any protocol or node, sees a script half done or changes a key that the script has used. A script is not
+No other client, on any protocol or controller, sees a script half done or changes a key that the script has used. A script is not
 always all or nothing, though, and in Durable mode it does not hold the whole database:
 
 - A script that raises an error keeps what it wrote before the error, as in Redis. So does a script that calls a failing
@@ -170,8 +170,8 @@ Replies are the same in both modes. What happens around a script differs:
 | Who waits while a script runs | Everyone who uses the same container (RESP database) | Everyone who uses a key that the script has used |
 | A long script | Others get `BUSY` after 5 seconds | Others wait until it ends, at most 30 seconds by default. Its own waits for keys, and runs that are repeated, count as part of that time |
 | Stopped by a limit or `SCRIPT KILL` | Writes stay. After a write, `SCRIPT KILL` answers `UNKILLABLE`. A time series write in progress goes back | Nothing stays |
-| The node stops | All data, scripts, and libraries are gone | Running scripts are undone, and the client gets a connection error |
-| Scripts and libraries after a restart | Gone. Libraries can be loaded from `FunctionDirectory` | Kept, and known on every node |
+| The controller stops | All data, scripts, and libraries are gone | Running scripts are undone, and the client gets a connection error |
+| Scripts and libraries after a restart | Gone. Libraries can be loaded from `FunctionDirectory` | Kept, and known on every controller |
 | Strings that a script writes | Are part of the database at once and count toward `maxmemory` | Stay in memory until the commit and count toward the script's `MaxMemoryBytes` |
 | Cost of one `redis.call` | About that of a command in memory | At least one round trip to PostgreSQL |
 
@@ -199,12 +199,12 @@ on, and values that it deletes are destroyed after the reply, so neither adds mu
 
 BullMQ, asynq, Sidekiq, and Redisson need only a new address. Some things to know, with BullMQ as the example:
 
-- Choose the mode. Durable mode keeps jobs when nodes restart, and workers can connect to any node. Memory mode loses the
-  queue when the node stops. It is much faster, because a job costs several scripts and in Durable mode each `redis.call` in
+- Choose the mode. Durable mode keeps jobs when controllers restart, and workers can connect to any controller. Memory mode loses the
+  queue when the controller stops. It is much faster, because a job costs several scripts and in Durable mode each `redis.call` in
   them goes to PostgreSQL.
 - Keep `noeviction` in Memory mode (the default). An eviction policy can remove parts of a queue.
 - Set `maxRetriesPerRequest: null` on the connections of workers, as BullMQ asks, so that they survive a failover.
-- Retry adds, and give jobs an ID. When a node stops, a call in progress fails with an error such as
+- Retry adds, and give jobs an ID. When a controller stops, a call in progress fails with an error such as
   `Command aborted due to connection close`. It may or may not have been done. With a `jobId` of your own, sending it
   again is harmless:
 
@@ -219,7 +219,7 @@ BullMQ, asynq, Sidekiq, and Redisson need only a new address. Some things to kno
   ```
 
 - Give the shutdown of a worker a time limit. When the server answered a reconnect with an error, which Redis does while it loads
-  and Warden while no node is available, `worker.close()` of BullMQ 6.7.15 may never return. The jobs are not affected.
+  and Warden while no controller is available, `worker.close()` of BullMQ 6.7.15 may never return. The jobs are not affected.
 
   ```js
   process.on('SIGTERM', async () => {
@@ -230,7 +230,7 @@ BullMQ, asynq, Sidekiq, and Redisson need only a new address. Some things to kno
 
 - Make job handlers safe to run twice. This is BullMQ's own rule. A worker that cannot renew its lock loses the job to
   another worker once the lock has expired (30 seconds by default).
-- Expect a pause for some jobs after a failover. A job that was being handed to a worker when the node stopped waits until its
+- Expect a pause for some jobs after a failover. A job that was being handed to a worker when the controller stopped waits until its
   lock expires, and BullMQ starts it again within about a minute. A repeated job pauses for that long.
 - `Missing lock for job ...` in a worker's log after a failover usually means that the client sent a finished call a
   second time. The job has been dealt with.
@@ -254,8 +254,8 @@ ones that applications meet; [RESP_API.md](RESP_API.md#settings-and-limits) has 
 | `BusyReplyThresholdMs` | 5000 | Memory mode: how long others wait before `BUSY`. Both modes: how long a script waits for a free place, all its waits together |
 | `MaxCommandsPerScript` | 100000 | Commands that one script calls |
 | `MaxMemoryBytes` | 64 MiB | Memory of one script. In Durable mode with the strings that it writes |
-| `MaxTotalMemoryBytes` | 512 MiB | Memory of all scripts on a node, and separately of their replies that clients have not read yet. Over the second limit the node closes the connections of the slowest clients, so read long replies without pauses |
-| `MaxConcurrent` | 0: the number of processors | Scripts that run at once on a node. In Durable mode at most a quarter of `Database.MaxPoolSize` |
+| `MaxTotalMemoryBytes` | 512 MiB | Memory of all scripts on a controller, and separately of their replies that clients have not read yet. Over the second limit the controller closes the connections of the slowest clients, so read long replies without pauses |
+| `MaxConcurrent` | 0: the number of processors | Scripts that run at once on a controller. In Durable mode at most a quarter of `Database.MaxPoolSize` |
 | `MaxScriptBytes` | 1 MiB | Size of the source |
 | `MaxCachedScripts` | 500 | Scripts kept from `EVAL`. Those from `SCRIPT LOAD` stay until `SCRIPT FLUSH` |
 | `AllowOnCommandInterface` | `false` | Whether scripts run over REST and WebSockets |
@@ -274,8 +274,8 @@ and a stored document counts in the memory of the store.
 
 | Reply | Meaning | What to do |
 |---|---|---|
-| `ERR unknown command 'EVAL'` | The node is older than 0.4.0, or `Enabled` is `false` | Upgrade every node, or turn scripting on |
-| `NOSCRIPT No matching script. Please use EVAL.` | The server does not have this SHA-1: it was flushed, dropped from the cache, or lost with a Memory node | Send `EVAL`. Most clients do this themselves, except in pipelines and `MULTI`; run `SCRIPT LOAD` before those |
+| `ERR unknown command 'EVAL'` | The controller is older than 0.4.0, or `Enabled` is `false` | Upgrade every controller, or turn scripting on |
+| `NOSCRIPT No matching script. Please use EVAL.` | The server does not have this SHA-1: it was flushed, dropped from the cache, or lost with a Memory controller | Send `EVAL`. Most clients do this themselves, except in pipelines and `MULTI`; run `SCRIPT LOAD` before those |
 | `BUSY Redis is busy running a script. ...` | Memory mode: a script has held the database for more than 5 seconds. Both modes: no place to run became free in that time | Try again later. `SCRIPT KILL` ends a long script that has not written. If it happens often, shorten the scripts |
 | `BUSY Redis is busy running a script in another database. ...` | Memory mode: the script that you wait for belongs to another database | Try again later |
 | `OOM command not allowed when used memory > 'maxmemory'.` | Memory mode: memory was over the limit when the script started, and the script adds data | Free memory or raise the limit. A script that only deletes still runs, unless its first line is `#!lua` without the flag `allow-oom` |

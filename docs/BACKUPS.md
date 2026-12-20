@@ -5,7 +5,7 @@ were made of at one point in time. Taking a backup copies no payloads. While a b
 extents it names are kept on the storage nodes even after their objects are deleted, replaced, expired, or flushed,
 so the backup can be restored byte for byte later.
 
-Backups are a Durable-mode feature. A Memory-mode node refuses them (see [Memory mode](#memory-mode)).
+Backups are a Durable-mode feature. A Memory-mode controller refuses them (see [Memory mode](#memory-mode)).
 
 This document covers PepperX v0.4.0, which is alpha software. The design is decision D37 in
 [`archive/V020_PLAN.md`](../archive/V020_PLAN.md).
@@ -141,7 +141,7 @@ curl -X POST http://127.0.0.1:8000/v1.0/backups \
 | Field | Default | Meaning |
 |---|---|---|
 | `Name` | the backup id | Up to 256 characters |
-| `Container` | none, so the whole node | The container to back up |
+| `Container` | none, so all containers | The container to back up |
 | `RetentionDays` | `Backups.RetentionDays` | Days to keep this backup; `0` keeps it until deleted. Negative is `400`. |
 | `IncludeVersions` | `false` | Also capture every noncurrent version and delete marker of a versioned container. Without it, a backup holds current objects only. See [Versioned containers](#versioned-containers). |
 
@@ -237,11 +237,11 @@ curl -X POST http://127.0.0.1:8000/v1.0/backups/bkp_01JNIGHTLY/restore \
 | Field | Default | Meaning |
 |---|---|---|
 | `TargetContainer` | none | Restore into this container, created if missing. Without it, each object goes back to the container it came from. |
-| `SourceContainer` | none | For a whole-node backup, restore only this container (by its name at backup time). Unknown name: `400`. |
+| `SourceContainer` | none | For a backup of all containers, restore only this container (by its name at backup time). Unknown name: `400`. |
 | `ClearTarget` | `false` | Delete every object in each target container first, so it holds exactly the backup's objects. |
-| `Functions` | `Append` | Function libraries of a whole-node backup. `Append` adds them, and answers `409` and restores nothing when a library or function of the same name has other code. `Replace` replaces libraries of the same name, `Flush` deletes the existing ones first, and `Skip` leaves them alone. Not used with `SourceContainer` or `TargetContainer`. |
+| `Functions` | `Append` | Function libraries of a backup of all containers. `Append` adds them, and answers `409` and restores nothing when a library or function of the same name has other code. `Replace` replaces libraries of the same name, `Flush` deletes the existing ones first, and `Skip` leaves them alone. Not used with `SourceContainer` or `TargetContainer`. |
 
-A whole-node backup that holds more than one container can be restored into a `TargetContainer` only
+A backup of all containers that holds more than one container can be restored into a `TargetContainer` only
 with `SourceContainer` naming one of them; otherwise `400`.
 
 What a restore does:
@@ -454,7 +454,7 @@ them, and `rehydrate --mode Repair` adopts them. Files on a storage node that th
 
 | Field | Meaning |
 |---|---|
-| `Applicable` | `false` on a Memory-mode node, with every count `0` |
+| `Applicable` | `false` on a Memory-mode controller, with every count `0` |
 | `BackupCount`, `CompletedBackups` | Backups in any state, and completed ones |
 | `LastBackupUtc` | Completion time of the newest completed backup |
 | `ReferencedExtents` | Distinct extents referenced by at least one backup |
@@ -489,7 +489,7 @@ and `BackupId`, the backup name in `Reason`, and its bytes in `SizeBytes`:
 
 ## Memory mode
 
-A Memory-mode node keeps no extent files, so it has nothing to back up. Every backup route answers
+A Memory-mode controller keeps no extent files, so it has nothing to back up. Every backup route answers
 `409 NotSupportedInMode`:
 
 ```json

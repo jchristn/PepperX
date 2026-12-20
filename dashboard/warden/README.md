@@ -64,7 +64,7 @@ stops client traffic to a controller and moves no data; on Cluster it empties a 
 
 - A route the server does not answer (an older Warden, say) shows "Not available on this server yet" with the
   route and plan item, detected from Warden's 404 "No route matches" answer, rather than an error.
-- The sidebar is short: related pages are tabs inside one entry (Data, Tenants, Access, Activity, Storage, Node, System), each
+- The sidebar is short: related pages are tabs inside one entry (Data, Tenants, Access, Activity, Storage, Controller, System), each
   tab with its own URL (`/dashboard/access/users`), so back and bookmarks work. `src/warden/navigation.js` is the one
   table for the sidebar, the routes, the tabs, titles, and the tour; `ROUTES.md` lists the entries and tabs. Old page
   URLs (`/dashboard/users`) redirect to their tabs.
