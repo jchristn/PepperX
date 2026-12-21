@@ -143,7 +143,8 @@ def walkthrough(client: PepperXClient, container: str, mode: ServerMode) -> None
         detail(f"the snapshot still holds leaderboard version {held.version}")
     clone = container + "c"
     try:
-        made = client.clone_snapshot(container, "walkthrough", CloneCreateRequest(name=clone, wait=True))
+        client.clone_snapshot(container, "walkthrough", CloneCreateRequest(name=clone))
+        made = client.wait_for_clone(clone, poll_seconds=0.5, timeout_seconds=300)
         detail(f"cloned into '{clone}': {made.copied_objects} objects, {getattr(made.state, 'value', made.state)}")
         rolled = client.rollback_snapshot(container, "walkthrough")
         detail(f"rolled back: {rolled.keys_restored} restored, safety snapshot {rolled.safety_snapshot_name}")

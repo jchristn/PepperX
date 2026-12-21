@@ -2,20 +2,27 @@
 roll a container back; restore some keys; clone a snapshot or a live container; and manage snapshot schedules. See the
 Snapshots section of docs/REST_API.md.
 
-Snapshots need Durable mode: a node without a metadata database raises :class:`~pepperx.NotSupportedInModeError`.
-Reads return None and deletes False when the snapshot, schedule, or container does not exist.
+Snapshots work in Durable and Memory modes. Reads return None and deletes False when the snapshot, schedule, or
+container does not exist. Wait for a clone with ``wait_for_clone`` (the recommended way: a long copy outlasts the HTTP
+timeout of ``wait=True``). Rollback and restore answer 200 even when some keys failed: check ``succeeded`` or
+``failed`` on the result. A restore must name ``keys``, ``keys_base64``, or ``prefix``, or set ``all=True``.
 """
 
 from __future__ import annotations
 
+import asyncio
+import time
 from collections.abc import Iterable
 from typing import Any, Callable, TypeVar
 from urllib.parse import quote
 
+from .errors import CloneFailedError, CloneWaitTimeoutError, create_error
 from .keys import KeyLike, key_query
 from .models import (
+    ApiError,
     CloneCreateRequest,
     CloneRecord,
+    CloneState,
     ContainerLineage,
     ContainerSnapshotSpace,
     EnumerationResult,
@@ -91,6 +98,42 @@ def _send(method: str, path: str, body: dict[str, Any] | None = None) -> _Storag
     return _StorageRequest(method, path, "", body=body)
 
 
+_CLONE_TIMEOUT_SECONDS = 1800.0
+"""Default ``timeout_seconds`` of ``wait_for_clone``: 30 minutes."""
+
+
+def _check_wait(poll_seconds: float, timeout_seconds: float | None) -> float | None:
+    """Validate the wait arguments and return the deadline on the monotonic clock, or None for no limit."""
+    if not poll_seconds > 0:
+        raise ValueError("poll_seconds must be positive.")
+    if timeout_seconds is not None and not timeout_seconds >= 0:
+        raise ValueError("timeout_seconds must not be negative.")
+    return None if timeout_seconds is None else time.monotonic() + timeout_seconds
+
+
+def _clone_step(
+    container: str,
+    clone: CloneRecord | None,
+    deadline: float | None,
+    poll_seconds: float,
+    timeout_seconds: float | None,
+) -> float | None:
+    """Return the record's outcome: None when it is ready, else the seconds to sleep; raise when it failed, is
+    missing, or the time is up."""
+    if clone is None:
+        raise create_error(ApiError.NOT_FOUND, 404, f"Container '{container}' does not exist or is not a clone.")
+    if clone.state == CloneState.READY:
+        return None
+    if clone.state == CloneState.FAILED:
+        raise CloneFailedError.from_record(clone)
+    if deadline is None:
+        return poll_seconds
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise CloneWaitTimeoutError(container, clone, timeout_seconds or 0.0)
+    return min(poll_seconds, left)
+
+
 def _map(data: Any, build: Callable[[dict[str, Any]], T]) -> T | None:
     return None if data is None else build(data)
 
@@ -158,7 +201,8 @@ class SnapshotMethods:
         self, container: str, snapshot: str, request: SnapshotRollbackRequest | None = None
     ) -> SnapshotRollbackResult:
         """Make the container match the snapshot. With ``preserve_current`` (the default) a safety snapshot is taken
-        first, so the rollback can be undone by rolling back to it."""
+        first, so the rollback can be undone by rolling back to it. A 200 does not mean every key was rolled back:
+        check ``succeeded`` or ``failed``."""
         body = (request or SnapshotRollbackRequest()).to_wire()
         return SnapshotRollbackResult.from_wire(
             self._storage(_send("POST", _snapshot(container, snapshot, "/rollback"), body))
@@ -167,7 +211,10 @@ class SnapshotMethods:
     def restore_snapshot(
         self, container: str, snapshot: str, request: SnapshotRestoreRequest | None = None
     ) -> SnapshotRestoreResult:
-        """Restore some or all of a snapshot's current objects, into the container or into ``target_container``."""
+        """Restore some or all of a snapshot's current objects, into the container or into ``target_container``. The
+        request must name ``keys``, ``keys_base64``, or ``prefix``, or set ``all=True``; the server refuses (400) an
+        empty request, including the default None. To make the container match the snapshot, use
+        :meth:`rollback_snapshot`. A 200 does not mean every key was restored: check ``succeeded`` or ``failed``."""
         body = (request or SnapshotRestoreRequest()).to_wire()
         return SnapshotRestoreResult.from_wire(
             self._storage(_send("POST", _snapshot(container, snapshot, "/restore"), body))
@@ -175,18 +222,41 @@ class SnapshotMethods:
 
     def clone_snapshot(self, container: str, snapshot: str, request: CloneCreateRequest) -> CloneRecord:
         """Create a new container (``request.name``) as an independent full copy of the snapshot. Returns at once
-        with state ``COPYING``, or with ``wait`` once the copy finishes."""
+        with state ``COPYING``, or with ``wait`` once the copy finishes; prefer returning at once and calling
+        :meth:`wait_for_clone`. With ``wait``, a failed copy raises :class:`~pepperx.CloneFailedError` (409
+        ``CloneFailed``); delete the partial container."""
         return CloneRecord.from_wire(
             self._storage(_send("POST", _snapshot(container, snapshot, "/clone"), request.to_wire()))
         )
 
     def clone_container(self, container: str, request: CloneCreateRequest) -> CloneRecord:
-        """Create a new container (``request.name``) as an independent full copy of this container now."""
+        """Create a new container (``request.name``) as an independent full copy of this container now. Wait for the
+        copy with :meth:`wait_for_clone`. With ``wait``, a failed copy raises :class:`~pepperx.CloneFailedError`."""
         return CloneRecord.from_wire(self._storage(_send("POST", _container(container, "/clone"), request.to_wire())))
 
     def read_clone(self, container: str) -> CloneRecord | None:
         """Read the clone record of a container made by a clone, or None when it is not a clone."""
         return _map(self._storage(_get(_container(container, "/clone")), missing=True), CloneRecord.from_wire)
+
+    def wait_for_clone(
+        self, container: str, poll_seconds: float = 1.0, timeout_seconds: float | None = _CLONE_TIMEOUT_SECONDS
+    ) -> CloneRecord:
+        """Wait for a clone's copy to finish, reading :meth:`read_clone` (``GET .../clone``) every ``poll_seconds``
+        for up to ``timeout_seconds`` (default 30 minutes; None for no limit). This is the recommended way to wait:
+        create the clone without ``wait``, then call this. Returns the record once it is ``READY``.
+
+        Raises :class:`~pepperx.CloneFailedError` when the copy failed (``clone`` holds the record and its ``error``;
+        delete the partial container), :class:`~pepperx.CloneWaitTimeoutError` when it is still copying after the
+        timeout (the copy keeps running), and :class:`~pepperx.PepperXError` (``NOT_FOUND``, 404) when the container
+        does not exist or is not a clone."""
+        _segment(container, "container")
+        deadline = _check_wait(poll_seconds, timeout_seconds)
+        while True:
+            clone = self.read_clone(container)
+            delay = _clone_step(container, clone, deadline, poll_seconds, timeout_seconds)
+            if delay is None and clone is not None:
+                return clone
+            time.sleep(delay or poll_seconds)
 
     def read_snapshot_space(self, container: str) -> ContainerSnapshotSpace | None:
         """How a container's space divides among live data and its snapshots, or None when there is no container."""
@@ -311,6 +381,21 @@ class AsyncSnapshotMethods:
     async def read_clone(self, container: str) -> CloneRecord | None:
         """Read the clone record of a container made by a clone, or None."""
         return _map(await self._storage(_get(_container(container, "/clone")), missing=True), CloneRecord.from_wire)
+
+    async def wait_for_clone(
+        self, container: str, poll_seconds: float = 1.0, timeout_seconds: float | None = _CLONE_TIMEOUT_SECONDS
+    ) -> CloneRecord:
+        """Wait for a clone's copy to finish; see :meth:`SnapshotMethods.wait_for_clone`. Raises
+        :class:`~pepperx.CloneFailedError`, :class:`~pepperx.CloneWaitTimeoutError`, or
+        :class:`~pepperx.PepperXError` (``NOT_FOUND``) as it does."""
+        _segment(container, "container")
+        deadline = _check_wait(poll_seconds, timeout_seconds)
+        while True:
+            clone = await self.read_clone(container)
+            delay = _clone_step(container, clone, deadline, poll_seconds, timeout_seconds)
+            if delay is None and clone is not None:
+                return clone
+            await asyncio.sleep(delay or poll_seconds)
 
     async def read_snapshot_space(self, container: str) -> ContainerSnapshotSpace | None:
         """How a container's space divides among live data and its snapshots, or None."""

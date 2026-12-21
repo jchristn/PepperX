@@ -9,6 +9,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import {
+  CloneFailedError,
+  CloneWaitTimeoutError,
   PepperXClient,
   PepperXError,
   PepperXWebsocketClient,
@@ -21,7 +23,7 @@ import {
   snapshotScheduleToWire,
 } from '../src/index.js';
 import type { WebSocketLike } from '../src/index.js';
-import { toStatistics } from '../src/mappers.js';
+import { toObjectEvent, toStatistics } from '../src/mappers.js';
 
 interface Call {
   Name: string;
@@ -184,6 +186,8 @@ describe('snapshot calls', () => {
     expect(snapshotQueryToString({ skip: 0, includeVersions: false })).toBe('maxResults=100');
     expect(snapshotRollbackToWire()).toEqual({ PreserveCurrent: true });
     expect(snapshotRestoreToWire()).toEqual({ Overwrite: true });
+    expect(snapshotRestoreToWire({ all: true })).toEqual({ Overwrite: true, All: true });
+    expect(snapshotRestoreToWire({ all: false, prefix: 'a/' })).toEqual({ Overwrite: true, Prefix: 'a/' });
     expect(cloneCreateToWire({ name: 'c' })).toEqual({ Name: 'c', KeepSnapshot: false, Wait: false });
     expect(snapshotScheduleToWire({ cron: '@daily' })).toEqual({ Cron: '@daily', Enabled: true });
   });
@@ -262,5 +266,100 @@ describe('snapshot errors and statistics', () => {
     });
     expect(toStatistics({}).containerSnapshots).toBeNull();
     expect(toStatistics({ ContainerSnapshots: { Applicable: false } }).containerSnapshots?.applicable).toBe(false);
+  });
+});
+
+describe('waiting for a clone', () => {
+  const clone = (state: string, error: string | null = null) => ({ ...FIXTURE.Records.CloneRecord, State: state, Error: error });
+
+  it('polls through Copying and resolves with the record once Ready', async () => {
+    const states = ['Copying', 'Copying', 'Ready'];
+    const captured: Captured[] = [];
+    const client = restClient(captured, () => json(clone(states[Math.min(captured.length - 1, 2)])));
+    const record = await client.waitForClone('reports-dev', { pollMs: 5, timeoutMs: 30_000 });
+    expect(record).toMatchObject({ state: 'Ready', containerName: 'reports-dev', percentComplete: 42.5 });
+    expect(captured.map((r) => `${r.method} ${r.path}`)).toEqual(Array(3).fill('GET /v1.0/containers/reports-dev/clone'));
+  });
+
+  it('throws CloneFailedError with the record when the copy failed', async () => {
+    const captured: Captured[] = [];
+    const client = restClient(captured, () => json(captured.length === 1 ? clone('Copying') : clone('Failed', 'Disk full')));
+    const thrown = await client.waitForClone('reports-dev', { pollMs: 5 }).catch((e) => e);
+    expect(thrown).toBeInstanceOf(CloneFailedError);
+    expect(thrown).toBeInstanceOf(PepperXError);
+    expect(thrown).toMatchObject({ errorType: 'CloneFailed', cloneError: 'Disk full', clone: { state: 'Failed' } });
+    expect(thrown.message).toMatch(/Disk full.*delete it/);
+    expect(captured).toHaveLength(2);
+  });
+
+  it('throws CloneWaitTimeoutError naming the container and last state', async () => {
+    const captured: Captured[] = [];
+    const client = restClient(captured, () => json(clone('Copying')));
+    const thrown = await client.waitForClone('reports-dev', { pollMs: 10, timeoutMs: 60 }).catch((e) => e);
+    expect(thrown).toBeInstanceOf(CloneWaitTimeoutError);
+    expect(thrown).toMatchObject({ container: 'reports-dev', timeoutMs: 60, clone: { state: 'Copying' } });
+    expect(thrown.message).toMatch(/reports-dev.*Copying/);
+    expect(captured.length).toBeGreaterThan(1);
+    await expect(client.waitForClone('reports-dev', { pollMs: 0 })).rejects.toBeInstanceOf(RangeError);
+  });
+
+  it('throws NotFound when the container is missing or not a clone', async () => {
+    const client = restClient([], () => json({ Error: 'NotFound', Message: 'No such container.', StatusCode: 404 }, 404));
+    await expect(client.waitForClone('nope', { pollMs: 5 })).rejects.toMatchObject({ errorType: 'NotFound', statusCode: 404 });
+  });
+
+  it('a CloneFailed error carries the clone record from its Context', async () => {
+    const error = { Error: 'CloneFailed', Message: 'The copy failed.', StatusCode: 409, Context: { Clone: clone('Failed', 'Disk full') } };
+    const client = restClient([], () => json(error, 409));
+    const thrown = await client.cloneSnapshot('reports', 'before-migration', { name: 'reports-dev', wait: true }).catch((e) => e);
+    expect(thrown).toBeInstanceOf(CloneFailedError);
+    expect(thrown).toMatchObject({ statusCode: 409, cloneError: 'Disk full', clone: { containerName: 'reports-dev' } });
+    const bare = createPepperXError('CloneFailed', 409, 'x', JSON.stringify({ Error: 'CloneFailed' }));
+    expect(bare).toBeInstanceOf(CloneFailedError);
+    expect((bare as CloneFailedError).clone).toBeNull();
+  });
+});
+
+describe('snapshot and clone events', () => {
+  it('parses a snapshot event with its SnapshotId and Reason', () => {
+    const event = toObjectEvent({
+      EventType: 'SnapshotCreated',
+      ContainerName: 'reports',
+      Key: 'snp_a',
+      SnapshotId: 'snp_a',
+      Reason: 'before-migration',
+      SizeBytes: 203,
+    });
+    expect(event).toMatchObject({ eventType: 'SnapshotCreated', snapshotId: 'snp_a', reason: 'before-migration', sizeBytes: 203 });
+    expect(toObjectEvent({ EventType: 'Written', Key: 'k' })).toMatchObject({ snapshotId: null, reason: null });
+  });
+
+  it('delivers an event of an unknown type as its string', async () => {
+    const received: any[] = [];
+    let socketRef: { emit: (data: unknown) => void } | null = null;
+    class PushSocket implements WebSocketLike {
+      private readonly listeners = new Map<string, (event: any) => void>();
+      constructor() {
+        socketRef = { emit: (data) => this.listeners.get('message')?.({ data: JSON.stringify(data) }) };
+        queueMicrotask(() => this.listeners.get('open')?.({}));
+      }
+      addEventListener(type: string, listener: (event: any) => void): void {
+        this.listeners.set(type, listener);
+      }
+      send(): void {}
+      close(): void {
+        this.listeners.get('close')?.({});
+      }
+    }
+    const client = new PepperXWebsocketClient('ws://test/', { WebSocketImpl: PushSocket });
+    await client.connect();
+    client.onNotification((n) => received.push(n));
+    for (const type of ['EventFromTheFuture', 'CloneFailed']) {
+      socketRef!.emit({ Type: 'Notification', SubscriptionId: 'sub_1', Event: { EventId: `evt_${type}`, EventType: type, SnapshotId: 'snp_a' } });
+    }
+    expect(received.map((n) => [n.event.eventType, n.event.eventId])).toEqual([
+      ['EventFromTheFuture', 'evt_EventFromTheFuture'],
+      ['CloneFailed', 'evt_CloneFailed'],
+    ]);
   });
 });

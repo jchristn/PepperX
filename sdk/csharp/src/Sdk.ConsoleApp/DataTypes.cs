@@ -201,12 +201,6 @@ namespace PepperX.Sdk.ConsoleApp
         private static async Task SnapshotsAsync(PepperXRestClient client, string c, ServerModeEnum mode, CancellationToken token)
         {
             Step("Snapshots and clones");
-            if (mode == ServerModeEnum.Memory)
-            {
-                Console.WriteLine("  skipped: snapshots apply to Durable mode only");
-                return;
-            }
-
             Snapshot snapshot = await client.CreateSnapshotAsync(c, new SnapshotCreateRequest { Name = "walkthrough" }, token).ConfigureAwait(false);
             Console.WriteLine("  snapshot " + snapshot.Id + " " + snapshot.State + ", " + snapshot.ObjectCount + " objects, writers waited " + snapshot.CaptureStallMs.ToString("F1") + " ms");
             await client.ExecuteCommandAsync(c, "leaderboard", "DEL").ConfigureAwait(false);
@@ -214,7 +208,8 @@ namespace PepperX.Sdk.ConsoleApp
             Console.WriteLine("  rolled back: " + rolled.KeysRestored + " restored, " + rolled.KeysDeleted + " deleted; safety snapshot " + rolled.SafetySnapshotName);
             List<SortedSetEntry> top = await client.SortedSetRangeAsync(c, "leaderboard", 0, 0, true, token).ConfigureAwait(false);
             Console.WriteLine("  leaderboard leader after the rollback: " + top[0].Member);
-            CloneRecord clone = await client.CloneSnapshotAsync(c, "walkthrough", new CloneCreateRequest { Name = c + "clone", Wait = true }, token).ConfigureAwait(false);
+            await client.CloneSnapshotAsync(c, "walkthrough", new CloneCreateRequest { Name = c + "clone" }, token).ConfigureAwait(false);
+            CloneRecord clone = await client.WaitForCloneAsync(c + "clone", TimeSpan.FromMilliseconds(500), TimeSpan.FromMinutes(5), token).ConfigureAwait(false);
             Console.WriteLine("  clone " + clone.ContainerName + " " + clone.State + ", " + clone.CopiedObjects + " objects copied");
             await client.DeleteSnapshotAsync(c, "walkthrough", token).ConfigureAwait(false);
             if (rolled.SafetySnapshotId != null) await client.DeleteSnapshotByIdAsync(rolled.SafetySnapshotId, token).ConfigureAwait(false);

@@ -151,7 +151,7 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal("v1", await ReadAsync(h, adminA, "/v1.0/containers/orders/snapshots/first/object?key=k", ct).ConfigureAwait(false), "objects are still read");
                 await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/rollback", adminA, "{}", 404, ct).ConfigureAwait(false);
                 await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/restore", adminA, "{}", 400, ct).ConfigureAwait(false);
-                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/restore", adminA, "{\"TargetContainer\":\"orders-restored\"}", 200, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/restore", adminA, "{\"TargetContainer\":\"orders-restored\",\"All\":true}", 200, ct).ConfigureAwait(false);
                 Check.Equal("v1", await ReadAsync(h, adminA, "/v1.0/containers/orders-restored/object?key=k", ct).ConfigureAwait(false), "restored into a new container of the tenant");
                 Check.True(await h.Server.Namespace!.ResolveAsync(a.Id, "orders-restored", ct).ConfigureAwait(false) != null, "the restore target is in A's namespace");
                 string backups = (await RawAsync(h, HttpMethod.Get, "/v1.0/backups", adminA, null, ct).ConfigureAwait(false)).Body;

@@ -92,7 +92,7 @@ namespace PepperX.Server.Api.S3
 
         private SnapshotService RequireSnapshots()
         {
-            return Snapshots ?? throw new PepperX.Core.Exceptions.NotSupportedInModeException(ServerModeEnum.Memory, "Snapshots are not available on this node.");
+            return Snapshots ?? throw new PepperX.Core.Exceptions.PepperXException(ApiErrorEnum.NotSupportedInMode, 409, "Snapshots are not available on this node.");
         }
 
         private async Task<(Snapshot Snapshot, BackupObjectRecord Record)> SnapshotRecordAsync(S3Context ctx, string snapshotName)

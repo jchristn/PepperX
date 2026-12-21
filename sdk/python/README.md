@@ -612,15 +612,16 @@ The WebSocket client offers the same calls (without `run_async`).
 
 ## Snapshots and clones
 
-A snapshot is a read-only view of one container at one instant. Taking one copies no payload: it holds every
-object, noncurrent version, and delete marker by reference, and writers wait at most `Snapshots.MaxCaptureStallMs`
-while the instant is fixed. A snapshot is addressed by its name or its `snp_` identifier under the container it was
-taken of, and it outlives the container. Snapshots are a Durable-mode feature; a node without a metadata database
-raises `NotSupportedInModeError`.
+A snapshot is a read-only view of one container at one instant: every object, noncurrent version, and delete marker.
+Snapshots work in Durable and Memory modes. On a Durable node taking one copies no payload (it holds objects by
+reference), and writers wait at most `Snapshots.MaxCaptureStallMs` while the instant is fixed. A snapshot is addressed
+by its name or its `snp_` identifier under the container it was taken of, and it outlives the container.
 
 ```python
 from pepperx import (
     CloneCreateRequest,
+    CloneFailedError,
+    CloneWaitTimeoutError,
     SnapshotCreateRequest,
     SnapshotListRequest,
     SnapshotObjectListRequest,
@@ -640,14 +641,22 @@ record = client.read_snapshot_object_metadata("app", "before-migration", "2026/a
 # Put the container back as it was; a safety snapshot is taken first, so this can be undone.
 result = client.rollback_snapshot("app", "before-migration")
 print(result.keys_restored, result.keys_deleted, result.safety_snapshot_name)
+if not result.succeeded:                              # 200 even when some keys failed
+    print(result.failed, "keys failed:", result.warnings)
 
-# Restore some keys into another container (created when missing).
+# Restore some keys into another container (created when missing). Name keys, keys_base64, or prefix, or all=True.
 client.restore_snapshot("app", "before-migration", SnapshotRestoreRequest(keys=["2026/a.txt"], target_container="app-restored"))
 
 # Clone a snapshot, or the container as it is now. Without wait the call returns at once with state COPYING.
-client.clone_snapshot("app", "before-migration", CloneCreateRequest(name="app-copy", wait=True))
+client.clone_snapshot("app", "before-migration", CloneCreateRequest(name="app-copy"))
 started = client.clone_container("app", CloneCreateRequest(name="app-dev"))
-print(client.read_clone("app-dev").state, client.read_lineage("app").clones)
+try:
+    clone = client.wait_for_clone("app-dev", poll_seconds=1.0, timeout_seconds=1800)
+    print(clone.state, clone.percent_complete, client.read_lineage("app").clones)
+except CloneFailedError as failed:
+    print("copy failed:", failed.clone_error)        # delete the partial container
+except CloneWaitTimeoutError as waiting:
+    print(waiting)                                    # the copy keeps running on the server
 
 print(client.read_snapshot_space("app").snapshot_exclusive_bytes)
 
@@ -660,8 +669,28 @@ client.delete_snapshot("app", "before-migration")    # False when there was none
 
 Reads return `None` and deletes return `False` when the snapshot, schedule, or container does not exist. The
 snapshot errors have their own codes: `ApiError.SNAPSHOT_NOT_FOUND`, `SNAPSHOT_NOT_READY`, `SNAPSHOT_LIMIT_REACHED`,
-`SNAPSHOTS_DISABLED`, and `CLONE_IN_PROGRESS` (deleting a snapshot a clone still copies from). `statistics()` reports
-the node's totals in `container_snapshots`.
+`SNAPSHOTS_DISABLED`, `CLONE_IN_PROGRESS` (deleting a snapshot a clone still copies from), `CLONE_FAILED` (409),
+`CAPTURE_TIMEOUT` (503 with `Retry-After`: writers did not pause within `Snapshots.MaxCaptureStallMs`; retry), and
+`CLUSTER_UPGRADE_REQUIRED` (409: an older node refuses the operation). `statistics()` reports the node's totals in
+`container_snapshots`.
+
+`wait_for_clone` is the recommended way to wait for a clone: it polls `read_clone` (every `poll_seconds`, default
+1.0, for up to `timeout_seconds`, default 1800; None for no limit) and returns the record once it is `READY`. It raises
+`CloneFailedError` (`clone` holds the record and `clone_error` the reason; delete the partial container) when the copy
+failed, `CloneWaitTimeoutError` (a `TimeoutError` with `container` and the last `clone`) when the time is up (the copy
+keeps running), and a `NOT_FOUND` `PepperXError` when the container is not a clone. `wait=True` is bounded by the HTTP
+timeout; a failed copy then answers 409 `CloneFailed`, raised as `CloneFailedError` with the record from the error's
+`Context`. Clone records carry `percent_complete` (0 to 100).
+
+Rollback and restore return even when some keys failed: check `succeeded` (True only when `failed` is 0). A restore
+must name `keys`, `keys_base64`, or `prefix`, or set `all=True`; the server refuses an empty request (including the
+default None) with 400. To make the container match the snapshot, roll back instead.
+
+Subscriptions can name `ObjectEventType.SNAPSHOT_CREATED`, `SNAPSHOT_DELETED`, `SNAPSHOT_ROLLED_BACK`,
+`CLONE_CREATED`, `CLONE_READY`, and `CLONE_FAILED`. These events set `snapshot_id` (also in `key`, for older clients)
+and the snapshot's name in `reason`; on a clone event `container_name` is the clone. `size_bytes` is the snapshot's
+total bytes on `SNAPSHOT_CREATED` and the bytes copied on `CLONE_READY` and `CLONE_FAILED`. An event type the SDK does
+not know is kept as its string; it is never dropped.
 
 The async client offers the same calls. The WebSocket client has `create_snapshot`, `list_snapshots` (with
 `container` None for every container's), `read_snapshot`, `list_snapshot_objects`, and `read_snapshot_object`.

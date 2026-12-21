@@ -162,8 +162,9 @@ OK
 OK
 ```
 
-**5. Clone the snapshot into a new container.** With `Wait` the answer comes once the copy is finished (`201`);
-without it the answer is `202` at once, with `State` `Copying`.
+**5. Clone the snapshot into a new container.** With `Wait` the answer comes once the copy is `Ready` (`201`), or is
+`409 CloneFailed` when the copy failed; without it the answer is `202` at once, with `State` `Copying`, and you poll
+`GET /v1.0/containers/reports-dev/clone` (or use the SDK's `WaitForCloneAsync` / `waitForClone` / `wait_for_clone`).
 
 ```bash
 curl -X POST http://localhost:8000/v1.0/containers/reports/snapshots/before-migration/clone \
@@ -218,10 +219,13 @@ curl -X POST http://localhost:8000/v1.0/containers/reports/snapshots/before-migr
   "KeysUnchanged": 0,
   "ExpiredSkipped": 0,
   "Failed": 0,
+  "Succeeded": true,
   "Warnings": [],
   "DurationMs": 21.7
 }
 ```
+
+The answer is `200` even when some keys could not be rolled back, so check `Succeeded` (or `Failed`).
 
 `2026/a.txt` is `hello` again, `2026/b.txt` is back, and `2026/c.txt` is gone. To undo the rollback, roll back to the
 safety snapshot (here without taking another one):
@@ -306,8 +310,9 @@ in the `pepperx_container_snapshot_capture_stall` histogram. Reads never wait.
 **When the fence is not taken in time.** If writes in flight have not finished within `Snapshots.MaxCaptureStallMs`, the
 capture gives up the fence (writers continue) and starts again after a short pause. It also starts again when
 PostgreSQL reports a serialization failure, deadlock, or foreign-key conflict. After `Snapshots.CaptureAttempts`
-attempts (default 3) it fails: the request answers `409 Conflict` saying that writers did not finish in time, the
-snapshot is marked `Failed`, and it leaves no references behind. A container under constant heavy writes may need a
+attempts (default 3) it fails: the request answers `503 CaptureTimeout` with a `Retry-After` header, saying that
+writers did not pause in time and to try again or raise `Snapshots.MaxCaptureStallMs`; the snapshot is marked `Failed`,
+and it leaves no references behind. A retry with the same name works: a `Failed` snapshot gives its name up. A container under constant heavy writes may need a
 higher limit or a quieter time for its schedule.
 
 The copy in step 4 runs against a fixed view of the data and takes as long as the metadata needs; only the fence holds
@@ -397,7 +402,8 @@ listing, and reading snapshots, so an agent cannot destroy data through them.
 4. `SnapshotRolledBack` is published.
 
 The result counts `KeysRestored`, `KeysDeleted`, `KeysUnchanged`, `ExpiredSkipped`, and `Failed`, with up to 100
-`Warnings` naming keys that failed. A key that fails does not stop the others.
+`Warnings` naming keys that failed, and `Succeeded` (true when `Failed` is 0). A key that fails does not stop the
+others, and the answer is `200` either way: check `Succeeded`.
 
 **Versioned containers.** Rollback works through ordinary writes and deletes, so in a versioned container each restore
 adds a new current version and each delete adds a delete marker. The container's history is kept: what the rollback
@@ -423,11 +429,14 @@ anything else.
 |---|---|
 | `Keys` | Only these keys |
 | `KeysBase64` | Only these keys, base64-encoded, for keys that are not UTF-8. `Keys` and `KeysBase64` together name at most 1000 keys per call |
-| `Prefix` | Only keys with this prefix. Ignored when `Keys` or `KeysBase64` is given |
+| `Prefix` | Only keys with this prefix (not empty). Ignored when `Keys` or `KeysBase64` is given |
+| `All` | `true` restores every current object. Required when none of the three above is given |
 | `TargetContainer` | Restore into this container, created when it does not exist. Default: the container in the path |
 | `Overwrite` | Default `true`. `false` skips keys that exist in the target |
 
-With none of `Keys`, `KeysBase64`, and `Prefix`, every current object is restored. Restoring into the container the
+A restore must name `Keys`, `KeysBase64`, or `Prefix`, or set `All`; with none of them it is `400 BadRequest`, so an
+empty request cannot overwrite a container by accident. A restore never deletes keys the snapshot does not hold; to
+make the container match the snapshot, roll back instead. The result carries `Succeeded` as rollback's does. Restoring into the container the
 snapshot was taken of skips keys that are unchanged since the snapshot and shares the snapshot's files; restoring into
 another container copies the payloads into files of that container. Keys whose expiry has passed are counted in
 `ExpiredSkipped`, named keys the snapshot does not hold in `NotFound`.
@@ -454,8 +463,12 @@ A clone is a new container filled from one instant of another.
 | Field | Notes |
 |---|---|
 | `Name` | Required. The new container. A container with that name must not exist |
-| `KeepSnapshot` | Clones of a live container only: keep the implicit snapshot. Default `false` |
-| `Wait` | Default `false`: answer `202` at once with the clone record in state `Copying`. `true`: answer `201` once the copy finishes |
+| `KeepSnapshot` | Clones of a live container only: keep the implicit snapshot. Default `false`. Ignored for a clone of a named snapshot |
+| `Wait` | Default `false`: answer `202` at once with the clone record in state `Copying`. `true`: answer `201` once the copy is `Ready`, or `409 CloneFailed` (the record in `Context.Clone`) when it failed |
+
+Polling `GET /v1.0/containers/{clone}/clone` is the main way to wait; each SDK wraps it in a helper that returns the
+record when `Ready` and throws on `Failed` or a timeout. `Wait: true` is bounded by the client's timeout; a client that
+gives up leaves the copy running, and a retry of the clone answers `409 Conflict` because the container exists.
 
 **What is copied.** Every current object of the snapshot, with its labels, tags, attributes, and absolute expiry (keys
 already past it are left out). A string keeps its metadata object; in Durable mode a structured value does not, as in a
@@ -476,15 +489,16 @@ copying from cannot be deleted (`409 CloneInProgress`), and maintenance does not
 ends.
 
 **Status and lineage.** `GET /v1.0/containers/{clone}/clone` returns the clone record: source container and snapshot,
-`State` (`Copying`, `Ready`, or `Failed`), `TotalObjects`, `CopiedObjects`, `CopiedBytes`, `FailedObjects`, and
-`Error`. The record is updated every few seconds while the copy runs. `GET /v1.0/containers/{c}/lineage` returns what
+`State` (`Copying`, `Ready`, or `Failed`), `TotalObjects`, `CopiedObjects`, `CopiedBytes`, `FailedObjects`,
+`PercentComplete`, and `Error`. The record is updated every few seconds while the copy runs. `GET /v1.0/containers/{c}/lineage` returns what
 a container was cloned from (`ClonedFrom`) and the clones made from it (`Clones`, newest first). A clone with keys that
-could not be copied ends `Failed`, with the count in `FailedObjects` and the reasons in the node log. A copy whose
+could not be copied ends `Failed`, with the count in `FailedObjects` and up to five of the keys, with their reasons,
+in `Error`. A copy whose
 controller stopped is marked `Failed` after `Snapshots.StaleJobSeconds`; delete the container and clone again.
 
 **Independence.** The clone shares no file with its source. Deleting the source, its snapshot, or the clone, or
 rebuilding the database, never affects the other. `CloneCreated` is published when the clone is created and
-`CloneReady` when its copy finishes.
+`CloneReady` when its copy finishes, or `CloneFailed` when it ends `Failed`.
 
 ---
 
@@ -509,9 +523,9 @@ restored objects. Vector sets need nothing: a clone's sets build their graphs on
 ## Schedules, keep rules, and expiry
 
 **Expiry.** A snapshot taken with `RetentionDays` (1 to 36500) or `ExpiresUtc` (a future time; not both) is deleted by
-maintenance once that time passes. Without either it is kept until deleted.
+maintenance once that time passes. Without either, or with `RetentionDays: 0` (as for backups), it is kept until deleted.
 
-**Schedules.** `PUT /v1.0/containers/{c}/snapshot-schedules/{name}` creates or replaces a schedule:
+**Schedules.** `PUT /v1.0/containers/{c}/snapshot-schedules/{name}` creates (`201`) or replaces (`200`) a schedule:
 
 ```bash
 curl -X PUT http://localhost:8000/v1.0/containers/reports/snapshot-schedules/nightly \
@@ -521,14 +535,14 @@ curl -X PUT http://localhost:8000/v1.0/containers/reports/snapshot-schedules/nig
 | Field | Notes |
 |---|---|
 | `Cron` | Required. Five UTC fields (minute, hour, day of month, month, day of week) or `@hourly`, `@daily`, `@weekly`, `@monthly` |
-| `KeepLast` | Keep the newest N snapshots the schedule took |
+| `KeepLast` | Keep the newest N snapshots the schedule took (1 to 10000; `0` is refused, because it would delete every snapshot as it is taken) |
 | `KeepHourly`, `KeepDaily`, `KeepWeekly` | Keep the newest snapshot of each of the last N hours, days, and ISO weeks that have one |
 | `Enabled` | Default `true` |
 
 Schedule names are 1 to 64 letters, digits, `.`, `_`, or `-`. Each run takes a `Scheduled` snapshot named
 `<schedule>-<yyyyMMdd-HHmmss>` and then applies the keep rules to that schedule's snapshots only. The rules combine: a
 snapshot any rule keeps is kept, and the rest of the schedule's snapshots are deleted. With no keep rule, every snapshot
-the schedule takes stays until its own expiry or deletion. A manual snapshot is never pruned by a schedule. A run that
+the schedule takes stays until its own expiry or deletion; leave the rules out to keep everything. A manual snapshot is never pruned by a schedule. A run that
 fails records `LastError` on the schedule (`GET .../snapshot-schedules/{name}`), and the next run comes at the next
 cron time. Runs missed while no controller was running are taken as one run, at the next maintenance pass. Deleting a schedule leaves the snapshots it took.
 
@@ -546,14 +560,17 @@ not run, but expiry still does.
 
 | Limit | Value |
 |---|---|
-| Snapshot name | 1 to 128 letters, digits, `.`, `_`, or `-`, starting with a letter or digit; unique per container |
+| Snapshot name | 1 to 128 letters, digits, `.`, `_`, or `-`, starting with a letter or digit; unique per container and case-sensitive. A name is looked up in the current container first; a snapshot of an earlier container of the same name is found by name only when the current one has none of that name, and otherwise by its `snp_` identifier |
 | Manual and scheduled snapshots per container | `Snapshots.MaxPerContainer` (`409 SnapshotLimitReached` beyond it). Implicit and safety snapshots are not counted |
 | Keys per restore call | 1000 (`Keys` and `KeysBase64` together) |
 | A page of a list | 100 by default, 1000 at most |
 | Container names in a node-wide list filter | 1000 |
 | Warnings in a rollback or restore result | 100 |
 
-The settings live in the `Snapshots` section of the settings file. Each can be changed on a running
+The settings live in the `Snapshots` section of the settings file. (The statistics section named `Snapshots` in
+`GET /v1.0/admin/stats` and `pepperx_stats` is a different thing: the structured-value snapshot writer. Container
+snapshot statistics are in `ContainerSnapshots`.) The environment variables use the plural section name,
+`PEPPERX_SNAPSHOTS_`, as `PEPPERX_NOTIFICATIONS_` does. Each can be changed on a running
 controller through `PUT /v1.0/admin/settings` ([REST_API.md](REST_API.md#put-v10adminsettings)) and overridden with an
 environment variable; a value outside its range is clamped to it.
 
@@ -650,9 +667,9 @@ names rewritten in both directions.
 ## Events, telemetry, and alerts
 
 **Events.** WebSocket subscribers receive `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`,
-and `CloneReady`. In each, `ContainerName` is the container (for clone events, the clone), `SnapshotId` and `Key` are
+`CloneReady`, and `CloneFailed`. In each, `ContainerName` is the container (for clone events, the clone), `SnapshotId` and `Key` are
 the snapshot's identifier, `Reason` is its name, and `SizeBytes` is the snapshot's `TotalBytes` on `SnapshotCreated` and
-the bytes copied on `CloneReady`. A rollback or restore also raises the usual `Written` and `Deleted` events for each key it
+the bytes copied on `CloneReady` and `CloneFailed`. The three SDKs name all six event types and expose `SnapshotId`. A rollback or restore also raises the usual `Written` and `Deleted` events for each key it
 changes. See [WEBSOCKETS_API.md](WEBSOCKETS_API.md#notification-messages).
 
 **Metrics and traces.** Captures, rollbacks, restores, clones, schedule runs, and deletes are counted by outcome, with
@@ -673,11 +690,11 @@ instruments are listed in [TELEMETRY.md](TELEMETRY.md#data-types-memory-mode-sna
 Upgrade every controller before taking snapshots. The capture fence works only if every writer takes it, and a
 controller from before 0.6.0 does not. So a controller refuses to take a snapshot, a safety snapshot, or the implicit
 snapshot of a live clone while the `nodes` table shows a live peer (one that sent a heartbeat within
-`Cluster.NodeDeadAfterSeconds`) on an older version. The request answers `409 Conflict`:
+`Cluster.NodeDeadAfterSeconds`) on an older version. The request answers `409 ClusterUpgradeRequired`:
 
 ```json
 {
-  "Error": "Conflict",
+  "Error": "ClusterUpgradeRequired",
   "Message": "Node 'nod_...' runs PepperX 0.5.0, older than 0.6.0; upgrade every node before taking a snapshot.",
   "StatusCode": 409
 }
@@ -693,14 +710,18 @@ Schema migration 20 adds the snapshot tables; it is additive, and is applied by 
 
 | `Error` | HTTP | Meaning |
 |---|---|---|
-| `SnapshotNotFound` | 404 | The container has no snapshot with that name or identifier |
-| `SnapshotNotReady` | 409 | The snapshot is not `Ready` |
+| `SnapshotNotFound` | 404 | The container has no snapshot with that name or identifier, or no snapshot has that identifier |
+| `SnapshotNotReady` | 409 | The snapshot is not `Ready`: wait for a capture, or delete a `Failed` snapshot and take another |
 | `SnapshotLimitReached` | 409 | The container already keeps `Snapshots.MaxPerContainer` manual and scheduled snapshots; delete one or raise the limit |
-| `SnapshotsDisabled` | 409 | `Snapshots.Enabled` is false |
+| `SnapshotsDisabled` | 409 | `Snapshots.Enabled` is false; turn it on with `PUT /v1.0/admin/settings` `SnapshotsEnabled` |
 | `CloneInProgress` | 409 | A clone is still copying from the snapshot being deleted |
-| `Conflict` | 409 | The name is taken; a container with the clone's name exists; writers did not finish within `Snapshots.MaxCaptureStallMs` after `Snapshots.CaptureAttempts` tries; or a live peer runs an older version |
+| `CloneFailed` | 409 | A clone with `Wait: true` ended `Failed`; `Context.Clone` holds the record. Delete the partial container and clone again |
+| `ClusterUpgradeRequired` | 409 | A live peer runs an older version; upgrade every node |
+| `CaptureTimeout` | 503 | Writers did not pause within `Snapshots.MaxCaptureStallMs` after `Snapshots.CaptureAttempts` tries; retry after `Retry-After`, or raise the setting |
+| `Conflict` | 409 | The name is taken by a snapshot that is not `Failed`, or a container with the clone's name exists |
+| `NotFound` | 404 | The snapshot does not hold the key (or it has expired), or the container is not a clone |
 | `InsufficientStorage` | 507 | Memory mode: the copies do not fit in `MaxMemoryBytes` |
-| `BadRequest` | 400 | A bad name, expiry, cron, keep rule, or page; more than 1000 keys; or a rollback to a snapshot of an earlier container with the same name |
+| `BadRequest` | 400 | A bad name, expiry, cron, keep rule, or page; more than 1000 keys; a restore with no selector; or a rollback to a snapshot of an earlier container with the same name |
 
 S3 and RESP report the same conditions in their own terms ([S3_API.md](S3_API.md#snapshots),
 [RESP_API.md](RESP_API.md#reading-a-snapshot-pepperxsnapshotselect)).

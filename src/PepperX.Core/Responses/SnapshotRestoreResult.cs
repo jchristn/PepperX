@@ -51,6 +51,12 @@ namespace PepperX.Core.Responses
         public long Failed { get; set; } = 0;
 
         /// <summary>
+        /// True when every key was handled (<see cref="Failed"/> is 0). The response is 200 even when some keys failed, so
+        /// check this (or <see cref="Failed"/>) rather than the status code.
+        /// </summary>
+        public bool Succeeded => Failed == 0;
+
+        /// <summary>
         /// Up to 100 warnings.
         /// </summary>
         public List<string> Warnings

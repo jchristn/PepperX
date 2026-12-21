@@ -244,7 +244,7 @@ PEPPERX.SNAPSHOT.SELECT NONE
 
 Makes the connection read one snapshot of a container, read-only, instead of live
 data. `<snapshot>` is the snapshot's name or its identifier (`snp_...`). `NONE` (any case) returns to live data.
-Snapshots are taken over REST (`POST /v1.0/containers/{container}/snapshots`) and exist in Durable mode only.
+Snapshots are taken over REST (`POST /v1.0/containers/{container}/snapshots`) and work in Durable and Memory modes (a Memory-mode snapshot is lost on restart).
 
 ```
 127.0.0.1:6379> PEPPERX.SNAPSHOT.SELECT orders nightly-2026-12-19

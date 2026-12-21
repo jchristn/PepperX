@@ -10,7 +10,7 @@ namespace PepperX.Core.Responses
         #region Public-Members
 
         /// <summary>
-        /// False where snapshots are not available (Memory mode, or disabled); every count is then 0.
+        /// False where snapshots are not available (a node with no metadata database); every count is then 0. Snapshots work in Durable and Memory modes.
         /// </summary>
         public bool Applicable { get; set; } = true;
 

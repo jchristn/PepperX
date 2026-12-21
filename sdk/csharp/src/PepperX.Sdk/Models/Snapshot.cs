@@ -3,9 +3,10 @@ namespace PepperX.Sdk.Models
     using System;
 
     /// <summary>
-    /// A read-only view of a container at one instant. It holds every object, noncurrent version, and delete marker of
-    /// the container by reference, so taking one copies no payload. A snapshot outlives its container. Durable mode
-    /// only.
+    /// A read-only view of a container at one instant: every object, noncurrent version, and delete marker of the
+    /// container. In Durable mode it holds them by reference, so taking one copies no payload; in Memory mode structured
+    /// values are copied and count against <c>MaxMemoryBytes</c>, and the snapshot is lost when the node restarts. A
+    /// snapshot outlives its container. Snapshots work in Durable and Memory modes.
     /// </summary>
     public class Snapshot
     {
