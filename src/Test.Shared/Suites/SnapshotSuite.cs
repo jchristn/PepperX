@@ -896,7 +896,7 @@ namespace Test.Shared.Suites
                     Check.True(list.Contains("mcp", StringComparison.Ordinal) && list.Contains("ws", StringComparison.Ordinal), "MCP list");
                     string read = await mcp.ToolAsync("pepperx_snapshot_read", "{\"container\":\"" + name + "\",\"snapshot\":\"mcp\"}", ct);
                     Check.False(read.Contains("\"isError\":true", StringComparison.Ordinal), "MCP read");
-                    string objects = await mcp.ToolAsync("pepperx_snapshot_objects", "{\"container\":\"" + name + "\",\"snapshot\":\"ws\",\"prefix\":\"d\"}", ct);
+                    string objects = await mcp.ToolAsync("pepperx_snapshot_object_list", "{\"container\":\"" + name + "\",\"snapshot\":\"ws\",\"prefix\":\"d\"}", ct);
                     Check.True(objects.Contains("doc", StringComparison.Ordinal), "MCP objects");
                     string doc = await mcp.ToolAsync("pepperx_snapshot_object_read", "{\"container\":\"" + name + "\",\"snapshot\":\"ws\",\"key\":\"doc\"}", ct);
                     Check.True(doc.Contains(Convert.ToBase64String(Encoding.UTF8.GetBytes("old")), StringComparison.Ordinal), "MCP string as of the snapshot: " + doc);
@@ -975,6 +975,116 @@ namespace Test.Shared.Suites
                 {
                     string missing = await r.CommandAsync("PEPPERX.SNAPSHOT.SELECT", a, "nope");
                     Check.Equal("-ERR Container '" + a + "' has no snapshot named 'nope'.\r\n", missing, "a plain sentence");
+                }
+            });
+
+            yield return ServerCase("T-SNP-69", "WebSocket and MCP: restore, delete, space, schedules, clones from a snapshot and from live, clone status, and lineage; MaxResults outside 1 to 1000 is refused; errors name no REST route", async ct =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct);
+                HttpClient client = server.Client;
+                string name = DbTest.NewContainerName();
+                await client.PutAsync("/v1.0/containers", Json("{\"Name\":\"" + name + "\"}"), ct);
+                await client.PutAsync("/v1.0/containers/" + name + "/object?key=a", new ByteArrayContent(Encoding.UTF8.GetBytes("one")), ct);
+                await client.PutAsync("/v1.0/containers/" + name + "/object?key=b", new ByteArrayContent(Encoding.UTF8.GetBytes("two")), ct);
+                Check.Equal(HttpStatusCode.Created, (await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"base\"}"), ct)).StatusCode, "snapshot");
+                Check.Equal(HttpStatusCode.OK, (await client.PutAsync("/v1.0/containers/" + name + "/snapshot-schedules/nightly", Json("{\"Cron\":\"0 2 * * *\",\"KeepDaily\":7}"), ct)).StatusCode, "schedule");
+                await client.PutAsync("/v1.0/containers/" + name + "/object?key=a", new ByteArrayContent(Encoding.UTF8.GetBytes("changed")), ct);
+
+                string fromSnapshot = DbTest.NewContainerName();
+                string fromLive = DbTest.NewContainerName();
+                using (ClientWebSocket ws = await BackupSuite.ConnectWsAsync(server, ct))
+                {
+                    // Restore and delete, as BackupRestore and BackupDelete.
+                    JsonNode restored = await BackupSuite.WsAsync(ws, new { RequestId = "r", Operation = "SnapshotRestore", Container = name, Snapshot = "base", Body = new { Keys = new string[] { "a" } } }, ct, 200);
+                    Check.Equal(1L, (long)restored["KeysRestored"]!, "WS restored one key: " + restored.ToJsonString());
+                    Check.Equal("one", await client.GetStringAsync("/v1.0/containers/" + name + "/object?key=a", ct), "WS restore into the live container");
+                    string target = DbTest.NewContainerName();
+                    JsonNode all = await BackupSuite.WsAsync(ws, new { RequestId = "ra", Operation = "SnapshotRestore", Container = name, Snapshot = "base", Body = new { All = true, TargetContainer = target } }, ct, 200);
+                    Check.Equal(2L, (long)all["KeysRestored"]!, "WS All restores every object: " + all.ToJsonString());
+
+                    // Space and schedules.
+                    JsonNode space = await BackupSuite.WsAsync(ws, new { RequestId = "sp", Operation = "SnapshotSpace", Container = name }, ct, 200);
+                    Check.Equal(1L, (long)space["SnapshotCount"]!, "WS space");
+                    JsonNode schedules = await BackupSuite.WsAsync(ws, new { RequestId = "sl", Operation = "SnapshotScheduleList", Container = name, Body = new { MaxResults = 10 } }, ct, 200);
+                    Check.Equal("nightly", (string)schedules["Objects"]!.AsArray()[0]!["Name"]!, "WS schedule list");
+                    JsonNode schedule = await BackupSuite.WsAsync(ws, new { RequestId = "sr", Operation = "SnapshotScheduleRead", Container = name, Key = "nightly" }, ct, 200);
+                    Check.Equal("0 2 * * *", (string)schedule["Cron"]!, "WS schedule read");
+                    Check.Equal(404, (await BackupSuite.WsRawAsync(ws, new { RequestId = "sn", Operation = "SnapshotScheduleRead", Container = name, Key = "nope" }, ct)).StatusCode, "WS unknown schedule");
+                    Check.Equal(400, (await BackupSuite.WsRawAsync(ws, new { RequestId = "sk", Operation = "SnapshotScheduleRead", Container = name }, ct)).StatusCode, "WS schedule Key required");
+
+                    // MaxResults outside 1 to 1000 is refused, as BackupList refuses it.
+                    foreach (string op in new string[] { "SnapshotList", "SnapshotScheduleList" })
+                    {
+                        foreach (int max in new int[] { 0, 1001 })
+                        {
+                            BackupSuite.WsResponse refused = await BackupSuite.WsRawAsync(ws, new { RequestId = "m", Operation = op, Container = name, Body = new { MaxResults = max } }, ct);
+                            Check.Equal(400, refused.StatusCode, "WS " + op + " MaxResults " + max + ": " + refused.Raw);
+                            Check.True(refused.Raw.Contains("MaxResults must be from 1 to 1000.", StringComparison.Ordinal), "the message says the range: " + refused.Raw);
+                        }
+                    }
+                    BackupSuite.WsResponse objectsRefused = await BackupSuite.WsRawAsync(ws, new { RequestId = "mo", Operation = "SnapshotObjectList", Container = name, Snapshot = "base", Body = new { MaxResults = 5000 } }, ct);
+                    Check.Equal(400, objectsRefused.StatusCode, "WS SnapshotObjectList MaxResults 5000");
+
+                    // Clones: from a snapshot with Wait (201), from live without (202); then the clone record and lineage.
+                    JsonNode cloned = await BackupSuite.WsAsync(ws, new { RequestId = "c1", Operation = "CloneCreate", Container = name, Snapshot = "base", Body = new { Name = fromSnapshot, Wait = true } }, ct, 201);
+                    Check.Equal("Ready", (string)cloned["State"]!, "WS clone from a snapshot is ready");
+                    Check.Equal("two", await client.GetStringAsync("/v1.0/containers/" + fromSnapshot + "/object?key=b", ct), "copied");
+                    JsonNode started = await BackupSuite.WsAsync(ws, new { RequestId = "c2", Operation = "CloneCreate", Container = name, Body = new { Name = fromLive } }, ct, 202);
+                    Check.True((bool)started["ImplicitSnapshot"]!, "WS clone of the live container takes an implicit snapshot");
+                    await server.Server.ContainerSnapshots!.WaitForRunningAsync();
+                    JsonNode record = await BackupSuite.WsAsync(ws, new { RequestId = "cr", Operation = "CloneRead", Container = fromLive }, ct, 200);
+                    Check.Equal("Ready", (string)record["State"]!, "WS clone record");
+                    BackupSuite.WsResponse notClone = await BackupSuite.WsRawAsync(ws, new { RequestId = "cn", Operation = "CloneRead", Container = name }, ct);
+                    Check.Equal(404, notClone.StatusCode, "WS the source is not a clone");
+                    Check.True(notClone.Raw.Contains("was not made by a clone", StringComparison.Ordinal), "the 404 says why: " + notClone.Raw);
+                    JsonNode lineage = await BackupSuite.WsAsync(ws, new { RequestId = "li", Operation = "ContainerLineage", Container = name }, ct, 200);
+                    Check.Equal(2, lineage["Clones"]!.AsArray().Count, "WS lineage lists both clones: " + lineage.ToJsonString());
+                    Check.Equal(409, (await BackupSuite.WsRawAsync(ws, new { RequestId = "c3", Operation = "CloneCreate", Container = name, Snapshot = "base", Body = new { Name = fromSnapshot } }, ct)).StatusCode, "WS existing name refused");
+
+                    // An unknown snapshot's message names no REST route.
+                    BackupSuite.WsResponse missing = await BackupSuite.WsRawAsync(ws, new { RequestId = "x", Operation = "SnapshotRead", Container = name, Snapshot = "nope" }, ct);
+                    Check.Equal(404, missing.StatusCode, "WS unknown snapshot");
+                    Check.True(missing.Raw.Contains("nope", StringComparison.Ordinal) && !missing.Raw.Contains("/v1.0/", StringComparison.Ordinal), "WS message without a REST route: " + missing.Raw);
+
+                    BackupSuite.WsResponse deleted = await BackupSuite.WsRawAsync(ws, new { RequestId = "d", Operation = "SnapshotDelete", Container = name, Snapshot = "base" }, ct);
+                    Check.Equal(204, deleted.StatusCode, "WS delete answers 204: " + deleted.Raw);
+                    Check.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/v1.0/containers/" + name + "/snapshots/base", ct)).StatusCode, "deleted");
+                }
+
+                using (BackupSuite.McpClient mcp = await BackupSuite.McpClient.ConnectAsync(server.McpHttpPort, ct))
+                {
+                    Check.Equal(HttpStatusCode.Created, (await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"m\"}"), ct)).StatusCode, "snapshot for MCP");
+                    await client.PutAsync("/v1.0/containers/" + name + "/object?key=b", new ByteArrayContent(Encoding.UTF8.GetBytes("later")), ct);
+                    string restored = await mcp.ToolAsync("pepperx_snapshot_restore", "{\"container\":\"" + name + "\",\"snapshot\":\"m\",\"keys\":[\"b\"]}", ct);
+                    Check.True(restored.Contains("KeysRestored", StringComparison.Ordinal) && !restored.Contains("\"isError\":true", StringComparison.Ordinal), "MCP restore: " + restored);
+                    Check.Equal("two", await client.GetStringAsync("/v1.0/containers/" + name + "/object?key=b", ct), "MCP restored the key");
+                    string space = await mcp.ToolAsync("pepperx_snapshot_space", "{\"container\":\"" + name + "\"}", ct);
+                    Check.True(space.Contains("SnapshotExclusiveBytes", StringComparison.Ordinal), "MCP space: " + space);
+                    string schedules = await mcp.ToolAsync("pepperx_snapshot_schedule_list", "{\"container\":\"" + name + "\"}", ct);
+                    Check.True(schedules.Contains("nightly", StringComparison.Ordinal), "MCP schedule list: " + schedules);
+                    Check.True((await mcp.ToolAsync("pepperx_snapshot_schedule_list", "{\"container\":\"" + name + "\",\"maxResults\":1001}", ct)).Contains("\"isError\":true", StringComparison.Ordinal), "MCP schedule list maxResults 1001 is a tool error");
+                    string schedule = await mcp.ToolAsync("pepperx_snapshot_schedule_read", "{\"container\":\"" + name + "\",\"schedule\":\"nightly\"}", ct);
+                    Check.True(schedule.Contains("0 2 * * *", StringComparison.Ordinal), "MCP schedule read: " + schedule);
+
+                    string third = DbTest.NewContainerName();
+                    string cloned = await mcp.ToolAsync("pepperx_clone_create", "{\"container\":\"" + name + "\",\"snapshot\":\"m\",\"name\":\"" + third + "\",\"wait\":true}", ct);
+                    Check.True(cloned.Contains("Ready", StringComparison.Ordinal) && cloned.Contains(third, StringComparison.Ordinal), "MCP clone from a snapshot: " + cloned);
+                    string fourth = DbTest.NewContainerName();
+                    string live = await mcp.ToolAsync("pepperx_clone_create", "{\"container\":\"" + name + "\",\"name\":\"" + fourth + "\",\"keepSnapshot\":true}", ct);
+                    Check.False(live.Contains("\"isError\":true", StringComparison.Ordinal), "MCP clone of the live container: " + live);
+                    await server.Server.ContainerSnapshots!.WaitForRunningAsync();
+                    string record = await mcp.ToolAsync("pepperx_clone_read", "{\"container\":\"" + fourth + "\"}", ct);
+                    Check.True(record.Contains("Ready", StringComparison.Ordinal) && record.Contains("KeepSnapshot", StringComparison.Ordinal), "MCP clone record: " + record);
+                    string notClone = await mcp.ToolAsync("pepperx_clone_read", "{\"container\":\"" + name + "\"}", ct);
+                    Check.True(notClone.Contains("\"isError\":true", StringComparison.Ordinal) && notClone.Contains("was not made by a clone", StringComparison.Ordinal), "MCP not a clone: " + notClone);
+                    string lineage = await mcp.ToolAsync("pepperx_container_lineage", "{\"container\":\"" + name + "\"}", ct);
+                    Check.True(lineage.Contains(third, StringComparison.Ordinal) && lineage.Contains(fourth, StringComparison.Ordinal), "MCP lineage: " + lineage);
+
+                    string missing = await mcp.ToolAsync("pepperx_snapshot_read", "{\"container\":\"" + name + "\",\"snapshot\":\"nope\"}", ct);
+                    Check.True(missing.Contains("SnapshotNotFound", StringComparison.Ordinal) && !missing.Contains("/v1.0/", StringComparison.Ordinal), "MCP message without a REST route: " + missing);
+                    string deleted = await mcp.ToolAsync("pepperx_snapshot_delete", "{\"container\":\"" + name + "\",\"snapshot\":\"m\"}", ct);
+                    Check.True(deleted.Contains("Deleted", StringComparison.Ordinal) && !deleted.Contains("\"isError\":true", StringComparison.Ordinal), "MCP delete: " + deleted);
+                    Check.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/v1.0/containers/" + name + "/snapshots/m", ct)).StatusCode, "MCP deleted it");
                 }
             });
 

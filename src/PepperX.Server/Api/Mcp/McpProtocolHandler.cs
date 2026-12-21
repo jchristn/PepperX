@@ -687,7 +687,8 @@ namespace PepperX.Server.Api.Mcp
 
         private void RegisterSnapshotTools()
         {
-            // Snapshots (SN4.3): take, list, and read. Rollback, restore, clone, and schedules are REST operations.
+            // Snapshots (SN4.3): take, list, read, delete, and restore from them (delete and restore as the backup tools
+            // have them); clones; space, lineage, and schedule reads. Rollback and schedule changes are REST operations.
             Reg("pepperx_snapshot_create", "Take a snapshot of a container: a read-only view of every object, version, and delete marker at one instant, held by reference (no payload is copied). Returns the ready snapshot.", Schema(new
             {
                 container = Prop("string", "Container to snapshot."),
@@ -720,7 +721,7 @@ namespace PepperX.Server.Api.Mcp
             }, "container", "snapshot"), async (a, ct) =>
                 Ok(await RequireSnapshots().ReadAsync(a.Container ?? string.Empty, a.Snapshot ?? string.Empty, ct).ConfigureAwait(false)));
 
-            Reg("pepperx_snapshot_objects", "List a snapshot's objects in key order, as records (key, size, value type, labels, tags, version).", Schema(new
+            Reg("pepperx_snapshot_object_list", "List a snapshot's objects in key order, as records (key, size, value type, labels, tags, version).", Schema(new
             {
                 container = Prop("string", "Container the snapshot was taken of."),
                 snapshot = Prop("string", "Snapshot name or identifier (snp_...)."),
@@ -766,11 +767,95 @@ namespace PepperX.Server.Api.Mcp
                     return Ok(KeyJson.WithKey(new { Key = KeyJson.Text(record.Key), SnapshotId = snapshot.Id, record.SizeBytes, record.Sha256, record.ContentType, ValueType = ValueTypeEnum.String.ToString(), record.Version, record.VersionId, DataBase64 = Convert.ToBase64String(ms.ToArray()) }, record.Key));
                 }
             });
+
+            Reg("pepperx_snapshot_delete", "Delete a snapshot. Payloads only it held are reclaimed.", Schema(new
+            {
+                container = Prop("string", "Container the snapshot was taken of."),
+                snapshot = Prop("string", "Snapshot name or identifier (snp_...).")
+            }, "container", "snapshot"), async (a, ct) =>
+            {
+                await RequireSnapshots().DeleteAsync(a.Container ?? string.Empty, a.Snapshot ?? string.Empty, ct).ConfigureAwait(false);
+                return Ok(new { Deleted = true });
+            });
+
+            Reg("pepperx_snapshot_restore", "Copy objects from a snapshot into its container, or into targetContainer (created when missing). Name what to restore: keys, keysBase64, prefix, or all: true for every object. Returns the counts restored, skipped, not found, and failed; check failed.", Schema(new
+            {
+                container = Prop("string", "Container the snapshot was taken of."),
+                snapshot = Prop("string", "Snapshot name or identifier (snp_...)."),
+                keys = StringArray("Keys to restore, as UTF-8 text; with keysBase64 at most 1000."),
+                keysBase64 = StringArray("Keys to restore, base64-encoded, for keys that are not UTF-8."),
+                prefix = Prop("string", "Restore every key that starts with this prefix. Ignored when keys are given."),
+                all = Prop("boolean", "Restore every object of the snapshot. Needed when neither keys nor prefix is given."),
+                targetContainer = Prop("string", "Container to restore into, created when missing. Omit for the snapshot's own container."),
+                overwrite = Prop("boolean", "Replace keys that exist in the target. Defaults to true; false skips them.")
+            }, "container", "snapshot"), async (a, ct) =>
+            {
+                SnapshotRestoreRequest body = new SnapshotRestoreRequest { Keys = a.Keys, KeysBase64 = a.KeysBase64, Prefix = a.Prefix, All = a.All, TargetContainer = a.TargetContainer, Overwrite = a.Overwrite ?? true };
+                return Ok(await RequireSnapshots().RestoreAsync(a.Container ?? string.Empty, a.Snapshot ?? string.Empty, body, ct).ConfigureAwait(false));
+            });
+
+            Reg("pepperx_snapshot_space", "How a container's bytes split between live data, bytes only its snapshots hold (what deleting them would free), and bytes they share with live data.", Schema(new
+            {
+                container = Prop("string", "Container name.")
+            }, "container"), async (a, ct) =>
+                Ok(await RequireSnapshots().ReadSpaceAsync(a.Container ?? string.Empty, ct).ConfigureAwait(false)));
+
+            Reg("pepperx_snapshot_schedule_list", "List a container's snapshot schedules by name: cron (UTC), keep rules, next and last run.", Schema(new
+            {
+                container = Prop("string", "Container name."),
+                maxResults = Prop("integer", "Maximum results to return (1-1000). Defaults to 100."),
+                continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
+            }, "container"), async (a, ct) =>
+            {
+                int max = a.MaxResults ?? 100;
+                if (max < 1 || max > 1000) return Err("maxResults must be from 1 to 1000.");
+                return Ok(await RequireSnapshots().ListSchedulesAsync(a.Container ?? string.Empty, max, a.ContinuationToken, 0, ct).ConfigureAwait(false));
+            });
+
+            Reg("pepperx_snapshot_schedule_read", "Read a snapshot schedule: cron (UTC), keep rules, whether it is enabled, next and last run, and the last error.", Schema(new
+            {
+                container = Prop("string", "Container name."),
+                schedule = Prop("string", "Schedule name or identifier (sch_...).")
+            }, "container", "schedule"), async (a, ct) =>
+                Ok(await RequireSnapshots().ReadScheduleAsync(a.Container ?? string.Empty, a.Schedule ?? string.Empty, ct).ConfigureAwait(false)));
+
+            Reg("pepperx_clone_create", "Create a new container as an independent full copy of a snapshot, or (without snapshot) of the container as it is now through an implicit snapshot. Returns the clone record; State is Copying until the copy finishes (or with wait, Ready).", Schema(new
+            {
+                container = Prop("string", "Container to clone."),
+                snapshot = Prop("string", "Snapshot name or identifier (snp_...) to clone. Omit to clone the container as it is now."),
+                name = Prop("string", "Name of the new container; it must not exist."),
+                keepSnapshot = Prop("boolean", "Without snapshot: keep the implicit snapshot after the copy instead of deleting it. Defaults to false."),
+                wait = Prop("boolean", "Return once the copy has finished instead of once it has started. Defaults to false; read progress with pepperx_clone_read.")
+            }, "container", "name"), async (a, ct) =>
+                Ok(await RequireSnapshots().CloneAsync(a.Container ?? string.Empty, String.IsNullOrEmpty(a.Snapshot) ? null : a.Snapshot, new CloneCreateRequest { Name = a.Name, KeepSnapshot = a.KeepSnapshot, Wait = a.Wait }, ct).ConfigureAwait(false)));
+
+            Reg("pepperx_clone_read", "Read the clone record of a container made by a clone: its source, State (Copying, Ready, Failed), progress, and error.", Schema(new
+            {
+                container = Prop("string", "The clone's container name.")
+            }, "container"), async (a, ct) =>
+            {
+                string container = a.Container ?? string.Empty;
+                CloneRecord? clone = await RequireSnapshots().ReadCloneAsync(container, ct).ConfigureAwait(false);
+                if (clone == null) throw new PepperXException(ApiErrorEnum.NotFound, 404, "Container '" + container + "' was not made by a clone.");
+                return Ok(clone);
+            });
+
+            Reg("pepperx_container_lineage", "A container's lineage: the clone record it came from (ClonedFrom, or null) and the clones made from it (Clones).", Schema(new
+            {
+                container = Prop("string", "Container name.")
+            }, "container"), async (a, ct) =>
+                Ok(await RequireSnapshots().ReadLineageAsync(a.Container ?? string.Empty, ct).ConfigureAwait(false)));
+        }
+
+        private static bool IsSnapshotTool(string name)
+        {
+            return name.StartsWith("pepperx_snapshot_", StringComparison.Ordinal) || name.StartsWith("pepperx_clone_", StringComparison.Ordinal)
+                || String.Equals(name, "pepperx_container_lineage", StringComparison.Ordinal);
         }
 
         private SnapshotService RequireSnapshots()
         {
-            if (Snapshots == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Snapshots are not wired on this listener.");
+            if (Snapshots == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Snapshots are not available on this node.");
             return Snapshots;
         }
 
@@ -1206,7 +1291,15 @@ namespace PepperX.Server.Api.Mcp
                     status = ex is PepperXException failed ? failed.StatusCode : ex is ArgumentException || ex is JsonException ? 400 : ex is NotSupportedException ? 501 : 500;
                     PepperXTelemetry.RecordException(activity, ex);
                     if (ex is NotSupportedException) return Err(ApiErrorEnum.NotImplemented + ": " + ex.Message);
-                    return Err(ex is PepperXException typed ? typed.ErrorType + ": " + Rest.RouteHelpers.MessageOf(typed) : ClientErrorText.Of(ex));
+                    if (ex is PepperXException typed)
+                    {
+                        // A snapshot error's message may point at a REST route; an MCP client gets the plain sentence.
+                        string text = Rest.RouteHelpers.MessageOf(typed);
+                        if (IsSnapshotTool(name)) text = RestHint.Strip(text);
+                        return Err(typed.ErrorType + ": " + text);
+                    }
+
+                    return Err(ClientErrorText.Of(ex));
                 }
                 finally
                 {

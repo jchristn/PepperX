@@ -396,6 +396,12 @@ namespace Test.Shared.Suites.Warden
                 calls.Add(Ws(s.AdminA, "read B's snapshot as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotRead\",\"Container\":\"" + name + "\",\"Snapshot\":\"daily\"}"));
                 calls.Add(Ws(s.AdminA, "list B's snapshot objects as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotObjectList\",\"Container\":\"" + name + "\",\"Snapshot\":\"daily\"}"));
                 calls.Add(Ws(s.AdminA, "read B's object from a snapshot as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotObjectRead\",\"Container\":\"" + name + "\",\"Snapshot\":\"daily\",\"Key\":\"plans\"}"));
+                calls.Add(Ws(s.AdminA, "delete B's snapshot as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotDelete\",\"Container\":\"" + name + "\",\"Snapshot\":\"daily\"}"));
+                calls.Add(Ws(s.AdminA, "restore B's snapshot as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotRestore\",\"Container\":\"" + name + "\",\"Snapshot\":\"daily\",\"Body\":{\"All\":true,\"TargetContainer\":\"loot\"}}"));
+                calls.Add(Ws(s.AdminA, "clone B's snapshot as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"CloneCreate\",\"Container\":\"" + name + "\",\"Snapshot\":\"daily\",\"Body\":{\"Name\":\"loot\"}}"));
+                calls.Add(Ws(s.AdminA, "clone B's container as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"CloneCreate\",\"Container\":\"" + name + "\",\"Body\":{\"Name\":\"loot\"}}"));
+                calls.Add(Ws(s.AdminA, "B's lineage as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"ContainerLineage\",\"Container\":\"" + name + "\"}"));
+                calls.Add(Ws(s.AdminA, "B's snapshot space as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotSpace\",\"Container\":\"" + name + "\"}"));
             }
 
             calls.Add(Ws(s.ViewerA, "viewer takes a snapshot", "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotCreate\",\"Container\":\"open\"}"));
@@ -590,8 +596,14 @@ namespace Test.Shared.Suites.Warden
                 calls.Add(Mcp(s.AdminA, "snapshot B's container as " + name, "pepperx_snapshot_create", "{\"container\":\"" + name + "\",\"name\":\"steal\"}"));
                 calls.Add(Mcp(s.AdminA, "list B's snapshots as " + name, "pepperx_snapshot_list", "{\"container\":\"" + name + "\"}"));
                 calls.Add(Mcp(s.AdminA, "read B's snapshot as " + name, "pepperx_snapshot_read", "{\"container\":\"" + name + "\",\"snapshot\":\"daily\"}"));
-                calls.Add(Mcp(s.AdminA, "list B's snapshot objects as " + name, "pepperx_snapshot_objects", "{\"container\":\"" + name + "\",\"snapshot\":\"daily\"}"));
+                calls.Add(Mcp(s.AdminA, "list B's snapshot objects as " + name, "pepperx_snapshot_object_list", "{\"container\":\"" + name + "\",\"snapshot\":\"daily\"}"));
                 calls.Add(Mcp(s.AdminA, "read B's object from a snapshot as " + name, "pepperx_snapshot_object_read", "{\"container\":\"" + name + "\",\"snapshot\":\"daily\",\"key\":\"plans\"}"));
+                calls.Add(Mcp(s.AdminA, "delete B's snapshot as " + name, "pepperx_snapshot_delete", "{\"container\":\"" + name + "\",\"snapshot\":\"daily\"}"));
+                calls.Add(Mcp(s.AdminA, "restore B's snapshot as " + name, "pepperx_snapshot_restore", "{\"container\":\"" + name + "\",\"snapshot\":\"daily\",\"all\":true,\"targetContainer\":\"loot\"}"));
+                calls.Add(Mcp(s.AdminA, "clone B's snapshot as " + name, "pepperx_clone_create", "{\"container\":\"" + name + "\",\"snapshot\":\"daily\",\"name\":\"loot\"}"));
+                calls.Add(Mcp(s.AdminA, "clone B's container as " + name, "pepperx_clone_create", "{\"container\":\"" + name + "\",\"name\":\"loot\"}"));
+                calls.Add(Mcp(s.AdminA, "B's lineage as " + name, "pepperx_container_lineage", "{\"container\":\"" + name + "\"}"));
+                calls.Add(Mcp(s.AdminA, "B's snapshot schedules as " + name, "pepperx_snapshot_schedule_list", "{\"container\":\"" + name + "\"}"));
             }
 
             calls.Add(Mcp(s.ViewerA, "viewer takes a snapshot", "pepperx_snapshot_create", "{\"container\":\"open\"}"));

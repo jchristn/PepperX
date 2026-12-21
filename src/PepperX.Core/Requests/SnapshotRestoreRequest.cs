@@ -26,6 +26,13 @@ namespace PepperX.Core.Requests
         public string? Prefix { get; set; } = null;
 
         /// <summary>
+        /// Restore every object of the snapshot. Default false: a request names <see cref="Keys"/>,
+        /// <see cref="KeysBase64"/>, or <see cref="Prefix"/>, or sets this, so that an empty body restores nothing by
+        /// accident.
+        /// </summary>
+        public bool All { get; set; } = false;
+
+        /// <summary>
         /// Container to restore into, created when missing; null restores into the snapshot's own container.
         /// </summary>
         public string? TargetContainer { get; set; } = null;

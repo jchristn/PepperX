@@ -434,33 +434,103 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             JsonObject? body;
             GatewayDecision? refusal = _Surface.ReadJson(gateway, state, context, out body);
             if (refusal != null) return refusal;
-            string? name = RestPayload.GetString(body!, "Name");
+            return await CloneAsync(state, context, source, snapshot, path, body!, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Create a clone of <paramref name="source"/> as a new container of the tenant (the WebSocket form of the clone
+        /// routes): the body's <c>Name</c> is a frontend name, provisioned as a container create, and the controller is
+        /// asked to clone into its backend name. Warden answers the request itself.
+        /// </summary>
+        /// <param name="state">Request state.</param>
+        /// <param name="context">Request.</param>
+        /// <param name="source">Source container, authorized for the clone's scope.</param>
+        /// <param name="snapshot">Source snapshot name or ID, or null to clone the container as it is now.</param>
+        /// <param name="body">The <c>CloneCreateRequest</c> body (<c>Name</c>, <c>KeepSnapshot</c>, <c>Wait</c>).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The decision: the controller's clone record (202 or 201), or a refusal. Never null.</returns>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        public Task<GatewayDecision> CloneAsync(RestRequestState state, RequestContext context, FrontendContainer source, string? snapshot, JsonObject body, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(state);
+            ArgumentNullException.ThrowIfNull(context);
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(body);
+            return CloneAsync(state, context, source, snapshot, ClonePath(source, snapshot), body, token);
+        }
+
+        /// <summary>
+        /// Create a clone of <paramref name="source"/> as a new container of the tenant, for a caller that builds its own
+        /// answer (MCP). The caller authorized the clone's scope on the source and took its slot.
+        /// </summary>
+        /// <param name="context">Request.</param>
+        /// <param name="source">Source container.</param>
+        /// <param name="snapshot">Source snapshot name or ID, or null to clone the container as it is now.</param>
+        /// <param name="body">The <c>CloneCreateRequest</c> body; <c>Name</c> is the new container's frontend name.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The provisioning result, and on success the controller's clone record (with backend names) and its status.</returns>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        public async Task<(ContainerOperationResult Result, string? Body, int StatusCode)> ProvisionCloneAsync(RequestContext context, FrontendContainer source, string? snapshot, JsonObject body, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(body);
+            return await ProvisionCloneAsync(context, source, snapshot, ClonePath(source, snapshot), body, token).ConfigureAwait(false);
+        }
+
+        private async Task<GatewayDecision> CloneAsync(RestRequestState state, RequestContext context, FrontendContainer source, string? snapshot, string path, JsonObject body, CancellationToken token)
+        {
+            string? name = RestPayload.GetString(body, "Name");
             if (String.IsNullOrEmpty(name)) return _Surface.Error(state, context, 400, "BadRequest", "Name (the new container's name) is required.");
             await state.TakeSlotAsync(token).ConfigureAwait(false);
-            ContainerOperationResult result = await _Surface.Provisioning.CloneAsync(context, name, async (backendName, cancel) =>
+            (ContainerOperationResult result, string? answer, int status) = await ProvisionCloneAsync(context, source, snapshot, path, body, token).ConfigureAwait(false);
+            if (!result.IsSuccess || result.Container == null) return _Containers.Failure(state, context, result, ContainerProvisioningService.CreateScope);
+            state.Touch(result.Container);
+            return _Surface.Answer(state, context, status, _Surface.Rewriter.RewriteJson(answer, state.Containers, false), null);
+        }
+
+        private async Task<(ContainerOperationResult Result, string? Body, int StatusCode)> ProvisionCloneAsync(RequestContext context, FrontendContainer source, string? snapshot, string path, JsonObject body, CancellationToken token)
+        {
+            ContainerOperationResult result = await _Surface.Provisioning.CloneAsync(context, RestPayload.GetString(body, "Name") ?? String.Empty, async (backendName, cancel) =>
             {
-                JsonObject sent = (JsonObject)body!.DeepClone();
+                JsonObject sent = (JsonObject)body.DeepClone();
                 RestPayload.Set(sent, "Name", backendName);
                 return await _Surface.Node.SendAsync(HttpMethod.Post, path, RestPayload.ToText(sent), "snapshot.clone", cancel).ConfigureAwait(false);
             }, token).ConfigureAwait(false);
 
-            if (!result.IsSuccess || result.Container == null) return _Containers.Failure(state, context, result, ContainerProvisioningService.CreateScope);
+            if (!result.IsSuccess || result.Container == null) return (result, null, 0);
             FrontendContainer clone = result.Container;
-            state.Touch(clone);
             _Surface.Audit?.Post(CloneAudit(context, source, snapshot, clone, result.StatusCode));
             string? answer = result.Backend?.Body;
             if (String.IsNullOrEmpty(answer) || result.Backend == null || !result.Backend.IsSuccess)
             {
                 // The node's answer was lost but the container exists: show the clone's own record.
                 BackendResult read = await _Surface.Node.SendAsync(HttpMethod.Get, "/v1.0/containers/" + Uri.EscapeDataString(clone.BackendName) + "/clone", null, "snapshot.clone.read", token).ConfigureAwait(false);
-                answer = read.IsSuccess ? read.Body : null;
-                return _Surface.Answer(state, context, 202, _Surface.Rewriter.RewriteJson(answer, state.Containers, false), null);
+                return (result, read.IsSuccess ? read.Body : null, 202);
             }
 
-            return _Surface.Answer(state, context, result.StatusCode, _Surface.Rewriter.RewriteJson(answer, state.Containers, false), null);
+            return (result, answer, result.StatusCode);
         }
 
-        private async Task<GatewayDecision?> RestoreTargetAsync(RestRequestState state, RequestContext context, OperationScope scope, JsonObject body, bool retired, CancellationToken token)
+        private static string ClonePath(FrontendContainer source, string? snapshot)
+        {
+            string path = "/v1.0/containers/" + Uri.EscapeDataString(source.BackendName);
+            return String.IsNullOrEmpty(snapshot) ? path + "/clone" : path + "/snapshots/" + Uri.EscapeDataString(snapshot) + "/clone";
+        }
+
+        /// <summary>
+        /// Resolve a restore body's <c>TargetContainer</c> in the tenant's namespace, creating it when missing, authorize
+        /// <paramref name="scope"/> on it, and rewrite it to the backend name. Without one, a deleted source container is
+        /// refused (there is nothing to restore into).
+        /// </summary>
+        /// <param name="state">Request state.</param>
+        /// <param name="context">Request.</param>
+        /// <param name="scope">The restore's classification.</param>
+        /// <param name="body">The restore body, rewritten in place.</param>
+        /// <param name="retired">Whether the snapshot's container was deleted.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A refusal, or null to go on.</returns>
+        public async Task<GatewayDecision?> RestoreTargetAsync(RestRequestState state, RequestContext context, OperationScope scope, JsonObject body, bool retired, CancellationToken token)
         {
             string? target = RestPayload.GetString(body, "TargetContainer");
             if (String.IsNullOrEmpty(target))
@@ -485,13 +555,27 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             return null;
         }
 
-        private async Task<bool> IsLiveAsync(string tenantId, FrontendContainer container, CancellationToken token)
+        /// <summary>
+        /// Whether a container of the tenant (found by <see cref="FindAsync"/>) is live rather than deleted.
+        /// </summary>
+        /// <param name="tenantId">Tenant.</param>
+        /// <param name="container">The container.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when live.</returns>
+        public async Task<bool> IsLiveAsync(string tenantId, FrontendContainer container, CancellationToken token)
         {
             FrontendContainer? live = await _Surface.Namespace.ResolveBackendAsync(tenantId, container.BackendName, token).ConfigureAwait(false);
             return live != null;
         }
 
-        private async Task<string?> SnapshotIdAsync(FrontendContainer container, string? snapshot, CancellationToken token)
+        /// <summary>
+        /// A snapshot's ID: <paramref name="snapshot"/> when it is one, else read from the controller by name.
+        /// </summary>
+        /// <param name="container">The snapshot's container.</param>
+        /// <param name="snapshot">Snapshot name or ID, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The ID, or null when it cannot be found.</returns>
+        public async Task<string?> SnapshotIdAsync(FrontendContainer container, string? snapshot, CancellationToken token)
         {
             if (String.IsNullOrEmpty(snapshot)) return null;
             if (snapshot.StartsWith("snp_", StringComparison.Ordinal)) return snapshot;

@@ -376,7 +376,11 @@ namespace PepperX.Server.Api.Websockets
             {
                 ok = false;
                 if (ex.StatusCode >= 500) PepperXTelemetry.RecordException(activity, ex);
-                response = Fail(request.RequestId, ex.ErrorType, ex.StatusCode, Rest.RouteHelpers.MessageOf(ex));
+                string message = Rest.RouteHelpers.MessageOf(ex);
+
+                // A snapshot error's message may point at a REST route; a WebSocket client gets the plain sentence.
+                if (IsSnapshotOperation(request.Operation)) message = RestHint.Strip(message);
+                response = Fail(request.RequestId, ex.ErrorType, ex.StatusCode, message);
                 response.Error!.Context = ex.Context;
             }
             catch (NotSupportedException ex)
@@ -565,6 +569,7 @@ namespace PepperX.Server.Api.Websockets
                     {
                         // Container narrows to one container; the body's Containers to several (at most 1000), as on REST.
                         SnapshotListRequest list = Bind<SnapshotListRequest>(request.Body) ?? new SnapshotListRequest();
+                        CheckMaxResults(list.MaxResults);
                         string? one = !String.IsNullOrEmpty(request.Container) ? request.Container : list.Container;
                         return Ok(request, await RequireSnapshots().ListAsync(String.IsNullOrEmpty(one) ? null : one, list, list.Containers, ct).ConfigureAwait(false));
                     }
@@ -573,10 +578,57 @@ namespace PepperX.Server.Api.Websockets
                     return Ok(request, await RequireSnapshots().ReadAsync(RequireContainer(request), RequireSnapshot(request), ct).ConfigureAwait(false));
 
                 case WsOperationEnum.SnapshotObjectList:
-                    return Ok(request, await RequireSnapshots().ListObjectsAsync(RequireContainer(request), RequireSnapshot(request), Bind<SnapshotObjectListRequest>(request.Body) ?? new SnapshotObjectListRequest(), ct).ConfigureAwait(false));
+                    {
+                        SnapshotObjectListRequest list = Bind<SnapshotObjectListRequest>(request.Body) ?? new SnapshotObjectListRequest();
+                        CheckMaxResults(list.MaxResults);
+                        return Ok(request, await RequireSnapshots().ListObjectsAsync(RequireContainer(request), RequireSnapshot(request), list, ct).ConfigureAwait(false));
+                    }
 
                 case WsOperationEnum.SnapshotObjectRead:
                     return await SnapshotObjectReadAsync(request, ct).ConfigureAwait(false);
+
+                case WsOperationEnum.SnapshotDelete:
+                    await RequireSnapshots().DeleteAsync(RequireContainer(request), RequireSnapshot(request), ct).ConfigureAwait(false);
+                    return Ok(request, new { Deleted = true }, 204);
+
+                case WsOperationEnum.SnapshotRestore:
+                    return Ok(request, await RequireSnapshots().RestoreAsync(RequireContainer(request), RequireSnapshot(request), Bind<SnapshotRestoreRequest>(request.Body) ?? new SnapshotRestoreRequest(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.SnapshotSpace:
+                    return Ok(request, await RequireSnapshots().ReadSpaceAsync(RequireContainer(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.SnapshotScheduleList:
+                    {
+                        SnapshotScheduleListRequest list = Bind<SnapshotScheduleListRequest>(request.Body) ?? new SnapshotScheduleListRequest();
+                        CheckMaxResults(list.MaxResults);
+                        if (list.Skip < 0) throw new ArgumentException("Skip must be 0 or more.");
+                        return Ok(request, await RequireSnapshots().ListSchedulesAsync(RequireContainer(request), list.MaxResults, list.ContinuationToken, list.Skip, ct).ConfigureAwait(false));
+                    }
+
+                case WsOperationEnum.SnapshotScheduleRead:
+                    {
+                        if (String.IsNullOrEmpty(request.Key)) throw new ArgumentException("Key (the schedule's name or identifier) is required.");
+                        return Ok(request, await RequireSnapshots().ReadScheduleAsync(RequireContainer(request), request.Key, ct).ConfigureAwait(false));
+                    }
+
+                case WsOperationEnum.CloneCreate:
+                    {
+                        // With Snapshot, a clone of that snapshot (POST .../snapshots/{s}/clone); without, of the container now (POST .../clone).
+                        CloneCreateRequest body = Bind<CloneCreateRequest>(request.Body) ?? new CloneCreateRequest();
+                        CloneRecord clone = await RequireSnapshots().CloneAsync(RequireContainer(request), String.IsNullOrEmpty(request.Snapshot) ? null : request.Snapshot, body, ct).ConfigureAwait(false);
+                        return Ok(request, clone, clone.State == CloneStateEnum.Copying ? 202 : 201);
+                    }
+
+                case WsOperationEnum.CloneRead:
+                    {
+                        string container = RequireContainer(request);
+                        CloneRecord? clone = await RequireSnapshots().ReadCloneAsync(container, ct).ConfigureAwait(false);
+                        if (clone == null) throw new PepperXException(ApiErrorEnum.NotFound, 404, "Container '" + container + "' was not made by a clone.");
+                        return Ok(request, clone);
+                    }
+
+                case WsOperationEnum.ContainerLineage:
+                    return Ok(request, await RequireSnapshots().ReadLineageAsync(RequireContainer(request), ct).ConfigureAwait(false));
 
                 case WsOperationEnum.Memory:
                     return Ok(request, RequireMemory().GetMemory());
@@ -1076,8 +1128,21 @@ namespace PepperX.Server.Api.Websockets
 
         private SnapshotService RequireSnapshots()
         {
-            if (Snapshots == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Snapshots are not wired on this listener.");
+            if (Snapshots == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Snapshots are not available on this node.");
             return Snapshots;
+        }
+
+        /// <summary>
+        /// A list operation's page size: 1 to 1000, as BackupList and the MCP list tools take it; outside that is 400.
+        /// </summary>
+        private static void CheckMaxResults(int maxResults)
+        {
+            if (maxResults < 1 || maxResults > 1000) throw new ArgumentException("MaxResults must be from 1 to 1000.");
+        }
+
+        private static bool IsSnapshotOperation(WsOperationEnum operation)
+        {
+            return (operation >= WsOperationEnum.SnapshotCreate && operation <= WsOperationEnum.ContainerLineage);
         }
 
         private static string RequireSnapshot(WsRequestEnvelope request)

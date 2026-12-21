@@ -124,7 +124,16 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
                 case "SnapshotRead":
                 case "SnapshotObjectList":
                 case "SnapshotObjectRead":
+                case "SnapshotDelete":
+                case "SnapshotRestore":
+                case "SnapshotSpace":
+                case "SnapshotScheduleList":
+                case "SnapshotScheduleRead":
+                case "CloneRead":
+                case "ContainerLineage":
                     return await SnapshotAsync(request, state, context, scope, token).ConfigureAwait(false);
+                case "CloneCreate":
+                    return await CloneAsync(request, state, context, scope, token).ConfigureAwait(false);
             }
 
             if (scope.ResourceParameter == "container") return await ContainerOperationAsync(request, state, context, scope, token).ConfigureAwait(false);
@@ -468,10 +477,11 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
         {
             string? name = request.Container;
             if (String.IsNullOrEmpty(name)) return BadRequest("Container is required.");
-            bool create = request.Operation == "SnapshotCreate";
+            string tenantId = context.TenantId!;
 
-            // A snapshot outlives its container: the read operations also take the name of one the tenant deleted.
-            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(Surface, context.TenantId!, name, !create, token).ConfigureAwait(false);
+            // A snapshot outlives its container: the operations that read, delete, or restore snapshots also take the name
+            // of one the tenant deleted, as their REST routes do.
+            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(Surface, tenantId, name, RestSnapshotRoutes.AllowsRetired(scope.RequestType), token).ConfigureAwait(false);
             AuthorizationDecision decision = await Surface.AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Answer(state, Surface.Denied(state, context, scope, decision), null);
             if (container == null)
@@ -481,23 +491,93 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             }
 
             state.Target = state.Touch(container);
-            if (request.Operation == "SnapshotList" || request.Operation == "SnapshotObjectList")
+            switch (request.Operation)
             {
-                JsonObject? body = request.BodyObject();
-                if (body == null) return BadRequest("Body must be an object.");
-                CapMax(body);
-            }
+                case "SnapshotList":
+                case "SnapshotObjectList":
+                case "SnapshotScheduleList":
+                    {
+                        JsonObject? body = request.BodyObject();
+                        if (body == null) return BadRequest("Body must be an object.");
+                        CapMax(body);
+                        break;
+                    }
 
-            if (create)
-            {
-                JsonObject? body = request.Body as JsonObject;
-                state.AcceptedAudit = RestSnapshotRoutes.AuditOf(context, "SnapshotCreate", container, body == null ? null : RestPayload.GetString(body, "Name"));
-                state.AcceptedOwnership = PendingOwnership.Record(OwnershipKindEnum.Snapshot, container, "Id");
+                case "SnapshotCreate":
+                    {
+                        JsonObject? body = request.Body as JsonObject;
+                        state.AcceptedAudit = RestSnapshotRoutes.AuditOf(context, "SnapshotCreate", container, body == null ? null : RestPayload.GetString(body, "Name"));
+                        state.AcceptedOwnership = PendingOwnership.Record(OwnershipKindEnum.Snapshot, container, "Id");
+                        break;
+                    }
+
+                case "SnapshotDelete":
+                    {
+                        string? id = await _Snapshots.SnapshotIdAsync(container, request.Snapshot, token).ConfigureAwait(false);
+                        if (id != null) state.AcceptedOwnership = PendingOwnership.Forget(OwnershipKindEnum.Snapshot, container, id);
+                        state.AcceptedAudit = RestSnapshotRoutes.AuditOf(context, "SnapshotDelete", container, request.Snapshot);
+                        break;
+                    }
+
+                case "SnapshotRestore":
+                    {
+                        JsonObject? body = request.BodyObject();
+                        if (body == null) return BadRequest("Body must be an object.");
+                        WebsocketEnvelope.Canonicalize(body, "Keys", "KeysBase64", "Prefix", "All", "TargetContainer", "Overwrite");
+                        bool retired = !await _Snapshots.IsLiveAsync(tenantId, container, token).ConfigureAwait(false);
+                        GatewayDecision? refusal = await _Snapshots.RestoreTargetAsync(state, context, scope, body, retired, token).ConfigureAwait(false);
+                        if (refusal != null) return Answer(state, refusal, null);
+                        state.AcceptedAudit = RestSnapshotRoutes.AuditOf(context, "SnapshotRestore", container, request.Snapshot);
+                        break;
+                    }
+
+                case "CloneRead":
+                case "ContainerLineage":
+                    {
+                        // Clone and lineage records name other containers: the tenant's own by their frontend names, any
+                        // other is hidden by the rewriter.
+                        List<FrontendContainer> all = await Surface.TenantContainersAsync(tenantId, token).ConfigureAwait(false);
+                        foreach (FrontendContainer c in all) state.Touch(c);
+                        foreach (FrontendContainer c in await RestSnapshotRoutes.RetiredAsync(Surface, tenantId, all, token).ConfigureAwait(false)) state.Touch(c);
+                        break;
+                    }
             }
 
             RestRewriteModeEnum mode = request.Operation == "SnapshotObjectRead" ? RestRewriteModeEnum.ErrorsOnly : RestRewriteModeEnum.Json;
             RestSurface.Fill(state, context);
             return WebsocketDispatch.Send(WebsocketEnvelope.Canonical(request, container.BackendName), Pending(request, state, mode));
+        }
+
+        private async Task<WebsocketDispatch> CloneAsync(WebsocketRequest request, RestRequestState state, RequestContext context, OperationScope scope, CancellationToken token)
+        {
+            string? name = request.Container;
+            if (String.IsNullOrEmpty(name)) return BadRequest("Container is required.");
+
+            // With a Snapshot it is a clone of that snapshot (POST .../snapshots/{s}/clone), without one of the container now
+            // (POST .../clone); Warden provisions the new container and answers itself, as for those routes.
+            string? snapshot = String.IsNullOrEmpty(request.Snapshot) ? null : request.Snapshot;
+            if (snapshot != null)
+            {
+                scope = OperationScopeMap.CloneFromSnapshot;
+                state.RequestType = scope.RequestType;
+                context.RequestType = scope.RequestType;
+            }
+
+            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(Surface, context.TenantId!, name, RestSnapshotRoutes.AllowsRetired(scope.RequestType), token).ConfigureAwait(false);
+            AuthorizationDecision decision = await Surface.AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
+            if (!decision.IsPermitted) return Answer(state, Surface.Denied(state, context, scope, decision), null);
+            if (container == null)
+            {
+                Surface.AuditNotFound(context, scope, "The container does not exist.");
+                return Answer(state, Surface.Error(state, context, 404, "NotFound", "The container does not exist."), null);
+            }
+
+            state.Target = state.Touch(container);
+            JsonObject? body = request.BodyObject();
+            if (body == null) return BadRequest("Body must be an object with the new container's Name.");
+            WebsocketEnvelope.Canonicalize(body, "Name", "KeepSnapshot", "Wait");
+            GatewayDecision answer = await _Snapshots.CloneAsync(state, context, container, snapshot, body, token).ConfigureAwait(false);
+            return Answer(state, answer, null);
         }
 
         private async Task<WebsocketDispatch> SnapshotListAllAsync(WebsocketRequest request, RestRequestState state, RequestContext context, OperationScope scope, CancellationToken token)

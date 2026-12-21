@@ -222,7 +222,30 @@ namespace Test.Shared.Suites.Warden
 
             Check.False(OperationScopeMap.ClassifyWebSocket("Nope").IsMapped, "unknown WebSocket operation");
 
-            // Every MCP tool PepperX lists (docs/MCP_API.md: exactly 42).
+            // The snapshot operations and tools beyond read and create are scoped as their REST routes.
+            foreach (string[] pair in new string[][]
+            {
+                new string[] { "SnapshotDelete", "pepperx_snapshot_delete", "SnapshotDelete" }, new string[] { "SnapshotRestore", "pepperx_snapshot_restore", "SnapshotRestore" },
+                new string[] { "SnapshotSpace", "pepperx_snapshot_space", "SnapshotSpaceRead" }, new string[] { "SnapshotScheduleList", "pepperx_snapshot_schedule_list", "SnapshotScheduleList" },
+                new string[] { "SnapshotScheduleRead", "pepperx_snapshot_schedule_read", "SnapshotScheduleRead" }, new string[] { "CloneCreate", "pepperx_clone_create", OperationScopeMap.CloneFromContainerRequestType },
+                new string[] { "CloneRead", "pepperx_clone_read", "CloneRead" }, new string[] { "ContainerLineage", "pepperx_container_lineage", "ContainerLineageRead" }
+            })
+            {
+                OperationScope ws = OperationScopeMap.ClassifyWebSocket(pair[0]);
+                OperationScope mcp = OperationScopeMap.ClassifyMcp("tools/call", pair[1]);
+                Check.Equal(pair[2], ws.RequestType, "WebSocket " + pair[0] + " request type");
+                Check.Equal(pair[2], mcp.RequestType, "MCP " + pair[1] + " request type");
+                Check.Equal(ws.ResourceType + ":" + ws.OperationType + ":" + ws.IsAdminClass, mcp.ResourceType + ":" + mcp.OperationType + ":" + mcp.IsAdminClass, pair[0] + " and " + pair[1] + " agree");
+            }
+
+            Expect(OperationScopeMap.ClassifyWebSocket("SnapshotDelete"), ResourceTypeEnum.Snapshot, OperationTypeEnum.Delete, "WebSocket SnapshotDelete");
+            Expect(OperationScopeMap.ClassifyWebSocket("SnapshotRestore"), ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "WebSocket SnapshotRestore");
+            Check.True(OperationScopeMap.ClassifyWebSocket("SnapshotRestore").IsAdminClass, "SnapshotRestore is admin-class, as on REST");
+            Expect(OperationScopeMap.ClassifyWebSocket("CloneCreate"), ResourceTypeEnum.Snapshot, OperationTypeEnum.Create, "WebSocket CloneCreate (of the live container)");
+            Expect(OperationScopeMap.CloneFromSnapshot, ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "a clone that names a snapshot");
+            Expect(OperationScopeMap.ClassifyWebSocket("ContainerLineage"), ResourceTypeEnum.Container, OperationTypeEnum.Read, "WebSocket ContainerLineage");
+
+            // Every MCP tool PepperX lists (docs/MCP_API.md: exactly 50).
             string[] tools = new string[]
             {
                 "pepperx_analytics", "pepperx_backup_create", "pepperx_backup_delete", "pepperx_backup_list", "pepperx_backup_read",
@@ -234,10 +257,12 @@ namespace Test.Shared.Suites.Warden
                 "pepperx_object_write", "pepperx_search", "pepperx_stats", "pepperx_transaction",
                 "pepperx_container_set_versioning", "pepperx_container_set_retention", "pepperx_object_versions", "pepperx_object_restore_version",
                 "pepperx_cluster", "pepperx_storage_health", "pepperx_storage_policy_list", "pepperx_storage_job_list",
-                "pepperx_snapshot_create", "pepperx_snapshot_list", "pepperx_snapshot_read", "pepperx_snapshot_objects", "pepperx_snapshot_object_read"
+                "pepperx_snapshot_create", "pepperx_snapshot_list", "pepperx_snapshot_read", "pepperx_snapshot_object_list", "pepperx_snapshot_object_read",
+                "pepperx_snapshot_delete", "pepperx_snapshot_restore", "pepperx_snapshot_space", "pepperx_snapshot_schedule_list", "pepperx_snapshot_schedule_read",
+                "pepperx_clone_create", "pepperx_clone_read", "pepperx_container_lineage"
             };
-            Check.Equal(42, tools.Length, "tool count");
-            Check.Equal(42, OperationScopeMap.McpTools.Count, "the map has exactly the 42 tools");
+            Check.Equal(50, tools.Length, "tool count");
+            Check.Equal(50, OperationScopeMap.McpTools.Count, "the map has exactly the 50 tools");
             foreach (string tool in tools) Check.True(OperationScopeMap.ClassifyMcp("tools/call", tool).IsMapped, "MCP tool " + tool);
             Check.False(OperationScopeMap.ClassifyMcp("tools/call", "pepperx_nope").IsMapped, "unknown tool");
             Check.True(OperationScopeMap.ClassifyMcp("initialize", null).IsMapped, "initialize");

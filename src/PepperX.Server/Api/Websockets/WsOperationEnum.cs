@@ -153,6 +153,50 @@ namespace PepperX.Server.Api.Websockets
         SnapshotObjectRead,
 
         /// <summary>
+        /// Delete a snapshot. Container and Snapshot (its name or identifier). Answers 204, as BackupDelete.
+        /// </summary>
+        SnapshotDelete,
+
+        /// <summary>
+        /// Copy some or all of a snapshot's objects into its container or another one. Container and Snapshot. Body: a
+        /// SnapshotRestoreRequest (Keys, KeysBase64, Prefix, or All; TargetContainer; Overwrite), as BackupRestore.
+        /// </summary>
+        SnapshotRestore,
+
+        /// <summary>
+        /// How a container's bytes split between live data, bytes only its snapshots hold, and shared bytes. Container.
+        /// </summary>
+        SnapshotSpace,
+
+        /// <summary>
+        /// List a container's snapshot schedules by name. Container. Body: a SnapshotScheduleListRequest (MaxResults 1
+        /// to 1000, ContinuationToken, Skip).
+        /// </summary>
+        SnapshotScheduleList,
+
+        /// <summary>
+        /// Read a snapshot schedule. Container, and Key: the schedule's name or identifier.
+        /// </summary>
+        SnapshotScheduleRead,
+
+        /// <summary>
+        /// Clone a container into a new one: from the envelope's Snapshot, or with none from the container as it is now
+        /// (through an implicit snapshot). Container. Body: a CloneCreateRequest (Name, KeepSnapshot, Wait). Answers 202
+        /// while the copy runs, or 201 once it has finished.
+        /// </summary>
+        CloneCreate,
+
+        /// <summary>
+        /// Read the clone record of a container made by a clone. Container.
+        /// </summary>
+        CloneRead,
+
+        /// <summary>
+        /// A container's lineage: the clone it came from and the clones made from it. Container.
+        /// </summary>
+        ContainerLineage,
+
+        /// <summary>
         /// The memory report (<c>GET /v1.0/admin/memory</c>); <c>Applicable</c> false in Durable mode.
         /// </summary>
         Memory,

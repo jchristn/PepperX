@@ -158,6 +158,14 @@ namespace PepperX.Warden.Core.Security
         /// </summary>
         public static OperationScope RespSnapshotRead { get; } = Authorized("Resp:SnapshotRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
 
+        /// <summary>
+        /// The scope of a WebSocket <c>CloneCreate</c> or MCP <c>pepperx_clone_create</c> that names a snapshot: as
+        /// <c>POST .../snapshots/{snapshot}/clone</c> (<see cref="CloneFromSnapshotRequestType"/>). Their map rows are the
+        /// clone of the live container (<see cref="CloneFromContainerRequestType"/>), what they are without a snapshot.
+        /// Never null.
+        /// </summary>
+        public static OperationScope CloneFromSnapshot { get; } = Authorized(CloneFromSnapshotRequestType, ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+
         #endregion
 
         #region Private-Members
@@ -900,6 +908,16 @@ namespace PepperX.Warden.Core.Security
             d["SnapshotRead"] = Authorized("SnapshotRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
             d["SnapshotObjectList"] = Authorized("SnapshotObjectList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
             d["SnapshotObjectRead"] = Authorized("SnapshotObjectRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+            d["SnapshotDelete"] = Authorized("SnapshotDelete", ResourceTypeEnum.Snapshot, OperationTypeEnum.Delete, "container");
+            d["SnapshotRestore"] = Admin("SnapshotRestore", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container");
+            d["SnapshotSpace"] = Authorized("SnapshotSpaceRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+            d["SnapshotScheduleList"] = Authorized("SnapshotScheduleList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+            d["SnapshotScheduleRead"] = Authorized("SnapshotScheduleRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+
+            // With an envelope Snapshot, Warden authorizes CloneCreate as CloneFromSnapshot instead.
+            d["CloneCreate"] = Authorized(CloneFromContainerRequestType, ResourceTypeEnum.Snapshot, OperationTypeEnum.Create, "container");
+            d["CloneRead"] = Authorized("CloneRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            d["ContainerLineage"] = Authorized("ContainerLineageRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
             d["Memory"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["MemoryTopKeys"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["MemoryUpdate"] = SystemOnly("NodeUpdateMemory", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
@@ -932,8 +950,18 @@ namespace PepperX.Warden.Core.Security
             d["pepperx_snapshot_create"] = Authorized("SnapshotCreate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Create, "container");
             d["pepperx_snapshot_list"] = Listing("SnapshotList", ResourceTypeEnum.Snapshot);
             d["pepperx_snapshot_read"] = Authorized("SnapshotRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
-            d["pepperx_snapshot_objects"] = Authorized("SnapshotObjectList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+            d["pepperx_snapshot_object_list"] = Authorized("SnapshotObjectList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
             d["pepperx_snapshot_object_read"] = Authorized("SnapshotObjectRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+            d["pepperx_snapshot_delete"] = Authorized("SnapshotDelete", ResourceTypeEnum.Snapshot, OperationTypeEnum.Delete, "container");
+            d["pepperx_snapshot_restore"] = Admin("SnapshotRestore", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container");
+            d["pepperx_snapshot_space"] = Authorized("SnapshotSpaceRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+            d["pepperx_snapshot_schedule_list"] = Authorized("SnapshotScheduleList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+            d["pepperx_snapshot_schedule_read"] = Authorized("SnapshotScheduleRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+
+            // With a snapshot argument, Warden authorizes pepperx_clone_create as CloneFromSnapshot instead.
+            d["pepperx_clone_create"] = Authorized(CloneFromContainerRequestType, ResourceTypeEnum.Snapshot, OperationTypeEnum.Create, "container");
+            d["pepperx_clone_read"] = Authorized("CloneRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            d["pepperx_container_lineage"] = Authorized("ContainerLineageRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
             d["pepperx_command"] = Payload("Command", "container");
             d["pepperx_transaction"] = Payload("Transaction", "container");
             d["pepperx_container_create"] = Authorized("ContainerCreate", ResourceTypeEnum.Container, OperationTypeEnum.Create);

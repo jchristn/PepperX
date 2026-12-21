@@ -88,9 +88,18 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                     return await SnapshotToolAsync(message, args, scope, state, context, token).ConfigureAwait(false);
                 case "pepperx_snapshot_create":
                 case "pepperx_snapshot_read":
-                case "pepperx_snapshot_objects":
+                case "pepperx_snapshot_object_list":
                 case "pepperx_snapshot_object_read":
+                case "pepperx_snapshot_delete":
+                case "pepperx_snapshot_restore":
+                case "pepperx_snapshot_space":
+                case "pepperx_snapshot_schedule_list":
+                case "pepperx_snapshot_schedule_read":
+                case "pepperx_clone_read":
+                case "pepperx_container_lineage":
                     return await SnapshotToolAsync(message, args, scope, state, context, token).ConfigureAwait(false);
+                case "pepperx_clone_create":
+                    return await CloneToolAsync(message, args, scope, state, context, token).ConfigureAwait(false);
             }
 
             if (String.Equals(scope.ResourceParameter, "container", StringComparison.Ordinal)) return await ContainerToolAsync(message, args, scope, state, context, token).ConfigureAwait(false);
@@ -504,26 +513,135 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
         {
             string? name = RestPayload.GetString(args, "container");
             if (String.IsNullOrEmpty(name)) return ToolError(message, "BadRequest", Missing(message, "container"));
-            bool create = String.Equals(message.ToolName, "pepperx_snapshot_create", StringComparison.Ordinal);
+            string tenantId = context.TenantId!;
 
-            // A snapshot outlives its container: the read tools also take the name of one the tenant deleted.
-            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(_Surface, context.TenantId!, name, !create, token).ConfigureAwait(false);
+            // A snapshot outlives its container: the tools that read, delete, or restore snapshots also take the name of one
+            // the tenant deleted, as their REST routes do.
+            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(_Surface, tenantId, name, RestSnapshotRoutes.AllowsRetired(scope.RequestType), token).ConfigureAwait(false);
             AuthorizationDecision decision = await AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Denied(message, context, scope, decision);
             if (container == null) return NotFound(message, context, "The container does not exist.");
             state.Touch(container);
             RestPayload.Set(args, "container", container.BackendName);
             CapMax(args);
-            if (create)
+            string? audited = null;
+            switch (message.ToolName)
             {
-                // The tool's answer may arrive in a batch or an event stream; the snapshot is audited when it is forwarded.
+                case "pepperx_snapshot_create":
+                    audited = "SnapshotCreate";
+                    break;
+
+                case "pepperx_snapshot_delete":
+                    audited = "SnapshotDelete";
+                    break;
+
+                case "pepperx_snapshot_restore":
+                    McpOutcome? refusal = await RestoreTargetAsync(message, args, scope, state, context, container, token).ConfigureAwait(false);
+                    if (refusal != null) return refusal;
+                    audited = "SnapshotRestore";
+                    break;
+
+                case "pepperx_clone_read":
+                case "pepperx_container_lineage":
+                    // Clone and lineage records name other containers: the tenant's own by their frontend names, any other is
+                    // hidden by the rewriter.
+                    List<FrontendContainer> all = await _Surface.TenantContainersAsync(tenantId, token).ConfigureAwait(false);
+                    foreach (FrontendContainer c in all) state.Touch(c);
+                    foreach (FrontendContainer c in await RestSnapshotRoutes.RetiredAsync(_Surface, tenantId, all, token).ConfigureAwait(false)) state.Touch(c);
+                    break;
+            }
+
+            if (audited != null)
+            {
+                // The tool's answer may arrive in a batch or an event stream; the change is audited when it is forwarded.
+                string? snapshot = audited == "SnapshotCreate" ? RestPayload.GetString(args, "name") : RestPayload.GetString(args, "snapshot");
                 await state.TakeSlotAsync(token).ConfigureAwait(false);
-                state.AcceptedAudit = RestSnapshotRoutes.AuditOf(context, "SnapshotCreate", container, RestPayload.GetString(args, "name"));
+                state.AcceptedAudit = RestSnapshotRoutes.AuditOf(context, audited, container, snapshot);
                 _Surface.AuditAccepted(state, null);
             }
 
             bool tenantData = String.Equals(message.ToolName, "pepperx_snapshot_object_read", StringComparison.Ordinal);
             return McpOutcome.Send(tenantData ? McpReplyPlanEnum.ErrorsOnly : McpReplyPlanEnum.Json);
+        }
+
+        private async Task<McpOutcome?> RestoreTargetAsync(McpMessage message, JsonObject args, OperationScope scope, McpRequestState state, RequestContext context, FrontendContainer container, CancellationToken token)
+        {
+            string? target = RestPayload.GetString(args, "targetContainer");
+
+            // Restoring into a deleted container under its old backend name would make a container no tenant owns.
+            if (String.IsNullOrEmpty(target))
+            {
+                if (await _Surface.Namespace.ResolveBackendAsync(context.TenantId!, container.BackendName, token).ConfigureAwait(false) == null)
+                {
+                    return ToolError(message, "BadRequest", "The container was deleted: name a targetContainer to restore into.");
+                }
+
+                return null;
+            }
+
+            FrontendContainer? into = await _Surface.Namespace.ResolveAsync(context.TenantId!, target, token).ConfigureAwait(false);
+            if (into == null)
+            {
+                await state.TakeSlotAsync(token).ConfigureAwait(false);
+                ContainerOperationResult created = await _Surface.Provisioning.CreateAsync(context, target, null, null, token).ConfigureAwait(false);
+                if (!created.IsSuccess || created.Container == null) return Failure(message, state, context, created, ContainerProvisioningService.CreateScope);
+                into = created.Container;
+            }
+
+            AuthorizationDecision intoDecision = await AuthorizeAsync(context, scope, into.Id, token).ConfigureAwait(false);
+            if (!intoDecision.IsPermitted) return Denied(message, context, scope, intoDecision);
+            state.Touch(into);
+            RestPayload.Set(args, "targetContainer", into.BackendName);
+            return null;
+        }
+
+        private async Task<McpOutcome> CloneToolAsync(McpMessage message, JsonObject args, OperationScope scope, McpRequestState state, RequestContext context, CancellationToken token)
+        {
+            string? name = RestPayload.GetString(args, "container");
+            if (String.IsNullOrEmpty(name)) return ToolError(message, "BadRequest", Missing(message, "container"));
+            string? cloneName = RestPayload.GetString(args, "name");
+            if (String.IsNullOrEmpty(cloneName)) return ToolError(message, "BadRequest", Missing(message, "name"));
+
+            // With a snapshot it is a clone of that snapshot, without one of the container now; Warden provisions the new
+            // container in the tenant's namespace and answers itself, as for the REST clone routes.
+            string? snapshot = RestPayload.GetString(args, "snapshot");
+            if (String.IsNullOrEmpty(snapshot)) snapshot = null;
+            if (snapshot != null)
+            {
+                scope = OperationScopeMap.CloneFromSnapshot;
+                context.RequestType = scope.RequestType;
+            }
+
+            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(_Surface, context.TenantId!, name, RestSnapshotRoutes.AllowsRetired(scope.RequestType), token).ConfigureAwait(false);
+            AuthorizationDecision decision = await AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
+            if (!decision.IsPermitted) return Denied(message, context, scope, decision);
+            if (container == null) return NotFound(message, context, "The container does not exist.");
+            state.Touch(container);
+
+            JsonObject body = new JsonObject();
+            body["Name"] = cloneName;
+            JsonValue? keep = RestPayload.Get(args, "keepSnapshot") as JsonValue;
+            if (keep != null && keep.GetValueKind() == JsonValueKind.True) body["KeepSnapshot"] = true;
+            JsonValue? wait = RestPayload.Get(args, "wait") as JsonValue;
+            if (wait != null && wait.GetValueKind() == JsonValueKind.True) body["Wait"] = true;
+
+            await state.TakeSlotAsync(token).ConfigureAwait(false);
+            (ContainerOperationResult result, string? answer, int _) = await _Snapshots.ProvisionCloneAsync(context, container, snapshot, body, token).ConfigureAwait(false);
+            if (!result.IsSuccess || result.Container == null) return Failure(message, state, context, result, ContainerProvisioningService.CreateScope);
+            state.Touch(result.Container);
+            string text = _Surface.Rewriter.RewriteJson(answer, state.Containers, false);
+            JsonNode? record = null;
+            try
+            {
+                record = String.IsNullOrEmpty(text) ? null : JsonNode.Parse(text);
+            }
+            catch (JsonException)
+            {
+                record = null;
+            }
+
+            if (record == null) return ToolError(message, "BadGateway", "The clone was created, but the controller's clone record could not be read; read it with pepperx_clone_read.");
+            return ToolResult(message, record);
         }
 
         private async Task<McpOutcome> SnapshotListAllAsync(McpMessage message, JsonObject args, OperationScope scope, McpRequestState state, RequestContext context, CancellationToken token)

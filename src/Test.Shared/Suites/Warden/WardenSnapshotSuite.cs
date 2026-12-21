@@ -37,13 +37,129 @@ namespace Test.Shared.Suites.Warden
                 cases: new List<TestCaseDescriptor>
                 {
                     new TestCaseDescriptor(_SuiteId, "Lifecycle", "Snapshots, rollback, clones, and deleting a container keep everything the tenant's and nothing another tenant's", ct => LifecycleAsync(ct)),
-                    new TestCaseDescriptor(_SuiteId, "Resp", "A RESP snapshot session reads the snapshot of the tenant's container, refuses writes, and ends on NONE", ct => RespAsync(ct))
+                    new TestCaseDescriptor(_SuiteId, "Resp", "A RESP snapshot session reads the snapshot of the tenant's container, refuses writes, and ends on NONE", ct => RespAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "Protocols", "WebSocket and MCP restore, delete, space, schedules, clones, clone status, and lineage: tenant names, clones in the namespace, ownership, audit, and nothing for another tenant", ct => ProtocolsAsync(ct))
                 });
         }
 
         private static WardenHarnessOptions Options(bool resp)
         {
             return new WardenHarnessOptions { NodeCount = 1, NodeTarget = TestTargetEnum.Durable, S3 = false, McpHttp = false, McpTcp = false, Resp = resp };
+        }
+
+        private static async Task ProtocolsAsync(CancellationToken ct)
+        {
+            WardenHarnessOptions options = Options(false);
+            options.McpHttp = true;
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                Tenant a = await h.TenantAsync("snap-p", ct).ConfigureAwait(false);
+                Tenant b = await h.TenantAsync("snap-q", ct).ConfigureAwait(false);
+                Dictionary<string, string> adminA = WardenHarness.Headers(await h.CredentialAsync(a.Id, "admin@snap-p.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false));
+                Dictionary<string, string> adminB = WardenHarness.Headers(await h.CredentialAsync(b.Id, "admin@snap-q.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false));
+                await CallAsync(h, HttpMethod.Put, "/v1.0/containers", adminA, "{\"Name\":\"orders\"}", 201, ct).ConfigureAwait(false);
+                await WriteAsync(h, adminA, "orders", "k", "v1", ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots", adminA, "{\"Name\":\"first\"}", 201, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Put, "/v1.0/containers/orders/snapshot-schedules/nightly", adminA, "{\"Cron\":\"0 2 * * *\",\"KeepDaily\":7}", 200, ct).ConfigureAwait(false);
+                await WriteAsync(h, adminA, "orders", "k", "v2", ct).ConfigureAwait(false);
+
+                await using (WardenWsClient ws = await h.WebsocketAsync(adminA, ct).ConfigureAwait(false))
+                {
+                    string space = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"SnapshotSpace\",\"Container\":\"orders\"}", ct).ConfigureAwait(false);
+                    Check.True(space.Contains("\"StatusCode\":200", StringComparison.Ordinal) && space.Contains("\"orders\"", StringComparison.Ordinal) && !space.Contains("wx-", StringComparison.Ordinal), "WS space with the frontend name: " + space);
+                    string schedules = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"SnapshotScheduleList\",\"Container\":\"orders\",\"Body\":{\"MaxResults\":10}}", ct).ConfigureAwait(false);
+                    Check.True(schedules.Contains("nightly", StringComparison.Ordinal) && !schedules.Contains("wx-", StringComparison.Ordinal), "WS schedule list: " + schedules);
+                    string schedule = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"SnapshotScheduleRead\",\"Container\":\"orders\",\"Key\":\"nightly\"}", ct).ConfigureAwait(false);
+                    Check.True(schedule.Contains("0 2 * * *", StringComparison.Ordinal) && schedule.Contains("\"StatusCode\":200", StringComparison.Ordinal), "WS schedule read: " + schedule);
+
+                    string restored = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"SnapshotRestore\",\"Container\":\"orders\",\"Snapshot\":\"first\",\"Body\":{\"All\":true,\"TargetContainer\":\"orders-ws-restored\"}}", ct).ConfigureAwait(false);
+                    Check.True(restored.Contains("\"StatusCode\":200", StringComparison.Ordinal) && !restored.Contains("wx-", StringComparison.Ordinal), "WS restore into a new container: " + restored);
+                    Check.True(await h.Server.Namespace!.ResolveAsync(a.Id, "orders-ws-restored", ct).ConfigureAwait(false) != null, "the WS restore target is in A's namespace");
+                    Check.Equal("v1", await ReadAsync(h, adminA, "/v1.0/containers/orders-ws-restored/object?key=k", ct).ConfigureAwait(false), "restored");
+
+                    string cloned = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"CloneCreate\",\"Container\":\"orders\",\"Snapshot\":\"first\",\"Body\":{\"Name\":\"orders-ws-copy\",\"Wait\":true}}", ct).ConfigureAwait(false);
+                    Check.True(cloned.Contains("\"StatusCode\":201", StringComparison.Ordinal) && cloned.Contains("\"orders-ws-copy\"", StringComparison.Ordinal) && !cloned.Contains("wx-", StringComparison.Ordinal), "WS clone from a snapshot: " + cloned);
+                    FrontendContainer? copy = await h.Server.Namespace!.ResolveAsync(a.Id, "orders-ws-copy", ct).ConfigureAwait(false);
+                    Check.True(copy != null && copy.TenantId == a.Id, "the WS clone is in A's namespace");
+                    Check.Equal("v1", await ReadAsync(h, adminA, "/v1.0/containers/orders-ws-copy/object?key=k", ct).ConfigureAwait(false), "the WS clone holds the snapshot's objects");
+                    string live = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"CloneCreate\",\"Container\":\"orders\",\"Body\":{\"Name\":\"orders-ws-live\",\"Wait\":true}}", ct).ConfigureAwait(false);
+                    Check.True(live.Contains("\"StatusCode\":201", StringComparison.Ordinal), "WS clone of the live container: " + live);
+                    Check.Equal("v2", await ReadAsync(h, adminA, "/v1.0/containers/orders-ws-live/object?key=k", ct).ConfigureAwait(false), "the live clone holds the current objects");
+                    string taken = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"CloneCreate\",\"Container\":\"orders\",\"Body\":{\"Name\":\"orders-ws-copy\"}}", ct).ConfigureAwait(false);
+                    Check.True(taken.Contains("\"StatusCode\":409", StringComparison.Ordinal), "WS clone into an existing name: " + taken);
+
+                    string record = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"CloneRead\",\"Container\":\"orders-ws-copy\"}", ct).ConfigureAwait(false);
+                    Check.True(record.Contains("\"SourceContainerName\":\"orders\"", StringComparison.Ordinal) && !record.Contains("wx-", StringComparison.Ordinal), "WS clone record with frontend names: " + record);
+                    string lineage = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"ContainerLineage\",\"Container\":\"orders\"}", ct).ConfigureAwait(false);
+                    Check.True(lineage.Contains("\"ContainerName\":\"orders-ws-copy\"", StringComparison.Ordinal) && lineage.Contains("\"ContainerName\":\"orders-ws-live\"", StringComparison.Ordinal) && !lineage.Contains("Name\":\"wx-", StringComparison.Ordinal), "WS lineage with frontend container names: " + lineage);
+                }
+
+                // Tenant B can name none of it.
+                await using (WardenWsClient ws = await h.WebsocketAsync(adminB, ct).ConfigureAwait(false))
+                {
+                    foreach (string op in new string[]
+                    {
+                        "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotSpace\",\"Container\":\"orders\"}",
+                        "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotDelete\",\"Container\":\"orders\",\"Snapshot\":\"first\"}",
+                        "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotRestore\",\"Container\":\"orders\",\"Snapshot\":\"first\",\"Body\":{\"All\":true}}",
+                        "{\"RequestId\":\"$id\",\"Operation\":\"CloneCreate\",\"Container\":\"orders\",\"Snapshot\":\"first\",\"Body\":{\"Name\":\"stolen\"}}",
+                        "{\"RequestId\":\"$id\",\"Operation\":\"ContainerLineage\",\"Container\":\"orders\"}"
+                    })
+                    {
+                        string reply = await ws.RequestAsync(op, ct).ConfigureAwait(false);
+                        Check.True(reply.Contains("\"StatusCode\":404", StringComparison.Ordinal) || reply.Contains("\"StatusCode\":403", StringComparison.Ordinal), "B refused: " + op + " -> " + reply);
+                    }
+                }
+
+                Check.True(await h.Server.Namespace!.ResolveAsync(b.Id, "stolen", ct).ConfigureAwait(false) == null, "no clone for B");
+
+                WardenMcpHttpClient mcp = h.Mcp(adminA);
+                Check.Equal(200, (await mcp.InitializeAsync(ct).ConfigureAwait(false)).Status, "MCP initialize");
+                WardenRestReply mcpClone = await mcp.CallAsync("pepperx_clone_create", "{\"container\":\"orders\",\"snapshot\":\"first\",\"name\":\"orders-mcp-copy\",\"wait\":true}", ct).ConfigureAwait(false);
+                Check.False(WardenMcpHttpClient.Failed(mcpClone), "MCP clone from a snapshot: " + mcpClone);
+                Check.True(mcpClone.Body.Contains("orders-mcp-copy", StringComparison.Ordinal) && !mcpClone.Body.Contains("wx-", StringComparison.Ordinal), "the MCP clone record with frontend names: " + mcpClone);
+                Check.True(await h.Server.Namespace!.ResolveAsync(a.Id, "orders-mcp-copy", ct).ConfigureAwait(false) != null, "the MCP clone is in A's namespace");
+                WardenRestReply mcpLive = await mcp.CallAsync("pepperx_clone_create", "{\"container\":\"orders\",\"name\":\"orders-mcp-live\",\"wait\":true}", ct).ConfigureAwait(false);
+                Check.False(WardenMcpHttpClient.Failed(mcpLive), "MCP clone of the live container: " + mcpLive);
+                WardenRestReply mcpRecord = await mcp.CallAsync("pepperx_clone_read", "{\"container\":\"orders-mcp-copy\"}", ct).ConfigureAwait(false);
+                Check.True(!WardenMcpHttpClient.Failed(mcpRecord) && mcpRecord.Body.Contains("orders", StringComparison.Ordinal) && !mcpRecord.Body.Contains("wx-", StringComparison.Ordinal), "MCP clone record: " + mcpRecord);
+                WardenRestReply mcpLineage = await mcp.CallAsync("pepperx_container_lineage", "{\"container\":\"orders\"}", ct).ConfigureAwait(false);
+                Check.True(!WardenMcpHttpClient.Failed(mcpLineage) && mcpLineage.Body.Contains("orders-mcp-live", StringComparison.Ordinal) && !mcpLineage.Body.Replace("\\", String.Empty, StringComparison.Ordinal).Contains("Name\":\"wx-", StringComparison.Ordinal), "MCP lineage: " + mcpLineage);
+                WardenRestReply mcpSpace = await mcp.CallAsync("pepperx_snapshot_space", "{\"container\":\"orders\"}", ct).ConfigureAwait(false);
+                Check.False(WardenMcpHttpClient.Failed(mcpSpace), "MCP space: " + mcpSpace);
+                WardenRestReply mcpSchedule = await mcp.CallAsync("pepperx_snapshot_schedule_read", "{\"container\":\"orders\",\"schedule\":\"nightly\"}", ct).ConfigureAwait(false);
+                Check.True(!WardenMcpHttpClient.Failed(mcpSchedule) && mcpSchedule.Body.Contains("0 2 * * *", StringComparison.Ordinal), "MCP schedule read: " + mcpSchedule);
+                WardenRestReply mcpSchedules = await mcp.CallAsync("pepperx_snapshot_schedule_list", "{\"container\":\"orders\"}", ct).ConfigureAwait(false);
+                Check.True(!WardenMcpHttpClient.Failed(mcpSchedules) && mcpSchedules.Body.Contains("nightly", StringComparison.Ordinal), "MCP schedule list: " + mcpSchedules);
+                WardenRestReply mcpRestore = await mcp.CallAsync("pepperx_snapshot_restore", "{\"container\":\"orders\",\"snapshot\":\"first\",\"all\":true,\"targetContainer\":\"orders-mcp-restored\"}", ct).ConfigureAwait(false);
+                Check.False(WardenMcpHttpClient.Failed(mcpRestore), "MCP restore into a new container: " + mcpRestore);
+                Check.True(await h.Server.Namespace!.ResolveAsync(a.Id, "orders-mcp-restored", ct).ConfigureAwait(false) != null, "the MCP restore target is in A's namespace");
+
+                WardenMcpHttpClient mcpB = h.Mcp(adminB);
+                Check.Equal(200, (await mcpB.InitializeAsync(ct).ConfigureAwait(false)).Status, "MCP initialize B");
+                Check.True(WardenMcpHttpClient.Failed(await mcpB.CallAsync("pepperx_clone_create", "{\"container\":\"orders\",\"snapshot\":\"first\",\"name\":\"stolen-mcp\"}", ct).ConfigureAwait(false)), "B's MCP clone is refused");
+                Check.True(await h.Server.Namespace!.ResolveAsync(b.Id, "stolen-mcp", ct).ConfigureAwait(false) == null, "no MCP clone for B");
+                Check.True(WardenMcpHttpClient.Failed(await mcpB.CallAsync("pepperx_snapshot_delete", "{\"container\":\"orders\",\"snapshot\":\"first\"}", ct).ConfigureAwait(false)), "B's MCP delete is refused");
+                Check.True(WardenMcpHttpClient.Failed(await mcpB.CallAsync("pepperx_container_lineage", "{\"container\":\"orders\"}", ct).ConfigureAwait(false)), "B's MCP lineage is refused");
+
+                // A WebSocket delete forgets the owner, and is audited.
+                JsonElement second = await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots", adminA, "{\"Name\":\"second\"}", 201, ct).ConfigureAwait(false);
+                string secondId = Text(second, "Id");
+                await ExpectOwnerAsync(h, OwnershipKindEnum.Snapshot, secondId, a.Id, ct).ConfigureAwait(false);
+                await using (WardenWsClient ws = await h.WebsocketAsync(adminA, ct).ConfigureAwait(false))
+                {
+                    string deleted = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"SnapshotDelete\",\"Container\":\"orders\",\"Snapshot\":\"second\"}", ct).ConfigureAwait(false);
+                    Check.True(deleted.Contains("\"StatusCode\":204", StringComparison.Ordinal), "WS delete: " + deleted);
+                }
+
+                await ExpectOwnerAsync(h, OwnershipKindEnum.Snapshot, secondId, null, ct).ConfigureAwait(false);
+                WardenRestReply mcpDelete = await mcp.CallAsync("pepperx_snapshot_delete", "{\"container\":\"orders\",\"snapshot\":\"first\"}", ct).ConfigureAwait(false);
+                Check.False(WardenMcpHttpClient.Failed(mcpDelete), "MCP delete: " + mcpDelete);
+                await CallAsync(h, HttpMethod.Get, "/v1.0/containers/orders/snapshots/first", adminA, null, 404, ct).ConfigureAwait(false);
+                await ExpectAuditAsync(h, a.Id, AuditEventTypeEnum.SnapshotDeleted, ct).ConfigureAwait(false);
+                await ExpectAuditAsync(h, a.Id, AuditEventTypeEnum.SnapshotRestored, ct).ConfigureAwait(false);
+                await ExpectAuditAsync(h, a.Id, AuditEventTypeEnum.ContainerCloned, ct).ConfigureAwait(false);
+            }
         }
 
         private static async Task LifecycleAsync(CancellationToken ct)
