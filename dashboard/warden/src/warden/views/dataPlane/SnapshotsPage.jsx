@@ -3,18 +3,18 @@
  * the Backups page.
  *
  * Choose a container to list its snapshots (paged by continuation token, filtered by kind), take one, clone the
- * container now, see how its space divides, and manage its schedules; or choose "All snapshots" for
+ * container now, see how its space divides, follow its lineage, and manage its schedules; or choose "All snapshots" for
  * `GET /v1.0/snapshots`, which Warden narrows to the tenant's containers whose snapshots the caller may read, including
  * containers deleted since (Warden records which tenant owns each snapshot). A snapshot whose container is gone can
  * still be opened, browsed, restored into another container, cloned, and deleted; it cannot be rolled back.
  *
- * Snapshots live in a Durable node's PostgreSQL database; a Memory-mode node answers every snapshot route
- * `409 NotSupportedInMode`, and the page shows that answer, code and message, as the Backups page does. Actions the
+ * A controller that does not support snapshots answers every snapshot route `409 NotSupportedInMode`, and the page shows
+ * that answer, code and message, as the Backups page does. Actions the
  * caller's effective permissions do not allow (`Snapshot:Create`, `Delete`, `Admin`; `Container:Create` for clones)
  * are hidden; the server decides either way.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
@@ -41,8 +41,10 @@ import {
   containerGone,
   keepSummary,
 } from './SnapshotModals.jsx';
+import LineageCard from './SnapshotLineage.jsx';
+import { CompareModal } from './SnapshotParts.jsx';
 
-/** The error code a node without a metadata database (Memory mode) answers on every snapshot route. */
+/** The error code a node without snapshot support answers on every snapshot route. */
 export const NOT_SUPPORTED_IN_MODE = 'NotSupportedInMode';
 
 /** Snapshot kinds the list can be narrowed to (`SnapshotKindEnum`). */
@@ -50,6 +52,9 @@ export const SNAPSHOT_KINDS = ['Manual', 'Scheduled', 'Implicit', 'Safety'];
 
 /** Containers read for the picker and to tell which snapshots belong to containers deleted since. */
 const CONTAINER_LIMIT = 1000;
+
+/** Snapshots read to find the deleted containers the picker offers. */
+const DELETED_LOOKUP_LIMIT = 1000;
 
 /** How often the list is re-read while a snapshot is still being captured. */
 const POLL_MS = 2000;
@@ -97,6 +102,22 @@ export function NotSupportedState({ answer }) {
   );
 }
 
+/**
+ * What deleting these snapshots frees, in a sentence, and what is not freed. The bytes only one snapshot holds are
+ * measured from time to time, so the figure has an age; for several snapshots it is the least they free, because what
+ * they share with each other alone is freed too.
+ */
+export function deletionDetail(t, formatters, snapshots) {
+  const measured = snapshots.filter((snapshot) => Number.isFinite(snapshot.ExclusiveBytes));
+  const bytes = formatters.bytes(measured.reduce((sum, snapshot) => sum + snapshot.ExclusiveBytes, 0));
+  let frees;
+  if (!measured.length) frees = t('warden.snapshots.deleteFreesUnknown');
+  else if (snapshots.length > 1) frees = t('warden.snapshots.deleteFreesMany', { bytes });
+  else if (measured[0].ExclusiveBytesUtc) frees = t('warden.snapshots.deleteFreesAged', { bytes, age: formatters.relative(measured[0].ExclusiveBytesUtc) });
+  else frees = t('warden.snapshots.deleteFrees', { bytes });
+  return `${frees} ${t('warden.snapshots.deleteDetail')}`;
+}
+
 /** What the caller may do, from the data plane's `mayDo` (everything when the context has none). */
 function useSnapshotPermissions() {
   const { mayDo } = useApp();
@@ -106,6 +127,8 @@ function useSnapshotPermissions() {
     delete: allowed('Snapshot', 'Delete'),
     admin: allowed('Snapshot', 'Admin'),
     clone: allowed('Snapshot', 'Read') && allowed('Container', 'Create'),
+    lineage: allowed('Container', 'Read'),
+    deleteContainer: allowed('Container', 'Delete'),
     cloneLive: allowed('Snapshot', 'Create') && allowed('Container', 'Create'),
   };
 }
@@ -192,6 +215,16 @@ function SchedulesCard({ container, permissions }) {
     }
   };
 
+  // From Add, when the name is taken: the schedule may be on another page of the list, so read it.
+  const editExisting = async (name) => {
+    try {
+      const known = page?.items.find((item) => item.Name === name);
+      setEditing({ schedule: known ?? (await client.readSnapshotSchedule(container, name)) });
+    } catch (caught) {
+      notify(caught.message, 'danger');
+    }
+  };
+
   const submitDelete = async () => {
     try {
       await client.deleteSnapshotSchedule(container, deleteTarget.Name);
@@ -229,7 +262,21 @@ function SchedulesCard({ container, permissions }) {
             render: (item) => <Badge tone={item.Enabled ? 'success' : 'neutral'}>{item.Enabled ? t('warden.snapshots.scheduleOn') : t('warden.snapshots.scheduleOff')}</Badge>,
           },
           { key: 'NextRunUtc', label: t('warden.snapshots.nextRun'), render: (item) => (item.NextRunUtc ? <span title={formatters.dateTime(item.NextRunUtc)}>{formatters.relative(item.NextRunUtc)}</span> : MISSING_VALUE) },
-          { key: 'LastRunUtc', label: t('warden.snapshots.lastRun'), render: (item) => (item.LastRunUtc ? <span title={formatters.dateTime(item.LastRunUtc)}>{formatters.relative(item.LastRunUtc)}</span> : MISSING_VALUE) },
+          {
+            key: 'LastRunUtc',
+            label: t('warden.snapshots.lastRun'),
+            render: (item) => (
+              <>
+                {item.LastRunUtc ? <span title={formatters.dateTime(item.LastRunUtc)}>{formatters.relative(item.LastRunUtc)}</span> : MISSING_VALUE}
+                {item.LastError ? (
+                  <div className="field-error">
+                    <strong>{t('warden.snapshots.lastRunFailed')}</strong>
+                    <div>{item.LastError}</div>
+                  </div>
+                ) : null}
+              </>
+            ),
+          },
           { key: 'LastError', label: t('warden.snapshots.lastError'), defaultHidden: true, render: (item) => (item.LastError ? <span className="text-danger">{item.LastError}</span> : MISSING_VALUE) },
           {
             key: 'actions',
@@ -238,6 +285,7 @@ function SchedulesCard({ container, permissions }) {
             render: (item) =>
               permissions.admin ? (
                 <ActionMenu
+                  label={t('warden.table.actionsFor', { name: item.Name })}
                   items={[
                     { key: 'edit', label: t('common.edit'), onClick: () => setEditing({ schedule: item }) },
                     { key: 'toggle', label: item.Enabled ? t('warden.snapshots.scheduleDisable') : t('warden.snapshots.scheduleEnable'), onClick: () => void toggle(item) },
@@ -266,7 +314,17 @@ function SchedulesCard({ container, permissions }) {
         </div>
       ) : null}
 
-      <ScheduleModal open={Boolean(editing)} container={container} schedule={editing?.schedule ?? null} onClose={() => setEditing(null)} onSaved={() => load()} />
+      {/* Keyed, so that going from Add to Edit opens the dialog again and puts the focus in it. */}
+      <ScheduleModal
+        key={editing ? `edit:${editing.schedule?.Name ?? ''}` : 'closed'}
+        open={Boolean(editing)}
+        container={container}
+        schedule={editing?.schedule ?? null}
+        takenNames={(page?.items ?? []).map((item) => item.Name)}
+        onClose={() => setEditing(null)}
+        onSaved={() => load()}
+        onEditExisting={(name) => void editExisting(name)}
+      />
 
       <ConfirmModal
         open={Boolean(deleteTarget)}
@@ -299,10 +357,12 @@ export function SnapshotsView() {
   const [refused, setRefused] = useState(null);
   const [containers, setContainers] = useState([]);
   const [liveNames, setLiveNames] = useState(null);
+  const [deletedNames, setDeletedNames] = useState([]);
   const [refreshKey, setRefreshKey] = useState(0);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [detail, setDetail] = useState(null);
+  const [compareTarget, setCompareTarget] = useState(null);
   const [rollbackTarget, setRollbackTarget] = useState(null);
   const [restoreTarget, setRestoreTarget] = useState(null);
   const [cloneSource, setCloneSource] = useState(null);
@@ -331,22 +391,45 @@ export function SnapshotsView() {
     void load();
   }, [load]);
 
-  useEffect(() => {
+  // The picker: the tenant's containers, and the deleted ones that still have snapshots.
+  const loadContainers = useCallback(async () => {
     if (!client) return;
-    client
-      .enumerateContainers({ pageSize: CONTAINER_LIMIT })
-      .then((result) => {
-        const items = result.items ?? [];
-        setContainers(items);
-        // Only a complete list can say a container is gone.
-        const complete = result.endOfResults !== false && (result.totalCount === undefined || items.length >= result.totalCount);
-        setLiveNames(complete ? new Set(items.map((entry) => entry.Name)) : null);
-      })
-      .catch(() => {
-        setContainers([]);
-        setLiveNames(null);
-      });
+    let names = null;
+    try {
+      const result = await client.enumerateContainers({ pageSize: CONTAINER_LIMIT });
+      const items = result.items ?? [];
+      setContainers(items);
+      // Only a complete list can say a container is gone.
+      const complete = result.endOfResults !== false && (result.totalCount === undefined || items.length >= result.totalCount);
+      names = complete ? new Set(items.map((entry) => entry.Name)) : null;
+      setLiveNames(names);
+    } catch {
+      setContainers([]);
+      setLiveNames(null);
+    }
+    if (!names) {
+      setDeletedNames([]);
+      return;
+    }
+    try {
+      const result = await client.listAllSnapshots({ maxResults: DELETED_LOOKUP_LIMIT });
+      const gone = new Set((result.items ?? []).map((snapshot) => snapshot.ContainerName).filter((name) => name && !names.has(name)));
+      setDeletedNames([...gone].sort());
+    } catch {
+      // The list itself reports the refusal.
+      setDeletedNames([]);
+    }
   }, [client]);
+
+  useEffect(() => {
+    void loadContainers();
+  }, [loadContainers]);
+
+  const refreshAll = async () => {
+    // The containers first, so a new one is not shown as deleted.
+    await loadContainers();
+    await load();
+  };
 
   // Keep a snapshot still being captured fresh in the list.
   const capturing = (page?.items ?? []).some((snapshot) => snapshot.State === 'Capturing' || snapshot.State === 'Deleting');
@@ -364,9 +447,19 @@ export function SnapshotsView() {
     resetPaging();
   };
 
-  const containerNames = useMemo(() => containers.map((entry) => entry.Name), [containers]);
   // A container chosen by URL that the tenant no longer has: its snapshots stay listed by the old name.
   const chosenGone = Boolean(container && liveNames && !liveNames.has(container));
+  const deletedOptions = chosenGone && !deletedNames.includes(container) ? [...deletedNames, container] : deletedNames;
+
+  const openSnapshot = async (id) => {
+    try {
+      const snapshot = await client.readSnapshotById(id);
+      setRollbackTarget(null);
+      setDetail(snapshot);
+    } catch (caught) {
+      notify(caught.message, 'danger');
+    }
+  };
 
   const submitDelete = async () => {
     try {
@@ -385,11 +478,14 @@ export function SnapshotsView() {
   const rowActions = (item) => {
     const gone = containerGone(item, liveNames);
     const ready = item.State === 'Ready';
+    const notReady = ready ? undefined : t('warden.snapshots.notReady');
+    const needsLive = gone ? t('warden.snapshots.goneReason') : notReady;
     return [
       { key: 'view', label: t('common.view'), onClick: () => setDetail(item) },
-      { key: 'rollback', label: t('warden.snapshots.rollback'), onClick: () => setRollbackTarget(item), disabled: !ready || gone, hidden: !permissions.admin },
-      { key: 'restore', label: t('warden.snapshots.restore'), onClick: () => setRestoreTarget(item), disabled: !ready, hidden: !permissions.admin },
-      { key: 'clone', label: t('warden.snapshots.clone'), onClick: () => setCloneSource({ snapshot: item }), disabled: !ready, hidden: !permissions.clone },
+      { key: 'compare', label: t('warden.snapshots.compare'), onClick: () => setCompareTarget(item), disabled: Boolean(needsLive), reason: needsLive, hidden: !permissions.admin },
+      { key: 'rollback', label: t('warden.snapshots.rollback'), onClick: () => setRollbackTarget(item), disabled: Boolean(needsLive), reason: needsLive, hidden: !permissions.admin },
+      { key: 'restore', label: t('warden.snapshots.restore'), onClick: () => setRestoreTarget(item), disabled: !ready, reason: notReady, hidden: !permissions.admin },
+      { key: 'clone', label: t('warden.snapshots.clone'), onClick: () => setCloneSource({ snapshot: item }), disabled: !ready, reason: notReady, hidden: !permissions.clone },
       { key: 'delete', label: t('common.delete'), variant: 'danger', onClick: () => setDeleteTarget(item), hidden: !permissions.delete },
     ];
   };
@@ -401,7 +497,7 @@ export function SnapshotsView() {
         subtitle={t('warden.snapshots.subtitle')}
         actions={
           <>
-            <button type="button" className="button-secondary" onClick={() => void load()} disabled={loading}>
+            <button type="button" className="button-secondary" onClick={() => void refreshAll()} disabled={loading}>
               <RefreshIcon size={16} />
               {t('common.refresh')}
             </button>
@@ -436,12 +532,16 @@ export function SnapshotsView() {
               <span>{t('search.container')}</span>
               <select id="snapshot-container" value={container} onChange={(event) => chooseContainer(event.target.value)}>
                 <option value="">{t('warden.snapshots.allSnapshots')}</option>
-                {containerNames.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
+                {containers.map((entry) => (
+                  <option key={entry.Name} value={entry.Name}>
+                    {entry.Name}
                   </option>
                 ))}
-                {chosenGone ? <option value={container}>{t('warden.snapshots.deletedOption', { container })}</option> : null}
+                {deletedOptions.map((name) => (
+                  <option key={name} value={name}>
+                    {t('warden.snapshots.deletedOption', { container: name })}
+                  </option>
+                ))}
               </select>
             </label>
             <label htmlFor="snapshot-kind">
@@ -527,7 +627,7 @@ export function SnapshotsView() {
               key: 'actions',
               label: '',
               style: { width: '48px' },
-              render: (item) => <ActionMenu items={rowActions(item)} />,
+              render: (item) => <ActionMenu items={rowActions(item)} label={t('warden.table.actionsFor', { name: item.Name || item.Id })} />,
             },
           ]}
           items={page?.items ?? []}
@@ -541,7 +641,7 @@ export function SnapshotsView() {
             deleteOne: (item) => client.deleteSnapshotById(item.Id),
             rowLabel: (item) => item.Name || item.Id,
             disabledReason: (item) => (item.State === 'Capturing' || item.State === 'Deleting' ? t('warden.snapshots.bulkBusy') : null),
-            confirmDetail: () => t('warden.snapshots.deleteDetail'),
+            confirmDetail: (items) => deletionDetail(t, formatters, items),
             onDone: () => load(),
           }}
         />
@@ -563,6 +663,8 @@ export function SnapshotsView() {
         </div>
       </Card>
 
+      {container && !chosenGone && permissions.lineage ? <LineageCard key={`lineage:${container}`} container={container} refreshKey={refreshKey} liveNames={liveNames} /> : null}
+
       {container && !chosenGone ? <SchedulesCard key={container} container={container} permissions={permissions} /> : null}
 
       <CreateSnapshotModal
@@ -580,24 +682,35 @@ export function SnapshotsView() {
         gone={containerGone(detail, liveNames)}
         permissions={permissions}
         onClose={() => setDetail(null)}
+        onCompare={(snapshot) => setCompareTarget(snapshot)}
         onRollback={(snapshot) => setRollbackTarget(snapshot)}
         onRestore={(snapshot) => setRestoreTarget(snapshot)}
         onClone={(snapshot) => setCloneSource({ snapshot })}
         onDelete={(snapshot) => setDeleteTarget(snapshot)}
       />
 
-      <RollbackModal snapshot={rollbackTarget} onClose={() => setRollbackTarget(null)} onDone={() => void load()} />
+      <CompareModal snapshot={compareTarget} onClose={() => setCompareTarget(null)} />
 
-      <RestoreModal snapshot={restoreTarget} gone={containerGone(restoreTarget, liveNames)} containers={containers} onClose={() => setRestoreTarget(null)} onRestored={() => void load()} />
+      {/* Keyed, so that Undo opens the dialog again for the safety snapshot and puts the focus in it. */}
+      <RollbackModal
+        key={`rollback:${rollbackTarget?.Id ?? ''}`}
+        snapshot={rollbackTarget}
+        onClose={() => setRollbackTarget(null)}
+        onDone={() => void load()}
+        onOpenSnapshot={(id) => void openSnapshot(id)}
+        onUndo={(safety) => setRollbackTarget(safety)}
+      />
 
-      <CloneModal source={cloneSource} onClose={() => setCloneSource(null)} onCloned={() => void load()} />
+      <RestoreModal snapshot={restoreTarget} gone={containerGone(restoreTarget, liveNames)} containers={containers} onClose={() => setRestoreTarget(null)} onRestored={() => void refreshAll()} />
+
+      <CloneModal source={cloneSource} mayDelete={permissions.deleteContainer} onClose={() => setCloneSource(null)} onCloned={() => void refreshAll()} />
 
       <ConfirmModal
         open={Boolean(deleteTarget)}
         danger
         title={t('warden.snapshots.deleteTitle')}
         message={deleteTarget ? t('warden.snapshots.deleteConfirm', { name: deleteTarget.Name || deleteTarget.Id, container: deleteTarget.ContainerName }) : ''}
-        detail={t('warden.snapshots.deleteDetail')}
+        detail={deleteTarget ? deletionDetail(t, formatters, [deleteTarget]) : ''}
         confirmLabel={t('common.delete')}
         onConfirm={submitDelete}
         onCancel={() => setDeleteTarget(null)}

@@ -793,9 +793,14 @@ export default class ApiClient {
    * members. A string resolves to `{ kind: 'string', bytes, contentType, totalBytes, truncated, ... }`; only
    * the first `previewBytes` are read when the caller already knows it is a string.
    */
-  async readValue(container, key, { offset, count, valueType, previewBytes = STRING_PREVIEW_BYTES, signal } = {}) {
+  readValue(container, key, options = {}) {
+    return this._readValueAt(`/v1.0/containers/${encodeURIComponent(container)}/object`, key, options);
+  }
+
+  /** {@link readValue} at an object route (`.../object` of a container or of a snapshot). */
+  async _readValueAt(base, key, { offset, count, valueType, previewBytes = STRING_PREVIEW_BYTES, signal, versionId } = {}) {
     const paging = buildQuery({ offset, count });
-    const path = `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}${paging ? `&${paging.slice(1)}` : ''}`;
+    const path = `${base}?${keyQuery(key)}${versionQuery(versionId)}${paging ? `&${paging.slice(1)}` : ''}`;
     const headers = {};
     if (valueType === 'String' && previewBytes > 0) headers.Range = `bytes=0-${previewBytes - 1}`;
 
@@ -804,7 +809,7 @@ export default class ApiClient {
       response = await this._request('GET', path, { headers, raw: true, signal });
     } catch (caught) {
       // An empty string cannot satisfy a range; read it again without one.
-      if (caught.status === 416 && headers.Range) return this.readValue(container, key, { offset, count, signal });
+      if (caught.status === 416 && headers.Range) return this._readValueAt(base, key, { offset, count, signal, versionId, previewBytes: 0 });
       throw caught;
     }
 
@@ -825,9 +830,11 @@ export default class ApiClient {
       };
     }
 
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    let bytes = new Uint8Array(await response.arrayBuffer());
     const range = response.headers.get('Content-Range');
     const total = range && range.includes('/') ? Number(range.split('/')[1]) : bytes.length;
+    // A route that ignores Range (a snapshot's string read answers 200 with every byte) is cut to the preview here.
+    if (headers.Range && !range && bytes.length > previewBytes) bytes = bytes.slice(0, previewBytes);
     return {
       kind: 'string',
       bytes,

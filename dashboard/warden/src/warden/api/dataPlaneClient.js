@@ -298,6 +298,34 @@ export default class WardenDataClient extends ApiClient {
     return this._request('GET', `${this._snapshotPath(container, snapshot)}/object/metadata?${keyQuery(key)}${versionQuery(versionId)}`);
   }
 
+  /** An object as the snapshot holds it, in the shape of `readValue` (`ValueViewer`'s `read`). */
+  readSnapshotValue(container, snapshot, key, options = {}) {
+    return this._readValueAt(`${this._snapshotPath(container, snapshot)}/object`, key, options);
+  }
+
+  /**
+   * Download an object as the snapshot holds it and save it as a file, with the session headers as
+   * {@link downloadObject}. A structured value downloads as its JSON envelope.
+   * @returns {Promise<string>} The file name used.
+   */
+  async downloadSnapshotObject(container, snapshot, key, { versionId } = {}, doc = document) {
+    const path = `${this._snapshotPath(container, snapshot)}/object?${keyQuery(key)}${versionQuery(versionId)}`;
+    const response = await this._request('GET', path, { raw: true });
+    const blob = await response.blob();
+    const name = downloadFileName(key);
+    downloadBlob(blob, name, doc);
+    return name;
+  }
+
+  /**
+   * What a rollback to the snapshot would do now, changing nothing: the rollback result's counts, plus `DryRun: true`,
+   * `Changes` (`{ Key, Change: 'Restore' | 'Delete' }`, at most 1000), and `ChangesTruncated`. An estimate, since
+   * writers go on. A caller must check `DryRun`: a controller that does not know the field rolls back.
+   */
+  previewRollback(container, snapshot, { signal } = {}) {
+    return this._request('POST', `${this._snapshotPath(container, snapshot)}/rollback`, { body: { DryRun: true }, signal });
+  }
+
   /** Make the container match the snapshot; `preserveCurrent` (default true) takes a safety snapshot first. */
   rollbackSnapshot(container, snapshot, { preserveCurrent = true, safetySnapshotName } = {}) {
     const body = { PreserveCurrent: Boolean(preserveCurrent) };
@@ -305,11 +333,15 @@ export default class WardenDataClient extends ApiClient {
     return this._request('POST', `${this._snapshotPath(container, snapshot)}/rollback`, { body });
   }
 
-  /** Restore `keys` (at most 1000), a `prefix`, or everything, into the container or `targetContainer`. */
-  restoreSnapshot(container, snapshot, { keys, prefix, targetContainer, overwrite = true } = {}) {
+  /**
+   * Restore `keys` (at most 1000), a `prefix`, or everything (`all: true`; the controller refuses a restore that names
+   * none of them), into the container or `targetContainer`.
+   */
+  restoreSnapshot(container, snapshot, { keys, prefix, all = false, targetContainer, overwrite = true } = {}) {
     const body = { Overwrite: Boolean(overwrite) };
     if (keys?.length) body.Keys = keys;
     if (prefix) body.Prefix = prefix;
+    if (all) body.All = true;
     if (targetContainer) body.TargetContainer = targetContainer;
     return this._request('POST', `${this._snapshotPath(container, snapshot)}/restore`, { body });
   }
@@ -350,12 +382,27 @@ export default class WardenDataClient extends ApiClient {
     return toSnapshotPage(await this._request('GET', `${this._schedulePath(container)}${buildQuery({ maxResults, continuationToken })}`));
   }
 
-  /** Create or replace a schedule: `cron`, the keep rules (null leaves one out), and `enabled`. */
-  putSnapshotSchedule(container, name, { cron, keepLast, keepHourly, keepDaily, keepWeekly, enabled = true } = {}) {
+  _scheduleBody({ cron, keepLast, keepHourly, keepDaily, keepWeekly, enabled = true } = {}) {
     const count = (value) => (value === undefined || value === null || value === '' ? null : Number(value));
-    return this._request('PUT', this._schedulePath(container, name), {
-      body: { Cron: cron, KeepLast: count(keepLast), KeepHourly: count(keepHourly), KeepDaily: count(keepDaily), KeepWeekly: count(keepWeekly), Enabled: Boolean(enabled) },
-    });
+    return { Cron: cron, KeepLast: count(keepLast), KeepHourly: count(keepHourly), KeepDaily: count(keepDaily), KeepWeekly: count(keepWeekly), Enabled: Boolean(enabled) };
+  }
+
+  /**
+   * Create or replace a schedule: `cron`, the keep rules (null leaves one out), and `enabled`. With `createOnly` a name
+   * already in use answers 409 `Conflict` and changes nothing.
+   */
+  putSnapshotSchedule(container, name, { createOnly = false, ...schedule } = {}) {
+    const body = this._scheduleBody(schedule);
+    if (createOnly) body.CreateOnly = true;
+    return this._request('PUT', this._schedulePath(container, name), { body });
+  }
+
+  /**
+   * What the next run of a schedule would keep and delete, saving nothing: `{ Kept, Deleted, FreedBytes, Snapshots }`.
+   * It counts the snapshot that run takes; `FreedBytes` is at least what is freed.
+   */
+  previewSnapshotSchedule(container, name, schedule, { signal } = {}) {
+    return this._request('POST', `${this._schedulePath(container, name)}/preview`, { body: this._scheduleBody(schedule), signal });
   }
 
   readSnapshotSchedule(container, name) {

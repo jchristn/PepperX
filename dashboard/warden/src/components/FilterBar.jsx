@@ -12,6 +12,10 @@ export function FilterGrid({ children, wide = false }) {
   return <div className={`filter-grid${wide ? ' is-wide' : ''}`}>{children}</div>;
 }
 
+/**
+ * One labelled form field. With `error`, the input inside should carry `aria-invalid` and
+ * `aria-describedby="<id>-error"`, so a screen reader reads the message with the field.
+ */
 export function Field({ id, label, hint = null, error = null, children, span = 1 }) {
   return (
     <div className="form-field" style={span > 1 ? { gridColumn: `span ${span}` } : undefined}>
@@ -19,7 +23,7 @@ export function Field({ id, label, hint = null, error = null, children, span = 1
         {label}
       </label>
       {children}
-      {error ? <p className="field-error" role="alert">{error}</p> : null}
+      {error ? <p className="field-error" id={`${id}-error`} role="alert">{error}</p> : null}
       {hint && !error ? <p className="field-hint">{hint}</p> : null}
     </div>
   );

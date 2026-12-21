@@ -148,8 +148,12 @@ and otherwise renders the PepperX view with that client.
   is no PepperX snapshots view to copy), laid out like Backups. "All snapshots" lists `GET /v1.0/snapshots`, which
   Warden narrows to the tenant's containers and which keeps the snapshots of containers deleted since (shown with a
   Deleted badge: they open, browse, restore into a named target, clone, and delete, but do not roll back). Choosing a
-  container lists its snapshots and adds take snapshot, clone the container now, the space card, and its schedules.
-  The calls are on `WardenDataClient`. On a Memory-mode node the page asks `GET /v1.0/snapshots` first and shows the
+  container lists its snapshots and adds take snapshot, clone the container now, the space card, its lineage
+  (`SnapshotLineage.jsx`), and its schedules. An object of a snapshot opens in `SnapshotObjectModal.jsx` (value, record,
+  download through `GET .../snapshots/{s}/object`). Roll back and "Compare with live" show the same dry run
+  (`SnapshotParts.jsx`, a rollback with `DryRun`), and the schedule form previews the next run (`POST .../preview`).
+  Adding a schedule sends `CreateOnly`, so it never replaces one. The calls are on `WardenDataClient`. On a Memory-mode
+  node the page asks `GET /v1.0/snapshots` first and shows the
   node's `409 NotSupportedInMode` answer, as Backups does. The tab is gated on `Snapshot:Read`, and actions the
   caller's permissions do not allow are hidden. Tests: `src/warden/__tests__/snapshots.test.jsx`.
 - Analytics: the copied `AnalyticsView` at `/dashboard/analytics/:tab`. A tenant principal gets Protocols, Throughput,
