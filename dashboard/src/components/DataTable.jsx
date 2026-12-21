@@ -205,7 +205,7 @@ export default function DataTable({
           <thead>
             <tr>
               {showSelect ? (
-                <th className="column-select">
+                <th className="column-select" title={t('table.selectPage')}>
                   <input
                     type="checkbox"
                     checked={allSelected}
@@ -225,7 +225,8 @@ export default function DataTable({
                   key={column.key}
                   style={column.style}
                   className={column.align === 'right' ? 'align-right' : undefined}
-                  title={column.tooltip || columnName(column) || undefined}
+                  // A column without a label holds the row actions.
+                  title={column.tooltip || columnName(column) || t('common.actions')}
                 >
                   {column.label}
                 </th>

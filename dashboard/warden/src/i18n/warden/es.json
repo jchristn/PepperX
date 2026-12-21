@@ -171,7 +171,6 @@
     "protected": "Este registro está protegido y no se puede modificar."
   },
   "table": {
-    "columns": "Columnas",
     "actions": "Acciones",
     "actionsFor": "Acciones para {{name}}",
     "search": "Buscar",

@@ -171,7 +171,6 @@
     "protected": "このレコードは保護されているため、変更できません。"
   },
   "table": {
-    "columns": "列",
     "actions": "操作",
     "actionsFor": "{{name}} の操作",
     "search": "検索",

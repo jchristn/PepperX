@@ -171,7 +171,6 @@
     "protected": "此记录受保护，无法更改。"
   },
   "table": {
-    "columns": "列",
     "actions": "操作",
     "actionsFor": "{{name}} 的操作",
     "search": "搜索",

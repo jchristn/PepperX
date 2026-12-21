@@ -171,7 +171,6 @@
     "protected": "Dieser Datensatz ist geschützt und kann nicht geändert werden."
   },
   "table": {
-    "columns": "Spalten",
     "actions": "Aktionen",
     "actionsFor": "Aktionen für {{name}}",
     "search": "Suchen",

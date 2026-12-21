@@ -36,7 +36,6 @@ import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { duplicateOf, enumLabel } from '../format.js';
-import ColumnSelector, { initialColumns } from './ColumnSelector.jsx';
 import RecordModal from './RecordModal.jsx';
 import { ChooseTenantState, FailureState, UnavailableState } from './UnavailableState.jsx';
 
@@ -113,12 +112,13 @@ export default function ResourcePage({ config, embedded = false, notice = null }
   // ------------------------------------------------------------------ columns
 
   const allColumns = useMemo(() => config.columns(ctx), [config, t, formatters, tenantId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [visible, setVisible] = useState(() => initialColumns(`${config.id}`, allColumns));
 
   const sortable = { name: ['NameAscending', 'NameDescending'], createdUtc: ['CreatedAscending', 'CreatedDescending'] };
+  // The table's Columns control (`useColumnVisibility`) decides which are shown: a pinned column cannot be hidden, a
+  // `defaultHidden` one starts hidden. A sortable header is a control, so the column keeps its text as `columnLabel`.
   const columns = [
     ...allColumns
-      .filter((column) => column.pinned || visible.has(column.key))
+      .map((column) => ({ ...column, required: Boolean(column.pinned), columnLabel: typeof column.label === 'string' ? column.label : undefined }))
       .map((column) =>
         sortable[column.key]
           ? {
@@ -343,7 +343,7 @@ export default function ResourcePage({ config, embedded = false, notice = null }
                 </button>
               </form>
             }
-            rightSlot={<ColumnSelector tableId={config.id} columns={allColumns} visible={visible} onChange={setVisible} />}
+            columnsKey={`warden.${config.id}`}
           />
         </>
       )}

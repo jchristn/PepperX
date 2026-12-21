@@ -171,7 +171,6 @@
     "protected": "Cet enregistrement est protégé et ne peut pas être modifié."
   },
   "table": {
-    "columns": "Colonnes",
     "actions": "Actions",
     "actionsFor": "Actions pour {{name}}",
     "search": "Rechercher",
