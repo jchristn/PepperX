@@ -9,7 +9,8 @@ namespace PepperX.Sdk.Models
     {
         #region Public-Members
 
-        /// <summary>False in Memory mode, where snapshots are not available.</summary>
+        /// <summary>False when snapshots are turned off (<c>Snapshots.Enabled</c> false). Snapshots work in Durable and
+        /// Memory modes.</summary>
         public bool Applicable { get; set; } = true;
 
         /// <summary>Snapshots on the node.</summary>

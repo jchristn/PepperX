@@ -89,6 +89,21 @@ namespace PepperX.Sdk.Models
         SnapshotsDisabled,
 
         /// <summary>A clone is still copying from the snapshot, so it cannot be deleted yet (409).</summary>
-        CloneInProgress
+        CloneInProgress,
+
+        /// <summary>A clone created with <c>Wait</c> true finished copying in state <c>Failed</c>, leaving a partial
+        /// container (409). The error's <c>Context</c> holds the clone record under <c>Clone</c>; the SDK throws
+        /// <see cref="PepperX.Sdk.CloneFailedException"/>, whose <c>Clone</c> carries it. Delete the partial container
+        /// and clone again.</summary>
+        CloneFailed,
+
+        /// <summary>Writers to the container did not pause within <c>Snapshots.MaxCaptureStallMs</c>, so the snapshot
+        /// could not fix its instant (503, with <c>Retry-After</c>). Retryable: try again, or raise
+        /// <c>Snapshots.MaxCaptureStallMs</c>.</summary>
+        CaptureTimeout,
+
+        /// <summary>An older node in the cluster refuses the operation; upgrade every node first (409). Retrying does
+        /// not help until the cluster is upgraded.</summary>
+        ClusterUpgradeRequired
     }
 }

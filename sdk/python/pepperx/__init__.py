@@ -77,6 +77,8 @@ from .auth import (
 from .datatypes import DataTypeCommands, script_sha1
 from .errors import (
     WARDEN_ERROR_TYPES,
+    CloneFailedError,
+    CloneWaitTimeoutError,
     CommandError,
     CommandNotAllowedError,
     ConditionalWriteConflictError,
@@ -526,6 +528,12 @@ __all__ = [
     "OrphanShardQuery",
     "StorageUnavailableError",
     "PolicyUnsatisfiableError",
+]
+
+# Snapshots and clones: waiting for a clone
+__all__ += [
+    "CloneFailedError",
+    "CloneWaitTimeoutError",
 ]
 
 # Analytics (M25)

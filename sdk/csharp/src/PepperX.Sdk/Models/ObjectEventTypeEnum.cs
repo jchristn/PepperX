@@ -23,7 +23,36 @@ namespace PepperX.Sdk.Models
         /// <summary>A structured value was changed in place by a command, for example HSET or XADD.</summary>
         Modified,
 
-        /// <summary>An event type this version of the SDK does not recognize.</summary>
-        Unknown
+        /// <summary>An event type this version of the SDK does not recognize. Parsing never fails on an unknown type;
+        /// the event is delivered with this value.</summary>
+        Unknown,
+
+        /// <summary>A snapshot of the container became ready. <see cref="ObjectEvent.SnapshotId"/> names it,
+        /// <see cref="ObjectEvent.Reason"/> holds its name, and <see cref="ObjectEvent.SizeBytes"/> its total
+        /// bytes.</summary>
+        SnapshotCreated,
+
+        /// <summary>A snapshot of the container was deleted. <see cref="ObjectEvent.SnapshotId"/> names it and
+        /// <see cref="ObjectEvent.Reason"/> holds its name.</summary>
+        SnapshotDeleted,
+
+        /// <summary>The container was rolled back to a snapshot. <see cref="ObjectEvent.SnapshotId"/> names it and
+        /// <see cref="ObjectEvent.Reason"/> holds its name.</summary>
+        SnapshotRolledBack,
+
+        /// <summary>A clone was created and started copying. The container fields name the clone (the new container);
+        /// <see cref="ObjectEvent.SnapshotId"/> names the snapshot it copies and <see cref="ObjectEvent.Reason"/> holds
+        /// that snapshot's name.</summary>
+        CloneCreated,
+
+        /// <summary>A clone finished copying. The container fields name the clone; <see cref="ObjectEvent.SnapshotId"/>
+        /// and <see cref="ObjectEvent.Reason"/> name the snapshot it copied, and <see cref="ObjectEvent.SizeBytes"/>
+        /// holds the bytes copied.</summary>
+        CloneReady,
+
+        /// <summary>A clone's copy failed, leaving a partial container that should be deleted. The container fields
+        /// name the clone; <see cref="ObjectEvent.SnapshotId"/> and <see cref="ObjectEvent.Reason"/> name the snapshot
+        /// it copied, and <see cref="ObjectEvent.SizeBytes"/> holds the bytes copied before it failed.</summary>
+        CloneFailed
     }
 }

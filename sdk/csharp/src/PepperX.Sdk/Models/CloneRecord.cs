@@ -64,6 +64,11 @@ namespace PepperX.Sdk.Models
         /// <summary>When the record last changed.</summary>
         public DateTime LastUpdateUtc { get; set; } = DateTime.UtcNow;
 
+        /// <summary>Share of the copy done, 0 to 100, as the server computes it: 100 once
+        /// <see cref="State"/> is <see cref="CloneStateEnum.Ready"/>, otherwise copied plus failed objects over
+        /// <see cref="TotalObjects"/> (0 while the total is not known), rounded to one decimal.</summary>
+        public double PercentComplete { get; set; } = 0;
+
         #endregion
 
         #region Constructors-and-Factories

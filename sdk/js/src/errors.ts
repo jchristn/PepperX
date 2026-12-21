@@ -1,5 +1,6 @@
+import { toCloneRecord } from './mappers.js';
 import type { FailureDomainLevel } from './storage.js';
-import type { ApiError } from './types.js';
+import type { ApiError, CloneRecord } from './types.js';
 
 const KNOWN_ERRORS: readonly string[] = [
   'BadRequest',
@@ -30,6 +31,9 @@ const KNOWN_ERRORS: readonly string[] = [
   'SnapshotLimitReached',
   'SnapshotsDisabled',
   'CloneInProgress',
+  'CloneFailed',
+  'CaptureTimeout',
+  'ClusterUpgradeRequired',
 ];
 
 /**
@@ -308,6 +312,68 @@ export class PolicyUnsatisfiableError extends PepperXError {
   }
 }
 
+/**
+ * A clone's copy ended `Failed` (`CloneFailed`): thrown by `waitForClone`, or when the server answers a clone with
+ * `wait: true` with 409 `CloneFailed`. The clone container holds a partial copy; delete it and clone again. `clone` is
+ * the record (from the error's `Context.Clone` for a server error), or null when the server sent none.
+ */
+export class CloneFailedError extends PepperXError {
+  /** The clone record, or null. */
+  readonly clone: CloneRecord | null;
+
+  constructor(statusCode: number, message: string, body: string | null = null, clone: CloneRecord | null = null) {
+    super('CloneFailed', statusCode, message, body);
+    this.name = 'CloneFailedError';
+    if (clone == null) {
+      try {
+        const wire = body ? JSON.parse(body)?.Context?.Clone : null;
+        if (wire && typeof wire === 'object') clone = toCloneRecord(wire);
+      } catch {
+        // The body is not a typed error; the message is all there is.
+      }
+    }
+    this.clone = clone;
+  }
+
+  /** Why the copy failed, from the record, or null. */
+  get cloneError(): string | null {
+    return this.clone?.error ?? null;
+  }
+
+  /** The error for a clone record read in state `Failed`. */
+  static fromRecord(clone: CloneRecord): CloneFailedError {
+    const message =
+      `The copy into clone '${clone.containerName}' failed` +
+      (clone.error ? `: ${clone.error}` : '') +
+      '. The container holds a partial copy; delete it and clone again.';
+    return new CloneFailedError(409, message, null, clone);
+  }
+}
+
+/**
+ * `waitForClone` gave up: the clone was still copying when the timeout passed. Only the wait ended; the copy keeps
+ * running on the server. Wait again, or read progress with `readClone`.
+ */
+export class CloneWaitTimeoutError extends Error {
+  /** The clone container waited for. */
+  readonly container: string;
+  /** The last clone record read. */
+  readonly clone: CloneRecord;
+  /** How long the wait lasted, in milliseconds. */
+  readonly timeoutMs: number;
+
+  constructor(container: string, clone: CloneRecord, timeoutMs: number) {
+    super(
+      `Clone '${container}' is still ${clone.state} (${clone.percentComplete}% complete) after ${timeoutMs} ms; ` +
+        'the copy keeps running on the server.',
+    );
+    this.name = 'CloneWaitTimeoutError';
+    this.container = container;
+    this.clone = clone;
+    this.timeoutMs = timeoutMs;
+  }
+}
+
 /** Extract the JSON path from a message ending in `(at $.x.y)`, or null. */
 export function parseJsonPath(message: string): string | null {
   const match = /\(at (\$[^)]*)\)\s*$/.exec(message ?? '');
@@ -351,6 +417,8 @@ export function createPepperXError(
       return new StorageUnavailableError(statusCode, message, body);
     case 'PolicyUnsatisfiable':
       return new PolicyUnsatisfiableError(statusCode, message, body);
+    case 'CloneFailed':
+      return new CloneFailedError(statusCode, message, body);
     default:
       return new PepperXError(type, statusCode, message, body);
   }

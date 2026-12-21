@@ -56,6 +56,18 @@ namespace PepperX.Sdk.Models
         /// <see cref="ObjectEventTypeEnum.Modified"/> events. May be null.</summary>
         public string? Command { get; set; } = null;
 
+        /// <summary>Extra detail about the change, or null: <c>Evicted</c> for a Memory-mode eviction
+        /// (<see cref="ObjectEventTypeEnum.Deleted"/>), or the snapshot's name on a snapshot or clone event.</summary>
+        public string? Reason { get; set; } = null;
+
+        /// <summary>The snapshot identifier (<c>snp_</c>...) on a snapshot or clone event
+        /// (<see cref="ObjectEventTypeEnum.SnapshotCreated"/>, <see cref="ObjectEventTypeEnum.SnapshotDeleted"/>,
+        /// <see cref="ObjectEventTypeEnum.SnapshotRolledBack"/>, <see cref="ObjectEventTypeEnum.CloneCreated"/>,
+        /// <see cref="ObjectEventTypeEnum.CloneReady"/>, <see cref="ObjectEventTypeEnum.CloneFailed"/>); otherwise null.
+        /// For a clone event it is the snapshot copied, and the container fields name the clone. <see cref="Key"/> also
+        /// holds the identifier, for compatibility with older clients.</summary>
+        public string? SnapshotId { get; set; } = null;
+
         /// <summary>The value's version after the change, when the server reports it. May be null.</summary>
         public long? Version { get; set; } = null;
 

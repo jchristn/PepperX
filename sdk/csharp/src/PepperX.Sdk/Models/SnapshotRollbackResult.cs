@@ -37,6 +37,10 @@ namespace PepperX.Sdk.Models
         /// <summary>Keys that could not be rolled back.</summary>
         public long Failed { get; set; } = 0;
 
+        /// <summary>True when every key was handled (<see cref="Failed"/> is 0). A 200 response does not mean every key
+        /// succeeded; check <see cref="Succeeded"/> or <see cref="Failed"/>.</summary>
+        public bool Succeeded { get; set; } = false;
+
         /// <summary>Up to 100 warnings.</summary>
         public List<string> Warnings
         {

@@ -34,7 +34,13 @@ export type ApiError =
   | 'SnapshotNotReady'
   | 'SnapshotLimitReached'
   | 'SnapshotsDisabled'
-  | 'CloneInProgress';
+  | 'CloneInProgress'
+  /** A clone with `wait` ended `Failed` (409); thrown as `CloneFailedError`, whose `clone` holds the record. */
+  | 'CloneFailed'
+  /** Writers did not pause within `Snapshots.MaxCaptureStallMs` (503, with `Retry-After`); retry. */
+  | 'CaptureTimeout'
+  /** An older node in the cluster refuses the operation (409); upgrade every node first. */
+  | 'ClusterUpgradeRequired';
 
 /** The node's mode: `Durable` (PostgreSQL and extent files) or `Memory` (in memory, not persisted). */
 export type ServerMode = 'Durable' | 'Memory';
@@ -614,13 +620,13 @@ export interface Statistics {
   keysByType: Record<string, number>;
   /** Structured-value snapshot counters; `applicable` is false in Memory mode. Null before v0.2.0. */
   snapshots: SnapshotStatistics | null;
-  /** Container snapshot and clone counters; `applicable` is false without a metadata database. Null before v0.6.0. */
+  /** Container snapshot and clone counters; `applicable` is false when snapshots are turned off. Null before v0.6.0. */
   containerSnapshots: ContainerSnapshotStatistics | null;
 }
 
 /** Container snapshot and clone counters. */
 export interface ContainerSnapshotStatistics {
-  /** False when the node keeps no snapshots (no metadata database). */
+  /** False when snapshots are turned off (`Snapshots.Enabled` false). Snapshots work in Durable and Memory modes. */
   applicable: boolean;
   /** Snapshots on the node. */
   snapshotCount: number;
@@ -946,14 +952,33 @@ export interface ObjectExpiryResult {
   expiresUtc: Date | null;
 }
 
-/** Kind of change an {@link ObjectEvent} describes. */
+/**
+ * Kind of change an {@link ObjectEvent} describes. The snapshot and clone events carry `snapshotId`, and `reason`
+ * holds the snapshot's name; on a clone event the container fields name the clone (the new container).
+ *
+ * - `SnapshotCreated`: A snapshot became ready; `sizeBytes` is its total bytes.
+ * - `SnapshotDeleted`: A snapshot was deleted.
+ * - `SnapshotRolledBack`: The container was rolled back to a snapshot.
+ * - `CloneCreated`: A clone was created and started copying.
+ * - `CloneReady`: A clone finished copying; `sizeBytes` is the bytes copied.
+ * - `CloneFailed`: A clone's copy failed, leaving a partial container to delete; `sizeBytes` is the bytes copied.
+ *
+ * An event type this SDK does not know arrives as its string, never dropped.
+ */
 export type ObjectEventType =
   | 'Written'
   | 'MetadataUpdated'
   | 'Deleted'
   | 'ExpiryChanged'
   | 'Expired'
-  | 'Modified';
+  | 'Modified'
+  | 'SnapshotCreated'
+  | 'SnapshotDeleted'
+  | 'SnapshotRolledBack'
+  | 'CloneCreated'
+  | 'CloneReady'
+  | 'CloneFailed'
+  | (string & {});
 
 /** A change to an object, delivered to WebSocket subscribers. */
 export interface ObjectEvent {
@@ -985,6 +1010,13 @@ export interface ObjectEvent {
   command: string | null;
   /** Value version after the change, when reported. */
   version: number | null;
+  /** Extra detail, or null: `Evicted` for a Memory-mode eviction, or the snapshot's name on a snapshot or clone event. */
+  reason: string | null;
+  /**
+   * The snapshot identifier (`snp_...`) on a snapshot or clone event, otherwise null. On a clone event it is the
+   * snapshot copied. `key` also holds it, for older clients.
+   */
+  snapshotId: string | null;
 }
 
 /** Selects which events a subscription receives. Every field is optional; omitted fields match all. */
@@ -1512,6 +1544,11 @@ export interface SnapshotRollbackResult {
   expiredSkipped: number;
   /** Keys that failed. */
   failed: number;
+  /**
+   * True when every key was handled (`failed` is 0). A 200 response does not mean every key succeeded; check
+   * `succeeded` or `failed`.
+   */
+  succeeded: boolean;
   /** Up to 100 warnings. */
   warnings: string[];
   /** Duration in milliseconds. */
@@ -1536,6 +1573,11 @@ export interface SnapshotRestoreResult {
   expiredSkipped: number;
   /** Keys that failed. */
   failed: number;
+  /**
+   * True when every key was handled (`failed` is 0). A 200 response does not mean every key succeeded; check
+   * `succeeded` or `failed`.
+   */
+  succeeded: boolean;
   /** Up to 100 warnings. */
   warnings: string[];
   /** Duration in milliseconds. */
@@ -1580,6 +1622,11 @@ export interface CloneRecord {
   completedUtc: Date | null;
   /** Last update time. */
   lastUpdateUtc: Date;
+  /**
+   * Share of the copy done, 0 to 100, as the server computes it: 100 once `Ready`, otherwise copied plus failed
+   * objects over `totalObjects` (0 while the total is not known), rounded to one decimal.
+   */
+  percentComplete: number;
 }
 
 /** How a container's space divides between live data and its snapshots. */
@@ -1698,7 +1745,11 @@ export interface SnapshotRollbackRequest {
   safetySnapshotName?: string;
 }
 
-/** What to restore from a snapshot: `keys` (at most 1000) or `prefix`, or everything. */
+/**
+ * What to restore from a snapshot: `keys` (at most 1000), `keysBase64`, or `prefix`, or `all: true` for every object.
+ * The server refuses (400) a request that names none of them; to make the container match the snapshot, roll back
+ * instead.
+ */
 export interface SnapshotRestoreRequest {
   /** Keys to restore. */
   keys?: string[];
@@ -1706,10 +1757,23 @@ export interface SnapshotRestoreRequest {
   keysBase64?: string[];
   /** Restore the keys with this prefix. */
   prefix?: string;
+  /**
+   * Restore every current object of the snapshot. Needed when none of `keys`, `keysBase64`, and `prefix` is set.
+   * Unlike a rollback it takes no safety snapshot and deletes nothing. Default false.
+   */
+  all?: boolean;
   /** Restore into this container (created when missing) instead of the snapshot's. */
   targetContainer?: string;
   /** Overwrite keys that exist. Default true. */
   overwrite?: boolean;
+}
+
+/** How `PepperXClient.waitForClone` polls. */
+export interface WaitForCloneOptions {
+  /** Milliseconds between reads. Default 1000. */
+  pollMs?: number;
+  /** Milliseconds to wait before throwing `CloneWaitTimeoutError`. Default 1800000 (30 minutes); `Infinity` for no limit. */
+  timeoutMs?: number;
 }
 
 /** A clone request. */

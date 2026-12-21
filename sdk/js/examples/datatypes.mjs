@@ -145,7 +145,8 @@ async function snapshots(client, mode) {
   try {
     const snap = await client.createSnapshot(container, { name: 'walkthrough' });
     detail(`snapshot ${snap.id}: ${snap.state}, ${snap.objectCount} objects as of ${snap.asOfUtc?.toISOString()}`);
-    const clone = await client.cloneSnapshot(container, snap.name, { name: `${container}c`, wait: true });
+    await client.cloneSnapshot(container, snap.name, { name: `${container}c` });
+    const clone = await client.waitForClone(`${container}c`, { pollMs: 500, timeoutMs: 300_000 });
     detail(`clone ${clone.containerName}: ${clone.state}, ${clone.copiedObjects} objects copied`);
     await client.deleteContainer(`${container}c`, true);
     await client.deleteSnapshot(container, snap.name);

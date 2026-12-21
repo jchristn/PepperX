@@ -1,13 +1,12 @@
 /**
  * Live tests for snapshots and clones against `PEPPERX_URL` and `PEPPERX_WS_URL`. They need a bare node (Warden does not
- * authorize snapshot routes yet); on a Memory node they check that snapshots are refused. When no node is reachable
- * every test is skipped.
+ * authorize snapshot routes yet). Snapshots work in Durable and Memory modes. When no node is reachable every test is
+ * skipped.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 
-import { NotSupportedInModeError } from '../src/index.js';
 import type { ServerMode, WebSocketLike } from '../src/index.js';
 import { liveClient, liveWs, probeLive, probeNodeAdmin } from './live.js';
 
@@ -47,7 +46,7 @@ afterAll(async () => {
     try {
       for (const snap of (await client.listSnapshots(name, { maxResults: 1000 })).objects) await client.deleteSnapshotById(snap.id);
     } catch {
-      // No snapshots, or a Memory node.
+      // No snapshots.
     }
     try {
       await client.deleteContainer(name, true);
@@ -58,14 +57,10 @@ afterAll(async () => {
 });
 
 describe('snapshots', () => {
-  it('takes, reads, rolls back to, restores from, and deletes a snapshot, or refuses in Memory mode', async (ctx) => {
+  it('takes, reads, rolls back to, restores from, and deletes a snapshot', async (ctx) => {
     need(ctx);
     const c = await newContainer();
     await client.writeObject(c, 'doc', 'first');
-    if (mode === 'Memory') {
-      await expect(client.createSnapshot(c)).rejects.toBeInstanceOf(NotSupportedInModeError);
-      return;
-    }
 
     const snap = await client.createSnapshot(c, { name: 'v1', description: 'js sdk' });
     expect(snap.state).toBe('Ready');
@@ -89,11 +84,14 @@ describe('snapshots', () => {
     const rolled = await client.rollbackSnapshot(c, 'v1');
     expect([rolled.keysRestored, rolled.keysDeleted]).toEqual([1, 1]);
     expect(rolled.safetySnapshotId).not.toBeNull();
+    expect(rolled.succeeded).toBe(true);
     expect(text((await client.readObject(c, 'doc'))?.data)).toBe('first');
 
     const target = newName();
     const restored = await client.restoreSnapshot(c, 'v1', { keys: ['doc'], targetContainer: target });
     expect(restored.keysRestored).toBe(1);
+    expect(restored.succeeded).toBe(true);
+    await expect(client.restoreSnapshot(c, 'v1')).rejects.toMatchObject({ statusCode: 400 });
     expect(text((await client.readObject(target, 'doc'))?.data)).toBe('first');
 
     expect(await client.deleteSnapshot(c, 'v1')).toBe(true);
@@ -103,7 +101,6 @@ describe('snapshots', () => {
 
   it('clones a snapshot and a live container, and keeps schedules', async (ctx) => {
     need(ctx);
-    if (mode !== 'Durable') ctx.skip();
     const c = await newContainer();
     await client.writeObject(c, 'k', 'v');
     await client.createSnapshot(c, { name: 'base' });
@@ -114,7 +111,9 @@ describe('snapshots', () => {
     expect(text((await client.readObject(fromSnapshot, 'k'))?.data)).toBe('v');
 
     const fromLive = newName();
-    await client.cloneContainer(c, { name: fromLive, wait: true });
+    await client.cloneContainer(c, { name: fromLive });
+    const ready = await client.waitForClone(fromLive, { pollMs: 100, timeoutMs: 30000 });
+    expect([ready.state, ready.percentComplete]).toEqual(['Ready', 100]);
     expect((await client.readClone(fromLive))!.sourceContainerName).toBe(c);
     expect(await client.readClone(c)).toBeNull();
     const lineage = await client.readLineage(c);
@@ -130,7 +129,6 @@ describe('snapshots', () => {
 
   it('takes and reads snapshots over WebSockets', async (ctx) => {
     need(ctx);
-    if (mode !== 'Durable') ctx.skip();
     const c = await newContainer();
     await client.writeObject(c, 'doc', 'first');
     const ws = liveWs({ WebSocketImpl: WS_IMPL, timeoutMs: 30000 });

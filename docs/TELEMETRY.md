@@ -444,7 +444,7 @@ path. The names in parentheses are the matching fields of RESP `INFO`.
 produces thousands of series; aggregate it in queries, or drop the label in the collector if that is
 too many.
 
-**Snapshots** (Durable mode). After a structured value changes, the snapshot writer records a typed
+**Snapshots** (Durable mode; structured-value snapshots, not container snapshots, which are below). After a structured value changes, the snapshot writer records a typed
 snapshot extent within `Storage.StructuredSnapshotDelaySeconds`, so rehydration can restore it. Lag
 here is how far a rebuild from the storage nodes would be behind the database.
 
@@ -765,7 +765,7 @@ Object versioning added a **Versioning** row to `PepperX - Overview` (the rate o
 counter) and to `PepperX - S3`.
 
 `PepperX - Data Types` has four rows: **Operations**, **Transactions, Pub/Sub, and Blocking**,
-**Snapshots (Durable)**, and **Backups**. Its snapshot and backup panels stay empty on a Memory controller,
+**Snapshots (Durable)** (the structured-value snapshot writer), and **Backups**. Its snapshot and backup panels stay empty on a Memory controller,
 and `PepperX - Memory` stays empty on a Durable controller; that is expected. Eviction and active-expiry
 passes appear as spans in Tempo rather than as panels.
 

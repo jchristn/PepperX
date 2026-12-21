@@ -517,9 +517,9 @@ await client.deleteBackup(backup.id);
 
 ### Snapshots and clones
 
-A snapshot is a read-only view of one container at one instant. It holds every object, noncurrent version, and delete
-marker by reference, so no payload is copied. Snapshots need a Durable node; without a metadata database the calls
-throw `NotSupportedInModeError`.
+A snapshot is a read-only view of one container at one instant: every object, noncurrent version, and delete marker.
+Snapshots work in Durable and Memory modes; on a Durable node a snapshot holds objects by reference, so no payload is
+copied.
 
 ```ts
 const snap = await client.createSnapshot('app', { name: 'before-migration', retentionDays: 7 });
@@ -529,13 +529,21 @@ const old = await client.readSnapshotObject('app', 'before-migration', 'users/42
 
 // Undo everything since the snapshot; a safety snapshot is taken first so this can be undone too.
 const rolled = await client.rollbackSnapshot('app', 'before-migration');
-// Or bring back a few keys into another container.
+if (!rolled.succeeded) console.warn(`${rolled.failed} keys failed`, rolled.warnings);
+// Or bring back a few keys into another container (name keys, keysBase64, or prefix, or pass all: true).
 await client.restoreSnapshot('app', 'before-migration', { keys: ['users/42'], targetContainer: 'app-restored' });
 
 // A clone is a new, writable container: a full copy of a snapshot, or of the container now.
-await client.cloneSnapshot('app', 'before-migration', { name: 'app-test', wait: true });
-const clone = await client.cloneContainer('app', { name: 'app-dev' });
-const progress = await client.readClone('app-dev');
+await client.cloneSnapshot('app', 'before-migration', { name: 'app-test' });
+await client.cloneContainer('app', { name: 'app-dev' });
+try {
+  const clone = await client.waitForClone('app-dev', { pollMs: 1000, timeoutMs: 30 * 60 * 1000 });
+  console.log(`${clone.containerName} is ready (${clone.percentComplete}%)`);
+} catch (e) {
+  if (e instanceof CloneFailedError) console.error('copy failed:', e.cloneError); // delete the partial container
+  else if (e instanceof CloneWaitTimeoutError) console.error(e.message); // the copy keeps running
+  else throw e;
+}
 
 await client.putSnapshotSchedule('app', 'nightly', { cron: '0 2 * * *', keepDaily: 7 });
 await client.deleteSnapshot('app', 'before-migration');
@@ -544,9 +552,27 @@ await client.deleteSnapshot('app', 'before-migration');
 A snapshot is named by its name or its `snp_` identifier under the container it was taken of; `readSnapshotById`,
 `deleteSnapshotById`, and `listAllSnapshots` work across containers. `readSnapshotSpace` shows the bytes only snapshots
 hold, and `readLineage` what a container was cloned from and its clones. `cloneSnapshot` and `cloneContainer` resolve
-at once with the clone `Copying` unless `wait` is true; poll `readClone` to follow it. `read...` methods resolve to null
-and `delete...` methods to false when the thing does not exist. Failures carry the error codes `SnapshotNotFound`,
-`SnapshotNotReady`, `SnapshotLimitReached`, `SnapshotsDisabled`, and `CloneInProgress` in `errorType`.
+at once with the clone `Copying` unless `wait` is true. `waitForClone` polls `readClone` (every second and for up to 30
+minutes by default; `timeoutMs: Infinity` for no limit) and resolves with the record once it is `Ready`. It throws
+`CloneFailedError` (`clone` holds the record and `cloneError` the reason; delete the partial container) when the copy
+failed, `CloneWaitTimeoutError` (with `container` and the last `clone`) when the time is up (the copy keeps running),
+and a `NotFound` `PepperXError` when the container is not a clone. `wait: true` is bounded by the HTTP timeout; a failed
+copy then answers 409 `CloneFailed`, thrown as `CloneFailedError` with the record from the error's `Context`. Clone
+records carry `percentComplete` (0 to 100).
+
+Rollback and restore resolve even when some keys failed: check `succeeded` (true only when `failed` is 0). A restore
+must name `keys`, `keysBase64`, or `prefix`, or set `all: true`; the server refuses an empty request (including the
+default `{}`) with 400, and to make the container match the snapshot you roll back instead. `read...` methods resolve
+to null and `delete...` methods to false when the thing does not exist. Failures carry the error codes
+`SnapshotNotFound`, `SnapshotNotReady`, `SnapshotLimitReached`, `SnapshotsDisabled`, `CloneInProgress`, `CloneFailed`
+(409), `CaptureTimeout` (503 with `Retry-After`: writers did not pause within `Snapshots.MaxCaptureStallMs`; retry),
+and `ClusterUpgradeRequired` (409: an older node refuses the operation) in `errorType`.
+
+Subscriptions can name the event types `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`,
+`CloneReady`, and `CloneFailed`. These events carry `snapshotId` (also in `key`, for older clients) and the snapshot's
+name in `reason`; on a clone event `containerName` is the clone. `sizeBytes` is the snapshot's total bytes on
+`SnapshotCreated` and the bytes copied on `CloneReady` and `CloneFailed`. An event type the SDK does not know arrives
+as its string; it is never dropped.
 
 The WebSocket client has `createSnapshot`, `listSnapshots`, `readSnapshot`, `listSnapshotObjects`, and
 `readSnapshotObject`; the other calls are on the REST client.

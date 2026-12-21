@@ -22,7 +22,9 @@ namespace PepperX.Sdk
         /// <param name="request">Name, description, and expiry; null for a generated name that never expires.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The ready snapshot.</returns>
-        /// <exception cref="NotSupportedInModeException">The node runs in Memory mode.</exception>
+        /// <exception cref="PepperXException">Writers did not pause within <c>Snapshots.MaxCaptureStallMs</c>
+        /// (<see cref="ApiErrorEnum.CaptureTimeout"/>, 503: retry), or another snapshot error.</exception>
+        /// <exception cref="NotSupportedInModeException">The node has no metadata database to keep snapshots in.</exception>
         public async Task<Snapshot> CreateSnapshotAsync(string container, SnapshotCreateRequest? request = null, CancellationToken token = default)
         {
             WsResponseEnvelope response = await SendAsync(WsOperationEnum.SnapshotCreate, RequireText(container, nameof(container)), null, null, null, null, request ?? new SnapshotCreateRequest(), token).ConfigureAwait(false);

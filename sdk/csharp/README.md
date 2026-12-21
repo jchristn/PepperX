@@ -681,9 +681,10 @@ on a Memory controller.
 
 ## Snapshots and clones
 
-On a Durable controller, a snapshot is a read-only view of a container at one instant. It holds every
-object, noncurrent version, and delete marker by reference, so taking one copies no payload. A snapshot is
-addressed by its name or its `snp_` identifier, and it outlives its container. A clone is a new container
+A snapshot is a read-only view of a container at one instant: every object, noncurrent version, and delete
+marker. Snapshots work in Durable and Memory modes; on a Durable controller a snapshot holds objects by
+reference, so taking one copies no payload. A snapshot is addressed by its name or its `snp_` identifier, and it
+outlives its container. A clone is a new container
 that is an independent full copy of a snapshot, or of a container now.
 
 ```csharp
@@ -694,11 +695,23 @@ EnumerationResult<SnapshotObjectRecord> objects = await client.ListSnapshotObjec
 ObjectReadResult? old = await client.ReadSnapshotObjectAsync("app", "before-migration", "users/42");
 
 SnapshotRollbackResult rolled = await client.RollbackSnapshotAsync("app", "before-migration");
+if (!rolled.Succeeded) Console.WriteLine(rolled.Failed + " keys failed: " + String.Join("; ", rolled.Warnings));
 SnapshotRestoreResult restored = await client.RestoreSnapshotAsync("app", "before-migration",
     new SnapshotRestoreRequest { Keys = new List<string> { "users/42" }, TargetContainer = "app-restored" });
 
-CloneRecord clone = await client.CloneSnapshotAsync("app", "before-migration",
-    new CloneCreateRequest { Name = "app-dev", Wait = true });
+await client.CloneSnapshotAsync("app", "before-migration", new CloneCreateRequest { Name = "app-dev" });
+try
+{
+    CloneRecord clone = await client.WaitForCloneAsync("app-dev", TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(30));
+}
+catch (CloneFailedException ex)
+{
+    Console.WriteLine("Copy failed: " + ex.CloneError);   // delete the partial container "app-dev"
+}
+catch (CloneWaitTimeoutException ex)
+{
+    Console.WriteLine(ex.Message);                       // the copy keeps running on the server
+}
 await client.DeleteSnapshotAsync("app", "before-migration");
 ```
 
@@ -719,6 +732,7 @@ await client.DeleteSnapshotAsync("app", "before-migration");
 | `CloneSnapshotAsync(container, snapshot, request)` | `POST .../snapshots/{snapshot}/clone` |
 | `CloneContainerAsync(container, request)` | `POST /v1.0/containers/{container}/clone` |
 | `ReadCloneAsync(container)` | `GET /v1.0/containers/{container}/clone` |
+| `WaitForCloneAsync(container, pollInterval, timeout)` | polls `GET /v1.0/containers/{container}/clone` |
 | `ReadSnapshotSpaceAsync(container)` | `GET /v1.0/containers/{container}/snapshot-space` |
 | `ReadLineageAsync(container)` | `GET /v1.0/containers/{container}/lineage` |
 | `ListSnapshotSchedulesAsync(container, request)` | `GET /v1.0/containers/{container}/snapshot-schedules` |
@@ -728,15 +742,35 @@ await client.DeleteSnapshotAsync("app", "before-migration");
 
 Reads return null and deletes return false when the snapshot, schedule, or container does not exist.
 `RollbackSnapshotAsync` takes a safety snapshot first unless `PreserveCurrent` is false, so a rollback can
-be undone by rolling back to `SafetySnapshotName`. A clone returns at once in state `Copying` (the new
-container is writable already) unless `Wait` is true; follow it with `ReadCloneAsync`. A schedule takes
+be undone by rolling back to `SafetySnapshotName`. Rollback and restore answer 200 even when some keys failed:
+check `Succeeded` (true only when `Failed` is 0). A restore must name `Keys`, `KeysBase64`, or `Prefix`, or set
+`All = true`; the server refuses an empty request (including a null one) with 400, and to make the container
+match the snapshot you roll back instead.
+
+A clone returns at once in state `Copying` (the new container is writable already) unless `Wait` is true. Wait
+for it with `WaitForCloneAsync`, which polls `ReadCloneAsync` (every second and for up to 30 minutes by default;
+`Timeout.InfiniteTimeSpan` for no limit) and returns the record once it is `Ready`. It throws
+`CloneFailedException` (its `Clone` carries the record and `CloneError` the reason; delete the partial container)
+when the copy failed, `CloneWaitTimeoutException` (a `TimeoutException` with `Container` and `LastClone`) when the
+time is up (the copy keeps running), and a `NotFound` `PepperXException` when the container is not a clone.
+`Wait = true` is bounded by the HTTP timeout; a failed copy then answers 409 `CloneFailed`, raised as
+`CloneFailedException` with the record from the error's `Context`. `CloneRecord.PercentComplete` gives progress
+from 0 to 100. A schedule takes
 snapshots on a five-field UTC cron expression and keeps what `KeepLast`, `KeepHourly`, `KeepDaily`, and
 `KeepWeekly` say. `StatisticsResponse.ContainerSnapshots` carries the node's counters.
 
 The WebSocket client has `CreateSnapshotAsync`, `ListSnapshotsAsync`, `ReadSnapshotAsync`,
 `ListSnapshotObjectsAsync`, and `ReadSnapshotObjectAsync`; the rest are REST only. Snapshot errors arrive as
 `PepperXException` with `ErrorType` `SnapshotNotFound`, `SnapshotNotReady`, `SnapshotLimitReached`,
-`SnapshotsDisabled`, or `CloneInProgress`. Snapshots raise `NotSupportedInModeException` on a Memory controller.
+`SnapshotsDisabled`, `CloneInProgress`, `CloneFailed` (409), `CaptureTimeout` (503 with `Retry-After`: writers
+did not pause within `Snapshots.MaxCaptureStallMs`; retry), or `ClusterUpgradeRequired` (409: an older node
+refuses the operation).
+
+Subscriptions can name `ObjectEventTypeEnum.SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`,
+`CloneCreated`, `CloneReady`, and `CloneFailed`. These events set `ObjectEvent.SnapshotId` (also in `Key`, for
+older clients) and the snapshot's name in `Reason`; on a clone event `ContainerName` is the clone. `SizeBytes` is
+the snapshot's total bytes on `SnapshotCreated` and the bytes copied on `CloneReady` and `CloneFailed`. An event
+type this SDK does not know arrives as `ObjectEventTypeEnum.Unknown`; it is never dropped.
 
 ## Storage administration
 
