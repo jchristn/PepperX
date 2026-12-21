@@ -1747,13 +1747,15 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/backups/bkp_mxb0f1x2_Q8sLr2PzV1a/restor
 
 ## Snapshots and clones
 
-Durable mode only. A snapshot is a read-only view of one container at one instant: every current object,
-noncurrent version, and delete marker, held by reference, so no payload is copied. Writers to the container
-wait at most `Snapshots.MaxCaptureStallMs` while the instant is fixed. A snapshot can be read in place, rolled
-back to, restored from in part, or cloned into a new container. A clone is an independent full copy: writes to
-the clone never change the source, and the reverse. A node without a metadata database answers every route
-`409 NotSupportedInMode`; with `Snapshots.Enabled` false, taking a snapshot or a clone is
-`409 SnapshotsDisabled` (existing snapshots can still be read and deleted).
+A snapshot is a read-only view of one container at one instant: every current object, noncurrent version, and
+delete marker. In Durable mode it holds them by reference, so no payload is copied, and writers to the container
+wait at most `Snapshots.MaxCaptureStallMs` while the instant is fixed. In Memory mode the capture holds the
+container for its whole length, structured values are copied, and every copied byte counts against
+`MaxMemoryBytes`: a snapshot that does not fit is `507 InsufficientStorage` and nothing is evicted. A Memory-mode
+snapshot is lost when the node restarts. A snapshot can be read in place, rolled back to, restored from in part,
+or cloned into a new container. A clone is an independent full copy: writes to the clone never change the
+source, and the reverse. With `Snapshots.Enabled` false, taking a snapshot or a clone is `409 SnapshotsDisabled`
+(existing snapshots can still be read and deleted).
 
 A snapshot is addressed by its name or its `snp_` identifier under the container it was taken of. It outlives
 its container: after the container is deleted, the container-scoped routes still find the snapshot by the name
@@ -2175,7 +2177,7 @@ snapshot, and backup sections.
 | `Memory` | Memory mode: the same report as [`GET /v1.0/admin/memory`](#get-v10adminmemory). `null` in Durable mode |
 | `Snapshots` | Durable mode: structured-value snapshot lag (D7). `DelaySeconds` is `Storage.StructuredSnapshotDelaySeconds`; `Dirty` values await a snapshot; `Stale` values have a snapshot older than their last change. `Applicable: false` in Memory mode |
 | `Backups` | Durable mode: backup count, referenced, `Retained`, `Pending`, and snapshot extents, and the unreferenced files the janitor has reported. `Applicable: false` in Memory mode. See [`BACKUPS.md`](BACKUPS.md) |
-| `ContainerSnapshots` | Durable mode: container [snapshots](#snapshots-and-clones): `SnapshotCount`, `ReadySnapshots`, `ExclusiveBytes`, `ReferencedExtents`, `ClonesCopying`, and `EnabledSchedules`. `Applicable: false` in Memory mode |
+| `ContainerSnapshots` | Container [snapshots](#snapshots-and-clones): `SnapshotCount`, `ReadySnapshots`, `ExclusiveBytes`, `ReferencedExtents`, `ClonesCopying`, and `EnabledSchedules`. `Applicable: false` when `Snapshots.Enabled` is false. In Memory mode `ExclusiveBytes` is every byte the snapshots hold, since each copy is charged against `MaxMemoryBytes` |
 
 ### `GET /v1.0/admin/nodes`
 
@@ -3361,7 +3363,7 @@ Some errors also have `Context`, an object with the values behind the message.
 | `MethodNotAllowed` | 405 | `versionId` names a delete marker, which has no content to read or restore (`x-pepperx-delete-marker: true`) |
 | `Conflict` | 409 | Already exists, or a concurrent modification conflict (including a [conditional write](#conditional-writes) whose key changed before it committed) |
 | `NotEmpty` | 409 | Container still holds objects and `force` was not set |
-| `NotSupportedInMode` | 409 | Not available in this server mode: rehydrate, backups, snapshots and clones, and every [storage](#storage) change in Memory mode, `PUT /v1.0/admin/memory` in Durable mode |
+| `NotSupportedInMode` | 409 | Not available in this server mode: rehydrate, backups, and every [storage](#storage) change in Memory mode, `PUT /v1.0/admin/memory` in Durable mode |
 | `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode controller, or retiring a storage node or volume whose shards are not rebuilt, without `?confirmDataLoss=true`; or purging [orphan shards](#orphan-shards) without `Confirm`. For storage, `Context` has the numbers |
 | `SnapshotNotReady`, `SnapshotLimitReached`, `SnapshotsDisabled`, `CloneInProgress` | 409 | See [Snapshot errors](#snapshot-errors) |
 | `PolicyUnsatisfiable` | 409 | A [protection policy](#protection-policies) needs more failure domains than there are. `Context` has `PolicyName`, `FailureDomainLevel`, `RequiredDomains`, and `AvailableDomains` |

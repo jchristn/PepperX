@@ -497,8 +497,7 @@ snapshot's objects in place. Rollback, restore, clones, and schedules are REST o
 The snapshot record and the object records are the ones the REST routes return. A missing `Snapshot` is
 `400 BadRequest`; an unknown snapshot `404 SnapshotNotFound`; a snapshot that is not ready
 `409 SnapshotNotReady`; a key the snapshot does not hold `404 NotFound`; a `VersionId` that names a delete marker
-`405 MethodNotAllowed`. A controller without a metadata database refuses every snapshot operation with
-`409 NotSupportedInMode`.
+`405 MethodNotAllowed`. Snapshots work in Memory mode too; they are lost when the node restarts.
 
 ---
 

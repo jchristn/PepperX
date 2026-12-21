@@ -217,7 +217,8 @@ OK
   transaction`.
 - `PEPPERX.SNAPSHOT.SELECT NONE`, `SELECT`, `PEPPERX.SELECT`, and `RESET` return the connection to live data.
   After `NONE` it is back on the container it had selected before.
-- On a node without a metadata database the reply is `ERR snapshots are not available on this node`.
+- Snapshots work in Memory and Durable mode; a Memory-mode snapshot is lost when the node restarts. Setting
+  `Snapshots.Enabled` to false stops new snapshots, not reads of existing ones.
 - `COMMAND INFO`, `COMMAND DOCS`, and `COMMAND LIST` list it as `pepperx.snapshot.select` (arity -2, flags
   `loading`, `stale`, `noscript`, ACL categories `@connection` and `@read`). Redis does not have this command.
 

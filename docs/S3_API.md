@@ -1536,11 +1536,14 @@ curl -H 'x-pepperx-snapshot: before-migration' 'http://127.0.0.1:8001/reports?li
 - `ListObjects` and `ListObjectsV2` list the snapshot's current objects, with prefix, delimiter, and paging as in
   [Listing](#listing).
 - Each of these responses carries `x-pepperx-snapshot` with the snapshot's identifier.
-- `HeadBucket` answers as usual. Every other operation that names a snapshot is `405 MethodNotAllowed`: a
-  snapshot is read-only.
+- Snapshot reads return the object's user metadata, content headers, and (when asked for, on a whole read) its
+  stored checksum, as live reads do.
+- `HeadBucket` that names a snapshot is `200` when the bucket has that snapshot ready and `404` otherwise. Every
+  other operation that names a snapshot is `405 MethodNotAllowed`: a snapshot is read-only. `partNumber` with a
+  snapshot is `400 InvalidArgument`.
 - An unknown snapshot is `404 NoSuchKey` and a snapshot that is not ready is `403 InvalidObjectState`, each with
-  PepperX's message. On a node without a metadata database a request that names a snapshot is
-  `501 NotImplemented`.
+  PepperX's message. A `versionId` the snapshot does not hold is `404 NoSuchVersion`.
+- Memory mode has snapshots too; they live in process memory and are lost when the node restarts.
 
 ---
 

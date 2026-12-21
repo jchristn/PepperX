@@ -518,8 +518,8 @@ under the container it was taken of.
   it over REST). A structured value comes back as its envelope, as for `pepperx_object_read`. A `versionId` that
   names a delete marker is a tool error.
 
-An unknown snapshot fails with `SnapshotNotFound`, one that is not ready with `SnapshotNotReady`. A controller
-without a metadata database refuses every snapshot tool with a `NotSupportedInMode` error.
+An unknown snapshot fails with `SnapshotNotFound`, one that is not ready with `SnapshotNotReady`. Snapshots work in
+Memory mode too; they are lost when the node restarts.
 
 ---
 
