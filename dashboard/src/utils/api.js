@@ -1100,13 +1100,16 @@ export default class ApiClient {
   }
 
   /**
-   * Restore some or all of a snapshot's objects: `keys` (at most 1000) or `prefix`, or everything; into the container
-   * or `targetContainer` (created when missing). `overwrite: false` skips keys that exist.
+   * Restore some or all of a snapshot's objects: `keys` and `keysBase64` (at most 1000 together), or `prefix`, or
+   * `all: true` for everything (the server refuses a restore that names none of them); into the container or
+   * `targetContainer` (created when missing). `overwrite: false` skips keys that exist.
    */
-  restoreSnapshot(container, snapshot, { keys, prefix, targetContainer, overwrite = true } = {}) {
+  restoreSnapshot(container, snapshot, { keys, keysBase64, prefix, all = false, targetContainer, overwrite = true } = {}) {
     const body = { Overwrite: Boolean(overwrite) };
     if (keys?.length) body.Keys = keys;
+    if (keysBase64?.length) body.KeysBase64 = keysBase64;
     if (prefix) body.Prefix = prefix;
+    if (all) body.All = true;
     if (targetContainer) body.TargetContainer = targetContainer;
     return this._request('POST', `${this._snapshotPath(container, snapshot)}/restore`, { body });
   }

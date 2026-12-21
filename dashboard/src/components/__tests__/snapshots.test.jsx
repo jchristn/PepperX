@@ -163,6 +163,7 @@ describe('ApiClient snapshot routes', () => {
     await api.createSnapshot('demo', { name: 'n', description: '', retentionDays: 3 });
     await api.rollbackSnapshot('demo', 'snp_1', { preserveCurrent: false, safetySnapshotName: 'ignored' });
     await api.restoreSnapshot('demo', 'snp_1', { keys: ['a', 'b'], targetContainer: 'other', overwrite: false });
+    await api.restoreSnapshot('demo', 'snp_1', { all: true });
     await api.cloneContainer('demo', { name: 'copy', keepSnapshot: true });
     await api.putSnapshotSchedule('demo', 'nightly', { cron: '@daily', keepDaily: '7', keepLast: '', enabled: true });
     await api.listSnapshotObjects('demo', 'snp_1', { prefix: 'user:', includeVersions: true });
@@ -173,6 +174,7 @@ describe('ApiClient snapshot routes', () => {
       'POST /v1.0/containers/demo/snapshots',
       'POST /v1.0/containers/demo/snapshots/snp_1/rollback',
       'POST /v1.0/containers/demo/snapshots/snp_1/restore',
+      'POST /v1.0/containers/demo/snapshots/snp_1/restore',
       'POST /v1.0/containers/demo/clone',
       'PUT /v1.0/containers/demo/snapshot-schedules/nightly',
       'GET /v1.0/containers/demo/snapshots/snp_1/objects?maxResults=100&prefix=user%3A&includeVersions=true',
@@ -182,6 +184,7 @@ describe('ApiClient snapshot routes', () => {
       { Name: 'n', RetentionDays: 3 },
       { PreserveCurrent: false },
       { Overwrite: false, Keys: ['a', 'b'], TargetContainer: 'other' },
+      { Overwrite: true, All: true },
       { Name: 'copy', KeepSnapshot: true, Wait: false },
       { Cron: '@daily', Enabled: true, KeepDaily: 7 },
     ]);
@@ -282,6 +285,23 @@ describe('ContainerSnapshotsView', () => {
     expect(await within(dialog).findByText('Rollback result')).toBeInTheDocument();
     expect(within(dialog).getByRole('link', { name: 'pre-rollback-1' })).toHaveAttribute('href', '/data/containers/demo/snapshots/snp_9');
     expect(bodyOf(calls(fetchMock, 'POST', '/rollback')[0])).toEqual({ PreserveCurrent: true });
+  });
+
+  it('restores everything with All set, as the server requires', async () => {
+    const { fetchMock } = renderAt(at, route, <ContainerSnapshotsView />, [
+      [
+        'POST /v1.0/containers/demo/snapshots/snp_1/restore',
+        () => response({ json: { SnapshotId: 'snp_1', TargetContainer: 'demo', KeysRestored: 3, BytesRestored: 30, NotFound: 0, Skipped: 0, ExpiredSkipped: 0, Failed: 0, Succeeded: true, Warnings: [], DurationMs: 5 } }),
+      ],
+      ...base,
+    ]);
+    await screen.findByText('before-migration');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Actions' })[0]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Restore' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
+    expect(await within(dialog).findByText('Restore result')).toBeInTheDocument();
+    expect(bodyOf(calls(fetchMock, 'POST', '/restore')[0])).toEqual({ Overwrite: true, All: true });
   });
 
   it('restores a prefix into another container without overwriting', async () => {

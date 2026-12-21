@@ -264,7 +264,7 @@ export function RollbackModal({ snapshot, container, onClose, onDone }) {
     try {
       const outcome = await client.rollbackSnapshot(container, snapshot.Id, { preserveCurrent: preserve, safetySnapshotName: safetyName.trim() });
       setResult(outcome);
-      notify(t('snapshots.rolledBack', { container, name: snapshot.Name }), outcome?.Failed > 0 ? 'warning' : 'success');
+      notify(t('snapshots.rolledBack', { container, name: snapshot.Name }), outcome?.Succeeded === false || outcome?.Failed > 0 ? 'warning' : 'success');
       onDone?.(outcome);
     } catch (caught) {
       setError(caught.message);
@@ -431,13 +431,16 @@ export function RestoreSnapshotModal({ snapshot, container, containers = [], ini
         return;
       }
       request.prefix = prefix;
+    } else {
+      // "Everything" must be said outright: the server refuses a restore that names nothing.
+      request.all = true;
     }
     setBusy(true);
     setError(null);
     try {
       const outcome = await client.restoreSnapshot(container, snapshot.Id, request);
       setResult(outcome);
-      notify(t('snapshots.restored', { count: outcome?.KeysRestored ?? 0, container: outcome?.TargetContainer || container }), outcome?.Failed > 0 ? 'warning' : 'success');
+      notify(t('snapshots.restored', { count: outcome?.KeysRestored ?? 0, container: outcome?.TargetContainer || container }), outcome?.Succeeded === false || outcome?.Failed > 0 ? 'warning' : 'success');
       onDone?.(outcome);
     } catch (caught) {
       setError(caught.message);
