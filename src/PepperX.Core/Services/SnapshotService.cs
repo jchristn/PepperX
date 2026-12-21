@@ -67,6 +67,7 @@ namespace PepperX.Core.Services
         private static readonly TimeSpan _PeerCheckInterval = TimeSpan.FromSeconds(5);
         private DateTime _PeersCheckedUntil = DateTime.MinValue;
         private string? _OlderPeer = null;
+        private readonly SemaphoreSlim? _HoldSlots;
         private readonly ISnapshotMethods? _Methods;
         private readonly IExtentStorageDriver _Storage;
         private readonly PepperXSettings _AllSettings;
@@ -118,6 +119,7 @@ namespace PepperX.Core.Services
             _NodeId = nodeId;
             _Logging = logging;
             _IsMemory = db.DatabaseType == DatabaseTypeEnum.Memory;
+            _HoldSlots = _IsMemory ? null : new SemaphoreSlim(Math.Max(1, settings.Database.MaxPoolSize / 4));
         }
 
         #endregion
@@ -684,6 +686,23 @@ namespace PepperX.Core.Services
                 result.SafetySnapshotName = taken.Name;
             }
 
+            // From here on a caller that gives up does not stop the work: a container left half rolled back is worse than one
+            // that finishes unwatched. A preview changes nothing, so it stops.
+            try
+            {
+                return await ApplyRollbackAsync(methods, container, snapshot, result, ts, dryRun ? token : CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!dryRun)
+            {
+                _Logging?.Warn(_Header + "rollback of container '" + container.Name + "' to snapshot " + snapshot.Id + " stopped part way: " + result.KeysRestored + " restored, "
+                    + result.KeysDeleted + " deleted" + (result.SafetySnapshotId == null ? String.Empty : "; safety snapshot " + result.SafetySnapshotId) + ": " + ex.Message);
+                throw;
+            }
+        }
+
+        private async Task<SnapshotRollbackResult> ApplyRollbackAsync(ISnapshotMethods methods, Container container, Snapshot snapshot, SnapshotRollbackResult result, long ts, CancellationToken token)
+        {
+            bool dryRun = result.DryRun;
             DateTime now = DateTime.UtcNow;
 
             // Pass 1: live keys the snapshot does not hold (or holds expired) are deleted.
@@ -746,7 +765,7 @@ namespace PepperX.Core.Services
                     try
                     {
                         Extent? live = await _Db.Extents.ReadActiveAsync(container.Id, record.Key, token).ConfigureAwait(false);
-                        if (live != null && Same(live, record))
+                        if (live != null && (Same(live, record) || SameContent(live, record)))
                         {
                             result.KeysUnchanged++;
                             continue;
@@ -769,6 +788,7 @@ namespace PepperX.Core.Services
 
             result.DurationMs = Stopwatch.GetElapsedTime(ts).TotalMilliseconds;
             if (dryRun) return result;
+            await RequireContainerStillThereAsync(container).ConfigureAwait(false);
             _Logging?.Info(_Header + "rolled container '" + container.Name + "' back to snapshot " + snapshot.Id + ": " + result.KeysRestored + " restored, "
                 + result.KeysDeleted + " deleted, " + result.KeysUnchanged + " unchanged, " + result.Failed + " failed");
             Publish(ObjectEventTypeEnum.SnapshotRolledBack, container.Id, container.Name, snapshot.Id, snapshot.Name, null);
@@ -820,6 +840,20 @@ namespace PepperX.Core.Services
             bool created = await _Db.Containers.ReadByNameAsync(targetName, token).ConfigureAwait(false) == null;
             Container target = await EnsureContainerAsync(targetName, token).ConfigureAwait(false);
             SnapshotRestoreResult result = new SnapshotRestoreResult { SnapshotId = snapshot.Id, TargetContainer = target.Name };
+            try
+            {
+                // Finishes when the caller gives up, as a rollback does.
+                return await ApplyRestoreAsync(methods, request, named, snapshot, target, created, result, ts, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Warn(_Header + "restore of snapshot " + snapshot.Id + " into '" + target.Name + "' stopped part way, " + result.KeysRestored + " object(s) restored: " + ex.Message);
+                throw;
+            }
+        }
+
+        private async Task<SnapshotRestoreResult> ApplyRestoreAsync(ISnapshotMethods methods, SnapshotRestoreRequest request, List<string> named, Snapshot snapshot, Container target, bool created, SnapshotRestoreResult result, long ts, CancellationToken token)
+        {
             DateTime now = DateTime.UtcNow;
 
             async Task RestoreOneAsync(BackupObjectRecord record)
@@ -837,7 +871,7 @@ namespace PepperX.Core.Services
                         result.Skipped++;
                         return;
                     }
-                    if (live != null && String.Equals(target.Id, snapshot.ContainerId, StringComparison.Ordinal) && Same(live, record))
+                    if (live != null && String.Equals(target.Id, snapshot.ContainerId, StringComparison.Ordinal) && (Same(live, record) || SameContent(live, record)))
                     {
                         result.Skipped++;
                         return;
@@ -900,6 +934,7 @@ namespace PepperX.Core.Services
                 foreach (string warning in await ImportSearchCatalogAsync(snapshot, target, token).ConfigureAwait(false)) Warn(result.Warnings, warning);
             }
 
+            await RequireContainerStillThereAsync(target).ConfigureAwait(false);
             result.DurationMs = Stopwatch.GetElapsedTime(ts).TotalMilliseconds;
             _Logging?.Info(_Header + "restored " + result.KeysRestored + " object(s) of snapshot " + snapshot.Id + " into '" + target.Name + "'");
             return result;
@@ -984,6 +1019,8 @@ namespace PepperX.Core.Services
             catch (Exception)
             {
                 await use.DisposeAsync().ConfigureAwait(false);
+                if (implicitSnapshot) await DeleteQuietlyAsync(snapshot).ConfigureAwait(false);
+                await RemoveUnfilledAsync(name).ConfigureAwait(false);
                 throw;
             }
             Publish(ObjectEventTypeEnum.CloneCreated, target.Id, target.Name, snapshot.Id, snapshot.Name, null);
@@ -1236,6 +1273,10 @@ namespace PepperX.Core.Services
                     await DeleteSnapshotAsync(snapshot, true, token).ConfigureAwait(false);
                     deleted++;
                 }
+                catch (PepperXException ex) when (IsHeld(ex))
+                {
+                    // Another node reads it; a later pass deletes it.
+                }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     _Logging?.Warn(_Header + "could not delete expired snapshot " + id + ": " + ex.Message);
@@ -1258,6 +1299,11 @@ namespace PepperX.Core.Services
                 clone.CompletedUtc = DateTime.UtcNow;
                 await methods.UpdateCloneAsync(clone, token).ConfigureAwait(false);
                 _Logging?.Warn(_Header + "failed stale clone '" + clone.ContainerName + "'");
+                if (clone.ImplicitSnapshot && !clone.KeepSnapshot)
+                {
+                    Snapshot? made = await methods.ReadAsync(clone.SourceSnapshotId, token).ConfigureAwait(false);
+                    if (made != null) await DeleteQuietlyAsync(made).ConfigureAwait(false);
+                }
                 Publish(ObjectEventTypeEnum.CloneFailed, clone.ContainerId, clone.ContainerName, clone.SourceSnapshotId, clone.SourceSnapshotName, clone.CopiedBytes);
             }
 
@@ -1510,7 +1556,11 @@ namespace PepperX.Core.Services
                     SearchCatalogExport catalog = await PepperX.Core.DataTypes.Search.SearchCatalogTransfer.ExportAsync(engine, container.Id, container.Name, limit.Token).ConfigureAwait(false);
                     return catalog.IsEmpty ? null : catalog;
                 }
-                catch (Exception ex) when (_IsMemory && !token.IsCancellationRequested && (ex is OperationCanceledException || ex is ScriptBusyException))
+                catch (ScriptBusyException) when (_IsMemory)
+                {
+                    throw new PepperX.Core.Database.Postgresql.Implementations.CaptureFenceTimeoutException("A script has held container '" + container.Name + "' for longer than Scripting.BusyReplyThresholdMs; try again when it has ended.");
+                }
+                catch (OperationCanceledException) when (_IsMemory && !token.IsCancellationRequested)
                 {
                     throw new PepperX.Core.Database.Postgresql.Implementations.CaptureFenceTimeoutException("A script held container '" + container.Name + "' for more than " + _Settings.MaxCaptureStallMs + " ms (Snapshots.MaxCaptureStallMs); try again.");
                 }
@@ -1618,6 +1668,25 @@ namespace PepperX.Core.Services
             return String.Equals(live.Id, id, StringComparison.Ordinal) && live.Version == record.Version && live.ExpiresUtc == record.ExpiresUtc;
         }
 
+        /// <summary>
+        /// Whether a live string holds what the record would restore, though it is another object: after a rollback, or when the
+        /// same value was written again. A structured value and one with a metadata object cannot be told from the rows.
+        /// </summary>
+        private bool SameContent(Extent live, BackupObjectRecord record)
+        {
+            return record.ValueType == ValueTypeEnum.String && live.ValueType == ValueTypeEnum.String
+                && !live.HasMetadataObject && !record.HasMetadataObject
+                && live.SizeBytes == record.SizeBytes && record.Sha256.Length > 0
+                && String.Equals(live.Sha256, record.Sha256, StringComparison.OrdinalIgnoreCase)
+                && String.Equals(live.Etag ?? String.Empty, record.Etag ?? String.Empty, StringComparison.Ordinal)
+                && String.Equals(live.ContentType, record.ContentType, StringComparison.Ordinal)
+                && live.ExpiresUtc == record.ExpiresUtc
+                && new HashSet<string>(live.Labels, StringComparer.Ordinal).SetEquals(record.Labels)
+                && live.Tags.Count == record.Tags.Count
+                && new HashSet<KeyValuePair<string, string>>(live.Tags).SetEquals(record.Tags)
+                && String.Equals(_Serializer.SerializeJson(ObjectAttributes.NullIfEmpty(live.Attributes), false), _Serializer.SerializeJson(ObjectAttributes.NullIfEmpty(record.Attributes), false), StringComparison.Ordinal);
+        }
+
         private IExtentStorageDriver DriverOf(BackupObjectRecord record)
         {
             return record.StorageDriver.HasValue ? _Storage.For(record.StorageDriver.Value) : _Storage;
@@ -1671,7 +1740,9 @@ namespace PepperX.Core.Services
         {
             ISnapshotMethods methods = RequireMethods();
             Snapshot snapshot = RequireReady(await ReadAsync(containerName, nameOrId, token).ConfigureAwait(false));
-            SnapshotUse use = new SnapshotUse(this, snapshot);
+            // A hold keeps a database connection for the whole operation, so only so many run at once and the rest wait here.
+            if (_HoldSlots != null) await _HoldSlots.WaitAsync(token).ConfigureAwait(false);
+            SnapshotUse use = new SnapshotUse(this, snapshot, _HoldSlots);
             _InUse[use] = snapshot.Id;
             try
             {
@@ -1698,6 +1769,11 @@ namespace PepperX.Core.Services
             Snapshot? now = await methods.ReadAsync(snapshot.Id, token).ConfigureAwait(false);
             if (now == null || now.State != SnapshotStateEnum.Ready)
                 throw new PepperXException(ApiErrorEnum.Conflict, 409, "Snapshot '" + snapshot.Name + "' (" + snapshot.Id + ") was deleted while it was being read, so the operation stopped part way.");
+        }
+
+        private static bool IsHeld(PepperXException ex)
+        {
+            return ex is SnapshotInUseException || ex.ErrorType == ApiErrorEnum.CloneInProgress;
         }
 
         private static PepperXException BeingCloned(Snapshot snapshot)
@@ -1778,15 +1854,42 @@ namespace PepperX.Core.Services
                 create.Volatile = source.Volatile;
             }
             await _Containers.CreateAsync(create, token).ConfigureAwait(false);
-            Container target = await _Containers.RequireAsync(name, token).ConfigureAwait(false);
-            if (source != null && source.VersioningState != ContainerVersioningStateEnum.Unversioned)
+            try
             {
-                await _Containers.SetVersioningAsync(name, ContainerVersioningStateEnum.Enabled, token).ConfigureAwait(false);
-                if (source.VersioningState == ContainerVersioningStateEnum.Suspended)
-                    await _Containers.SetVersioningAsync(name, ContainerVersioningStateEnum.Suspended, token).ConfigureAwait(false);
-                target = await _Containers.RequireAsync(name, token).ConfigureAwait(false);
+                if (source != null && source.VersioningState != ContainerVersioningStateEnum.Unversioned)
+                {
+                    await _Containers.SetVersioningAsync(name, ContainerVersioningStateEnum.Enabled, token).ConfigureAwait(false);
+                    if (source.VersioningState == ContainerVersioningStateEnum.Suspended)
+                        await _Containers.SetVersioningAsync(name, ContainerVersioningStateEnum.Suspended, token).ConfigureAwait(false);
+                }
+                return await _Containers.RequireAsync(name, token).ConfigureAwait(false);
             }
-            return target;
+            catch (Exception)
+            {
+                await RemoveUnfilledAsync(name).ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Remove the container of a clone that could not start, so that the clone can be tried again under its name. One that
+        /// someone wrote to meanwhile is kept.
+        /// </summary>
+        private async Task RemoveUnfilledAsync(string name)
+        {
+            try
+            {
+                await _Containers.DeleteAsync(name, false, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Warn(_Header + "could not remove container '" + name + "', made for a clone that did not start: " + ex.Message);
+            }
+        }
+
+        private async Task RequireContainerStillThereAsync(Container container)
+        {
+            if (await _Db.Containers.ReadByIdAsync(container.Id, CancellationToken.None).ConfigureAwait(false) == null) throw new ContainerNotFoundException(container.Name);
         }
 
         private async Task CopyTrackedAsync(CloneRecord clone, Snapshot snapshot, SnapshotUse use, Container target, bool replayHistory)
@@ -1880,6 +1983,7 @@ namespace PepperX.Core.Services
             string? currentKey = null;
             bool skipKey = false;
             List<string> failedKeys = new List<string>();
+            bool released = false;
             try
             {
                 while (true)
@@ -1934,6 +2038,9 @@ namespace PepperX.Core.Services
                 List<string> searchWarnings = await ImportSearchCatalogAsync(snapshot, target, token).ConfigureAwait(false);
                 foreach (string warning in searchWarnings) _Logging?.Warn(_Header + "clone '" + target.Name + "': " + warning);
 
+                // Released before the record says that the copy ended: who waits for that may then delete the snapshot.
+                await ReleaseAsync().ConfigureAwait(false);
+
                 clone.State = clone.FailedObjects > 0 ? CloneStateEnum.Failed : CloneStateEnum.Ready;
                 if (clone.FailedObjects > 0)
                 {
@@ -1946,6 +2053,7 @@ namespace PepperX.Core.Services
             }
             catch (Exception ex)
             {
+                await ReleaseAsync().ConfigureAwait(false);
                 clone.State = CloneStateEnum.Failed;
                 clone.Error = ex.Message;
                 clone.CompletedUtc = DateTime.UtcNow;
@@ -1960,8 +2068,11 @@ namespace PepperX.Core.Services
                 _Logging?.Warn(_Header + "clone '" + target.Name + "' failed: " + ex.Message);
                 Publish(ObjectEventTypeEnum.CloneFailed, target.Id, target.Name, snapshot.Id, snapshot.Name, clone.CopiedBytes);
             }
-            finally
+
+            async Task ReleaseAsync()
             {
+                if (released) return;
+                released = true;
                 _CopyingFrom.TryRemove(target.Id, out string? _);
                 await use.DisposeAsync().ConfigureAwait(false);
                 if (clone.ImplicitSnapshot && !clone.KeepSnapshot) await DeleteQuietlyAsync(snapshot).ConfigureAwait(false);
@@ -2018,6 +2129,10 @@ namespace PepperX.Core.Services
                 {
                     await DeleteSnapshotAsync(snapshot, true, token).ConfigureAwait(false);
                     deleted++;
+                }
+                catch (PepperXException ex) when (IsHeld(ex))
+                {
+                    // Another node reads it; the next run deletes it.
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -2185,18 +2300,28 @@ namespace PepperX.Core.Services
 
             internal IAsyncDisposable? Hold { get; set; } = null;
 
-            internal SnapshotUse(SnapshotService owner, Snapshot snapshot)
+            private SemaphoreSlim? _Slots;
+
+            internal SnapshotUse(SnapshotService owner, Snapshot snapshot, SemaphoreSlim? slots)
             {
                 _Owner = owner;
                 Snapshot = snapshot;
+                _Slots = slots;
             }
 
             public async ValueTask DisposeAsync()
             {
                 IAsyncDisposable? hold = Hold;
                 Hold = null;
-                if (hold != null) await hold.DisposeAsync().ConfigureAwait(false);
-                _Owner._InUse.TryRemove(this, out string? _);
+                try
+                {
+                    if (hold != null) await hold.DisposeAsync().ConfigureAwait(false);
+                }
+                finally
+                {
+                    _Owner._InUse.TryRemove(this, out string? _);
+                    Interlocked.Exchange(ref _Slots, null)?.Release();
+                }
             }
         }
 

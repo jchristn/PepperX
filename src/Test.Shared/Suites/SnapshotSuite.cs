@@ -802,6 +802,91 @@ namespace Test.Shared.Suites
                 Check.Equal(1L, await rig.Snapshots_CountEntriesAsync(snap.Id, ct), "still holds its entry");
             });
 
+            yield return Shared("T-SNP-70", "A container or clone that storage refuses leaves no container behind, so a retry works", async (rig, ct) =>
+            {
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                await WriteAsync(rig, c.Name, "k", "v", ct);
+                await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "s" }, ct);
+                string clone = DbTest.NewContainerName();
+                string plain = DbTest.NewContainerName();
+                string away = rig.Root + "-away";
+                Directory.Move(rig.Root, away);
+                File.WriteAllText(rig.Root, "not a directory");
+                try
+                {
+                    Check.True(await ThrowsAnyAsync(() => rig.Snapshots.CloneAsync(c.Name, "s", new CloneCreateRequest { Name = clone }, ct)), "the clone is refused");
+                    Check.True(await ThrowsAnyAsync(() => rig.Stack.Containers.CreateAsync(new ContainerCreateRequest { Name = plain }, ct)), "so is a container");
+                }
+                finally
+                {
+                    File.Delete(rig.Root);
+                    Directory.Move(away, rig.Root);
+                }
+                Check.True(await rig.Stack.Containers.ReadAsync(clone, ct) == null, "no container of the clone");
+                Check.True(await rig.Stack.Containers.ReadAsync(plain, ct) == null, "no plain container");
+                CloneRecord again = await rig.Snapshots.CloneAsync(c.Name, "s", new CloneCreateRequest { Name = clone, Wait = true }, ct);
+                Check.Equal(CloneStateEnum.Ready, again.State, "the retry makes it");
+            });
+
+            yield return Shared("T-SNP-71", "A rollback and a restore finish when the caller gives up; a preview then shows nothing left to do", async (rig, ct) =>
+            {
+                const int count = 150;
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                for (int i = 0; i < count; i++) await WriteAsync(rig, c.Name, "k" + i.ToString("000"), "old", ct);
+                await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "s" }, ct);
+                for (int i = 0; i < count; i++) await WriteAsync(rig, c.Name, "k" + i.ToString("000"), "new", ct);
+                using (CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    Task<SnapshotRollbackResult> run = rig.Snapshots.RollbackAsync(c.Name, "s", new SnapshotRollbackRequest { PreserveCurrent = false }, caller.Token);
+                    while (!run.IsCompleted && await ReadTextAsync(rig, c.Name, "k000", ct) != "old") await Task.Delay(1, ct);
+                    caller.Cancel();
+                    SnapshotRollbackResult result = await run;
+                    Check.Equal((long)count, result.KeysRestored, "every key was rolled back");
+                }
+                Check.Equal("old", await ReadTextAsync(rig, c.Name, "k149", ct), "the last key too");
+                SnapshotRollbackResult look = await rig.Snapshots.PreviewRollbackAsync(c.Name, "s", ct);
+                Check.Equal(0L, look.KeysRestored, "equal values are not listed");
+                Check.Equal((long)count, look.KeysUnchanged, "they are unchanged");
+
+                string target = DbTest.NewContainerName();
+                await rig.Stack.Containers.CreateAsync(new ContainerCreateRequest { Name = target }, ct);
+                using (CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    Task<SnapshotRestoreResult> run = rig.Snapshots.RestoreAsync(c.Name, "s", new SnapshotRestoreRequest { All = true, TargetContainer = target }, caller.Token);
+                    while (!run.IsCompleted && await ReadTextAsync(rig, target, "k000", ct) != "old") await Task.Delay(1, ct);
+                    caller.Cancel();
+                    Check.Equal((long)count, (await run).KeysRestored, "every key was restored");
+                }
+            });
+
+            yield return Shared("T-SNP-72", "A snapshot can be deleted as soon as its clone is Ready, and a clone whose node stopped loses its implicit snapshot", async (rig, ct) =>
+            {
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                await WriteAsync(rig, c.Name, "k", "v", ct);
+                for (int i = 0; i < 10; i++)
+                {
+                    Snapshot s = await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest(), ct);
+                    string name = DbTest.NewContainerName();
+                    await rig.Snapshots.CloneAsync(c.Name, s.Id, new CloneCreateRequest { Name = name }, ct);
+                    while ((await rig.Snapshots.ReadCloneAsync(name, ct))!.State == CloneStateEnum.Copying) await Task.Delay(1, ct);
+                    await rig.Snapshots.DeleteAsync(c.Name, s.Id, ct);
+                }
+
+                Snapshot made = await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "implicit" }, SnapshotKindEnum.Implicit, null, ct);
+                ContainerResponse half = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                CloneRecord record = new CloneRecord { ContainerId = half.Id, ContainerName = half.Name, SourceContainerId = c.Id, SourceContainerName = c.Name, SourceSnapshotId = made.Id, SourceSnapshotName = made.Name, ImplicitSnapshot = true, KeepSnapshot = false, State = CloneStateEnum.Copying };
+                await rig.Stack.Db.Snapshots!.CreateCloneAsync(record, ct);
+                NpgsqlDataSource source = DurableTestHelper.Pg(rig.Stack.Db).DataSource;
+                await using (NpgsqlCommand cmd = source.CreateCommand("UPDATE clones SET last_update_utc = now() - interval '1 day' WHERE container_id = @i;"))
+                {
+                    cmd.Parameters.AddWithValue("i", half.Id);
+                    await cmd.ExecuteNonQueryAsync(ct);
+                }
+                await rig.Snapshots.RunMaintenanceAsync(ct);
+                Check.Equal(CloneStateEnum.Failed, (await rig.Snapshots.ReadCloneAsync(half.Name, ct))!.State, "the clone failed");
+                await Check.ThrowsAsync<SnapshotNotFoundException>(() => rig.Snapshots.ReadAsync(c.Name, made.Id, ct), "its implicit snapshot is gone");
+            });
+
             yield return Shared("T-SNP-41", "Expired snapshots are deleted by maintenance", async (rig, ct) =>
             {
                 ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
@@ -1492,6 +1577,20 @@ namespace Test.Shared.Suites
                 Check.Equal(HttpStatusCode.NotFound, (await client.PostAsync("/v1.0/containers/" + DbTest.NewContainerName() + "/snapshots", Json("{}"), ct)).StatusCode, "unknown container");
                 Check.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"bad name\"}"), ct)).StatusCode, "bad name");
                 Check.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/v1.0/containers/" + name + "/clone", Json("{}"), ct)).StatusCode, "clone without a name");
+                foreach (string body in new string[] { "[1]", "{\"Name\":" })
+                {
+                    HttpResponseMessage odd = await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json(body), ct);
+                    string text = await odd.Content.ReadAsStringAsync(ct);
+                    Check.True(odd.StatusCode == HttpStatusCode.BadRequest && text.Contains("The body ", StringComparison.Ordinal) && !text.Contains("PepperX.Core", StringComparison.Ordinal), "a body that is not an object: " + text);
+                }
+                (await client.PutAsync("/v1.0/containers/" + name + "/object?key=r", new StringContent("abc"), ct)).EnsureSuccessStatusCode();
+                using (HttpRequestMessage past = new HttpRequestMessage(HttpMethod.Get, "/v1.0/containers/" + name + "/object?key=r"))
+                {
+                    past.Headers.TryAddWithoutValidation("Range", "bytes=9-12");
+                    HttpResponseMessage answer = await client.SendAsync(past, ct);
+                    Check.Equal(416, (int)answer.StatusCode, "a live range past the end");
+                    Check.Equal("bytes */3", answer.Content.Headers.TryGetValues("Content-Range", out IEnumerable<string>? ranges) ? ranges.First() : null, "with the size");
+                }
             });
         }
 
@@ -1544,6 +1643,19 @@ namespace Test.Shared.Suites
                     StorageTestHelper.Cleanup(root);
                 }
             });
+        }
+
+        private static async Task<bool> ThrowsAnyAsync(Func<Task> action)
+        {
+            try
+            {
+                await action().ConfigureAwait(false);
+                return false;
+            }
+            catch (Exception)
+            {
+                return true;
+            }
         }
 
         private static async Task<PepperXException> CatchAsync(Func<Task> action, string message)

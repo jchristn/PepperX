@@ -18,11 +18,11 @@ namespace PepperX.Core.Serialization
         private static readonly Type[] _Integers = new Type[] { typeof(int), typeof(long) };
 
         /// <summary>
-        /// Check a body. Types without the attribute are left alone, and so is text that is not a JSON object: the parser reports that.
+        /// Check a body. Types without the attribute are left alone.
         /// </summary>
         /// <param name="json">Body.</param>
         /// <param name="type">Type that it is read into.</param>
-        /// <exception cref="JsonException">A member is unknown, or its value is of the wrong kind. The message names it and what is allowed.</exception>
+        /// <exception cref="JsonException">A member is unknown, or its value is of the wrong kind. The message names it and what is allowed. Or the body is not a JSON object.</exception>
         public static void Check(string json, Type type)
         {
             ArgumentNullException.ThrowIfNull(json);
@@ -35,13 +35,14 @@ namespace PepperX.Core.Serialization
             {
                 document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
             }
-            catch (JsonException)
+            catch (JsonException ex)
             {
-                return;
+                throw new JsonException("The body is not valid JSON" + (ex.LineNumber.HasValue ? " (line " + (ex.LineNumber.Value + 1) + ", byte " + ((ex.BytePositionInLine ?? 0) + 1) + ")" : String.Empty) + ".");
             }
             using (document)
             {
-                if (document.RootElement.ValueKind != JsonValueKind.Object) return;
+                if (document.RootElement.ValueKind == JsonValueKind.Null) return;
+                if (document.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException("The body must be a JSON object, not " + document.RootElement.ValueKind.ToString().ToLowerInvariant() + ".");
                 foreach (JsonProperty member in document.RootElement.EnumerateObject())
                 {
                     PropertyInfo? property = properties.Find(known => known.Name == member.Name);

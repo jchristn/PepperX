@@ -90,7 +90,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | SN18 | UX design pass | SN0 | M | Done on branch; the maintainer has not read it |
 | SN19 | DX design pass | SN0 | M | Done on branch |
 | SN20 | UX validation against the implementation | SN12, SN13 | M | In progress |
-| SN21 | DX validation against the implementation | SN4, SN11 | M | In progress |
+| SN21 | DX validation against the implementation | SN4, SN11 | M | Done on branch |
 | SN22 | Architecture document and block diagrams | SN0 | M | Done on branch |
 | SN23 | RESP and S3 compatibility documents | SN4 | S | Done on branch |
 
@@ -835,7 +835,7 @@ Status: In progress · Depends on: all others · Size: M
 - [x] SN17.1 `docs/SNAPSHOTS.md` (model, consistency, costs, retention, rebuild limits, Memory mode); updates to
       `BACKUPS.md`, `VERSIONING.md`, `README.md`, both `DOCKERHUB_README.md` files, `WARDEN.md`. (Claude, 2026-12-20)
 - [x] SN17.2 CHANGELOG entry under 0.6.0; version numbers set to 0.6.0 (maintainer, 2026-12-20). (Claude, 2026-12-20)
-- [ ] SN17.3 Simulated user session covering snapshot, clone, and rollback journeys.
+- [x] SN17.3 Simulated user session covering snapshot, clone, and rollback journeys.
 
 Acceptance: a user can take, browse, clone, and roll back a snapshot from the docs alone.
 
@@ -861,6 +861,9 @@ Log:
   inside the extent-reference pass, which Memory mode skips), covered by T-MSN-07; `Snapshots.StaleJobSeconds` has an
   environment variable and a live settings field; the OpenAPI mode note no longer says Memory mode refuses snapshots;
   the SN10 section of SNAPSHOTS.md is filled in.
+- 2026-12-20: SN17.3. `user-testing/2026-12-20-snapshots.md` by a separate agent, on Durable (two controllers) and Memory
+  nodes: no Blocker, 2 Majors (a refused clone left a container that blocked its retry; a client that timed out left a rollback or
+  restore half done), 8 Minors. All fixed.
 - 2026-12-20: SN17.2. The CHANGELOG `[0.6.0]` entry covers the DX changes. The README, both Docker Hub pages, `docker/README.md`,
   the dashboard and SDK READMEs, and the documents that name the current release say 0.6.0; the README introduces snapshots
   and clones, and the upgrade text lists 0.5.0 to 0.6.0 among the releases that change the schema.
@@ -934,11 +937,11 @@ Log:
 
 ### SN21. DX validation against the implementation
 
-Status: In progress (the re-run) · Depends on: SN4, SN11 · Size: M
+Status: Done on branch (2026-12-20) · Depends on: SN4, SN11 · Size: M
 
 - [x] SN21.1 Do every DX task from the docs alone in all three SDKs, Postman, and curl; write `user-testing/{date}-snapshots-dx.md`.
 - [x] SN21.2 Provoke every documented error and judge its message; fix what does not say what to do.
-- [ ] SN21.3 File, fix, and re-run as for UX.
+- [x] SN21.3 File, fix, and re-run as for UX.
 
 Acceptance: a report exists, and no Blocker or Major is open.
 
@@ -950,6 +953,9 @@ Log:
   in the report's table (T-SNP-48, T-SNP-62, T-SNP-63, T-MSN-10): among them, unknown members of a request body are refused, a
   range of a string in a snapshot is `206`, and a capture that cannot read the search indexes fails instead of leaving
   them out.
+- 2026-12-20: SN21.3. The same agent ran it again on the fixed build: both Blockers held against deletes, expiry, pruning, and a
+  killed hold; every finding fixed but the Postman folder on a Memory node (DXV-07), and 9 new Minors (DXV-25 to DXV-33). Fixed since,
+  but for DXV-25 and DXV-31, each with its reason. Those last fixes were checked by tests and by hand, not by the agent.
 
 ### SN22. Architecture document and block diagrams
 

@@ -1973,6 +1973,9 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/before-mig
 }
 ```
 
+A client that gives up does not stop a rollback that has started to change keys; the controller finishes it, logs the counts, and
+publishes `SnapshotRolledBack`. `404 NotFound` when the container is deleted meanwhile.
+
 The answer is `200` even when some keys failed: check `Succeeded` (true when `Failed` is 0). `Warnings` holds up
 to 100 messages about keys that failed. To undo a rollback, roll back to its safety snapshot without taking another:
 
@@ -1990,7 +1993,7 @@ of an earlier container with this name (restore it instead), `404` for an unknow
 
 ### `POST /v1.0/containers/{container}/snapshots/{snapshot}/rollback/preview`
 
-What a rollback to the snapshot would do now. It takes no body, changes nothing, takes no safety snapshot, and publishes no
+What a rollback to the snapshot would do now. It ignores any body, changes nothing, takes no safety snapshot, and publishes no
 event. The answer has the fields of a rollback's, with `DryRun` true, and `Changes` lists up to 1000 of the keys that would
 change:
 
@@ -2100,18 +2103,16 @@ curl 'http://127.0.0.1:8000/v1.0/containers/reports-dev/clone'
   "CopiedObjects": 80,
   "CopiedBytes": 40960,
   "FailedObjects": 0,
-  "Error": null,
   "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
   "CreatedUtc": "2026-12-01T11:10:00.123456Z",
-  "CompletedUtc": null,
   "LastUpdateUtc": "2026-12-01T11:10:01.000000Z",
   "PercentComplete": 39.8
 }
 ```
 
 `State` is `Copying`, `Ready`, or `Failed`. While a clone copies from a snapshot, deleting that snapshot is
-`409 CloneInProgress`. A failed clone's `Error` names up to five keys that could not be copied and says to delete
-the container and clone again. Errors: `400 BadRequest` (no `Name`, or an invalid container name, checked before
+`409 CloneInProgress`. A failed clone's `Error` names up to five keys that could not be copied; delete the
+container and clone again. Errors: `400 BadRequest` (no `Name`, or an invalid container name, checked before
 any implicit snapshot is taken), `404 NotFound` (no source container), `404 SnapshotNotFound`, `409 Conflict` (the
 name is taken), `409 SnapshotNotReady`, `409 SnapshotsDisabled`, `409 CloneFailed` (with `Wait`),
 `409 ClusterUpgradeRequired` and `503 CaptureTimeout` (live clones, from the implicit snapshot).

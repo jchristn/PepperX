@@ -184,11 +184,11 @@ curl -X POST http://localhost:8000/v1.0/containers/reports/snapshots/before-migr
   "CopiedObjects": 2,
   "CopiedBytes": 10,
   "FailedObjects": 0,
-  "Error": null,
   "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
   "CreatedUtc": "2026-12-20T10:05:00.123456Z",
   "CompletedUtc": "2026-12-20T10:05:00.162000Z",
-  "LastUpdateUtc": "2026-12-20T10:05:00.162000Z"
+  "LastUpdateUtc": "2026-12-20T10:05:00.162000Z",
+  "PercentComplete": 100
 }
 ```
 
@@ -196,7 +196,7 @@ curl -X POST http://localhost:8000/v1.0/containers/reports/snapshots/before-migr
 curl 'http://localhost:8000/v1.0/containers/reports-dev/object?key=2026/a.txt'
 # hello
 curl http://localhost:8000/v1.0/containers/reports/lineage
-# { "ContainerName": "reports", "ClonedFrom": null, "Clones": [ { "ContainerName": "reports-dev", ... } ] }
+# { "ContainerName": "reports", "Clones": [ { "ContainerName": "reports-dev", ... } ] }
 ```
 
 **6. Roll the live container back.** A safety snapshot of the current state is taken first.
@@ -219,7 +219,9 @@ curl -X POST http://localhost:8000/v1.0/containers/reports/snapshots/before-migr
   "Failed": 0,
   "Succeeded": true,
   "Warnings": [],
-  "DurationMs": 21.7
+  "DurationMs": 21.7,
+  "DryRun": false,
+  "ChangesTruncated": false
 }
 ```
 
@@ -400,13 +402,15 @@ rules leave it until the operation ends.
    `SafetySnapshotName` or `pre-rollback-<time>`. Rolling back to it undoes the rollback. If it cannot be taken, the
    rollback stops before changing anything.
 2. Every live key that the snapshot does not hold, or holds with an expiry that has passed, is deleted.
-3. Every current object of the snapshot whose live value differs (a different extent, version, or expiry) is restored;
-   unchanged keys are left alone. In Durable mode a string restored at its own key shares the snapshot's file again
+3. Every current object of the snapshot whose live value differs is restored; unchanged keys are left alone. A string is
+   unchanged when its bytes, content type, labels, tags, attributes, and expiry are equal. A structured value, and a string with a
+   metadata object, is unchanged only while nothing has written it since the snapshot. In Durable mode a string restored at its own key shares the snapshot's file again
    instead of copying it.
 4. `SnapshotRolledBack` is published.
 
-**See it first.** `POST .../snapshots/{s}/rollback/preview` changes nothing and takes no body: the answer counts, and lists up
+**See it first.** `POST .../snapshots/{s}/rollback/preview` changes nothing and ignores any body: the answer counts, and lists up
 to 1000 of, the keys a rollback now would restore or delete. Both dashboards show it before you confirm.
+After a rollback it confirms the result: strings that match the snapshot are no longer listed.
 
 The result counts `KeysRestored`, `KeysDeleted`, `KeysUnchanged`, `ExpiredSkipped`, and `Failed`, with up to 100
 `Warnings` naming keys that failed, and `Succeeded` (true when `Failed` is 0). A key that fails does not stop the
@@ -416,7 +420,13 @@ others, and the answer is `200` either way: check `Succeeded`.
 adds a new current version and each delete adds a delete marker. The container's history is kept: what the rollback
 replaced stays as noncurrent versions. The snapshot's own noncurrent versions are not copied into the live history.
 
-**Writes during a rollback.** A rollback runs in the request, key by key, and does not hold writers back. A key written
+**Long rollbacks.** A rollback runs in the request, so a large one can outlast the client's timeout (100 seconds by default in the
+SDKs); raise it for a large container. A client that gives up does not stop the rollback once it has started to change keys: the
+controller finishes it, logs the counts, and publishes `SnapshotRolledBack`. Do not send it again meanwhile. When the container is
+deleted while it is rolled back, the answer is `404`. If the controller itself stops, the container is left part way: roll back again,
+or return to the safety snapshot.
+
+**Writes during a rollback.** A rollback works key by key and does not hold writers back. A key written
 while the rollback runs can end with either value. Stop writers first when the result must be exact.
 
 **Safety snapshots** are `Safety` kind, have no expiry, and do not count toward `Snapshots.MaxPerContainer`. Delete them
@@ -449,10 +459,12 @@ another container copies the payloads into files of that container. Keys whose e
 `ExpiredSkipped`, named keys the snapshot does not hold in `NotFound`.
 
 ```bash
-curl -X POST http://localhost:8000/v1.0/containers/reports/snapshots/before-migration/restore \
+curl -X POST http://localhost:8000/v1.0/containers/reports/snapshots/nightly-20261220-020000/restore \
   -H 'Content-Type: application/json' \
   -d '{"Prefix":"2026/","TargetContainer":"reports-restored","Overwrite":false}'
 ```
+
+A restore, like a rollback, finishes when the client gives up. It takes no safety snapshot: take one first when it overwrites live data.
 
 Restore is the way to use a snapshot of a container that has been deleted, or deleted and created again: name a
 `TargetContainer`, or leave it out to create a new container with the old name.
@@ -546,7 +558,7 @@ curl -X PUT http://localhost:8000/v1.0/containers/reports/snapshot-schedules/nig
 | `KeepHourly`, `KeepDaily`, `KeepWeekly` | Keep the newest snapshot of each of the last N hours, days, and ISO weeks that have one |
 | `Enabled` | Default `true` |
 
-Schedule names are 1 to 64 letters, digits, `.`, `_`, or `-`. Each run takes a `Scheduled` snapshot named
+Schedule names are 1 to 64 letters, digits, `.`, `_`, or `-`, and start with a letter or digit. Each run takes a `Scheduled` snapshot named
 `<schedule>-<yyyyMMdd-HHmmss>` and then applies the keep rules to that schedule's snapshots only. The rules combine: a
 snapshot any rule keeps is kept, and the rest of the schedule's snapshots are deleted. With no keep rule, every snapshot
 the schedule takes stays until its own expiry or deletion; leave the rules out to keep everything. A manual snapshot is never pruned by a schedule. A run that
@@ -573,6 +585,7 @@ not run, but expiry still does.
 |---|---|
 | Snapshot name | 1 to 128 letters, digits, `.`, `_`, or `-`, starting with a letter or digit; unique per container and case-sensitive. A name is looked up in the current container first; a snapshot of an earlier container of the same name is found by name only when the current one has none of that name, and otherwise by its `snp_` identifier |
 | Manual and scheduled snapshots per container | `Snapshots.MaxPerContainer` (`409 SnapshotLimitReached` beyond it). Implicit and safety snapshots are not counted |
+| Rollbacks, restores, clones, and rollback previews at once, on one controller in Durable mode | A quarter of `Database.MaxPoolSize` (25 by default), as each keeps a database connection. More wait for their turn |
 | Keys per restore call | 1000 (`Keys` and `KeysBase64` together) |
 | A page of a list | 100 by default, 1000 at most |
 | Container names in a node-wide list filter | 1000 |

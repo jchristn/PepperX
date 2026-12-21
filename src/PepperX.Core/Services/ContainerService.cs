@@ -134,7 +134,16 @@ namespace PepperX.Core.Services
 
                 await _Db.Containers.CreateAsync(container, token).ConfigureAwait(false);
                 if (hasProtection && ProtectionChanged != null) await ProtectionChanged(token).ConfigureAwait(false);
-                await _Storage.WriteContainerManifestAsync(ToManifest(container), token).ConfigureAwait(false);
+                try
+                {
+                    await _Storage.WriteContainerManifestAsync(ToManifest(container), token).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // The caller is told that nothing was stored, so that a retry can create it.
+                    await UndoCreateAsync(container.Id, hasProtection).ConfigureAwait(false);
+                    throw;
+                }
                 _Cache.Configure(container.Id, container.Cache);
 
                 return ContainerResponse.FromModel(container);
@@ -675,6 +684,29 @@ namespace PepperX.Core.Services
             finally
             {
                 PepperXTelemetry.RecordContainer("delete", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+            }
+        }
+
+        private async Task UndoCreateAsync(string containerId, bool hasProtection)
+        {
+            try
+            {
+                Container? made = await _Db.Containers.ReadByIdAsync(containerId, CancellationToken.None).ConfigureAwait(false);
+                if (made == null || made.ObjectCount > 0) return;
+                try
+                {
+                    await _Db.Containers.DeleteAsync(containerId, CancellationToken.None).ConfigureAwait(false);
+                }
+                finally
+                {
+                    MappingChanged?.Invoke(containerId);
+                }
+                if (hasProtection && ProtectionChanged != null) await ProtectionChanged(CancellationToken.None).ConfigureAwait(false);
+                await _Storage.DeleteContainerAsync(containerId, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.TraceWarning("[ContainerService] could not undo the creation of container " + containerId + ": " + ex.Message);
             }
         }
 

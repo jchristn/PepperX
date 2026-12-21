@@ -6164,9 +6164,25 @@
                   "type": "string"
                 }
               ]
-            }
+            },
+            "description": "`Snapshot:Admin`. What a rollback to the snapshot would do now: how many keys it would restore, delete, and leave alone, and up to 1000 of the keys it would change. Changes nothing, takes no safety snapshot, and needs no body."
           },
-          "response": []
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Marked as a dry run\", function () { pm.expect(r.DryRun).to.eql(true); });",
+                  "pm.test(\"No safety snapshot\", function () { pm.expect(r.SafetySnapshotId || null).to.eql(null); });",
+                  "pm.test(\"Lists changes\", function () { pm.expect(r.Changes).to.be.an(\"array\"); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "id": "7b65b1d3-d231-546b-bfb4-927b0b91c97f",
@@ -6648,9 +6664,23 @@
                   "type": "string"
                 }
               ]
-            }
+            },
+            "description": "`Snapshot:Read`. Which of the schedule's snapshots its next run would keep and delete if it were saved with this body, and the least that deleting them frees. Saves nothing."
           },
-          "response": []
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Counts what it would keep and delete\", function () { pm.expect(r.Kept).to.be.a(\"number\"); pm.expect(r.Deleted).to.be.a(\"number\"); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "id": "7bd1276f-7ce3-5099-8580-376eae1113cd",

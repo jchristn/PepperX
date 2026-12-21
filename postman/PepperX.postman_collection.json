@@ -15824,15 +15824,6 @@
               "name": "Create a second snapshot",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -15879,15 +15870,6 @@
             {
               "name": "List snapshots (first page)",
               "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
                 {
                   "listen": "test",
                   "script": {
@@ -15971,15 +15953,6 @@
               "name": "List snapshots (next page by token)",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -16026,15 +15999,6 @@
               "name": "List snapshots (page by skip)",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -16080,15 +16044,6 @@
               "name": "List snapshots of one kind",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -16130,15 +16085,6 @@
               "name": "List snapshots (maxResults 0, 400)",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -16179,15 +16125,6 @@
             {
               "name": "List snapshots (maxResults over 1000 is read as 1000)",
               "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
                 {
                   "listen": "test",
                   "script": {
@@ -16231,15 +16168,6 @@
               "name": "Enumerate snapshots (POST body)",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -16282,15 +16210,6 @@
               "name": "Enumerate every snapshot (POST body)",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -16330,15 +16249,6 @@
             {
               "name": "Enumerate snapshot objects (POST body)",
               "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
                 {
                   "listen": "test",
                   "script": {
@@ -16384,15 +16294,6 @@
               "name": "Enumerate schedules (POST body)",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -16434,15 +16335,6 @@
             {
               "name": "Read snapshot",
               "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
                 {
                   "listen": "test",
                   "script": {
@@ -16510,15 +16402,6 @@
               "name": "Read snapshot by id",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -16551,15 +16434,6 @@
             {
               "name": "List every container's snapshots (container filter)",
               "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
                 {
                   "listen": "test",
                   "script": {
@@ -16605,15 +16479,6 @@
               "name": "List every container's snapshots (containers filter)",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -16652,15 +16517,6 @@
             {
               "name": "List snapshot objects",
               "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
                 {
                   "listen": "test",
                   "script": {
@@ -16757,15 +16613,6 @@
               "name": "List snapshot objects by prefix, paged",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -16822,15 +16669,6 @@
               "name": "Read snapshot object",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -16875,15 +16713,6 @@
               "name": "Read snapshot object metadata",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -16927,15 +16756,6 @@
               "name": "Read a key the snapshot does not hold (404)",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -16976,15 +16796,6 @@
             {
               "name": "Container snapshot space",
               "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
                 {
                   "listen": "test",
                   "script": {
@@ -17065,22 +16876,29 @@
                     "rollback",
                     "preview"
                   ]
-                }
+                },
+                "description": "What a rollback to the snapshot would do now: how many keys it would restore, delete, and leave alone, and up to 1000 of the keys it would change. Changes nothing, takes no safety snapshot, and needs no body."
               },
-              "response": []
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"Marked as a dry run\", function () { pm.expect(r.DryRun).to.eql(true); });",
+                      "pm.test(\"No safety snapshot\", function () { pm.expect(r.SafetySnapshotId || null).to.eql(null); });",
+                      "pm.test(\"Lists changes\", function () { pm.expect(r.Changes).to.be.an(\"array\"); });"
+                    ]
+                  }
+                }
+              ]
             },
             {
               "name": "Roll back to the snapshot",
               "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
                 {
                   "listen": "test",
                   "script": {
@@ -17181,15 +16999,6 @@
               "name": "Restore a key into another container",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -17287,15 +17096,6 @@
               "name": "Delete restore target",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -17333,15 +17133,6 @@
             {
               "name": "Clone the snapshot (wait)",
               "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
                 {
                   "listen": "test",
                   "script": {
@@ -17440,15 +17231,6 @@
               "name": "Clone the container now",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -17545,8 +17327,7 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }",
-                      "else {",
+                      "{",
                       "  const url = pm.variables.replaceIn('{{baseUrl}}/v1.0/containers/{{container}}-liveclone/clone');",
                       "  let tries = 0;",
                       "  const poll = function () {",
@@ -17595,15 +17376,6 @@
               "name": "Read clone status of a container that is not a clone (404)",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -17636,15 +17408,6 @@
             {
               "name": "Read lineage",
               "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
                 {
                   "listen": "test",
                   "script": {
@@ -17710,15 +17473,6 @@
               "name": "Delete snapclone container",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -17757,15 +17511,6 @@
               "name": "Delete liveclone container",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -17803,15 +17548,6 @@
             {
               "name": "Put snapshot schedule",
               "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
                 {
                   "listen": "test",
                   "script": {
@@ -17936,22 +17672,27 @@
                       "language": "json"
                     }
                   }
-                }
+                },
+                "description": "Which of the schedule's snapshots its next run would keep and delete if it were saved with this body, and the least that deleting them frees. Saves nothing."
               },
-              "response": []
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"Counts what it would keep and delete\", function () { pm.expect(r.Kept).to.be.a(\"number\"); pm.expect(r.Deleted).to.be.a(\"number\"); });"
+                    ]
+                  }
+                }
+              ]
             },
             {
               "name": "Put snapshot schedule (bad cron, 400)",
               "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
                 {
                   "listen": "test",
                   "script": {
@@ -18000,15 +17741,6 @@
             {
               "name": "List snapshot schedules",
               "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
                 {
                   "listen": "test",
                   "script": {
@@ -18086,15 +17818,6 @@
               "name": "Read snapshot schedule",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -18130,15 +17853,6 @@
               "name": "Delete snapshot schedule",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -18173,15 +17887,6 @@
               "name": "Delete safety snapshot by id",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -18213,15 +17918,6 @@
             {
               "name": "Delete second snapshot",
               "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
                 {
                   "listen": "test",
                   "script": {
@@ -18256,15 +17952,6 @@
             {
               "name": "Delete snapshot",
               "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
                 {
                   "listen": "test",
                   "script": {
@@ -18325,15 +18012,6 @@
             {
               "name": "Read deleted snapshot (404)",
               "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
                 {
                   "listen": "test",
                   "script": {

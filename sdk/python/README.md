@@ -639,9 +639,14 @@ objects = client.list_snapshot_objects("app", "before-migration", SnapshotObject
 old = client.read_snapshot_object("app", "before-migration", "2026/a.txt")   # ObjectReadResult, or None
 record = client.read_snapshot_object_metadata("app", "before-migration", "2026/a.txt")
 
+# See what a rollback would change first. Nothing is written.
+look = client.preview_snapshot_rollback("app", "before-migration")
+print(look.keys_restored, "to restore,", look.keys_deleted, "to delete:", [change.key for change in look.changes or []])
+
 # Put the container back as it was; a safety snapshot is taken first, so this can be undone.
 result = client.rollback_snapshot("app", "before-migration")
 print(result.keys_restored, result.keys_deleted, result.safety_snapshot_name)
+# A large rollback can outlast the client's timeout; the server finishes it all the same, so do not send it again.
 if not result.succeeded:                              # 200 even when some keys failed
     print(result.failed, "keys failed:", result.warnings)
 
@@ -662,6 +667,8 @@ except CloneWaitTimeoutError as waiting:
 print(client.read_snapshot_space("app").snapshot_exclusive_bytes)
 
 client.put_snapshot_schedule("app", "nightly", SnapshotScheduleRequest(cron="0 2 * * *", keep_daily=7))
+plan = client.preview_snapshot_schedule("app", "nightly", SnapshotScheduleRequest(cron="0 2 * * *", keep_daily=2))
+print(plan.deleted, "snapshots would go")             # what a change of the rules would delete; saves nothing
 client.list_snapshot_schedules("app")
 client.delete_snapshot_schedule("app", "nightly")
 

@@ -451,6 +451,13 @@ namespace PepperX.Server.Api.Rest
                         return await RestConditionalRead.SendNotModifiedAsync(request, etag, lastModified).ConfigureAwait(false);
                     }
                     RestConditionalRead.AddValidators(response, etag, lastModified);
+                    if (offset.HasValue && offset.Value >= handle.Extent.SizeBytes)
+                    {
+                        response.StatusCode = 416;
+                        response.Headers.Add("Content-Range", "bytes */" + handle.Extent.SizeBytes);
+                        await response.Send(request.CancellationToken).ConfigureAwait(false);
+                        return null!;
+                    }
                     response.Headers.Add(Constants.ValueTypeHeader, ValueTypeEnum.String.ToString());
                     response.Headers.Add(Constants.VersionHeader, handle.Extent.Version.ToString(CultureInfo.InvariantCulture));
                     response.StatusCode = offset.HasValue ? 206 : 200;

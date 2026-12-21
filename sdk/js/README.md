@@ -527,8 +527,13 @@ const page = await client.listSnapshots('app', { maxResults: 100 });
 const objects = await client.listSnapshotObjects('app', 'before-migration', { prefix: 'users/' });
 const old = await client.readSnapshotObject('app', 'before-migration', 'users/42');
 
+// See what a rollback would change first. Nothing is written.
+const look = await client.previewSnapshotRollback('app', 'before-migration');
+console.log(look.keysRestored, 'to restore,', look.keysDeleted, 'to delete', look.changes);
+
 // Undo everything since the snapshot; a safety snapshot is taken first so this can be undone too.
 const rolled = await client.rollbackSnapshot('app', 'before-migration');
+// A large rollback can outlast the client's timeout; the server finishes it all the same, so do not send it again.
 if (!rolled.succeeded) console.warn(`${rolled.failed} keys failed`, rolled.warnings);
 // Or bring back a few keys into another container (name keys, keysBase64, or prefix, or pass all: true).
 await client.restoreSnapshot('app', 'before-migration', { keys: ['users/42'], targetContainer: 'app-restored' });
@@ -546,6 +551,8 @@ try {
 }
 
 await client.putSnapshotSchedule('app', 'nightly', { cron: '0 2 * * *', keepDaily: 7 });
+// What a change of the keep rules would delete; saves nothing.
+const plan = await client.previewSnapshotSchedule('app', 'nightly', { cron: '0 2 * * *', keepDaily: 2 });
 await client.deleteSnapshot('app', 'before-migration');
 ```
 

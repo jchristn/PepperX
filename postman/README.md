@@ -78,7 +78,7 @@ later folders depend on.
   `container` and `containers`, list and read the snapshot's objects (with `x-pepperx-snapshot`), read the
   space split, roll back (taking a safety snapshot), restore a key into `{{container}}-snaprestore`, clone the
   snapshot (`Wait`) and the live container, read clone status and lineage, put, list, read, and delete a
-  schedule, delete what it made, and list snapshots on a Memory controller, which keeps them in process memory.
+  schedule, preview a rollback and a schedule, and delete what it made. The last request lists the snapshots of `memoryBaseUrl`.
   It works in both modes, and needs the Containers and Objects folders to have run.
 - **Binary and empty keys**: a key that is not valid UTF-8 through the command interface
   (`KeyBase64` in the body, `?keyBase64=`, a `KEYS` reply with `"ReplyEncoding": "Base64"`), `Key`

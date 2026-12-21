@@ -30,7 +30,8 @@ snapshot or of a container now. A container can be rolled back to a snapshot, or
 - **Rollback** makes a container match a snapshot, after taking a safety snapshot it can be rolled back to. **Selective restore** copies some or
   all of a snapshot's objects into the container or another one; the request names `Keys`, `KeysBase64`, or `Prefix`, or sets `All`, so an
   empty body restores nothing. Both results carry `Succeeded`, false when any key failed. `POST .../rollback/preview`
-  answers which keys a rollback would restore and delete, and changes nothing.
+  answers which keys a rollback would restore and delete, and changes nothing. A client that gives up does not leave a container
+  half rolled back or restored: the controller finishes the work.
 - **Clones** of a snapshot, or of a container now through an implicit snapshot that is deleted when the copy finishes (`KeepSnapshot` keeps
   it). The clone's progress and lineage can be read; the container's settings are copied, its RESP database index is not. With `Wait`, a copy
   that fails answers `409 CloneFailed` with the clone record.
@@ -56,7 +57,7 @@ snapshot or of a container now. A container can be rolled back to a snapshot, or
 - **Settings** `Snapshots.*` (enabled, per-container limit, stall limit, attempts, clone batch size, space interval), each with an environment
   variable and changeable live through `PUT /v1.0/admin/settings`.
 - **PepperX.Warden**: snapshots are a resource type that can be scoped to a container; clones are provisioned as the tenant's containers; a
-  deleted container's snapshots and backups stay the tenant's, by the old name and by ID; audit records for snapshot changes.
+  deleted container's snapshots and backups stay the tenant's, by the old name and by ID, also once the name is used again; audit records for snapshot changes.
 - **Metrics, spans, a Grafana row, and alerts** for captures, fence timeouts, rollbacks, restores, and clone progress
   (`pepperx_container_snapshot_*`, `pepperx_clone_*`).
 - `POST .../enumerate` forms of the snapshot, snapshot object, and schedule lists.
@@ -66,6 +67,11 @@ snapshot or of a container now. A container can be rolled back to a snapshot, or
 
 - **`COPY` copies vector sets and the probabilistic types** (Bloom, Cuckoo, Count-min, Top-K, t-digest), which Redis refuses with
   `ERR not supported for this module key`. An S3 `CopyObject` of such a key no longer answers `501`.
+
+### Fixed
+
+- A container whose creation storage refused was left behind empty, so that a retry was `409 Conflict`. It is removed now.
+- A `Range` of a live object that starts past its end was `206` in Durable mode and `400` in Memory mode. It is `416`, as over S3.
 
 ## [0.5.0] - 2026-12-20
 
