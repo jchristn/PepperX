@@ -29,6 +29,9 @@ snapshot or of a container now. A container can be rolled back to a snapshot, or
   all of a snapshot's objects (`Keys`, `KeysBase64`, or `Prefix`) into the container or another one.
 - **Clones** of a snapshot, or of a container now through an implicit snapshot that is deleted when the copy finishes (`KeepSnapshot` keeps
   it). The clone's progress and lineage can be read; the container's settings are copied, its RESP database index is not.
+- **Search indexes travel with snapshots.** A snapshot keeps the container's index definitions, aliases, synonyms, and dictionaries;
+  a clone, or a restore into a container it creates, recreates them and builds each index from the copied objects. Migration 21 adds the
+  column that holds them.
 - **Schedules** (cron in UTC) with keep rules (last, hourly, daily, weekly) and expiry for any snapshot, as an absolute time or in days.
 - **Space accounting**: `GET /v1.0/containers/{container}/snapshot-space` splits a container's bytes between live data, bytes only its snapshots
   hold, and bytes they share with live data.
