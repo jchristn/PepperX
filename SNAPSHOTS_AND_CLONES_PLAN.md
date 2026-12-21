@@ -466,6 +466,11 @@ Log:
     has shipped; the upgrade notes warn of it.
   - D6 (a node that freezes while it holds the fence blocks the container's writers until PostgreSQL drops its connection)
     and D7 (a snapshot taken during a forced container delete holds only the keys not yet deleted): open. D6 is documented.
+- 2026-12-20: The one-instant test (T-SNP-02) failed once on a busy machine, which showed a defect that the review had not
+  found: entries were inserted in the `REPEATABLE READ` transaction, where the foreign key check of an object overwritten
+  since the instant is a serialization failure. A large container under steady writes could use up every attempt and never
+  be captured. Entries, and a backup's references, are now written on a connection of their own (T-SNP-47 failed before,
+  and passes).
 
 ### SN1. Cross-container file sharing
 

@@ -912,6 +912,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         private async Task CaptureOnceAsync(Snapshot snapshot, IBackupCaptureSink sink, int maxStallMs, int pageSize, SnapshotCaptureResult result, List<DeferredEntry> deferred, CancellationToken token)
         {
+            // Entries are written on a connection of their own. In the REPEATABLE READ transaction that reads the container, the
+            // foreign key check of an entry whose object was overwritten since the instant is a serialization failure (40001),
+            // so a large container under steady writes could never be captured. While the snapshot is Capturing no extent of the
+            // container is reclaimed (ExtentReferenceQueries.Referenced), so every row the snapshot sees can still be entered.
+            await using (NpgsqlConnection entering = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             {
                 NpgsqlTransaction? tx = null;
@@ -1010,8 +1015,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                             }
                         }
 
-                        // Entries whose payload existed at the snapshot's instant are entered now, in the capture's transaction.
-                        await InsertEntriesAsync(connection, tx, snapshot.Id, entries, token).ConfigureAwait(false);
+                        // Entries whose payload existed at the snapshot's instant are entered now.
+                        await using (NpgsqlTransaction enter = await entering.BeginTransactionAsync(token).ConfigureAwait(false))
+                        {
+                            await InsertEntriesAsync(entering, enter, snapshot.Id, entries, token).ConfigureAwait(false);
+                            await enter.CommitAsync(token).ConfigureAwait(false);
+                        }
                         processed += page.Count;
                         await sink.OnProgressAsync(planned, processed, token).ConfigureAwait(false);
 

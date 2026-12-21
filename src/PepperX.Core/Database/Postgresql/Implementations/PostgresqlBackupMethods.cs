@@ -944,16 +944,18 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             // fences the container's writers while its REPEATABLE READ snapshot is fixed, as a container snapshot does; a node
             // backup fixes its snapshot without a fence. While the backup is Creating no extent in its scope is reclaimed
             // (ExtentReferenceQueries.Referenced), so every string the snapshot sees can still be referenced in it.
+            // The references are written on a connection of their own: in the REPEATABLE READ transaction, the foreign key check of
+            // an object overwritten since the instant is a serialization failure.
+            await using (NpgsqlConnection referencing = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = (await PostgresqlSnapshotMethods.BeginFencedAsync(connection, backup.ContainerId, backup.ContainerName, _FenceStallMs, token).ConfigureAwait(false)).Transaction)
             {
                 long strings;
-                await using (NpgsqlCommand cmd = new NpgsqlCommand(BackupQueries.ReferenceLiveStrings, connection, tx))
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(BackupQueries.CountLiveStrings, connection, tx))
                 {
-                    cmd.Parameters.AddWithValue("bid", backup.Id);
                     cmd.Parameters.AddWithValue("versions", backup.IncludeVersions);
                     cmd.Parameters.Add(new NpgsqlParameter("cid", NpgsqlDbType.Varchar) { Value = (object?)backup.ContainerId ?? DBNull.Value });
-                    strings = await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    strings = Convert.ToInt64(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false));
                 }
 
                 long structured;
@@ -970,19 +972,27 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 await sink.OnProgressAsync(planned, 0, token).ConfigureAwait(false);
                 Dictionary<string, string> containerNames = new Dictionary<string, string>(StringComparer.Ordinal);
 
-                // Strings: the referenced rows themselves.
+                // Strings: the rows themselves, each page referenced as it is read.
                 string after = String.Empty;
                 while (true)
                 {
                     List<Extent> page = new List<Extent>();
-                    await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + PrefixedColumns() + BackupQueries.ReferencedStringsPageWhere, connection, tx))
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + PrefixedColumns() + BackupQueries.LiveStringsPageWhere, connection, tx))
                     {
-                        cmd.Parameters.AddWithValue("bid", backup.Id);
+                        cmd.Parameters.AddWithValue("versions", backup.IncludeVersions);
+                        cmd.Parameters.Add(new NpgsqlParameter("cid", NpgsqlDbType.Varchar) { Value = (object?)backup.ContainerId ?? DBNull.Value });
                         cmd.Parameters.AddWithValue("after", after);
                         cmd.Parameters.AddWithValue("limit", _PageSize);
                         await ReadExtentsAsync(cmd, page, token).ConfigureAwait(false);
                     }
                     if (page.Count == 0) break;
+
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand(BackupQueries.ReferenceExtents, referencing))
+                    {
+                        cmd.Parameters.AddWithValue("bid", backup.Id);
+                        cmd.Parameters.AddWithValue("ids", page.ConvertAll(e => e.Id).ToArray());
+                        await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    }
 
                     await HydrateAsync(connection, tx, page, token).ConfigureAwait(false);
                     await ResolveContainerNamesAsync(connection, tx, page, containerNames, token).ConfigureAwait(false);
