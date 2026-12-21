@@ -273,6 +273,7 @@ namespace Test.Shared.Suites.Warden
                 JsonElement clone = await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/clone", adminA, "{\"Name\":\"orders-copy\",\"Wait\":true}", 201, ct).ConfigureAwait(false);
                 Check.Equal("orders-copy", Text(clone, "ContainerName"), "the clone record names the new container by its frontend name: " + clone);
                 Check.Equal("orders", Text(clone, "SourceContainerName"), "and its source: " + clone);
+                Check.Equal(orders.Id, Text(clone, "SourceContainerId"), "by the tenant's ID: " + clone);
                 FrontendContainer? copy = await h.Server.Namespace!.ResolveAsync(a.Id, "orders-copy", ct).ConfigureAwait(false);
                 Check.True(copy != null && copy.TenantId == a.Id, "the clone is in A's namespace");
                 Check.True(await h.Server.Namespace!.ResolveAsync(b.Id, "orders-copy", ct).ConfigureAwait(false) == null, "and not in B's");

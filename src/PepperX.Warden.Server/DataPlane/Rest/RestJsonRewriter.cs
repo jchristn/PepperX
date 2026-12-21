@@ -238,6 +238,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             bool foreign = false;
             RestContainerRef? named = null;
             RestContainerRef? owner = null;
+            RestContainerRef? source = null;
             List<string> keys = new List<string>();
             foreach (KeyValuePair<string, JsonNode?> property in obj) keys.Add(property.Key);
 
@@ -270,6 +271,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                         obj[currentKey] = view.Name;
                         if (String.Equals(currentKey, "Name", StringComparison.OrdinalIgnoreCase)) named = view;
                         else if (String.Equals(currentKey, "ContainerName", StringComparison.OrdinalIgnoreCase) || String.Equals(currentKey, "Container", StringComparison.OrdinalIgnoreCase)) owner = view;
+                        else if (String.Equals(currentKey, "SourceContainerName", StringComparison.OrdinalIgnoreCase)) source = view;
                     }
                     else if (LooksLikeBackend(s))
                     {
@@ -296,6 +298,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
             if (owner != null && obj.ContainsKey("ContainerId")) obj["ContainerId"] = owner.Id;
             else if (IsBackendId(obj["ContainerId"])) obj["ContainerId"] = !foreign && target != null ? target.Id : String.Empty;
+
+            // A clone record names its source beside itself.
+            if (IsBackendId(obj["SourceContainerId"])) obj["SourceContainerId"] = source?.Id ?? String.Empty;
             return foreign;
         }
 

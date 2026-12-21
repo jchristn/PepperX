@@ -920,14 +920,17 @@ Log:
 
 Status: In progress · Depends on: SN12, SN13 · Size: M
 
-- [ ] SN20.1 Walk every journey on the running product; write `user-testing/{date}-snapshots-ux.md`.
+- [x] SN20.1 Walk every journey on the running product; write `user-testing/{date}-snapshots-ux.md`.
 - [ ] SN20.2 File every Blocker and Major as a task in the item it belongs to; fix; re-run the affected journeys.
 
 Acceptance: a report exists, and no Blocker or Major is open.
 
 Log:
 
-- (none yet)
+- 2026-12-20: `user-testing/2026-12-20-snapshots-ux.md` by a separate agent, on real Durable and Memory nodes and a real
+  Warden: all five journeys work in both dashboards but for one Blocker (in Warden, a deleted container's snapshots were
+  out of reach once its name was used again); 2 Majors, 24 Minors. Fixed except UXV-24 and UXV-26 (Minor), each with its
+  reason in the report's table.
 
 ### SN21. DX validation against the implementation
 

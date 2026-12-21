@@ -14,7 +14,7 @@ import { Badge } from '@components/Badges.jsx';
 import DataTable from '@components/DataTable.jsx';
 import { Card } from '@components/PageHeader.jsx';
 import { MISSING_VALUE } from '../../../i18n/formatters.js';
-import { CLONE_POLL_MS, CloneProgress, SnapshotErrorBanner, cloneTone, snapshotsPath } from './SnapshotParts.jsx';
+import { CLONE_POLL_MS, CloneProgress, ContainerStateBadge, SnapshotErrorBanner, cloneTone, containerStateOf, snapshotsPath } from './SnapshotParts.jsx';
 
 /** The snapshot a clone was made from, or that it was made from the live container (its implicit snapshot is gone). */
 function sourceSnapshotName(t, clone) {
@@ -52,7 +52,7 @@ export default function LineageCard({ container, refreshKey, live }) {
   }, [copying, load]);
 
   const state = (clone) => <Badge tone={cloneTone(clone.State)}>{t(`warden.snapshots.cloneState.${clone.State}`, { defaultValue: clone.State })}</Badge>;
-  const sourceGone = Boolean(source && live && !live.has(source.SourceContainerName));
+  const sourceState = containerStateOf(source && { ContainerName: source.SourceContainerName, ContainerId: source.SourceContainerId }, live);
 
   return (
     <Card title={t('warden.snapshots.lineageTitle')} help={t('warden.snapshots.lineageHelp')}>
@@ -66,9 +66,9 @@ export default function LineageCard({ container, refreshKey, live }) {
               <dl className="detail-grid">
                 <dt>{t('search.container')}</dt>
                 <dd>
-                  {sourceGone ? (
+                  {sourceState !== 'live' ? (
                     <>
-                      {source.SourceContainerName} <Badge tone="warning">{t('warden.snapshots.containerDeleted')}</Badge>
+                      {source.SourceContainerName} <ContainerStateBadge state={sourceState} />
                     </>
                   ) : (
                     <Link to={snapshotsPath(source.SourceContainerName)}>{source.SourceContainerName}</Link>
