@@ -3,7 +3,7 @@ set -euo pipefail
 
 if [ $# -lt 1 ] || [ -z "$1" ]; then
     echo "Usage: build-storage.sh [version-tag]"
-    echo "Example: build-storage.sh v0.5.0"
+    echo "Example: build-storage.sh v0.6.0"
     exit 1
 fi
 

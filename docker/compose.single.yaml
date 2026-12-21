@@ -50,7 +50,7 @@ services:
 
   # The controller, with its storage node in the same process.
   node:
-    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_VERSION:-v0.5.0}
+    image: ${PEPPERX_SERVER_IMAGE:-jchristn77/pepperx-server}:${PEPPERX_VERSION:-v0.6.0}
     container_name: ${PEPPERX_SINGLE_PROJECT_NAME:-pepperx-single}-node
     restart: unless-stopped
     depends_on:
@@ -87,7 +87,7 @@ services:
       - pepperx
 
   dashboard:
-    image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_VERSION:-v0.5.0}
+    image: ${PEPPERX_DASHBOARD_IMAGE:-jchristn77/pepperx-dashboard}:${PEPPERX_VERSION:-v0.6.0}
     container_name: ${PEPPERX_SINGLE_PROJECT_NAME:-pepperx-single}-dashboard
     restart: unless-stopped
     environment:
