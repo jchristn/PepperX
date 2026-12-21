@@ -82,7 +82,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | SN10 | Search indexes and vector sets in clones and restores | SN5, SN6 | M | Not started |
 | SN11 | REST API, OpenAPI, Postman, SDKs, MCP | SN4 to SN7, SN19 | L | Done on branch |
 | SN12 | Node dashboard | SN11, SN18 | M | Not started |
-| SN13 | Warden: RBAC, scoping, audit, ownership | SN11, SN18 | L | Not started |
+| SN13 | Warden: RBAC, scoping, audit, ownership | SN11, SN18 | L | Done on branch |
 | SN14 | Telemetry and Grafana | SN3 to SN7 | S | Not started |
 | SN15 | ~~File protocol exposure (`.snapshot`, Previous Versions)~~ | | M | Dropped (moved to `FILE_PROTOCOLS_PLAN.md`, which builds the NFS and SMB frontends) |
 | SN16 | ~~Benchmarks~~ | | M | Dropped (no long-running benchmarks; correctness is shown by targeted tests) |
@@ -699,20 +699,32 @@ Log:
 
 ### SN13. Warden: RBAC, scoping, audit, ownership
 
-Status: Not started · Depends on: SN11, SN18 · Size: L
+Status: Done on branch · Depends on: SN11, SN18 · Size: L
 
-- [ ] SN13.1 `ResourceTypeEnum.Snapshot`, scope map rows for REST, WebSockets, MCP, RESP; coverage evaluation.
-- [ ] SN13.2 Clone provisioning through `ContainerProvisioningService`.
-- [ ] SN13.3 `snapshotownership`; start writing `backupownership` (S10); migrations in all four providers.
-- [ ] SN13.4 Audit records; Warden dashboard pages with i18n.
-- [ ] SN13.5 Breach-suite rows and ownership-after-delete tests.
-- [ ] SN13.6 Warden Postman Snapshots folder; `ROUTES.md` rows.
+- [x] SN13.1 `ResourceTypeEnum.Snapshot`, scope map rows for REST, WebSockets, MCP, RESP; coverage evaluation.
+- [x] SN13.2 Clone provisioning through `ContainerProvisioningService`.
+- [x] SN13.3 `snapshotownership`; start writing `backupownership` (S10); migrations in all four providers.
+- [x] SN13.4 Audit records; Warden dashboard pages with i18n.
+- [x] SN13.5 Breach-suite rows and ownership-after-delete tests.
+- [x] SN13.6 Warden Postman Snapshots folder; `ROUTES.md` rows.
 
 Acceptance: a tenant sees, clones, and rolls back only its own snapshots, including those of deleted containers.
 
 Log:
 
-- (none yet)
+- 2026-12-20: `ResourceTypeEnum.Snapshot` (scopable to a container, in ContainerAdmin) and scope rows for every REST
+  route, WebSocket operation, MCP tool, S3 snapshot read, and `PEPPERX.SNAPSHOT.SELECT`; WardenCoverage passes.
+  Migration 4 in all four providers adds `snapshotownership` and rebuilds the never-written `backupownership` with the
+  container's frontend and backend names. Owners are written on create, rollback, and backup, and swept before every
+  container delete, so a deleted container's snapshots and backups stay the tenant's by old name and by ID (restore
+  then needs `TargetContainer`; rollback is 404). Clones go through `ContainerProvisioningService.CloneAsync`. Audit
+  records for snapshot create, delete, rollback, restore, and `ContainerCloned`. Breach rows, `WardenSnapshotSuite`, a
+  dashboard Snapshots page in six languages, a Postman folder, and `WARDEN.md` rows. The MySQL and SQL Server migration
+  SQL has not been run here (only Sqlite and PostgreSQL test databases were available).
+- 2026-12-20: Merged after SN11, so the POST enumerate forms got scope rows, body buffering, and rewriting (capped
+  `MaxResults`; `Containers` narrowed to backend names), covered in WardenSnapshot.
+- Open: a tenant purge deletes the ownership rows but not the tenant's snapshots on the node; a container deleted and
+  created again under the same name leaves the old snapshots reachable only through `/v1.0/snapshots` and by ID.
 
 ### SN14. Telemetry and Grafana
 
