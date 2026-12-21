@@ -4,6 +4,49 @@ All notable changes to PepperX are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - Unreleased
+
+Containers get **snapshots** and **clones**. A snapshot is a read-only view of a container at one instant: every object, noncurrent version,
+and delete marker, held by reference, so taking one copies no payload. A clone is a new, independent container with the contents of a
+snapshot or of a container now. A container can be rolled back to a snapshot, or objects restored from one. Both modes are supported.
+`docs/SNAPSHOTS.md` describes it all.
+
+### Upgrade notes
+
+- **Upgrade every node before taking a snapshot.** A node from before 0.6.0 writes through the capture fence. Until every live node runs
+  0.6.0, a snapshot (and a clone of live data, which takes one) is refused with `409` naming the older node.
+- **Migrations add tables and change nothing that exists.** Migration 20 adds the snapshot, schedule, and clone tables. In Warden, migration 4
+  adds `snapshotownership` and rebuilds `backupownership`, which no earlier version wrote.
+- **Memory-mode snapshots live in memory.** Their copies count against `Storage.Memory.MaxMemoryBytes`, and they are gone after a restart.
+
+### Added
+
+- **Snapshots** over REST, S3, RESP, WebSockets, and MCP, and in the three SDKs. A short fence (`Snapshots.MaxCaptureStallMs`, default 200 ms)
+  and a `REPEATABLE READ` transaction fix the instant; writers wait at most that long. List, read, and page a snapshot's objects as on a live
+  container, including noncurrent versions; read them over S3 with `x-pepperx-snapshot` or `?snapshot=`, and over RESP after
+  `PEPPERX.SNAPSHOT.SELECT`, which answers `READONLY` to writes.
+- **Rollback** makes a container match a snapshot, after taking a safety snapshot it can be rolled back to. **Selective restore** copies some or
+  all of a snapshot's objects (`Keys`, `KeysBase64`, or `Prefix`) into the container or another one.
+- **Clones** of a snapshot, or of a container now through an implicit snapshot that is deleted when the copy finishes (`KeepSnapshot` keeps
+  it). The clone's progress and lineage can be read; the container's settings are copied, its RESP database index is not.
+- **Schedules** (cron in UTC) with keep rules (last, hourly, daily, weekly) and expiry for any snapshot, as an absolute time or in days.
+- **Space accounting**: `GET /v1.0/containers/{container}/snapshot-space` splits a container's bytes between live data, bytes only its snapshots
+  hold, and bytes they share with live data.
+- **Rebuild from storage** registers Durable-mode snapshots again from their manifests.
+- **Settings** `Snapshots.*` (enabled, per-container limit, stall limit, attempts, clone batch size, space interval), each with an environment
+  variable and changeable live through `PUT /v1.0/admin/settings`.
+- **PepperX.Warden**: snapshots are a resource type that can be scoped to a container; clones are provisioned as the tenant's containers; a
+  deleted container's snapshots and backups stay the tenant's, by the old name and by ID; audit records for snapshot changes.
+- **Metrics, spans, a Grafana row, and alerts** for captures, fence timeouts, rollbacks, restores, and clone progress
+  (`pepperx_container_snapshot_*`, `pepperx_clone_*`).
+- `POST .../enumerate` forms of the snapshot, snapshot object, and schedule lists.
+- `docs/RESP_COMPATIBILITY.md` and `docs/S3_COMPATIBILITY.md`: what PepperX implements of each protocol, and what it adds.
+
+### Changed
+
+- **`COPY` copies vector sets and the probabilistic types** (Bloom, Cuckoo, Count-min, Top-K, t-digest), which Redis refuses with
+  `ERR not supported for this module key`. An S3 `CopyObject` of such a key no longer answers `501`.
+
 ## [0.5.0] - 2026-12-20
 
 Durable mode gets a storage backend of its own. Objects are kept on **storage nodes**, as copies or with erasure coding, instead of as
