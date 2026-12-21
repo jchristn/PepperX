@@ -80,6 +80,7 @@ namespace PepperX.Core.Services
         private readonly ConcurrentDictionary<string, Task> _Jobs = new ConcurrentDictionary<string, Task>(StringComparer.Ordinal);
         private readonly bool _IsMemory;
         private readonly ConcurrentDictionary<string, string> _CopyingFrom = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<SnapshotUse, string> _InUse = new ConcurrentDictionary<SnapshotUse, string>();
 
         private SnapshotSettings _Settings => _AllSettings.Snapshots;
 
@@ -258,6 +259,10 @@ namespace PepperX.Core.Services
             // is the one gap (definitions change rarely; the objects themselves are captured at one instant).
             SearchCatalogExport? catalog = await ExportSearchCatalogAsync(container, token).ConfigureAwait(false);
 
+            // From here until the snapshot is Ready the row is kept fresh, however long one page, value, or manifest takes, so
+            // that maintenance fails only captures whose node stopped.
+            await using CaptureHeartbeat heartbeat = new CaptureHeartbeat(methods, snapshot.Id);
+
             SnapshotCaptureResult captured;
             try
             {
@@ -312,6 +317,15 @@ namespace PepperX.Core.Services
             if (captured.Released.Count > 0) await _Deletes.Reclaimer.ReclaimManyAsync(captured.Released, token).ConfigureAwait(false);
             if (ready == null)
             {
+                Snapshot? now = await methods.ReadAsync(snapshot.Id, token).ConfigureAwait(false);
+                if (now != null)
+                {
+                    // Another node gave the capture up; what it entered since is dropped.
+                    IReadOnlyList<Extent> dropped = await methods.FailAsync(snapshot.Id, now.Error ?? "The capture was given up.", CancellationToken.None).ConfigureAwait(false);
+                    await _Deletes.Reclaimer.ReclaimManyAsync(dropped, CancellationToken.None).ConfigureAwait(false);
+                    throw new PepperXException(ApiErrorEnum.Conflict, 409, "The capture of snapshot '" + name + "' was given up after no sign of progress for Snapshots.StaleJobSeconds; take it again.");
+                }
+
                 // Deleted while it was being captured.
                 throw new SnapshotNotFoundException(container.Name, snapshot.Id);
             }
@@ -633,7 +647,8 @@ namespace PepperX.Core.Services
             request ??= new SnapshotRollbackRequest();
             long ts = Stopwatch.GetTimestamp();
             Container container = await _Containers.RequireAsync(containerName, token).ConfigureAwait(false);
-            Snapshot snapshot = RequireReady(await ReadAsync(containerName, nameOrId, token).ConfigureAwait(false));
+            await using SnapshotUse use = await UseAsync(containerName, nameOrId, token).ConfigureAwait(false);
+            Snapshot snapshot = use.Snapshot;
             if (!String.Equals(snapshot.ContainerId, container.Id, StringComparison.Ordinal))
             {
                 throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Snapshot '" + snapshot.Name + "' was taken of an earlier container named '" + containerName
@@ -666,6 +681,7 @@ namespace PepperX.Core.Services
                 List<string> keys = new List<string>(live.Objects.Count);
                 foreach (Extent e in live.Objects) keys.Add(e.Key);
                 List<BackupObjectRecord> held = await methods.ReadEntriesOfKeysAsync(snapshot.Id, keys, token).ConfigureAwait(false);
+                await RequireStillThereAsync(methods, snapshot, token).ConfigureAwait(false);
                 HashSet<string> current = new HashSet<string>(StringComparer.Ordinal);
                 foreach (BackupObjectRecord r in held)
                 {
@@ -695,6 +711,7 @@ namespace PepperX.Core.Services
             {
                 token.ThrowIfCancellationRequested();
                 List<BackupObjectRecord> batch = await methods.ReadEntriesBatchAsync(snapshot.Id, null, afterKey, afterSeq, _Settings.CloneCopyBatchSize, token).ConfigureAwait(false);
+                await RequireStillThereAsync(methods, snapshot, token).ConfigureAwait(false);
                 if (batch.Count == 0) break;
                 foreach (BackupObjectRecord record in batch)
                 {
@@ -767,7 +784,8 @@ namespace PepperX.Core.Services
             if (named.Count == 0 && String.IsNullOrEmpty(request.Prefix) && !request.All)
                 throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Name Keys, KeysBase64, or Prefix, or set All to restore every object; to make the container match the snapshot, roll back instead.");
 
-            Snapshot snapshot = RequireReady(await ReadAsync(containerName, nameOrId, token).ConfigureAwait(false));
+            await using SnapshotUse use = await UseAsync(containerName, nameOrId, token).ConfigureAwait(false);
+            Snapshot snapshot = use.Snapshot;
             string targetName = String.IsNullOrWhiteSpace(request.TargetContainer) ? containerName : request.TargetContainer!;
             bool created = await _Db.Containers.ReadByNameAsync(targetName, token).ConfigureAwait(false) == null;
             Container target = await EnsureContainerAsync(targetName, token).ConfigureAwait(false);
@@ -813,6 +831,7 @@ namespace PepperX.Core.Services
                 {
                     List<string> chunk = keys.GetRange(i, Math.Min(1000, keys.Count - i));
                     List<BackupObjectRecord> held = await methods.ReadEntriesOfKeysAsync(snapshot.Id, chunk, token).ConfigureAwait(false);
+                    await RequireStillThereAsync(methods, snapshot, token).ConfigureAwait(false);
                     HashSet<string> found = new HashSet<string>(StringComparer.Ordinal);
                     foreach (BackupObjectRecord record in held)
                     {
@@ -831,6 +850,7 @@ namespace PepperX.Core.Services
                 {
                     token.ThrowIfCancellationRequested();
                     List<BackupObjectRecord> batch = await methods.ReadEntriesBatchAsync(snapshot.Id, request.Prefix, afterKey, afterSeq, _Settings.CloneCopyBatchSize, token).ConfigureAwait(false);
+                    await RequireStillThereAsync(methods, snapshot, token).ConfigureAwait(false);
                     if (batch.Count == 0) break;
                     foreach (BackupObjectRecord record in batch)
                     {
@@ -896,13 +916,16 @@ namespace PepperX.Core.Services
                 snapshot = RequireReady(await ReadAsync(sourceContainerName, snapshotNameOrId!, token).ConfigureAwait(false));
             }
 
+            SnapshotUse? use = null;
             Container target;
             try
             {
+                use = await UseAsync(sourceContainerName, snapshot.Id, token).ConfigureAwait(false);
                 target = await CreateCloneContainerAsync(name, source, token).ConfigureAwait(false);
             }
             catch (Exception)
             {
+                if (use != null) await use.DisposeAsync().ConfigureAwait(false);
                 if (implicitSnapshot) await DeleteQuietlyAsync(snapshot).ConfigureAwait(false);
                 throw;
             }
@@ -923,11 +946,19 @@ namespace PepperX.Core.Services
                 NodeId = _NodeId,
                 CreatedUtc = DateTime.UtcNow
             };
-            await methods.CreateCloneAsync(clone, token).ConfigureAwait(false);
+            try
+            {
+                await methods.CreateCloneAsync(clone, token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                await use.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
             Publish(ObjectEventTypeEnum.CloneCreated, target.Id, target.Name, snapshot.Id, snapshot.Name, null);
             _CopyingFrom[target.Id] = snapshot.Id;
 
-            Task job = Task.Run(() => CopyTrackedAsync(clone, snapshot, target, replayHistory));
+            Task job = Task.Run(() => CopyTrackedAsync(clone, snapshot, use, target, replayHistory));
             _Jobs[target.Id] = job;
             _ = job.ContinueWith(t => _Jobs.TryRemove(target.Id, out Task? _), TaskScheduler.Default);
             if (request.Wait)
@@ -1535,16 +1566,74 @@ namespace PepperX.Core.Services
 
         private bool IsInUse(string snapshotId)
         {
-            foreach (string id in _CopyingFrom.Values) if (String.Equals(id, snapshotId, StringComparison.Ordinal)) return true;
-            return false;
+            return IsCopying(snapshotId) || _InUse.Values.Contains(snapshotId);
+        }
+
+        private bool IsCopying(string snapshotId)
+        {
+            return _CopyingFrom.Values.Contains(snapshotId);
+        }
+
+        /// <summary>
+        /// Find a ready snapshot and hold it against deletion, on every node, until the result is disposed.
+        /// </summary>
+        private async Task<SnapshotUse> UseAsync(string containerName, string nameOrId, CancellationToken token)
+        {
+            ISnapshotMethods methods = RequireMethods();
+            Snapshot snapshot = RequireReady(await ReadAsync(containerName, nameOrId, token).ConfigureAwait(false));
+            SnapshotUse use = new SnapshotUse(this, snapshot);
+            _InUse[use] = snapshot.Id;
+            try
+            {
+                use.Hold = await methods.HoldAsync(snapshot.Id, token).ConfigureAwait(false);
+                Snapshot? held = await methods.ReadAsync(snapshot.Id, token).ConfigureAwait(false);
+                if (held == null) throw new SnapshotNotFoundException(containerName, nameOrId);
+                RequireReady(held);
+                return use;
+            }
+            catch (Exception)
+            {
+                await use.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Called after each read of a snapshot's entries and before acting on them. A deleted snapshot reads as one that holds
+        /// nothing, which would delete a container's keys or end a copy early; the row and its entries go in one transaction, so
+        /// a row that is still there means that the entries read were all there. The hold makes this rare (a lost connection).
+        /// </summary>
+        private static async Task RequireStillThereAsync(ISnapshotMethods methods, Snapshot snapshot, CancellationToken token)
+        {
+            Snapshot? now = await methods.ReadAsync(snapshot.Id, token).ConfigureAwait(false);
+            if (now == null || now.State != SnapshotStateEnum.Ready)
+                throw new PepperXException(ApiErrorEnum.Conflict, 409, "Snapshot '" + snapshot.Name + "' (" + snapshot.Id + ") was deleted while it was being read, so the operation stopped part way.");
+        }
+
+        private static PepperXException BeingCloned(Snapshot snapshot)
+        {
+            return new PepperXException(ApiErrorEnum.CloneInProgress, 409, "Snapshot '" + snapshot.Name + "' is being copied into a clone; delete it when the copy finishes.");
         }
 
         private async Task DeleteSnapshotAsync(Snapshot snapshot, bool expired, CancellationToken token)
         {
             ISnapshotMethods methods = RequireMethods();
-            if (IsInUse(snapshot.Id))
-                throw new PepperXException(ApiErrorEnum.CloneInProgress, 409, "Snapshot '" + snapshot.Name + "' is being copied into a clone; delete it when the copy finishes.");
-            IReadOnlyList<Extent>? released = await methods.DeleteAsync(snapshot.Id, token).ConfigureAwait(false);
+            if (IsCopying(snapshot.Id)) throw BeingCloned(snapshot);
+            if (IsInUse(snapshot.Id)) throw new SnapshotInUseException(snapshot.Name);
+            IReadOnlyList<Extent>? released;
+            try
+            {
+                released = await methods.DeleteAsync(snapshot.Id, token).ConfigureAwait(false);
+            }
+            catch (SnapshotInUseException)
+            {
+                // Another node reads it: a clone, or a rollback or restore.
+                foreach (CloneRecord clone in await methods.ListClonesOfAsync(snapshot.ContainerId, token).ConfigureAwait(false))
+                {
+                    if (clone.State == CloneStateEnum.Copying && String.Equals(clone.SourceSnapshotId, snapshot.Id, StringComparison.Ordinal)) throw BeingCloned(snapshot);
+                }
+                throw new SnapshotInUseException(snapshot.Name);
+            }
             if (released == null) throw new SnapshotNotFoundException(snapshot.ContainerName, snapshot.Id);
             if (released.Count > 0) await _Deletes.Reclaimer.ReclaimManyAsync(released, token).ConfigureAwait(false);
             try
@@ -1610,14 +1699,14 @@ namespace PepperX.Core.Services
             return target;
         }
 
-        private async Task CopyTrackedAsync(CloneRecord clone, Snapshot snapshot, Container target, bool replayHistory)
+        private async Task CopyTrackedAsync(CloneRecord clone, Snapshot snapshot, SnapshotUse use, Container target, bool replayHistory)
         {
             SnapshotTelemetry.CopyStarted(clone);
             using (Activity? span = SnapshotTelemetry.Start("clone"))
             {
                 try
                 {
-                    await CopyAsync(clone, snapshot, target, replayHistory).ConfigureAwait(false);
+                    await CopyAsync(clone, snapshot, use, target, replayHistory).ConfigureAwait(false);
                     span?.SetTag("pepperx.clone.objects", clone.CopiedObjects);
                     if (clone.State != CloneStateEnum.Ready) span?.SetStatus(ActivityStatusCode.Error, clone.Error);
                 }
@@ -1690,7 +1779,7 @@ namespace PepperX.Core.Services
             }
         }
 
-        private async Task CopyAsync(CloneRecord clone, Snapshot snapshot, Container target, bool replayHistory)
+        private async Task CopyAsync(CloneRecord clone, Snapshot snapshot, SnapshotUse use, Container target, bool replayHistory)
         {
             ISnapshotMethods methods = RequireMethods();
             CancellationToken token = CancellationToken.None;
@@ -1706,6 +1795,7 @@ namespace PepperX.Core.Services
                 while (true)
                 {
                     List<BackupObjectRecord> batch = await methods.ReadEntriesBatchAsync(snapshot.Id, null, afterKey, afterSeq, _Settings.CloneCopyBatchSize, token).ConfigureAwait(false);
+                    await RequireStillThereAsync(methods, snapshot, token).ConfigureAwait(false);
                     if (batch.Count == 0) break;
                     foreach (BackupObjectRecord record in batch)
                     {
@@ -1784,6 +1874,7 @@ namespace PepperX.Core.Services
             finally
             {
                 _CopyingFrom.TryRemove(target.Id, out string? _);
+                await use.DisposeAsync().ConfigureAwait(false);
                 if (clone.ImplicitSnapshot && !clone.KeepSnapshot) await DeleteQuietlyAsync(snapshot).ConfigureAwait(false);
             }
         }
@@ -1993,6 +2084,73 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Classes
+
+        /// <summary>
+        /// A ready snapshot held against deletion while a rollback, a restore, or a clone reads it.
+        /// </summary>
+        private sealed class SnapshotUse : IAsyncDisposable
+        {
+            private readonly SnapshotService _Owner;
+
+            internal Snapshot Snapshot { get; }
+
+            internal IAsyncDisposable? Hold { get; set; } = null;
+
+            internal SnapshotUse(SnapshotService owner, Snapshot snapshot)
+            {
+                _Owner = owner;
+                Snapshot = snapshot;
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                IAsyncDisposable? hold = Hold;
+                Hold = null;
+                if (hold != null) await hold.DisposeAsync().ConfigureAwait(false);
+                _Owner._InUse.TryRemove(this, out string? _);
+            }
+        }
+
+        /// <summary>
+        /// Touches a capturing snapshot's row every few seconds until disposed.
+        /// </summary>
+        private sealed class CaptureHeartbeat : IAsyncDisposable
+        {
+            private readonly CancellationTokenSource _Stop = new CancellationTokenSource();
+            private readonly Task _Loop;
+
+            internal CaptureHeartbeat(ISnapshotMethods methods, string snapshotId)
+            {
+                _Loop = Task.Run(async () =>
+                {
+                    while (true)
+                    {
+                        await Task.Delay(_TouchInterval, _Stop.Token).ConfigureAwait(false);
+                        try
+                        {
+                            await methods.TouchAsync(snapshotId, _Stop.Token).ConfigureAwait(false);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            // The next beat tries again; the capture itself reports a database that stays away.
+                        }
+                    }
+                });
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                await _Stop.CancelAsync().ConfigureAwait(false);
+                try
+                {
+                    await _Loop.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                _Stop.Dispose();
+            }
+        }
 
         private sealed class SnapshotCaptureSink : IBackupCaptureSink
         {

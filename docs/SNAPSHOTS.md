@@ -319,6 +319,9 @@ The copy in step 4 runs against a fixed view of the data and takes as long as th
 writers back. While a capture of a container runs, the reclaimer keeps every extent of that container, so nothing the
 snapshot's instant includes is destroyed before its entry exists; the janitor releases what it kept afterward.
 
+A node that stops responding in the moment it holds the fence keeps the container's writers waiting until PostgreSQL
+notices that its connection is gone, or until their own timeouts.
+
 Container backups use the same fence and transaction ([BACKUPS.md](BACKUPS.md#how-it-works)).
 
 ---
@@ -389,6 +392,9 @@ lineage, and read space and schedules. Rollback and changing schedules are REST 
 ---
 
 ## Rollback
+
+While a rollback or a restore reads a snapshot, no node deletes it: a delete answers `409 Conflict`, and expiry and keep
+rules leave it until the operation ends.
 
 `POST /v1.0/containers/{c}/snapshots/{s}/rollback` makes the container match the snapshot:
 
@@ -700,6 +706,10 @@ snapshot of a live clone while the `nodes` table shows a live peer (one that sen
 }
 ```
 
+**Never start a controller from before 0.6.0 on the database once a snapshot exists.** It does not know that snapshots hold
+payloads, so when it overwrites or deletes an object that a snapshot also holds, it destroys the file, and the snapshot
+can no longer give that object back. No check stops it: the one above runs only when a snapshot is taken.
+
 The check is cached for five seconds. Reading, restoring from, and deleting existing snapshots are not affected.
 Schema migrations 20 (the snapshot tables) and 21 (their search catalogs) are additive, and are applied by the first 0.6.0 controller to start
 ([OPERATIONS.md](OPERATIONS.md#upgrading)). Warden 0.6.0 adds its ownership tables in its own migration 4.
@@ -718,7 +728,7 @@ Schema migrations 20 (the snapshot tables) and 21 (their search catalogs) are ad
 | `CloneFailed` | 409 | A clone with `Wait: true` ended `Failed`; `Context.Clone` holds the record. Delete the partial container and clone again |
 | `ClusterUpgradeRequired` | 409 | A live peer runs an older version; upgrade every node |
 | `CaptureTimeout` | 503 | Writers did not pause within `Snapshots.MaxCaptureStallMs` after `Snapshots.CaptureAttempts` tries; retry after `Retry-After`, or raise the setting |
-| `Conflict` | 409 | The name is taken by a snapshot that is not `Failed`, or a container with the clone's name exists |
+| `Conflict` | 409 | The name is taken by a snapshot that is not `Failed`; a container with the clone's name exists; the snapshot being deleted is being rolled back to or restored from; or a snapshot was deleted while it was being read, and the operation stopped part way |
 | `NotFound` | 404 | The snapshot does not hold the key (or it has expired), or the container is not a clone |
 | `InsufficientStorage` | 507 | Memory mode: the copies do not fit in `MaxMemoryBytes` |
 | `BadRequest` | 400 | A bad name, expiry, cron, keep rule, or page; more than 1000 keys; a restore with no selector; or a rollback to a snapshot of an earlier container with the same name |

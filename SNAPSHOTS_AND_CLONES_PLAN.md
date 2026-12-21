@@ -69,7 +69,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 
 | ID | Item | Depends on | Size | Status |
 |---|---|---|---|---|
-| SN0 | Decisions and design review | | S | In progress |
+| SN0 | Decisions and design review | | S | Done on branch |
 | SN1 | ~~Cross-container file sharing~~ | SN0 | L | Dropped (S1: clones are full copies, so no file is shared across containers) |
 | SN2 | Snapshot model and schema | SN0, SN19 | M | Done on branch |
 | SN3 | Atomic capture | SN2 | XL | Done on branch |
@@ -435,11 +435,11 @@ struck out. Validation runs alongside, not instead of, the simulated user sessio
 
 ### SN0. Decisions and design review
 
-Status: In progress · Depends on: none · Size: S
+Status: Done on branch · Depends on: none · Size: S
 
 - [x] SN0.1 [HUMAN] Answer S1 to S10. (maintainer, 2026-12-20)
 - [x] SN0.2 Rewrite sections the answers change; strike out what they replace. (Claude, 2026-12-20)
-- [ ] SN0.3 Review the capture sequence with someone who did not write it; record it in the Log.
+- [x] SN0.3 Review the capture sequence with someone who did not write it; record it in the Log. (separate agent, 2026-12-20)
 
 Acceptance: decisions answered and reflected in the text.
 
@@ -449,6 +449,23 @@ Log:
   copy, SN1 dropped), S3 (versions always included), S5 (absolute expiry). S6 adds SN23. SN15 moved to
   `FILE_PROTOCOLS_PLAN.md`; SN16 dropped (no long-running benchmarks); milestones removed. Design and validation passes
   (SN18 to SN21) are done by separate agents that did not write the code.
+- 2026-12-20: SN0.3. A separate agent that did not write the capture reviewed it at cfa1e80e, with a scratch program for
+  what reading could not settle. The guarantee holds in both modes: every write commits in one transaction, so `REPEATABLE
+  READ` alone keeps a snapshot whole, and the fence orders it after the writes in flight. Not every write path takes the
+  fence (the expiry sweeper's claims, version retention, `FLUSHDB`, extra keys a command locks late, labels on noncurrent
+  versions), so SN3.1's "every" is too strong, but no omission breaks the guarantee. It found seven defects around it:
+  - D1 (a rollback whose snapshot was deleted meanwhile emptied the container and reported success), D2 (a clone in the same
+    case was `Ready` with part of the data). Fixed: rollback, restore, and clone hold the snapshot against deletion by any
+    node (`HoldAsync`, a shared advisory lock), and check that it is still there after each read of its entries
+    (T-SNP-42 to 44).
+  - D3 (a capture longer than `Storage.PendingExtentTimeoutSeconds` left structured values out without a word). Fixed: a
+    file kept as `Retained` meanwhile is recorded, and one that is gone fails the capture. Backups share the code (T-SNP-45).
+  - D5 (the stale-capture pass could fail a finished snapshot). Fixed: only a capturing row can fail, and a timer keeps the
+    row fresh (T-SNP-46).
+  - D4 (a 0.5.0 node started after a snapshot destroys payloads it holds). Cannot be fixed in 0.6.0, as the code at fault
+    has shipped; the upgrade notes warn of it.
+  - D6 (a node that freezes while it holds the fence blocks the container's writers until PostgreSQL drops its connection)
+    and D7 (a snapshot taken during a forced container delete holds only the keys not yet deleted): open. D6 is documented.
 
 ### SN1. Cross-container file sharing
 

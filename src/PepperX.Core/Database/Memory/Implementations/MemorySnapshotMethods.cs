@@ -329,12 +329,20 @@ namespace PepperX.Core.Database.Memory.Implementations
         }
 
         /// <inheritdoc />
+        public Task<IAsyncDisposable> HoldAsync(string id, CancellationToken token = default)
+        {
+            // One process holds the data, so the service's own record of what it reads is enough.
+            return Task.FromResult<IAsyncDisposable>(new NoHold());
+        }
+
+        /// <inheritdoc />
         public Task<IReadOnlyList<Extent>> FailAsync(string id, string error, CancellationToken token = default)
         {
             List<string> drop;
             lock (_Sync)
             {
-                if (!_Snapshots.TryGetValue(id, out Held? held)) return Task.FromResult<IReadOnlyList<Extent>>(Array.Empty<Extent>());
+                if (!_Snapshots.TryGetValue(id, out Held? held) || (held.Model.State != SnapshotStateEnum.Capturing && held.Model.State != SnapshotStateEnum.Failed))
+                    return Task.FromResult<IReadOnlyList<Extent>>(Array.Empty<Extent>());
                 held.Model.State = SnapshotStateEnum.Failed;
                 held.Model.Error = error;
                 held.Model.CompletedUtc = DateTime.UtcNow;
@@ -1039,6 +1047,17 @@ namespace PepperX.Core.Database.Memory.Implementations
             {
                 Record = record;
                 Stored = stored;
+            }
+        }
+
+        /// <summary>
+        /// A hold that has nothing to release.
+        /// </summary>
+        private sealed class NoHold : IAsyncDisposable
+        {
+            public ValueTask DisposeAsync()
+            {
+                return ValueTask.CompletedTask;
             }
         }
 

@@ -15,6 +15,8 @@ snapshot or of a container now. A container can be rolled back to a snapshot, or
 
 - **Upgrade every node before taking a snapshot.** A node from before 0.6.0 writes through the capture fence. Until every live node runs
   0.6.0, a snapshot (and a clone of live data, which takes one) is refused with `409 ClusterUpgradeRequired` naming the older node.
+- **Never start an older node again once a snapshot exists.** It does not know that snapshots hold payloads, and destroys the files of objects
+  it overwrites or deletes, which the snapshot then cannot give back.
 - **Migrations add tables and change nothing that exists.** Migration 20 adds the snapshot, schedule, and clone tables. In Warden, migration 4
   adds `snapshotownership` and rebuilds `backupownership`, which no earlier version wrote.
 - **Memory-mode snapshots live in memory.** Their copies count against `Storage.Memory.MaxMemoryBytes`, and they are gone after a restart.

@@ -519,7 +519,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
                     if (promoted == 0)
                     {
-                        // The intent row was reclaimed (and its file with it) before the record: nothing to record.
+                        // The intent row was reclaimed (and its file with it) before the record. A capture that needs it must
+                        // fail, or it would end without this value; the snapshot writer has nothing to record.
+                        if (reference != null) throw Reclaimed(snapshotExtentId);
                         await tx.RollbackAsync(token).ConfigureAwait(false);
                         return result;
                     }
@@ -566,12 +568,18 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         AddWritten(cmd, written);
                         await ReadExtentsAsync(cmd, settled, token).ConfigureAwait(false);
                     }
+                    if (reference != null && settled.Count == 0) throw Reclaimed(snapshotExtentId);
                     if (reference == null) result.Released.AddRange(settled);
                 }
 
                 await tx.CommitAsync(token).ConfigureAwait(false);
                 return result;
             }
+        }
+
+        private static InvalidOperationException Reclaimed(string snapshotExtentId)
+        {
+            return new InvalidOperationException("The file of a structured value (" + snapshotExtentId + ") was reclaimed before the capture could record it; try again, or raise Storage.PendingExtentTimeoutSeconds.");
         }
 
         #endregion

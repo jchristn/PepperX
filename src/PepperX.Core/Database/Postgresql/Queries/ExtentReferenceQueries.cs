@@ -230,11 +230,12 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string LockLive = "SELECT state, version, file_extent_id FROM extents WHERE id = @live FOR UPDATE;";
 
         /// <summary>
-        /// Make a written snapshot the value's current snapshot. Parameters <c>@sid</c>, <c>@size</c>,
+        /// Make a written snapshot the value's current snapshot. A file whose intent outlived
+        /// <c>Storage.PendingExtentTimeoutSeconds</c> during a capture was kept as <c>Retained</c>, and is as good. Parameters <c>@sid</c>, <c>@size</c>,
         /// <c>@sha</c>, <c>@md5</c>.
         /// </summary>
         internal const string PromoteSnapshot =
-            "UPDATE extents SET state = 'Snapshot', size_bytes = @size, sha256 = @sha, md5 = @md5, last_update_utc = now() WHERE id = @sid AND state = 'Pending' RETURNING 1;";
+            "UPDATE extents SET state = 'Snapshot', size_bytes = @size, sha256 = @sha, md5 = @md5, last_update_utc = now() WHERE id = @sid AND state IN ('Pending', 'Retained') RETURNING 1;";
 
         /// <summary>
         /// Point the live value at its current snapshot. The value now has a file of its own, so it stops sharing
@@ -257,7 +258,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <c>@size</c>, <c>@sha</c>, <c>@md5</c>.
         /// </summary>
         internal const string SettleSnapshotReturning =
-            "UPDATE extents SET state = @state, size_bytes = @size, sha256 = @sha, md5 = @md5, last_update_utc = now() WHERE id = @sid AND state = 'Pending' RETURNING ";
+            "UPDATE extents SET state = @state, size_bytes = @size, sha256 = @sha, md5 = @md5, last_update_utc = now() WHERE id = @sid AND (state = 'Pending' OR (state = 'Retained' AND @state = 'Retained')) RETURNING ";
 
         /// <summary>
         /// Tombstone the live value at a key (a restore replacing it); the column list is appended by the caller.

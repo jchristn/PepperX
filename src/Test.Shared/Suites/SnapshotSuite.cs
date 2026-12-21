@@ -14,6 +14,7 @@ namespace Test.Shared.Suites
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using Npgsql;
     using PepperX.Core.Database;
     using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.Enumeration;
@@ -597,6 +598,124 @@ namespace Test.Shared.Suites
                 Check.Equal(1, taken.Objects.Count, "keep-last 1 leaves one");
                 Check.Equal(after.LastSnapshotId!, taken.Objects[0].Id, "the newest");
                 await rig.Snapshots.DeleteScheduleAsync(c.Name, "every-minute", ct);
+            });
+
+            yield return Fresh("T-SNP-42", "A snapshot a rollback reads is not deleted, by a user or by expiry, on any node", async (rig, ct) =>
+            {
+                SnapshotService other = OtherNode(rig);
+                rig.Stack.Settings.Snapshots.MaxCaptureStallMs = 10000;
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                for (int i = 0; i < 20; i++) await WriteAsync(rig, c.Name, "k" + i.ToString("00"), "v", ct);
+                Snapshot snap = await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "good" }, ct);
+
+                // A writer's share of the fence keeps the rollback in its safety snapshot, after it has found the one it reads.
+                Task<SnapshotRollbackResult> rollback;
+                await using (NpgsqlConnection hold = await DurableTestHelper.Pg(rig.Stack.Db).DataSource.OpenConnectionAsync(ct))
+                await using (NpgsqlTransaction tx = await hold.BeginTransactionAsync(ct))
+                {
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT pg_advisory_xact_lock_shared(1349084998, hashtext(@i))", hold, tx))
+                    {
+                        cmd.Parameters.AddWithValue("i", c.Id);
+                        await cmd.ExecuteNonQueryAsync(ct);
+                    }
+                    rollback = rig.Snapshots.RollbackAsync(c.Name, "good", null, ct);
+                    await Task.Delay(500, ct);
+                    await Check.ThrowsAsync<SnapshotInUseException>(() => rig.Snapshots.DeleteAsync(c.Name, "good", ct), "delete on the same node");
+                    await Check.ThrowsAsync<SnapshotInUseException>(() => other.DeleteAsync(c.Name, "good", ct), "delete on another node");
+                    await DurableTestHelper.ExecAsync(rig.Stack.Db, "UPDATE snapshots SET expires_utc = now() - interval '1 second' WHERE id = @p0", ct, snap.Id);
+                    await other.RunMaintenanceAsync(ct);
+                    await tx.RollbackAsync(ct);
+                }
+                SnapshotRollbackResult result = await rollback;
+                Check.Equal(0L, (long)result.KeysDeleted, "no key deleted");
+                Check.Equal(20L, (long)result.KeysUnchanged, "every key kept");
+                Check.Equal(20L, await rig.Stack.Db.Extents.CountActiveAsync(c.Id, ct), "live keys");
+                await other.RunMaintenanceAsync(ct);
+                await Check.ThrowsAsync<SnapshotNotFoundException>(() => rig.Snapshots.ReadAsync(c.Name, snap.Id, ct), "deleted by expiry once the rollback ended");
+            });
+
+            yield return Fresh("T-SNP-43", "A rollback whose snapshot is gone all the same stops with an error and deletes nothing", async (rig, ct) =>
+            {
+                rig.Stack.Settings.Snapshots.MaxCaptureStallMs = 10000;
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                for (int i = 0; i < 20; i++) await WriteAsync(rig, c.Name, "k" + i.ToString("00"), "v", ct);
+                Snapshot snap = await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "good" }, ct);
+                Task<SnapshotRollbackResult> rollback;
+                await using (NpgsqlConnection hold = await DurableTestHelper.Pg(rig.Stack.Db).DataSource.OpenConnectionAsync(ct))
+                await using (NpgsqlTransaction tx = await hold.BeginTransactionAsync(ct))
+                {
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT pg_advisory_xact_lock_shared(1349084998, hashtext(@i))", hold, tx))
+                    {
+                        cmd.Parameters.AddWithValue("i", c.Id);
+                        await cmd.ExecuteNonQueryAsync(ct);
+                    }
+                    rollback = rig.Snapshots.RollbackAsync(c.Name, "good", null, ct);
+                    await Task.Delay(500, ct);
+
+                    // As if the hold's connection had been lost and another node had deleted the snapshot.
+                    await DurableTestHelper.ExecAsync(rig.Stack.Db, "DELETE FROM snapshot_entries WHERE snapshot_id = @p0", ct, snap.Id);
+                    await DurableTestHelper.ExecAsync(rig.Stack.Db, "DELETE FROM snapshots WHERE id = @p0", ct, snap.Id);
+                    await tx.RollbackAsync(ct);
+                }
+                PepperXException ex = await FailureOfAsync(() => rollback);
+                Check.True(ex.Message.Contains("was deleted while it was being read", StringComparison.Ordinal), ex.Message);
+                Check.Equal(20L, await rig.Stack.Db.Extents.CountActiveAsync(c.Id, ct), "no key deleted");
+            });
+
+            yield return Fresh("T-SNP-44", "A snapshot a clone copies is not deleted by another node, and the clone is whole", async (rig, ct) =>
+            {
+                SnapshotService other = OtherNode(rig);
+                rig.Stack.Settings.Snapshots.CloneCopyBatchSize = 10;
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                for (int i = 0; i < 200; i++) await WriteAsync(rig, c.Name, "k" + i.ToString("000"), "v", ct);
+                await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "good" }, ct);
+                string target = DbTest.NewContainerName();
+                CloneRecord clone = await rig.Snapshots.CloneAsync(c.Name, "good", new CloneCreateRequest { Name = target }, ct);
+                PepperXException ex = await FailureOfAsync(() => other.DeleteAsync(c.Name, "good", ct));
+                Check.Equal(ApiErrorEnum.CloneInProgress, ex.ErrorType, "says a clone reads it");
+                await rig.Snapshots.WaitForRunningAsync();
+                CloneRecord ended = (await rig.Snapshots.ReadCloneAsync(target, ct))!;
+                Check.Equal(CloneStateEnum.Ready, ended.State, "ready: " + ended.Error);
+                Check.Equal(200L, await rig.Stack.Db.Extents.CountActiveAsync(clone.ContainerId, ct), "every key copied");
+                await other.DeleteAsync(c.Name, "good", ct);
+            });
+
+            yield return Fresh("T-SNP-45", "A structured value whose file outlived the pending timeout during the capture is still entered", async (rig, ct) =>
+            {
+                ServiceStack s = rig.Stack;
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(s, ct);
+                Extent a = await DurableTestHelper.SeedAsync(s.Db, c.Id, "a", DurableTestHelper.Hash("f", "1"), ct);
+                Extent b = await DurableTestHelper.SeedAsync(s.Db, c.Id, "b", DurableTestHelper.Hash("f", "2"), ct);
+                Task<Snapshot> capture;
+                await using (NpgsqlConnection hold = await DurableTestHelper.Pg(s.Db).DataSource.OpenConnectionAsync(ct))
+                await using (NpgsqlTransaction tx = await hold.BeginTransactionAsync(ct))
+                {
+                    // Recording a waits for this lock, with b's file written and not yet recorded.
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT 1 FROM extents WHERE id = @i FOR NO KEY UPDATE", hold, tx))
+                    {
+                        cmd.Parameters.AddWithValue("i", a.Id);
+                        await cmd.ExecuteScalarAsync(ct);
+                    }
+                    capture = rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "x" }, ct);
+                    await Task.Delay(1000, ct);
+                    await DurableTestHelper.ExecAsync(s.Db, "UPDATE extents SET last_update_utc = now() - interval '2 hours' WHERE state = 'Pending' AND source_extent_id = @p0", ct, b.Id);
+                    await s.Janitor.ReclaimReferencesAsync(ct);
+                    Check.Equal("Retained", (string?)await DurableTestHelper.ScalarAsync(s.Db, "SELECT state FROM extents WHERE source_extent_id = @p0", ct, b.Id), "the janitor kept the file for the capture");
+                    await tx.RollbackAsync(ct);
+                }
+                Snapshot snap = await capture;
+                Check.Equal(2L, snap.ObjectCount, "both values counted");
+                Check.Equal(2L, await rig.Snapshots_CountEntriesAsync(snap.Id, ct), "both values entered");
+            });
+
+            yield return Shared("T-SNP-46", "Giving up a stale capture leaves a snapshot that became ready alone", async (rig, ct) =>
+            {
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                await WriteAsync(rig, c.Name, "k", "v", ct);
+                Snapshot snap = await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "r" }, ct);
+                await rig.Stack.Db.Snapshots!.FailAsync(snap.Id, "The node taking it stopped", ct);
+                Check.Equal(SnapshotStateEnum.Ready, (await rig.Snapshots.ReadAsync(c.Name, "r", ct)).State, "still ready");
+                Check.Equal(1L, await rig.Snapshots_CountEntriesAsync(snap.Id, ct), "still holds its entry");
             });
 
             yield return Shared("T-SNP-41", "Expired snapshots are deleted by maintenance", async (rig, ct) =>
@@ -1350,6 +1469,25 @@ namespace Test.Shared.Suites
             {
                 return await reader.ReadToEndAsync(ct).ConfigureAwait(false);
             }
+        }
+
+        private static async Task<PepperXException> FailureOfAsync(Func<Task> run)
+        {
+            try
+            {
+                await run().ConfigureAwait(false);
+            }
+            catch (PepperXException ex)
+            {
+                return ex;
+            }
+            throw new InvalidOperationException("Expected a PepperXException.");
+        }
+
+        private static SnapshotService OtherNode(Rig rig)
+        {
+            ServiceStack s = rig.Stack;
+            return new SnapshotService(s.Db, s.Storage, s.Settings, s.Containers, rig.Backups, s.Deletes, s.Cache, s.Events, "nod_other");
         }
 
         private static async Task MakeDueAsync(Rig rig, string scheduleId, CancellationToken ct)

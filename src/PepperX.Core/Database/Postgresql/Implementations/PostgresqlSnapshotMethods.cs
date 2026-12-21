@@ -16,6 +16,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using PepperX.Core.Serialization;
 
@@ -271,6 +272,28 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<IAsyncDisposable> HoldAsync(string id, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+            NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false);
+            SnapshotHold hold = new SnapshotHold(connection, id);
+            try
+            {
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.HoldAcquire, connection))
+                {
+                    cmd.Parameters.AddWithValue("id", id);
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                return hold;
+            }
+            catch (Exception)
+            {
+                await hold.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<IReadOnlyList<Extent>> FailAsync(string id, string error, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
@@ -278,13 +301,14 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
-                List<string> ids = await DeleteEntriesAsync(connection, tx, id, token).ConfigureAwait(false);
+                // The row first: a capture that completed meanwhile is Ready, and keeps its entries.
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.Fail, connection, tx))
                 {
                     cmd.Parameters.AddWithValue("id", id);
                     cmd.Parameters.AddWithValue("err", error ?? String.Empty);
-                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    if (await cmd.ExecuteScalarAsync(token).ConfigureAwait(false) == null) return released;
                 }
+                List<string> ids = await DeleteEntriesAsync(connection, tx, id, token).ConfigureAwait(false);
                 await tx.CommitAsync(token).ConfigureAwait(false);
                 await ReleaseAsync(ids, released, token).ConfigureAwait(false);
             }
@@ -300,6 +324,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.HoldNone, connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("id", id);
+                    if (await cmd.ExecuteScalarAsync(token).ConfigureAwait(false) is not true) throw new SnapshotInUseException(id);
+                }
                 ids = await DeleteEntriesAsync(connection, tx, id, token).ConfigureAwait(false);
                 bool found;
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.Delete, connection, tx))
@@ -837,6 +866,43 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        #endregion
+
+        #region Private-Classes
+
+        /// <summary>
+        /// A session-level shared lock on a snapshot, on a connection of its own; PostgreSQL drops it if the node stops.
+        /// </summary>
+        private sealed class SnapshotHold : IAsyncDisposable
+        {
+            private readonly NpgsqlConnection _Connection;
+            private readonly string _Id;
+
+            internal SnapshotHold(NpgsqlConnection connection, string id)
+            {
+                _Connection = connection;
+                _Id = id;
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                try
+                {
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.HoldRelease, _Connection))
+                    {
+                        cmd.Parameters.AddWithValue("id", _Id);
+                        await cmd.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
+                catch (Exception)
+                {
+                    // Never return a pooled connection that may still hold the lock.
+                    NpgsqlConnection.ClearPool(_Connection);
+                }
+                await _Connection.DisposeAsync().ConfigureAwait(false);
             }
         }
 

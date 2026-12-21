@@ -114,7 +114,17 @@ namespace PepperX.Core.Database.Interfaces
         Task<string?> ReadSearchCatalogAsync(string id, CancellationToken token = default);
 
         /// <summary>
-        /// Mark a snapshot failed and drop its entries.
+        /// Hold a snapshot against deletion, by any node, until the result is disposed (or this node stops). The snapshot may
+        /// have been deleted just before: read it again once held.
+        /// </summary>
+        /// <param name="id">Identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The hold; dispose it.</returns>
+        Task<IAsyncDisposable> HoldAsync(string id, CancellationToken token = default);
+
+        /// <summary>
+        /// Mark a snapshot that is being captured failed and drop its entries. On one already failed, drops entries its capture
+        /// made since. A ready snapshot is left alone.
         /// </summary>
         /// <param name="id">Identifier.</param>
         /// <param name="error">Reason.</param>
@@ -125,6 +135,7 @@ namespace PepperX.Core.Database.Interfaces
         /// <summary>
         /// Delete a snapshot and its entries.
         /// </summary>
+        /// <exception cref="PepperX.Core.Exceptions.SnapshotInUseException">A node holds it (<see cref="HoldAsync"/>).</exception>
         /// <param name="id">Identifier.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Extents to reclaim, or null when there was no such snapshot.</returns>

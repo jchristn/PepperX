@@ -45,6 +45,21 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string FenceRelease = "SELECT pg_advisory_unlock(1349084998, hashtext(@cid));";
 
         /// <summary>
+        /// Hold a snapshot against deletion (session level, shared by every reader). Parameter <c>@id</c>.
+        /// </summary>
+        internal const string HoldAcquire = "SELECT pg_advisory_lock_shared(1349084999, hashtext(@id));";
+
+        /// <summary>
+        /// Let go of a hold. Parameter <c>@id</c>.
+        /// </summary>
+        internal const string HoldRelease = "SELECT pg_advisory_unlock_shared(1349084999, hashtext(@id));";
+
+        /// <summary>
+        /// Whether nobody holds a snapshot; if so, keeps it from being held until the transaction ends. Parameter <c>@id</c>.
+        /// </summary>
+        internal const string HoldNone = "SELECT pg_try_advisory_xact_lock(1349084999, hashtext(@id));";
+
+        /// <summary>
         /// The columns of a snapshot row.
         /// </summary>
         internal const string Columns =
@@ -160,9 +175,9 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "manifest_location = @loc, last_update_utc = now() WHERE id = @id AND state = 'Capturing' RETURNING " + Columns + ";";
 
         /// <summary>
-        /// Mark failed.
+        /// Mark failed, unless the capture has completed.
         /// </summary>
-        internal const string Fail = "UPDATE snapshots SET state = 'Failed', error = @err, completed_utc = now(), last_update_utc = now() WHERE id = @id;";
+        internal const string Fail = "UPDATE snapshots SET state = 'Failed', error = @err, completed_utc = now(), last_update_utc = now() WHERE id = @id AND state IN ('Capturing', 'Failed') RETURNING 1;";
 
         /// <summary>
         /// Drop a snapshot.
