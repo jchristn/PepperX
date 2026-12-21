@@ -1465,6 +1465,8 @@
     "created": "Snapshot {{name}} von {{container}} erstellt.",
     "deleteTitle": "Snapshot löschen",
     "deleteConfirm": "Snapshot {{name}} von {{container}} vom {{time}} löschen?",
+    "menuCreate": "Snapshot erstellen",
+    "menuClone": "Klon erstellen",
     "deleteConfirmEarlier": "Snapshot {{name}} eines früheren Containers namens {{container}} vom {{time}} löschen?",
     "deleteDetail": "Daten, die auch andere Snapshots halten, werden erst frei, wenn der letzte davon gelöscht ist. Dies kann nicht rückgängig gemacht werden.",
     "deleted": "Snapshot {{name}} gelöscht.",

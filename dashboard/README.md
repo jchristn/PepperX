@@ -364,7 +364,7 @@ its version ID answers 405. Capacity shows each container's noncurrent figures, 
 Container snapshots (`SNAPSHOTS_AND_CLONES_PLAN.md` SN12). Which page calls which route is listed at the top of
 `utils/snapshots.js`. A container's pages have their own tabs under the header (`components/snapshots/ContainerTabs.jsx`):
 Objects (`/data/containers/:c`), Snapshots (`.../snapshots`), and Lineage (`.../lineage`); the Containers row menu opens
-the last two.
+the last two, and its Create snapshot and Create clone open the dialogs of the Snapshots tab where it is.
 
 - **Snapshots tab** (`ContainerSnapshotsView`): the space split from `snapshot-space` (live, held only by snapshots,
   shared with live data), the snapshots with kind, state, as-of time, objects, exclusive bytes, and expiry (filter by kind,

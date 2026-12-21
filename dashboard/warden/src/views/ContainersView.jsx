@@ -34,6 +34,7 @@ import ProtectionFields, {
   useProtectionChoices,
 } from '@components/storage/ContainerProtection.jsx';
 import { errorText } from '@utils/storage.js';
+import { CloneModal, CreateSnapshotModal } from '../warden/views/dataPlane/SnapshotModals.jsx';
 import {
   MAX_DEFAULT_TTL_SECONDS,
   defaultTtlToDraft,
@@ -336,6 +337,7 @@ export default function ContainersView() {
   const canCreate = mayDo ? mayDo('Container', 'Create') : true;
   const canUpdate = mayDo ? mayDo('Container', 'Update') : true;
   const canReadSnapshots = mayDo ? mayDo('Snapshot', 'Read') : true;
+  const canSnapshot = mayDo ? mayDo('Snapshot', 'Create') : true;
   const formatters = useFormatters();
   const navigate = useNavigate();
 
@@ -371,6 +373,8 @@ export default function ContainersView() {
   const choices = useProtectionChoices();
   const [jsonTarget, setJsonTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [snapshotSource, setSnapshotSource] = useState('');
+  const [cloneSource, setCloneSource] = useState(null);
 
   const load = useCallback(
     async (nextPageNumber = pageNumber, nextPageSize = pageSize) => {
@@ -576,6 +580,9 @@ export default function ContainersView() {
               hidden: !canReadSnapshots,
               onClick: () => navigate(`/data/snapshots?container=${encodeURIComponent(item.Name)}`),
             },
+            { key: 'createSnapshot', label: t('warden.snapshots.menuCreate'), hidden: !canSnapshot, onClick: () => setSnapshotSource(item.Name) },
+            // A clone of the container now takes a snapshot of it first.
+            { key: 'createClone', label: t('warden.snapshots.menuClone'), hidden: !canSnapshot || !canCreate, onClick: () => setCloneSource({ container: item.Name }) },
             { key: 'delete', label: t('common.delete'), variant: 'danger', hidden: !canDelete, onClick: () => setDeleteTarget(item) },
           ]}
         />
@@ -769,6 +776,9 @@ export default function ContainersView() {
         id={jsonTarget?.Id}
         value={jsonTarget}
       />
+
+      <CreateSnapshotModal open={Boolean(snapshotSource)} container={snapshotSource} onClose={() => setSnapshotSource('')} />
+      <CloneModal source={cloneSource} mayDelete={canDelete} onClose={() => setCloneSource(null)} onCloned={() => void load()} />
 
       <ConfirmModal
         open={Boolean(deleteTarget)}

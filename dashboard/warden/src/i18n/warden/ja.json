@@ -1046,6 +1046,8 @@
     "created": "スナップショット {{name}} を作成しました。",
     "deleteTitle": "スナップショットを削除",
     "deleteConfirm": "{{container}} のスナップショット {{name}}（{{time}} 取得）を削除しますか？",
+    "menuCreate": "スナップショットを作成",
+    "menuClone": "クローンを作成",
     "deleteConfirmEarlier": "以前のコンテナー {{container}} のスナップショット {{name}}（{{time}} 取得）を削除しますか？",
     "deleteDetail": "ほかのスナップショットと共有しているバイトは、それを保持する最後のスナップショットを削除したときに解放されます。現在のオブジェクトには影響しません。この操作は取り消せません。",
     "deleted": "スナップショット {{name}} を削除しました。",

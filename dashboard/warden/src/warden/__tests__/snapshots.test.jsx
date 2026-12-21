@@ -554,6 +554,47 @@ describe('UX review: finding and deleting', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: t('warden.nav.snapshots') }));
     expect(await screen.findByText('/data/snapshots?container=my%20box')).toBeInTheDocument();
   });
+
+  it('takes a snapshot of a container and clones it from the menu of the containers list, for a caller who may', async () => {
+    const client = stubClient({ enumerateContainers: vi.fn(async () => page([{ Id: 'wct_1', Name: 'media' }])), statistics: vi.fn(async () => null) });
+    const show = (mayDo) =>
+      render(
+        <MemoryRouter>
+          <AppContext.Provider value={{ client, notify: vi.fn(), mode: 'Durable', mayDo }}>
+            <ContainersView />
+          </AppContext.Provider>
+        </MemoryRouter>,
+      );
+    const open = async () => fireEvent.click(await screen.findByRole('button', { name: t('containers.actionsFor', { name: 'media' }) }));
+    const snapshotLabel = t('warden.snapshots.menuCreate');
+    const cloneLabel = t('warden.snapshots.menuClone');
+
+    show((resource, operation) => operation === 'Read');
+    await open();
+    expect(screen.queryByRole('menuitem', { name: snapshotLabel })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: cloneLabel })).not.toBeInTheDocument();
+    cleanup();
+    // A clone needs a new container too.
+    show((resource, operation) => operation === 'Read' || (resource === 'Snapshot' && operation === 'Create'));
+    await open();
+    expect(screen.getByRole('menuitem', { name: snapshotLabel })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: cloneLabel })).not.toBeInTheDocument();
+    cleanup();
+
+    show(() => true);
+    await open();
+    fireEvent.click(screen.getByRole('menuitem', { name: snapshotLabel }));
+    const take = await screen.findByRole('dialog');
+    fireEvent.click(within(take).getByRole('button', { name: t('warden.snapshots.create') }));
+    await waitFor(() => expect(client.createSnapshot).toHaveBeenCalledWith('media', expect.anything()));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await open();
+    fireEvent.click(screen.getByRole('menuitem', { name: cloneLabel }));
+    const clone = await screen.findByRole('dialog');
+    fireEvent.change(within(clone).getByLabelText(t('warden.snapshots.cloneName')), { target: { value: 'media-copy' } });
+    fireEvent.click(within(clone).getByRole('button', { name: t('warden.snapshots.clone') }));
+    await waitFor(() => expect(client.cloneContainer).toHaveBeenCalledWith('media', expect.objectContaining({ name: 'media-copy' })));
+  });
 });
 
 const refusal = (status, errorType, message = 'refused') => Object.assign(new Error(message), { status, errorType });

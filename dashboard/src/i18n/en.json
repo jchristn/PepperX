@@ -1465,6 +1465,8 @@
     "created": "Snapshot {{name}} of {{container}} taken.",
     "deleteTitle": "Delete snapshot",
     "deleteConfirm": "Delete snapshot {{name}} of {{container}}, taken {{time}}?",
+    "menuCreate": "Create snapshot",
+    "menuClone": "Create clone",
     "deleteConfirmEarlier": "Delete snapshot {{name}} of an earlier container named {{container}}, taken {{time}}?",
     "deleteDetail": "Data that other snapshots hold too is freed only when the last of them is deleted. This cannot be undone.",
     "deleted": "Snapshot {{name}} deleted.",

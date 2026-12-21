@@ -1046,6 +1046,8 @@
     "created": "Instantané {{name}} pris.",
     "deleteTitle": "Supprimer l'instantané",
     "deleteConfirm": "Supprimer l'instantané {{name}} de {{container}}, pris le {{time}} ?",
+    "menuCreate": "Créer un instantané",
+    "menuClone": "Créer un clone",
     "deleteConfirmEarlier": "Supprimer l'instantané {{name}} d'un ancien conteneur nommé {{container}}, pris le {{time}} ?",
     "deleteDetail": "Les octets partagés avec d'autres instantanés sont libérés à la suppression du dernier instantané qui les conserve. Les objets actifs ne sont pas touchés. Cette action est irréversible.",
     "deleted": "Instantané {{name}} supprimé.",

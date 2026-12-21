@@ -33,6 +33,7 @@ import ProtectionFields, {
   reprotectOffer,
   useProtectionChoices,
 } from '@components/storage/ContainerProtection.jsx';
+import { CloneModal, CreateSnapshotModal } from '@components/snapshots/SnapshotDialogs.jsx';
 import { errorText } from '@utils/storage.js';
 import { CONTAINER_NAME_PATTERN } from '@utils/snapshots.js';
 import {
@@ -366,6 +367,9 @@ export default function ContainersView() {
   const choices = useProtectionChoices();
   const [jsonTarget, setJsonTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [snapshotSource, setSnapshotSource] = useState('');
+  const [cloneSource, setCloneSource] = useState('');
+  const [cloneOpen, setCloneOpen] = useState(false);
 
   const load = useCallback(
     async (nextPageNumber = pageNumber, nextPageSize = pageSize) => {
@@ -567,6 +571,15 @@ export default function ContainersView() {
             { key: 'browseUploads', label: t('containers.browseUploads'), onClick: () => navigate(`/data/uploads?container=${encodeURIComponent(item.Name)}`) },
             { key: 'snapshots', label: t('snapshots.tab'), onClick: () => navigate(`/data/containers/${encodeURIComponent(item.Name)}/snapshots`) },
             { key: 'lineage', label: t('snapshots.lineageTab'), onClick: () => navigate(`/data/containers/${encodeURIComponent(item.Name)}/lineage`) },
+            { key: 'createSnapshot', label: t('snapshots.menuCreate'), onClick: () => setSnapshotSource(item.Name) },
+            {
+              key: 'createClone',
+              label: t('snapshots.menuClone'),
+              onClick: () => {
+                setCloneSource(item.Name);
+                setCloneOpen(true);
+              },
+            },
             { key: 'delete', label: t('common.delete'), variant: 'danger', onClick: () => setDeleteTarget(item) },
           ]}
         />
@@ -758,6 +771,10 @@ export default function ContainersView() {
         id={jsonTarget?.Id}
         value={jsonTarget}
       />
+
+      <CreateSnapshotModal open={Boolean(snapshotSource)} container={snapshotSource} onClose={() => setSnapshotSource('')} />
+      {/* The name stays when the dialog closes: a copy goes on in the background and is told by it. */}
+      <CloneModal open={cloneOpen} container={cloneSource} onClose={() => setCloneOpen(false)} onDone={() => void load()} />
 
       <ConfirmModal
         open={Boolean(deleteTarget)}

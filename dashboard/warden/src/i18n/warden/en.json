@@ -1046,6 +1046,8 @@
     "created": "Snapshot {{name}} taken.",
     "deleteTitle": "Delete snapshot",
     "deleteConfirm": "Delete snapshot {{name}} of {{container}}, taken {{time}}?",
+    "menuCreate": "Create snapshot",
+    "menuClone": "Create clone",
     "deleteConfirmEarlier": "Delete snapshot {{name}} of an earlier container named {{container}}, taken {{time}}?",
     "deleteDetail": "Bytes shared with other snapshots are freed when the last snapshot that holds them is deleted. Live objects are not touched. This cannot be undone.",
     "deleted": "Snapshot {{name}} deleted.",

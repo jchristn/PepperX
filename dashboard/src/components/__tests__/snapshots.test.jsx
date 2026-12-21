@@ -33,6 +33,7 @@ import ContainerSnapshotsView from '../../views/ContainerSnapshotsView.jsx';
 import SnapshotDetailView from '../../views/SnapshotDetailView.jsx';
 import ContainerLineageView from '../../views/ContainerLineageView.jsx';
 import SnapshotsView from '../../views/SnapshotsView.jsx';
+import ContainersView from '../../views/ContainersView.jsx';
 
 const ENDPOINT = 'http://node:8000';
 
@@ -929,6 +930,32 @@ describe('snapshot UX findings', () => {
     expect(screen.queryByRole('link', { name: 'prod' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'weekly' })).toBeNull();
     expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+
+  it('takes a snapshot of a container and clones it from the menu of the containers list', async () => {
+    const { fetchMock } = renderAt('/data/containers', '/data/containers', <ContainersView />, [
+      ['POST /v1.0/containers/demo/snapshots$', () => response({ status: 201, json: { ...snapshot, Name: 'from-menu' } })],
+      ['POST /v1.0/containers/demo/clone$', () => response({ status: 201, json: { ContainerName: 'demo-copy', SourceContainerName: 'demo', State: 'Ready', TotalObjects: 1, CopiedObjects: 1, CopiedBytes: 1 } })],
+      ['GET /v1.0/containers/demo$', () => response({ json: { Id: 'c1', Name: 'demo', TotalBytes: 4096 } })],
+      ['POST /v1.0/containers/enumerate', () => list([{ Id: 'c1', Name: 'demo', ObjectCount: 1, TotalBytes: 4096 }])],
+      ['GET /v1.0/containers(\\?|$)', () => list([{ Id: 'c1', Name: 'demo', ObjectCount: 1, TotalBytes: 4096 }])],
+    ]);
+    const choose = async (action) => {
+      fireEvent.click(await screen.findByRole('button', { name: i18n.t('containers.actionsFor', { name: 'demo' }) }));
+      fireEvent.click(screen.getByRole('menuitem', { name: action }));
+      return screen.findByRole('dialog');
+    };
+    const take = await choose('Create snapshot');
+    fireEvent.change(within(take).getByLabelText('Name'), { target: { value: 'from-menu' } });
+    fireEvent.click(within(take).getByRole('button', { name: 'Take snapshot' }));
+    await waitFor(() => expect(calls(fetchMock, 'POST', '/containers/demo/snapshots')).toHaveLength(1));
+    expect(bodyOf(calls(fetchMock, 'POST', '/containers/demo/snapshots')[0])).toMatchObject({ Name: 'from-menu' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    const clone = await choose('Create clone');
+    fireEvent.change(within(clone).getByLabelText('New container name'), { target: { value: 'demo-copy' } });
+    fireEvent.click(within(clone).getByRole('button', { name: 'Clone' }));
+    await waitFor(() => expect(bodyOf(calls(fetchMock, 'POST', '/containers/demo/clone')[0])).toMatchObject({ Name: 'demo-copy' }));
   });
 
   it('UX-29: turns a schedule off with the rest of it unchanged', async () => {

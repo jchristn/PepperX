@@ -1465,6 +1465,8 @@
     "created": "Instantané {{name}} de {{container}} pris.",
     "deleteTitle": "Supprimer l'instantané",
     "deleteConfirm": "Supprimer l'instantané {{name}} de {{container}}, pris le {{time}} ?",
+    "menuCreate": "Créer un instantané",
+    "menuClone": "Créer un clone",
     "deleteConfirmEarlier": "Supprimer l'instantané {{name}} d'un ancien conteneur nommé {{container}}, pris le {{time}} ?",
     "deleteDetail": "Les données que d'autres instantanés conservent aussi ne sont libérées qu'à la suppression du dernier d'entre eux. Cette action est irréversible.",
     "deleted": "Instantané {{name}} supprimé.",

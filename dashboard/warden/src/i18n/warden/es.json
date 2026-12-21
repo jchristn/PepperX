@@ -1046,6 +1046,8 @@
     "created": "Instantánea {{name}} tomada.",
     "deleteTitle": "Eliminar instantánea",
     "deleteConfirm": "¿Eliminar la instantánea {{name}} de {{container}}, tomada el {{time}}?",
+    "menuCreate": "Crear instantánea",
+    "menuClone": "Crear clon",
     "deleteConfirmEarlier": "¿Eliminar la instantánea {{name}} de un contenedor anterior llamado {{container}}, tomada el {{time}}?",
     "deleteDetail": "Los bytes compartidos con otras instantáneas se liberan al eliminar la última instantánea que los conserva. Los objetos activos no se tocan. Esta acción no se puede deshacer.",
     "deleted": "Instantánea {{name}} eliminada.",

@@ -32,7 +32,8 @@
  * | | `DELETE /v1.0/snapshots/{id}` | `deleteSnapshotById` |
  * | | `POST /v1.0/containers/{c}/snapshots` | `createSnapshot` |
  * | | `GET /v1.0/admin/stats` (`ContainerSnapshots` section) | `statistics` |
- * | Containers (row menu) | none: links to the Snapshots and Lineage tabs | |
+ * | Containers (row menu) | `POST /v1.0/containers/{c}/snapshots`, `POST /v1.0/containers/{c}/clone` | `createSnapshot`, `cloneContainer` |
+ * | | none: links to the Snapshots and Lineage tabs | |
  *
  * `GET /v1.0/snapshots/{id}` (`readSnapshotById`) is in the client for completeness; the pages read the lists instead.
  */
