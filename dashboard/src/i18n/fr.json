@@ -1364,7 +1364,7 @@
     "containerTitle": "Instantanés de {{container}}",
     "containerSubtitle": "Prenez, parcourez, rétablissez, restaurez et clonez les instantanés de ce conteneur, et planifiez-les.",
     "unavailableTitle": "Les instantanés ne sont pas disponibles sur ce contrôleur",
-    "unavailableHint": "Les instantanés sont conservés dans la base de métadonnées, dont ce contrôleur ne dispose pas. Exécutez-le en mode Durable pour utiliser les instantanés.",
+    "unavailableHint": "Ce contrôleur n'a pas de stockage d'instantanés : il ne peut ni en prendre ni en conserver.",
     "disabledHint": "Les instantanés sont désactivés sur ce contrôleur (Snapshots.Enabled). Activez-les dans les paramètres pour les utiliser.",
     "liveBytes": "Données actives",
     "liveBytesHint": "Octets des objets actifs du conteneur, versions actuelles et non actuelles.",

@@ -1364,7 +1364,7 @@
     "containerTitle": "Snapshots von {{container}}",
     "containerSubtitle": "Snapshots dieses Containers erstellen, durchsuchen, darauf zurücksetzen, daraus wiederherstellen, klonen und planen.",
     "unavailableTitle": "Snapshots sind auf diesem Controller nicht verfügbar",
-    "unavailableHint": "Snapshots werden in der Metadatenbank gespeichert, die dieser Controller nicht hat. Betreiben Sie ihn im Durable-Modus, um Snapshots zu nutzen.",
+    "unavailableHint": "Dieser Controller hat keinen Snapshot-Speicher und kann daher keine Snapshots erstellen oder aufbewahren.",
     "disabledHint": "Snapshots sind auf diesem Controller ausgeschaltet (Snapshots.Enabled). Schalten Sie sie in den Einstellungen ein, um sie zu nutzen.",
     "liveBytes": "Aktive Daten",
     "liveBytesHint": "Bytes der aktiven Objekte des Containers, aktuelle und nicht aktuelle Versionen.",

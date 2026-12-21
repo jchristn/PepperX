@@ -90,7 +90,7 @@ export function isSnapshotBusy(snapshot) {
 }
 
 /**
- * Whether an error means this node has no snapshots at all: no metadata database (`NotSupportedInMode`) or
+ * Whether an error means this node has no snapshots at all: no snapshot store (`NotSupportedInMode`) or
  * `Snapshots.Enabled` off (`SnapshotsDisabled`). The views then explain instead of showing an error banner.
  */
 export function isSnapshotsUnavailable(error) {

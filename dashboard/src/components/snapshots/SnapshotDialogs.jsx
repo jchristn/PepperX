@@ -49,7 +49,7 @@ export function SnapshotKindLabel({ kind }) {
   return <span title={t(`snapshots.kindHint.${kind}`, { defaultValue: '' }) || undefined}>{t(`snapshots.kind.${kind}`, { defaultValue: kind })}</span>;
 }
 
-/** A node with no snapshots at all: no metadata database, or snapshots turned off. */
+/** A node with no snapshots at all: no snapshot store, or snapshots turned off. */
 export function SnapshotsUnavailable({ error }) {
   const { t } = useTranslation();
   const disabled = error?.errorType === 'SnapshotsDisabled';

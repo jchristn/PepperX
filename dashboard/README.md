@@ -388,8 +388,8 @@ the last two.
 - **Data > Snapshots** (`SnapshotsView`, `/data/snapshots`): every container's snapshots, deleted containers' included,
   with the `ContainerSnapshots` section of `/v1.0/admin/stats` above them, as Backups shows its section.
 
-A controller without a metadata database, or with `Snapshots.Enabled` off, answers 409 (`NotSupportedInMode`,
-`SnapshotsDisabled`); every snapshot page then explains that instead of showing an error. Strings live under
+Snapshots work in both modes. A controller with `Snapshots.Enabled` off, or without a snapshot store, answers 409
+(`SnapshotsDisabled`, `NotSupportedInMode`); every snapshot page then explains that instead of showing an error. Strings live under
 `snapshots.*`.
 
 ## Objects and Uploads pages

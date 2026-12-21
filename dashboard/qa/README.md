@@ -49,8 +49,8 @@ uncaught exception, or horizontal page overflow. The routes include every Analyt
 (`/analytics/<tab>?range=day`), a deep link with filters, a custom window, and the `/requests`
 redirect, and the Snapshots pages (`/data/snapshots`, and the Snapshots and Lineage tabs of `telemetry`). Without the
 mock, a node that lacks the analytics routes answers them with 404 and the views show their "not available on this node"
-state; those 404s are counted in the report, not failed. A node without snapshots (Memory mode, or `Snapshots.Enabled`
-off) answers the snapshot routes with 409, which is counted the same way. On
+state; those 404s are counted in the report, not failed. A node without snapshots (`Snapshots.Enabled` off) answers the
+snapshot routes with 409, which is counted the same way. On
 the Analytics routes it also fails on any element that scrolls sideways, at every width; a data table
 wider than the viewport scrolls inside its frame and is listed in the report as a note.
 

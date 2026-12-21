@@ -1364,7 +1364,7 @@
     "containerTitle": "Snapshots of {{container}}",
     "containerSubtitle": "Take, browse, roll back to, restore from, and clone this container's snapshots, and schedule them.",
     "unavailableTitle": "Snapshots are not available on this controller",
-    "unavailableHint": "Snapshots are kept in the metadata database, which this controller does not have. Run it in Durable mode to use snapshots.",
+    "unavailableHint": "This controller has no snapshot store, so it cannot take or keep snapshots.",
     "disabledHint": "Snapshots are turned off on this controller (Snapshots.Enabled). Turn them on in the settings to use them.",
     "liveBytes": "Live data",
     "liveBytesHint": "Bytes of the container's live objects, current and noncurrent versions.",

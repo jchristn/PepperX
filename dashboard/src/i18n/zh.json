@@ -1364,7 +1364,7 @@
     "containerTitle": "{{container}} 的快照",
     "containerSubtitle": "创建、浏览此容器的快照，回滚到快照、从快照恢复、克隆快照，以及为其设置计划。",
     "unavailableTitle": "此控制器不支持快照",
-    "unavailableHint": "快照保存在元数据数据库中，而此控制器没有该数据库。请在持久模式下运行控制器以使用快照。",
+    "unavailableHint": "此控制器没有快照存储，因此无法创建或保留快照。",
     "disabledHint": "此控制器已关闭快照功能（Snapshots.Enabled）。请在设置中开启后使用。",
     "liveBytes": "活动数据",
     "liveBytesHint": "容器中活动对象的字节数，包括当前版本和非当前版本。",

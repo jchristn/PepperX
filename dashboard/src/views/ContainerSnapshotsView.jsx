@@ -3,7 +3,7 @@
  * space divides between live data and snapshots, its snapshots (take, browse, roll back, restore, clone, delete), a
  * clone of the live container, and its snapshot schedules. The route inventory is in `utils/snapshots.js`.
  *
- * A node without a metadata database, or with snapshots turned off, answers 409; the tab then explains instead of
+ * A node with snapshots turned off, or without a snapshot store, answers 409; the tab then explains instead of
  * showing an error.
  */
 

@@ -34,7 +34,7 @@ function isExpectedAnalytics404(message) {
 }
 
 /**
- * A 409 from a snapshot route is a node without snapshots (no metadata database, or Snapshots.Enabled off): the
+ * A 409 from a snapshot route is a node without snapshots (Snapshots.Enabled off, or no snapshot store): the
  * Snapshots pages show their "not available" state, so it is reported separately, like the analytics 404s.
  */
 function isExpectedSnapshot409(message) {
