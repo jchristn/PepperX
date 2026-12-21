@@ -34,6 +34,7 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 - [ACLs and Object Ownership](#acls-and-object-ownership)
 - [Headers PepperX refuses](#headers-pepperx-refuses)
 - [Versioning](#versioning)
+- [Snapshots](#snapshots)
 - [What is not implemented](#what-is-not-implemented)
 - [Errors](#errors)
 - [Monitoring](#monitoring)
@@ -1518,6 +1519,31 @@ aws --endpoint-url http://127.0.0.1:8001 s3api put-bucket-lifecycle-configuratio
 
 ---
 
+## Snapshots
+
+In Durable mode a bucket's [snapshots](REST_API.md#snapshots-and-clones) can be read over S3. Name the snapshot
+(its name or `snp_` identifier) in the `x-pepperx-snapshot` header, or in the `snapshot` query parameter for
+clients that cannot add headers; the header wins when both are given.
+
+```bash
+curl 'http://127.0.0.1:8001/reports/2026/a.txt?snapshot=before-migration'
+curl -H 'x-pepperx-snapshot: before-migration' 'http://127.0.0.1:8001/reports?list-type=2&prefix=2026/'
+```
+
+- `GetObject` and `HeadObject` return the object as the snapshot holds it, with the same headers, ranges,
+  conditional reads, and structured-value envelopes as a live read. `versionId` reads a version the snapshot
+  holds; a version that is a delete marker is `405 MethodNotAllowed` with `x-amz-delete-marker: true`.
+- `ListObjects` and `ListObjectsV2` list the snapshot's current objects, with prefix, delimiter, and paging as in
+  [Listing](#listing).
+- Each of these responses carries `x-pepperx-snapshot` with the snapshot's identifier.
+- `HeadBucket` answers as usual. Every other operation that names a snapshot is `405 MethodNotAllowed`: a
+  snapshot is read-only.
+- An unknown snapshot is `404 NoSuchKey` and a snapshot that is not ready is `403 InvalidObjectState`, each with
+  PepperX's message. On a node without a metadata database a request that names a snapshot is
+  `501 NotImplemented`.
+
+---
+
 ## What is not implemented
 
 PepperX leaves out the parts of S3 that have no meaning on it, or that another part of PepperX already does better.
@@ -1628,6 +1654,9 @@ gets the status without a body, as every `HEAD` error does. Warden adds a few of
 | `ListBuckets` with a bad `max-buckets`, a `continuation-token` the controller did not issue, or a `bucket-region` other than `S3.Region` | `InvalidArgument` | 400 |
 | Container not found | `NoSuchBucket` | 404 |
 | Object not found or expired (except `DeleteObject`, which answers `204` for a missing key) | `NoSuchKey` | 404 |
+| A [snapshot](#snapshots) that does not exist | `NoSuchKey` | 404 |
+| A [snapshot](#snapshots) that is not ready | `InvalidObjectState` | 403 |
+| A write or any operation other than `GetObject`, `HeadObject`, `ListObjects`, `ListObjectsV2`, or `HeadBucket` that names a [snapshot](#snapshots) | `MethodNotAllowed` | 405 |
 | Bucket already exists | `BucketAlreadyExists` | 409 |
 | Bucket not empty | `BucketNotEmpty` | 409 |
 | Payload over `Storage.MaxObjectBytes`, or envelope over `Storage.MaxStructuredWriteBytes` ([Limits](#limits)) | `EntityTooLarge` | 400 |

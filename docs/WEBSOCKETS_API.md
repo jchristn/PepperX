@@ -3,7 +3,7 @@
 REST-equivalent operations over a single persistent connection. It exists for clients that issue
 many small operations and would otherwise pay connection setup on each one, and for clients that want
 several requests in flight at once without a connection pool. It also carries the data-type command
-interface, backups, the Memory-mode report, and pushed change notifications.
+interface, backups, snapshot reads, the Memory-mode report, and pushed change notifications.
 
 This document describes PepperX 0.5.0, which is alpha software.
 
@@ -37,6 +37,7 @@ list is empty by default. See
 - [Commands and transactions](#commands-and-transactions)
 - [Object expiry](#object-expiry)
 - [Backups](#backups)
+- [Snapshots](#snapshots)
 - [Versioning](#versioning)
 - [Memory mode](#memory-mode)
 - [Analytics](#analytics)
@@ -80,6 +81,7 @@ envelopes.
 | `Key` | string | Object key (or backup id for the `Backup*` operations), when the operation needs one |
 | `KeyBase64` | string | The key bytes in base64 (standard or URL-safe alphabet), in place of `Key`, for a key that is not valid UTF-8. With `Key` as well, both must name the same bytes |
 | `VersionId` | string | An object version for `ObjectRead`, `ObjectReadMetadata`, `ObjectUpdateMetadata`, `ObjectDelete`, and `ObjectVersionRestore`: a version ID from a listing or a write, or `null` (the string) for the null version. Absent addresses the current version. See [versioning](#versioning) |
+| `Snapshot` | string | A snapshot name or identifier (`snp_...`) for `SnapshotRead`, `SnapshotObjectList`, and `SnapshotObjectRead`. See [snapshots](#snapshots) |
 | `Body` | object | Operation-specific payload |
 
 ### Binary keys and the empty key
@@ -183,6 +185,11 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `BackupRead` | | backup id | | `GET /v1.0/backups/{id}` |
 | `BackupDelete` | | backup id | | `DELETE /v1.0/backups/{id}` |
 | `BackupRestore` | | backup id | `{ TargetContainer, SourceContainer, ClearTarget }` | `POST /v1.0/backups/{id}/restore` |
+| `SnapshotCreate` | yes | | `{ Name, Description, RetentionDays, ExpiresUtc }` | `POST /v1.0/containers/{c}/snapshots` |
+| `SnapshotList` | optional | | `{ MaxResults, ContinuationToken, Skip, Kind }`; without `Container`, every container's snapshots | `GET /v1.0/containers/{c}/snapshots`, `GET /v1.0/snapshots` |
+| `SnapshotRead` | yes | | (the envelope's `Snapshot`) | `GET /v1.0/containers/{c}/snapshots/{s}` |
+| `SnapshotObjectList` | yes | | `{ MaxResults, ContinuationToken, Skip, Prefix, IncludeVersions }` (and the envelope's `Snapshot`) | `GET .../snapshots/{s}/objects` |
+| `SnapshotObjectRead` | yes | yes | `{ Offset, Count }` for structured values; the envelope's `Snapshot` and `VersionId` | `GET .../snapshots/{s}/object` |
 | `AdminStats` | | | | `GET /v1.0/admin/stats` |
 | `AdminNodes` | | | | `GET /v1.0/admin/nodes` |
 | `Memory` | | | | `GET /v1.0/admin/memory` |
@@ -442,6 +449,56 @@ A backup record carries `Id`, `Name`, `Scope`, `ContainerId`, `ContainerName`, `
 unknown id fails with `404 NotFound`. A Memory-mode controller refuses every backup operation with `409
 NotSupportedInMode`. `Body.IncludeVersions: true` keeps every version and delete marker of a versioned
 container; by default a backup holds current objects only.
+
+---
+
+## Snapshots
+
+The `Snapshot*` operations are the WebSocket form of the snapshot routes in
+[`REST_API.md`](REST_API.md#snapshots-and-clones): take a snapshot, list and read snapshots, and read a
+snapshot's objects in place. Rollback, restore, clones, and schedules are REST only. The container travels in
+`Container` and the snapshot's name or `snp_` identifier in `Snapshot`.
+
+```json
+{ "RequestId": "s1", "Operation": "SnapshotCreate", "Container": "reports", "Body": { "Name": "before-migration", "RetentionDays": 7 } }
+{ "RequestId": "s2", "Operation": "SnapshotObjectList", "Container": "reports", "Snapshot": "before-migration", "Body": { "Prefix": "2026/", "MaxResults": 100 } }
+{ "RequestId": "s3", "Operation": "SnapshotObjectRead", "Container": "reports", "Snapshot": "before-migration", "Key": "2026/a.txt" }
+```
+
+| Operation | Result |
+|---|---|
+| `SnapshotCreate` | The ready snapshot (`StatusCode` `201`). The operation returns once the capture finishes |
+| `SnapshotList` | One page of snapshots, newest first: of `Container` (including those of a deleted container that had the name), or of every container when `Container` is absent. `MaxResults` is clamped to 1 to 1000 (default 100); `Kind` is `Manual`, `Scheduled`, `Implicit`, or `Safety` |
+| `SnapshotRead` | The snapshot record |
+| `SnapshotObjectList` | One page of object records in key order. `IncludeVersions: true` lists noncurrent versions and delete markers too. Objects whose expiry has passed are left out |
+| `SnapshotObjectRead` | The object as the snapshot holds it, in the same shape as `ObjectRead`: a string's metadata in `Result` (`Key`, `SnapshotId`, `SizeBytes`, `Sha256`, `ContentType`, `ExpiresUtc`, `ValueType`, `Version`, `VersionId`) and its bytes in the response's `DataBase64`; a structured value's envelope, paged by `Body.Offset` and `Body.Count`. The envelope's `VersionId` reads one version |
+
+```json
+{
+  "RequestId": "s3",
+  "Type": "Response",
+  "Success": true,
+  "StatusCode": 200,
+  "Result": {
+    "Key": "2026/a.txt",
+    "SnapshotId": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+    "SizeBytes": 5,
+    "Sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+    "ContentType": "text/plain",
+    "ExpiresUtc": null,
+    "ValueType": "String",
+    "Version": 3,
+    "VersionId": "null"
+  },
+  "DataBase64": "aGVsbG8="
+}
+```
+
+The snapshot record and the object records are the ones the REST routes return. A missing `Snapshot` is
+`400 BadRequest`; an unknown snapshot `404 SnapshotNotFound`; a snapshot that is not ready
+`409 SnapshotNotReady`; a key the snapshot does not hold `404 NotFound`; a `VersionId` that names a delete marker
+`405 MethodNotAllowed`. A controller without a metadata database refuses every snapshot operation with
+`409 NotSupportedInMode`.
 
 ---
 

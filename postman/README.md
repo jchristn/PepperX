@@ -1,6 +1,6 @@
 # Postman collection
 
-512 requests covering the PepperX REST API (370, in the **REST** folder) and its S3 surface (142, in
+549 requests covering the PepperX REST API (407, in the **REST** folder) and its S3 surface (142, in
 **S3**), grouped by concern.
 Every request has `pm.test` assertions, so the whole collection runs clean in
 [Newman](https://github.com/postmanlabs/newman), and every request carries a description of the
@@ -22,7 +22,7 @@ behavior it shows: why object keys are a query parameter, why deletes wait, why 
 | Variable | Default | Notes |
 |---|---|---|
 | `baseUrl` | `http://127.0.0.1:8000` | REST endpoint of the controller under test (Durable or Memory mode) |
-| `memoryBaseUrl` | `http://127.0.0.1:8100` | REST endpoint of a Memory-mode controller (`docker/compose.memory.yaml` publishes it on 8100). Used by the **Memory mode** folder and the backup refusal. Empty: use `baseUrl` when it is a Memory controller, otherwise skip those requests. |
+| `memoryBaseUrl` | `http://127.0.0.1:8100` | REST endpoint of a Memory-mode controller (`docker/compose.memory.yaml` publishes it on 8100). Used by the **Memory mode** folder and the backup and snapshot refusals. Empty: use `baseUrl` when it is a Memory controller, otherwise skip those requests. |
 | `s3BaseUrl` | `http://127.0.0.1:8001` | S3 endpoint of the controller under test |
 | `s3AccessKey`, `s3SecretKey`, `s3Region` | `pepperx`, `pepperx`, `us-west-1` | The controller's `S3.StaticAccessKey`, `S3.StaticSecretKey`, and `S3.Region` defaults, in the collection and the environment. Any pair works while `S3.AllowAnonymous` is `true` (the default); with `false` the controller verifies every signature (header, presigned URL, and POST policy), so they must match its static credentials |
 | `s3AllowAnonymous`, `s3BaseDomain`, `s3CorsOrigin` | *(captured)* | Captured by **S3 > Buckets > Read the node's S3 settings** from `GET /v1.0/admin/settings`: `S3.AllowAnonymous`, the first `S3.BaseDomains` entry, and an origin `S3.CorsOrigins` allows. Requests whose answer depends on them read them, and the virtual-hosted and preflight requests skip themselves when the controller has no base domain or no CORS origin. Do not set them in an environment: an environment value hides the captured one |
@@ -33,20 +33,22 @@ behavior it shows: why object keys are a query parameter, why deletes wait, why 
 | `allowRestart` | `false` | `true` lets **Memory mode > Restart with confirmation** end the Memory controller process |
 | `allowStorageChanges` | `false` | `true` runs the **Storage** requests that drain, undrain, and retire a storage node or volume, or execute a rebalance plan. Use a test cluster |
 | `allowOrphanPurge` | `false` | `true` runs **Storage > Orphan shards > Purge orphan shards**, which deletes files for good |
+| `schedule` | `postman-nightly` | Snapshot schedule name used by the **Snapshots** folder |
 | `requestId` | *(captured)* | A request-history record id, captured by **Request history > List requests** |
 | `analyticsFrom`, `analyticsTo`, `analyticsMonthAgo` | *(set)* | Window bounds the Analytics custom-window and too-many-points requests set before they run |
 | `analyticsCaptureKeys` | *(captured)* | `Analytics.CaptureKeys`, captured by **Analytics > Catalog** for the top-keys check |
 | `analyticsCapacityGauge` | *(set)* | `MemoryUsedBytes` or `DatabaseBytes`, set from `serverMode` by **Analytics > Gauges: capacity** |
 
 Upload ids (`partsUploadId` for the two-part upload), part ETags, the conditional-write ETag (`s3CasEtag`),
-the `ListBuckets` continuation token (`s3BucketsToken`), backup ids, key versions, object version IDs (`versionId1`, `versionId2`,
+the `ListBuckets` continuation token (`s3BucketsToken`), backup ids, snapshot names, ids, and tokens (`snapshot`,
+`snapshotId`, `snapshotToken`, `safetySnapshotId`, `snapshotObjectKey`), key versions, object version IDs (`versionId1`, `versionId2`,
 `deleteMarkerVersionId`, `restoredVersionId`), and sketch envelopes are captured into collection
 variables by the requests that produce them, so nothing needs pasting by hand.
 
 ## Folders
 
 **REST** runs in this order: Health, Containers, Objects, Search, Data types, Redis 8 types and
-search, Backups, Admin, Storage, Request history, Analytics, Multipart, Binary and empty keys, Versioning,
+search, Backups, Snapshots, Admin, Storage, Request history, Analytics, Multipart, Binary and empty keys, Versioning,
 Memory mode, Cleanup. The destructive deletes live in **Cleanup** at the end (which also empties the container
 with `FLUSHDB` through the command interface), so running straight through does not delete what
 later folders depend on.
@@ -70,6 +72,13 @@ later folders depend on.
 - **Backups**: create (sync and async), list, read, restore into a new container, delete, and the
   `409 NotSupportedInMode` refusal on a Memory controller. On a Memory `baseUrl` the requests that need a
   backup id are skipped.
+- **Snapshots**: take two snapshots of `{{container}}`, page through them with `maxResults=1` by token and by
+  `skip`, filter by `kind`, show `maxResults=1001` refused with `400`, list every container's snapshots with
+  `container` and `containers`, list and read the snapshot's objects (with `x-pepperx-snapshot`), read the
+  space split, roll back (taking a safety snapshot), restore a key into `{{container}}-snaprestore`, clone the
+  snapshot (`Wait`) and the live container, read clone status and lineage, put, list, read, and delete a
+  schedule, delete what it made, and show the `409 NotSupportedInMode` refusal on a Memory controller. On a
+  Memory `baseUrl` the requests after the first are skipped.
 - **Binary and empty keys**: a key that is not valid UTF-8 through the command interface
   (`KeyBase64` in the body, `?keyBase64=`, a `KEYS` reply with `"ReplyEncoding": "Base64"`), `Key`
   and `KeyBase64` naming different bytes and invalid base64 refused with `400` (the same bytes in both

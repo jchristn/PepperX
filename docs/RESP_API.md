@@ -189,6 +189,38 @@ await db.ExecuteAsync("PEPPERX.SELECT", "images");
 await db.StringSetAsync("thumb:1", "...");
 ```
 
+### Reading a snapshot (`PEPPERX.SNAPSHOT.SELECT`)
+
+In Durable mode a connection can read a [snapshot](REST_API.md#snapshots-and-clones) of a container in place of
+its live data:
+
+```
+127.0.0.1:6379> PEPPERX.SNAPSHOT.SELECT reports before-migration
+OK
+127.0.0.1:6379> GET report:1
+"as it was"
+127.0.0.1:6379> SET report:1 "new"
+(error) READONLY You can't write against a read only snapshot. Use PEPPERX.SNAPSHOT.SELECT NONE to return to live data.
+127.0.0.1:6379> PEPPERX.SNAPSHOT.SELECT NONE
+OK
+```
+
+- `PEPPERX.SNAPSHOT.SELECT <container> <snapshot>` takes the container's name and the snapshot's name or `snp_`
+  identifier. The snapshot must be `Ready`. On any failure the reply is `ERR` followed by the server's message
+  (for example an unknown snapshot), and the connection keeps what it had selected.
+- Every read command answers as it would on live data, from the snapshot. `SCAN`, `KEYS`, `DBSIZE`, and
+  `RANDOMKEY` are answered from the snapshot's objects. Other container-wide commands answer
+  `ERR <command> is not available in a snapshot session`, and commands that reach other databases are refused.
+- Every write answers `READONLY You can't write against a read only snapshot. Use PEPPERX.SNAPSHOT.SELECT NONE to
+  return to live data.` Scripts, `MULTI`, and `WATCH` are refused with `ERR ... is not available in a snapshot
+  session`. Inside a transaction the command itself answers `ERR PEPPERX.SNAPSHOT.SELECT is not allowed in a
+  transaction`.
+- `PEPPERX.SNAPSHOT.SELECT NONE`, `SELECT`, `PEPPERX.SELECT`, and `RESET` return the connection to live data.
+  After `NONE` it is back on the container it had selected before.
+- On a node without a metadata database the reply is `ERR snapshots are not available on this node`.
+- `COMMAND INFO`, `COMMAND DOCS`, and `COMMAND LIST` list it as `pepperx.snapshot.select` (arity -2, flags
+  `loading`, `stale`, `noscript`, ACL categories `@connection` and `@read`). Redis does not have this command.
+
 ### Rules for the scripts of a connection (`PEPPERX.SCRIPTCONTEXT`)
 
 A proxy that authorizes commands, such as PepperX.Warden, sees `EVAL` but not the commands that the script calls. With

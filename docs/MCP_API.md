@@ -23,6 +23,7 @@ Two transports, both serving the same 37 tools:
 - [Structured values](#structured-values)
 - [Commands and transactions](#commands-and-transactions)
 - [Backups](#backups)
+- [Snapshots](#snapshots-1)
 - [Versioning](#versioning)
 - [Memory mode](#memory-mode)
 - [Analytics](#analytics)
@@ -298,6 +299,16 @@ name, or a value with a control character, is a tool error with the message only
 | `pepperx_backup_delete` | `backupId` | Extents only this backup kept are reclaimed |
 | `pepperx_backup_restore` | `backupId` | `targetContainer`, `sourceContainer`, `clearTarget` |
 
+### Snapshots
+
+| Tool | Required | Notes |
+|---|---|---|
+| `pepperx_snapshot_create` | `container` | `name` (1 to 128 letters, digits, `.`, `_`, or `-`, unique in the container; default `snap-<time>`), `description`, `retentionDays`, `expiresUtc` (ISO 8601; not with `retentionDays`). Returns the ready snapshot |
+| `pepperx_snapshot_list` | | `container` (only that container's snapshots, including a deleted container's; omit for every container), `kind` (`Manual`, `Scheduled`, `Implicit`, `Safety`), `maxResults` (1 to 1000, default 100; outside that range is a tool error), `continuationToken`. Newest first |
+| `pepperx_snapshot_read` | `container`, `snapshot` | State, instant (`AsOfUtc`), object and version counts, expiry, and exclusive bytes |
+| `pepperx_snapshot_objects` | `container`, `snapshot` | `prefix`, `includeVersions` (noncurrent versions and delete markers too; default `false`), `maxResults` (1 to 1000, default 100), `continuationToken`. Key order |
+| `pepperx_snapshot_object_read` | `container`, `snapshot` | `key` or `keyBase64` (one is needed), `versionId`, `offset` and `count` (structured values) |
+
 ### Memory mode
 
 | Tool | Required | Notes |
@@ -484,6 +495,31 @@ backup holds and what restoring does.
   Registered, Containers, Warnings, DurationMs }`.
 
 A Memory-mode controller refuses every backup tool with a `NotSupportedInMode` error.
+
+---
+
+## Snapshots
+
+The snapshot tools take a snapshot of a container, list and read snapshots, and read a snapshot's objects in
+place. They are the MCP form of part of the REST [snapshot routes](REST_API.md#snapshots-and-clones); rollback,
+restore, clones, and schedules are REST operations. `snapshot` is a snapshot's name or its `snp_` identifier,
+under the container it was taken of.
+
+- `pepperx_snapshot_create` waits for the capture and returns the snapshot record: `Id`, `ContainerId`,
+  `ContainerName`, `Name`, `Description`, `State` (`Capturing`, `Ready`, `Failed`, `Deleting`), `Kind`,
+  `NodeId`, `AsOfUtc`, `CompletedUtc`, `ExpiresUtc`, `ObjectCount`, `VersionCount`, `TotalBytes`,
+  `ExclusiveBytes`, `ExclusiveBytesUtc`, `ScheduleId`, `CaptureStallMs`, `Error`, `CreatedUtc`, and
+  `LastUpdateUtc`. With neither `retentionDays` nor `expiresUtc` it is kept until deleted.
+- `pepperx_snapshot_objects` returns a page of object records (`Key`, `SizeBytes`, `ValueType`, `Labels`,
+  `Tags`, `ExpiresUtc`, `Version`, `VersionId`, `State`, `IsDeleteMarker`, and the rest of the record the REST
+  listing returns). Objects whose expiry has passed are left out.
+- `pepperx_snapshot_object_read` returns, for a string, `{ Key, SnapshotId, SizeBytes, Sha256, ContentType,
+  ValueType, Version, VersionId, DataBase64 }`; a string larger than `Mcp.MaxInlineBytes` is a tool error (read
+  it over REST). A structured value comes back as its envelope, as for `pepperx_object_read`. A `versionId` that
+  names a delete marker is a tool error.
+
+An unknown snapshot fails with `SnapshotNotFound`, one that is not ready with `SnapshotNotReady`. A controller
+without a metadata database refuses every snapshot tool with a `NotSupportedInMode` error.
 
 ---
 
