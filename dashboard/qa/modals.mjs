@@ -110,6 +110,13 @@ const orders = [];
 // have a ready snapshot to open on. A node without snapshots answers 409 and the row dialogs are skipped.
 const SNAPSHOT_NAME = `qa-snap-${Date.now()}`;
 async function takeQaSnapshot() {
+  // A run that stopped early leaves its qa-snap- snapshot behind; take it away first.
+  const listed = await fetch(`${ENDPOINT}/v1.0/containers/${encodeURIComponent(CONTAINER)}/snapshots?maxResults=1000`).catch(() => null);
+  if (listed?.ok) {
+    for (const old of (await listed.json()).Objects ?? []) {
+      if (old.Name?.startsWith('qa-snap-')) await fetch(`${ENDPOINT}/v1.0/snapshots/${encodeURIComponent(old.Id)}`, { method: 'DELETE' });
+    }
+  }
   const response = await fetch(`${ENDPOINT}/v1.0/containers/${encodeURIComponent(CONTAINER)}/snapshots`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -287,7 +294,7 @@ for (const theme of ['light', 'dark']) {
 
   // Restart confirmation.
   await page.goto(`${BASE}/node/settings`, { waitUntil: 'networkidle' });
-  const restart = page.getByRole('button', { name: 'Restart node' });
+  const restart = page.getByRole('button', { name: 'Restart controller' });
   orders.push([
     `${theme} restart`,
     await checkDialog(page, `${theme}/restart`, () => restart.click(), { trigger: restart, screenshot: `${OUT}/${PREFIX}${theme}-restart.png` }),
