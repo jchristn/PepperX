@@ -137,6 +137,25 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// A clone is still copying from the snapshot, so the snapshot cannot be deleted until the copy finishes (409).
         /// </summary>
-        CloneInProgress
+        CloneInProgress,
+
+        /// <summary>
+        /// A clone asked to wait (<c>Wait</c> true) ended Failed (409). The error's context holds the clone record under
+        /// <c>Clone</c>; the partly filled container is left in place, so delete it and clone again.
+        /// </summary>
+        CloneFailed,
+
+        /// <summary>
+        /// Writers to the container did not pause within <c>Snapshots.MaxCaptureStallMs</c> in any of
+        /// <c>Snapshots.CaptureAttempts</c> attempts, so no snapshot was taken (503, with <c>Retry-After</c>). Retrying can
+        /// succeed; so can raising the setting.
+        /// </summary>
+        CaptureTimeout,
+
+        /// <summary>
+        /// A live node of the cluster runs an older PepperX that cannot take part in the operation (409). Upgrade every node,
+        /// then retry.
+        /// </summary>
+        ClusterUpgradeRequired
     }
 }

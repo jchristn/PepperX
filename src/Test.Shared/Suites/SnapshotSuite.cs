@@ -155,6 +155,10 @@ namespace Test.Shared.Suites
                 await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "dup" }, ct);
                 PepperXException dup = await CatchAsync(() => rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "dup" }, ct), "duplicate refused");
                 Check.Equal(409, dup.StatusCode, "409");
+                Check.True(dup.Message.Contains("delete it or choose another name", StringComparison.Ordinal), "the reason says what to do: " + dup.Message);
+                Snapshot forever = await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "forever", RetentionDays = 0 }, ct);
+                Check.True(forever.ExpiresUtc == null, "RetentionDays 0 keeps it until deleted");
+                await rig.Snapshots.DeleteAsync(c.Name, "forever", ct);
                 PepperXException bad = await CatchAsync(() => rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "has space" }, ct), "bad name refused");
                 Check.Equal(400, bad.StatusCode, "400");
                 PepperXException past = await CatchAsync(() => rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { ExpiresUtc = DateTime.UtcNow.AddMinutes(-1) }, ct), "past expiry refused");
@@ -196,8 +200,9 @@ namespace Test.Shared.Suites
                             }
                             System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
                             PepperXException failed = await CatchAsync(() => rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "blocked" }, ct), "capture gives up");
-                            Check.Equal(409, failed.StatusCode, "409");
-                            Check.True(failed.Message.Contains("MaxCaptureStallMs"), "says which limit: " + failed.Message);
+                            Check.Equal(503, failed.StatusCode, "503");
+                            Check.Equal(ApiErrorEnum.CaptureTimeout, failed.ErrorType, "CaptureTimeout, not the generic Conflict");
+                            Check.True(failed.Message.Contains("did not pause within Snapshots.MaxCaptureStallMs", StringComparison.Ordinal) && failed.Message.Contains("after 2 attempt(s); try again, or raise Snapshots.MaxCaptureStallMs.", StringComparison.Ordinal), "says which limit and what to do: " + failed.Message);
                             Check.True(sw.ElapsedMilliseconds < 3000, "gave up promptly (" + sw.ElapsedMilliseconds + " ms)");
 
                             // Other writers were never held up behind the waiting capture for long.
@@ -212,8 +217,11 @@ namespace Test.Shared.Suites
                     Check.Equal(SnapshotStateEnum.Failed, record.State, "recorded as failed");
                     Check.Equal(0L, await rig.Snapshots_CountEntriesAsync(record.Id, ct), "a failed capture holds nothing");
 
-                    Snapshot ok = await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "after" }, ct);
+                    // A retry with the failed capture's name takes the name: the Failed snapshot is deleted.
+                    Snapshot ok = await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "blocked" }, ct);
                     Check.True(ok.CaptureStallMs < 100, "stall within the bound once writers finish (" + ok.CaptureStallMs + " ms)");
+                    Check.True(ok.Id != record.Id && ok.State == SnapshotStateEnum.Ready, "a new, ready snapshot has the name");
+                    Check.True(await rig.Stack.Db.Snapshots!.ReadAsync(record.Id, ct) == null, "the failed snapshot was deleted");
                 }
                 finally
                 {
@@ -342,7 +350,7 @@ namespace Test.Shared.Suites
                 Check.True(listed.Objects.Any(s => s.Id == snap.Id), "in the node-wide list");
 
                 string target = DbTest.NewContainerName();
-                SnapshotRestoreResult restored = await rig.Snapshots.RestoreAsync(c.Name, "last", new SnapshotRestoreRequest { TargetContainer = target }, ct);
+                SnapshotRestoreResult restored = await rig.Snapshots.RestoreAsync(c.Name, "last", new SnapshotRestoreRequest { TargetContainer = target, All = true }, ct);
                 Check.Equal(1L, restored.KeysRestored, "restored into a new container");
                 Check.Equal("survivor", await ReadTextAsync(rig, target, "k", ct), "readable live");
             });
@@ -363,7 +371,7 @@ namespace Test.Shared.Suites
                 EnumerationResult<BackupObjectRecord> small = await rig.Snapshots.ListObjectsAsync(c.Name, snap.Id, new SnapshotObjectListRequest { MaxResults = 1 }, ct);
                 Check.Equal(1, small.Objects.Count, "a page of one is full");
                 await Check.ThrowsAsync<ObjectNotFoundException>(() => rig.Snapshots.ReadObjectAsync(c.Name, snap.Id, "brief", null, ct), "expired object not readable");
-                SnapshotRestoreResult restored = await rig.Snapshots.RestoreAsync(c.Name, snap.Id, new SnapshotRestoreRequest { TargetContainer = DbTest.NewContainerName() }, ct);
+                SnapshotRestoreResult restored = await rig.Snapshots.RestoreAsync(c.Name, snap.Id, new SnapshotRestoreRequest { TargetContainer = DbTest.NewContainerName(), All = true }, ct);
                 Check.Equal(1L, restored.KeysRestored, "one restored");
                 Check.Equal(1L, restored.ExpiredSkipped, "expired skipped");
             });
@@ -415,6 +423,7 @@ namespace Test.Shared.Suites
                 Check.Equal(1L, result.KeysDeleted, "c deleted");
                 Check.Equal(1L, result.KeysUnchanged, "same left alone");
                 Check.Equal(0L, result.Failed, "no failures");
+                Check.True(result.Succeeded, "Succeeded");
                 Check.Equal("a1", await ReadTextAsync(rig, c.Name, "a", ct), "a as of the snapshot");
                 Check.Equal("b1", await ReadTextAsync(rig, c.Name, "b", ct), "b back");
                 Check.True(await ReadTextAsync(rig, c.Name, "c", ct) == null, "c gone");
@@ -459,6 +468,15 @@ namespace Test.Shared.Suites
                 Check.Equal(2L, prefix.KeysRestored, "two under the prefix");
                 Check.Equal("B", await ReadTextAsync(rig, other, "dir/b", ct), "copied into another container");
                 Check.True(await ReadTextAsync(rig, other, "top", ct) == null, "outside the prefix not copied");
+                Check.True(prefix.Succeeded, "Succeeded when nothing failed");
+
+                string untouched = DbTest.NewContainerName();
+                PepperXException none = await CatchAsync(() => rig.Snapshots.RestoreAsync(c.Name, snap.Id, new SnapshotRestoreRequest { TargetContainer = untouched }, ct), "a restore that names nothing is refused");
+                Check.Equal(400, none.StatusCode, "400");
+                Check.True(none.Message.Contains("set All to restore every object", StringComparison.Ordinal) && none.Message.Contains("roll back instead", StringComparison.Ordinal), "the reason says what to do: " + none.Message);
+                Check.True(await rig.Stack.Db.Containers.ReadByNameAsync(untouched, ct) == null, "the refused restore made no container");
+                SnapshotRestoreResult all = await rig.Snapshots.RestoreAsync(c.Name, snap.Id, new SnapshotRestoreRequest { TargetContainer = untouched, All = true }, ct);
+                Check.Equal(3L, all.KeysRestored, "All restores every object");
             });
         }
 
@@ -724,9 +742,14 @@ namespace Test.Shared.Suites
                 Check.Equal(HttpStatusCode.Conflict, (await client.PostAsync("/v1.0/containers/" + name + "/snapshots/base/clone", Json("{\"Name\":\"" + second + "\"}"), ct)).StatusCode, "existing name refused");
 
                 HttpResponseMessage put = await client.PutAsync("/v1.0/containers/" + name + "/snapshot-schedules/nightly", Json("{\"Cron\":\"0 2 * * *\",\"KeepDaily\":7}"), ct);
-                Check.Equal(HttpStatusCode.OK, put.StatusCode, "schedule saved: " + await put.Content.ReadAsStringAsync(ct));
+                Check.Equal(HttpStatusCode.Created, put.StatusCode, "schedule created: " + await put.Content.ReadAsStringAsync(ct));
                 JsonNode schedule = JsonNode.Parse(await put.Content.ReadAsStringAsync(ct))!;
                 Check.Equal("nightly", (string)schedule["Name"]!, "named by the path");
+                HttpResponseMessage replaced = await client.PutAsync("/v1.0/containers/" + name + "/snapshot-schedules/nightly", Json("{\"Cron\":\"0 3 * * *\",\"KeepDaily\":7}"), ct);
+                Check.Equal(HttpStatusCode.OK, replaced.StatusCode, "schedule replaced: 200");
+                HttpResponseMessage zero = await client.PutAsync("/v1.0/containers/" + name + "/snapshot-schedules/zero", Json("{\"Cron\":\"0 2 * * *\",\"KeepLast\":0}"), ct);
+                Check.Equal(HttpStatusCode.BadRequest, zero.StatusCode, "a keep rule of 0 is refused");
+                Check.True((await zero.Content.ReadAsStringAsync(ct)).Contains("KeepLast takes 1 to 10000; leave it out to keep every snapshot.", StringComparison.Ordinal), "the reason says to leave it out");
                 Check.Equal(1, JsonNode.Parse(await client.GetStringAsync("/v1.0/containers/" + name + "/snapshot-schedules", ct))!["Objects"]!.AsArray().Count, "listed");
                 Check.Equal(HttpStatusCode.BadRequest, (await client.PutAsync("/v1.0/containers/" + name + "/snapshot-schedules/bad", Json("{\"Cron\":\"nope\"}"), ct)).StatusCode, "bad cron 400");
                 Check.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/v1.0/containers/" + name + "/snapshot-schedules/nightly", ct)).StatusCode, "deleted");
@@ -1001,6 +1024,7 @@ namespace Test.Shared.Suites
                         string body = await refused.Content.ReadAsStringAsync(ct);
                         Check.Equal(HttpStatusCode.Conflict, refused.StatusCode, "a live older peer blocks: " + body);
                         Check.True(body.Contains(peer, StringComparison.Ordinal) && body.Contains("0.5.0", StringComparison.Ordinal), "the reason names the peer and its version: " + body);
+                        Check.True(body.Contains("\"ClusterUpgradeRequired\"", StringComparison.Ordinal), "ClusterUpgradeRequired, not the generic Conflict: " + body);
                         HttpResponseMessage clone = await server.Client.PostAsync("/v1.0/containers/" + name + "/clone", Json("{\"Name\":\"" + DbTest.NewContainerName() + "\"}"), ct);
                         Check.Equal(HttpStatusCode.Conflict, clone.StatusCode, "a clone of live data needs a snapshot too");
                     }
@@ -1093,7 +1117,25 @@ namespace Test.Shared.Suites
                 HttpResponseMessage missing = await client.GetAsync("/v1.0/containers/" + name + "/snapshots/nope", ct);
                 Check.Equal(HttpStatusCode.NotFound, missing.StatusCode, "unknown snapshot");
                 Check.True((await missing.Content.ReadAsStringAsync(ct)).Contains("SnapshotNotFound", StringComparison.Ordinal), "error code");
-                Check.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/v1.0/snapshots/snp_missing", ct)).StatusCode, "unknown id");
+                HttpResponseMessage unknownId = await client.GetAsync("/v1.0/snapshots/snp_missing", ct);
+                string unknownIdBody = await unknownId.Content.ReadAsStringAsync(ct);
+                Check.Equal(HttpStatusCode.NotFound, unknownId.StatusCode, "unknown id");
+                Check.True(unknownIdBody.Contains("No snapshot has identifier 'snp_missing'; list snapshots with GET /v1.0/snapshots.", StringComparison.Ordinal), "a sentence about the identifier: " + unknownIdBody);
+                HttpResponseMessage bigPage = await client.GetAsync("/v1.0/containers/" + name + "/snapshots?maxResults=0", ct);
+                Check.True((await bigPage.Content.ReadAsStringAsync(ct)).Contains("1 or more (more than 1000 is read as 1000)", StringComparison.Ordinal), "the paging reason");
+                Check.Equal(HttpStatusCode.OK, (await client.GetAsync("/v1.0/containers/" + name + "/snapshots?maxResults=99999999999", ct)).StatusCode, "a huge page size is read as 1000");
+                await client.PutAsync("/v1.0/containers/" + name + "/object?key=k", new StringContent("v"), ct);
+                Check.Equal(HttpStatusCode.Created, (await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"held\"}"), ct)).StatusCode, "snapshot");
+                HttpResponseMessage noKey = await client.GetAsync("/v1.0/containers/" + name + "/snapshots/held/object?key=absent", ct);
+                string noKeyBody = await noKey.Content.ReadAsStringAsync(ct);
+                Check.Equal(HttpStatusCode.NotFound, noKey.StatusCode, "a key the snapshot does not hold");
+                Check.True(noKeyBody.Contains("Snapshot 'held' of container '" + name + "' does not hold key 'absent' (or it has expired).", StringComparison.Ordinal), "names the snapshot, not the live container: " + noKeyBody);
+                HttpResponseMessage noSelector = await client.PostAsync("/v1.0/containers/" + name + "/snapshots/held/restore", Json("{}"), ct);
+                Check.Equal(HttpStatusCode.BadRequest, noSelector.StatusCode, "a restore needs a selector");
+                string badClone = "Bad_Name";
+                Check.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/v1.0/containers/" + name + "/clone", Json("{\"Name\":\"" + badClone + "\"}"), ct)).StatusCode, "an invalid clone name");
+                JsonNode implicitList = JsonNode.Parse(await client.GetStringAsync("/v1.0/containers/" + name + "/snapshots?kind=Implicit", ct))!;
+                Check.Equal(0, implicitList["Objects"]!.AsArray().Count, "no implicit snapshot was taken for an invalid clone name");
                 Check.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/v1.0/containers/" + name + "/snapshots?maxResults=0", ct)).StatusCode, "bad page size");
                 Check.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/v1.0/snapshots?kind=Weekly", ct)).StatusCode, "bad kind");
                 Check.Equal(HttpStatusCode.NotFound, (await client.PostAsync("/v1.0/containers/" + DbTest.NewContainerName() + "/snapshots", Json("{}"), ct)).StatusCode, "unknown container");

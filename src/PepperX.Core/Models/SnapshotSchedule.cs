@@ -40,13 +40,14 @@ namespace PepperX.Core.Models
         public string ContainerName { get; set; } = String.Empty;
 
         /// <summary>
-        /// Name, unique within the container. Snapshots it takes are named <c>{Name}-{yyyyMMddTHHmmssZ}</c>.
+        /// Name, unique within the container (at most 64 characters). Snapshots it takes are named <c>{Name}-yyyyMMdd-HHmmss</c> (UTC).
         /// </summary>
         public string Name { get; set; } = String.Empty;
 
         /// <summary>
         /// Five-field cron expression in UTC: minute, hour, day of month, month, day of week (0 or 7 is Sunday). Each field takes
-        /// <c>*</c>, a number, a range <c>a-b</c>, a list <c>a,b</c>, and a step <c>*/n</c> or <c>a-b/n</c>.
+        /// <c>*</c>, a number, a range <c>a-b</c>, a list <c>a,b</c>, and a step <c>*/n</c> or <c>a-b/n</c>. The shorthands
+        /// <c>@hourly</c>, <c>@daily</c>, <c>@weekly</c>, and <c>@monthly</c> are accepted too.
         /// </summary>
         public string Cron { get; set; } = String.Empty;
 

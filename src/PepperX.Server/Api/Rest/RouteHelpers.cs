@@ -66,6 +66,7 @@ namespace PepperX.Server.Api.Rest
                     request.Http.Response.Headers.Add(ObjectVersions.VersionIdHeader, version.VersionId);
                 }
                 if (ex is StorageUnavailableException) request.Http.Response.Headers.Add("Retry-After", "5");
+                if (ex.ErrorType == ApiErrorEnum.CaptureTimeout) request.Http.Response.Headers.Add("Retry-After", "2");
                 return new ApiErrorResponse(ex.ErrorType, MessageOf(ex), ex.StatusCode) { Context = ex.Context };
             }
             catch (NotSupportedException ex)

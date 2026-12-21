@@ -225,7 +225,7 @@ header or query parameter that an SDK can add.
 ### Snapshot reads (`x-pepperx-snapshot`, `?snapshot=`)
 
 A read can address a snapshot of the bucket's container instead of its live objects. Snapshots are taken over REST
-(`POST /v1.0/containers/{container}/snapshots`) and exist in Durable mode only.
+(`POST /v1.0/containers/{container}/snapshots`) and work in Durable and Memory modes (a Memory-mode snapshot is lost on restart).
 
 | Name | Where | Value |
 |---|---|---|
@@ -234,14 +234,14 @@ A read can address a snapshot of the bucket's container instead of its live obje
 | `x-pepperx-snapshot` | Response header | The snapshot's identifier (`snp_...`), on every answer that read the snapshot |
 
 ```bash
-curl -i "http://127.0.0.1:8001/orders/order-1001.json?snapshot=nightly-2026-12-19"
-curl -H "x-pepperx-snapshot: nightly-2026-12-19" "http://127.0.0.1:8001/orders?list-type=2&prefix=2026/"
+curl -i "http://127.0.0.1:8001/orders/order-1001.json?snapshot=nightly-20261219-020000"
+curl -H "x-pepperx-snapshot: nightly-20261219-020000" "http://127.0.0.1:8001/orders?list-type=2&prefix=2026/"
 ```
 
 ```python
 # boto3: add the header to every request of one client.
 def add_snapshot(request, **kwargs):
-    request.headers["x-pepperx-snapshot"] = "nightly-2026-12-19"
+    request.headers["x-pepperx-snapshot"] = "nightly-20261219-020000"
 s3.meta.events.register("before-sign.s3.*", add_snapshot)
 ```
 
@@ -259,7 +259,7 @@ s3.meta.events.register("before-sign.s3.*", add_snapshot)
 | `404 NoSuchKey` | The snapshot does not hold the key (it was written after the snapshot, or had expired) |
 | `404 NoSuchVersion` | The snapshot does not hold the version `versionId` names |
 | `400 InvalidArgument` | `partNumber` with a snapshot: a snapshot holds whole objects |
-| `403 InvalidObjectState`, with the message `Snapshot '<name>' is <state>; only a ready snapshot can be read or used.` | The snapshot is still being taken, or is being deleted |
+| `403 InvalidObjectState`, with the message `Snapshot '<name>' is <state>; only a ready snapshot can be read or used.` and what to do (wait for a capture; delete a failed snapshot and take another) | The snapshot is still being taken, or is being deleted |
 | `405 MethodNotAllowed` with `x-amz-delete-marker: true` | The named version in the snapshot is a delete marker |
 | `405 MethodNotAllowed` | An operation other than those above names a snapshot. A subresource PepperX does not implement is still `501` first |
 

@@ -8,7 +8,7 @@ namespace PepperX.Core.Requests
         #region Public-Members
 
         /// <summary>
-        /// Name, unique within the container (letters, digits, <c>.</c>, <c>_</c>, <c>-</c>; at most 64 characters). Required on create.
+        /// Name, unique within the container (letters, digits, <c>.</c>, <c>_</c>, <c>-</c>; at most 64 characters). The REST path supplies it, so it may be left out; when given it must match the path.
         /// </summary>
         public string? Name { get; set; } = null;
 
