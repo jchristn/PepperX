@@ -755,6 +755,7 @@ namespace PepperX.Server
                 DataTypeOpenApi.Register(api);
                 AdminOpenApi.Register(api);
                 AnalyticsOpenApi.Register(api);
+                SnapshotRoutes.RegisterOpenApi(api);
                 api.Tags.Add(new OpenApiTag { Name = "Backups", Description = "Backups and restore (Durable mode)" });
                 api.Tags.Add(new OpenApiTag { Name = "Versioning", Description = "Object versioning: container versioning state and version retention, version listings, version reads, permanent version deletes, and restore" });
             });
