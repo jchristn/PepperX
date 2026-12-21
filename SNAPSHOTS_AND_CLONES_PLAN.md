@@ -702,18 +702,26 @@ Log:
 
 ### SN12. Node dashboard
 
-Status: Not started · Depends on: SN11, SN18 · Size: M
+Status: Done on branch (SN18 UX design review still to run against it) · Depends on: SN11, SN18 · Size: M
 
-- [ ] SN12.1 Route inventory before building.
-- [ ] SN12.2 Snapshots tab per container (list, create, browse, rollback with confirmation, clone, schedules,
+- [x] SN12.1 Route inventory before building.
+- [x] SN12.2 Snapshots tab per container (list, create, browse, rollback with confirmation, clone, schedules,
       exclusive bytes); lineage view.
-- [ ] SN12.3 Six languages; responsive, accessibility, empty, loading, and error states; Playwright coverage.
+- [x] SN12.3 Six languages; responsive, accessibility, empty, loading, and error states; Playwright coverage.
 
 Acceptance: every API action is available with confirmation for destructive ones.
 
 Log:
 
 - (none yet)
+- 2026-12-20: Done on branch (e218d001, 6c4bc23d, 3051db11). Every container gets Snapshots and Lineage tabs: list,
+  take, delete, roll back (safety snapshot on by default; turning it off requires typing the container name), restore
+  (all, keys, or prefix, optional target), clone from a snapshot or live with progress polling, schedules, and snapshot
+  space. A snapshot page browses objects and versions, views or downloads values, restores selected keys. Data >
+  Snapshots lists all snapshots with the ContainerSnapshots stats. Route inventory in dashboard/src/utils/snapshots.js.
+  Six languages; 20 Vitest tests; modals, visual, and locales QA on Durable and Memory nodes. Built before SN18, so
+  SN18 reviews the as-built UI. Open: snapshot string reads ignore Range (SnapshotRoutes OpenStringAsync); the UI cannot
+  name binary keys for KeysBase64; rows lack IsLatest (the UI infers it from NoncurrentSinceUtc).
 
 ### SN13. Warden: RBAC, scoping, audit, ownership
 

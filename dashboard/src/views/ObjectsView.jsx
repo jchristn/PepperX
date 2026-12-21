@@ -33,6 +33,7 @@ import { emptyKeyGate, formatKeyRef, isEmptyKey, keyId, objectKeyOf } from '@uti
 import KeyLabel from '@components/KeyLabel.jsx';
 import Modal from '@components/Modal.jsx';
 import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
+import ContainerTabs from '@components/snapshots/ContainerTabs.jsx';
 import TableFrame from '@components/TableFrame.jsx';
 import EmptyState, { ErrorBanner } from '@components/EmptyState.jsx';
 import { ChipInput, Field, FilterActions, FilterGrid, TagEditor, cleanTags } from '@components/FilterBar.jsx';
@@ -501,6 +502,8 @@ export default function ObjectsView() {
           ) : null
         }
       />
+
+      {discrete ? null : <ContainerTabs container={container} />}
 
       <ErrorBanner error={error} onRetry={() => void load()} />
 

@@ -39,7 +39,9 @@ namespace PepperX.Core.Models
         public string ContainerName { get; set; } = String.Empty;
 
         /// <summary>
-        /// Name, unique within the container. Defaults to the identifier.
+        /// Name, unique within the container. Defaults to <c>snap-yyyyMMdd-HHmmss-fff</c> (UTC); a safety snapshot defaults to
+        /// <c>pre-rollback-yyyyMMdd-HHmmss-fff</c>, a scheduled one is <c>{schedule}-yyyyMMdd-HHmmss</c>, and an implicit one
+        /// <c>clone-{clone}-yyyyMMdd-HHmmss-fff</c>.
         /// </summary>
         public string Name { get; set; } = String.Empty;
 

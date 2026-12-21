@@ -147,7 +147,8 @@ namespace PepperX.Warden.Core.Services
         /// <param name="create">Asks the node to create the clone under a backend name, and returns its answer.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The result; on success the node's status (201 or 202) with the active container and the node's answer
-        /// in <see cref="ContainerOperationResult.Backend"/>. Never null.</returns>
+        /// in <see cref="ContainerOperationResult.Backend"/>. When the caller waited and the copy failed (the node answers 409
+        /// <c>CloneFailed</c>), a failure whose container is active, because it exists with a partial copy. Never null.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> or <paramref name="create"/> is null.</exception>
         public async Task<ContainerOperationResult> CloneAsync(RequestContext context, string name, Func<string, CancellationToken, Task<BackendResult>> create, CancellationToken token = default)
         {
@@ -408,6 +409,18 @@ namespace PepperX.Warden.Core.Services
                     return await ActivateAsync(context, created, answer, decision, token).ConfigureAwait(false);
                 }
 
+                if (create != null && IsFailedClone(answer))
+                {
+                    // The caller waited for the copy and it failed: the container exists on the node with a partial copy. It
+                    // stays the tenant's, so the tenant can read its clone record and delete it, as the node's answer says.
+                    ContainerOperationResult partial = await ActivateAsync(context, created, answer, decision, token).ConfigureAwait(false);
+                    if (!partial.IsSuccess) return partial;
+                    ContainerOperationResult copyFailed = Fail(ContainerOperationResultEnum.BackendRejected, answer.StatusCode, "CloneFailed", "The copy failed; the container holds part of the snapshot.", name, decision);
+                    copyFailed.Container = partial.Container;
+                    copyFailed.Backend = answer;
+                    return copyFailed;
+                }
+
                 if (answer.Outcome == BackendOutcomeEnum.Conflict && attempt == 0 && !CannotProtect(answer) && create == null)
                 {
                     string fresh = ContainerNameRules.NewBackendName(Namespace.Options.BackendPrefix);
@@ -522,6 +535,25 @@ namespace PepperX.Warden.Core.Services
         private static bool CannotProtect(BackendResult answer)
         {
             return answer.Outcome == BackendOutcomeEnum.Conflict && answer.Body != null && answer.Body.Contains("\"PolicyUnsatisfiable\"", StringComparison.Ordinal);
+        }
+
+        private static bool IsFailedClone(BackendResult answer)
+        {
+            if (answer.Outcome != BackendOutcomeEnum.Conflict || String.IsNullOrEmpty(answer.Body)) return false;
+            try
+            {
+                using (JsonDocument document = JsonDocument.Parse(answer.Body))
+                {
+                    return document.RootElement.ValueKind == JsonValueKind.Object
+                        && document.RootElement.TryGetProperty("Error", out JsonElement error)
+                        && error.ValueKind == JsonValueKind.String
+                        && String.Equals(error.GetString(), "CloneFailed", StringComparison.Ordinal);
+                }
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
         }
 
         private static ContainerOperationResult NoTenant()

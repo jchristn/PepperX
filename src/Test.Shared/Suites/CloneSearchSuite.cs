@@ -437,7 +437,7 @@ namespace Test.Shared.Suites
 
         private static async Task<JsonNode> RestoreIntoAsync(HttpClient client, string container, string snapshot, string target, CancellationToken ct)
         {
-            HttpResponseMessage restored = await client.PostAsync("/v1.0/containers/" + container + "/snapshots/" + snapshot + "/restore", Json("{\"TargetContainer\":\"" + target + "\"}"), ct);
+            HttpResponseMessage restored = await client.PostAsync("/v1.0/containers/" + container + "/snapshots/" + snapshot + "/restore", Json("{\"TargetContainer\":\"" + target + "\",\"All\":true}"), ct);
             string body = await restored.Content.ReadAsStringAsync(ct);
             Check.Equal(HttpStatusCode.OK, restored.StatusCode, "restore into " + target + ": " + body);
             return JsonNode.Parse(body)!;

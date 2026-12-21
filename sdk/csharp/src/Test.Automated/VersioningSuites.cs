@@ -740,14 +740,18 @@ namespace PepperX.Sdk.Test.Automated
             private readonly HttpListener _Listener = new HttpListener();
             private readonly CancellationTokenSource _Cts = new CancellationTokenSource();
             private readonly Func<JsonObject, JsonObject> _Answer;
+            private readonly Func<JsonObject, IEnumerable<JsonObject>>? _PushesAfter;
 
             internal string Url { get; }
 
             internal JsonObject? Last { get; private set; }
 
-            internal FakeWebsocketServer(Func<JsonObject, JsonObject> answer)
+            /// <param name="answer">The reply to each request.</param>
+            /// <param name="pushesAfter">Server-pushed messages (for example notifications) sent after a request's reply, or null.</param>
+            internal FakeWebsocketServer(Func<JsonObject, JsonObject> answer, Func<JsonObject, IEnumerable<JsonObject>>? pushesAfter = null)
             {
                 _Answer = answer;
+                _PushesAfter = pushesAfter;
                 TcpListener probe = new TcpListener(IPAddress.Loopback, 0);
                 probe.Start();
                 int port = ((IPEndPoint)probe.LocalEndpoint).Port;
@@ -816,6 +820,13 @@ namespace PepperX.Sdk.Test.Automated
                             Last = request;
                             byte[] payload = Encoding.UTF8.GetBytes(_Answer(request).ToJsonString());
                             await socket.SendAsync(payload, WebSocketMessageType.Text, true, _Cts.Token);
+                            if (_PushesAfter != null)
+                            {
+                                foreach (JsonObject push in _PushesAfter(request))
+                                {
+                                    await socket.SendAsync(Encoding.UTF8.GetBytes(push.ToJsonString()), WebSocketMessageType.Text, true, _Cts.Token);
+                                }
+                            }
                         }
                     }
                 }

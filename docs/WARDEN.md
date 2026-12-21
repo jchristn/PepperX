@@ -537,7 +537,8 @@ names never reach the caller), so a tenant never learns the names of clones it d
 Warden provisions it the way it provisions a container create (the same name rules, `Container:Create`, a
 `Provisioning` registry row with a fresh `wx-` backend name), then asks the controller to clone into that backend name
 and marks the row `Active` when it accepts. A clone the controller refuses (no such snapshot, or snapshots not kept in
-its mode) removes the row, is audited as `ContainerProvisionFailed`, and returns the controller's answer. `GET .../clone` reads the clone record of a container made by a clone, with the source
+its mode) removes the row, is audited as `ContainerProvisionFailed`, and returns the controller's answer. A clone that was waited
+for and whose copy failed (`409 CloneFailed`) stays the tenant's container, to read and delete. `GET .../clone` reads the clone record of a container made by a clone, with the source
 container's frontend name. `POST .../restore` with a `TargetContainer` that does not exist creates it in the tenant
 the same way.
 
@@ -564,14 +565,20 @@ other data-plane denial. Reads are in request history only.
 |---|---|---|
 | WebSockets | `SnapshotCreate` (envelope `Container`, body as the REST create) | `Snapshot:Create` |
 | WebSockets | `SnapshotList`: with `Container`, that container's snapshots; without, the tenant's snapshots, narrowed as `GET /v1.0/snapshots` is | `Snapshot:Read` |
-| WebSockets | `SnapshotRead`, `SnapshotObjectList`, `SnapshotObjectRead` (envelope field `Snapshot` names the snapshot) | `Snapshot:Read` |
+| WebSockets | `SnapshotRead`, `SnapshotObjectList`, `SnapshotObjectRead` (envelope field `Snapshot` names the snapshot), `SnapshotSpace`, `SnapshotScheduleList`, `SnapshotScheduleRead` | `Snapshot:Read` |
+| WebSockets | `SnapshotDelete` | `Snapshot:Delete` |
+| WebSockets | `SnapshotRestore` (a `TargetContainer` that does not exist is created in the tenant) | `Snapshot:Admin`, and `Container:Create` to create the target |
+| WebSockets | `CloneCreate` with the envelope's `Snapshot`; without it | `Snapshot:Read`; `Snapshot:Create`. Both need `Container:Create` for the new container |
+| WebSockets | `CloneRead`, `ContainerLineage` | `Container:Read` |
 | MCP | `pepperx_snapshot_create` | `Snapshot:Create` |
-| MCP | `pepperx_snapshot_list`, `pepperx_snapshot_read`, `pepperx_snapshot_objects`, `pepperx_snapshot_object_read` | `Snapshot:Read` |
+| MCP | `pepperx_snapshot_list`, `pepperx_snapshot_read`, `pepperx_snapshot_object_list`, `pepperx_snapshot_object_read`, `pepperx_snapshot_space`, `pepperx_snapshot_schedule_list`, `pepperx_snapshot_schedule_read` | `Snapshot:Read` |
+| MCP | `pepperx_snapshot_delete`, `pepperx_snapshot_restore`, `pepperx_clone_create`, `pepperx_clone_read`, `pepperx_container_lineage` | As the WebSocket operations of the same names |
 | S3 | `GetObject`, `HeadObject`, `ListObjects`, `ListObjectsV2` with the header `x-pepperx-snapshot` or the query parameter `?snapshot=` | `Snapshot:Read` on the bucket (request types `SnapshotGetObject` and so on) |
 | S3 | Any other operation that names a snapshot | Authorized as without the snapshot; the controller refuses it with `405` |
 | RESP | `PEPPERX.SNAPSHOT.SELECT <container> <snapshot>` | `Snapshot:Read` on the container |
 
-A WebSocket `SnapshotCreate` is audited and recorded in `snapshotownership` like the REST create. Over RESP,
+WebSocket and MCP creates, deletes, restores, and clones are audited like their REST routes. WebSocket creates and
+deletes also update `snapshotownership`; snapshots taken over MCP are recorded when their container is deleted. Warden provisions a clone's container itself, on every protocol. Over RESP,
 `PEPPERX.SNAPSHOT.SELECT` names the tenant's container (or one it deleted whose snapshots it still owns; the select never
 creates a container); after it, reads on the connection come from the snapshot, and
 each needs `Snapshot:Read` on that container. Writes answer `READONLY`; `MULTI`, `WATCH`, and scripts are refused.

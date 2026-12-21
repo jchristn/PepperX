@@ -238,11 +238,12 @@ export function StreamViewer({ envelope, show }) {
  * A string value. Text is shown as text; bytes that are not UTF-8 are shown as base64. A HyperLogLog
  * (a string starting with `HYLL`) shows its estimated cardinality from PFCOUNT instead of its bytes.
  */
-export function StringViewer({ value, show, container, objectKey }) {
+export function StringViewer({ value, show, container, objectKey, live = true }) {
   const { t } = useTranslation();
   const { client } = useApp();
   const formatters = useFormatters();
-  const hll = isHyperLogLog(value.bytes);
+  // A snapshot's copy is not the live key, so PFCOUNT would count the wrong value.
+  const hll = live && isHyperLogLog(value.bytes);
   const [cardinality, setCardinality] = useState(null);
   const [hllError, setHllError] = useState(null);
 

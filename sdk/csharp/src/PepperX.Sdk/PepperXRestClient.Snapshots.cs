@@ -11,9 +11,9 @@ namespace PepperX.Sdk
 
     /// <summary>
     /// Container snapshots and clones: take, list, read, and delete snapshots; list and read their objects; roll back,
-    /// restore, and clone; read clone progress, lineage, and snapshot space; manage snapshot schedules. Durable mode only:
-    /// a Memory-mode node answers <see cref="NotSupportedInModeException"/>. See the Snapshots section of
-    /// docs/REST_API.md.
+    /// restore, and clone; read clone progress (or wait for it with <see cref="WaitForCloneAsync"/>), lineage, and
+    /// snapshot space; manage snapshot schedules. Snapshots work in Durable and Memory modes. See the Snapshots section
+    /// of docs/REST_API.md.
     /// </summary>
     public sealed partial class PepperXRestClient
     {
@@ -28,8 +28,11 @@ namespace PepperX.Sdk
         /// <param name="token">Cancellation token.</param>
         /// <returns>The ready snapshot.</returns>
         /// <exception cref="PepperXException">The name is taken or invalid, the container keeps the most snapshots
-        /// allowed (<see cref="ApiErrorEnum.SnapshotLimitReached"/>), or snapshots are disabled.</exception>
-        /// <exception cref="NotSupportedInModeException">The node runs in Memory mode.</exception>
+        /// allowed (<see cref="ApiErrorEnum.SnapshotLimitReached"/>), snapshots are disabled
+        /// (<see cref="ApiErrorEnum.SnapshotsDisabled"/>), writers did not pause within
+        /// <c>Snapshots.MaxCaptureStallMs</c> (<see cref="ApiErrorEnum.CaptureTimeout"/>, 503: retry), or an older node
+        /// refuses it (<see cref="ApiErrorEnum.ClusterUpgradeRequired"/>).</exception>
+        /// <exception cref="NotSupportedInModeException">The node has no metadata database to keep snapshots in.</exception>
         public async Task<Snapshot> CreateSnapshotAsync(string container, SnapshotCreateRequest? request = null, CancellationToken token = default)
         {
             using (HttpRequestMessage message = new HttpRequestMessage(HttpMethod.Post, SnapshotsPath(container)) { Content = JsonBody(request ?? new SnapshotCreateRequest()) })
@@ -196,7 +199,8 @@ namespace PepperX.Sdk
         /// <param name="snapshot">Snapshot name or identifier.</param>
         /// <param name="request">Whether to take a safety snapshot, and its name; null takes one with a generated name.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>The rollback result.</returns>
+        /// <returns>The rollback result. A 200 does not mean every key was rolled back: check
+        /// <see cref="SnapshotRollbackResult.Succeeded"/> or <see cref="SnapshotRollbackResult.Failed"/>.</returns>
         /// <exception cref="PepperXException">The snapshot was taken of an earlier container with this name (400; use
         /// <see cref="RestoreSnapshotAsync"/>), does not exist (404), or is not ready (409).</exception>
         public async Task<SnapshotRollbackResult> RollbackSnapshotAsync(string container, string snapshot, SnapshotRollbackRequest? request = null, CancellationToken token = default)
@@ -208,13 +212,19 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
-        /// Restore some or all of a snapshot's current objects, into its container or into another one.
+        /// Restore some or all of a snapshot's current objects, into its container or into another one. The request must
+        /// name <see cref="SnapshotRestoreRequest.Keys"/>, <see cref="SnapshotRestoreRequest.KeysBase64"/>, or
+        /// <see cref="SnapshotRestoreRequest.Prefix"/>, or set <see cref="SnapshotRestoreRequest.All"/>; to make the
+        /// container match the snapshot, use <see cref="RollbackSnapshotAsync"/> instead.
         /// </summary>
         /// <param name="container">Container name.</param>
         /// <param name="snapshot">Snapshot name or identifier.</param>
-        /// <param name="request">Keys (at most 1000) or a prefix, the target, and whether to overwrite; null restores everything in place.</param>
+        /// <param name="request">Keys (at most 1000), a prefix, or All; the target; and whether to overwrite. Null sends an
+        /// empty request, which the server refuses (400).</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>The restore result.</returns>
+        /// <returns>The restore result. A 200 does not mean every key was restored: check
+        /// <see cref="SnapshotRestoreResult.Succeeded"/> or <see cref="SnapshotRestoreResult.Failed"/>.</returns>
+        /// <exception cref="PepperXException">The request names no keys, no prefix, and not All (400).</exception>
         public async Task<SnapshotRestoreResult> RestoreSnapshotAsync(string container, string snapshot, SnapshotRestoreRequest? request = null, CancellationToken token = default)
         {
             using (HttpRequestMessage message = new HttpRequestMessage(HttpMethod.Post, SnapshotPath(container, snapshot) + "/restore") { Content = JsonBody(request ?? new SnapshotRestoreRequest()) })
@@ -226,6 +236,7 @@ namespace PepperX.Sdk
         /// <summary>
         /// Create a new container as an independent full copy of a snapshot. Returns at once with the clone in state
         /// <see cref="CloneStateEnum.Copying"/>, or with <see cref="CloneCreateRequest.Wait"/> once the copy finishes.
+        /// Prefer returning at once and calling <see cref="WaitForCloneAsync"/>: a long copy outlasts the HTTP timeout.
         /// </summary>
         /// <param name="container">Container the snapshot was taken of.</param>
         /// <param name="snapshot">Snapshot name or identifier.</param>
@@ -233,6 +244,8 @@ namespace PepperX.Sdk
         /// <param name="token">Cancellation token.</param>
         /// <returns>The clone record.</returns>
         /// <exception cref="PepperXException">A container with that name exists (409), or the name is missing (400).</exception>
+        /// <exception cref="CloneFailedException">With <see cref="CloneCreateRequest.Wait"/>, the copy failed
+        /// (<see cref="ApiErrorEnum.CloneFailed"/>, 409); delete the partial container.</exception>
         public async Task<CloneRecord> CloneSnapshotAsync(string container, string snapshot, CloneCreateRequest request, CancellationToken token = default)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
@@ -244,13 +257,17 @@ namespace PepperX.Sdk
 
         /// <summary>
         /// Create a new container as an independent full copy of a container now. An implicit snapshot fixes the
-        /// instant and is deleted when the copy finishes, unless <see cref="CloneCreateRequest.KeepSnapshot"/>.
+        /// instant and is deleted when the copy finishes, unless <see cref="CloneCreateRequest.KeepSnapshot"/>. Prefer
+        /// returning at once and calling <see cref="WaitForCloneAsync"/>.
         /// </summary>
         /// <param name="container">Source container.</param>
         /// <param name="request">Name of the new container (required), KeepSnapshot, and whether to wait.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The clone record.</returns>
-        /// <exception cref="PepperXException">A container with that name exists (409), or the name is missing (400).</exception>
+        /// <exception cref="PepperXException">A container with that name exists (409), the name is missing (400), or
+        /// writers did not pause for the implicit snapshot (<see cref="ApiErrorEnum.CaptureTimeout"/>, 503: retry).</exception>
+        /// <exception cref="CloneFailedException">With <see cref="CloneCreateRequest.Wait"/>, the copy failed
+        /// (<see cref="ApiErrorEnum.CloneFailed"/>, 409); delete the partial container.</exception>
         public async Task<CloneRecord> CloneContainerAsync(string container, CloneCreateRequest request, CancellationToken token = default)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
@@ -271,6 +288,49 @@ namespace PepperX.Sdk
             using (HttpRequestMessage message = new HttpRequestMessage(HttpMethod.Get, ContainerSubPath(container, "/clone")))
             {
                 return await SendOrNullAsync<CloneRecord>(message, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Wait for a clone's copy to finish, polling <see cref="ReadCloneAsync"/> (<c>GET .../clone</c>). This is the
+        /// recommended way to wait for a clone: create it without <see cref="CloneCreateRequest.Wait"/>, then call this.
+        /// </summary>
+        /// <param name="container">Clone container (the new container).</param>
+        /// <param name="pollInterval">Time between reads; null for 1 second.</param>
+        /// <param name="timeout">How long to wait; null for 30 minutes, <see cref="Timeout.InfiniteTimeSpan"/> for no
+        /// limit.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The clone record in state <see cref="CloneStateEnum.Ready"/>.</returns>
+        /// <exception cref="CloneFailedException">The copy failed; <see cref="CloneFailedException.Clone"/> carries the
+        /// record and its error. Delete the partial container.</exception>
+        /// <exception cref="CloneWaitTimeoutException">The clone was still copying when the timeout passed. The copy keeps
+        /// running on the server.</exception>
+        /// <exception cref="PepperXException">The container does not exist or is not a clone
+        /// (<see cref="ApiErrorEnum.NotFound"/>, 404).</exception>
+        public async Task<CloneRecord> WaitForCloneAsync(string container, TimeSpan? pollInterval = null, TimeSpan? timeout = null, CancellationToken token = default)
+        {
+            RequireText(container, nameof(container));
+            TimeSpan poll = pollInterval ?? TimeSpan.FromSeconds(1);
+            TimeSpan limit = timeout ?? TimeSpan.FromMinutes(30);
+            if (poll <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(pollInterval), "The poll interval must be positive.");
+            if (limit < TimeSpan.Zero && limit != Timeout.InfiniteTimeSpan) throw new ArgumentOutOfRangeException(nameof(timeout), "The timeout must not be negative.");
+
+            DateTime started = DateTime.UtcNow;
+            while (true)
+            {
+                CloneRecord? clone = await ReadCloneAsync(container, token).ConfigureAwait(false);
+                if (clone == null) throw new PepperXException(ApiErrorEnum.NotFound, 404, "Container '" + container + "' does not exist or is not a clone.");
+                if (clone.State == CloneStateEnum.Ready) return clone;
+                if (clone.State == CloneStateEnum.Failed) throw new CloneFailedException(clone);
+
+                TimeSpan delay = poll;
+                if (limit != Timeout.InfiniteTimeSpan)
+                {
+                    TimeSpan left = limit - (DateTime.UtcNow - started);
+                    if (left <= TimeSpan.Zero) throw new CloneWaitTimeoutException(container, clone, limit);
+                    if (left < delay) delay = left;
+                }
+                await Task.Delay(delay, token).ConfigureAwait(false);
             }
         }
 

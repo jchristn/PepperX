@@ -4,8 +4,10 @@ namespace PepperX.Sdk.Models
     using System.Collections.Generic;
 
     /// <summary>
-    /// A request to restore some or all of a snapshot's current objects. Every field is optional; with no keys and no
-    /// prefix, everything is restored.
+    /// A request to restore some or all of a snapshot's current objects. Name what to restore with <see cref="Keys"/>,
+    /// <see cref="KeysBase64"/>, or <see cref="Prefix"/>, or set <see cref="All"/> to restore every object; the server
+    /// refuses (400) a request that does neither. To make the container match the snapshot (deleting keys it does not
+    /// hold), roll back instead.
     /// </summary>
     public class SnapshotRestoreRequest
     {
@@ -19,6 +21,12 @@ namespace PepperX.Sdk.Models
 
         /// <summary>Restore keys with this prefix, or null.</summary>
         public string? Prefix { get; set; } = null;
+
+        /// <summary>True to restore every current object of the snapshot. Needed when none of <see cref="Keys"/>,
+        /// <see cref="KeysBase64"/>, and <see cref="Prefix"/> is set; a restore that names nothing is refused (400).
+        /// Restoring everything overwrites live keys (unless <see cref="Overwrite"/> is false) but, unlike a rollback,
+        /// takes no safety snapshot and deletes nothing.</summary>
+        public bool All { get; set; } = false;
 
         /// <summary>Container to restore into (created when missing), or null for the snapshot's own container.</summary>
         public string? TargetContainer { get; set; } = null;

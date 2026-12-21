@@ -10,8 +10,9 @@ namespace PepperX.Core.Requests
         #region Public-Members
 
         /// <summary>
-        /// Name, unique within the container (1 to 255 characters: letters, digits, <c>.</c>, <c>_</c>, <c>-</c>). Defaults to the
-        /// snapshot's identifier.
+        /// Name, unique within the container (1 to 128 characters: letters, digits, <c>.</c>, <c>_</c>, <c>-</c>, starting with a
+        /// letter or digit; case-sensitive). Defaults to <c>snap-yyyyMMdd-HHmmss-fff</c> (UTC). A Failed snapshot of the same name,
+        /// left by an earlier attempt, is deleted and gives the name up.
         /// </summary>
         public string? Name { get; set; } = null;
 
@@ -21,7 +22,8 @@ namespace PepperX.Core.Requests
         public string? Description { get; set; } = null;
 
         /// <summary>
-        /// Days to keep the snapshot, or null (and 0) to keep it until it is deleted. Ignored when <see cref="ExpiresUtc"/> is set.
+        /// Days to keep the snapshot (1 to 36500), or null or 0 to keep it until it is deleted. Give this or <see cref="ExpiresUtc"/>,
+        /// not both.
         /// </summary>
         public int? RetentionDays { get; set; } = null;
 

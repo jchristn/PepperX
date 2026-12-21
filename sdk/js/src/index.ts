@@ -38,6 +38,8 @@ export type { ObjectPayload, PepperXClientOptions, WriteValueOptions } from './c
 export { PepperXDataTypeClient, scriptSha1 } from './datatypes.js';
 export type { ScriptOptions, TimeSeriesCreateOptions, TimeSeriesRangeOptions, VectorMatch } from './datatypes.js';
 export {
+  CloneFailedError,
+  CloneWaitTimeoutError,
   CommandError,
   CommandNotAllowedError,
   ConditionalWriteConflictError,
@@ -192,6 +194,7 @@ export type {
   SnapshotScheduleListRequest,
   SnapshotScheduleRequest,
   SnapshotState,
+  WaitForCloneOptions,
   Backup,
   BackupCreateRequest,
   BackupRestoreRequest,

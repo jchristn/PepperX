@@ -492,11 +492,11 @@ and the schedule changes (`PUT` and `DELETE .../snapshot-schedules/{s}`) have no
 | `SnapshotObjectList` | One page of object records in key order. `IncludeVersions: true` lists noncurrent versions and delete markers too. Objects whose expiry has passed are left out |
 | `SnapshotObjectRead` | The object as the snapshot holds it, in the same shape as `ObjectRead`: a string's metadata in `Result` (`Key`, `SnapshotId`, `SizeBytes`, `Sha256`, `ContentType`, `ExpiresUtc`, `ValueType`, `Version`, `VersionId`) and its bytes in the response's `DataBase64`; a structured value's envelope, paged by `Body.Offset` and `Body.Count`. The envelope's `VersionId` reads one version |
 | `SnapshotDelete` | `{ "Deleted": true }` with `StatusCode` `204`, as `BackupDelete`. Payloads only this snapshot held are reclaimed |
-| `SnapshotRestore` | The restore result (`KeysRestored`, `BytesRestored`, `NotFound`, `Skipped`, `ExpiredSkipped`, `Failed`, `Warnings`, ...), as `POST .../restore` answers it. Name what to restore with `Keys` or `KeysBase64` (together at most 1000), `Prefix`, or `All: true`; `TargetContainer` (created when missing) restores into another container. Check `Failed` |
+| `SnapshotRestore` | The restore result (`KeysRestored`, `BytesRestored`, `NotFound`, `Skipped`, `ExpiredSkipped`, `Failed`, `Succeeded`, `Warnings`, ...), as `POST .../restore` answers it. Name what to restore with `Keys` or `KeysBase64` (together at most 1000), `Prefix`, or `All: true`; `TargetContainer` (created when missing) restores into another container. Check `Succeeded` (true when `Failed` is 0) |
 | `SnapshotSpace` | `{ ContainerName, LiveBytes, SnapshotExclusiveBytes, SharedBytes, SnapshotCount }` |
 | `SnapshotScheduleList` | One page of the container's schedules by name |
 | `SnapshotScheduleRead` | The schedule named by the envelope's `Key` (its name or `sch_` id) |
-| `CloneCreate` | The clone record: `StatusCode` `202` while it copies (`State` `Copying`), or with `Body.Wait: true` `201` once it is `Ready`. With the envelope's `Snapshot` it copies that snapshot; without one, the container as it is now, through an implicit snapshot that is deleted afterwards unless `KeepSnapshot` |
+| `CloneCreate` | The clone record: `StatusCode` `202` while it copies (`State` `Copying`), or with `Body.Wait: true` `201` once it is `Ready` (a copy that fails is `409 CloneFailed` with the record in `Error.Context`). With the envelope's `Snapshot` it copies that snapshot; without one, the container as it is now, through an implicit snapshot that is deleted afterwards unless `KeepSnapshot` |
 | `CloneRead` | The clone record of a container made by a clone (`State`, progress, `Error`); `404 NotFound` for a container that is not a clone |
 | `ContainerLineage` | `{ ContainerName, ClonedFrom, Clones }` |
 
@@ -727,18 +727,18 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 | `ExpiryChanged` | An expiry is set, changed, or cleared after the write (`ExpiresUtc` is the new value, absent when cleared). Not raised when a condition was not met |
 | `Expired` | An expired key was removed. The key became invisible at its expiry time; this event reports its removal |
 | `BackupCreated`, `BackupDeleted`, `BackupRestored` | A backup was taken, deleted, or restored. `BackupId` and `Key` are the backup id, `ContainerName` the container (empty for a backup of all containers), and `SizeBytes` the bytes captured or restored. Each restored object also raises `Written` |
-| `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack` | A [container snapshot](SNAPSHOTS.md) became ready, was deleted, or was rolled back to. `SnapshotId` and `Key` are the snapshot's identifier, `Reason` its name, `ContainerName` the container, and `SizeBytes` the snapshot's `TotalBytes` on `SnapshotCreated`. Each key a rollback changes also raises `Written` or `Deleted` |
-| `CloneCreated`, `CloneReady` | A clone was created, or finished copying. `ContainerName` is the clone, `SnapshotId` and `Key` the snapshot it copies, and `SizeBytes` the bytes copied on `CloneReady` |
+| `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack` | A [container snapshot](SNAPSHOTS.md) became ready, was deleted, or was rolled back to. `SnapshotId` and `Key` are the snapshot's identifier (`snp_...`; `Key` repeats it so older clients that read `Key` still see it), `Reason` its name, `ContainerName` the container, and `SizeBytes` the snapshot's `TotalBytes` on `SnapshotCreated`. Each key a rollback changes also raises `Written` or `Deleted` |
+| `CloneCreated`, `CloneReady`, `CloneFailed` | A clone was created, finished copying, or ended `Failed` (objects that could not be copied, or its node stopped; read `GET /v1.0/containers/{clone}/clone` for the error, then delete the clone). `ContainerName` is the clone, `SnapshotId` and `Key` the identifier of the snapshot it copies, `Reason` that snapshot's name, and `SizeBytes` the bytes copied on `CloneReady` and `CloneFailed`. A client waiting for `CloneReady` should also watch for `CloneFailed` |
 
 | Field | Notes |
 |---|---|
 | `ValueType` | The key's data type after the change (before it, for `Deleted` and `Expired`) |
 | `Command` | The keyspace event name of the change (for example `hset`, `lpush`, `json.set`), or null |
-| `Reason` | Why the key changed or went away when it was not the caller's own operation: `Evicted` for a Memory-mode eviction; `overwritten` or `type_changed` on a `RESTORE` over an existing key |
+| `Reason` | Why the key changed or went away when it was not the caller's own operation: `Evicted` for a Memory-mode eviction; `overwritten` or `type_changed` on a `RESTORE` over an existing key. On snapshot and clone events, the snapshot's name |
 | `Version` | The key's version after the change, when known |
 | `Created` | `true` on the first event of a new key |
 | `BackupId` | Set on backup events only |
-| `SnapshotId` | Set on snapshot and clone events only |
+| `SnapshotId` | Set on snapshot and clone events only: the snapshot's identifier (the C#, JavaScript, and Python SDKs expose it as `SnapshotId` / `snapshotId` / `snapshot_id`, and an event type an SDK does not know parses as unknown instead of being dropped) |
 | `NodeId` | The controller that made the change |
 
 For a key that is not valid UTF-8, `Key` is null and `KeyBase64` holds the key bytes; an event for

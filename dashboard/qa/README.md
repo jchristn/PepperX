@@ -47,8 +47,10 @@ PEPPERX_ENDPOINT=http://127.0.0.1:8100 PEPPERX_QA_PREFIX=memory node qa/visual.m
 Every route at 1280 / 768 / 390 px in both light and dark themes. Fails on any console error,
 uncaught exception, or horizontal page overflow. The routes include every Analytics tab
 (`/analytics/<tab>?range=day`), a deep link with filters, a custom window, and the `/requests`
-redirect. Without the mock, a node that lacks the analytics routes answers them with 404 and the views
-show their "not available on this node" state; those 404s are counted in the report, not failed. On
+redirect, and the Snapshots pages (`/data/snapshots`, and the Snapshots and Lineage tabs of `telemetry`). Without the
+mock, a node that lacks the analytics routes answers them with 404 and the views show their "not available on this node"
+state; those 404s are counted in the report, not failed. A node without snapshots (`Snapshots.Enabled` off) answers the
+snapshot routes with 409, which is counted the same way. On
 the Analytics routes it also fails on any element that scrolls sideways, at every width; a data table
 wider than the viewport scrolls inside its frame and is listed in the report as a note.
 
@@ -64,8 +66,8 @@ node qa/visual.mjs ./qa-output
 ## locales.mjs
 
 Every supported locale (en, es, fr, de, zh, ja, read from `src/i18n/localeRegistry.js`) across the
-main routes and every Analytics tab. Checks that `document.documentElement` carries the right `lang`
-and `dir`, that nothing overflows, and that no raw `analytics.*` translation key is printed.
+main routes, the Snapshots pages, and every Analytics tab. Checks that `document.documentElement` carries the right
+`lang` and `dir`, that nothing overflows, and that no raw `analytics.*` or `snapshots.*` translation key is printed.
 
 ```bash
 node qa/locales.mjs ./qa-output-locales
@@ -78,7 +80,8 @@ problems show up there first.
 
 The dialogs added in v0.2.0, in both themes: the value viewer for every value type, its command
 console, the envelope editor, the restart confirmation, the mode-switch confirmation (cancelled, never
-confirmed), and the backup form (Durable only). For each it checks that focus starts inside the
+confirmed), the backup form (Durable only), and the snapshot dialogs (SNAPSHOTS_AND_CLONES_PLAN.md SN12) on the
+Snapshots tab of the QA container: take snapshot, clone container, and add schedule (opened, never submitted). For each it checks that focus starts inside the
 dialog, Tab and Shift+Tab stay inside it, Escape closes it, and focus returns to the control that
 opened it. It records the Tab order in the report.
 
@@ -102,6 +105,12 @@ same keyboard checks, and the Details tab of `qa-s3-attributes.txt`, which the s
 over REST with user metadata (one value RFC 2047 encoded), `Content-Disposition`, and `Cache-Control`. It checks
 that the section shows the `x-amz-meta-` names, the decoded value, the content header, and the default CRC64NVME
 `FULL_OBJECT` checksum (a node with `S3.DefaultChecksumAlgorithm` `None` reports the checksum as missing).
+
+Snapshots: on a node that offers them, the sweep takes one snapshot `qa-snap-<time>` of the QA container over REST
+(retention one day) and deletes it at the end. On it, it opens the row menu's Roll back, Restore, and Clone dialogs
+with the same keyboard checks, checks that Roll back is disabled after unchecking the safety snapshot until the
+container's name is typed, screenshots the snapshot's page, and opens `str:1` in it. A node without snapshots skips
+these and says so.
 
 The value viewers read one key per type from the container `resp0` (RESP database 0; override with
 `PEPPERX_QA_CONTAINER`): `str:1`, `h:1`, `l:1`, `s:1`, `z:1`, `stream:1`, `geo:1`, `hll:1`, `json:1`,

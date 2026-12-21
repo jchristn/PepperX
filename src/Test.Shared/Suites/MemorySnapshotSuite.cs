@@ -36,7 +36,9 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(SuiteId, "T-MSN-04", "A versioned container's versions and delete markers are captured, and a clone replays them", VersionedAsync),
                 new TestCaseDescriptor(SuiteId, "T-MSN-05", "Copies count against MaxMemoryBytes: a capture that does not fit fails with 507 and evicts nothing; deleting a snapshot frees its bytes", MemoryLimitAsync),
                 new TestCaseDescriptor(SuiteId, "T-MSN-06", "RESP PEPPERX.SNAPSHOT.SELECT reads a Memory-mode snapshot", RespAsync),
-                new TestCaseDescriptor(SuiteId, "T-MSN-07", "The janitor runs snapshot maintenance in Memory mode: an expired snapshot is deleted and the gauges publish", MaintenanceAsync)
+                new TestCaseDescriptor(SuiteId, "T-MSN-07", "The janitor runs snapshot maintenance in Memory mode: an expired snapshot is deleted and the gauges publish", MaintenanceAsync),
+                new TestCaseDescriptor(SuiteId, "T-MSN-08", "A failed snapshot answers HEAD with 409 and no body, says to delete it, and gives its name up to a new capture", FailedNameAsync),
+                new TestCaseDescriptor(SuiteId, "T-MSN-09", "A clone with Wait whose copy fails answers 409 CloneFailed with the record, not 201", CloneFailedAsync)
             };
             return new TestSuiteDescriptor(SuiteId, "Memory-mode snapshots and clones", cases);
         }
@@ -134,7 +136,7 @@ namespace Test.Shared.Suites
             Check.True(ttl > 900 && ttl <= 1000, "the absolute expiry comes back: " + ttl);
 
             string target = "msn-" + Guid.NewGuid().ToString("N").Substring(0, 12);
-            HttpResponseMessage restored = await client.PostAsync("/v1.0/containers/" + name + "/snapshots/base/restore", Json("{\"TargetContainer\":\"" + target + "\"}"), ct);
+            HttpResponseMessage restored = await client.PostAsync("/v1.0/containers/" + name + "/snapshots/base/restore", Json("{\"TargetContainer\":\"" + target + "\",\"All\":true}"), ct);
             JsonNode restore = JsonNode.Parse(await restored.Content.ReadAsStringAsync(ct))!;
             Check.Equal(4L, (long)restore["KeysRestored"]!, "every key into the new container");
             Check.Equal("kept", await client.GetStringAsync("/v1.0/containers/" + target + "/object?key=same", ct), "string restored");
@@ -248,6 +250,93 @@ namespace Test.Shared.Suites
 
                 Check.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/v1.0/containers/" + name + "/snapshots/one", ct)).StatusCode, "deleted");
                 Check.Equal(before, store.Accountant.UsedBytes, "deleting the snapshot gives its bytes back");
+            }
+        }
+
+        private static async Task FailedNameAsync(CancellationToken ct)
+        {
+            await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Memory, false, true, false, false, s =>
+            {
+                s.Storage.Memory.MaxMemoryBytes = 24L * 1024 * 1024;
+                s.Storage.Memory.EvictionPolicy = "allkeys-lru";
+            }, ct))
+            {
+                HttpClient client = server.Client;
+                string name = await NewContainerAsync(client, ct);
+                byte[] mib = new byte[1024 * 1024];
+                new Random(8).NextBytes(mib);
+                for (int i = 0; i < 8; i++)
+                {
+                    HttpResponseMessage put = await client.PutAsync("/v1.0/containers/" + name + "/object?key=blob" + i, new ByteArrayContent(mib), ct);
+                    Check.Equal(HttpStatusCode.Created, put.StatusCode, "write " + i);
+                }
+                await SnapshotAsync(client, name, "one", ct);
+                HttpResponseMessage refused = await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"two\"}"), ct);
+                Check.Equal((HttpStatusCode)507, refused.StatusCode, "the second capture does not fit");
+
+                using (HttpRequestMessage head = new HttpRequestMessage(HttpMethod.Head, "/v1.0/containers/" + name + "/snapshots/two/object?key=blob0"))
+                {
+                    HttpResponseMessage headed = await client.SendAsync(head, ct);
+                    Check.Equal(HttpStatusCode.Conflict, headed.StatusCode, "HEAD of a failed snapshot: 409");
+                    Check.Equal(0, (await headed.Content.ReadAsByteArrayAsync(ct)).Length, "with no body");
+                }
+                HttpResponseMessage read = await client.GetAsync("/v1.0/containers/" + name + "/snapshots/two/objects", ct);
+                string reason = await read.Content.ReadAsStringAsync(ct);
+                Check.Equal(HttpStatusCode.Conflict, read.StatusCode, "a failed snapshot cannot be read");
+                Check.True(reason.Contains("delete it and take another", StringComparison.Ordinal), "the reason says what to do: " + reason);
+
+                string failedId = (string)JsonNode.Parse(await client.GetStringAsync("/v1.0/containers/" + name + "/snapshots/two", ct))!["Id"]!;
+                Check.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/v1.0/containers/" + name + "/snapshots/one", ct)).StatusCode, "room made");
+                HttpResponseMessage retried = await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"two\"}"), ct);
+                string retriedBody = await retried.Content.ReadAsStringAsync(ct);
+                Check.Equal(HttpStatusCode.Created, retried.StatusCode, "a retry with the failed snapshot's name is taken: " + retriedBody);
+                JsonNode taken = JsonNode.Parse(retriedBody)!;
+                Check.Equal("Ready", (string)taken["State"]!, "ready");
+                Check.True((string)taken["Id"]! != failedId, "a new snapshot");
+                Check.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/v1.0/snapshots/" + failedId, ct)).StatusCode, "the failed one is gone");
+
+                HttpResponseMessage dup = await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"two\"}"), ct);
+                string dupBody = await dup.Content.ReadAsStringAsync(ct);
+                Check.Equal(HttpStatusCode.Conflict, dup.StatusCode, "a ready snapshot keeps its name");
+                Check.True(dupBody.Contains("delete it or choose another name", StringComparison.Ordinal), "the reason says what to do: " + dupBody);
+            }
+        }
+
+        private static async Task CloneFailedAsync(CancellationToken ct)
+        {
+            await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Memory, false, true, false, false, s =>
+            {
+                s.Storage.Memory.MaxMemoryBytes = 24L * 1024 * 1024;
+                s.Storage.Memory.EvictionPolicy = "noeviction";
+            }, ct))
+            {
+                HttpClient client = server.Client;
+                string name = await NewContainerAsync(client, ct);
+                byte[] mib = new byte[1024 * 1024];
+                new Random(9).NextBytes(mib);
+                for (int i = 0; i < 8; i++)
+                {
+                    HttpResponseMessage put = await client.PutAsync("/v1.0/containers/" + name + "/object?key=blob" + i, new ByteArrayContent(mib), ct);
+                    Check.Equal(HttpStatusCode.Created, put.StatusCode, "write " + i);
+                }
+                await SnapshotAsync(client, name, "base", ct);
+
+                // The live data and the snapshot's copies take about 16 MiB of 24: the clone's 8 MiB do not all fit.
+                string target = "clone-" + Guid.NewGuid().ToString("N").Substring(0, 12);
+                HttpResponseMessage waited = await client.PostAsync("/v1.0/containers/" + name + "/snapshots/base/clone", Json("{\"Name\":\"" + target + "\",\"Wait\":true}"), ct);
+                string body = await waited.Content.ReadAsStringAsync(ct);
+                Check.Equal(HttpStatusCode.Conflict, waited.StatusCode, "a failed copy is not 201: " + body);
+                JsonNode error = JsonNode.Parse(body)!;
+                Check.Equal("CloneFailed", (string)error["Error"]!, "CloneFailed");
+                string message = (string)error["Message"]!;
+                Check.True(message.Contains(target, StringComparison.Ordinal) && message.Contains("delete it and clone again", StringComparison.Ordinal), "the message names the partial container and what to do: " + message);
+                JsonNode? clone = error["Context"]?["Clone"];
+                Check.NotNull(clone, "the clone record is in the context: " + body);
+                Check.Equal("Failed", (string)clone!["State"]!, "the record is Failed");
+                Check.True(((string)clone["Error"]!).Contains("blob", StringComparison.Ordinal), "the record's error names keys that failed: " + clone["Error"]);
+
+                JsonNode read = JsonNode.Parse(await client.GetStringAsync("/v1.0/containers/" + target + "/clone", ct))!;
+                Check.Equal("Failed", (string)read["State"]!, "GET .../clone says Failed too");
             }
         }
 

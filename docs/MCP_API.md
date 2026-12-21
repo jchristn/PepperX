@@ -6,7 +6,7 @@ data-type commands, as tool calls without anyone writing an integration. Built o
 
 This document describes PepperX 0.5.0, which is alpha software.
 
-Two transports, both serving the same 37 tools:
+Two transports, both serving the same 50 tools:
 
 | Transport | Default | Endpoint |
 |---|---|---|
@@ -309,7 +309,7 @@ name, or a value with a control character, is a tool error with the message only
 | `pepperx_snapshot_object_list` | `container`, `snapshot` | `prefix`, `includeVersions` (noncurrent versions and delete markers too; default `false`), `maxResults` (1 to 1000, default 100), `continuationToken`. Key order |
 | `pepperx_snapshot_object_read` | `container`, `snapshot` | `key` or `keyBase64` (one is needed), `versionId`, `offset` and `count` (structured values) |
 | `pepperx_snapshot_delete` | `container`, `snapshot` | Returns `{ Deleted: true }`. Payloads only this snapshot held are reclaimed |
-| `pepperx_snapshot_restore` | `container`, `snapshot` | What to restore: `keys` or `keysBase64` (together at most 1000), `prefix`, or `all: true`. `targetContainer` (created when missing; omit for the snapshot's own container), `overwrite` (default `true`). Returns the counts; check `Failed` |
+| `pepperx_snapshot_restore` | `container`, `snapshot` | What to restore: `keys` or `keysBase64` (together at most 1000), `prefix`, or `all: true`. `targetContainer` (created when missing; omit for the snapshot's own container), `overwrite` (default `true`). Returns the counts; check `Succeeded` |
 | `pepperx_snapshot_space` | `container` | `LiveBytes`, `SnapshotExclusiveBytes`, `SharedBytes`, `SnapshotCount` |
 | `pepperx_snapshot_schedule_list` | `container` | `maxResults` (1 to 1000, default 100; outside that range is a tool error), `continuationToken`. By name |
 | `pepperx_snapshot_schedule_read` | `container`, `schedule` | `schedule` is the schedule's name or `sch_` identifier |
@@ -533,11 +533,11 @@ REST operations, so an agent cannot roll a container back or change what is kept
 
 - `pepperx_snapshot_restore` restores nothing unless told what: name `keys`, `keysBase64`, or `prefix`, or set
   `all: true` to restore every object. It returns `{ SnapshotId, TargetContainer, KeysRestored, BytesRestored,
-  NotFound, Skipped, ExpiredSkipped, Failed, Warnings, DurationMs }`.
+  NotFound, Skipped, ExpiredSkipped, Failed, Succeeded, Warnings, DurationMs }`.
 - `pepperx_clone_create` returns the clone record (`ContainerName`, `SourceContainerName`, `SourceSnapshotId`,
   `ImplicitSnapshot`, `State`, `TotalObjects`, `CopiedObjects`, `PercentComplete`, `Error`, ...). Without `wait` it
-  returns while `State` is `Copying`; poll `pepperx_clone_read` until it is `Ready` or `Failed`. A `name` that exists
-  is a `Conflict` tool error.
+  returns while `State` is `Copying`; poll `pepperx_clone_read` until it is `Ready` or `Failed`. With `wait`, a copy that
+  fails is a `CloneFailed` tool error. A `name` that exists is a `Conflict` tool error.
 
 An unknown snapshot fails with `SnapshotNotFound`, one that is not ready with `SnapshotNotReady`. Error messages are
 the REST ones without the REST route some of them end with. Snapshots work in Memory mode too; they are lost when the

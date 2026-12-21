@@ -44,6 +44,14 @@ class ApiError(str, Enum):
     SNAPSHOT_LIMIT_REACHED = "SnapshotLimitReached"
     SNAPSHOTS_DISABLED = "SnapshotsDisabled"
     CLONE_IN_PROGRESS = "CloneInProgress"
+    CLONE_FAILED = "CloneFailed"
+    """A clone with ``wait`` ended ``Failed`` (409); raised as :class:`~pepperx.CloneFailedError`, whose ``clone``
+    holds the record from the error's ``Context``."""
+    CAPTURE_TIMEOUT = "CaptureTimeout"
+    """Writers did not pause within ``Snapshots.MaxCaptureStallMs`` (503, with ``Retry-After``); retry, or raise the
+    setting."""
+    CLUSTER_UPGRADE_REQUIRED = "ClusterUpgradeRequired"
+    """An older node in the cluster refuses the operation (409); upgrade every node first."""
 
     @staticmethod
     def parse(value: str | None) -> ApiError:
@@ -171,7 +179,13 @@ def _parse_lenient(enum: type[Enum], value: Any) -> Any:
 
 
 class ObjectEventType(str, Enum):
-    """The kind of change an :class:`ObjectEvent` describes."""
+    """The kind of change an :class:`ObjectEvent` describes.
+
+    The snapshot and clone events carry ``snapshot_id``, and ``reason`` holds the snapshot's name; on a clone event
+    the container fields name the clone (the new container). ``SNAPSHOT_CREATED`` and ``CLONE_READY`` (and
+    ``CLONE_FAILED``) set ``size_bytes`` to the snapshot's total bytes and the bytes copied. An event type this SDK does
+    not know is kept as its string, never dropped.
+    """
 
     WRITTEN = "Written"
     METADATA_UPDATED = "MetadataUpdated"
@@ -179,6 +193,13 @@ class ObjectEventType(str, Enum):
     EXPIRY_CHANGED = "ExpiryChanged"
     EXPIRED = "Expired"
     MODIFIED = "Modified"
+    SNAPSHOT_CREATED = "SnapshotCreated"
+    SNAPSHOT_DELETED = "SnapshotDeleted"
+    SNAPSHOT_ROLLED_BACK = "SnapshotRolledBack"
+    CLONE_CREATED = "CloneCreated"
+    CLONE_READY = "CloneReady"
+    CLONE_FAILED = "CloneFailed"
+    """A clone's copy failed, leaving a partial container to delete."""
 
 
 _EVENT_TYPE_VALUES = {t.value for t in ObjectEventType}
@@ -623,7 +644,8 @@ class ObjectEvent:
 
     ``event_type`` is ``MODIFIED`` when a data-type command changed a structured value in place, in
     which case ``command`` names it (for example ``hset``). An event type this SDK does not know is
-    kept as its string.
+    kept as its string. On a snapshot or clone event ``snapshot_id`` is the snapshot (``snp_...``; ``key`` also holds
+    it, for older clients) and ``reason`` its name; ``reason`` is ``Evicted`` for a Memory-mode eviction.
     """
 
     event_id: str = ""
@@ -640,6 +662,8 @@ class ObjectEvent:
     value_type: ValueType | None = None
     command: str | None = None
     version: int | None = None
+    reason: str | None = None
+    snapshot_id: str | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ObjectEvent:
@@ -660,6 +684,8 @@ class ObjectEvent:
             value_type=ValueType.parse(data.get("ValueType")) if data.get("ValueType") else None,
             command=data.get("Command"),
             version=data.get("Version"),
+            reason=data.get("Reason"),
+            snapshot_id=data.get("SnapshotId"),
         )
 
 
@@ -1299,6 +1325,9 @@ class SnapshotRollbackResult:
     keys_unchanged: int = 0
     expired_skipped: int = 0
     failed: int = 0
+    succeeded: bool = True
+    """True when every key was handled (``failed`` is 0). A 200 response does not mean every key succeeded; check
+    ``succeeded`` or ``failed``."""
     warnings: list[str] = field(default_factory=list)
     duration_ms: float = 0.0
 
@@ -1315,6 +1344,7 @@ class SnapshotRollbackResult:
             keys_unchanged=data.get("KeysUnchanged", 0),
             expired_skipped=data.get("ExpiredSkipped", 0),
             failed=data.get("Failed", 0),
+            succeeded=bool(data.get("Succeeded", (data.get("Failed") or 0) == 0)),
             warnings=list(data.get("Warnings") or []),
             duration_ms=float(data.get("DurationMs", 0) or 0),
         )
@@ -1332,6 +1362,9 @@ class SnapshotRestoreResult:
     skipped: int = 0
     expired_skipped: int = 0
     failed: int = 0
+    succeeded: bool = True
+    """True when every key was handled (``failed`` is 0). A 200 response does not mean every key succeeded; check
+    ``succeeded`` or ``failed``."""
     warnings: list[str] = field(default_factory=list)
     duration_ms: float = 0.0
 
@@ -1347,6 +1380,7 @@ class SnapshotRestoreResult:
             skipped=data.get("Skipped", 0),
             expired_skipped=data.get("ExpiredSkipped", 0),
             failed=data.get("Failed", 0),
+            succeeded=bool(data.get("Succeeded", (data.get("Failed") or 0) == 0)),
             warnings=list(data.get("Warnings") or []),
             duration_ms=float(data.get("DurationMs", 0) or 0),
         )
@@ -1378,6 +1412,9 @@ class CloneRecord:
     created_utc: datetime = field(default_factory=lambda: datetime.min)
     completed_utc: datetime | None = None
     last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+    percent_complete: float = 0.0
+    """Share of the copy done, 0 to 100, as the server computes it: 100 once ``READY``, otherwise copied plus failed
+    objects over ``total_objects`` (0 while the total is not known), rounded to one decimal."""
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> CloneRecord:
@@ -1401,6 +1438,7 @@ class CloneRecord:
             created_utc=_parse_datetime(data.get("CreatedUtc")),
             completed_utc=_parse_optional_datetime(data.get("CompletedUtc")),
             last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+            percent_complete=float(data.get("PercentComplete", 0) or 0),
         )
 
 
@@ -1497,7 +1535,8 @@ class SnapshotSchedule:
 
 @dataclass
 class ContainerSnapshotStatistics:
-    """Container snapshot counters in statistics. ``applicable`` is False on a node without a metadata database."""
+    """Container snapshot counters in statistics. ``applicable`` is False when snapshots are turned off
+    (``Snapshots.Enabled`` false). Snapshots work in Durable and Memory modes."""
 
     applicable: bool = True
     snapshot_count: int = 0
@@ -1637,14 +1676,19 @@ class SnapshotRollbackRequest:
 @dataclass
 class SnapshotRestoreRequest:
     """A selective restore: ``keys`` (at most 1000 per call; ``keys_base64`` for keys that are not UTF-8) or
-    ``prefix``, or everything; into the snapshot's container or into ``target_container`` (created when missing).
-    With ``overwrite`` False keys that exist are skipped."""
+    ``prefix``, or ``all=True`` for every object; into the snapshot's container or into ``target_container`` (created
+    when missing). With ``overwrite`` False keys that exist are skipped. The server refuses (400) a request that names
+    none of ``keys``, ``keys_base64``, and ``prefix`` and does not set ``all``; to make the container match the
+    snapshot, roll back instead."""
 
     keys: list[str] | None = None
     keys_base64: list[str] | None = None
     prefix: str | None = None
     target_container: str | None = None
     overwrite: bool = True
+    all: bool = False
+    """Restore every current object of the snapshot. Needed when no keys and no prefix are named. Unlike a rollback it
+    takes no safety snapshot and deletes nothing."""
 
     def to_wire(self) -> dict[str, Any]:
         """Serialize to the JSON shape the server expects."""
@@ -1655,6 +1699,8 @@ class SnapshotRestoreRequest:
             body["KeysBase64"] = list(self.keys_base64)
         if self.prefix is not None:
             body["Prefix"] = self.prefix
+        if self.all:
+            body["All"] = True
         if self.target_container is not None:
             body["TargetContainer"] = self.target_container
         return body

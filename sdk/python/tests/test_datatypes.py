@@ -371,13 +371,8 @@ def test_backups(client: PepperXClient, container: str) -> None:
 
 @requires_node
 def test_snapshots(client: PepperXClient, container: str) -> None:
-    """Snapshots, rollback, restore, clones, and schedules work in Durable mode and are refused in Memory mode."""
+    """Snapshots, rollback, restore, clones, and schedules work in Durable and Memory modes."""
     client.write_object(container, "s", b"first")
-    if MODE == ServerMode.MEMORY:
-        with pytest.raises(NotSupportedInModeError) as refused:
-            client.create_snapshot(container)
-        assert refused.value.status_code == 409
-        return
 
     snapshot = client.create_snapshot(container, SnapshotCreateRequest(name="py"))
     clone = _name()
@@ -405,11 +400,15 @@ def test_snapshots(client: PepperXClient, container: str) -> None:
         assert client.read_object(container, "s").data == b"first"  # type: ignore[union-attr]
         assert client.delete_snapshot_by_id(rolled.safety_snapshot_id)
         restored = client.restore_snapshot(container, "py", SnapshotRestoreRequest(keys=["s"], target_container=target))
-        assert restored.keys_restored == 1
+        assert restored.keys_restored == 1 and restored.succeeded
+        with pytest.raises(PepperXError) as unnamed:
+            client.restore_snapshot(container, "py", SnapshotRestoreRequest())
+        assert unnamed.value.status_code == 400
 
         made = client.clone_snapshot(container, "py", CloneCreateRequest(name=clone, wait=True))
         assert made.state == CloneState.READY
         assert client.read_clone(clone) is not None and client.read_clone(container) is None
+        assert client.wait_for_clone(clone, poll_seconds=0.1, timeout_seconds=30).percent_complete == 100
         lineage = client.read_lineage(container)
         assert lineage is not None and clone in [c.container_name for c in lineage.clones]
 

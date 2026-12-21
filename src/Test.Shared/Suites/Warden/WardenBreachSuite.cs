@@ -115,7 +115,7 @@ namespace Test.Shared.Suites.Warden
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, c + "/snapshots/daily/object?key=plans", null, "read B's object from a snapshot as " + name, ct).ConfigureAwait(false);
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, c + "/snapshots", "{\"Name\":\"steal\"}", "snapshot B's container as " + name, ct).ConfigureAwait(false);
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, c + "/snapshots/daily/rollback", "{}", "roll back B's container as " + name, ct).ConfigureAwait(false);
-                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, c + "/snapshots/daily/restore", "{\"TargetContainer\":\"open\"}", "restore B's snapshot into A as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, c + "/snapshots/daily/restore", "{\"TargetContainer\":\"open\",\"All\":true}", "restore B's snapshot into A as " + name, ct).ConfigureAwait(false);
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, c + "/snapshots/daily/clone", "{\"Name\":\"stolen\"}", "clone B's snapshot as " + name, ct).ConfigureAwait(false);
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, c + "/clone", "{\"Name\":\"stolen\"}", "clone B's container as " + name, ct).ConfigureAwait(false);
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Delete, c + "/snapshots/daily", null, "delete B's snapshot as " + name, ct).ConfigureAwait(false);
@@ -222,7 +222,7 @@ namespace Test.Shared.Suites.Warden
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/snapshots", "{\"Name\":\"v\"}", "viewer takes a snapshot", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Get, "/v1.0/containers/open/snapshots", null, "viewer lists snapshots", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/snapshots/daily/rollback", "{}", "viewer rolls back", ct).ConfigureAwait(false);
-            await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/snapshots/daily/restore", "{}", "viewer restores a snapshot", ct).ConfigureAwait(false);
+            await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/snapshots/daily/restore", "{\"All\":true}", "viewer restores a snapshot", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Delete, "/v1.0/containers/open/snapshots/daily", null, "viewer deletes a snapshot", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/clone", "{\"Name\":\"viewerclone\"}", "viewer clones a container", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Delete, "/v1.0/containers/open?force=true", null, "viewer deletes a container", ct).ConfigureAwait(false);

@@ -53,7 +53,13 @@ import {
 } from './analytics.js';
 import { bytesToBase64 } from './base64.js';
 import { PepperXDataTypeClient } from './datatypes.js';
-import { ConditionalWriteConflictError, PepperXError, createPepperXError } from './errors.js';
+import {
+  CloneFailedError,
+  CloneWaitTimeoutError,
+  ConditionalWriteConflictError,
+  PepperXError,
+  createPepperXError,
+} from './errors.js';
 import { keyToBytes, keyToQuery, type ObjectKey } from './keys.js';
 import {
   attributesAreHeaderSafe,
@@ -126,6 +132,7 @@ import type {
   SnapshotSchedule,
   SnapshotScheduleListRequest,
   SnapshotScheduleRequest,
+  WaitForCloneOptions,
   ClusterSettings,
   Container,
   CreateContainerOptions,
@@ -981,9 +988,10 @@ export class PepperXClient extends PepperXStorageClient {
 
   /**
    * Take a snapshot of a container (`POST /v1.0/containers/{container}/snapshots`): a read-only view of it at one
-   * instant that copies no payload. Resolves once the snapshot is ready.
-   * @throws {PepperXError} `SnapshotLimitReached`, `SnapshotsDisabled`, or `Conflict` (name taken, or writers did not
-   * finish within `Snapshots.MaxCaptureStallMs`) with 409; `NotSupportedInMode` without a metadata database.
+   * instant. Snapshots work in Durable and Memory modes. Resolves once the snapshot is ready.
+   * @throws {PepperXError} `SnapshotLimitReached`, `SnapshotsDisabled`, or `Conflict` (name taken) with 409;
+   * `CaptureTimeout` (503, retry) when writers did not pause within `Snapshots.MaxCaptureStallMs`;
+   * `ClusterUpgradeRequired` (409) when an older node refuses; `NotSupportedInMode` without a metadata database.
    */
   async createSnapshot(container: string, request: SnapshotCreateRequest = {}): Promise<Snapshot> {
     return toSnapshot((await this.snapshotSend('POST', snapshotsPath(container), snapshotCreateToWire(request)))!);
@@ -1068,7 +1076,8 @@ export class PepperXClient extends PepperXStorageClient {
 
   /**
    * Make a container match a snapshot: keys it holds get its value, keys it does not hold are deleted. With
-   * `preserveCurrent` (the default) a safety snapshot is taken first, so the rollback can be undone.
+   * `preserveCurrent` (the default) a safety snapshot is taken first, so the rollback can be undone. A 200 does not
+   * mean every key was rolled back: check `succeeded` or `failed` on the result.
    */
   async rollbackSnapshot(
     container: string,
@@ -1080,8 +1089,10 @@ export class PepperXClient extends PepperXStorageClient {
   }
 
   /**
-   * Restore some or all of a snapshot's current objects: `keys` (at most 1000) or `prefix`, or everything; into the
-   * container or into `targetContainer` (created when missing).
+   * Restore some or all of a snapshot's current objects: `keys` (at most 1000), `keysBase64`, or `prefix`, or
+   * `all: true` for everything; into the container or into `targetContainer` (created when missing). The server refuses
+   * (400) a request that names none of them, including the default empty request; to make the container match the
+   * snapshot, use {@link rollbackSnapshot}. A 200 does not mean every key was restored: check `succeeded` or `failed`.
    */
   async restoreSnapshot(
     container: string,
@@ -1094,7 +1105,9 @@ export class PepperXClient extends PepperXStorageClient {
 
   /**
    * Create a new container as an independent full copy of a snapshot. Resolves at once with the clone `Copying`, or
-   * with `wait` once the copy finishes; read its progress with {@link readClone}.
+   * with `wait` once the copy finishes; read its progress with {@link readClone}, or wait with {@link waitForClone}
+   * (preferred: a long copy outlasts the HTTP timeout).
+   * @throws {CloneFailedError} With `wait`, when the copy failed (409 `CloneFailed`); delete the partial container.
    */
   async cloneSnapshot(container: string, snapshot: string, request: CloneCreateRequest): Promise<CloneRecord> {
     return toCloneRecord((await this.snapshotSend('POST', `${snapshotPath(container, snapshot)}/clone`, cloneCreateToWire(request)))!);
@@ -1102,7 +1115,9 @@ export class PepperXClient extends PepperXStorageClient {
 
   /**
    * Create a new container as an independent full copy of a container now. An implicit snapshot fixes the instant and
-   * is deleted when the copy finishes, unless `keepSnapshot`.
+   * is deleted when the copy finishes, unless `keepSnapshot`. Wait for the copy with {@link waitForClone}.
+   * @throws {CloneFailedError} With `wait`, when the copy failed (409 `CloneFailed`); delete the partial container.
+   * @throws {PepperXError} `CaptureTimeout` (503, retry) when writers did not pause for the implicit snapshot.
    */
   async cloneContainer(container: string, request: CloneCreateRequest): Promise<CloneRecord> {
     return toCloneRecord((await this.snapshotSend('POST', `${containerPath(container)}/clone`, cloneCreateToWire(request)))!);
@@ -1112,6 +1127,32 @@ export class PepperXClient extends PepperXStorageClient {
   async readClone(container: string): Promise<CloneRecord | null> {
     const result = await this.snapshotSend('GET', `${containerPath(container)}/clone`, undefined, true);
     return result && toCloneRecord(result);
+  }
+
+  /**
+   * Wait for a clone's copy to finish, reading {@link readClone} (`GET .../clone`) every `pollMs` (default 1000) for
+   * up to `timeoutMs` (default 30 minutes; `Infinity` for no limit). This is the recommended way to wait: create the
+   * clone without `wait`, then call this. Resolves with the record once it is `Ready`.
+   * @throws {CloneFailedError} When the copy failed; `clone` holds the record and its `error`. Delete the partial
+   * container.
+   * @throws {CloneWaitTimeoutError} When the clone is still copying after `timeoutMs`. The copy keeps running.
+   * @throws {PepperXError} `NotFound` (404) when the container does not exist or is not a clone.
+   */
+  async waitForClone(container: string, options: WaitForCloneOptions = {}): Promise<CloneRecord> {
+    const pollMs = options.pollMs ?? 1000;
+    const timeoutMs = options.timeoutMs ?? 30 * 60 * 1000;
+    if (!(pollMs > 0)) throw new RangeError('pollMs must be positive.');
+    if (!(timeoutMs >= 0)) throw new RangeError('timeoutMs must not be negative.');
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const clone = await this.readClone(container);
+      if (!clone) throw createPepperXError('NotFound', 404, `Container '${container}' does not exist or is not a clone.`);
+      if (clone.state === 'Ready') return clone;
+      if (clone.state === 'Failed') throw CloneFailedError.fromRecord(clone);
+      const left = deadline - Date.now();
+      if (left <= 0) throw new CloneWaitTimeoutError(container, clone, timeoutMs);
+      await new Promise<void>((resolve) => setTimeout(resolve, Math.min(pollMs, left)));
+    }
   }
 
   /** Read how a container's space divides between live data and its snapshots, or null when it does not exist. */

@@ -90,21 +90,22 @@ namespace PepperX.Server.Api.Rest
                 State = "Copying",
                 TotalObjects = 1520,
                 CopiedObjects = 600,
-                CopiedBytes = 19000000L
+                CopiedBytes = 19000000L,
+                PercentComplete = 39.47
             };
             var schedule = new { Id = "sch_mz1m2c4d_Lp8Vb3NzQ5e", ContainerName = "orders", Name = "nightly", Cron = "0 2 * * *", KeepDaily = 7, Enabled = true, NextRunUtc = "2026-12-21T02:00:00Z" };
 
             AdminOpenApi.Add(s, typeof(Snapshot), "A container snapshot: a read-only view of the container at AsOfUtc. ExclusiveBytes is what deleting it would free, refreshed every Snapshots.ExclusiveBytesIntervalSeconds (null until first computed).", snapshot);
             AdminOpenApi.Add(s, typeof(EnumerationResult<Snapshot>), "A page of snapshots, newest first.", null, "SnapshotList");
-            AdminOpenApi.Add(s, typeof(SnapshotCreateRequest), "A snapshot request. Every field is optional: Name defaults to snap-<time>; give RetentionDays or ExpiresUtc, not both.", new { Name = "before-migration", Description = "Before the schema migration", RetentionDays = 7 });
+            AdminOpenApi.Add(s, typeof(SnapshotCreateRequest), "A snapshot request. Every field is optional: Name defaults to snap-yyyyMMdd-HHmmss-fff; give RetentionDays (0 keeps it until deleted, the default) or ExpiresUtc, not both.", new { Name = "before-migration", Description = "Before the schema migration", RetentionDays = 7 });
             if (!s.ContainsKey(nameof(BackupObjectRecord)))
                 AdminOpenApi.Add(s, typeof(BackupObjectRecord), "The record of an object as a backup or snapshot holds it: key, size, type, labels, tags, expiry, and version (no payload).", new { ContainerName = "orders", Key = "2026/a.txt", ValueType = "String", SizeBytes = 5, ContentType = "text/plain", Version = 3, VersionId = "null", State = "Active", IsDeleteMarker = false });
             AdminOpenApi.Add(s, typeof(EnumerationResult<BackupObjectRecord>), "A page of a snapshot's object records in key order (newest version first within a key when versions are included).", null, "SnapshotObjectList");
             AdminOpenApi.Add(s, typeof(SnapshotRollbackRequest), "A rollback request. PreserveCurrent (default true) takes a safety snapshot first, named SafetySnapshotName or a generated name.", new { PreserveCurrent = true, SafetySnapshotName = "pre-rollback" });
-            AdminOpenApi.Add(s, typeof(SnapshotRollbackResult), "The result of a rollback: keys restored, deleted, and left unchanged, and the safety snapshot taken first.", new { ContainerName = "orders", SnapshotId = "snp_mz1m2b3c_Hq7Wn4KxR2d", SafetySnapshotId = "snp_mz1m2e6f_Sa1Fe2Ty3Zz", SafetySnapshotName = "pre-rollback", KeysRestored = 12, KeysDeleted = 3, KeysUnchanged = 1505, ExpiredSkipped = 0, Failed = 0, Warnings = new string[0], DurationMs = 84.5 });
-            AdminOpenApi.Add(s, typeof(SnapshotRestoreRequest), "A selective restore: Keys or KeysBase64 (at most 1000 per call), or Prefix, or everything; into the container or TargetContainer (created when missing). Overwrite false skips keys that exist.", new { Keys = new string[] { "2026/a.txt" }, TargetContainer = "orders-restored", Overwrite = true });
-            AdminOpenApi.Add(s, typeof(SnapshotRestoreResult), "The result of a selective restore.", new { SnapshotId = "snp_mz1m2b3c_Hq7Wn4KxR2d", TargetContainer = "orders-restored", KeysRestored = 1, BytesRestored = 5L, NotFound = 0, Skipped = 0, ExpiredSkipped = 0, Failed = 0, Warnings = new string[0], DurationMs = 6.1 });
-            AdminOpenApi.Add(s, typeof(CloneCreateRequest), "A clone request. Name (the new container) is required. KeepSnapshot keeps the implicit snapshot of a clone of the live container; Wait returns once the copy finishes.", new { Name = "orders-dev", KeepSnapshot = false, Wait = false });
+            AdminOpenApi.Add(s, typeof(SnapshotRollbackResult), "The result of a rollback: keys restored, deleted, and left unchanged, and the safety snapshot taken first. The response is 200 even when some keys failed: check Succeeded (Failed is 0); Warnings lists the first 100 failures.", new { ContainerName = "orders", SnapshotId = "snp_mz1m2b3c_Hq7Wn4KxR2d", SafetySnapshotId = "snp_mz1m2e6f_Sa1Fe2Ty3Zz", SafetySnapshotName = "pre-rollback", KeysRestored = 12, KeysDeleted = 3, KeysUnchanged = 1505, ExpiredSkipped = 0, Failed = 0, Succeeded = true, Warnings = new string[0], DurationMs = 84.5 });
+            AdminOpenApi.Add(s, typeof(SnapshotRestoreRequest), "A selective restore: Keys or KeysBase64 (at most 1000 per call together), or Prefix, or All true for every object (one of them is required); into the container or TargetContainer (created when missing). Overwrite false skips keys that exist.", new { Keys = new string[] { "2026/a.txt" }, TargetContainer = "orders-restored", Overwrite = true });
+            AdminOpenApi.Add(s, typeof(SnapshotRestoreResult), "The result of a selective restore. The response is 200 even when some keys failed: check Succeeded (Failed is 0); Warnings lists the first 100 failures.", new { SnapshotId = "snp_mz1m2b3c_Hq7Wn4KxR2d", TargetContainer = "orders-restored", KeysRestored = 1, BytesRestored = 5L, NotFound = 0, Skipped = 0, ExpiredSkipped = 0, Failed = 0, Succeeded = true, Warnings = new string[0], DurationMs = 6.1 });
+            AdminOpenApi.Add(s, typeof(CloneCreateRequest), "A clone request. Name (the new container) is required. KeepSnapshot keeps the implicit snapshot of a clone of the live container (a clone of a named snapshot never deletes it, so KeepSnapshot is ignored there); Wait returns once the copy finishes: 201 when Ready, 409 CloneFailed when it failed.", new { Name = "orders-dev", KeepSnapshot = false, Wait = false });
             AdminOpenApi.Add(s, typeof(CloneRecord), "The record of a container made by a clone: its source, state (Copying, Ready, Failed), and progress.", clone);
             AdminOpenApi.Add(s, typeof(ContainerSnapshotSpace), "How a container's space divides between live data, bytes only its snapshots hold, and bytes its snapshots share with live data.", new { ContainerName = "orders", LiveBytes = 48230400L, SnapshotExclusiveBytes = 1048576L, SharedBytes = 47000000L, SnapshotCount = 3 });
             AdminOpenApi.Add(s, typeof(ContainerLineage), "A container's lineage: the clone it was made by, if any, and the clones made from it, newest first.", new { ContainerName = "orders", ClonedFrom = (object?)null, Clones = new object[] { clone } });
@@ -113,7 +114,7 @@ namespace PepperX.Server.Api.Rest
             AdminOpenApi.Add(s, typeof(SnapshotListRequest), "A snapshot list query. Every field is optional; Container and Containers apply to the node-wide list only.", new { MaxResults = 100, Skip = 0, Kind = "Manual", Containers = new string[] { "orders", "invoices" } });
             AdminOpenApi.Add(s, typeof(SnapshotObjectListRequest), "A snapshot object list query. Every field is optional.", new { MaxResults = 100, Prefix = "2026/", IncludeVersions = false });
             AdminOpenApi.Add(s, typeof(SnapshotScheduleListRequest), "A schedule list query. Every field is optional.", new { MaxResults = 100, Skip = 0 });
-            AdminOpenApi.Add(s, typeof(SnapshotScheduleRequest), "A schedule. Cron is required: five UTC fields or @hourly, @daily, @weekly, @monthly. Keep rules are optional, 0 to 10000. The path names the schedule; Name may be left out.", new { Cron = "0 2 * * *", KeepDaily = 7, Enabled = true });
+            AdminOpenApi.Add(s, typeof(SnapshotScheduleRequest), "A schedule. Cron is required: five UTC fields or @hourly, @daily, @weekly, @monthly. Keep rules are optional, 1 to 10000; leave them all out to keep every snapshot. The path names the schedule (1 to 64 characters); Name may be left out.", new { Cron = "0 2 * * *", KeepDaily = 7, Enabled = true });
         }
 
         /// <summary>
@@ -129,11 +130,12 @@ namespace PepperX.Server.Api.Rest
             server.Post<SnapshotCreateRequest>("/v1.0/containers/{container}/snapshots", CreateAsync, openApi => openApi
                 .WithTag(Tag).WithDescription("Take a snapshot: a read-only view of the container at one instant, holding every object, noncurrent version, and delete marker by reference (no payload is copied). Writers to the container wait at most Snapshots.MaxCaptureStallMs while the instant is fixed. Returns once the snapshot is ready. " + modeNote)
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
-                .WithRequestBody(AdminOpenApi.Body("SnapshotCreateRequest", "Name (1 to 128 letters, digits, '.', '_', '-'; default snap-<time>), Description, and either RetentionDays or ExpiresUtc (all optional)"))
+                .WithRequestBody(AdminOpenApi.Body("SnapshotCreateRequest", "Name (1 to 128 letters, digits, '.', '_', '-'; case-sensitive; default snap-yyyyMMdd-HHmmss-fff), Description, and either RetentionDays (0 to 36500; 0 keeps it until deleted) or ExpiresUtc (all optional)"))
                 .WithResponse(201, DataTypeOpenApi.Json("Ready snapshot", "Snapshot"))
                 .WithResponse(400, DataTypeOpenApi.Error("Invalid name or expiry (BadRequest)"))
                 .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)"))
-                .WithResponse(409, DataTypeOpenApi.Error("Name taken (Conflict), Snapshots.MaxPerContainer reached (SnapshotLimitReached), snapshots disabled (SnapshotsDisabled), writers did not finish within Snapshots.MaxCaptureStallMs (Conflict), or no metadata database (NotSupportedInMode)")));
+                .WithResponse(409, DataTypeOpenApi.Error("Name taken by a snapshot that is not Failed (Conflict; a Failed one gives its name up), Snapshots.MaxPerContainer reached (SnapshotLimitReached), snapshots disabled (SnapshotsDisabled), a live node runs an older PepperX (ClusterUpgradeRequired), or no metadata database (NotSupportedInMode)"))
+                .WithResponse(503, DataTypeOpenApi.Error("Writers did not pause within Snapshots.MaxCaptureStallMs in any of Snapshots.CaptureAttempts attempts (CaptureTimeout); retry after Retry-After seconds")));
 
             server.Get("/v1.0/containers/{container}/snapshots", ListAsync, openApi => openApi
                 .WithTag(Tag).WithDescription("List the container's snapshots, newest first, including those of a deleted container that had this name.")
@@ -188,7 +190,7 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(405, DataTypeOpenApi.Error("versionId names a delete marker (MethodNotAllowed)")));
 
             server.Head("/v1.0/containers/{container}/snapshots/{snapshot}/object", HeadObjectAsync, openApi => openApi
-                .WithTag(Tag).WithDescription("The headers a GET of the snapshot's object would send, with no body: Content-Length, ETag, Last-Modified, x-pepperx-value-type, x-pepperx-version, x-pepperx-snapshot. 404 with no body when the snapshot or key is missing; 405 for a delete marker.")
+                .WithTag(Tag).WithDescription("The headers a GET of the snapshot's object would send, with no body: Content-Length, ETag, Last-Modified, x-pepperx-value-type, x-pepperx-version, x-pepperx-snapshot. 404 with no body when the snapshot or key is missing; 405 for a delete marker; any other error (409 SnapshotNotReady, for one) is its status with no body.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
                 .WithParameter(OpenApiParameterMetadata.Query("key", ObjectRoutes.KeyParameterText, false))
@@ -213,38 +215,43 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
                 .WithRequestBody(AdminOpenApi.Body("SnapshotRollbackRequest", "PreserveCurrent (default true), SafetySnapshotName (optional)"))
-                .WithResponse(200, DataTypeOpenApi.Json("Rollback result", "SnapshotRollbackResult"))
+                .WithResponse(200, DataTypeOpenApi.Json("Rollback result; check Succeeded, as some keys can fail", "SnapshotRollbackResult"))
                 .WithResponse(400, DataTypeOpenApi.Error("The snapshot was taken of an earlier container with this name; use restore (BadRequest)"))
                 .WithResponse(404, DataTypeOpenApi.Error("No such container or snapshot"))
-                .WithResponse(409, DataTypeOpenApi.Error("Snapshot not ready, or snapshots disabled")));
+                .WithResponse(409, DataTypeOpenApi.Error("Snapshot not ready (SnapshotNotReady), snapshots disabled (SnapshotsDisabled), SafetySnapshotName taken (Conflict), or a live node runs an older PepperX (ClusterUpgradeRequired)"))
+                .WithResponse(503, DataTypeOpenApi.Error("The safety snapshot could not pause writers in time (CaptureTimeout); retry")));
 
             server.Post<SnapshotRestoreRequest>("/v1.0/containers/{container}/snapshots/{snapshot}/restore", RestoreAsync, openApi => openApi
-                .WithTag(Tag).WithDescription("Restore some or all of the snapshot's current objects: Keys (at most 1000 per call) or Prefix, or everything; into the container or into TargetContainer (created when missing). Overwrite false skips keys that exist.")
+                .WithTag(Tag).WithDescription("Restore some or all of the snapshot's current objects: Keys or KeysBase64 (at most 1000 per call together), or Prefix, or All true for every object; one of them is required. Into the container or into TargetContainer (created when missing). Overwrite false skips keys that exist. Keys the snapshot does not hold are left alone; to make the container match the snapshot, roll back instead.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
-                .WithRequestBody(AdminOpenApi.Body("SnapshotRestoreRequest", "Keys, Prefix, TargetContainer, Overwrite (default true); all optional"))
-                .WithResponse(200, DataTypeOpenApi.Json("Restore result", "SnapshotRestoreResult"))
+                .WithRequestBody(AdminOpenApi.Body("SnapshotRestoreRequest", "Keys, KeysBase64, Prefix, or All (one required); TargetContainer, Overwrite (default true)"))
+                .WithResponse(200, DataTypeOpenApi.Json("Restore result; check Succeeded, as some keys can fail", "SnapshotRestoreResult"))
+                .WithResponse(400, DataTypeOpenApi.Error("No selector (Keys, KeysBase64, Prefix, or All), more than 1000 keys, or KeysBase64 that is not base64 (BadRequest)"))
                 .WithResponse(404, DataTypeOpenApi.Error("No such snapshot"))
                 .WithResponse(409, DataTypeOpenApi.Error("Snapshot not ready, or snapshots disabled")));
 
             server.Post<CloneCreateRequest>("/v1.0/containers/{container}/snapshots/{snapshot}/clone", CloneSnapshotAsync, openApi => openApi
-                .WithTag(Tag).WithDescription("Create a new container (Name) as an independent full copy of the snapshot. Returns 202 with the clone record (CloneState Copying) at once, or with Wait true 201 once the copy finishes. Keys written to the new container while it copies are kept.")
+                .WithTag(Tag).WithDescription("Create a new container (Name) as an independent full copy of the snapshot. Returns 202 with the clone record (State Copying) at once; poll GET /v1.0/containers/{name}/clone until State is Ready or Failed. With Wait true it answers 201 once the copy is Ready, or 409 CloneFailed (the record in the error's Context) when it failed. Keys written to the new container while it copies are kept. KeepSnapshot is ignored: a named snapshot is never deleted by its clone.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container the snapshot was taken of"))
                 .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
                 .WithRequestBody(AdminOpenApi.Body("CloneCreateRequest", "Name (required), Wait"))
-                .WithResponse(201, DataTypeOpenApi.Json("Finished clone", "CloneRecord"))
+                .WithResponse(201, DataTypeOpenApi.Json("Ready clone (Wait true)", "CloneRecord"))
                 .WithResponse(202, DataTypeOpenApi.Json("Clone copying", "CloneRecord"))
                 .WithResponse(400, DataTypeOpenApi.Error("Name missing or invalid (BadRequest)"))
-                .WithResponse(409, DataTypeOpenApi.Error("A container with that name exists (Conflict), or the snapshot is not ready")));
+                .WithResponse(404, DataTypeOpenApi.Error("No such snapshot (SnapshotNotFound)"))
+                .WithResponse(409, DataTypeOpenApi.Error("A container with that name exists (Conflict), the snapshot is not ready (SnapshotNotReady), snapshots disabled (SnapshotsDisabled), or with Wait true the copy failed (CloneFailed)")));
 
             server.Post<CloneCreateRequest>("/v1.0/containers/{container}/clone", CloneLiveAsync, openApi => openApi
-                .WithTag(Tag).WithDescription("Create a new container (Name) as an independent full copy of this container now. An implicit snapshot fixes the instant and is deleted when the copy finishes, unless KeepSnapshot. Returns 202 at once, or 201 with Wait true.")
+                .WithTag(Tag).WithDescription("Create a new container (Name) as an independent full copy of this container now. An implicit snapshot fixes the instant and is deleted when the copy finishes, unless KeepSnapshot. Returns 202 at once; poll GET /v1.0/containers/{name}/clone until State is Ready or Failed. With Wait true it answers 201 once the copy is Ready, or 409 CloneFailed when it failed.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Source container"))
                 .WithRequestBody(AdminOpenApi.Body("CloneCreateRequest", "Name (required), KeepSnapshot, Wait"))
-                .WithResponse(201, DataTypeOpenApi.Json("Finished clone", "CloneRecord"))
+                .WithResponse(201, DataTypeOpenApi.Json("Ready clone (Wait true)", "CloneRecord"))
                 .WithResponse(202, DataTypeOpenApi.Json("Clone copying", "CloneRecord"))
+                .WithResponse(400, DataTypeOpenApi.Error("Name missing or invalid (BadRequest)"))
                 .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)"))
-                .WithResponse(409, DataTypeOpenApi.Error("A container with that name exists (Conflict)")));
+                .WithResponse(409, DataTypeOpenApi.Error("A container with that name exists (Conflict), snapshots disabled (SnapshotsDisabled), a live node runs an older PepperX (ClusterUpgradeRequired), or with Wait true the copy failed (CloneFailed)"))
+                .WithResponse(503, DataTypeOpenApi.Error("The implicit snapshot could not pause writers in time (CaptureTimeout); retry")));
 
             server.Get("/v1.0/containers/{container}/clone", ReadCloneAsync, openApi => openApi
                 .WithTag(Tag).WithDescription("Read the clone record of a container made by a clone: its source, state (Copying, Ready, Failed), and progress.")
@@ -275,12 +282,13 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)")));
 
             server.Put<SnapshotScheduleRequest>("/v1.0/containers/{container}/snapshot-schedules/{schedule}", PutScheduleAsync, openApi => openApi
-                .WithTag(Tag).WithDescription("Create or replace a schedule. Cron is five UTC fields (minute hour day-of-month month day-of-week) or @hourly, @daily, @weekly, @monthly. KeepLast keeps the newest N; KeepHourly, KeepDaily, and KeepWeekly keep the newest of each of the last N hours, days, and ISO weeks. With no keep rule every snapshot is kept until its own expiry.")
+                .WithTag(Tag).WithDescription("Create or replace a schedule. Cron is five UTC fields (minute hour day-of-month month day-of-week) or @hourly, @daily, @weekly, @monthly. KeepLast keeps the newest N; KeepHourly, KeepDaily, and KeepWeekly keep the newest of each of the last N hours, days, and ISO weeks (each 1 to 10000). With no keep rule every snapshot is kept until its own expiry. Answers 201 when it created the schedule, 200 when it replaced one.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Path("schedule", "Schedule name"))
                 .WithRequestBody(AdminOpenApi.Body("SnapshotScheduleRequest", "Cron (required), KeepLast, KeepHourly, KeepDaily, KeepWeekly, Enabled (default true)"))
-                .WithResponse(200, DataTypeOpenApi.Json("Schedule", "SnapshotSchedule"))
-                .WithResponse(400, DataTypeOpenApi.Error("Invalid cron or keep rule, or the body names another schedule (BadRequest)"))
+                .WithResponse(200, DataTypeOpenApi.Json("Schedule replaced", "SnapshotSchedule"))
+                .WithResponse(201, DataTypeOpenApi.Json("Schedule created", "SnapshotSchedule"))
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid name, cron, or keep rule, or the body names another schedule (BadRequest)"))
                 .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)")));
 
             server.Get("/v1.0/containers/{container}/snapshot-schedules/{schedule}", ReadScheduleAsync, openApi => openApi
@@ -562,10 +570,11 @@ namespace PepperX.Server.Api.Rest
                 {
                     (snapshot, record) = await _Snapshots.ReadObjectAsync(container, SnapshotName(request), key, versionId, request.CancellationToken).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (ex is SnapshotNotFoundException || ex is ObjectNotFoundException)
+                catch (PepperXException ex)
                 {
-                    // A HEAD has no body to carry an error, as on the live object route.
-                    response.StatusCode = 404;
+                    // A HEAD has no body to carry an error, as on the live object route: the status alone (404 for a missing
+                    // snapshot or key, 409 for a snapshot that is not ready, and so on).
+                    response.StatusCode = ex.StatusCode;
                     return null!;
                 }
 
@@ -637,7 +646,7 @@ namespace PepperX.Server.Api.Rest
             return RouteHelpers.HandleAsync(request, async () =>
             {
                 SnapshotRestoreRequest body = request.GetData<SnapshotRestoreRequest>() ?? new SnapshotRestoreRequest();
-                if (body.Keys != null && body.Keys.Count > 1000) throw new ArgumentException("Keys names at most 1000 keys per call.");
+                if (body.Keys != null && body.Keys.Count > 1000) throw new ArgumentException("Keys and KeysBase64 together name at most 1000 keys per call.");
                 return await _Snapshots.RestoreAsync(RouteHelpers.Container(request), SnapshotName(request), body, request.CancellationToken).ConfigureAwait(false);
             });
         }
@@ -713,7 +722,9 @@ namespace PepperX.Server.Api.Rest
                 if (!String.IsNullOrEmpty(body.Name) && !String.Equals(body.Name, name, StringComparison.Ordinal))
                     throw new ArgumentException("The body names schedule '" + body.Name + "', the path '" + name + "'; leave Name out or make them agree.");
                 body.Name = name;
-                return await _Snapshots.PutScheduleAsync(RouteHelpers.Container(request), body, request.CancellationToken).ConfigureAwait(false);
+                (SnapshotSchedule schedule, bool created) = await _Snapshots.UpsertScheduleAsync(RouteHelpers.Container(request), body, request.CancellationToken).ConfigureAwait(false);
+                request.Http.Response.StatusCode = created ? 201 : 200;
+                return schedule;
             });
         }
 
@@ -763,12 +774,20 @@ namespace PepperX.Server.Api.Rest
         /// </summary>
         private static int MaxResultsQuery(ApiRequest request)
         {
-            return ClampMaxResults(IntQuery(request, "maxResults", 100, 1, Int32.MaxValue));
+            string? raw = RouteHelpers.OptionalQuery(request, "maxResults");
+            if (raw == null) return 100;
+            if (!Int32.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) || value < 1)
+            {
+                // A number too large for an int is still "more than 1000".
+                if (Int64.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out long big) && big > Int32.MaxValue) return 1000;
+                throw new ArgumentException("maxResults must be 1 or more (more than 1000 is read as 1000).");
+            }
+            return ClampMaxResults(value);
         }
 
         private static int ClampMaxResults(int value)
         {
-            if (value < 1) throw new ArgumentException("maxResults must be at least 1.");
+            if (value < 1) throw new ArgumentException("maxResults must be 1 or more (more than 1000 is read as 1000).");
             return Math.Min(value, 1000);
         }
 
@@ -779,7 +798,7 @@ namespace PepperX.Server.Api.Rest
 
         private static List<string>? ContainerNames(List<string>? names)
         {
-            if (names != null && names.Count > 1000) throw new ArgumentException("containers names at most 1000 containers.");
+            if (names != null && names.Count > 1000) throw new ArgumentException("containers lists at most 1000 names; split the query.");
             return names;
         }
 

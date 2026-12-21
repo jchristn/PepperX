@@ -77,6 +77,12 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// A clone's copy finished; the clone accepts writes.
         /// </summary>
-        CloneReady
+        CloneReady,
+
+        /// <summary>
+        /// A clone's copy ended Failed (objects that could not be copied, or the copying node stopped). The clone holds only
+        /// part of the snapshot; read its record with <c>GET /v1.0/containers/{clone}/clone</c> for the error, then delete it.
+        /// </summary>
+        CloneFailed
     }
 }

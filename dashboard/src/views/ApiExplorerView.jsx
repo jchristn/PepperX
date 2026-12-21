@@ -44,6 +44,12 @@ export const EXAMPLE_BODIES = {
   'PUT /v1.0/admin/settings': { RespNotifyKeyspaceEvents: 'KEA' },
   'POST /v1.0/backups': { Name: 'nightly', Container: null, RetentionDays: 7 },
   'POST /v1.0/backups/{id}/restore': { TargetContainer: null, ClearTarget: false },
+  'POST /v1.0/containers/{container}/snapshots': { Name: 'before-migration', Description: null, RetentionDays: 7 },
+  'POST /v1.0/containers/{container}/snapshots/{snapshot}/rollback': { PreserveCurrent: true, SafetySnapshotName: null },
+  'POST /v1.0/containers/{container}/snapshots/{snapshot}/restore': { Keys: ['key'], Prefix: null, TargetContainer: null, Overwrite: true },
+  'POST /v1.0/containers/{container}/snapshots/{snapshot}/clone': { Name: 'copy', Wait: false },
+  'POST /v1.0/containers/{container}/clone': { Name: 'copy', KeepSnapshot: false, Wait: false },
+  'PUT /v1.0/containers/{container}/snapshot-schedules/{schedule}': { Cron: '@daily', KeepDaily: 7, KeepWeekly: 4, Enabled: true },
 };
 
 /** A second starting body for the two routes that also run Lua scripts. */

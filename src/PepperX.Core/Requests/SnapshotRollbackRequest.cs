@@ -13,7 +13,7 @@ namespace PepperX.Core.Requests
         public bool PreserveCurrent { get; set; } = true;
 
         /// <summary>
-        /// Name of the safety snapshot, or null for <c>before-rollback-{yyyyMMddTHHmmssZ}</c>.
+        /// Name of the safety snapshot, or null for <c>pre-rollback-yyyyMMdd-HHmmss-fff</c> (UTC).
         /// </summary>
         public string? SafetySnapshotName { get; set; } = null;
 

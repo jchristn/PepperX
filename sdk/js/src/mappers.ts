@@ -470,6 +470,8 @@ export function toObjectEvent(data: Record<string, any>): ObjectEvent {
     valueType: data.ValueType ?? null,
     command: data.Command ?? null,
     version: data.Version ?? null,
+    reason: data.Reason ?? null,
+    snapshotId: data.SnapshotId ?? null,
   };
 }
 
@@ -980,6 +982,7 @@ export function toSnapshotRollbackResult(r: Record<string, any>): SnapshotRollba
     keysUnchanged: r.KeysUnchanged ?? 0,
     expiredSkipped: r.ExpiredSkipped ?? 0,
     failed: r.Failed ?? 0,
+    succeeded: r.Succeeded ?? (r.Failed ?? 0) === 0,
     warnings: r.Warnings ?? [],
     durationMs: r.DurationMs ?? 0,
   };
@@ -996,6 +999,7 @@ export function toSnapshotRestoreResult(r: Record<string, any>): SnapshotRestore
     skipped: r.Skipped ?? 0,
     expiredSkipped: r.ExpiredSkipped ?? 0,
     failed: r.Failed ?? 0,
+    succeeded: r.Succeeded ?? (r.Failed ?? 0) === 0,
     warnings: r.Warnings ?? [],
     durationMs: r.DurationMs ?? 0,
   };
@@ -1022,6 +1026,7 @@ export function toCloneRecord(c: Record<string, any>): CloneRecord {
     createdUtc: toDate(c.CreatedUtc),
     completedUtc: toOptionalDate(c.CompletedUtc),
     lastUpdateUtc: toDate(c.LastUpdateUtc),
+    percentComplete: c.PercentComplete ?? 0,
   };
 }
 
@@ -1127,6 +1132,7 @@ export function snapshotRestoreToWire(request: SnapshotRestoreRequest = {}): Rec
   if (request.keys != null) body.Keys = request.keys;
   if (request.keysBase64 != null) body.KeysBase64 = request.keysBase64;
   if (request.prefix != null) body.Prefix = request.prefix;
+  if (request.all) body.All = true;
   if (request.targetContainer != null) body.TargetContainer = request.targetContainer;
   return body;
 }

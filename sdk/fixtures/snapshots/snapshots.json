@@ -385,9 +385,10 @@
       "KeysDeleted": 502,
       "KeysUnchanged": 503,
       "ExpiredSkipped": 504,
-      "Failed": 505,
+      "Failed": 0,
+      "Succeeded": true,
       "Warnings": [
-        "Key 'x' failed: Error text"
+        "Key 'x' was skipped: its expiry has passed"
       ],
       "DurationMs": 12.5
     },
@@ -400,6 +401,7 @@
       "Skipped": 604,
       "ExpiredSkipped": 605,
       "Failed": 606,
+      "Succeeded": false,
       "Warnings": [
         "Key 'x' failed: Error text"
       ],
@@ -423,7 +425,8 @@
       "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
       "CreatedUtc": "2026-12-01T11:01:00.123456Z",
       "CompletedUtc": "2026-12-01T11:02:00.123456Z",
-      "LastUpdateUtc": "2026-12-01T11:03:00.123456Z"
+      "LastUpdateUtc": "2026-12-01T11:03:00.123456Z",
+      "PercentComplete": 42.5
     },
     "ContainerSnapshotSpace": {
       "ContainerName": "reports",
@@ -452,7 +455,8 @@
         "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
         "CreatedUtc": "2026-12-01T11:01:00.123456Z",
         "CompletedUtc": "2026-12-01T11:02:00.123456Z",
-        "LastUpdateUtc": "2026-12-01T11:03:00.123456Z"
+        "LastUpdateUtc": "2026-12-01T11:03:00.123456Z",
+        "PercentComplete": 42.5
       },
       "Clones": [
         {
@@ -473,7 +477,8 @@
           "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
           "CreatedUtc": "2026-12-01T11:01:00.123456Z",
           "CompletedUtc": "2026-12-01T11:02:00.123456Z",
-          "LastUpdateUtc": "2026-12-01T11:03:00.123456Z"
+          "LastUpdateUtc": "2026-12-01T11:03:00.123456Z",
+          "PercentComplete": 42.5
         }
       ]
     },
@@ -555,6 +560,21 @@
       "Error": "CloneInProgress",
       "StatusCode": 409,
       "Message": "Snapshot 'before-migration' is being copied into a clone; delete it when the copy finishes."
+    },
+    {
+      "Error": "CloneFailed",
+      "StatusCode": 409,
+      "Message": "The copy into clone 'reports-copy' failed: Error text. Delete the partial container 'reports-copy' and clone again."
+    },
+    {
+      "Error": "CaptureTimeout",
+      "StatusCode": 503,
+      "Message": "Writers to container 'reports' did not pause within Snapshots.MaxCaptureStallMs; try again, or raise Snapshots.MaxCaptureStallMs."
+    },
+    {
+      "Error": "ClusterUpgradeRequired",
+      "StatusCode": 409,
+      "Message": "Node 'nod_mz1k0a1b_We2Rt3Yu4Io' runs an older version that cannot take snapshots; upgrade every node first."
     }
   ]
 }

@@ -132,7 +132,7 @@ namespace Test.Shared.Suites
             (string name, string _) = await NewContainerAsync(server, ct).ConfigureAwait(false);
             // Created out of name order, all disabled so none runs.
             foreach (int i in new int[] { 4, 1, 7, 2, 6, 3, 5 })
-                await SendAsync(client, HttpMethod.Put, "/v1.0/containers/" + name + "/snapshot-schedules/s" + i, "{\"Cron\":\"@daily\",\"Enabled\":false}", 200, ct).ConfigureAwait(false);
+                await SendAsync(client, HttpMethod.Put, "/v1.0/containers/" + name + "/snapshot-schedules/s" + i, "{\"Cron\":\"@daily\",\"Enabled\":false}", 201, ct).ConfigureAwait(false);
 
             List<string> names = await PagesAgreeAsync(server, "/v1.0/containers/" + name + "/snapshot-schedules", Rows, "Name", ct).ConfigureAwait(false);
             Check.Equal("s1,s2,s3,s4,s5,s6,s7", String.Join(",", names), "name order");
@@ -332,7 +332,7 @@ namespace Test.Shared.Suites
             for (int i = 1; i <= Rows; i++) await PutObjectAsync(client, name, "k" + i, "v" + i, ct).ConfigureAwait(false);
             await SendAsync(client, HttpMethod.Post, "/v1.0/containers/" + name + "/snapshots", "{\"Name\":\"holder\"}", 201, ct).ConfigureAwait(false);
             foreach (int i in new int[] { 3, 1, 2 })
-                await SendAsync(client, HttpMethod.Put, "/v1.0/containers/" + name + "/snapshot-schedules/s" + i, "{\"Cron\":\"@daily\",\"Enabled\":false}", 200, ct).ConfigureAwait(false);
+                await SendAsync(client, HttpMethod.Put, "/v1.0/containers/" + name + "/snapshot-schedules/s" + i, "{\"Cron\":\"@daily\",\"Enabled\":false}", 201, ct).ConfigureAwait(false);
             await using (IMetadataDatabaseDriver db = await OpenDbAsync(server, ct).ConfigureAwait(false))
             {
                 string prefix = await SeedSnapshotsAsync(db, id, name, Rows, ct).ConfigureAwait(false);
@@ -386,9 +386,9 @@ namespace Test.Shared.Suites
             HttpClient client = server.Client;
             (string name, string _) = await NewContainerAsync(server, ct).ConfigureAwait(false);
             string longest = new string('s', 64);
-            await SendAsync(client, HttpMethod.Put, "/v1.0/containers/" + name + "/snapshot-schedules/" + longest, "{\"Cron\":\"@daily\",\"Enabled\":false}", 200, ct).ConfigureAwait(false);
+            await SendAsync(client, HttpMethod.Put, "/v1.0/containers/" + name + "/snapshot-schedules/" + longest, "{\"Cron\":\"@daily\",\"Enabled\":false}", 201, ct).ConfigureAwait(false);
             JsonElement refused = await SendAsync(client, HttpMethod.Put, "/v1.0/containers/" + name + "/snapshot-schedules/" + longest + "s", "{\"Cron\":\"@daily\",\"Enabled\":false}", 400, ct).ConfigureAwait(false);
-            Check.True(refused.ToString().Contains("at most 64", StringComparison.Ordinal), "the reason: " + refused);
+            Check.True(refused.ToString().Contains("1 to 64 letters", StringComparison.Ordinal), "the reason quotes the schedule limit: " + refused);
             await client.DeleteAsync("/v1.0/containers/" + name + "/snapshot-schedules/" + longest, ct).ConfigureAwait(false);
         }
 

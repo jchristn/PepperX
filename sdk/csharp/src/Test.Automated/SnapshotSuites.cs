@@ -31,7 +31,6 @@ namespace PepperX.Sdk.Test.Automated
 
         private static readonly JsonObject _Fixture = LoadFixture();
         private static readonly JsonSerializerOptions _Json = CreateOptions();
-        private static ServerModeEnum? _Mode = null;
 
         #endregion
 
@@ -56,6 +55,12 @@ namespace PepperX.Sdk.Test.Automated
             cases.Add(Unit("Errors", "Each snapshot error code maps to its ApiErrorEnum value over REST and WebSockets", ErrorsAsync));
             cases.Add(Unit("Defaults", "Requests send their defaults; empty names are refused before sending", DefaultsAsync));
             cases.Add(Unit("Statistics", "Statistics carry ContainerSnapshots, and a server without it gives null", StatisticsAsync));
+            cases.Add(Unit("WaitForClone", "WaitForClone polls through Copying and returns the record once Ready", WaitForCloneAsync));
+            cases.Add(Unit("WaitForCloneFailed", "WaitForClone throws CloneFailedException with the record when the copy failed", WaitForCloneFailedAsync));
+            cases.Add(Unit("WaitForCloneTimeout", "WaitForClone throws CloneWaitTimeoutException naming the container and last state", WaitForCloneTimeoutAsync));
+            cases.Add(Unit("WaitForCloneMissing", "WaitForClone throws NotFound when the container is missing or not a clone", WaitForCloneMissingAsync));
+            cases.Add(Unit("CloneFailedContext", "A CloneFailed error carries the clone record from its Context", CloneFailedContextAsync));
+            cases.Add(Unit("Events", "Snapshot and clone events parse with SnapshotId and Reason; an unknown event type arrives as Unknown", EventsAsync));
             return new TestSuiteDescriptor(U, "SDK: snapshots and clones (unit)", cases);
         }
 
@@ -67,7 +72,7 @@ namespace PepperX.Sdk.Test.Automated
         {
             return new TestSuiteDescriptor(L, "SDK: snapshots and clones", new List<TestCaseDescriptor>
             {
-                SdkSuites.Case(L, "Lifecycle", "Snapshots: lifecycle, rollback, restore, clone, and schedules in Durable mode, NotSupportedInMode in Memory mode", LiveLifecycleAsync),
+                SdkSuites.Case(L, "Lifecycle", "Snapshots: lifecycle, rollback, restore, clone, wait for clone, and schedules (Durable and Memory modes)", LiveLifecycleAsync),
                 SdkSuites.Case(L, "Websocket", "Snapshots over WebSockets: create, list, read, list objects, read an object", LiveWebsocketAsync)
             });
         }
@@ -328,8 +333,10 @@ namespace PepperX.Sdk.Test.Automated
                 SdkSuites.AssertEqual("GET /v1.0/containers/reports/snapshots/s/objects?maxResults=100", handler.Lines[3], "default object list");
                 await client.RollbackSnapshotAsync("reports", "s").ConfigureAwait(false);
                 SdkSuites.AssertEqual(true, handler.Bodies[4]!["PreserveCurrent"]!.GetValue<bool>(), "rollback keeps a safety snapshot by default");
-                await client.RestoreSnapshotAsync("reports", "s").ConfigureAwait(false);
+                await client.RestoreSnapshotAsync("reports", "s", new SnapshotRestoreRequest { All = true }).ConfigureAwait(false);
                 SdkSuites.AssertEqual(true, handler.Bodies[5]!["Overwrite"]!.GetValue<bool>(), "restore overwrites by default");
+                SdkSuites.AssertEqual(true, handler.Bodies[5]!["All"]!.GetValue<bool>(), "restore of everything sends All");
+                SdkSuites.AssertEqual(false, JsonSerializer.SerializeToNode(new SnapshotRestoreRequest())!["All"]!.GetValue<bool>(), "All is false by default");
                 await client.ListSnapshotSchedulesAsync("reports").ConfigureAwait(false);
                 SdkSuites.AssertEqual("GET /v1.0/containers/reports/snapshot-schedules?maxResults=100", handler.Lines[6], "default schedule list");
 
@@ -357,14 +364,153 @@ namespace PepperX.Sdk.Test.Automated
             return Task.CompletedTask;
         }
 
-        private static ServerModeEnum Mode()
+        private static string CloneJson(string state, string? error = null)
         {
-            if (_Mode.HasValue) return _Mode.Value;
-            using (PepperXRestClient client = SdkSuites.Rest(TimeSpan.FromSeconds(60)))
+            JsonObject record = _Fixture["Records"]!["CloneRecord"]!.DeepClone().AsObject();
+            record["State"] = state;
+            record["Error"] = error;
+            return record.ToJsonString();
+        }
+
+        private static async Task WaitForCloneAsync()
+        {
+            string[] states = { "Copying", "Copying", "Ready" };
+            FakeHandler handler = new FakeHandler(_ => 200, index => CloneJson(states[Math.Min(index, states.Length - 1)]));
+            using (PepperXRestClient client = FakeRest(handler))
             {
-                _Mode = client.ServerModeAsync(CancellationToken.None).GetAwaiter().GetResult();
+                CloneRecord clone = await client.WaitForCloneAsync("reports-dev", TimeSpan.FromMilliseconds(5), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                SdkSuites.AssertEqual(CloneStateEnum.Ready, clone.State, "state");
+                SdkSuites.AssertEqual("reports-dev", clone.ContainerName, "container");
+                SdkSuites.AssertEqual(42.5, clone.PercentComplete, "PercentComplete");
+                SdkSuites.AssertEqual(3, handler.Lines.Count, "reads");
+                foreach (string line in handler.Lines) SdkSuites.AssertEqual("GET /v1.0/containers/reports-dev/clone", line, "request line");
             }
-            return _Mode.Value;
+        }
+
+        private static async Task WaitForCloneFailedAsync()
+        {
+            FakeHandler handler = new FakeHandler(_ => 200, index => CloneJson(index == 0 ? "Copying" : "Failed", index == 0 ? null : "Disk full"));
+            using (PepperXRestClient client = FakeRest(handler))
+            {
+                CloneFailedException thrown = await ExpectAsync<CloneFailedException>(() => client.WaitForCloneAsync("reports-dev", TimeSpan.FromMilliseconds(5)), "failed clone").ConfigureAwait(false);
+                SdkSuites.AssertEqual(ApiErrorEnum.CloneFailed, thrown.ErrorType, "error type");
+                SdkSuites.AssertEqual(CloneStateEnum.Failed, thrown.Clone!.State, "record state");
+                SdkSuites.AssertEqual("Disk full", thrown.CloneError, "error text");
+                SdkSuites.Assert(thrown.Message.Contains("Disk full", StringComparison.Ordinal) && thrown.Message.Contains("delete", StringComparison.Ordinal), "message: " + thrown.Message);
+                SdkSuites.AssertEqual(2, handler.Lines.Count, "reads");
+            }
+        }
+
+        private static async Task WaitForCloneTimeoutAsync()
+        {
+            FakeHandler handler = new FakeHandler(_ => 200, _ => CloneJson("Copying"));
+            using (PepperXRestClient client = FakeRest(handler))
+            {
+                CloneWaitTimeoutException thrown = await ExpectAsync<CloneWaitTimeoutException>(() => client.WaitForCloneAsync("reports-dev", TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(60)), "timeout").ConfigureAwait(false);
+                SdkSuites.AssertEqual("reports-dev", thrown.Container, "container");
+                SdkSuites.AssertEqual(CloneStateEnum.Copying, thrown.LastClone.State, "last state");
+                SdkSuites.Assert(thrown.Message.Contains("reports-dev", StringComparison.Ordinal) && thrown.Message.Contains("Copying", StringComparison.Ordinal), "message: " + thrown.Message);
+                SdkSuites.Assert(handler.Lines.Count >= 2, "polled more than once: " + handler.Lines.Count);
+                await ExpectAsync<ArgumentOutOfRangeException>(() => client.WaitForCloneAsync("reports-dev", TimeSpan.Zero), "zero poll interval").ConfigureAwait(false);
+            }
+        }
+
+        private static async Task WaitForCloneMissingAsync()
+        {
+            using (PepperXRestClient client = FakeRest(new FakeHandler(_ => 404, _ => "{\"Error\":\"NotFound\",\"Message\":\"No such container.\",\"StatusCode\":404}")))
+            {
+                PepperXException thrown = await ExpectAsync<PepperXException>(() => client.WaitForCloneAsync("nope", TimeSpan.FromMilliseconds(5)), "missing").ConfigureAwait(false);
+                SdkSuites.AssertEqual(ApiErrorEnum.NotFound, thrown.ErrorType, "error type");
+                SdkSuites.AssertEqual(404, thrown.StatusCode, "status");
+                await ExpectAsync<ArgumentException>(() => client.WaitForCloneAsync(String.Empty), "empty container").ConfigureAwait(false);
+            }
+        }
+
+        private static async Task CloneFailedContextAsync()
+        {
+            JsonObject error = new JsonObject
+            {
+                ["Error"] = "CloneFailed",
+                ["Message"] = "The copy failed.",
+                ["StatusCode"] = 409,
+                ["Context"] = new JsonObject { ["Clone"] = JsonNode.Parse(CloneJson("Failed", "Disk full")) }
+            };
+            using (PepperXRestClient client = FakeRest(new FakeHandler(_ => 409, _ => error.ToJsonString())))
+            {
+                CloneFailedException thrown = await ExpectAsync<CloneFailedException>(() => client.CloneSnapshotAsync("reports", "before-migration", new CloneCreateRequest { Name = "reports-dev", Wait = true }), "clone with Wait").ConfigureAwait(false);
+                SdkSuites.AssertEqual(409, thrown.StatusCode, "status");
+                SdkSuites.AssertEqual("reports-dev", thrown.Clone!.ContainerName, "record from Context");
+                SdkSuites.AssertEqual("Disk full", thrown.CloneError, "error text");
+            }
+            using (PepperXRestClient client = FakeRest(new FakeHandler(_ => 409, _ => "{\"Error\":\"CloneFailed\",\"Message\":\"x\",\"StatusCode\":409}")))
+            {
+                CloneFailedException thrown = await ExpectAsync<CloneFailedException>(() => client.CloneContainerAsync("reports", new CloneCreateRequest { Name = "reports-dev", Wait = true }), "no Context").ConfigureAwait(false);
+                SdkSuites.Assert(thrown.Clone == null, "no record without Context");
+            }
+        }
+
+        private static JsonObject EventNotification(string type, string? snapshotId, string? reason, long? sizeBytes)
+        {
+            return new JsonObject
+            {
+                ["Type"] = "Notification",
+                ["SubscriptionId"] = "sub_1",
+                ["Event"] = new JsonObject
+                {
+                    ["EventId"] = "evt_" + type,
+                    ["EventType"] = type,
+                    ["ContainerId"] = "ctr_x",
+                    ["ContainerName"] = "reports",
+                    ["Key"] = snapshotId,
+                    ["SnapshotId"] = snapshotId,
+                    ["Reason"] = reason,
+                    ["SizeBytes"] = sizeBytes,
+                    ["ValueType"] = "String",
+                    ["NodeId"] = "nod_x",
+                    ["TimestampUtc"] = "2026-12-01T11:00:00Z"
+                }
+            };
+        }
+
+        private static async Task EventsAsync()
+        {
+            List<JsonObject> pushes = new List<JsonObject>
+            {
+                EventNotification("SnapshotCreated", "snp_a", "before-migration", 203),
+                EventNotification("EventFromTheFuture", null, null, null),
+                EventNotification("CloneFailed", "snp_a", "before-migration", 12)
+            };
+            using (VersioningSuites.FakeWebsocketServer server = new VersioningSuites.FakeWebsocketServer(
+                request => new JsonObject
+                {
+                    ["RequestId"] = request["RequestId"]!.DeepClone(),
+                    ["Type"] = "Response",
+                    ["Success"] = true,
+                    ["StatusCode"] = 200,
+                    ["Result"] = new JsonObject { ["SubscriptionId"] = "sub_1" }
+                },
+                request => request["Operation"]!.GetValue<string>() == "Subscribe" ? pushes : new List<JsonObject>()))
+            await using (PepperXWebsocketClient client = new PepperXWebsocketClient(server.Url))
+            {
+                List<ObjectEvent> events = new List<ObjectEvent>();
+                object gate = new object();
+                client.NotificationReceived += (sender, args) => { lock (gate) events.Add(args.Event); };
+                await client.ConnectAsync(CancellationToken.None).ConfigureAwait(false);
+                await client.SubscribeAsync(new ObjectEventFilter { EventTypes = new List<ObjectEventTypeEnum> { ObjectEventTypeEnum.SnapshotCreated, ObjectEventTypeEnum.CloneReady, ObjectEventTypeEnum.CloneFailed } }).ConfigureAwait(false);
+                SdkSuites.AssertEqual("[\"SnapshotCreated\",\"CloneReady\",\"CloneFailed\"]", server.Last!["Body"]!["EventTypes"]!.ToJsonString(), "filter names the new types");
+                await SdkSuites.WaitUntilAsync(() => { lock (gate) return events.Count >= 3; }, TimeSpan.FromSeconds(10), "three events", CancellationToken.None).ConfigureAwait(false);
+                lock (gate)
+                {
+                    SdkSuites.AssertEqual(ObjectEventTypeEnum.SnapshotCreated, events[0].EventType, "snapshot event type");
+                    SdkSuites.AssertEqual("snp_a", events[0].SnapshotId, "SnapshotId");
+                    SdkSuites.AssertEqual("before-migration", events[0].Reason, "Reason holds the snapshot name");
+                    SdkSuites.AssertEqual(203L, events[0].SizeBytes, "SizeBytes");
+                    SdkSuites.AssertEqual(ObjectEventTypeEnum.Unknown, events[1].EventType, "unknown event type");
+                    SdkSuites.AssertEqual("evt_EventFromTheFuture", events[1].EventId, "unknown event is delivered");
+                    SdkSuites.Assert(events[1].SnapshotId == null, "no SnapshotId");
+                    SdkSuites.AssertEqual(ObjectEventTypeEnum.CloneFailed, events[2].EventType, "clone failed event type");
+                }
+            }
         }
 
         private static async Task LiveLifecycleAsync(CancellationToken ct)
@@ -379,13 +525,6 @@ namespace PepperX.Sdk.Test.Automated
                 {
                     await client.WriteObjectAsync(c, "doc", Encoding.UTF8.GetBytes("first"), null, ct).ConfigureAwait(false);
                     await client.HashSetAsync(c, "h", new Dictionary<string, string> { { "a", "1" } }, ct).ConfigureAwait(false);
-
-                    if (Mode() == ServerModeEnum.Memory)
-                    {
-                        await ExpectAsync<NotSupportedInModeException>(() => client.CreateSnapshotAsync(c, null, ct), "create").ConfigureAwait(false);
-                        await ExpectAsync<NotSupportedInModeException>(() => client.ListSnapshotsAsync(c, null, ct), "list").ConfigureAwait(false);
-                        return;
-                    }
 
                     Snapshot snap = await client.CreateSnapshotAsync(c, new SnapshotCreateRequest { Name = "v1", Description = "sdk" }, ct).ConfigureAwait(false);
                     SdkSuites.AssertEqual(SnapshotStateEnum.Ready, snap.State, "ready");
@@ -412,14 +551,19 @@ namespace PepperX.Sdk.Test.Automated
                     SdkSuites.AssertEqual(1L, rolled.KeysRestored, "doc restored");
                     SdkSuites.AssertEqual(1L, rolled.KeysDeleted, "extra deleted");
                     SdkSuites.Assert(rolled.SafetySnapshotId != null, "safety snapshot");
+                    SdkSuites.Assert(rolled.Succeeded, "rollback succeeded");
                     SdkSuites.AssertEqual("first", Encoding.UTF8.GetString((await client.ReadObjectAsync(c, "doc", ct).ConfigureAwait(false))!.Data), "rolled back");
 
                     SnapshotRestoreResult restored = await client.RestoreSnapshotAsync(c, "v1", new SnapshotRestoreRequest { Keys = new List<string> { "doc" }, TargetContainer = target }, ct).ConfigureAwait(false);
                     SdkSuites.AssertEqual(1L, restored.KeysRestored, "restored one");
+                    SdkSuites.Assert(restored.Succeeded, "restore succeeded");
+                    PepperXException unnamed = await ExpectAsync<PepperXException>(() => client.RestoreSnapshotAsync(c, "v1", new SnapshotRestoreRequest(), ct), "restore that names nothing").ConfigureAwait(false);
+                    SdkSuites.AssertEqual(400, unnamed.StatusCode, "restore that names nothing is refused");
 
                     CloneRecord clone = await client.CloneSnapshotAsync(c, "v1", new CloneCreateRequest { Name = copy, Wait = true }, ct).ConfigureAwait(false);
                     SdkSuites.AssertEqual(CloneStateEnum.Ready, clone.State, "clone ready");
                     SdkSuites.AssertEqual(CloneStateEnum.Ready, (await client.ReadCloneAsync(copy, ct).ConfigureAwait(false))!.State, "clone record");
+                    SdkSuites.AssertEqual(100.0, (await client.WaitForCloneAsync(copy, TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(30), ct).ConfigureAwait(false)).PercentComplete, "wait for a ready clone");
                     SdkSuites.Assert((await client.ReadLineageAsync(c, ct).ConfigureAwait(false))!.Clones.Exists(r => r.ContainerName == copy), "lineage");
                     SdkSuites.Assert(await client.ReadCloneAsync(c, ct).ConfigureAwait(false) == null, "the source is not a clone");
 
@@ -457,12 +601,6 @@ namespace PepperX.Sdk.Test.Automated
                 try
                 {
                     await rest.WriteObjectAsync(c, "doc", Encoding.UTF8.GetBytes("first"), null, ct).ConfigureAwait(false);
-                    if (Mode() == ServerModeEnum.Memory)
-                    {
-                        await ExpectAsync<NotSupportedInModeException>(() => client.CreateSnapshotAsync(c, null, ct), "create").ConfigureAwait(false);
-                        return;
-                    }
-
                     Snapshot snap = await client.CreateSnapshotAsync(c, new SnapshotCreateRequest { Name = "ws" }, ct).ConfigureAwait(false);
                     SdkSuites.AssertEqual(SnapshotStateEnum.Ready, snap.State, "ready");
                     await rest.WriteObjectAsync(c, "doc", Encoding.UTF8.GetBytes("second"), null, ct).ConfigureAwait(false);

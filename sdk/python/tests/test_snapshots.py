@@ -23,6 +23,11 @@ from pepperx import (
     AsyncPepperXClient,
     AsyncPepperXWebsocketClient,
     CloneCreateRequest,
+    CloneFailedError,
+    CloneState,
+    CloneWaitTimeoutError,
+    ObjectEvent,
+    ObjectEventType,
     PepperXClient,
     PepperXError,
     SnapshotCreateRequest,
@@ -339,6 +344,7 @@ def test_requests_leave_out_what_is_not_set() -> None:
     assert SnapshotRollbackRequest().to_wire() == {"PreserveCurrent": True}
     assert SnapshotRestoreRequest().to_wire() == {"Overwrite": True}
     assert SnapshotRestoreRequest(keys_base64=["/w=="]).to_wire() == {"Overwrite": True, "KeysBase64": ["/w=="]}
+    assert SnapshotRestoreRequest(all=True).to_wire() == {"Overwrite": True, "All": True}
     assert CloneCreateRequest(name="c").to_wire() == {"Name": "c", "KeepSnapshot": False, "Wait": False}
     assert SnapshotScheduleRequest(cron="@daily").to_wire() == {"Cron": "@daily", "Enabled": True}
     with pytest.raises(ValueError):
@@ -378,3 +384,135 @@ def test_statistics_container_snapshots() -> None:
     assert stats.container_snapshots is not None
     check_record(stats.container_snapshots, wire)
     assert Statistics.from_wire({}).container_snapshots is None
+
+
+# ------------------------------------------------------------------------------------- wait for clone
+
+
+def clone_wire(state: str, error: str | None = None) -> dict[str, Any]:
+    return {**RECORDS["CloneRecord"], "State": state, "Error": error}
+
+
+def test_wait_for_clone_returns_the_ready_record() -> None:
+    """Copying, Copying, then Ready: the record comes back after three reads, on both REST clients."""
+    states = ["Copying", "Copying", "Ready"]
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(f"{request.method} {request.url.raw_path.decode()}")
+        return httpx.Response(200, json=clone_wire(states[min((len(seen) - 1) % 3, 2)]))
+
+    with sync_client(handler) as client:
+        record = client.wait_for_clone("reports-dev", poll_seconds=0.005, timeout_seconds=30)
+    assert (record.state, record.container_name, record.percent_complete) == (CloneState.READY, "reports-dev", 42.5)
+
+    async def run() -> None:
+        async with async_client(handler) as rest:
+            again = await rest.wait_for_clone("reports-dev", poll_seconds=0.005)
+        assert again.state == CloneState.READY
+
+    asyncio.run(run())
+    assert seen == ["GET /v1.0/containers/reports-dev/clone"] * 6
+
+
+def test_wait_for_clone_raises_when_the_copy_failed() -> None:
+    seen: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(1)
+        return httpx.Response(200, json=clone_wire("Copying") if len(seen) == 1 else clone_wire("Failed", "Disk full"))
+
+    with sync_client(handler) as client:
+        with pytest.raises(CloneFailedError) as caught:
+            client.wait_for_clone("reports-dev", poll_seconds=0.005)
+    error = caught.value
+    assert isinstance(error, PepperXError) and error.error_type is ApiError.CLONE_FAILED
+    assert error.clone is not None and error.clone.state == CloneState.FAILED
+    assert error.clone_error == "Disk full"
+    assert "Disk full" in error.message and "delete it" in error.message
+    assert len(seen) == 2
+
+
+def test_wait_for_clone_times_out() -> None:
+    seen: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(1)
+        return httpx.Response(200, json=clone_wire("Copying"))
+
+    with sync_client(handler) as client:
+        with pytest.raises(CloneWaitTimeoutError) as caught:
+            client.wait_for_clone("reports-dev", poll_seconds=0.01, timeout_seconds=0.06)
+        with pytest.raises(ValueError):
+            client.wait_for_clone("reports-dev", poll_seconds=0)
+    error = caught.value
+    assert isinstance(error, TimeoutError)
+    assert (error.container, error.clone.state, error.timeout_seconds) == ("reports-dev", CloneState.COPYING, 0.06)
+    assert "reports-dev" in str(error) and "Copying" in str(error)
+    assert len(seen) > 1
+
+    async def run() -> None:
+        async with async_client(handler) as rest:
+            with pytest.raises(CloneWaitTimeoutError):
+                await rest.wait_for_clone("reports-dev", poll_seconds=0.01, timeout_seconds=0.03)
+
+    asyncio.run(run())
+
+
+def test_wait_for_clone_of_a_missing_container() -> None:
+    missing = {"Error": "NotFound", "Message": "No such container.", "StatusCode": 404}
+    with sync_client(lambda request: httpx.Response(404, json=missing)) as client:
+        with pytest.raises(PepperXError) as caught:
+            client.wait_for_clone("nope", poll_seconds=0.005)
+    assert (caught.value.error_type, caught.value.status_code) == (ApiError.NOT_FOUND, 404)
+
+
+def test_clone_failed_error_carries_the_record_from_its_context() -> None:
+    error = {
+        "Error": "CloneFailed",
+        "Message": "The copy failed.",
+        "StatusCode": 409,
+        "Context": {"Clone": clone_wire("Failed", "Disk full")},
+    }
+    with sync_client(lambda request: httpx.Response(409, json=error)) as client:
+        with pytest.raises(CloneFailedError) as caught:
+            client.clone_snapshot("reports", "before-migration", CloneCreateRequest(name="reports-dev", wait=True))
+    assert caught.value.status_code == 409
+    assert caught.value.clone is not None and caught.value.clone.container_name == "reports-dev"
+    assert caught.value.clone_error == "Disk full"
+    bare = {"Error": "CloneFailed", "Message": "x", "StatusCode": 409}
+    with sync_client(lambda request: httpx.Response(409, json=bare)) as client:
+        with pytest.raises(CloneFailedError) as without:
+            client.clone_container("reports", CloneCreateRequest(name="reports-dev", wait=True))
+    assert without.value.clone is None
+
+
+# ------------------------------------------------------------------------------------------ events
+
+
+def test_snapshot_event_parses_with_its_snapshot_id() -> None:
+    event = ObjectEvent.from_wire(
+        {
+            "EventType": "SnapshotCreated",
+            "ContainerName": "reports",
+            "Key": "snp_a",
+            "SnapshotId": "snp_a",
+            "Reason": "before-migration",
+            "SizeBytes": 203,
+        }
+    )
+    assert event.event_type is ObjectEventType.SNAPSHOT_CREATED
+    assert (event.snapshot_id, event.reason, event.size_bytes) == ("snp_a", "before-migration", 203)
+    assert ObjectEvent.from_wire({"EventType": "CloneFailed"}).event_type is ObjectEventType.CLONE_FAILED
+    assert ObjectEvent.from_wire({"EventType": "Written"}).snapshot_id is None
+
+
+def test_unknown_event_type_parses_without_error() -> None:
+    event = ObjectEvent.from_wire({"EventId": "evt_x", "EventType": "EventFromTheFuture", "SnapshotId": "snp_a"})
+    assert (event.event_type, event.event_id, event.snapshot_id) == ("EventFromTheFuture", "evt_x", "snp_a")
+
+
+def test_results_report_succeeded() -> None:
+    assert pepperx.SnapshotRestoreResult.from_wire({"Failed": 0, "Succeeded": True}).succeeded is True
+    assert pepperx.SnapshotRollbackResult.from_wire({"Failed": 2, "Succeeded": False}).succeeded is False
+    assert pepperx.SnapshotRollbackResult.from_wire({"Failed": 2}).succeeded is False

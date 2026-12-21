@@ -4,7 +4,9 @@ namespace PepperX.Core.Requests
 
     /// <summary>
     /// Copy selected keys from a snapshot into the live container or another container. Name the keys with
-    /// <see cref="Keys"/>, <see cref="KeysBase64"/>, or <see cref="Prefix"/> (at least one).
+    /// <see cref="Keys"/>, <see cref="KeysBase64"/>, or <see cref="Prefix"/>, or set <see cref="All"/> to restore every
+    /// object; a request with none of them is refused (400). To make a container match a snapshot, keys it does not hold
+    /// deleted, roll back instead.
     /// </summary>
     public class SnapshotRestoreRequest
     {
@@ -21,14 +23,14 @@ namespace PepperX.Core.Requests
         public List<string>? KeysBase64 { get; set; } = null;
 
         /// <summary>
-        /// Restore every key that starts with this prefix. An empty string restores every key.
+        /// Restore every key that starts with this prefix (not empty; use <see cref="All"/> for every key). Ignored when
+        /// <see cref="Keys"/> or <see cref="KeysBase64"/> name keys.
         /// </summary>
         public string? Prefix { get; set; } = null;
 
         /// <summary>
-        /// Restore every object of the snapshot. Default false: a request names <see cref="Keys"/>,
-        /// <see cref="KeysBase64"/>, or <see cref="Prefix"/>, or sets this, so that an empty body restores nothing by
-        /// accident.
+        /// Restore every object the snapshot holds. Default false; it must be set when no keys or prefix are named, so a
+        /// request that names nothing cannot restore everything by accident.
         /// </summary>
         public bool All { get; set; } = false;
 

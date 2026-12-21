@@ -21,6 +21,8 @@ import ClientsView from '@views/ClientsView.jsx';
 import CapacityView from '@views/CapacityView.jsx';
 import ClusterView from '@views/ClusterView.jsx';
 import ConnectView from '@views/ConnectView.jsx';
+import ContainerLineageView from '@views/ContainerLineageView.jsx';
+import ContainerSnapshotsView from '@views/ContainerSnapshotsView.jsx';
 import ContainersView from '@views/ContainersView.jsx';
 import HomeView from '@views/HomeView.jsx';
 import ObjectsView from '@views/ObjectsView.jsx';
@@ -30,6 +32,8 @@ import RebalancePlanView from '@views/RebalancePlanView.jsx';
 import RebalanceView from '@views/RebalanceView.jsx';
 import SearchView from '@views/SearchView.jsx';
 import SettingsView from '@views/SettingsView.jsx';
+import SnapshotDetailView from '@views/SnapshotDetailView.jsx';
+import SnapshotsView from '@views/SnapshotsView.jsx';
 import StorageJobsView from '@views/StorageJobsView.jsx';
 import StorageNodeView from '@views/StorageNodeView.jsx';
 import StorageOverviewView from '@views/StorageOverviewView.jsx';
@@ -75,11 +79,15 @@ export default function App() {
             <Route index element={<Navigate to={tabPath('data', 'containers')} replace />} />
             <Route path="containers" element={<ContainersView />} />
             <Route path="containers/:container" element={<ObjectsView />} />
+            <Route path="containers/:container/snapshots" element={<ContainerSnapshotsView />} />
+            <Route path="containers/:container/snapshots/:snapshot" element={<SnapshotDetailView />} />
+            <Route path="containers/:container/lineage" element={<ContainerLineageView />} />
             <Route path="objects" element={<ObjectsView />} />
             <Route path="uploads" element={<UploadsView />} />
             <Route path="search" element={<SearchView />} />
             <Route path="query" element={<QueryView />} />
             <Route path="backups" element={<BackupsView />} />
+            <Route path="snapshots" element={<SnapshotsView />} />
             <Route path="*" element={<Navigate to={tabPath('data', 'containers')} replace />} />
           </Route>
           <Route path="cluster" element={<ClusterView />} />
@@ -112,6 +120,7 @@ export default function App() {
             <Route key={from} path={from.slice(1)} element={<RedirectKeepingSearch to={to} />} />
           ))}
           <Route path="containers/:container" element={<ContainerRedirect />} />
+          <Route path="containers/:container/*" element={<ContainerRedirect />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

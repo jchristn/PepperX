@@ -38,13 +38,44 @@ namespace Test.Shared.Suites.Warden
                 {
                     new TestCaseDescriptor(_SuiteId, "Lifecycle", "Snapshots, rollback, clones, and deleting a container keep everything the tenant's and nothing another tenant's", ct => LifecycleAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Resp", "A RESP snapshot session reads the snapshot of the tenant's container, refuses writes, and ends on NONE", ct => RespAsync(ct)),
-                    new TestCaseDescriptor(_SuiteId, "Protocols", "WebSocket and MCP restore, delete, space, schedules, clones, clone status, and lineage: tenant names, clones in the namespace, ownership, audit, and nothing for another tenant", ct => ProtocolsAsync(ct))
+                    new TestCaseDescriptor(_SuiteId, "Protocols", "WebSocket and MCP restore, delete, space, schedules, clones, clone status, and lineage: tenant names, clones in the namespace, ownership, audit, and nothing for another tenant", ct => ProtocolsAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "CloneFailed", "A clone with Wait whose copy fails answers 409 CloneFailed with tenant names, and the partial container stays the tenant's to read and delete", ct => CloneFailedAsync(ct))
                 });
         }
 
         private static WardenHarnessOptions Options(bool resp)
         {
             return new WardenHarnessOptions { NodeCount = 1, NodeTarget = TestTargetEnum.Durable, S3 = false, McpHttp = false, McpTcp = false, Resp = resp };
+        }
+
+        private static async Task CloneFailedAsync(CancellationToken ct)
+        {
+            WardenHarnessOptions options = Options(false);
+            options.NodeTarget = TestTargetEnum.Memory;
+            options.McpHttp = true;
+            options.ConfigureNode = s =>
+            {
+                s.Storage.Memory.MaxMemoryBytes = 24L * 1024 * 1024;
+                s.Storage.Memory.EvictionPolicy = "noeviction";
+            };
+            await using (WardenHarness h = await WardenHarness.StartAsync(options, ct).ConfigureAwait(false))
+            {
+                Tenant a = await h.TenantAsync("snap-f", ct).ConfigureAwait(false);
+                Dictionary<string, string> admin = WardenHarness.Headers(await h.CredentialAsync(a.Id, "admin@snap-f.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false));
+                await CallAsync(h, HttpMethod.Put, "/v1.0/containers", admin, "{\"Name\":\"orders\"}", 201, ct).ConfigureAwait(false);
+                string mib = new string('x', 1024 * 1024);
+                for (int i = 0; i < 8; i++) await WriteAsync(h, admin, "orders", "blob" + i, mib, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots", admin, "{\"Name\":\"base\"}", 201, ct).ConfigureAwait(false);
+
+                // Live data and the snapshot take about 16 MiB of 24: the clone's 8 MiB do not all fit.
+                string refused = (await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/base/clone", admin, "{\"Name\":\"partial\",\"Wait\":true}", 409, ct).ConfigureAwait(false)).GetRawText();
+                Check.True(refused.Contains("CloneFailed", StringComparison.Ordinal) && refused.Contains("partial", StringComparison.Ordinal), "the node's answer with the tenant's name: " + refused);
+                Check.False(refused.Contains("wx-", StringComparison.Ordinal), "no backend name: " + refused);
+                string record = (await CallAsync(h, HttpMethod.Get, "/v1.0/containers/partial/clone", admin, null, 200, ct).ConfigureAwait(false)).GetRawText();
+                Check.True(record.Contains("Failed", StringComparison.Ordinal), "the tenant reads the failed clone's record: " + record);
+                await CallAsync(h, HttpMethod.Delete, "/v1.0/containers/partial?force=true", admin, null, 204, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Get, "/v1.0/containers/partial/clone", admin, null, 404, ct).ConfigureAwait(false);
+            }
         }
 
         private static async Task ProtocolsAsync(CancellationToken ct)
@@ -60,7 +91,7 @@ namespace Test.Shared.Suites.Warden
                 await CallAsync(h, HttpMethod.Put, "/v1.0/containers", adminA, "{\"Name\":\"orders\"}", 201, ct).ConfigureAwait(false);
                 await WriteAsync(h, adminA, "orders", "k", "v1", ct).ConfigureAwait(false);
                 await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots", adminA, "{\"Name\":\"first\"}", 201, ct).ConfigureAwait(false);
-                await CallAsync(h, HttpMethod.Put, "/v1.0/containers/orders/snapshot-schedules/nightly", adminA, "{\"Cron\":\"0 2 * * *\",\"KeepDaily\":7}", 200, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Put, "/v1.0/containers/orders/snapshot-schedules/nightly", adminA, "{\"Cron\":\"0 2 * * *\",\"KeepDaily\":7}", 201, ct).ConfigureAwait(false);
                 await WriteAsync(h, adminA, "orders", "k", "v2", ct).ConfigureAwait(false);
 
                 await using (WardenWsClient ws = await h.WebsocketAsync(adminA, ct).ConfigureAwait(false))
@@ -267,7 +298,7 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal("v1", await ReadAsync(h, adminA, "/v1.0/containers/orders/snapshots/first/object?key=k", ct).ConfigureAwait(false), "objects are still read");
                 await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/rollback", adminA, "{}", 404, ct).ConfigureAwait(false);
                 await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/restore", adminA, "{}", 400, ct).ConfigureAwait(false);
-                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/restore", adminA, "{\"TargetContainer\":\"orders-restored\"}", 200, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/restore", adminA, "{\"TargetContainer\":\"orders-restored\",\"All\":true}", 200, ct).ConfigureAwait(false);
                 Check.Equal("v1", await ReadAsync(h, adminA, "/v1.0/containers/orders-restored/object?key=k", ct).ConfigureAwait(false), "restored into a new container of the tenant");
                 Check.True(await h.Server.Namespace!.ResolveAsync(a.Id, "orders-restored", ct).ConfigureAwait(false) != null, "the restore target is in A's namespace");
                 string backups = (await RawAsync(h, HttpMethod.Get, "/v1.0/backups", adminA, null, ct).ConfigureAwait(false)).Body;

@@ -17837,7 +17837,7 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Status is 201 (created) or 200 (replaced)\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 201]); });",
                       "pm.test(\"Named by the path\", function () { pm.expect(pm.response.json().Name).to.eql(pm.variables.get(\"schedule\")); });",
                       "pm.test(\"Next run set\", function () { pm.expect(pm.response.json().NextRunUtc).to.be.a(\"string\"); });"
                     ]

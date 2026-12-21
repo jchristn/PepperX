@@ -40,7 +40,7 @@ namespace PepperX.Core.Services
         #region Public-Members
 
         /// <summary>
-        /// Whether snapshots can be taken on this node (Durable mode with snapshots enabled).
+        /// Whether snapshots can be taken on this node (a metadata database, Durable or Memory, with snapshots enabled).
         /// </summary>
         public bool Available => _Methods != null && _Settings.Enabled;
 
@@ -202,7 +202,7 @@ namespace PepperX.Core.Services
                 long count = await methods.CountLimitedAsync(container.Id, token).ConfigureAwait(false);
                 if (count >= _Settings.MaxPerContainer)
                 {
-                    throw new PepperXException(ApiErrorEnum.SnapshotLimitReached, 409, "Container '" + container.Name + "' has " + count + " snapshot(s), the most Snapshots.MaxPerContainer allows; delete one first.");
+                    throw new PepperXException(ApiErrorEnum.SnapshotLimitReached, 409, "Container '" + container.Name + "' has " + count + " snapshot(s), the most Snapshots.MaxPerContainer allows; delete one first, or raise Snapshots.MaxPerContainer.");
                 }
             }
 
@@ -222,7 +222,34 @@ namespace PepperX.Core.Services
             };
             if (!await methods.CreateAsync(snapshot, token).ConfigureAwait(false))
             {
-                throw new PepperXException(ApiErrorEnum.Conflict, 409, "Container '" + container.Name + "' already has a snapshot named '" + name + "'.");
+                // A Failed snapshot left by an earlier attempt gives its name up: it is deleted (its extents reclaimed) and the
+                // capture takes the name, so a retry with the same name works.
+                Snapshot? holder = await methods.ReadByNameAsync(container.Id, name, token).ConfigureAwait(false);
+                bool taken = false;
+                if (holder == null || holder.State == SnapshotStateEnum.Failed)
+                {
+                    if (holder != null)
+                    {
+                        _Logging?.Info(_Header + "snapshot " + holder.Id + " (" + name + ") of container '" + container.Name + "' is Failed; deleting it so a new capture can take the name");
+                        try
+                        {
+                            await DeleteSnapshotAsync(holder, false, token).ConfigureAwait(false);
+                        }
+                        catch (SnapshotNotFoundException)
+                        {
+                            // Deleted meanwhile.
+                        }
+                    }
+                    taken = await methods.CreateAsync(snapshot, token).ConfigureAwait(false);
+                    if (!taken) holder = await methods.ReadByNameAsync(container.Id, name, token).ConfigureAwait(false) ?? holder;
+                }
+                if (!taken)
+                {
+                    string state = holder != null && holder.State == SnapshotStateEnum.Capturing
+                        ? "; it is still being taken, so wait for it or choose another name"
+                        : "; delete it or choose another name";
+                    throw new PepperXException(ApiErrorEnum.Conflict, 409, "Container '" + container.Name + "' already has a snapshot named '" + name + "'" + state + ".");
+                }
             }
 
             long ts = Stopwatch.GetTimestamp();
@@ -239,7 +266,7 @@ namespace PepperX.Core.Services
             }
             catch (Exception ex)
             {
-                string reason = ex is OperationCanceledException ? "the capture was cancelled" : ex.Message;
+                string reason = ex is OperationCanceledException ? "The capture was cancelled; delete it and take another." : ex.Message;
                 try
                 {
                     IReadOnlyList<Extent> released = await methods.FailAsync(snapshot.Id, reason, CancellationToken.None).ConfigureAwait(false);
@@ -251,6 +278,11 @@ namespace PepperX.Core.Services
                 }
                 _Logging?.Warn(_Header + "snapshot " + snapshot.Id + " of container '" + container.Name + "' failed: " + reason);
                 if (ex is OperationCanceledException || ex is PepperXException) throw;
+                if (ex is PepperX.Core.Database.Postgresql.Implementations.CaptureFenceTimeoutException)
+                {
+                    throw new PepperXException(ApiErrorEnum.CaptureTimeout, 503, "Writers to container '" + container.Name + "' did not pause within Snapshots.MaxCaptureStallMs ("
+                        + _Settings.MaxCaptureStallMs + " ms) after " + _Settings.CaptureAttempts + " attempt(s); try again, or raise Snapshots.MaxCaptureStallMs.", ex);
+                }
                 throw new PepperXException(ApiErrorEnum.Conflict, 409, "The snapshot of container '" + container.Name + "' could not be captured: " + reason, ex);
             }
 
@@ -309,7 +341,7 @@ namespace PepperX.Core.Services
             if (request.ContinuationToken != null && !_TokenPattern.IsMatch(request.ContinuationToken))
                 throw new PepperXException(ApiErrorEnum.BadRequest, 400, "The continuation token is not valid.");
             if (allowedContainers != null && allowedContainers.Count > 1000)
-                throw new PepperXException(ApiErrorEnum.BadRequest, 400, "containers names at most 1000 containers.");
+                throw new PepperXException(ApiErrorEnum.BadRequest, 400, "containers lists at most 1000 names; split the query.");
             return methods.EnumerateAsync(null, String.IsNullOrEmpty(containerName) ? null : containerName, allowedContainers, request.Kind, Math.Clamp(request.MaxResults, 1, 1000), request.ContinuationToken, request.Skip, token);
         }
 
@@ -409,8 +441,7 @@ namespace PepperX.Core.Services
             {
                 throw new PepperXException(ApiErrorEnum.BadRequest, 400, ex.Message);
             }
-            DateTime now = DateTime.UtcNow;
-            page.Objects = page.Objects.FindAll(r => !IsExpired(r, now));
+            // Expired entries are left out by the query itself, so pages are full and EndOfResults and the counts agree.
             return page;
         }
 
@@ -473,12 +504,12 @@ namespace PepperX.Core.Services
         /// <param name="versionId">Version ID, or null.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The snapshot and the record.</returns>
-        /// <exception cref="ObjectNotFoundException">The snapshot does not hold the key (or it has expired by now).</exception>
+        /// <exception cref="SnapshotObjectNotFoundException">The snapshot does not hold the key (or it has expired by now).</exception>
         public async Task<(Snapshot Snapshot, BackupObjectRecord Record)> ReadObjectAsync(string containerName, string nameOrId, string key, string? versionId, CancellationToken token = default)
         {
             Snapshot snapshot = RequireReady(await ReadAsync(containerName, nameOrId, token).ConfigureAwait(false));
             BackupObjectRecord? record = await ReadEntryAsync(snapshot, key, versionId, token).ConfigureAwait(false);
-            if (record == null) throw new ObjectNotFoundException(containerName, key);
+            if (record == null) throw new SnapshotObjectNotFoundException(snapshot.Name, snapshot.ContainerName, RedisKeyCodec.Display(key), versionId);
             return (snapshot, record);
         }
 
@@ -721,6 +752,21 @@ namespace PepperX.Core.Services
             ISnapshotMethods methods = Require();
             request ??= new SnapshotRestoreRequest();
             long ts = Stopwatch.GetTimestamp();
+            List<string> named = new List<string>();
+            if (request.Keys != null) named.AddRange(request.Keys);
+            if (request.KeysBase64 != null)
+            {
+                foreach (string encoded in request.KeysBase64)
+                {
+                    if (!RedisKeyCodec.TryFromBase64(encoded, out string? decoded) || decoded == null)
+                        throw new PepperXException(ApiErrorEnum.BadRequest, 400, "KeysBase64 holds '" + encoded + "', which is not base64.");
+                    named.Add(decoded);
+                }
+            }
+            if (named.Count > 1000) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Keys and KeysBase64 together name at most 1000 keys per call.");
+            if (named.Count == 0 && String.IsNullOrEmpty(request.Prefix) && !request.All)
+                throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Name Keys, KeysBase64, or Prefix, or set All to restore every object; to make the container match the snapshot, roll back instead.");
+
             Snapshot snapshot = RequireReady(await ReadAsync(containerName, nameOrId, token).ConfigureAwait(false));
             string targetName = String.IsNullOrWhiteSpace(request.TargetContainer) ? containerName : request.TargetContainer!;
             bool created = await _Db.Containers.ReadByNameAsync(targetName, token).ConfigureAwait(false) == null;
@@ -759,18 +805,6 @@ namespace PepperX.Core.Services
                 }
             }
 
-            List<string> named = new List<string>();
-            if (request.Keys != null) named.AddRange(request.Keys);
-            if (request.KeysBase64 != null)
-            {
-                foreach (string encoded in request.KeysBase64)
-                {
-                    if (!RedisKeyCodec.TryFromBase64(encoded, out string? decoded) || decoded == null)
-                        throw new PepperXException(ApiErrorEnum.BadRequest, 400, "KeysBase64 holds '" + encoded + "', which is not base64.");
-                    named.Add(decoded);
-                }
-            }
-            if (named.Count > 1000) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Keys and KeysBase64 together name at most 1000 keys per call.");
 
             if (named.Count > 0)
             {
@@ -835,12 +869,16 @@ namespace PepperX.Core.Services
         /// <param name="request">Request.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The clone's record (Ready when <see cref="CloneCreateRequest.Wait"/>, otherwise Copying).</returns>
+        /// <exception cref="CloneFailedException">With <see cref="CloneCreateRequest.Wait"/>, the copy ended Failed.</exception>
         public async Task<CloneRecord> CloneAsync(string sourceContainerName, string? snapshotNameOrId, CloneCreateRequest request, CancellationToken token = default)
         {
             ISnapshotMethods methods = Require();
             if (request == null) throw new ArgumentNullException(nameof(request));
             if (String.IsNullOrWhiteSpace(request.Name)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Name the new container.");
             string name = request.Name.Trim();
+            // The name is checked before an implicit snapshot stalls the source's writers for nothing.
+            if (!Container.IsValidName(name))
+                throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Container name must be 3 to 63 characters using lowercase letters, digits, or hyphens, and must start and end with a letter or digit.");
             if (await _Db.Containers.ReadByNameAsync(name, token).ConfigureAwait(false) != null)
                 throw new PepperXException(ApiErrorEnum.Conflict, 409, "Container '" + name + "' already exists; a clone is always a new container.");
 
@@ -895,7 +933,10 @@ namespace PepperX.Core.Services
             if (request.Wait)
             {
                 await job.WaitAsync(token).ConfigureAwait(false);
-                return await methods.ReadCloneAsync(target.Id, token).ConfigureAwait(false) ?? clone;
+                CloneRecord ended = await methods.ReadCloneAsync(target.Id, token).ConfigureAwait(false) ?? clone;
+                // A caller that waited is told plainly when the copy failed: the container holds only part of the snapshot.
+                if (ended.State == CloneStateEnum.Failed) throw new CloneFailedException(ended);
+                return ended;
             }
             return clone;
         }
@@ -959,14 +1000,24 @@ namespace PepperX.Core.Services
         /// <returns>The schedule.</returns>
         public async Task<SnapshotSchedule> PutScheduleAsync(string containerName, SnapshotScheduleRequest request, CancellationToken token = default)
         {
+            return (await UpsertScheduleAsync(containerName, request, token).ConfigureAwait(false)).Schedule;
+        }
+
+        /// <summary>
+        /// Create or replace a container's schedule by name, saying which it did.
+        /// </summary>
+        /// <param name="containerName">Container.</param>
+        /// <param name="request">Schedule.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The schedule, and true when it was created rather than replaced.</returns>
+        public async Task<(SnapshotSchedule Schedule, bool Created)> UpsertScheduleAsync(string containerName, SnapshotScheduleRequest request, CancellationToken token = default)
+        {
             ISnapshotMethods methods = RequireMethods();
             if (request == null) throw new ArgumentNullException(nameof(request));
             Container container = await _Containers.RequireAsync(containerName, token).ConfigureAwait(false);
             if (String.IsNullOrWhiteSpace(request.Name)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Name the schedule.");
             string name = request.Name.Trim();
-            ValidateName(name, "schedule");
-            if (name.Length > _MaxScheduleNameLength)
-                throw new PepperXException(ApiErrorEnum.BadRequest, 400, "A schedule name is at most " + _MaxScheduleNameLength + " characters; '" + name + "' has " + name.Length + ".");
+            ValidateName(name, "schedule", _MaxScheduleNameLength);
             if (!CronSchedule.TryParse(request.Cron, out CronSchedule? cron, out string? error)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, error ?? "The cron expression is not valid.");
             ValidateKeep(request.KeepLast, "KeepLast");
             ValidateKeep(request.KeepHourly, "KeepHourly");
@@ -984,7 +1035,7 @@ namespace PepperX.Core.Services
             schedule.NextRunUtc = request.Enabled ? cron.Next(DateTime.UtcNow) : null;
             if (!await methods.UpsertScheduleAsync(schedule, token).ConfigureAwait(false))
                 throw new PepperXException(ApiErrorEnum.Conflict, 409, "Container '" + container.Name + "' already has a schedule named '" + name + "'.");
-            return await methods.ReadScheduleAsync(schedule.Id, token).ConfigureAwait(false) ?? schedule;
+            return (await methods.ReadScheduleAsync(schedule.Id, token).ConfigureAwait(false) ?? schedule, existing == null);
         }
 
         /// <summary>
@@ -1024,7 +1075,7 @@ namespace PepperX.Core.Services
                 if (schedule != null && !String.Equals(schedule.ContainerId, container.Id, StringComparison.Ordinal)) schedule = null;
             }
             schedule ??= await methods.ReadScheduleByNameAsync(container.Id, nameOrId, token).ConfigureAwait(false);
-            return schedule ?? throw new PepperXException(ApiErrorEnum.NotFound, 404, "Container '" + container.Name + "' has no snapshot schedule '" + nameOrId + "'.");
+            return schedule ?? throw new PepperXException(ApiErrorEnum.NotFound, 404, "Container '" + container.Name + "' has no snapshot schedule '" + nameOrId + "'; list its schedules with GET /v1.0/containers/" + container.Name + "/snapshot-schedules.");
         }
 
         /// <summary>
@@ -1085,7 +1136,7 @@ namespace PepperX.Core.Services
             TimeSpan stale = TimeSpan.FromSeconds(_Settings.StaleJobSeconds);
             foreach (string id in await methods.ListStaleCapturingAsync(stale, token).ConfigureAwait(false))
             {
-                IReadOnlyList<Extent> released = await methods.FailAsync(id, "The node taking it stopped.", token).ConfigureAwait(false);
+                IReadOnlyList<Extent> released = await methods.FailAsync(id, "The node taking it stopped; delete it and take another.", token).ConfigureAwait(false);
                 await _Deletes.Reclaimer.ReclaimManyAsync(released, token).ConfigureAwait(false);
                 _Logging?.Warn(_Header + "failed stale capture " + id);
             }
@@ -1098,6 +1149,7 @@ namespace PepperX.Core.Services
                 clone.CompletedUtc = DateTime.UtcNow;
                 await methods.UpdateCloneAsync(clone, token).ConfigureAwait(false);
                 _Logging?.Warn(_Header + "failed stale clone '" + clone.ContainerName + "'");
+                Publish(ObjectEventTypeEnum.CloneFailed, clone.ContainerId, clone.ContainerName, clone.SourceSnapshotId, clone.SourceSnapshotName, clone.CopiedBytes);
             }
 
             await methods.ComputeExclusiveBytesAsync(TimeSpan.FromSeconds(_Settings.ExclusiveBytesIntervalSeconds), 10, token).ConfigureAwait(false);
@@ -1258,14 +1310,14 @@ namespace PepperX.Core.Services
 
         private ISnapshotMethods RequireMethods()
         {
-            if (_Methods == null) throw new NotSupportedInModeException(ServerModeEnum.Memory, "Snapshots are kept in the metadata database; this node has none.");
+            if (_Methods == null) throw new PepperXException(ApiErrorEnum.NotSupportedInMode, 409, "Snapshots are not available on this node: it has no metadata database.");
             return _Methods;
         }
 
         private ISnapshotMethods Require()
         {
             ISnapshotMethods methods = RequireMethods();
-            if (!_Settings.Enabled) throw new PepperXException(ApiErrorEnum.SnapshotsDisabled, 409, "Snapshots are disabled on this node (Snapshots.Enabled).");
+            if (!_Settings.Enabled) throw new PepperXException(ApiErrorEnum.SnapshotsDisabled, 409, "Snapshots are disabled on this node (Snapshots.Enabled); turn them on with PUT /v1.0/admin/settings and SnapshotsEnabled true.");
             return methods;
         }
 
@@ -1380,21 +1432,27 @@ namespace PepperX.Core.Services
 
         private static Snapshot RequireReady(Snapshot snapshot)
         {
-            if (snapshot.State != SnapshotStateEnum.Ready)
-                throw new PepperXException(ApiErrorEnum.SnapshotNotReady, 409, "Snapshot '" + snapshot.Name + "' is " + snapshot.State + "; only a ready snapshot can be read or used.");
-            return snapshot;
+            if (snapshot.State == SnapshotStateEnum.Ready) return snapshot;
+            string advice = snapshot.State switch
+            {
+                SnapshotStateEnum.Capturing => " It is still being taken; wait for it and try again.",
+                SnapshotStateEnum.Failed => " It failed" + (String.IsNullOrWhiteSpace(snapshot.Error) ? String.Empty : " (" + snapshot.Error!.TrimEnd('.') + ")") + "; delete it and take another.",
+                _ => " It is being deleted."
+            };
+            throw new PepperXException(ApiErrorEnum.SnapshotNotReady, 409, "Snapshot '" + snapshot.Name + "' is " + snapshot.State + "; only a ready snapshot can be read or used." + advice);
         }
 
-        private static void ValidateName(string name, string what)
+        private static void ValidateName(string name, string what, int maxLength = 128)
         {
-            if (!_NamePattern.IsMatch(name))
-                throw new PepperXException(ApiErrorEnum.BadRequest, 400, "A " + what + " name is 1 to 128 letters, digits, '.', '_', or '-', starting with a letter or digit; '" + name + "' is not.");
+            if (!_NamePattern.IsMatch(name) || name.Length > maxLength)
+                throw new PepperXException(ApiErrorEnum.BadRequest, 400, "A " + what + " name is 1 to " + maxLength + " letters, digits, '.', '_', or '-', starting with a letter or digit; '" + name + "' is not.");
         }
 
         private static void ValidateKeep(int? value, string field)
         {
-            if (value.HasValue && (value.Value < 0 || value.Value > 10000))
-                throw new PepperXException(ApiErrorEnum.BadRequest, 400, field + " takes 0 to 10000.");
+            // 0 would keep none of the snapshots the schedule takes (each deleted as soon as it is taken), so it is refused.
+            if (value.HasValue && (value.Value < 1 || value.Value > 10000))
+                throw new PepperXException(ApiErrorEnum.BadRequest, 400, field + " takes 1 to 10000; leave it out to keep every snapshot.");
         }
 
         private static DateTime? ResolveExpiry(SnapshotCreateRequest request)
@@ -1403,8 +1461,9 @@ namespace PepperX.Core.Services
                 throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Give ExpiresUtc or RetentionDays, not both.");
             if (request.RetentionDays.HasValue)
             {
-                if (request.RetentionDays.Value < 1 || request.RetentionDays.Value > 36500) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "RetentionDays takes 1 to 36500.");
-                return DateTime.UtcNow.AddDays(request.RetentionDays.Value);
+                // 0 keeps the snapshot until it is deleted, as it keeps a backup.
+                if (request.RetentionDays.Value < 0 || request.RetentionDays.Value > 36500) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "RetentionDays takes 0 (keep until deleted) to 36500.");
+                return request.RetentionDays.Value == 0 ? null : DateTime.UtcNow.AddDays(request.RetentionDays.Value);
             }
             if (request.ExpiresUtc.HasValue)
             {
@@ -1599,7 +1658,7 @@ namespace PepperX.Core.Services
                 _OlderPeer = older;
                 _PeersCheckedUntil = now + _PeerCheckInterval;
             }
-            if (older != null) throw new PepperXException(ApiErrorEnum.Conflict, 409, older);
+            if (older != null) throw new PepperXException(ApiErrorEnum.ClusterUpgradeRequired, 409, older);
         }
 
         private static System.Version? ParseVersion(string? text)
@@ -1641,6 +1700,7 @@ namespace PepperX.Core.Services
             long afterSeq = 0;
             string? currentKey = null;
             bool skipKey = false;
+            List<string> failedKeys = new List<string>();
             try
             {
                 while (true)
@@ -1675,6 +1735,7 @@ namespace PepperX.Core.Services
                         catch (Exception ex)
                         {
                             clone.FailedObjects++;
+                            if (failedKeys.Count < 5) failedKeys.Add(RedisKeyCodec.Display(record.Key) + " (" + ex.Message.TrimEnd('.') + ")");
                             _Logging?.Warn(_Header + "clone '" + target.Name + "': key '" + RedisKeyCodec.Display(record.Key) + "' could not be copied: " + ex.Message);
                         }
                     }
@@ -1694,11 +1755,15 @@ namespace PepperX.Core.Services
                 foreach (string warning in searchWarnings) _Logging?.Warn(_Header + "clone '" + target.Name + "': " + warning);
 
                 clone.State = clone.FailedObjects > 0 ? CloneStateEnum.Failed : CloneStateEnum.Ready;
-                if (clone.FailedObjects > 0) clone.Error = clone.FailedObjects + " object(s) could not be copied; see the node log.";
+                if (clone.FailedObjects > 0)
+                {
+                    clone.Error = clone.FailedObjects + " object(s) could not be copied, among them " + String.Join(", ", failedKeys)
+                        + "; delete the container and clone again.";
+                }
                 clone.CompletedUtc = DateTime.UtcNow;
                 await methods.UpdateCloneAsync(clone, token).ConfigureAwait(false);
                 _Logging?.Info(_Header + "clone '" + target.Name + "' of snapshot " + snapshot.Id + " is " + clone.State + ": " + clone.CopiedObjects + " object(s), " + clone.CopiedBytes + " byte(s)");
-                if (clone.State == CloneStateEnum.Ready) Publish(ObjectEventTypeEnum.CloneReady, target.Id, target.Name, snapshot.Id, snapshot.Name, clone.CopiedBytes);
+                Publish(clone.State == CloneStateEnum.Ready ? ObjectEventTypeEnum.CloneReady : ObjectEventTypeEnum.CloneFailed, target.Id, target.Name, snapshot.Id, snapshot.Name, clone.CopiedBytes);
             }
             catch (Exception ex)
             {
@@ -1714,6 +1779,7 @@ namespace PepperX.Core.Services
                     _Logging?.Warn(_Header + "could not record the failure of clone '" + target.Name + "': " + inner.Message);
                 }
                 _Logging?.Warn(_Header + "clone '" + target.Name + "' failed: " + ex.Message);
+                Publish(ObjectEventTypeEnum.CloneFailed, target.Id, target.Name, snapshot.Id, snapshot.Name, clone.CopiedBytes);
             }
             finally
             {
