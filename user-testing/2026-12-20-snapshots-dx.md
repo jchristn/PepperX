@@ -326,3 +326,104 @@ and mermaid-cli rendered the 11 of ARCHITECTURE.md.
 - Warden in front of a controller, except for the texts of its Postman collection.
 - What a rebuild (`rehydrate`) makes of snapshots.
 - AWS SDKs other than the three named, and streaming of very large snapshots.
+
+## Re-run, 2026-12-20
+
+Item SN21.3. Each original failure was tried again by someone who wrote neither the code nor the fixes, on commit
+`2d0e45c4`. "D" is Durable, with two controllers on one database and three storage nodes. "M" is one Memory node. The
+machine was heavily loaded, so durations mean little. The walk-through of the documents is in
+[2026-12-20-snapshots.md](2026-12-20-snapshots.md).
+
+**Result.** Both Blockers are fixed: no attempt lost an object. DXV-07 is **not fixed**. DXV-03 and DXV-13 are fixed
+for what they described, with small remains (DXV-25, DXV-26). The others are fixed.
+
+| ID | How it was tried again | Result |
+|---|---|---|
+| DXV-01 | See [below](#attempts-to-lose-data): deletes, expiry, a keep rule, and a lost database session during rollbacks and restores | Fixed. Live objects complete after every run |
+| DXV-02 | The same during clones, from the same and from the other controller | Fixed. The delete is `409 CloneInProgress`, or the clone ends `Failed` |
+| DXV-03 | An unknown member in every snapshot, clone, rollback, restore, schedule, preview, and enumerate body over REST; six operations over WebSocket. All methods of the three SDKs with every field set, D and M | Fixed: `400` with the member and the choices, nothing changed. The bodies of the SDKs are accepted. Remains: DXV-25 |
+| DXV-04 | Normal, open-ended, clipped, past the end, and empty object, D and M | Fixed: `206`, and `416` with `bytes */300` |
+| DXV-05 | Deletes at 0 to 0.15 s after the create, 42 on D from both controllers, and a series on M | Fixed: "Snapshot 'X' was deleted while it was being taken; take another." No PostgreSQL text |
+| DXV-06 | Index, a script of about 8 s, limit 10000 ms, D and M | Fixed: M fails the capture, and no `Ready` snapshot lacked its index. On D the snapshot and the index in its clone are complete. The message of M is wrong: DXV-27 |
+| DXV-07 | newman with Health, Containers, Objects, Snapshots, D and M; texts of both collections read | **Not fixed.** The texts are right, but on M only 4 of the 44 requests of the Snapshots folder run. See below |
+| DXV-08 | `PutObject` with the header | Fixed: names the snapshot, header, and parameter |
+| DXV-09 | A script holds the container, limit 50 ms, 2 attempts, M and D | Fixed: `503` after 0.1 s on M, `Retry-After: 2`, no attempts in the text of M |
+| DXV-10 | Values out of range by `PUT` and by environment variable | Fixed: `400` with the range, and clamped, as the document says |
+| DXV-11 | `HeadBucket` with an unknown snapshot, and on M with a failed one | Fixed: `404` and `403`, as documented |
+| DXV-12 | Unknown snapshot over RESP, D and M | Fixed: table and reply agree |
+| DXV-13 | Wrong types and enum values, D and M | Fixed: "KeepLast must be a whole number." Remains: DXV-26 |
+| DXV-14 | `continuationToken=zzz` on the object list, M | Fixed: "The continuation token is not valid." |
+| DXV-15 | `0 0 31 2 *` | Fixed: `400` |
+| DXV-16 | Live clone and rollback during a script, D and M | Fixed: no failed snapshot and no container left |
+| DXV-17 | A clone that ran out of memory, M: 171 of 2000 copied | Fixed: `PercentComplete` 8.6 |
+| DXV-18 | Text read | Fixed |
+| DXV-19 | The same failed clone through the Python SDK | Fixed: the advice comes once, with one full stop. C# and JavaScript not tried |
+| DXV-20 | READMEs read | Fixed |
+| DXV-21 | Text compared with the answer | Fixed for the snapshot. The clone example still has `null` (SNU-07 in the other report) |
+| DXV-22 | Both examples run as written, D and M | Fixed |
+| DXV-23 | Text read | Fixed |
+| DXV-24 | `docs/ARCHITECTURE.md` read | Fixed: ports, telemetry boxes, and the bench profile are drawn. Not rendered |
+
+### Attempts to lose data
+
+After each run the live objects were counted, and in the runs with changes their values were read as well.
+
+| Attempt | Where | Outcome |
+|---|---|---|
+| Constant deletes by name and identifier during a rollback, a restore into a new container and into itself, and a clone | D with 6000 objects: work on one controller, deletes on the same or the other, both ways. M with 60,000 and 100,000 | Every delete `409` until the end, then `204`. All objects there |
+| The delete comes before the work | D, M | The work is `404`. Nothing changed |
+| The snapshot expires during the work | D: rollback on each controller, restore, and clone, 6000 objects, up to 116 s past the expiry. M: rollback | Work complete, 6000 of 6000. The snapshot is expired afterwards |
+| Rollback with real changes (half of the objects changed, 300 added), with constant deletes | D 3000 objects, from the other controller; M 60,000 | Every object has the value of the snapshot, and the 300 are gone |
+| A keep rule (`KeepLast` 1) runs twice during a rollback to the snapshot it should prune | D 3000 | The snapshot is skipped, a newer one is pruned, the rollback is complete |
+| The PostgreSQL session that holds the snapshot is ended, then the snapshot is deleted on the other controller | D 6000: rollback, restore, clone | The delete is `204`. The work stops with `409` "was deleted while it was being read, so the operation stopped part way", or the clone is `Failed`. Live container 6000 of 6000 |
+| Snapshots, their source, and the safety snapshot deleted after a rollback, an undo, and a clone | D 400 | Every value readable, no lost files |
+
+### DXV-07 again
+
+```text
+newman run postman/PepperX.postman_collection.json --folder Health --folder Containers --folder Objects --folder Snapshots
+Durable   75 requests, 154 assertions, 0 failed
+Memory    33 requests,  75 assertions, 0 failed
+```
+
+On Memory only 4 of the 44 requests of the Snapshots folder were sent. The other 40 still begin with
+`if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }`, the first at
+`postman/PepperX.postman_collection.json:15831`. The run looks good because skipped requests are no failures. The
+snapshot that it takes stays, because the cleanup is skipped too. In a copy without these lines the folder worked on
+Memory. The failures left there came from the edit itself and from a container that already existed. The change is to
+remove the lines. The Warden collection parses, and its texts are right; it was not run.
+
+### The two previews
+
+`POST .../rollback/preview` and `POST .../snapshot-schedules/{name}/preview` were called with an unknown snapshot, an
+unknown container, a deleted container, a failed snapshot, `GET`, malformed JSON, unknown members, wrong types, a bad
+name, and a bad cron expression. They answer `404`, `409`, or `400` with a fitting text, except as in DXV-26 and
+DXV-31. Object count, versions, delete markers, `LastUpdateUtc`, snapshots, and schedules of the container were the
+same before and after, in both modes.
+
+### New findings
+
+`SnapshotService.cs` is in `src/PepperX.Core/Services`.
+
+| ID | Severity | Surface | Finding | Recommendation | Decision | Item |
+|---|---|---|---|---|---|---|
+| DXV-25 | Minor | WebSocket, REST | Some misspellings are still ignored: `{"Cuont":1}` in `SnapshotObjectRead` returns the whole value (`src/PepperX.Server/Api/Websockets/WebsocketProtocolHandler.cs:1163`), and so are the query parameters `knd` and `prefx`. `Container` and `Containers` are accepted without effect by `POST /v1.0/containers/{c}/snapshots/enumerate` | Refuse them. These are reads, so nothing is damaged | | SN21 |
+| DXV-26 | Minor | REST | A body that is an array or malformed still gives parser text: `The JSON value could not be converted to PepperX.Core.Requests.SnapshotScheduleRequest. Path: $ ...`. The check leaves these to the parser (`src/PepperX.Core/Serialization/StrictJson.cs:38-41, 44`) | Say that the body must be a JSON object | | SN21 |
+| DXV-27 | Minor | Memory mode | With `MaxCaptureStallMs` 10000, a capture during a long script fails after 5.0 s and says "for more than 10000 ms". `Scripting.BusyReplyThresholdMs` (5000) ends it first (`SnapshotService.cs:1511-1514`) | Wait for the full limit, or name the other setting | | SN21 |
+| DXV-28 | Minor | Cluster | Each rollback, restore, clone, and preview keeps one database connection for its whole length (`src/PepperX.Core/Database/Postgresql/Implementations/PostgresqlSnapshotMethods.cs:275-294`). With 150 previews at once on 6000 objects, 83 were `500 InternalError` "The connection pool has been exhausted", and a plain `GET` took 14 s. 30 at once worked | Limit how many run at once, and answer `503` above that | | SN21 |
+| DXV-29 | Minor | Cluster, log | While one controller works on an expired snapshot, the other writes the warning "could not delete expired snapshot" on every maintenance pass (`SnapshotService.cs:1237-1240`) | Skip it silently, as on the same controller | | SN21 |
+| DXV-30 | Minor | REST, live reads | `docs/REST_API.md:1927` says that `Range` works on a snapshot as on a live read. The snapshot is right and the live read is not: a start past the end is `206` with `bytes 999-998/300` on D, and `400` "Specified argument was out of the range" on M (`src/PepperX.Server/Api/Rest/ObjectRoutes.cs:390`) | Answer `416` on live reads too | | SN21 |
+| DXV-31 | Minor | REST | The rollback preview ignores any body, even malformed JSON. The document says that it takes none, but a user who sends the body of a rollback is not told that it has no effect | Refuse a body, or say that it is ignored | | SN21 |
+| DXV-32 | Minor | Rollback | When the container is deleted during a rollback, the rollback answers `200` with `Succeeded` true, in both modes. No data came back, and a new container of that name kept its 50 objects | Check at the end that the container is still there | | SN21 |
+| DXV-33 | Minor | Postman | The two preview requests have no test and no description (`postman/PepperX.postman_collection.json:17050, 17908`), and no description in the Warden collection (`postman/PepperX.Warden.postman_collection.json:6139, 6610`) | Add both | | SN21 |
+
+### Not checked in this run
+
+- A container recreated under the same name while the rollback still runs. The delete of the container took as long as
+  the rollback, so that moment was not reached.
+- Durable containers with more than 6000 objects.
+- Two controllers on different machines, and a network that is cut between them.
+- An unreadable storage file in a clone.
+- A rebuild, the compose stacks, Warden, and MCP.
+- Once, both controllers got timeouts from PostgreSQL for about a minute. The reason was not found. The database was
+  shared with other work.
