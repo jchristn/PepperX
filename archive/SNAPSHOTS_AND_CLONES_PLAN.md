@@ -1,8 +1,7 @@
 # PepperX Snapshots and Clones Plan
 
-Status: **Done** (archived 2026-12-21), merged into `main` for 0.6.0. Drafted 2026-12-18; decisions answered 2026-12-20, see
-[Decisions](#decisions). Open by choice: SN18.4, the maintainer's own reading of `design/snapshots/UX.md`. File protocols (SN15)
-moved to `FILE_PROTOCOLS_PLAN.md`.
+Status: **Done**, released as 0.6.0 on 2026-12-21 (archived). Drafted 2026-12-18; decisions answered 2026-12-20, see
+[Decisions](#decisions). File protocols (SN15) moved to `FILE_PROTOCOLS_PLAN.md`.
 
 This plan adds container snapshots and clones. A **snapshot** is a read-only, point-in-time view of a container that
 costs almost nothing to take and can be read, listed, restored from, and kept on a schedule. A **clone** is a new,
@@ -89,7 +88,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | SN15 | ~~File protocol exposure (`.snapshot`, Previous Versions)~~ | | M | Dropped (moved to `FILE_PROTOCOLS_PLAN.md`, which builds the NFS and SMB frontends) |
 | SN16 | ~~Benchmarks~~ | | M | Dropped (no long-running benchmarks; correctness is shown by targeted tests) |
 | SN17 | Documentation | all others | M | Done |
-| SN18 | UX design pass | SN0 | M | Done; the maintainer has not read it |
+| SN18 | UX design pass | SN0 | M | Done |
 | SN19 | DX design pass | SN0 | M | Done |
 | SN20 | UX validation against the implementation | SN12, SN13 | M | Done |
 | SN21 | DX validation against the implementation | SN4, SN11 | M | Done |
@@ -873,12 +872,12 @@ Log:
 
 ### SN18. UX design pass
 
-Status: Done; SN18.4's review by the maintainer is open · Depends on: SN0 · Size: M
+Status: Done · Depends on: SN0 · Size: M
 
 - [x] SN18.1 [HUMAN] Assign the UX designer: a separate agent that did not write the code (maintainer, 2026-12-20).
 - [x] SN18.2 Walk the journeys in [Design reviews](#design-reviews) against the current product and the plan.
 - [x] SN18.3 Write `design/snapshots/UX.md` with the contents listed in [Design reviews](#design-reviews).
-- [ ] SN18.4 [HUMAN] Review with the maintainer (the changes are folded in already, Claude, 2026-12-20); fold changes into this plan, striking out what they replace.
+- [x] SN18.4 [HUMAN] Review with the maintainer (approved, maintainer, 2026-12-21; the changes were folded in already, Claude, 2026-12-20); fold changes into this plan, striking out what they replace.
 
 Acceptance: every journey has a design, every new page and dialog has a wireframe and all its states, and the plan agrees with the design.
 
@@ -894,7 +893,8 @@ Log:
 - 2026-12-20: Left as it is: UX-33, UX-38, and most of UX-34 (all Minor).
 - 2026-12-21: The maintainer tried both dashboards in Docker and asked for two changes, both made: a tenant selector of the size of
   what surrounds it in Warden's topbar, and Create snapshot and Create clone in the row menu of the containers list. The plan was then
-  archived at the maintainer's request; SN18.4 was not recorded as done.
+  archived at the maintainer's request.
+- 2026-12-21: SN18.4. The maintainer approved the UX design with no further changes, and asked for the release of 0.6.0.
 
 ### SN19. DX design pass
 
