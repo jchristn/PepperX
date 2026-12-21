@@ -46,7 +46,15 @@ export function makeShow(encoding, asBase64) {
   };
 }
 
-export default function ValueViewer({ container, objectKey, valueType = null, onLoaded = null }) {
+/** Types whose viewers ask the live key questions through commands (BF.EXISTS, TS.RANGE, VSIM, ...). */
+const LIVE_COMMAND_TYPES = new Set(['BloomFilter', 'CuckooFilter', 'CountMinSketch', 'TopK', 'TimeSeries', 'VectorSet']);
+
+/**
+ * `read(options)`, when given, replaces the live read (a snapshot's copy of the key, `ApiClient.readSnapshotValue`).
+ * Such a value is a still picture: the types whose viewers send commands to the live key are shown as their JSON
+ * envelope instead, and a string is not asked for its HyperLogLog count.
+ */
+export default function ValueViewer({ container, objectKey, valueType = null, onLoaded = null, read = null }) {
   const { t } = useTranslation();
   const { client } = useApp();
   const formatters = useFormatters();
@@ -68,7 +76,8 @@ export default function ValueViewer({ container, objectKey, valueType = null, on
     setError(null);
     try {
       const offset = (pageNumber - 1) * pageSize;
-      const result = await client.readValue(container, objectKey, paged ? { offset, count: pageSize, valueType } : { valueType });
+      const options = paged ? { offset, count: pageSize, valueType } : { valueType };
+      const result = read ? await read(options) : await client.readValue(container, objectKey, options);
       setData(result);
       onLoaded?.(result);
     } catch (caught) {
@@ -79,7 +88,7 @@ export default function ValueViewer({ container, objectKey, valueType = null, on
     }
     // onLoaded is a notification callback; re-reading because its identity changed would loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, container, objectKey, pageNumber, pageSize, valueType, paged]);
+  }, [client, container, objectKey, pageNumber, pageSize, valueType, paged, read]);
 
   useEffect(() => {
     void load();
@@ -108,9 +117,12 @@ export default function ValueViewer({ container, objectKey, valueType = null, on
   const props = { envelope, show, offset, container, objectKey };
 
   let body;
-  switch (type) {
+  switch (read && LIVE_COMMAND_TYPES.has(type) ? 'Snapshot' : type) {
+    case 'Snapshot':
+      body = <JsonTree value={envelope?.Value ?? envelope} />;
+      break;
     case 'String':
-      body = <StringViewer value={data} show={show} container={container} objectKey={objectKey} />;
+      body = <StringViewer value={data} show={show} container={container} objectKey={objectKey} live={!read} />;
       break;
     case 'Hash':
       body = <HashViewer {...props} />;
