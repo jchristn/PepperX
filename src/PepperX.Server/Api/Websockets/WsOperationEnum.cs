@@ -124,6 +124,35 @@ namespace PepperX.Server.Api.Websockets
         BackupRestore,
 
         /// <summary>
+        /// Take a snapshot of the envelope's Container (SNAPSHOTS_AND_CLONES_PLAN.md SN4.3). Body: a SnapshotCreateRequest
+        /// (Name, Description, RetentionDays or ExpiresUtc; all optional). Answers 201 with the ready snapshot.
+        /// </summary>
+        SnapshotCreate,
+
+        /// <summary>
+        /// List snapshots, newest first: of the envelope's Container, or with none of every container. Body: a
+        /// SnapshotListRequest (MaxResults, ContinuationToken, Skip, Kind).
+        /// </summary>
+        SnapshotList,
+
+        /// <summary>
+        /// Read a snapshot. Container and Snapshot (its name or identifier).
+        /// </summary>
+        SnapshotRead,
+
+        /// <summary>
+        /// List a snapshot's objects. Container and Snapshot. Body: a SnapshotObjectListRequest (MaxResults,
+        /// ContinuationToken, Skip, Prefix, IncludeVersions).
+        /// </summary>
+        SnapshotObjectList,
+
+        /// <summary>
+        /// Read an object as a snapshot holds it. Container, Snapshot, Key or KeyBase64, and optional VersionId; a
+        /// structured value is paged by the body's Offset and Count, as ObjectRead.
+        /// </summary>
+        SnapshotObjectRead,
+
+        /// <summary>
         /// The memory report (<c>GET /v1.0/admin/memory</c>); <c>Applicable</c> false in Durable mode.
         /// </summary>
         Memory,

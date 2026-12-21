@@ -112,6 +112,12 @@ namespace PepperX.Server.Api.Mcp
         /// <summary>Backup identifier (backup tools).</summary>
         public string? BackupId { get; set; } = null;
 
+        /// <summary>Snapshot name or identifier (snapshot tools).</summary>
+        public string? Snapshot { get; set; } = null;
+
+        /// <summary>Description of a new snapshot (snapshot tools).</summary>
+        public string? Description { get; set; } = null;
+
         /// <summary>Days to keep a new backup, or null for the node default (backup tools).</summary>
         public int? RetentionDays { get; set; } = null;
 

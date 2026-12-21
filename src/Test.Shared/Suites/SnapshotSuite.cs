@@ -4,6 +4,13 @@ namespace Test.Shared.Suites
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
+    using System.Net;
+    using Amazon.Runtime;
+    using Amazon.S3;
+    using Amazon.S3.Model;
+    using System.Net.Http;
+    using System.Net.WebSockets;
+    using System.Text.Json.Nodes;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -41,6 +48,7 @@ namespace Test.Shared.Suites
             cases.AddRange(CloneCases());
             cases.AddRange(RetentionCases());
             cases.AddRange(UnitCases());
+            cases.AddRange(RestCases());
             return new TestSuiteDescriptor(SuiteId, "Container snapshots and clones", cases);
         }
 
@@ -495,7 +503,330 @@ namespace Test.Shared.Suites
 
         #endregion
 
+        #region Rest
+
+        private static IEnumerable<TestCaseDescriptor> RestCases()
+        {
+            yield return ServerCase("T-SNP-60", "REST: create, list, read, list and read objects, rollback, restore, delete", async ct =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct);
+                HttpClient client = server.Client;
+                string name = DbTest.NewContainerName();
+                await client.PutAsync("/v1.0/containers", Json("{\"Name\":\"" + name + "\"}"), ct);
+                await client.PutAsync("/v1.0/containers/" + name + "/object?key=doc", new ByteArrayContent(Encoding.UTF8.GetBytes("first")), ct);
+                await client.PostAsync("/v1.0/containers/" + name + "/command", Json("{\"Command\":\"HSET\",\"Arguments\":[\"h\",\"f\",\"1\"]}"), ct);
+
+                HttpResponseMessage created = await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"v1\"}"), ct);
+                Check.Equal(HttpStatusCode.Created, created.StatusCode, "201: " + await created.Content.ReadAsStringAsync(ct));
+                JsonNode snap = JsonNode.Parse(await created.Content.ReadAsStringAsync(ct))!;
+                string id = (string)snap["Id"]!;
+                Check.True(id.StartsWith("snp_", StringComparison.Ordinal), "snp_ identifier");
+                Check.Equal("Ready", (string)snap["State"]!, "ready");
+
+                await client.PutAsync("/v1.0/containers/" + name + "/object?key=doc", new ByteArrayContent(Encoding.UTF8.GetBytes("second")), ct);
+                await client.PutAsync("/v1.0/containers/" + name + "/object?key=extra", new ByteArrayContent(Encoding.UTF8.GetBytes("x")), ct);
+
+                JsonNode list = JsonNode.Parse(await client.GetStringAsync("/v1.0/containers/" + name + "/snapshots", ct))!;
+                Check.Equal(1, list["Objects"]!.AsArray().Count, "one listed");
+                Check.Equal(id, (string)JsonNode.Parse(await client.GetStringAsync("/v1.0/containers/" + name + "/snapshots/v1", ct))!["Id"]!, "read by name");
+                Check.Equal("v1", (string)JsonNode.Parse(await client.GetStringAsync("/v1.0/snapshots/" + id, ct))!["Name"]!, "read by id node-wide");
+                JsonNode all = JsonNode.Parse(await client.GetStringAsync("/v1.0/snapshots?container=" + name, ct))!;
+                Check.Equal(1, all["Objects"]!.AsArray().Count, "node-wide list filters by container");
+
+                JsonNode objects = JsonNode.Parse(await client.GetStringAsync("/v1.0/containers/" + name + "/snapshots/v1/objects", ct))!;
+                Check.Equal("doc,h", String.Join(",", objects["Objects"]!.AsArray().Select(o => (string)o!["Key"]!)), "objects as of the snapshot");
+                HttpResponseMessage doc = await client.GetAsync("/v1.0/containers/" + name + "/snapshots/v1/object?key=doc", ct);
+                Check.Equal(HttpStatusCode.OK, doc.StatusCode, "200");
+                Check.Equal("first", await doc.Content.ReadAsStringAsync(ct), "old payload");
+                Check.Equal(id, doc.Headers.GetValues("x-pepperx-snapshot").First(), "snapshot header");
+                HttpResponseMessage hash = await client.GetAsync("/v1.0/containers/" + name + "/snapshots/v1/object?key=h", ct);
+                Check.Equal("application/vnd.pepperx.value+json", hash.Content.Headers.ContentType!.MediaType, "envelope");
+                Check.True((await hash.Content.ReadAsStringAsync(ct)).Contains("\"Hash\"", StringComparison.Ordinal) || (await hash.Content.ReadAsStringAsync(ct)).Contains("Fields", StringComparison.Ordinal), "hash envelope");
+                Check.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/v1.0/containers/" + name + "/snapshots/v1/object?key=extra", ct)).StatusCode, "later key absent");
+                JsonNode meta = JsonNode.Parse(await client.GetStringAsync("/v1.0/containers/" + name + "/snapshots/v1/object/metadata?key=doc", ct))!;
+                Check.Equal(5L, (long)meta["SizeBytes"]!, "record");
+
+                HttpResponseMessage rolled = await client.PostAsync("/v1.0/containers/" + name + "/snapshots/v1/rollback", Json("{}"), ct);
+                Check.Equal(HttpStatusCode.OK, rolled.StatusCode, "rollback 200: " + await rolled.Content.ReadAsStringAsync(ct));
+                JsonNode rollback = JsonNode.Parse(await rolled.Content.ReadAsStringAsync(ct))!;
+                Check.Equal(1L, (long)rollback["KeysRestored"]!, "doc restored");
+                Check.Equal(1L, (long)rollback["KeysDeleted"]!, "extra deleted");
+                Check.NotNull(rollback["SafetySnapshotId"], "safety snapshot");
+                Check.Equal("first", await client.GetStringAsync("/v1.0/containers/" + name + "/object?key=doc", ct), "live payload rolled back");
+
+                string target = DbTest.NewContainerName();
+                HttpResponseMessage restored = await client.PostAsync("/v1.0/containers/" + name + "/snapshots/v1/restore", Json("{\"TargetContainer\":\"" + target + "\",\"Keys\":[\"doc\"]}"), ct);
+                Check.Equal(1L, (long)JsonNode.Parse(await restored.Content.ReadAsStringAsync(ct))!["KeysRestored"]!, "restored one");
+                Check.Equal("first", await client.GetStringAsync("/v1.0/containers/" + target + "/object?key=doc", ct), "into another container");
+
+                Check.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/v1.0/containers/" + name + "/snapshots/v1", ct)).StatusCode, "204");
+                Check.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/v1.0/containers/" + name + "/snapshots/v1", ct)).StatusCode, "gone");
+                Check.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/v1.0/snapshots/" + (string)rollback["SafetySnapshotId"]!, ct)).StatusCode, "delete by id");
+                string openApi = await client.GetStringAsync("/openapi.json", ct);
+                Check.True(openApi.Contains("/v1.0/containers/{container}/snapshots/{snapshot}/rollback", StringComparison.Ordinal), "OpenAPI documents the routes");
+            });
+
+            yield return ServerCase("T-SNP-61", "REST: clone from live and from a snapshot, lineage, and schedules", async ct =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct);
+                HttpClient client = server.Client;
+                string name = DbTest.NewContainerName();
+                await client.PutAsync("/v1.0/containers", Json("{\"Name\":\"" + name + "\"}"), ct);
+                await client.PutAsync("/v1.0/containers/" + name + "/object?key=k", new ByteArrayContent(Encoding.UTF8.GetBytes("v")), ct);
+
+                string clone = DbTest.NewContainerName();
+                HttpResponseMessage started = await client.PostAsync("/v1.0/containers/" + name + "/clone", Json("{\"Name\":\"" + clone + "\"}"), ct);
+                Check.Equal(HttpStatusCode.Accepted, started.StatusCode, "202: " + await started.Content.ReadAsStringAsync(ct));
+                await server.Server.ContainerSnapshots!.WaitForRunningAsync();
+                JsonNode record = JsonNode.Parse(await client.GetStringAsync("/v1.0/containers/" + clone + "/clone", ct))!;
+                Check.Equal("Ready", (string)record["State"]!, "ready");
+                Check.Equal("v", await client.GetStringAsync("/v1.0/containers/" + clone + "/object?key=k", ct), "copied");
+                JsonNode lineage = JsonNode.Parse(await client.GetStringAsync("/v1.0/containers/" + name + "/lineage", ct))!;
+                Check.Equal(clone, (string)lineage["Clones"]!.AsArray()[0]!["ContainerName"]!, "lineage lists the clone");
+                Check.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/v1.0/containers/" + name + "/clone", ct)).StatusCode, "the source is not a clone");
+
+                await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"base\"}"), ct);
+                string second = DbTest.NewContainerName();
+                HttpResponseMessage waited = await client.PostAsync("/v1.0/containers/" + name + "/snapshots/base/clone", Json("{\"Name\":\"" + second + "\",\"Wait\":true}"), ct);
+                Check.Equal(HttpStatusCode.Created, waited.StatusCode, "201 with Wait");
+                Check.Equal(HttpStatusCode.Conflict, (await client.PostAsync("/v1.0/containers/" + name + "/snapshots/base/clone", Json("{\"Name\":\"" + second + "\"}"), ct)).StatusCode, "existing name refused");
+
+                HttpResponseMessage put = await client.PutAsync("/v1.0/containers/" + name + "/snapshot-schedules/nightly", Json("{\"Cron\":\"0 2 * * *\",\"KeepDaily\":7}"), ct);
+                Check.Equal(HttpStatusCode.OK, put.StatusCode, "schedule saved: " + await put.Content.ReadAsStringAsync(ct));
+                JsonNode schedule = JsonNode.Parse(await put.Content.ReadAsStringAsync(ct))!;
+                Check.Equal("nightly", (string)schedule["Name"]!, "named by the path");
+                Check.Equal(1, JsonNode.Parse(await client.GetStringAsync("/v1.0/containers/" + name + "/snapshot-schedules", ct))!["Objects"]!.AsArray().Count, "listed");
+                Check.Equal(HttpStatusCode.BadRequest, (await client.PutAsync("/v1.0/containers/" + name + "/snapshot-schedules/bad", Json("{\"Cron\":\"nope\"}"), ct)).StatusCode, "bad cron 400");
+                Check.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/v1.0/containers/" + name + "/snapshot-schedules/nightly", ct)).StatusCode, "deleted");
+                Check.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/v1.0/containers/" + name + "/snapshot-schedules/nightly", ct)).StatusCode, "gone");
+            });
+
+            yield return ServerCase("T-SNP-63", "S3: GetObject, HeadObject, ranges, and ListObjectsV2 read a snapshot named by header or query; writes are refused", async ct =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct);
+                HttpClient client = server.Client;
+                string name = DbTest.NewContainerName();
+                await client.PutAsync("/v1.0/containers", Json("{\"Name\":\"" + name + "\"}"), ct);
+                await client.PutAsync("/v1.0/containers/" + name + "/object?key=a/one", new ByteArrayContent(Encoding.UTF8.GetBytes("snapshot-bytes")), ct);
+                await client.PutAsync("/v1.0/containers/" + name + "/object?key=a/two", new ByteArrayContent(Encoding.UTF8.GetBytes("two")), ct);
+                string id = (string)JsonNode.Parse(await (await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"s3view\"}"), ct)).Content.ReadAsStringAsync(ct))!["Id"]!;
+                await client.PutAsync("/v1.0/containers/" + name + "/object?key=a/one", new ByteArrayContent(Encoding.UTF8.GetBytes("live")), ct);
+                await client.PutAsync("/v1.0/containers/" + name + "/object?key=a/three", new ByteArrayContent(Encoding.UTF8.GetBytes("3")), ct);
+                await client.DeleteAsync("/v1.0/containers/" + name + "/object?key=a/two", ct);
+
+                AmazonS3Config config = new AmazonS3Config
+                {
+                    ServiceURL = server.S3ServiceUrl,
+                    ForcePathStyle = true,
+                    UseHttp = true,
+                    AuthenticationRegion = "us-west-1",
+                    RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
+                    ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED
+                };
+                using (AmazonS3Client s3 = new AmazonS3Client(new BasicAWSCredentials("pepperx", "pepperx"), config))
+                {
+                    s3.BeforeRequestEvent += (sender, e) => { if (e is WebServiceRequestEventArgs args) args.Headers["x-pepperx-snapshot"] = "s3view"; };
+                    using (GetObjectResponse get = await s3.GetObjectAsync(new GetObjectRequest { BucketName = name, Key = "a/one" }, ct))
+                    using (StreamReader reader = new StreamReader(get.ResponseStream))
+                    {
+                        Check.Equal("snapshot-bytes", await reader.ReadToEndAsync(ct), "GetObject reads the snapshot");
+                    }
+                    using (GetObjectResponse ranged = await s3.GetObjectAsync(new GetObjectRequest { BucketName = name, Key = "a/one", ByteRange = new ByteRange(0, 7) }, ct))
+                    using (StreamReader reader = new StreamReader(ranged.ResponseStream))
+                    {
+                        Check.Equal("snapshot", await reader.ReadToEndAsync(ct), "ranged GetObject");
+                    }
+                    GetObjectMetadataResponse head = await s3.GetObjectMetadataAsync(new GetObjectMetadataRequest { BucketName = name, Key = "a/two" }, ct);
+                    Check.Equal(3L, head.ContentLength, "HeadObject of a key deleted since");
+                    ListObjectsV2Response list = await s3.ListObjectsV2Async(new ListObjectsV2Request { BucketName = name, Prefix = "a/" }, ct);
+                    Check.Equal("a/one,a/two", String.Join(",", list.S3Objects.Select(o => o.Key)), "listing as of the snapshot");
+                    ListObjectsV2Response paged = await s3.ListObjectsV2Async(new ListObjectsV2Request { BucketName = name, MaxKeys = 1 }, ct);
+                    Check.True(paged.IsTruncated == true, "first page truncated");
+                    ListObjectsV2Response rest = await s3.ListObjectsV2Async(new ListObjectsV2Request { BucketName = name, MaxKeys = 1, ContinuationToken = paged.NextContinuationToken }, ct);
+                    Check.Equal("a/two", rest.S3Objects.Single().Key, "second page");
+
+                    AmazonS3Exception? refused = null;
+                    try { await s3.PutObjectAsync(new PutObjectRequest { BucketName = name, Key = "a/one", ContentBody = "no" }, ct); }
+                    catch (AmazonS3Exception ex) { refused = ex; }
+                    Check.True(refused != null && (int)refused.StatusCode == 405, "a write naming a snapshot is 405");
+                    AmazonS3Exception? missing = null;
+                    try { using (GetObjectResponse _ = await s3.GetObjectAsync(new GetObjectRequest { BucketName = name, Key = "a/three" }, ct)) { } }
+                    catch (AmazonS3Exception ex) { missing = ex; }
+                    Check.True(missing != null && (int)missing.StatusCode == 404, "a key written after the snapshot is 404");
+                }
+
+                using (AmazonS3Client live = new AmazonS3Client(new BasicAWSCredentials("pepperx", "pepperx"), config))
+                {
+                    using (GetObjectResponse get = await live.GetObjectAsync(new GetObjectRequest { BucketName = name, Key = "a/one" }, ct))
+                    using (StreamReader reader = new StreamReader(get.ResponseStream))
+                    {
+                        Check.Equal("live", await reader.ReadToEndAsync(ct), "without the header the live object");
+                    }
+                }
+
+                using (HttpClient raw = new HttpClient { BaseAddress = new Uri(server.S3ServiceUrl!) })
+                {
+                    HttpResponseMessage byQuery = await raw.GetAsync("/" + name + "/a/one?snapshot=" + id, ct);
+                    Check.Equal(HttpStatusCode.OK, byQuery.StatusCode, "query parameter: " + await byQuery.Content.ReadAsStringAsync(ct));
+                    Check.Equal("snapshot-bytes", await byQuery.Content.ReadAsStringAsync(ct), "query parameter by identifier");
+                    Check.Equal(id, byQuery.Headers.GetValues("x-pepperx-snapshot").First(), "snapshot header");
+                    HttpResponseMessage unknown = await raw.GetAsync("/" + name + "/a/one?snapshot=nope", ct);
+                    Check.Equal(HttpStatusCode.NotFound, unknown.StatusCode, "unknown snapshot");
+                }
+            });
+
+            yield return ServerCase("T-SNP-64", "WebSocket and MCP: create, list, read a snapshot, list its objects, and read an object as it held it", async ct =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct);
+                HttpClient client = server.Client;
+                string name = DbTest.NewContainerName();
+                await client.PutAsync("/v1.0/containers", Json("{\"Name\":\"" + name + "\"}"), ct);
+                await client.PutAsync("/v1.0/containers/" + name + "/object?key=doc", new ByteArrayContent(Encoding.UTF8.GetBytes("old")), ct);
+                await client.PostAsync("/v1.0/containers/" + name + "/command", Json("{\"Command\":\"RPUSH\",\"Arguments\":[\"l\",\"a\",\"b\",\"c\"]}"), ct);
+
+                using (ClientWebSocket ws = await BackupSuite.ConnectWsAsync(server, ct))
+                {
+                    JsonNode created = await BackupSuite.WsAsync(ws, new { RequestId = "c", Operation = "SnapshotCreate", Container = name, Body = new { Name = "ws" } }, ct, 201);
+                    string id = (string)created["Id"]!;
+                    await client.PutAsync("/v1.0/containers/" + name + "/object?key=doc", new ByteArrayContent(Encoding.UTF8.GetBytes("new")), ct);
+                    JsonNode list = await BackupSuite.WsAsync(ws, new { RequestId = "l", Operation = "SnapshotList", Container = name }, ct);
+                    Check.Equal(1, list["Objects"]!.AsArray().Count, "WS list");
+                    JsonNode read = await BackupSuite.WsAsync(ws, new { RequestId = "r", Operation = "SnapshotRead", Container = name, Snapshot = "ws" }, ct);
+                    Check.Equal(id, (string)read["Id"]!, "WS read");
+                    JsonNode objects = await BackupSuite.WsAsync(ws, new { RequestId = "o", Operation = "SnapshotObjectList", Container = name, Snapshot = id }, ct);
+                    Check.Equal(2, objects["Objects"]!.AsArray().Count, "WS objects");
+                    BackupSuite.WsResponse doc = await BackupSuite.WsRawAsync(ws, new { RequestId = "d", Operation = "SnapshotObjectRead", Container = name, Snapshot = "ws", Key = "doc" }, ct);
+                    Check.True(doc.Success, "WS object read: " + doc.Raw);
+                    Check.Equal("old", Encoding.UTF8.GetString(Convert.FromBase64String((string)JsonNode.Parse(doc.Raw)!["DataBase64"]!)), "WS string as of the snapshot");
+                    JsonNode paged = await BackupSuite.WsAsync(ws, new { RequestId = "p", Operation = "SnapshotObjectRead", Container = name, Snapshot = "ws", Key = "l", Body = new { Offset = 1, Count = 1 } }, ct);
+                    Check.True(paged.ToJsonString().Contains("\"b\"", StringComparison.Ordinal) && !paged.ToJsonString().Contains("\"c\"", StringComparison.Ordinal), "WS structured value paged: " + paged.ToJsonString());
+                    BackupSuite.WsResponse missing = await BackupSuite.WsRawAsync(ws, new { RequestId = "m", Operation = "SnapshotRead", Container = name, Snapshot = "nope" }, ct);
+                    Check.Equal(404, missing.StatusCode, "WS unknown snapshot");
+                    BackupSuite.WsResponse noName = await BackupSuite.WsRawAsync(ws, new { RequestId = "n", Operation = "SnapshotRead", Container = name }, ct);
+                    Check.Equal(400, noName.StatusCode, "WS snapshot required");
+                }
+
+                using (BackupSuite.McpClient mcp = await BackupSuite.McpClient.ConnectAsync(server.McpHttpPort, ct))
+                {
+                    string created = await mcp.ToolAsync("pepperx_snapshot_create", "{\"container\":\"" + name + "\",\"name\":\"mcp\"}", ct);
+                    Check.False(created.Contains("\"isError\":true", StringComparison.Ordinal), "MCP create: " + created);
+                    string list = await mcp.ToolAsync("pepperx_snapshot_list", "{\"container\":\"" + name + "\"}", ct);
+                    Check.True(list.Contains("mcp", StringComparison.Ordinal) && list.Contains("ws", StringComparison.Ordinal), "MCP list");
+                    string read = await mcp.ToolAsync("pepperx_snapshot_read", "{\"container\":\"" + name + "\",\"snapshot\":\"mcp\"}", ct);
+                    Check.False(read.Contains("\"isError\":true", StringComparison.Ordinal), "MCP read");
+                    string objects = await mcp.ToolAsync("pepperx_snapshot_objects", "{\"container\":\"" + name + "\",\"snapshot\":\"ws\",\"prefix\":\"d\"}", ct);
+                    Check.True(objects.Contains("doc", StringComparison.Ordinal), "MCP objects");
+                    string doc = await mcp.ToolAsync("pepperx_snapshot_object_read", "{\"container\":\"" + name + "\",\"snapshot\":\"ws\",\"key\":\"doc\"}", ct);
+                    Check.True(doc.Contains(Convert.ToBase64String(Encoding.UTF8.GetBytes("old")), StringComparison.Ordinal), "MCP string as of the snapshot: " + doc);
+                    string current = await mcp.ToolAsync("pepperx_snapshot_object_read", "{\"container\":\"" + name + "\",\"snapshot\":\"mcp\",\"key\":\"doc\"}", ct);
+                    Check.True(current.Contains(Convert.ToBase64String(Encoding.UTF8.GetBytes("new")), StringComparison.Ordinal), "MCP later snapshot");
+                    string missing = await mcp.ToolAsync("pepperx_snapshot_read", "{\"container\":\"" + name + "\",\"snapshot\":\"nope\"}", ct);
+                    Check.True(missing.Contains("\"isError\":true", StringComparison.Ordinal), "MCP unknown snapshot is an error");
+                }
+            });
+
+            yield return ServerCase("T-SNP-65", "RESP: PEPPERX.SNAPSHOT.SELECT reads the snapshot with every read command, answers READONLY to writes, and NONE returns to live data", async ct =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct);
+                string name = DbTest.NewContainerName();
+                await server.Client.PutAsync("/v1.0/containers", Json("{\"Name\":\"" + name + "\"}"), ct);
+                using (RawResp r = await RawResp.ConnectAsync("127.0.0.1:" + server.RespPort, ct))
+                {
+                    Check.Equal("+OK\r\n", await r.CommandAsync("PEPPERX.SELECT", name), "select container");
+                    await r.CommandAsync("SET", "s", "before");
+                    await r.CommandAsync("HSET", "h", "f1", "v1", "f2", "v2");
+                    await r.CommandAsync("RPUSH", "l", "a", "b", "c");
+                    await r.CommandAsync("ZADD", "z", "1", "one", "2", "two");
+                    await r.CommandAsync("SET", "ttl", "x", "EX", "1000");
+                    for (int i = 0; i < 25; i++) await r.CommandAsync("SET", "k" + i.ToString("D2", System.Globalization.CultureInfo.InvariantCulture), "v");
+                    HttpResponseMessage taken = await server.Client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"resp\"}"), ct);
+                    Check.Equal(HttpStatusCode.Created, taken.StatusCode, "snapshot");
+                    await r.CommandAsync("SET", "s", "after");
+                    await r.CommandAsync("HSET", "h", "f3", "v3");
+                    await r.CommandAsync("SET", "later", "x");
+                    await r.CommandAsync("DEL", "l");
+
+                    Check.Equal("+OK\r\n", await r.CommandAsync("PEPPERX.SNAPSHOT.SELECT", name, "resp"), "enter the snapshot");
+                    Check.Equal("$6\r\nbefore\r\n", await r.CommandAsync("GET", "s"), "GET");
+                    Check.Equal(":6\r\n", await r.CommandAsync("STRLEN", "s"), "STRLEN");
+                    Check.Equal("$3\r\nbef\r\n", await r.CommandAsync("GETRANGE", "s", "0", "2"), "GETRANGE");
+                    Check.Equal(":2\r\n", await r.CommandAsync("HLEN", "h"), "HLEN as of the snapshot");
+                    Check.Equal("$-1\r\n", await r.CommandAsync("HGET", "h", "f3"), "a later field is absent");
+                    Check.Equal("*3\r\n$1\r\na\r\n$1\r\nb\r\n$1\r\nc\r\n", await r.CommandAsync("LRANGE", "l", "0", "-1"), "a key deleted since");
+                    Check.Equal("*1\r\n$3\r\ntwo\r\n", await r.CommandAsync("ZRANGEBYSCORE", "z", "2", "2"), "ZRANGEBYSCORE");
+                    Check.Equal("+hash\r\n", await r.CommandAsync("TYPE", "h"), "TYPE");
+                    Check.Equal(":0\r\n", await r.CommandAsync("EXISTS", "later"), "a later key does not exist");
+                    Check.Equal(":2\r\n", await r.CommandAsync("EXISTS", "s", "h"), "multi-key EXISTS");
+                    string ttl = await r.CommandAsync("TTL", "ttl");
+                    Check.True(ttl.StartsWith(":", StringComparison.Ordinal) && Int32.Parse(ttl.Substring(1).Trim(), System.Globalization.CultureInfo.InvariantCulture) > 900, "TTL from the absolute expiry: " + ttl);
+                    Check.Equal(":30\r\n", await r.CommandAsync("DBSIZE"), "DBSIZE");
+                    string keys = await r.CommandAsync("KEYS", "k0*");
+                    Check.True(keys.StartsWith("*10\r\n", StringComparison.Ordinal), "KEYS: " + keys);
+
+                    HashSet<string> scanned = new HashSet<string>(StringComparer.Ordinal);
+                    string cursor = "0";
+                    int rounds = 0;
+                    do
+                    {
+                        string reply = await r.CommandAsync("SCAN", cursor, "MATCH", "k*", "COUNT", "7");
+                        string[] lines = reply.Split("\r\n");
+                        cursor = lines[2];
+                        for (int i = 4; i < lines.Length; i++) if (lines[i].StartsWith("k", StringComparison.Ordinal)) scanned.Add(lines[i]);
+                        rounds++;
+                    }
+                    while (cursor != "0" && rounds < 50);
+                    Check.Equal(25, scanned.Count, "SCAN visits every matching key once");
+                    Check.True(rounds > 1, "SCAN pages");
+
+                    Check.True((await r.CommandAsync("SET", "s", "nope")).StartsWith("-READONLY", StringComparison.Ordinal), "SET answers READONLY");
+                    Check.True((await r.CommandAsync("DEL", "s")).StartsWith("-READONLY", StringComparison.Ordinal), "DEL answers READONLY");
+                    Check.True((await r.CommandAsync("FLUSHDB")).StartsWith("-READONLY", StringComparison.Ordinal), "FLUSHDB answers READONLY");
+                    Check.True((await r.CommandAsync("MULTI")).StartsWith("-ERR", StringComparison.Ordinal), "MULTI refused");
+                    Check.True((await r.CommandAsync("EVAL", "return 1", "0")).StartsWith("-ERR", StringComparison.Ordinal), "scripts refused");
+                    Check.True((await r.CommandAsync("PEPPERX.SNAPSHOT.SELECT", name, "nope")).StartsWith("-ERR", StringComparison.Ordinal), "unknown snapshot");
+                    Check.Equal("$6\r\nbefore\r\n", await r.CommandAsync("GET", "s"), "a failed select keeps the session");
+
+                    Check.Equal("+OK\r\n", await r.CommandAsync("PEPPERX.SNAPSHOT.SELECT", "NONE"), "leave");
+                    Check.Equal("$5\r\nafter\r\n", await r.CommandAsync("GET", "s"), "live again");
+                    Check.Equal("+OK\r\n", await r.CommandAsync("PEPPERX.SNAPSHOT.SELECT", name, "resp"), "enter again");
+                    Check.Equal("+OK\r\n", await r.CommandAsync("PEPPERX.SELECT", name), "PEPPERX.SELECT leaves");
+                    Check.Equal("$5\r\nafter\r\n", await r.CommandAsync("GET", "s"), "live after PEPPERX.SELECT");
+                    string info = await r.CommandAsync("COMMAND", "INFO", "PEPPERX.SNAPSHOT.SELECT");
+                    Check.True(info.Contains("pepperx.snapshot.select", StringComparison.Ordinal), "COMMAND INFO lists it");
+                }
+            });
+
+            yield return ServerCase("T-SNP-62", "REST errors: unknown snapshot, bad paging, bad kind, unknown container", async ct =>
+            {
+                HttpClient client = (await SharedServer.GetAsync(TestTargetEnum.Durable, ct)).Client;
+                string name = DbTest.NewContainerName();
+                await client.PutAsync("/v1.0/containers", Json("{\"Name\":\"" + name + "\"}"), ct);
+                HttpResponseMessage missing = await client.GetAsync("/v1.0/containers/" + name + "/snapshots/nope", ct);
+                Check.Equal(HttpStatusCode.NotFound, missing.StatusCode, "unknown snapshot");
+                Check.True((await missing.Content.ReadAsStringAsync(ct)).Contains("SnapshotNotFound", StringComparison.Ordinal), "error code");
+                Check.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/v1.0/snapshots/snp_missing", ct)).StatusCode, "unknown id");
+                Check.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/v1.0/containers/" + name + "/snapshots?maxResults=0", ct)).StatusCode, "bad page size");
+                Check.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/v1.0/snapshots?kind=Weekly", ct)).StatusCode, "bad kind");
+                Check.Equal(HttpStatusCode.NotFound, (await client.PostAsync("/v1.0/containers/" + DbTest.NewContainerName() + "/snapshots", Json("{}"), ct)).StatusCode, "unknown container");
+                Check.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"bad name\"}"), ct)).StatusCode, "bad name");
+                Check.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/v1.0/containers/" + name + "/clone", Json("{}"), ct)).StatusCode, "clone without a name");
+            });
+        }
+
+        #endregion
+
         #region Plumbing
+
+        private static TestCaseDescriptor ServerCase(string caseId, string displayName, Func<CancellationToken, Task> body)
+        {
+            if (!PostgresTestFixture.IsAvailable()) return new TestCaseDescriptor(SuiteId, caseId, displayName, _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable");
+            return new TestCaseDescriptor(SuiteId, caseId, displayName, body);
+        }
+
+        private static StringContent Json(string body)
+        {
+            return new StringContent(body, Encoding.UTF8, "application/json");
+        }
 
         private static TestCaseDescriptor Fresh(string caseId, string displayName, Func<Rig, CancellationToken, Task> body)
         {

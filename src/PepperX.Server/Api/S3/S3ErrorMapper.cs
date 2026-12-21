@@ -125,6 +125,15 @@ namespace PepperX.Server.Api.S3
                 return new S3Exception(unavailable);
             }
 
+            // SN4.2: a snapshot read's own refusals, with PepperX's message, since S3 has no codes of its own for them.
+            if (ex is PepperXException snapshotError && (snapshotError.ErrorType == ApiErrorEnum.SnapshotNotFound || snapshotError.ErrorType == ApiErrorEnum.SnapshotNotReady || snapshotError.ErrorType == ApiErrorEnum.SnapshotsDisabled))
+            {
+                ErrorCode snapshotCode = snapshotError.ErrorType == ApiErrorEnum.SnapshotNotFound ? ErrorCode.NoSuchKey : ErrorCode.InvalidObjectState;
+                Error snapshot = new Error(snapshotCode, S3KeyRules.XmlSafe(key));
+                snapshot.Message = snapshotError.Message;
+                return new S3Exception(snapshot);
+            }
+
             ErrorCode code = ErrorCode.InternalError;
 
             if (ex is ContainerNotFoundException) code = ErrorCode.NoSuchBucket;
@@ -158,6 +167,7 @@ namespace PepperX.Server.Api.S3
                     ApiErrorEnum.PolicyUnsatisfiable => ErrorCode.InvalidArgument,
                     ApiErrorEnum.InvalidValueEnvelope => ErrorCode.InvalidArgument,
                     ApiErrorEnum.CommandError => ErrorCode.InvalidArgument,
+                    ApiErrorEnum.NotSupportedInMode => ErrorCode.NotImplemented,
                     _ => ErrorCode.InternalError
                 };
             }

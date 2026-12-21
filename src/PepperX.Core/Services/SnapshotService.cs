@@ -331,6 +331,56 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Resolve a container's ready snapshot by name or identifier, for reads.
+        /// </summary>
+        /// <param name="containerName">Container.</param>
+        /// <param name="nameOrId">Snapshot.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The ready snapshot.</returns>
+        public async Task<Snapshot> ReadReadyAsync(string containerName, string nameOrId, CancellationToken token = default)
+        {
+            return RequireReady(await ReadAsync(containerName, nameOrId, token).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// A page of a snapshot's current, unexpired objects in key order, after <paramref name="keyAfter"/> or from
+        /// <paramref name="keyAtOrAfter"/> (the paging a listing that skips groups needs).
+        /// </summary>
+        /// <param name="snapshot">Snapshot.</param>
+        /// <param name="prefix">Only keys with this prefix, or null.</param>
+        /// <param name="keyAfter">Start after this key, or null.</param>
+        /// <param name="keyAtOrAfter">Start at this key, or null.</param>
+        /// <param name="limit">Most records.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Records, and whether the snapshot has no more.</returns>
+        public async Task<(List<BackupObjectRecord> Records, bool End)> ListCurrentAsync(Snapshot snapshot, string? prefix, string? keyAfter, string? keyAtOrAfter, int limit, CancellationToken token = default)
+        {
+            ISnapshotMethods methods = RequireMethods();
+            if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
+            limit = Math.Clamp(limit, 1, 1000);
+            List<BackupObjectRecord> records = new List<BackupObjectRecord>();
+            DateTime now = DateTime.UtcNow;
+            string? afterKey = keyAtOrAfter ?? keyAfter;
+            long afterSeq = keyAtOrAfter != null ? long.MinValue : long.MaxValue;
+            if (afterKey == null) afterSeq = 0;
+            while (true)
+            {
+                List<BackupObjectRecord> batch = await methods.ReadEntriesBatchAsync(snapshot.Id, prefix, afterKey, afterSeq, 1000, token).ConfigureAwait(false);
+                if (batch.Count == 0) return (records, true);
+                foreach (BackupObjectRecord record in batch)
+                {
+                    if (record.State != ExtentStateEnum.Active || record.IsDeleteMarker || IsExpired(record, now)) continue;
+                    records.Add(record);
+                    if (records.Count >= limit) return (records, false);
+                }
+                BackupObjectRecord last = batch[batch.Count - 1];
+                afterKey = last.Key;
+                afterSeq = last.VersionSequence;
+                if (batch.Count < 1000) return (records, true);
+            }
+        }
+
+        /// <summary>
         /// Read the record of an object in a snapshot: its current entry, or with <paramref name="versionId"/> that version.
         /// </summary>
         /// <param name="containerName">Container.</param>
@@ -371,9 +421,29 @@ namespace PepperX.Core.Services
         /// <param name="record">The string's record.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>A read handle; dispose it.</returns>
-        public async Task<ObjectReadHandle> OpenStringAsync(BackupObjectRecord record, CancellationToken token = default)
+        public Task<ObjectReadHandle> OpenStringAsync(BackupObjectRecord record, CancellationToken token = default)
+        {
+            return OpenStringAsync(record, null, null, token);
+        }
+
+        /// <summary>
+        /// Open a byte range of the payload of a string in a snapshot.
+        /// </summary>
+        /// <param name="record">The string's record.</param>
+        /// <param name="offset">First byte, or null for the whole payload.</param>
+        /// <param name="count">Bytes, or null for the rest.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A read handle; dispose it.</returns>
+        public async Task<ObjectReadHandle> OpenStringAsync(BackupObjectRecord record, long? offset, long? count, CancellationToken token = default)
         {
             if (record == null) throw new ArgumentNullException(nameof(record));
+            if (offset.HasValue)
+            {
+                if (record.ValueType != ValueTypeEnum.String) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Key '" + RedisKeyCodec.Display(record.Key) + "' holds a " + record.ValueType + ", not a string.");
+                long length = count ?? Math.Max(0, record.SizeBytes - offset.Value);
+                ExtentPayloadStream ranged = await DriverOf(record).OpenReadRangeAsync(record.StorageLocation, offset.Value, length, token).ConfigureAwait(false);
+                return new ObjectReadHandle(ToExtent(record), ranged, () => ValueTask.CompletedTask);
+            }
             if (record.ValueType != ValueTypeEnum.String) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Key '" + RedisKeyCodec.Display(record.Key) + "' holds a " + record.ValueType + ", not a string.");
             ExtentPayloadStream payload = await DriverOf(record).OpenReadAsync(record.StorageLocation, true, token).ConfigureAwait(false);
             return new ObjectReadHandle(ToExtent(record), payload, () => ValueTask.CompletedTask);
@@ -395,6 +465,35 @@ namespace PepperX.Core.Services
                 await stream.CopyToAsync(ms, token).ConfigureAwait(false);
                 return ValueSnapshotCodec.Decode(ms.ToArray());
             }
+        }
+
+        /// <summary>
+        /// Render a structured value in a snapshot as the JSON value envelope a live read sends, paged by member offset and count.
+        /// </summary>
+        /// <param name="record">The value's record.</param>
+        /// <param name="offset">Members to skip.</param>
+        /// <param name="count">Members to return, or null for all (up to <c>Storage.MaxRenderMembers</c>).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The rendered value.</returns>
+        public async Task<StructuredValueRead> RenderValueAsync(BackupObjectRecord record, long offset, long? count, CancellationToken token = default)
+        {
+            ValueEnvelope value = await ReadValueAsync(record, token).ConfigureAwait(false);
+            ValueEnvelope page = ValueEnvelopePager.Page(value, Math.Max(0, offset), count, _AllSettings.Storage.MaxRenderMembers);
+            StructuredValueRead read = new StructuredValueRead
+            {
+                Exists = true,
+                ValueType = record.ValueType,
+                Version = record.Version,
+                ExtentId = record.ExtentId,
+                ExpiresUtc = record.ExpiresUtc,
+                EncodingHint = record.EncodingHint,
+                VersionId = record.VersionId,
+                Body = ValueEnvelopeWriter.Write(page),
+                MemberCount = page.Count,
+                Truncated = page.Truncated
+            };
+            read.Md5 = Convert.ToHexString(System.Security.Cryptography.MD5.HashData(read.Body)).ToLowerInvariant();
+            return read;
         }
 
         /// <summary>

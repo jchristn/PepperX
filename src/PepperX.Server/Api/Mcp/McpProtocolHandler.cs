@@ -41,6 +41,12 @@ namespace PepperX.Server.Api.Mcp
         public BackupService? Backups { get; set; } = null;
 
         /// <summary>
+        /// Snapshot service for the snapshot tools (SNAPSHOTS_AND_CLONES_PLAN.md SN4.3), set by the host before <c>Start</c>;
+        /// null answers them with NotImplemented.
+        /// </summary>
+        public SnapshotService? Snapshots { get; set; } = null;
+
+        /// <summary>
         /// Storage administration, set by the host.
         /// </summary>
         public StorageAdminServices? Storage { get; set; } = null;
@@ -221,6 +227,7 @@ namespace PepperX.Server.Api.Mcp
 
             RegisterTools();
             RegisterBackupTools();
+            RegisterSnapshotTools();
             RegisterStorageTools();
             RegisterMemoryTools();
             if (_Analytics != null)
@@ -676,6 +683,94 @@ namespace PepperX.Server.Api.Mcp
         {
             if (Backups == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Backups are not wired on this listener.");
             return Backups;
+        }
+
+        private void RegisterSnapshotTools()
+        {
+            // Snapshots (SN4.3): take, list, and read. Rollback, restore, clone, and schedules are REST operations.
+            Reg("pepperx_snapshot_create", "Take a snapshot of a container: a read-only view of every object, version, and delete marker at one instant, held by reference (no payload is copied). Returns the ready snapshot.", Schema(new
+            {
+                container = Prop("string", "Container to snapshot."),
+                name = Prop("string", "Snapshot name: 1 to 128 letters, digits, '.', '_', or '-', unique in the container. Defaults to snap-<time>."),
+                description = Prop("string", "Free text."),
+                retentionDays = Prop("integer", "Days to keep the snapshot. Omit (and omit expiresUtc) to keep it until deleted."),
+                expiresUtc = Prop("string", "Absolute UTC time the snapshot expires (ISO 8601). Not with retentionDays.")
+            }, "container"), async (a, ct) =>
+                Ok(await RequireSnapshots().CreateAsync(a.Container ?? string.Empty, new SnapshotCreateRequest { Name = a.Name, Description = a.Description, RetentionDays = a.RetentionDays, ExpiresUtc = a.ExpiresUtc }, ct).ConfigureAwait(false)));
+
+            Reg("pepperx_snapshot_list", "List snapshots, newest first: of one container (container), or of every container.", Schema(new
+            {
+                container = Prop("string", "Only snapshots of the container with this name, including one deleted since."),
+                kind = EnumProp<SnapshotKindEnum>("Only snapshots of this kind."),
+                maxResults = Prop("integer", "Maximum results to return (1-1000). Defaults to 100."),
+                continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
+            }), async (a, ct) =>
+            {
+                int max = a.MaxResults ?? 100;
+                if (max < 1 || max > 1000) return Err("maxResults must be from 1 to 1000.");
+                SnapshotListRequest list = new SnapshotListRequest { MaxResults = max, ContinuationToken = a.ContinuationToken, Kind = ParseEnum<SnapshotKindEnum>("kind", a.Kind) };
+                return Ok(await RequireSnapshots().ListAsync(String.IsNullOrEmpty(a.Container) ? null : a.Container, list, null, ct).ConfigureAwait(false));
+            });
+
+            Reg("pepperx_snapshot_read", "Read a snapshot: state, instant (AsOfUtc), object and version counts, expiry, and exclusive bytes.", Schema(new
+            {
+                container = Prop("string", "Container the snapshot was taken of."),
+                snapshot = Prop("string", "Snapshot name or identifier (snp_...).")
+            }, "container", "snapshot"), async (a, ct) =>
+                Ok(await RequireSnapshots().ReadAsync(a.Container ?? string.Empty, a.Snapshot ?? string.Empty, ct).ConfigureAwait(false)));
+
+            Reg("pepperx_snapshot_objects", "List a snapshot's objects in key order, as records (key, size, value type, labels, tags, version).", Schema(new
+            {
+                container = Prop("string", "Container the snapshot was taken of."),
+                snapshot = Prop("string", "Snapshot name or identifier (snp_...)."),
+                prefix = Prop("string", "Only keys with this prefix."),
+                includeVersions = Prop("boolean", "List noncurrent versions and delete markers too. Defaults to false."),
+                maxResults = Prop("integer", "Maximum results to return (1-1000). Defaults to 100."),
+                continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
+            }, "container", "snapshot"), async (a, ct) =>
+            {
+                int max = a.MaxResults ?? 100;
+                if (max < 1 || max > 1000) return Err("maxResults must be from 1 to 1000.");
+                SnapshotObjectListRequest list = new SnapshotObjectListRequest { MaxResults = max, ContinuationToken = a.ContinuationToken, Prefix = a.Prefix, IncludeVersions = a.IncludeVersions };
+                return Ok(await RequireSnapshots().ListObjectsAsync(a.Container ?? string.Empty, a.Snapshot ?? string.Empty, list, ct).ConfigureAwait(false));
+            });
+
+            Reg("pepperx_snapshot_object_read", "Read an object as a snapshot holds it, or with versionId one of its versions. A string returns dataBase64 (size-capped); a structured value its JSON envelope, paged by offset and count.", Schema(new
+            {
+                container = Prop("string", "Container the snapshot was taken of."),
+                snapshot = Prop("string", "Snapshot name or identifier (snp_...)."),
+                key = Prop("string", "Object key (UTF-8)."),
+                keyBase64 = Prop("string", "Object key as base64, for a key that is not UTF-8. Not with key."),
+                versionId = Prop("string", "Version to read. Omit for the version current at the snapshot."),
+                offset = Prop("integer", "Structured values: members to skip."),
+                count = Prop("integer", "Structured values: members to return.")
+            }, "container", "snapshot"), async (a, ct) =>
+            {
+                SnapshotService snapshots = RequireSnapshots();
+                string key = ObjectKey(a);
+                (Snapshot snapshot, BackupObjectRecord record) = await snapshots.ReadObjectAsync(a.Container ?? string.Empty, a.Snapshot ?? string.Empty, key, ObjectVersions.Parse(a.VersionId), ct).ConfigureAwait(false);
+                if (record.IsDeleteMarker) return Err("That version is a delete marker, which has no content.");
+                if (record.ValueType != ValueTypeEnum.String)
+                {
+                    if (a.Offset.HasValue && a.Offset.Value < 0) return Err("offset must be zero or greater.");
+                    if (a.Count.HasValue && a.Count.Value < 0) return Err("count must be zero or greater.");
+                    StructuredValueRead value = await snapshots.RenderValueAsync(record, a.Offset ?? 0, a.Count, ct).ConfigureAwait(false);
+                    return StructuredRead(key, value, record.VersionId);
+                }
+                if (record.SizeBytes > _Settings.MaxInlineBytes) return Err("Object exceeds the MCP inline limit; read it via the REST API.");
+                await using (ObjectReadHandle handle = await snapshots.OpenStringAsync(record, ct).ConfigureAwait(false))
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    await handle.Payload.CopyToAsync(ms, ct).ConfigureAwait(false);
+                    return Ok(KeyJson.WithKey(new { Key = KeyJson.Text(record.Key), SnapshotId = snapshot.Id, record.SizeBytes, record.Sha256, record.ContentType, ValueType = ValueTypeEnum.String.ToString(), record.Version, record.VersionId, DataBase64 = Convert.ToBase64String(ms.ToArray()) }, record.Key));
+                }
+            });
+        }
+
+        private SnapshotService RequireSnapshots()
+        {
+            if (Snapshots == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Snapshots are not wired on this listener.");
+            return Snapshots;
         }
 
         /*

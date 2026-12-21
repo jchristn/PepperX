@@ -93,7 +93,10 @@ namespace PepperX.Server.Api.Resp
                 case "select":
                     return Select(args, state);
                 case "pepperx.select":
+                    state.LeaveSnapshot();
                     return SelectContainer(args, state);
+                case "pepperx.snapshot.select":
+                    return await SelectSnapshotAsync(args, state, token).ConfigureAwait(false);
                 case "quit":
                     state.CloseRequested = true;
                     return CommandReply.Ok;
@@ -230,9 +233,37 @@ namespace PepperX.Server.Api.Resp
             long index;
             if (!Int64.TryParse(Text(args[1]), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out index)) return CommandReply.Error(RedisErrors.NotInteger);
             if (index < 0 || index >= _Handler.Settings.Resp.DatabaseCount) return CommandReply.Error(RedisErrors.DatabaseIndexOutOfRange);
+            state.LeaveSnapshot();
             state.DatabaseIndex = (int)index;
             state.ContainerName = null;
             return CommandReply.Ok;
+        }
+
+        private async Task<CommandReply> SelectSnapshotAsync(IReadOnlyList<byte[]> args, RespConnectionState state, CancellationToken token)
+        {
+            // PEPPERX.SNAPSHOT.SELECT <container> <snapshot> | NONE (SNAPSHOTS_AND_CLONES_PLAN.md S6).
+            if (args.Count == 2)
+            {
+                if (!String.Equals(Text(args[1]), "NONE", StringComparison.OrdinalIgnoreCase)) return CommandReply.Error(RedisErrors.Syntax);
+                state.LeaveSnapshot();
+                return CommandReply.Ok;
+            }
+            if (args.Count != 3) return CommandReply.Error(RedisErrors.WrongArgumentCount("pepperx.snapshot.select"));
+            if (state.Transaction.InMulti) return CommandReply.Error("ERR PEPPERX.SNAPSHOT.SELECT is not allowed in a transaction");
+            PepperX.Core.Services.SnapshotService? snapshots = _Handler.Snapshots;
+            if (snapshots == null || !snapshots.Available) return CommandReply.Error("ERR snapshots are not available on this node");
+            string container = Text(args[1]);
+            string name = Text(args[2]);
+            try
+            {
+                Snapshot snapshot = await snapshots.ReadReadyAsync(container, name, token).ConfigureAwait(false);
+                state.EnterSnapshot(new RespSnapshotSession(snapshots, snapshot, container));
+                return CommandReply.Ok;
+            }
+            catch (PepperXException ex)
+            {
+                return CommandReply.Error("ERR " + ex.Message);
+            }
         }
 
         private static CommandReply SelectContainer(IReadOnlyList<byte[]> args, RespConnectionState state)

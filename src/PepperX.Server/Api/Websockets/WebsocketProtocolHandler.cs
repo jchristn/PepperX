@@ -47,6 +47,12 @@ namespace PepperX.Server.Api.Websockets
         public BackupService? Backups { get; set; } = null;
 
         /// <summary>
+        /// Snapshot service for the snapshot operations (SN4.3), set by the host before <c>Start</c>; null answers them
+        /// with NotImplemented.
+        /// </summary>
+        public SnapshotService? Snapshots { get; set; } = null;
+
+        /// <summary>
         /// Storage administration, set by the host.
         /// </summary>
         public StorageAdminServices? Storage { get; set; } = null;
@@ -552,6 +558,21 @@ namespace PepperX.Server.Api.Websockets
                 case WsOperationEnum.BackupRestore:
                     return Ok(request, await RequireBackups().RestoreAsync(RequireBackupId(request), Bind<BackupRestoreRequest>(request.Body) ?? new BackupRestoreRequest(), ct).ConfigureAwait(false));
 
+                case WsOperationEnum.SnapshotCreate:
+                    return Ok(request, await RequireSnapshots().CreateAsync(RequireContainer(request), Bind<SnapshotCreateRequest>(request.Body) ?? new SnapshotCreateRequest(), ct).ConfigureAwait(false), 201);
+
+                case WsOperationEnum.SnapshotList:
+                    return Ok(request, await RequireSnapshots().ListAsync(String.IsNullOrEmpty(request.Container) ? null : request.Container, Bind<SnapshotListRequest>(request.Body) ?? new SnapshotListRequest(), null, ct).ConfigureAwait(false));
+
+                case WsOperationEnum.SnapshotRead:
+                    return Ok(request, await RequireSnapshots().ReadAsync(RequireContainer(request), RequireSnapshot(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.SnapshotObjectList:
+                    return Ok(request, await RequireSnapshots().ListObjectsAsync(RequireContainer(request), RequireSnapshot(request), Bind<SnapshotObjectListRequest>(request.Body) ?? new SnapshotObjectListRequest(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.SnapshotObjectRead:
+                    return await SnapshotObjectReadAsync(request, ct).ConfigureAwait(false);
+
                 case WsOperationEnum.Memory:
                     return Ok(request, RequireMemory().GetMemory());
 
@@ -1046,6 +1067,52 @@ namespace PepperX.Server.Api.Websockets
             if (key == null) throw new ArgumentException("Key or KeyBase64 is required.");
             if (key.Length == 0) throw new ArgumentException(ObjectWriteService.EmptyKeyMessage);
             return key;
+        }
+
+        private SnapshotService RequireSnapshots()
+        {
+            if (Snapshots == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Snapshots are not wired on this listener.");
+            return Snapshots;
+        }
+
+        private static string RequireSnapshot(WsRequestEnvelope request)
+        {
+            if (String.IsNullOrEmpty(request.Snapshot)) throw new ArgumentException("Snapshot (a snapshot name or identifier) is required.");
+            return request.Snapshot;
+        }
+
+        private async Task<WsResponseEnvelope> SnapshotObjectReadAsync(WsRequestEnvelope request, CancellationToken ct)
+        {
+            SnapshotService snapshots = RequireSnapshots();
+            string key = RequireKey(request);
+            string? versionId = ObjectVersions.Parse(request.VersionId);
+            (Snapshot snapshot, BackupObjectRecord record) = await snapshots.ReadObjectAsync(RequireContainer(request), RequireSnapshot(request), key, versionId, ct).ConfigureAwait(false);
+            if (record.IsDeleteMarker) return Fail(request.RequestId, ApiErrorEnum.MethodNotAllowed, 405, "Version '" + versionId + "' is a delete marker, which has no content.");
+            if (record.ValueType != ValueTypeEnum.String)
+            {
+                WsObjectReadRequest paging = Bind<WsObjectReadRequest>(request.Body) ?? new WsObjectReadRequest();
+                StructuredValueRead value = await snapshots.RenderValueAsync(record, paging.Offset ?? 0, paging.Count, ct).ConfigureAwait(false);
+                return Ok(request, StructuredReadJson(key, value, record.VersionId));
+            }
+            await using (ObjectReadHandle handle = await snapshots.OpenStringAsync(record, ct).ConfigureAwait(false))
+            using (MemoryStream ms = new MemoryStream())
+            {
+                await handle.Payload.CopyToAsync(ms, ct).ConfigureAwait(false);
+                WsResponseEnvelope response = Ok(request, KeyJson.WithKey(new
+                {
+                    Key = KeyJson.Text(record.Key),
+                    SnapshotId = snapshot.Id,
+                    record.SizeBytes,
+                    record.Sha256,
+                    record.ContentType,
+                    record.ExpiresUtc,
+                    ValueType = ValueTypeEnum.String.ToString(),
+                    record.Version,
+                    record.VersionId
+                }, record.Key));
+                response.DataBase64 = Convert.ToBase64String(ms.ToArray());
+                return response;
+            }
         }
 
         private static string RequireBackupId(WsRequestEnvelope request)

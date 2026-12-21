@@ -36,6 +36,31 @@ namespace PepperX.Server.Api.Resp
         public string? ContainerName { get; set; } = null;
 
         /// <summary>
+        /// The snapshot this connection reads (<c>PEPPERX.SNAPSHOT.SELECT</c>), or null for live data.
+        /// </summary>
+        internal RespSnapshotSession? Snapshot { get; private set; } = null;
+
+        /// <summary>
+        /// Read a snapshot from now on, leaving any other.
+        /// </summary>
+        /// <param name="session">Session.</param>
+        internal void EnterSnapshot(RespSnapshotSession session)
+        {
+            LeaveSnapshot();
+            Snapshot = session;
+        }
+
+        /// <summary>
+        /// Return to live data.
+        /// </summary>
+        internal void LeaveSnapshot()
+        {
+            RespSnapshotSession? session = Snapshot;
+            Snapshot = null;
+            session?.Dispose();
+        }
+
+        /// <summary>
         /// Whether the connection negotiated RESP3 (via HELLO 3). Default false (RESP2).
         /// </summary>
         public bool Resp3 { get; set; } = false;
@@ -229,6 +254,7 @@ namespace PepperX.Server.Api.Resp
         /// </summary>
         public void Reset()
         {
+            LeaveSnapshot();
             DatabaseIndex = 0;
             ContainerName = null;
             ResolvedForName = null;

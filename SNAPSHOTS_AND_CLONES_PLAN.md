@@ -73,7 +73,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | SN1 | ~~Cross-container file sharing~~ | SN0 | L | Dropped (S1: clones are full copies, so no file is shared across containers) |
 | SN2 | Snapshot model and schema | SN0, SN19 | M | Done on branch |
 | SN3 | Atomic capture | SN2 | XL | Done on branch |
-| SN4 | Reading snapshots (REST, S3, WebSockets, MCP, RESP) | SN3, SN19 | L | Not started |
+| SN4 | Reading snapshots (REST, S3, WebSockets, MCP, RESP) | SN3, SN19 | L | Done on branch |
 | SN5 | Clones | SN3 | XL | Not started |
 | SN6 | Restore and rollback | SN3, SN5 | L | Not started |
 | SN7 | Space accounting, retention, schedules | SN3 | M | Not started |
@@ -508,16 +508,27 @@ Log:
 
 ### SN4. Reading snapshots
 
-Status: Not started · Depends on: SN3, SN19 · Size: L
+Status: Done on branch · Depends on: SN3, SN19 · Size: L
 
-- [ ] SN4.1 Read path by snapshot entry for REST, S3 (header and query), WebSockets, MCP.
-- [ ] SN4.2 `PEPPERX.SNAPSHOT.SELECT` and read-only RESP session state.
-- [ ] SN4.3 Expiry at the snapshot's instant (S5).
-- [ ] SN4.4 `SnapshotReadSuite`.
+- [x] SN4.1 Read path by snapshot entry for REST, S3 (header and query), WebSockets, MCP.
+- [x] SN4.2 `PEPPERX.SNAPSHOT.SELECT` and read-only RESP session state.
+- [x] SN4.3 ~~Expiry at the snapshot's instant~~ Absolute expiry (S5): an entry past its expiry now is hidden.
+- [x] SN4.4 ~~`SnapshotReadSuite`~~ T-SNP-60 to T-SNP-65 in `SnapshotSuite`.
 
 Acceptance: every read operation works against a snapshot and every write is refused with a clear error.
 
 Log:
+
+- 2026-12-20: REST routes in `SnapshotRoutes` (also the clone, rollback, restore, lineage, and schedule routes SN5 to
+  SN7 need). The object read is `GET .../snapshots/{s}/object?key=` (and `/object/metadata`), as the live object route
+  takes the key in the query, not `.../objects/{key}`. S3 GetObject (ranges included), HeadObject, ListObjects, and
+  ListObjectsV2 take `x-pepperx-snapshot` or `?snapshot=`; every other operation naming one is 405. WebSockets has
+  `SnapshotCreate`, `SnapshotList`, `SnapshotRead`, `SnapshotObjectList`, and `SnapshotObjectRead` (a `Snapshot`
+  envelope field); MCP has `pepperx_snapshot_create`, `_list`, `_read`, `_objects`, and `_object_read`. RESP:
+  `PEPPERX.SNAPSHOT.SELECT <container> <snapshot>` (and `NONE`; `SELECT`, `PEPPERX.SELECT`, and `RESET` also leave).
+  A read loads the keys it names from the snapshot into a per-connection scratch Memory engine and runs there, so
+  every read command answers as on live data; `SCAN`, `KEYS`, `DBSIZE`, and `RANDOMKEY` read the entries. Writes
+  answer `READONLY`; `MULTI`, `WATCH`, and scripts are refused. Warden routing of the new operations is SN13.
 
 - (none yet)
 

@@ -52,6 +52,12 @@ namespace PepperX.Server.Api.Websockets
         public string? VersionId { get; set; } = null;
 
         /// <summary>
+        /// Snapshot name or identifier for the snapshot operations (SNAPSHOTS_AND_CLONES_PLAN.md SN4.3).
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Snapshot { get; set; } = null;
+
+        /// <summary>
         /// Operation-specific request body (bound to the operation's request type).
         /// </summary>
         public object? Body { get; set; } = null;

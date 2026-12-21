@@ -1,0 +1,539 @@
+namespace PepperX.Server.Api.Rest
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Globalization;
+    using System.Threading.Tasks;
+    using PepperX.Core;
+    using PepperX.Core.Enumeration;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Models;
+    using PepperX.Core.Requests;
+    using PepperX.Core.Responses;
+    using PepperX.Core.S3;
+    using PepperX.Core.Services;
+    using WatsonWebserver;
+    using WatsonWebserver.Core;
+    using WatsonWebserver.Core.OpenApi;
+    using ApiErrorResponse = PepperX.Core.Responses.ApiErrorResponse;
+
+    /// <summary>
+    /// Container snapshot, rollback, restore, clone, and schedule routes (SNAPSHOTS_AND_CLONES_PLAN.md SN4 to SN7). A snapshot
+    /// is addressed by its name or its <c>snp_</c> identifier under the container it was taken of; it outlives the container,
+    /// so the container-scoped routes still find it by the name the container had. <c>/v1.0/snapshots</c> lists every
+    /// container's.
+    /// </summary>
+    public sealed class SnapshotRoutes
+    {
+        #region Private-Members
+
+        private const string Tag = "Snapshots";
+        private const string SnapshotParameterText = "Snapshot name or identifier (snp_...)";
+        private readonly SnapshotService _Snapshots;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="snapshots">Snapshot service.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="snapshots"/> is null.</exception>
+        public SnapshotRoutes(SnapshotService snapshots)
+        {
+            _Snapshots = snapshots ?? throw new ArgumentNullException(nameof(snapshots));
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Register the routes.
+        /// </summary>
+        /// <param name="server">Web server.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="server"/> is null.</exception>
+        public void Register(Webserver server)
+        {
+            if (server == null) throw new ArgumentNullException(nameof(server));
+            const string modeNote = "Durable mode keeps snapshots in PostgreSQL; a node without one answers 409 NotSupportedInMode.";
+
+            server.Post<SnapshotCreateRequest>("/v1.0/containers/{container}/snapshots", CreateAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Take a snapshot: a read-only view of the container at one instant, holding every object, noncurrent version, and delete marker by reference (no payload is copied). Writers to the container wait at most Snapshots.MaxCaptureStallMs while the instant is fixed. Returns once the snapshot is ready. " + modeNote)
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithRequestBody(AdminOpenApi.Body("SnapshotCreateRequest", "Name (1 to 128 letters, digits, '.', '_', '-'; default snap-<time>), Description, and either RetentionDays or ExpiresUtc (all optional)"))
+                .WithResponse(201, DataTypeOpenApi.Json("Ready snapshot", "Snapshot"))
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid name or expiry (BadRequest)"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)"))
+                .WithResponse(409, DataTypeOpenApi.Error("Name taken (Conflict), Snapshots.MaxPerContainer reached (SnapshotLimitReached), snapshots disabled (SnapshotsDisabled), writers did not finish within Snapshots.MaxCaptureStallMs (Conflict), or no metadata database (NotSupportedInMode)")));
+
+            server.Get("/v1.0/containers/{container}/snapshots", ListAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("List the container's snapshots, newest first, including those of a deleted container that had this name.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Maximum results (1-1000, default 100)", false))
+                .WithParameter(OpenApiParameterMetadata.Query("continuationToken", "Token from the previous page", false))
+                .WithParameter(OpenApiParameterMetadata.Query("skip", "Records to skip", false))
+                .WithParameter(OpenApiParameterMetadata.Query("kind", "Only this kind: Manual, Scheduled, Implicit, or Safety", false))
+                .WithResponse(200, DataTypeOpenApi.Json("Paginated snapshots", "SnapshotList"))
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid paging or kind (BadRequest)")));
+
+            server.Get("/v1.0/containers/{container}/snapshots/{snapshot}", ReadAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Read a snapshot: its state, instant (AsOfUtc), counts, capture stall, expiry, and exclusive bytes (what deleting it would free, refreshed every Snapshots.ExclusiveBytesIntervalSeconds).")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
+                .WithResponse(200, DataTypeOpenApi.Json("Snapshot", "Snapshot"))
+                .WithResponse(404, DataTypeOpenApi.Error("No such snapshot (SnapshotNotFound)")));
+
+            server.Delete("/v1.0/containers/{container}/snapshots/{snapshot}", DeleteAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Delete a snapshot. Payloads only it held are reclaimed.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
+                .WithResponse(204, OpenApiResponseMetadata.Create("Deleted"))
+                .WithResponse(404, DataTypeOpenApi.Error("No such snapshot (SnapshotNotFound)"))
+                .WithResponse(409, DataTypeOpenApi.Error("A clone is still copying from it (CloneInProgress)")));
+
+            server.Get("/v1.0/containers/{container}/snapshots/{snapshot}/objects", ListObjectsAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("List the snapshot's objects in key order, as records (key, size, type, labels, tags, expiry, version). Objects whose absolute expiry has passed by now are left out.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
+                .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Maximum results (1-1000, default 100)", false))
+                .WithParameter(OpenApiParameterMetadata.Query("continuationToken", "Token from the previous page", false))
+                .WithParameter(OpenApiParameterMetadata.Query("skip", "Records to skip", false))
+                .WithParameter(OpenApiParameterMetadata.Query("prefix", "Only keys with this prefix", false))
+                .WithParameter(OpenApiParameterMetadata.Query("includeVersions", "true to list noncurrent versions and delete markers too", false))
+                .WithResponse(200, DataTypeOpenApi.Json("Paginated object records", "SnapshotObjectList"))
+                .WithResponse(404, DataTypeOpenApi.Error("No such snapshot (SnapshotNotFound)"))
+                .WithResponse(409, DataTypeOpenApi.Error("The snapshot is not ready (SnapshotNotReady)")));
+
+            server.Get("/v1.0/containers/{container}/snapshots/{snapshot}/object", ReadObjectAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Read an object as the snapshot holds it. A string returns its bytes; a structured value its JSON value envelope (application/vnd.pepperx.value+json), paged by offset and count. With versionId, that version. Same headers as a live read, plus x-pepperx-snapshot.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
+                .WithParameter(OpenApiParameterMetadata.Query("key", ObjectRoutes.KeyParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("keyBase64", ObjectRoutes.KeyBase64ParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("versionId", ObjectRoutes.VersionIdParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("offset", "Structured values: members to skip", false))
+                .WithParameter(OpenApiParameterMetadata.Query("count", "Structured values: members to return", false))
+                .WithResponse(200, DataTypeOpenApi.ObjectReadResponse())
+                .WithResponse(404, DataTypeOpenApi.Error("No such snapshot (SnapshotNotFound), or the snapshot does not hold the key (NotFound)"))
+                .WithResponse(405, DataTypeOpenApi.Error("versionId names a delete marker (MethodNotAllowed)")));
+
+            server.Get("/v1.0/containers/{container}/snapshots/{snapshot}/object/metadata", ReadObjectMetadataAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Read the record of an object in the snapshot (no payload).")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
+                .WithParameter(OpenApiParameterMetadata.Query("key", ObjectRoutes.KeyParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("keyBase64", ObjectRoutes.KeyBase64ParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("versionId", ObjectRoutes.VersionIdParameterText, false))
+                .WithResponse(200, DataTypeOpenApi.Json("Object record", "BackupObjectRecord"))
+                .WithResponse(404, DataTypeOpenApi.Error("No such snapshot or key")));
+
+            server.Post<SnapshotRollbackRequest>("/v1.0/containers/{container}/snapshots/{snapshot}/rollback", RollbackAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Make the container match the snapshot: keys it holds get its value, keys it does not hold are deleted, unchanged keys are left alone. With PreserveCurrent (default true) a safety snapshot of the container is taken first, so the rollback can be undone by rolling back to it. Writes made while it runs are not held back.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
+                .WithRequestBody(AdminOpenApi.Body("SnapshotRollbackRequest", "PreserveCurrent (default true), SafetySnapshotName (optional)"))
+                .WithResponse(200, DataTypeOpenApi.Json("Rollback result", "SnapshotRollbackResult"))
+                .WithResponse(400, DataTypeOpenApi.Error("The snapshot was taken of an earlier container with this name; use restore (BadRequest)"))
+                .WithResponse(404, DataTypeOpenApi.Error("No such container or snapshot"))
+                .WithResponse(409, DataTypeOpenApi.Error("Snapshot not ready, or snapshots disabled")));
+
+            server.Post<SnapshotRestoreRequest>("/v1.0/containers/{container}/snapshots/{snapshot}/restore", RestoreAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Restore some or all of the snapshot's current objects: Keys (at most 1000 per call) or Prefix, or everything; into the container or into TargetContainer (created when missing). Overwrite false skips keys that exist.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
+                .WithRequestBody(AdminOpenApi.Body("SnapshotRestoreRequest", "Keys, Prefix, TargetContainer, Overwrite (default true); all optional"))
+                .WithResponse(200, DataTypeOpenApi.Json("Restore result", "SnapshotRestoreResult"))
+                .WithResponse(404, DataTypeOpenApi.Error("No such snapshot"))
+                .WithResponse(409, DataTypeOpenApi.Error("Snapshot not ready, or snapshots disabled")));
+
+            server.Post<CloneCreateRequest>("/v1.0/containers/{container}/snapshots/{snapshot}/clone", CloneSnapshotAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Create a new container (Name) as an independent full copy of the snapshot. Returns 202 with the clone record (CloneState Copying) at once, or with Wait true 201 once the copy finishes. Keys written to the new container while it copies are kept.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container the snapshot was taken of"))
+                .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
+                .WithRequestBody(AdminOpenApi.Body("CloneCreateRequest", "Name (required), Wait"))
+                .WithResponse(201, DataTypeOpenApi.Json("Finished clone", "CloneRecord"))
+                .WithResponse(202, DataTypeOpenApi.Json("Clone copying", "CloneRecord"))
+                .WithResponse(400, DataTypeOpenApi.Error("Name missing or invalid (BadRequest)"))
+                .WithResponse(409, DataTypeOpenApi.Error("A container with that name exists (Conflict), or the snapshot is not ready")));
+
+            server.Post<CloneCreateRequest>("/v1.0/containers/{container}/clone", CloneLiveAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Create a new container (Name) as an independent full copy of this container now. An implicit snapshot fixes the instant and is deleted when the copy finishes, unless KeepSnapshot. Returns 202 at once, or 201 with Wait true.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Source container"))
+                .WithRequestBody(AdminOpenApi.Body("CloneCreateRequest", "Name (required), KeepSnapshot, Wait"))
+                .WithResponse(201, DataTypeOpenApi.Json("Finished clone", "CloneRecord"))
+                .WithResponse(202, DataTypeOpenApi.Json("Clone copying", "CloneRecord"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)"))
+                .WithResponse(409, DataTypeOpenApi.Error("A container with that name exists (Conflict)")));
+
+            server.Get("/v1.0/containers/{container}/clone", ReadCloneAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Read the clone record of a container made by a clone: its source, state (Copying, Ready, Failed), and progress.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Clone container"))
+                .WithResponse(200, DataTypeOpenApi.Json("Clone record", "CloneRecord"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found, or not a clone (NotFound)")));
+
+            server.Get("/v1.0/containers/{container}/lineage", ReadLineageAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Read the container's lineage: what it was cloned from, and the clones made from it.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithResponse(200, DataTypeOpenApi.Json("Lineage", "ContainerLineage"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)")));
+
+            server.Get("/v1.0/containers/{container}/snapshot-schedules", ListSchedulesAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("List the container's snapshot schedules by name.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Maximum results (1-1000, default 100)", false))
+                .WithParameter(OpenApiParameterMetadata.Query("continuationToken", "Token from the previous page", false))
+                .WithParameter(OpenApiParameterMetadata.Query("skip", "Records to skip", false))
+                .WithResponse(200, DataTypeOpenApi.Json("Paginated schedules", "SnapshotScheduleList")));
+
+            server.Put<SnapshotScheduleRequest>("/v1.0/containers/{container}/snapshot-schedules/{schedule}", PutScheduleAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Create or replace a schedule. Cron is five UTC fields (minute hour day-of-month month day-of-week) or @hourly, @daily, @weekly, @monthly. KeepLast keeps the newest N; KeepHourly, KeepDaily, and KeepWeekly keep the newest of each of the last N hours, days, and ISO weeks. With no keep rule every snapshot is kept until its own expiry.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Path("schedule", "Schedule name"))
+                .WithRequestBody(AdminOpenApi.Body("SnapshotScheduleRequest", "Cron (required), KeepLast, KeepHourly, KeepDaily, KeepWeekly, Enabled (default true)"))
+                .WithResponse(200, DataTypeOpenApi.Json("Schedule", "SnapshotSchedule"))
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid cron or keep rule (BadRequest)")));
+
+            server.Get("/v1.0/containers/{container}/snapshot-schedules/{schedule}", ReadScheduleAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Read a schedule, with its next and last run.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Path("schedule", "Schedule name or identifier (sch_...)"))
+                .WithResponse(200, DataTypeOpenApi.Json("Schedule", "SnapshotSchedule"))
+                .WithResponse(404, DataTypeOpenApi.Error("No such schedule (NotFound)")));
+
+            server.Delete("/v1.0/containers/{container}/snapshot-schedules/{schedule}", DeleteScheduleAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Delete a schedule. The snapshots it took stay until they expire or are deleted.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Path("schedule", "Schedule name or identifier (sch_...)"))
+                .WithResponse(204, OpenApiResponseMetadata.Create("Deleted"))
+                .WithResponse(404, DataTypeOpenApi.Error("No such schedule (NotFound)")));
+
+            server.Get("/v1.0/snapshots", ListAllAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("List every container's snapshots, newest first, including those of deleted containers.")
+                .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Maximum results (1-1000, default 100)", false))
+                .WithParameter(OpenApiParameterMetadata.Query("continuationToken", "Token from the previous page", false))
+                .WithParameter(OpenApiParameterMetadata.Query("skip", "Records to skip", false))
+                .WithParameter(OpenApiParameterMetadata.Query("kind", "Only this kind", false))
+                .WithParameter(OpenApiParameterMetadata.Query("container", "Only those of containers with this name", false))
+                .WithParameter(OpenApiParameterMetadata.Query("containers", "Only those of these container names, comma-separated, at most 1000", false))
+                .WithResponse(200, DataTypeOpenApi.Json("Paginated snapshots", "SnapshotList")));
+
+            server.Get("/v1.0/snapshots/{id}", ReadByIdAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Read a snapshot by identifier.")
+                .WithParameter(OpenApiParameterMetadata.Path("id", "Snapshot identifier (snp_...)"))
+                .WithResponse(200, DataTypeOpenApi.Json("Snapshot", "Snapshot"))
+                .WithResponse(404, DataTypeOpenApi.Error("No such snapshot (SnapshotNotFound)")));
+
+            server.Delete("/v1.0/snapshots/{id}", DeleteByIdAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Delete a snapshot by identifier.")
+                .WithParameter(OpenApiParameterMetadata.Path("id", "Snapshot identifier (snp_...)"))
+                .WithResponse(204, OpenApiResponseMetadata.Create("Deleted"))
+                .WithResponse(404, DataTypeOpenApi.Error("No such snapshot (SnapshotNotFound)"))
+                .WithResponse(409, DataTypeOpenApi.Error("A clone is still copying from it (CloneInProgress)")));
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private Task<object> CreateAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                SnapshotCreateRequest body = request.GetData<SnapshotCreateRequest>() ?? new SnapshotCreateRequest();
+                Snapshot snapshot = await _Snapshots.CreateAsync(RouteHelpers.Container(request), body, request.CancellationToken).ConfigureAwait(false);
+                request.Http.Response.StatusCode = 201;
+                return snapshot;
+            });
+        }
+
+        private Task<object> ListAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                SnapshotListRequest list = ListQuery(request);
+                return await _Snapshots.ListAsync(RouteHelpers.Container(request), list, null, request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> ListAllAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                SnapshotListRequest list = ListQuery(request);
+                string? container = RouteHelpers.OptionalQuery(request, "container");
+                string? containers = RouteHelpers.OptionalQuery(request, "containers");
+                List<string>? names = null;
+                if (containers != null)
+                {
+                    names = new List<string>(containers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                    if (names.Count > 1000) throw new ArgumentException("containers names at most 1000 containers.");
+                }
+                return await _Snapshots.ListAsync(container, list, names, request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> ReadAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                return await _Snapshots.ReadAsync(RouteHelpers.Container(request), SnapshotName(request), request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> ReadByIdAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                return await _Snapshots.ReadByIdAsync(Required(request, "id", "Snapshot identifier"), request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> DeleteAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                await _Snapshots.DeleteAsync(RouteHelpers.Container(request), SnapshotName(request), request.CancellationToken).ConfigureAwait(false);
+                request.Http.Response.StatusCode = 204;
+                return null!;
+            });
+        }
+
+        private Task<object> DeleteByIdAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                await _Snapshots.DeleteByIdAsync(Required(request, "id", "Snapshot identifier"), request.CancellationToken).ConfigureAwait(false);
+                request.Http.Response.StatusCode = 204;
+                return null!;
+            });
+        }
+
+        private Task<object> ListObjectsAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                SnapshotObjectListRequest list = new SnapshotObjectListRequest
+                {
+                    MaxResults = IntQuery(request, "maxResults", 100, 1, 1000),
+                    ContinuationToken = RouteHelpers.OptionalQuery(request, "continuationToken"),
+                    Skip = IntQuery(request, "skip", 0, 0, Int32.MaxValue),
+                    Prefix = RouteHelpers.OptionalQuery(request, "prefix"),
+                    IncludeVersions = RouteHelpers.BoolQuery(request, "includeVersions")
+                };
+                return await _Snapshots.ListObjectsAsync(RouteHelpers.Container(request), SnapshotName(request), list, request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> ReadObjectMetadataAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                (Snapshot _, BackupObjectRecord record) = await _Snapshots.ReadObjectAsync(RouteHelpers.Container(request), SnapshotName(request), RouteHelpers.Key(request), RouteHelpers.VersionId(request), request.CancellationToken).ConfigureAwait(false);
+                return record;
+            });
+        }
+
+        private Task<object> ReadObjectAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                string container = RouteHelpers.Container(request);
+                string key = RouteHelpers.Key(request);
+                string? versionId = RouteHelpers.VersionId(request);
+                (Snapshot snapshot, BackupObjectRecord record) = await _Snapshots.ReadObjectAsync(container, SnapshotName(request), key, versionId, request.CancellationToken).ConfigureAwait(false);
+                HttpResponseBase response = request.Http.Response;
+                response.Headers.Add(SnapshotHeader, snapshot.Id);
+                if (record.IsDeleteMarker)
+                {
+                    response.Headers.Add("x-pepperx-delete-marker", "true");
+                    response.StatusCode = 405;
+                    return new ApiErrorResponse(ApiErrorEnum.MethodNotAllowed, "Version '" + versionId + "' of key '" + key + "' is a delete marker, which has no content.", 405);
+                }
+
+                S3Preconditions conditions = S3Preconditions.FromHeaders(request.Http.Request.Headers);
+                ObjectRoutes.ParseRange(request, out long? rangeOffset, out long? rangeCount);
+                if (record.ValueType != ValueTypeEnum.String)
+                {
+                    long offset = ObjectRoutes.MemberQuery(request, "offset") ?? 0;
+                    long? count = ObjectRoutes.MemberQuery(request, "count");
+                    StructuredValueRead value = await _Snapshots.RenderValueAsync(record, offset, count, request.CancellationToken).ConfigureAwait(false);
+                    if (!String.IsNullOrEmpty(record.VersionId)) response.Headers.Add(ObjectVersions.VersionIdHeader, record.VersionId);
+                    return await ObjectRoutes.SendEnvelopeAsync(request, value, rangeOffset, rangeCount, record.CreatedUtc, conditions).ConfigureAwait(false);
+                }
+
+                await using (ObjectReadHandle handle = await _Snapshots.OpenStringAsync(record, request.CancellationToken).ConfigureAwait(false))
+                {
+                    string etag = RestConditionalRead.Etag(record.Etag, record.Md5, record.Sha256);
+                    if (RestConditionalRead.NotModified(conditions, etag, record.CreatedUtc))
+                    {
+                        return await RestConditionalRead.SendNotModifiedAsync(request, etag, record.CreatedUtc).ConfigureAwait(false);
+                    }
+                    RestConditionalRead.AddValidators(response, etag, record.CreatedUtc);
+                    response.Headers.Add(Constants.ValueTypeHeader, ValueTypeEnum.String.ToString());
+                    response.Headers.Add(Constants.VersionHeader, record.Version.ToString(CultureInfo.InvariantCulture));
+                    response.ContentType = record.ContentType ?? Constants.OctetStreamContentType;
+                    response.Headers.Add(Constants.Sha256Header, record.Sha256);
+                    if (!String.IsNullOrEmpty(record.VersionId)) response.Headers.Add(ObjectVersions.VersionIdHeader, record.VersionId);
+                    if (!String.IsNullOrEmpty(record.Md5)) response.Headers.Add(Constants.Md5Header, record.Md5);
+                    if (record.ExpiresUtc.HasValue) response.Headers.Add(Constants.ExpiresUtcHeader, RouteHelpers.FormatExpiry(record.ExpiresUtc.Value));
+                    ObjectAttributeFields.AddHeaders(response, record.Attributes);
+                    response.StatusCode = 200;
+                    await response.Send(handle.Payload.Length, handle.Payload, request.CancellationToken).ConfigureAwait(false);
+                    return null!;
+                }
+            });
+        }
+
+        private Task<object> RollbackAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                SnapshotRollbackRequest body = request.GetData<SnapshotRollbackRequest>() ?? new SnapshotRollbackRequest();
+                return await _Snapshots.RollbackAsync(RouteHelpers.Container(request), SnapshotName(request), body, request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> RestoreAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                SnapshotRestoreRequest body = request.GetData<SnapshotRestoreRequest>() ?? new SnapshotRestoreRequest();
+                if (body.Keys != null && body.Keys.Count > 1000) throw new ArgumentException("Keys names at most 1000 keys per call.");
+                return await _Snapshots.RestoreAsync(RouteHelpers.Container(request), SnapshotName(request), body, request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> CloneSnapshotAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                CloneCreateRequest body = request.GetData<CloneCreateRequest>() ?? new CloneCreateRequest();
+                CloneRecord clone = await _Snapshots.CloneAsync(RouteHelpers.Container(request), SnapshotName(request), body, request.CancellationToken).ConfigureAwait(false);
+                request.Http.Response.StatusCode = clone.State == CloneStateEnum.Copying ? 202 : 201;
+                return clone;
+            });
+        }
+
+        private Task<object> CloneLiveAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                CloneCreateRequest body = request.GetData<CloneCreateRequest>() ?? new CloneCreateRequest();
+                CloneRecord clone = await _Snapshots.CloneAsync(RouteHelpers.Container(request), null, body, request.CancellationToken).ConfigureAwait(false);
+                request.Http.Response.StatusCode = clone.State == CloneStateEnum.Copying ? 202 : 201;
+                return clone;
+            });
+        }
+
+        private Task<object> ReadCloneAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                string container = RouteHelpers.Container(request);
+                CloneRecord? clone = await _Snapshots.ReadCloneAsync(container, request.CancellationToken).ConfigureAwait(false);
+                if (clone == null)
+                {
+                    request.Http.Response.StatusCode = 404;
+                    return new ApiErrorResponse(ApiErrorEnum.NotFound, "Container '" + container + "' was not made by a clone.", 404);
+                }
+                return clone;
+            });
+        }
+
+        private Task<object> ReadLineageAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                return await _Snapshots.ReadLineageAsync(RouteHelpers.Container(request), request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> ListSchedulesAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                return await _Snapshots.ListSchedulesAsync(RouteHelpers.Container(request), IntQuery(request, "maxResults", 100, 1, 1000),
+                    RouteHelpers.OptionalQuery(request, "continuationToken"), IntQuery(request, "skip", 0, 0, Int32.MaxValue), request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> PutScheduleAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                SnapshotScheduleRequest body = request.GetData<SnapshotScheduleRequest>() ?? new SnapshotScheduleRequest();
+                string name = Required(request, "schedule", "Schedule name");
+                if (!String.IsNullOrEmpty(body.Name) && !String.Equals(body.Name, name, StringComparison.Ordinal))
+                    throw new ArgumentException("The body names schedule '" + body.Name + "', the path '" + name + "'; leave Name out or make them agree.");
+                body.Name = name;
+                return await _Snapshots.PutScheduleAsync(RouteHelpers.Container(request), body, request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> ReadScheduleAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                return await _Snapshots.ReadScheduleAsync(RouteHelpers.Container(request), Required(request, "schedule", "Schedule name"), request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> DeleteScheduleAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                await _Snapshots.DeleteScheduleAsync(RouteHelpers.Container(request), Required(request, "schedule", "Schedule name"), request.CancellationToken).ConfigureAwait(false);
+                request.Http.Response.StatusCode = 204;
+                return null!;
+            });
+        }
+
+        /// <summary>
+        /// The response header naming the snapshot a read was served from.
+        /// </summary>
+        internal const string SnapshotHeader = "x-pepperx-snapshot";
+
+        private static SnapshotListRequest ListQuery(ApiRequest request)
+        {
+            SnapshotListRequest list = new SnapshotListRequest
+            {
+                MaxResults = IntQuery(request, "maxResults", 100, 1, 1000),
+                ContinuationToken = RouteHelpers.OptionalQuery(request, "continuationToken"),
+                Skip = IntQuery(request, "skip", 0, 0, Int32.MaxValue)
+            };
+            string? kind = RouteHelpers.OptionalQuery(request, "kind");
+            if (kind != null)
+            {
+                if (!Enum.TryParse(kind, true, out SnapshotKindEnum parsed) || !Enum.IsDefined(parsed))
+                    throw new ArgumentException("kind is Manual, Scheduled, Implicit, or Safety.");
+                list.Kind = parsed;
+            }
+            return list;
+        }
+
+        private static int IntQuery(ApiRequest request, string name, int defaultValue, int min, int max)
+        {
+            string? raw = RouteHelpers.OptionalQuery(request, name);
+            if (raw == null) return defaultValue;
+            if (!Int32.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) || value < min || value > max)
+                throw new ArgumentException(name + " must be an integer from " + min + " to " + max + ".");
+            return value;
+        }
+
+        private static string SnapshotName(ApiRequest request)
+        {
+            return Required(request, "snapshot", "Snapshot name or identifier");
+        }
+
+        private static string Required(ApiRequest request, string parameter, string what)
+        {
+            string? value = request.Parameters[parameter];
+            if (String.IsNullOrEmpty(value)) throw new ArgumentException(what + " is required.");
+            return Uri.UnescapeDataString(value);
+        }
+
+        #endregion
+    }
+}

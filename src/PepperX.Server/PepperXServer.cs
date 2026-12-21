@@ -455,6 +455,7 @@ namespace PepperX.Server
             {
                 _S3Handler = new S3ProtocolHandler(containers, writes, reads, deletes, search, multipart, _Db, _Settings.S3, _Logging, dataTypeService);
                 _S3Handler.MaxPutObjectBytes = _Settings.Storage.MaxObjectBytes;
+                _S3Handler.Snapshots = ContainerSnapshots;
                 _S3Handler.AttachAnalytics(analyticsHost);
                 _S3Handler.Start();
                 _Logging.Info(_Header + "S3 listener started on port " + _Settings.S3.Port);
@@ -477,6 +478,7 @@ namespace PepperX.Server
                 _RespHandler = new RespProtocolHandler(containers, _Db, _Settings, _DataTypes, _MemoryStore, _Logging, _NodeId, PubSub, Blocking, _Storage);
                 _RespHandler.AttachAnalytics(analyticsHost);
                 _RespHandler.SettingsUpdates = SettingsUpdates;
+                _RespHandler.Snapshots = ContainerSnapshots;
                 _AnalyticsGauges.Resp = _RespHandler;
                 await _RespHandler.LoadFunctionDirectoryAsync(token).ConfigureAwait(false);
                 _RespHandler.Start();
@@ -489,6 +491,7 @@ namespace PepperX.Server
             {
                 _WsHandler = new WebsocketProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Events, _Settings.Websocket, _Settings.Notifications, _Logging, dataTypeService);
                 _WsHandler.Backups = Backups;
+                _WsHandler.Snapshots = ContainerSnapshots;
                 _WsHandler.Storage = StorageAdmin;
                 _WsHandler.Memory = MemoryAdmin;
                 _WsHandler.Mode = _Mode;
@@ -502,6 +505,7 @@ namespace PepperX.Server
             {
                 _McpHandler = new McpProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Settings.Mcp, _Logging, dataTypeService);
                 _McpHandler.Backups = Backups;
+                _McpHandler.Snapshots = ContainerSnapshots;
                 _McpHandler.Storage = StorageAdmin;
                 _McpHandler.Memory = MemoryAdmin;
                 _McpHandler.AttachAnalytics(analyticsHost);
@@ -757,6 +761,7 @@ namespace PepperX.Server
             new IndexRoutes(dataTypes).Register(_RestServer);
             new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)) { Backups = Backups, SettingsUpdates = SettingsUpdates, ClusterWideSettings = ClusterWideSettings, MemoryAdmin = MemoryAdmin, DataTypes = dataTypes }.Register(_RestServer);
             if (Backups != null) new BackupRoutes(Backups).Register(_RestServer);
+            if (ContainerSnapshots != null) new SnapshotRoutes(ContainerSnapshots).Register(_RestServer);
             if (StorageAdmin != null) new StorageRoutes(StorageAdmin).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
             if (Analytics != null) new AnalyticsRoutes(Analytics).Register(_RestServer);
