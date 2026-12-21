@@ -89,6 +89,9 @@ export default function ContainerLineageView() {
     return () => window.clearInterval(timer);
   }, [selfCopying, childCopying, client, container, load]);
 
+  // Lineage goes with the container. That is an answer, not a failure to try again.
+  const isGone = error?.status === 404;
+
   const header = (
     <PageHeader
       breadcrumb={<Link to="/data/containers">{t('nav.containers')}</Link>}
@@ -101,7 +104,7 @@ export default function ContainerLineageView() {
               <RefreshIcon size={16} />
               {t('common.refresh')}
             </button>
-            {error?.status === 404 ? null : (
+            {isGone ? null : (
               <button type="button" className="button-primary" onClick={() => setCloneOpen(true)}>
                 {t('snapshots.cloneLive')}
               </button>
@@ -129,11 +132,23 @@ export default function ContainerLineageView() {
     <div className="page">
       {header}
       <ContainerTabs container={container} />
-      <ErrorBanner error={error} onRetry={() => void load()} />
+      {isGone ? (
+        <EmptyState
+          title={t('snapshots.lineageGoneTitle', { container })}
+          message={t('snapshots.lineageGoneHint')}
+          action={
+            <Link className="button-secondary" to={containerTabPath(container, 'snapshots')}>
+              {t('snapshots.lineageGoneOpen')}
+            </Link>
+          }
+        />
+      ) : (
+        <ErrorBanner error={error} onRetry={() => void load()} />
+      )}
 
       {!lineage && loading ? <LoadingState /> : null}
 
-      {lineage ? (
+      {lineage && !isGone ? (
         <>
           <Card title={t('snapshots.clonedFrom')} help={t('snapshots.clonedFromHelp')}>
             {source ? (

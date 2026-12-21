@@ -8,7 +8,7 @@
  * session through the same `auth:unauthorized` event the management client raises.
  */
 
-import ApiClient, { ApiError, buildQuery, keyQuery, versionQuery } from '@utils/api.js';
+import ApiClient, { ApiError, ENVELOPE_CONTENT_TYPE, buildQuery, keyQuery, versionQuery } from '@utils/api.js';
 import { downloadBlob } from '@utils/chartExport.js';
 import { resolveKey } from '@utils/keys.js';
 import { UNAUTHORIZED_EVENT } from './transport.js';
@@ -46,17 +46,23 @@ const UNSAFE_FILE_CHARACTERS = /[\\/:*?"<>|\u0000-\u001f]/g;
 
 /**
  * The file name a downloaded object is saved under: the last segment of a text key, with characters file systems
- * refuse replaced by `_`, or `object` for a binary, empty, or dots-only key.
+ * refuse replaced by `_`, or `object` for a binary, empty, or dots-only key. The envelope of a structured value is JSON.
  * @param {string|object|Uint8Array|null} key
+ * @param {object} [options]
+ * @param {boolean} [options.isEnvelope]
  * @returns {string}
  */
-export function downloadFileName(key) {
-  const text = resolveKey(key)?.text;
-  if (!text) return 'object';
-  const segment = text.split('/').filter((part) => part.length > 0).pop() || '';
+export function downloadFileName(key, { isEnvelope = false } = {}) {
+  const segment = (resolveKey(key)?.text || '').split('/').filter((part) => part.length > 0).pop() || '';
   const cleaned = segment.replace(UNSAFE_FILE_CHARACTERS, '_').trim();
-  if (cleaned.length === 0 || /^\.+$/.test(cleaned)) return 'object';
-  return cleaned.slice(0, 200);
+  const name = cleaned.length === 0 || /^\.+$/.test(cleaned) ? 'object' : cleaned.slice(0, 200);
+  return isEnvelope && !name.toLowerCase().endsWith('.json') ? `${name}.json` : name;
+}
+
+/** Whether an answer is a structured value's JSON envelope, not a string's own bytes. */
+function isEnvelopeAnswer(response) {
+  const type = response.headers.get('x-pepperx-value-type');
+  return (Boolean(type) && type !== 'String') || (response.headers.get('Content-Type') || '').toLowerCase().startsWith(ENVELOPE_CONTENT_TYPE);
 }
 
 export default class WardenDataClient extends ApiClient {
@@ -202,7 +208,7 @@ export default class WardenDataClient extends ApiClient {
     const path = `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}${versionQuery(versionId)}`;
     const response = await this._request('GET', path, { raw: true });
     const blob = await response.blob();
-    const name = downloadFileName(key);
+    const name = downloadFileName(key, { isEnvelope: isEnvelopeAnswer(response) });
     downloadBlob(blob, name, doc);
     return name;
   }
@@ -312,7 +318,7 @@ export default class WardenDataClient extends ApiClient {
     const path = `${this._snapshotPath(container, snapshot)}/object?${keyQuery(key)}${versionQuery(versionId)}`;
     const response = await this._request('GET', path, { raw: true });
     const blob = await response.blob();
-    const name = downloadFileName(key);
+    const name = downloadFileName(key, { isEnvelope: isEnvelopeAnswer(response) });
     downloadBlob(blob, name, doc);
     return name;
   }

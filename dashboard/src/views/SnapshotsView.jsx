@@ -10,6 +10,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
+import useFocusRequest from '@hooks/useFocusRequest.js';
 import useFormatters from '@hooks/useFormatters.js';
 import useLiveContainers from '@hooks/useLiveContainers.js';
 import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
@@ -25,6 +26,9 @@ import useSnapshotColumns from '@components/snapshots/useSnapshotColumns.jsx';
 import { SNAPSHOT_KINDS, containerStateOf, isSnapshotBusy, isSnapshotsUnavailable, snapshotErrorText, snapshotPath } from '@utils/snapshots.js';
 
 const BUSY_POLL_MS = 2000;
+
+/** The heading of the list, which takes the focus when the row that had it is deleted. */
+const LIST_HEADING = 'snapshots-list';
 
 export default function SnapshotsView() {
   const { t } = useTranslation();
@@ -93,11 +97,13 @@ export default function SnapshotsView() {
     void load();
   };
 
+  const focusList = useFocusRequest(LIST_HEADING);
   const submitDelete = async () => {
     try {
       await client.deleteSnapshotById(deleteTarget.Id);
       notify(t('snapshots.deleted', { name: deleteTarget.Name }), 'success');
       setDeleteTarget(null);
+      focusList();
       await load();
     } catch (caught) {
       notify(snapshotErrorText(t, caught), 'danger');
@@ -157,6 +163,7 @@ export default function SnapshotsView() {
 
       <Card
         title={t('snapshots.listTitle')}
+        titleId={LIST_HEADING}
         help={t('snapshots.allListHelp')}
         actions={
           <div className="inline-filters">

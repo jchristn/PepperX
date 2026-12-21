@@ -19,7 +19,7 @@
   /* Text */
   --color-text: #16202c;
   --color-text-secondary: #5b6774;
-  --color-text-muted: #7b8794;
+  --color-text-muted: #616d7a;
   --color-text-inverse: #ffffff;
 
   /* Brand and status */
@@ -28,7 +28,7 @@
   --color-accent-soft: #fdeef1;
   --color-success: #1a7f47;
   --color-success-soft: #e6f4ec;
-  --color-warning: #a86a00;
+  --color-warning: #945c00;
   --color-warning-soft: #fdf2e0;
   --color-danger: #c02a2a;
   --color-danger-soft: #fbeaea;

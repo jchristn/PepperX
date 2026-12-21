@@ -6,7 +6,8 @@
  * container now, see how its space divides, follow its lineage, and manage its schedules; or choose "All snapshots" for
  * `GET /v1.0/snapshots`, which Warden narrows to the tenant's containers whose snapshots the caller may read, including
  * containers deleted since (Warden records which tenant owns each snapshot). A snapshot whose container is gone can
- * still be opened, browsed, restored into another container, cloned, and deleted; it cannot be rolled back.
+ * still be opened, browsed, restored into another container, cloned, and deleted; it cannot be rolled back. The same holds
+ * when another container has the name now: the container's ID tells the two apart.
  *
  * A controller that does not support snapshots answers every snapshot route `409 NotSupportedInMode`, and the page shows
  * that answer, code and message, as the Backups page does. Actions the
@@ -22,10 +23,11 @@ import ActionMenu from '@components/ActionMenu.jsx';
 import { Badge } from '@components/Badges.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import DataTable from '@components/DataTable.jsx';
-import EmptyState, { ErrorBanner, LoadingState } from '@components/EmptyState.jsx';
+import EmptyState, { LoadingState } from '@components/EmptyState.jsx';
 import { BackupIcon, PlusIcon, RefreshIcon } from '@components/Icons.jsx';
 import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
 import { useApp } from '@context/AppContext.jsx';
+import useFocusRequest from '@hooks/useFocusRequest.js';
 import useFormatters from '@hooks/useFormatters.js';
 import { MISSING_VALUE } from '../../../i18n/formatters.js';
 import { dataPlanePage } from '../../components/DataPlane.jsx';
@@ -38,11 +40,10 @@ import {
   ScheduleModal,
   SnapshotDetailModal,
   SnapshotStateBadge,
-  containerGone,
   keepSummary,
 } from './SnapshotModals.jsx';
 import LineageCard from './SnapshotLineage.jsx';
-import { CompareModal } from './SnapshotParts.jsx';
+import { CompareModal, ContainerStateBadge, SnapshotErrorBanner, containerStateOf, snapshotErrorText } from './SnapshotParts.jsx';
 
 /** The error code a node without snapshot support answers on every snapshot route. */
 export const NOT_SUPPORTED_IN_MODE = 'NotSupportedInMode';
@@ -55,6 +56,9 @@ const CONTAINER_LIMIT = 1000;
 
 /** Snapshots read to find the deleted containers the picker offers. */
 const DELETED_LOOKUP_LIMIT = 1000;
+
+/** The heading of the list, which takes the focus when a row that had it is deleted. */
+const LIST_HEADING = 'warden-snapshots-list';
 
 /** How often the list is re-read while a snapshot is still being captured. */
 const POLL_MS = 2000;
@@ -157,7 +161,7 @@ function SpaceCard({ container, refreshKey }) {
     };
   }, [client, container, refreshKey]);
 
-  if (error) return <ErrorBanner error={error} />;
+  if (error) return <SnapshotErrorBanner error={error} />;
   if (!space) return null;
   return (
     <div className="metric-grid">
@@ -198,20 +202,22 @@ function SchedulesCard({ container, permissions }) {
     void load();
   }, [load]);
 
+  // Read again first: the list may be older than someone else's change, and a PUT replaces the whole schedule.
   const toggle = async (schedule) => {
     try {
+      const current = await client.readSnapshotSchedule(container, schedule.Name);
       await client.putSnapshotSchedule(container, schedule.Name, {
-        cron: schedule.Cron,
-        keepLast: schedule.KeepLast,
-        keepHourly: schedule.KeepHourly,
-        keepDaily: schedule.KeepDaily,
-        keepWeekly: schedule.KeepWeekly,
+        cron: current.Cron,
+        keepLast: current.KeepLast,
+        keepHourly: current.KeepHourly,
+        keepDaily: current.KeepDaily,
+        keepWeekly: current.KeepWeekly,
         enabled: !schedule.Enabled,
       });
       notify(t(schedule.Enabled ? 'warden.snapshots.scheduleDisabled' : 'warden.snapshots.scheduleEnabled', { name: schedule.Name }), 'success');
       await load();
     } catch (caught) {
-      notify(caught.message, 'danger');
+      notify(snapshotErrorText(t, caught), 'danger');
     }
   };
 
@@ -221,7 +227,7 @@ function SchedulesCard({ container, permissions }) {
       const known = page?.items.find((item) => item.Name === name);
       setEditing({ schedule: known ?? (await client.readSnapshotSchedule(container, name)) });
     } catch (caught) {
-      notify(caught.message, 'danger');
+      notify(snapshotErrorText(t, caught), 'danger');
     }
   };
 
@@ -232,7 +238,7 @@ function SchedulesCard({ container, permissions }) {
       setDeleteTarget(null);
       await load();
     } catch (caught) {
-      notify(caught.message, 'danger');
+      notify(snapshotErrorText(t, caught), 'danger');
     }
   };
 
@@ -249,7 +255,7 @@ function SchedulesCard({ container, permissions }) {
         ) : null
       }
     >
-      <ErrorBanner error={error} onRetry={() => void load()} />
+      <SnapshotErrorBanner error={error} onRetry={() => void load()} />
       <DataTable
         columnsKey="warden-snapshot-schedules"
         columns={[
@@ -297,7 +303,7 @@ function SchedulesCard({ container, permissions }) {
         ]}
         items={page?.items ?? []}
         loading={loading && !page}
-        emptyMessage={t('warden.snapshots.schedulesEmpty')}
+        emptyMessage={error ? t('warden.snapshots.schedulesLoadFailed') : t('warden.snapshots.schedulesEmpty')}
         rowId={(item) => item.Id ?? item.Name}
       />
       {page && (tokens.length > 1 || !page.endOfResults) ? (
@@ -356,7 +362,8 @@ export function SnapshotsView() {
   const [error, setError] = useState(null);
   const [refused, setRefused] = useState(null);
   const [containers, setContainers] = useState([]);
-  const [liveNames, setLiveNames] = useState(null);
+  // The tenant's containers as name to ID, or null when the list is unknown or not complete.
+  const [live, setLive] = useState(null);
   const [deletedNames, setDeletedNames] = useState([]);
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -391,34 +398,36 @@ export function SnapshotsView() {
     void load();
   }, [load]);
 
-  // The picker: the tenant's containers, and the deleted ones that still have snapshots.
+  // The picker: the tenant's containers, and the deleted ones that still have snapshots. Whoever may read snapshots but
+  // not list containers picks among the containers of the snapshots, and nothing is said to be deleted.
   const loadContainers = useCallback(async () => {
     if (!client) return;
-    let names = null;
+    let items = null;
+    let known = null;
     try {
       const result = await client.enumerateContainers({ pageSize: CONTAINER_LIMIT });
-      const items = result.items ?? [];
-      setContainers(items);
+      items = result.items ?? [];
       // Only a complete list can say a container is gone.
       const complete = result.endOfResults !== false && (result.totalCount === undefined || items.length >= result.totalCount);
-      names = complete ? new Set(items.map((entry) => entry.Name)) : null;
-      setLiveNames(names);
+      known = complete ? new Map(items.map((entry) => [entry.Name, entry.Id])) : null;
     } catch {
-      setContainers([]);
-      setLiveNames(null);
+      // The names come from the snapshots below.
     }
-    if (!names) {
+    if (items) setContainers(items);
+    setLive(known);
+    if (items && !known) {
       setDeletedNames([]);
       return;
     }
+    let names = [];
     try {
       const result = await client.listAllSnapshots({ maxResults: DELETED_LOOKUP_LIMIT });
-      const gone = new Set((result.items ?? []).map((snapshot) => snapshot.ContainerName).filter((name) => name && !names.has(name)));
-      setDeletedNames([...gone].sort());
+      names = [...new Set((result.items ?? []).map((snapshot) => snapshot.ContainerName).filter(Boolean))].sort();
     } catch {
       // The list itself reports the refusal.
-      setDeletedNames([]);
     }
+    if (!items) setContainers(names.map((name) => ({ Name: name })));
+    setDeletedNames(known ? names.filter((name) => !known.has(name)) : []);
   }, [client]);
 
   useEffect(() => {
@@ -448,8 +457,13 @@ export function SnapshotsView() {
   };
 
   // A container chosen by URL that the tenant no longer has: its snapshots stay listed by the old name.
-  const chosenGone = Boolean(container && liveNames && !liveNames.has(container));
+  const chosenGone = Boolean(container && live && !live.has(container));
   const deletedOptions = chosenGone && !deletedNames.includes(container) ? [...deletedNames, container] : deletedNames;
+
+  // With an unknown list the container of the URL may be missing from the picker.
+  const isListed = !container || chosenGone || containers.some((entry) => entry.Name === container);
+  const pickable = isListed ? containers : [...containers, { Name: container }];
+  const focusList = useFocusRequest(LIST_HEADING);
 
   const openSnapshot = async (id) => {
     try {
@@ -457,7 +471,16 @@ export function SnapshotsView() {
       setRollbackTarget(null);
       setDetail(snapshot);
     } catch (caught) {
-      notify(caught.message, 'danger');
+      notify(snapshotErrorText(t, caught), 'danger');
+    }
+  };
+
+  // The rollback's answer has only the safety snapshot's name; its record adds the time to the question.
+  const undoRollback = async (safety) => {
+    try {
+      setRollbackTarget({ ...safety, ...(await client.readSnapshotById(safety.Id)) });
+    } catch {
+      setRollbackTarget(safety);
     }
   };
 
@@ -467,19 +490,21 @@ export function SnapshotsView() {
       notify(t('warden.snapshots.deleted', { name: deleteTarget.Name || deleteTarget.Id }), 'success');
       setDeleteTarget(null);
       setDetail(null);
+      focusList();
       await load();
     } catch (caught) {
-      notify(caught.message, 'danger');
+      notify(snapshotErrorText(t, caught), 'danger');
     }
   };
 
   if (refused) return <NotSupportedState answer={refused} />;
 
   const rowActions = (item) => {
-    const gone = containerGone(item, liveNames);
+    const state = containerStateOf(item, live);
     const ready = item.State === 'Ready';
     const notReady = ready ? undefined : t('warden.snapshots.notReady');
-    const needsLive = gone ? t('warden.snapshots.goneReason') : notReady;
+    const goneReason = state === 'earlier' ? t('warden.snapshots.earlierReason') : t('warden.snapshots.goneReason');
+    const needsLive = state === 'live' ? notReady : goneReason;
     return [
       { key: 'view', label: t('common.view'), onClick: () => setDetail(item) },
       { key: 'compare', label: t('warden.snapshots.compare'), onClick: () => setCompareTarget(item), disabled: Boolean(needsLive), reason: needsLive, hidden: !permissions.admin },
@@ -489,6 +514,32 @@ export function SnapshotsView() {
       { key: 'delete', label: t('common.delete'), variant: 'danger', onClick: () => setDeleteTarget(item), hidden: !permissions.delete },
     ];
   };
+
+  // A button, so the keyboard can open the snapshot too. On a container's page the container column is hidden, so a
+  // snapshot of an earlier container of that name says so here.
+  const nameCell = (item) => (
+    <>
+      <button
+        type="button"
+        className="link-button break-all"
+        onClick={(event) => {
+          event.stopPropagation();
+          setDetail(item);
+        }}
+      >
+        <strong>{item.Name || item.Id}</strong>
+      </button>
+      {container && containerStateOf(item, live) === 'earlier' ? (
+        <>
+          {' '}
+          <ContainerStateBadge state="earlier" />
+        </>
+      ) : null}
+    </>
+  );
+
+  let emptyMessage = container ? t('warden.snapshots.empty') : t('warden.snapshots.allEmpty');
+  if (error) emptyMessage = t('warden.snapshots.loadFailed');
 
   return (
     <div className="page">
@@ -519,12 +570,13 @@ export function SnapshotsView() {
       <p className="field-hint">{container ? t('warden.snapshots.containerHint') : t('warden.snapshots.allHint')}</p>
       {chosenGone ? <p className="field-hint">{t('warden.snapshots.goneDetail', { container })}</p> : null}
 
-      <ErrorBanner error={error} onRetry={() => void load()} />
+      <SnapshotErrorBanner error={error} onRetry={() => void load()} />
 
       {container && !chosenGone ? <SpaceCard container={container} refreshKey={refreshKey} /> : null}
 
       <Card
         title={container ? t('warden.snapshots.listTitle', { container }) : t('warden.snapshots.allTitle')}
+        titleId={LIST_HEADING}
         help={t('warden.snapshots.listHelp')}
         actions={
           <div className="inline-filters">
@@ -532,7 +584,7 @@ export function SnapshotsView() {
               <span>{t('search.container')}</span>
               <select id="snapshot-container" value={container} onChange={(event) => chooseContainer(event.target.value)}>
                 <option value="">{t('warden.snapshots.allSnapshots')}</option>
-                {containers.map((entry) => (
+                {pickable.map((entry) => (
                   <option key={entry.Name} value={entry.Name}>
                     {entry.Name}
                   </option>
@@ -585,20 +637,14 @@ export function SnapshotsView() {
         <DataTable
           columnsKey="warden-snapshots"
           columns={[
-            { key: 'Name', label: t('common.name'), render: (item) => <strong>{item.Name || item.Id}</strong> },
+            { key: 'Name', label: t('common.name'), render: nameCell },
             {
               key: 'ContainerName',
               label: t('search.container'),
               defaultHidden: Boolean(container),
               render: (item) => (
                 <span>
-                  {item.ContainerName}
-                  {containerGone(item, liveNames) ? (
-                    <>
-                      {' '}
-                      <Badge tone="warning">{t('warden.snapshots.containerDeleted')}</Badge>
-                    </>
-                  ) : null}
+                  {item.ContainerName} <ContainerStateBadge state={containerStateOf(item, live)} />
                 </span>
               ),
             },
@@ -632,7 +678,7 @@ export function SnapshotsView() {
           ]}
           items={page?.items ?? []}
           loading={loading && !page}
-          emptyMessage={container ? t('warden.snapshots.empty') : t('warden.snapshots.allEmpty')}
+          emptyMessage={emptyMessage}
           rowId={(item) => item.Id}
           onRowClick={(item) => setDetail(item)}
           selectionKey={`${currentToken ?? ''}|${container}|${kind}|${pageSize}`}
@@ -646,7 +692,7 @@ export function SnapshotsView() {
           }}
         />
         <div className="table-pagination">
-          <span className="table-pagination-summary">{t('warden.snapshots.total', { count: page?.totalCount ?? 0 })}</span>
+          <span className="table-pagination-summary">{page ? t('warden.snapshots.total', { count: page.totalCount ?? 0 }) : null}</span>
           <div className="table-pagination-controls">
             <button type="button" className="button-secondary" disabled={loading || tokens.length <= 1} onClick={() => setTokens((previous) => previous.slice(0, -1))}>
               {t('query.previous')}
@@ -663,7 +709,7 @@ export function SnapshotsView() {
         </div>
       </Card>
 
-      {container && !chosenGone && permissions.lineage ? <LineageCard key={`lineage:${container}`} container={container} refreshKey={refreshKey} liveNames={liveNames} /> : null}
+      {container && !chosenGone && permissions.lineage ? <LineageCard key={`lineage:${container}`} container={container} refreshKey={refreshKey} live={live} /> : null}
 
       {container && !chosenGone ? <SchedulesCard key={container} container={container} permissions={permissions} /> : null}
 
@@ -673,13 +719,13 @@ export function SnapshotsView() {
         onClose={() => setCreateOpen(false)}
         onCreated={async () => {
           resetPaging();
-          await load();
+          await refreshAll();
         }}
       />
 
       <SnapshotDetailModal
         snapshot={detail}
-        gone={containerGone(detail, liveNames)}
+        containerState={containerStateOf(detail, live)}
         permissions={permissions}
         onClose={() => setDetail(null)}
         onCompare={(snapshot) => setCompareTarget(snapshot)}
@@ -698,10 +744,10 @@ export function SnapshotsView() {
         onClose={() => setRollbackTarget(null)}
         onDone={() => void load()}
         onOpenSnapshot={(id) => void openSnapshot(id)}
-        onUndo={(safety) => setRollbackTarget(safety)}
+        onUndo={(safety) => void undoRollback(safety)}
       />
 
-      <RestoreModal snapshot={restoreTarget} gone={containerGone(restoreTarget, liveNames)} containers={containers} onClose={() => setRestoreTarget(null)} onRestored={() => void refreshAll()} />
+      <RestoreModal snapshot={restoreTarget} containerState={containerStateOf(restoreTarget, live)} containers={containers} onClose={() => setRestoreTarget(null)} onRestored={() => void refreshAll()} />
 
       <CloneModal source={cloneSource} mayDelete={permissions.deleteContainer} onClose={() => setCloneSource(null)} onCloned={() => void refreshAll()} />
 

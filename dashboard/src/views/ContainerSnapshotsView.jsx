@@ -15,6 +15,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
+import useFocusRequest from '@hooks/useFocusRequest.js';
 import useFormatters from '@hooks/useFormatters.js';
 import useLiveContainers from '@hooks/useLiveContainers.js';
 import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
@@ -50,6 +51,9 @@ import {
 /** How often a list holding a snapshot still being taken or deleted is re-read. */
 const BUSY_POLL_MS = 2000;
 
+/** The heading of the list, which takes the focus when the row that had it is deleted. */
+const LIST_HEADING = 'snapshots-list';
+
 export default function ContainerSnapshotsView() {
   const { t } = useTranslation();
   const { container } = useParams();
@@ -61,6 +65,7 @@ export default function ContainerSnapshotsView() {
   const [pageSize, setPageSize] = useState(25);
   const [tokens, setTokens] = useState([null]);
   const [page, setPage] = useState(null);
+  const [hasSnapshots, setHasSnapshots] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [space, setSpace] = useState(null);
@@ -86,7 +91,10 @@ export default function ContainerSnapshotsView() {
     setLoading(true);
     setError(null);
     try {
-      setPage(await client.listSnapshots(container, { maxResults: pageSize, continuationToken: currentToken ?? undefined, kind: kind || undefined }));
+      const next = await client.listSnapshots(container, { maxResults: pageSize, continuationToken: currentToken ?? undefined, kind: kind || undefined });
+      setPage(next);
+      // Only a list of every kind says whether there are any.
+      if (!kind) setHasSnapshots(next.totalCount > 0);
       client.snapshotSpace(container).then(setSpace).catch(() => setSpace(null));
     } catch (caught) {
       setError(caught);
@@ -132,7 +140,9 @@ export default function ContainerSnapshotsView() {
   };
 
   const known = useLiveContainers([container], revision)(container);
-  const isDeleted = known?.exists === false;
+  // Without the container only its snapshots say that there was one: a name nobody used is not "deleted".
+  const isMissing = known?.exists === false;
+  const isDeleted = isMissing && hasSnapshots;
   const stateOf = (item) => containerStateOf(item, known);
   const columns = useSnapshotColumns({ linkTo: (item) => snapshotPath(container, item.Id), container, stateOf });
   const describeDelete = useDeleteDetail();
@@ -144,11 +154,13 @@ export default function ContainerSnapshotsView() {
     return reasonKey ? { disabled: true, reason: t(reasonKey, { container }) } : {};
   };
 
+  const focusList = useFocusRequest(LIST_HEADING);
   const submitDelete = async () => {
     try {
       await client.deleteSnapshot(container, deleteTarget.Id);
       notify(t('snapshots.deleted', { name: deleteTarget.Name }), 'success');
       setDeleteTarget(null);
+      focusList();
       await load();
     } catch (caught) {
       notify(snapshotErrorText(t, caught), 'danger');
@@ -210,7 +222,7 @@ export default function ContainerSnapshotsView() {
               <RefreshIcon size={16} />
               {t('common.refresh')}
             </button>
-            {isDeleted ? null : (
+            {isMissing ? null : (
               <>
                 <button type="button" className="button-secondary" onClick={() => setCloneLiveOpen(true)}>
                   {t('snapshots.cloneLive')}
@@ -238,7 +250,7 @@ export default function ContainerSnapshotsView() {
   }
 
   let emptyMessage = kind ? t('snapshots.emptyKind') : t('snapshots.empty');
-  if (isDeleted && !kind) emptyMessage = t('snapshots.emptyDeleted', { container });
+  if (isMissing && !isDeleted) emptyMessage = t('snapshots.emptyDeleted', { container });
   if (error) emptyMessage = t('snapshots.loadFailed');
 
   return (
@@ -265,6 +277,7 @@ export default function ContainerSnapshotsView() {
 
       <Card
         title={t('snapshots.listTitle')}
+        titleId={LIST_HEADING}
         help={t('snapshots.listHelp')}
         actions={
           <div className="inline-filters">
@@ -362,7 +375,7 @@ export default function ContainerSnapshotsView() {
         </div>
       </Card>
 
-      {isDeleted ? null : (
+      {isMissing ? null : (
         <SchedulesCard
           schedules={schedules}
           error={schedulesError}
@@ -387,7 +400,7 @@ export default function ContainerSnapshotsView() {
       <CloneModal open={Boolean(cloneTarget)} container={container} snapshot={cloneTarget} onClose={() => setCloneTarget(null)} onDone={() => void load()} />
       <CompareSnapshotModal snapshot={compareTarget} container={container} onClose={() => setCompareTarget(null)} />
       <RollbackModal snapshot={rollbackTarget} container={container} onClose={() => setRollbackTarget(null)} onDone={() => void load()} />
-      <RestoreSnapshotModal snapshot={restoreTarget} container={container} isDeleted={isDeleted} onClose={() => setRestoreTarget(null)} onDone={() => void reloadAll()} />
+      <RestoreSnapshotModal snapshot={restoreTarget} container={container} isDeleted={isMissing} onClose={() => setRestoreTarget(null)} onDone={() => void reloadAll()} />
       <ScheduleModal
         open={Boolean(scheduleEdit)}
         container={container}

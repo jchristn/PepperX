@@ -10,6 +10,7 @@ import { useApp } from '@context/AppContext.jsx';
 import { keyId, objectKeyOf } from '@utils/keys.js';
 import { snapshotErrorText } from '@utils/snapshots.js';
 import DataTable from '../DataTable.jsx';
+import KeepFocusButton from '../KeepFocusButton.jsx';
 import KeyLabel from '../KeyLabel.jsx';
 import Modal from '../Modal.jsx';
 import { Badge } from '../Badges.jsx';
@@ -138,9 +139,9 @@ export function CompareSnapshotModal({ snapshot, container, onClose }) {
       size="large"
       footer={
         <>
-          <button type="button" className="button-secondary" onClick={() => void state.reload()} disabled={state.loading}>
+          <KeepFocusButton className="button-secondary" onClick={() => void state.reload()} disabled={state.loading}>
             {t('common.refresh')}
-          </button>
+          </KeepFocusButton>
           <button type="button" className="button-primary" onClick={onClose}>
             {t('common.close')}
           </button>

@@ -97,8 +97,9 @@ export default function Modal({
     window.addEventListener('keydown', handleKeyDown);
 
     // Move focus into the dialog so keyboard users are not still on the trigger behind the overlay.
+    // A disabled control (a name that cannot change, a Refresh that is loading) does not take it.
     const focusable = panelRef.current?.querySelector(
-      'input, select, textarea, button:not(.modal-close)',
+      'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not(.modal-close):not([disabled])',
     );
     (focusable ?? panelRef.current)?.focus?.();
 
@@ -110,6 +111,15 @@ export default function Modal({
       if (opener && opener !== document.body && document.contains(opener)) opener.focus?.();
     };
   }, [open]);
+
+  // The control that had the focus may turn off when an operation starts or ends. The dialog takes it then, so that it
+  // does not fall to the page behind.
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!open || !panel) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || (panel.contains(active) && active.disabled)) panel.focus();
+  }, [open, isBusy]);
 
   if (!open) return null;
 
