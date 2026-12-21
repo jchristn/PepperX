@@ -15,6 +15,7 @@ import Modal from './Modal.jsx';
 import JsonViewer from './JsonViewer.jsx';
 import { CopyableId } from './CopyButton.jsx';
 import { ChipInput, Field, TagEditor, cleanTags } from './FilterBar.jsx';
+import DownloadLink from './DownloadLink.jsx';
 import { DownloadIcon } from './Icons.jsx';
 import { Badge } from './Badges.jsx';
 import KeepFocusButton from './KeepFocusButton.jsx';
@@ -191,10 +192,7 @@ export function ObjectDetailModal({ detail, container, onClose, onDelete = null,
               {t('objects.downloadPayload')}
             </button>
           ) : (
-            <a className="button-secondary" href={client.objectUrl(container, objectKey)} target="_blank" rel="noreferrer">
-              <DownloadIcon size={16} />
-              {t('objects.downloadPayload')}
-            </a>
+            <DownloadLink url={client.objectUrl(container, objectKey)} objectKey={objectKey} sizeBytes={detail.SizeBytes} />
           )}
           {onDelete ? (
             <button type="button" className="button-danger" onClick={() => onDelete(detail)} {...gate}>

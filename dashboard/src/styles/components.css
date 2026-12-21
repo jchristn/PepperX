@@ -2186,6 +2186,20 @@ a.observability-open {
   margin-top: var(--spacing-xs);
 }
 
+/* A hint under a filter: as wide as the field, and the other fields stay level with it. */
+.inline-filters > label > .field-hint {
+  display: block;
+  width: 0;
+  min-width: 100%;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: var(--font-weight-normal, 400);
+}
+
+.inline-filters:has(> label > .field-hint) {
+  align-items: flex-start;
+}
+
 .inline-form textarea,
 .inline-form input[type='text'] {
   flex: 1 1 240px;
@@ -3904,4 +3918,40 @@ mark {
 .page > .field-hint,
 .warden-embedded > p {
   margin: 0;
+}
+
+.detail-heading + .banner {
+  margin-bottom: var(--spacing-md);
+}
+
+/* What a rollback would change, and Compare with live. */
+.snapshot-changes {
+  margin: var(--spacing-md) 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-alt);
+  font-size: var(--font-size-sm);
+}
+
+.snapshot-changes p {
+  margin: 0;
+}
+
+.snapshot-changes ul {
+  margin: var(--spacing-xs) 0;
+  padding-inline-start: var(--spacing-lg);
+}
+
+.snapshot-changes-keys {
+  margin-top: var(--spacing-sm);
+}
+
+.snapshot-changes-keys > summary {
+  cursor: pointer;
+}
+
+.snapshot-changes-list {
+  max-height: 320px;
+  margin-top: var(--spacing-xs);
+  overflow: auto;
 }

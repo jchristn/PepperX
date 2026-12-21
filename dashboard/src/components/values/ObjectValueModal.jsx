@@ -16,6 +16,7 @@ import Modal from '../Modal.jsx';
 import { CopyableId } from '../CopyButton.jsx';
 import KeyLabel from '../KeyLabel.jsx';
 import { emptyKeyGate, formatKeyRef, isEmptyKey, keyId, objectKeyOf } from '@utils/keys.js';
+import DownloadLink from '../DownloadLink.jsx';
 import { DownloadIcon } from '../Icons.jsx';
 import { ObjectDetailBody } from '../ObjectModals.jsx';
 import CommandConsole from './CommandConsole.jsx';
@@ -80,10 +81,7 @@ export default function ObjectValueModal({
               {structured ? t('viewer.downloadEnvelope') : t('objects.downloadPayload')}
             </button>
           ) : (
-            <a className="button-secondary" href={client.objectUrl(container, objectKey)} target="_blank" rel="noreferrer">
-              <DownloadIcon size={16} />
-              {structured ? t('viewer.downloadEnvelope') : t('objects.downloadPayload')}
-            </a>
+            <DownloadLink url={client.objectUrl(container, objectKey)} objectKey={objectKey} sizeBytes={detail.SizeBytes} isEnvelope={Boolean(structured)} />
           )}
           {onDelete ? (
             <button type="button" className="button-danger" onClick={() => onDelete(detail)} {...gate}>

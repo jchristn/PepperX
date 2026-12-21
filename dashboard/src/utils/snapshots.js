@@ -8,7 +8,7 @@
  * | Container Snapshots tab (`/data/containers/:c/snapshots`) | `GET /v1.0/containers/{c}/snapshots` | `listSnapshots` |
  * | | `POST /v1.0/containers/{c}/snapshots` | `createSnapshot` |
  * | | `DELETE /v1.0/containers/{c}/snapshots/{s}` | `deleteSnapshot` |
- * | | `POST /v1.0/containers/{c}/snapshots/{s}/rollback` | `rollbackSnapshot` |
+ * | | `POST /v1.0/containers/{c}/snapshots/{s}/rollback` (also with `DryRun`, for the dialog and Compare with live) | `rollbackSnapshot` |
  * | | `POST /v1.0/containers/{c}/snapshots/{s}/restore` | `restoreSnapshot` |
  * | | `POST /v1.0/containers/{c}/snapshots/{s}/clone` | `cloneSnapshot` |
  * | | `POST /v1.0/containers/{c}/clone` | `cloneContainer` |
@@ -16,7 +16,10 @@
  * | | `GET /v1.0/containers/{c}/snapshot-space` | `snapshotSpace` |
  * | | `GET /v1.0/containers/{c}/snapshot-schedules` | `listSnapshotSchedules` |
  * | | `PUT /v1.0/containers/{c}/snapshot-schedules/{name}` | `putSnapshotSchedule` |
+ * | | `POST /v1.0/containers/{c}/snapshot-schedules/{name}/preview` | `previewSnapshotSchedule` |
+ * | | `GET /v1.0/containers/{c}/snapshot-schedules/{name}` (before turning one on or off) | `readSnapshotSchedule` |
  * | | `DELETE /v1.0/containers/{c}/snapshot-schedules/{name}` | `deleteSnapshotSchedule` |
+ * | | `GET /v1.0/containers/{c}` (is the container still there, and the same one?) | `readContainer` |
  * | Snapshot page (`/data/containers/:c/snapshots/:s`) | `GET /v1.0/containers/{c}/snapshots/{s}` | `readSnapshot` |
  * | | `GET /v1.0/containers/{c}/snapshots/{s}/objects` | `listSnapshotObjects` |
  * | | `GET /v1.0/containers/{c}/snapshots/{s}/object` (value, download) | `readSnapshotValue`, `snapshotObjectUrl` |
@@ -30,21 +33,26 @@
  * | | `GET /v1.0/admin/stats` (`ContainerSnapshots` section) | `statistics` |
  * | Containers (row menu) | none: links to the Snapshots and Lineage tabs | |
  *
- * `GET /v1.0/snapshots/{id}` (`readSnapshotById`) and `GET .../snapshot-schedules/{name}` (`readSnapshotSchedule`) are
- * in the client for completeness; the pages read the lists instead.
+ * `GET /v1.0/snapshots/{id}` (`readSnapshotById`) is in the client for completeness; the pages read the lists instead.
  */
 
 /** Snapshot kinds, in the order the filter offers them. */
 export const SNAPSHOT_KINDS = ['Manual', 'Scheduled', 'Implicit', 'Safety'];
 
-/** Snapshot and schedule names: 1 to 128 letters, digits, '.', '_', or '-', starting with a letter or digit (as the server checks). */
+/** Snapshot names: 1 to 128 letters, digits, '.', '_', or '-', starting with a letter or digit (as the server checks). */
 export const SNAPSHOT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** Schedule names: the same characters, at most 64 (a run adds its time to make the snapshot's name). */
+export const SCHEDULE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/** Container names, as the server checks them. */
+export const CONTAINER_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 
 /** RetentionDays bounds the server enforces. */
 export const SNAPSHOT_RETENTION_LIMITS = { min: 1, max: 36500 };
 
-/** Keep-rule bounds the server enforces. */
-export const KEEP_LIMITS = { min: 0, max: 10000 };
+/** Keep-rule bounds the server enforces. It refuses 0, which would delete every snapshot as it is taken. */
+export const KEEP_LIMITS = { min: 1, max: 10000 };
 
 /** Keys one restore call takes at most. */
 export const MAX_RESTORE_KEYS = 1000;
@@ -97,7 +105,41 @@ export function isSnapshotsUnavailable(error) {
   return Boolean(error && error.status === 409 && (error.errorType === 'NotSupportedInMode' || error.errorType === 'SnapshotsDisabled'));
 }
 
-/** Validate a snapshot or schedule name; blank is allowed only when `optional`. Answers a translation key or null. */
+/**
+ * What an error of a snapshot call says: this dashboard's own sentence for a server that cannot be reached and for
+ * snapshots that are turned off, otherwise the server's message.
+ */
+export function snapshotErrorText(t, error) {
+  if (error?.isNetworkError) return t('errors.unreachable');
+  if (error?.errorType === 'SnapshotsDisabled') return t('snapshots.disabledHint');
+  return error?.message || t('common.error');
+}
+
+/**
+ * Whether the container a snapshot was taken of still stands: `live`, `deleted`, or `earlier` (deleted, and another one
+ * has the name now). `known` is `{ exists, id }` from `useLiveContainers`; without it the container counts as live.
+ */
+export function containerStateOf(snapshot, known) {
+  if (known?.exists === false) return 'deleted';
+  if (known?.id && snapshot?.ContainerId && known.id !== snapshot.ContainerId) return 'earlier';
+  return 'live';
+}
+
+/** Why a snapshot cannot be rolled back to or compared, as a translation key, or null when it can. */
+export function noLiveReasonKey(state) {
+  if (state === 'deleted') return 'snapshots.containerDeleted';
+  if (state === 'earlier') return 'snapshots.containerEarlier';
+  return null;
+}
+
+/** Validate a schedule name. Answers a translation key or null. */
+export function validateScheduleName(value) {
+  const name = String(value ?? '').trim();
+  if (!name) return 'snapshots.nameRequired';
+  return SCHEDULE_NAME_PATTERN.test(name) ? null : 'snapshots.scheduleNameInvalid';
+}
+
+/** Validate a snapshot name; blank is allowed only when `optional`. Answers a translation key or null. */
 export function validateSnapshotName(value, { optional = false } = {}) {
   const name = String(value ?? '').trim();
   if (!name) return optional ? null : 'snapshots.nameRequired';

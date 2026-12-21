@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
+import useLiveContainers from '@hooks/useLiveContainers.js';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import EmptyState, { ErrorBanner, LoadingState } from '@components/EmptyState.jsx';
 import DataTable from '@components/DataTable.jsx';
@@ -18,7 +19,7 @@ import { Badge } from '@components/Badges.jsx';
 import { RefreshIcon } from '@components/Icons.jsx';
 import ContainerTabs from '@components/snapshots/ContainerTabs.jsx';
 import { CLONE_POLL_MS, CloneModal, CloneProgress, SnapshotsUnavailable } from '@components/snapshots/SnapshotDialogs.jsx';
-import { cloneProgress, cloneTone, containerTabPath, isSnapshotsUnavailable, snapshotPath } from '@utils/snapshots.js';
+import { cloneProgress, cloneTone, containerStateOf, containerTabPath, isSnapshotsUnavailable, snapshotPath } from '@utils/snapshots.js';
 import { MISSING_VALUE } from '../i18n/formatters.js';
 
 export default function ContainerLineageView() {
@@ -51,6 +52,24 @@ export default function ContainerLineageView() {
     void load();
   }, [load]);
 
+  // Lineage is history: the source container, or the snapshot, may be gone by now.
+  const cloned = lineage?.ClonedFrom ?? null;
+  const sourceName = cloned?.SourceContainerName ?? '';
+  const sourceSnapshotId = cloned?.SourceSnapshotId ?? '';
+  const isSourceGone = containerStateOf({ ContainerId: cloned?.SourceContainerId }, useLiveContainers([sourceName])(sourceName)) !== 'live';
+  const [isSnapshotGone, setIsSnapshotGone] = useState(false);
+  useEffect(() => {
+    setIsSnapshotGone(false);
+    if (!client || !sourceName || !sourceSnapshotId) return undefined;
+    let isCurrent = true;
+    client.readSnapshot(sourceName, sourceSnapshotId).catch((caught) => {
+      if (isCurrent && caught.status === 404) setIsSnapshotGone(true);
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, [client, sourceName, sourceSnapshotId]);
+
   // This container still copying: follow its own clone record. A clone of it still copying: re-read the lineage.
   const selfCopying = lineage?.ClonedFrom?.State === 'Copying';
   const childCopying = (lineage?.Clones ?? []).some((clone) => clone.State === 'Copying');
@@ -82,9 +101,11 @@ export default function ContainerLineageView() {
               <RefreshIcon size={16} />
               {t('common.refresh')}
             </button>
-            <button type="button" className="button-primary" onClick={() => setCloneOpen(true)}>
-              {t('snapshots.cloneLive')}
-            </button>
+            {error?.status === 404 ? null : (
+              <button type="button" className="button-primary" onClick={() => setCloneOpen(true)}>
+                {t('snapshots.cloneLive')}
+              </button>
+            )}
           </>
         )
       }
@@ -101,7 +122,8 @@ export default function ContainerLineageView() {
     );
   }
 
-  const source = lineage?.ClonedFrom ?? null;
+  const source = cloned;
+  const deletedBadge = <Badge tone="neutral">{t('snapshots.deletedBadge')}</Badge>;
 
   return (
     <div className="page">
@@ -119,7 +141,13 @@ export default function ContainerLineageView() {
                 <dl className="detail-grid">
                   <dt>{t('snapshots.sourceContainer')}</dt>
                   <dd>
-                    <Link to={containerTabPath(source.SourceContainerName)}>{source.SourceContainerName}</Link>
+                    {isSourceGone ? (
+                      <>
+                        {source.SourceContainerName} {deletedBadge}
+                      </>
+                    ) : (
+                      <Link to={containerTabPath(source.SourceContainerName)}>{source.SourceContainerName}</Link>
+                    )}
                   </dd>
                   <dt>{t('snapshots.sourceSnapshot')}</dt>
                   <dd>
@@ -127,6 +155,10 @@ export default function ContainerLineageView() {
                       <span>
                         {t('snapshots.fromLive')} <span className="muted">({source.SourceSnapshotName || source.SourceSnapshotId})</span>
                       </span>
+                    ) : isSnapshotGone ? (
+                      <>
+                        {source.SourceSnapshotName || source.SourceSnapshotId} {deletedBadge}
+                      </>
                     ) : (
                       <Link to={snapshotPath(source.SourceContainerName, source.SourceSnapshotId)}>{source.SourceSnapshotName || source.SourceSnapshotId}</Link>
                     )}

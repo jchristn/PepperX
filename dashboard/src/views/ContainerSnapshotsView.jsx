@@ -3,6 +3,9 @@
  * space divides between live data and snapshots, its snapshots (take, browse, roll back, restore, clone, delete), a
  * clone of the live container, and its snapshot schedules. The route inventory is in `utils/snapshots.js`.
  *
+ * The snapshots of a deleted container stay. Then only what needs no live container is offered: browse, restore into a
+ * container named by the operator, clone, and delete.
+ *
  * A node with snapshots turned off, or without a snapshot store, answers 409; the tab then explains instead of
  * showing an error.
  */
@@ -13,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
+import useLiveContainers from '@hooks/useLiveContainers.js';
 import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
 import { ErrorBanner } from '@components/EmptyState.jsx';
 import DataTable from '@components/DataTable.jsx';
@@ -29,8 +33,19 @@ import {
   ScheduleModal,
   SnapshotsUnavailable,
 } from '@components/snapshots/SnapshotDialogs.jsx';
+import { CompareSnapshotModal } from '@components/snapshots/SnapshotChanges.jsx';
+import useDeleteDetail from '@components/snapshots/useDeleteDetail.js';
 import useSnapshotColumns from '@components/snapshots/useSnapshotColumns.jsx';
-import { KEEP_RULES, SNAPSHOT_KINDS, isSnapshotBusy, isSnapshotsUnavailable, snapshotPath } from '@utils/snapshots.js';
+import {
+  KEEP_RULES,
+  SNAPSHOT_KINDS,
+  containerStateOf,
+  isSnapshotBusy,
+  isSnapshotsUnavailable,
+  noLiveReasonKey,
+  snapshotErrorText,
+  snapshotPath,
+} from '@utils/snapshots.js';
 
 /** How often a list holding a snapshot still being taken or deleted is re-read. */
 const BUSY_POLL_MS = 2000;
@@ -49,7 +64,7 @@ export default function ContainerSnapshotsView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [space, setSpace] = useState(null);
-  const [containers, setContainers] = useState([]);
+  const [revision, setRevision] = useState(0);
 
   const [schedules, setSchedules] = useState(null);
   const [schedulesError, setSchedulesError] = useState(null);
@@ -57,6 +72,7 @@ export default function ContainerSnapshotsView() {
   const [createOpen, setCreateOpen] = useState(false);
   const [cloneLiveOpen, setCloneLiveOpen] = useState(false);
   const [cloneTarget, setCloneTarget] = useState(null);
+  const [compareTarget, setCompareTarget] = useState(null);
   const [rollbackTarget, setRollbackTarget] = useState(null);
   const [restoreTarget, setRestoreTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -102,14 +118,6 @@ export default function ContainerSnapshotsView() {
     setTokens([null]);
   }, [container]);
 
-  useEffect(() => {
-    if (!client) return;
-    client
-      .enumerateContainers({ pageSize: 100 })
-      .then((result) => setContainers(result.items))
-      .catch(() => setContainers([]));
-  }, [client]);
-
   const busy = (page?.items ?? []).some(isSnapshotBusy);
   useEffect(() => {
     if (!busy) return undefined;
@@ -119,11 +127,22 @@ export default function ContainerSnapshotsView() {
 
   const resetPaging = () => setTokens([null]);
   const reloadAll = async () => {
+    setRevision((previous) => previous + 1);
     await Promise.all([load(), loadSchedules()]);
   };
 
-  const columns = useSnapshotColumns({ linkTo: (item) => snapshotPath(container, item.Id), container });
+  const known = useLiveContainers([container], revision)(container);
+  const isDeleted = known?.exists === false;
+  const stateOf = (item) => containerStateOf(item, known);
+  const columns = useSnapshotColumns({ linkTo: (item) => snapshotPath(container, item.Id), container, stateOf });
+  const describeDelete = useDeleteDetail();
   const ready = (item) => item.State === 'Ready';
+  /** For the actions that need the container the snapshot was taken of. */
+  const liveOnly = (item) => {
+    const reasonKey = noLiveReasonKey(stateOf(item));
+    if (!ready(item)) return { disabled: true };
+    return reasonKey ? { disabled: true, reason: t(reasonKey, { container }) } : {};
+  };
 
   const submitDelete = async () => {
     try {
@@ -132,7 +151,7 @@ export default function ContainerSnapshotsView() {
       setDeleteTarget(null);
       await load();
     } catch (caught) {
-      notify(caught.message, 'danger');
+      notify(snapshotErrorText(t, caught), 'danger');
     }
   };
 
@@ -143,14 +162,46 @@ export default function ContainerSnapshotsView() {
       setScheduleDelete(null);
       await loadSchedules();
     } catch (caught) {
-      notify(caught.message, 'danger');
+      notify(snapshotErrorText(t, caught), 'danger');
+    }
+  };
+
+  // Read again first: the list may be older than another operator's change, and a PUT replaces the whole schedule.
+  const toggleSchedule = async (item) => {
+    try {
+      const current = await client.readSnapshotSchedule(container, item.Name);
+      await client.putSnapshotSchedule(container, item.Name, {
+        cron: current.Cron,
+        keepLast: current.KeepLast,
+        keepHourly: current.KeepHourly,
+        keepDaily: current.KeepDaily,
+        keepWeekly: current.KeepWeekly,
+        enabled: !item.Enabled,
+      });
+      notify(t(item.Enabled ? 'snapshots.scheduleTurnedOff' : 'snapshots.scheduleTurnedOn', { name: item.Name }), 'success');
+      await loadSchedules();
+    } catch (caught) {
+      notify(snapshotErrorText(t, caught), 'danger');
+    }
+  };
+
+  const editExistingSchedule = async (name) => {
+    try {
+      setScheduleEdit({ schedule: schedules?.items.find((entry) => entry.Name === name) ?? (await client.readSnapshotSchedule(container, name)) });
+      void loadSchedules();
+    } catch (caught) {
+      notify(snapshotErrorText(t, caught), 'danger');
     }
   };
 
   const header = (
     <PageHeader
       breadcrumb={<Link to="/data/containers">{t('nav.containers')}</Link>}
-      title={t('snapshots.containerTitle', { container })}
+      title={
+        <>
+          {t('snapshots.containerTitle', { container })} {isDeleted ? <Badge tone="warning">{t('snapshots.deletedBadge')}</Badge> : null}
+        </>
+      }
       subtitle={t('snapshots.containerSubtitle')}
       actions={
         isSnapshotsUnavailable(error) ? null : (
@@ -159,13 +210,17 @@ export default function ContainerSnapshotsView() {
               <RefreshIcon size={16} />
               {t('common.refresh')}
             </button>
-            <button type="button" className="button-secondary" onClick={() => setCloneLiveOpen(true)}>
-              {t('snapshots.cloneLive')}
-            </button>
-            <button type="button" className="button-primary" onClick={() => setCreateOpen(true)}>
-              <PlusIcon size={16} />
-              {t('snapshots.create')}
-            </button>
+            {isDeleted ? null : (
+              <>
+                <button type="button" className="button-secondary" onClick={() => setCloneLiveOpen(true)}>
+                  {t('snapshots.cloneLive')}
+                </button>
+                <button type="button" className="button-primary" onClick={() => setCreateOpen(true)}>
+                  <PlusIcon size={16} />
+                  {t('snapshots.create')}
+                </button>
+              </>
+            )}
           </>
         )
       }
@@ -182,6 +237,10 @@ export default function ContainerSnapshotsView() {
     );
   }
 
+  let emptyMessage = kind ? t('snapshots.emptyKind') : t('snapshots.empty');
+  if (isDeleted && !kind) emptyMessage = t('snapshots.emptyDeleted', { container });
+  if (error) emptyMessage = t('snapshots.loadFailed');
+
   return (
     <div className="page">
       {header}
@@ -189,12 +248,18 @@ export default function ContainerSnapshotsView() {
 
       <ErrorBanner error={error} onRetry={() => void load()} />
 
+      {isDeleted ? (
+        <div className="banner banner-warning" role="note">
+          <span>{t('snapshots.containerDeleted', { container })}</span>
+        </div>
+      ) : null}
+
       {space ? (
         <div className="metric-grid">
           <Metric label={t('snapshots.liveBytes')} value={formatters.bytes(space.LiveBytes)} title={t('snapshots.liveBytesHint')} />
           <Metric label={t('snapshots.snapshotOnlyBytes')} value={formatters.bytes(space.SnapshotExclusiveBytes)} title={t('snapshots.snapshotOnlyBytesHint')} />
           <Metric label={t('snapshots.sharedBytes')} value={formatters.bytes(space.SharedBytes)} title={t('snapshots.sharedBytesHint')} />
-          <Metric label={t('snapshots.count')} value={formatters.number(space.SnapshotCount)} />
+          <Metric label={t('snapshots.countLimited')} value={formatters.number(space.SnapshotCount)} />
         </div>
       ) : null}
 
@@ -251,9 +316,11 @@ export default function ContainerSnapshotsView() {
               style: { width: '48px' },
               render: (item) => (
                 <ActionMenu
+                  label={t('snapshots.actionsFor', { name: item.Name || item.Id })}
                   items={[
                     { key: 'browse', label: t('snapshots.browse'), onClick: () => navigate(snapshotPath(container, item.Id)), disabled: !ready(item) },
-                    { key: 'rollback', label: t('snapshots.rollback'), onClick: () => setRollbackTarget(item), disabled: !ready(item) },
+                    { key: 'compare', label: t('snapshots.compare'), onClick: () => setCompareTarget(item), ...liveOnly(item) },
+                    { key: 'rollback', label: t('snapshots.rollback'), onClick: () => setRollbackTarget(item), ...liveOnly(item) },
                     { key: 'restore', label: t('backups.restore'), onClick: () => setRestoreTarget(item), disabled: !ready(item) },
                     { key: 'clone', label: t('snapshots.clone'), onClick: () => setCloneTarget(item), disabled: !ready(item) },
                     { key: 'delete', label: t('common.delete'), variant: 'danger', onClick: () => setDeleteTarget(item), disabled: item.State === 'Deleting' },
@@ -264,7 +331,7 @@ export default function ContainerSnapshotsView() {
           ]}
           items={page?.items ?? []}
           loading={loading && !page}
-          emptyMessage={kind ? t('snapshots.emptyKind') : t('snapshots.empty')}
+          emptyMessage={emptyMessage}
           rowId={(item) => item.Id}
           onRowClick={(item) => navigate(snapshotPath(container, item.Id))}
           selectionKey={`${currentToken ?? ''}|${kind}|${pageSize}`}
@@ -273,12 +340,12 @@ export default function ContainerSnapshotsView() {
             deleteOne: (item) => client.deleteSnapshot(container, item.Id),
             rowLabel: (item) => item.Name || item.Id,
             disabledReason: (item) => (item.State === 'Deleting' ? t('snapshots.bulkDeleting') : null),
-            confirmDetail: () => t('snapshots.deleteDetail'),
+            confirmDetail: describeDelete,
             onDone: () => load(),
           }}
         />
         <div className="table-pagination">
-          <span className="table-pagination-summary">{t('snapshots.total', { count: page?.totalCount ?? 0 })}</span>
+          <span className="table-pagination-summary">{page ? t('snapshots.total', { count: page.totalCount }) : null}</span>
           <div className="table-pagination-controls">
             <button type="button" className="button-secondary" disabled={loading || tokens.length <= 1} onClick={() => setTokens((previous) => previous.slice(0, -1))}>
               {t('query.previous')}
@@ -295,14 +362,17 @@ export default function ContainerSnapshotsView() {
         </div>
       </Card>
 
-      <SchedulesCard
-        schedules={schedules}
-        error={schedulesError}
-        onRetry={() => void loadSchedules()}
-        onAdd={() => setScheduleEdit({})}
-        onEdit={(schedule) => setScheduleEdit({ schedule })}
-        onDelete={(schedule) => setScheduleDelete(schedule)}
-      />
+      {isDeleted ? null : (
+        <SchedulesCard
+          schedules={schedules}
+          error={schedulesError}
+          onRetry={() => void loadSchedules()}
+          onAdd={() => setScheduleEdit({})}
+          onEdit={(schedule) => setScheduleEdit({ schedule })}
+          onToggle={(schedule) => void toggleSchedule(schedule)}
+          onDelete={(schedule) => setScheduleDelete(schedule)}
+        />
+      )}
 
       <CreateSnapshotModal
         open={createOpen}
@@ -315,12 +385,15 @@ export default function ContainerSnapshotsView() {
       />
       <CloneModal open={cloneLiveOpen} container={container} onClose={() => setCloneLiveOpen(false)} onDone={() => void load()} />
       <CloneModal open={Boolean(cloneTarget)} container={container} snapshot={cloneTarget} onClose={() => setCloneTarget(null)} onDone={() => void load()} />
+      <CompareSnapshotModal snapshot={compareTarget} container={container} onClose={() => setCompareTarget(null)} />
       <RollbackModal snapshot={rollbackTarget} container={container} onClose={() => setRollbackTarget(null)} onDone={() => void load()} />
-      <RestoreSnapshotModal snapshot={restoreTarget} container={container} containers={containers} onClose={() => setRestoreTarget(null)} onDone={() => void load()} />
+      <RestoreSnapshotModal snapshot={restoreTarget} container={container} isDeleted={isDeleted} onClose={() => setRestoreTarget(null)} onDone={() => void reloadAll()} />
       <ScheduleModal
         open={Boolean(scheduleEdit)}
         container={container}
         schedule={scheduleEdit?.schedule ?? null}
+        schedules={schedules?.items ?? []}
+        onEditExisting={editExistingSchedule}
         onClose={() => setScheduleEdit(null)}
         onSaved={() => loadSchedules()}
       />
@@ -330,7 +403,7 @@ export default function ContainerSnapshotsView() {
         danger
         title={t('snapshots.deleteTitle')}
         message={deleteTarget ? t('snapshots.deleteConfirm', { name: deleteTarget.Name, container }) : ''}
-        detail={t('snapshots.deleteDetail')}
+        detail={deleteTarget ? describeDelete([deleteTarget]) : null}
         confirmLabel={t('common.delete')}
         onConfirm={submitDelete}
         onCancel={() => setDeleteTarget(null)}
@@ -350,7 +423,7 @@ export default function ContainerSnapshotsView() {
 }
 
 /** The container's schedules: cron, keep rules, enabled, next and last run. */
-function SchedulesCard({ schedules, error, onRetry, onAdd, onEdit, onDelete }) {
+function SchedulesCard({ schedules, error, onRetry, onAdd, onEdit, onToggle, onDelete }) {
   const { t } = useTranslation();
   const formatters = useFormatters();
 
@@ -394,8 +467,8 @@ function SchedulesCard({ schedules, error, onRetry, onAdd, onEdit, onDelete }) {
               <>
                 {item.LastRunUtc ? <span title={formatters.dateTime(item.LastRunUtc)}>{formatters.relative(item.LastRunUtc)}</span> : <span className="muted">{t('snapshots.neverRun')}</span>}
                 {item.LastError ? (
-                  <div className="field-error" title={item.LastError}>
-                    {t('snapshots.lastRunFailed')}
+                  <div className="field-error">
+                    {t('snapshots.lastRunFailed')}: {item.LastError}
                   </div>
                 ) : null}
               </>
@@ -407,8 +480,10 @@ function SchedulesCard({ schedules, error, onRetry, onAdd, onEdit, onDelete }) {
             style: { width: '48px' },
             render: (item) => (
               <ActionMenu
+                label={t('snapshots.actionsForSchedule', { name: item.Name })}
                 items={[
                   { key: 'edit', label: t('common.edit'), onClick: () => onEdit(item) },
+                  { key: 'toggle', label: item.Enabled ? t('snapshots.turnOff') : t('snapshots.turnOn'), onClick: () => onToggle(item) },
                   { key: 'delete', label: t('common.delete'), variant: 'danger', onClick: () => onDelete(item) },
                 ]}
               />
@@ -417,7 +492,7 @@ function SchedulesCard({ schedules, error, onRetry, onAdd, onEdit, onDelete }) {
         ]}
         items={schedules?.items ?? []}
         loading={!schedules && !error}
-        emptyMessage={t('snapshots.schedulesEmpty')}
+        emptyMessage={error ? t('snapshots.schedulesLoadFailed') : t('snapshots.schedulesEmpty')}
         rowId={(item) => item.Id ?? item.Name}
         onRowClick={(item) => onEdit(item)}
       />

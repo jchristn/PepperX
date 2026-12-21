@@ -1,6 +1,7 @@
 /**
  * The columns every snapshot table shares: name (a link to the snapshot's page), container (on the node-wide list),
- * kind, state, instant, objects, size (hidden at first), exclusive bytes, and expiry.
+ * kind, state, instant, objects, size (hidden at first), exclusive bytes, and expiry. `stateOf(snapshot)` marks those
+ * whose container is gone (`containerStateOf`).
  */
 
 import React from 'react';
@@ -8,21 +9,35 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import useFormatters from '@hooks/useFormatters.js';
+import { Badge } from '../Badges.jsx';
 import { SnapshotKindLabel, SnapshotStateBadge } from './SnapshotDialogs.jsx';
 import { containerTabPath } from '@utils/snapshots.js';
 
-export default function useSnapshotColumns({ linkTo, container = null }) {
+export default function useSnapshotColumns({ linkTo, container = null, stateOf = () => 'live' }) {
   const { t } = useTranslation();
   const formatters = useFormatters();
+  const containerBadge = (item) => {
+    const state = stateOf(item);
+    if (state === 'live') return null;
+    return (
+      <>
+        {' '}
+        <Badge tone="warning">{t(state === 'deleted' ? 'snapshots.deletedBadge' : 'snapshots.earlierBadge')}</Badge>
+      </>
+    );
+  };
   return [
     {
       key: 'Name',
       label: t('common.name'),
       required: true,
       render: (item) => (
-        <Link to={linkTo(item)} className="link-text" onClick={(event) => event.stopPropagation()}>
-          <strong>{item.Name}</strong>
-        </Link>
+        <>
+          <Link to={linkTo(item)} className="link-text" onClick={(event) => event.stopPropagation()}>
+            <strong>{item.Name}</strong>
+          </Link>
+          {container && stateOf(item) === 'earlier' ? containerBadge(item) : null}
+        </>
       ),
     },
     ...(container
@@ -32,9 +47,12 @@ export default function useSnapshotColumns({ linkTo, container = null }) {
             key: 'ContainerName',
             label: t('search.container'),
             render: (item) => (
-              <Link to={containerTabPath(item.ContainerName, 'snapshots')} onClick={(event) => event.stopPropagation()}>
-                {item.ContainerName}
-              </Link>
+              <>
+                <Link to={containerTabPath(item.ContainerName, 'snapshots')} onClick={(event) => event.stopPropagation()}>
+                  {item.ContainerName}
+                </Link>
+                {containerBadge(item)}
+              </>
             ),
           },
         ]),
