@@ -50,6 +50,11 @@ import {
   retentionToWire,
   toBackup,
   toContainer,
+  snapshotCreateToWire,
+  snapshotListToWire,
+  snapshotObjectListToWire,
+  toSnapshot,
+  toSnapshotObjectRecord,
   toDeleteResult,
   toObjectVersionPage,
   toRetention,
@@ -78,6 +83,11 @@ import type {
   BackupCreateRequest,
   BackupRestoreRequest,
   BackupRestoreResult,
+  Snapshot,
+  SnapshotCreateRequest,
+  SnapshotListRequest,
+  SnapshotObjectListRequest,
+  SnapshotObjectRecord,
   Container,
   CreateContainerOptions,
   EnumerationQuery,
@@ -684,6 +694,68 @@ export class PepperXWebsocketClient extends PepperXStorageClient {
     return toRestoreResult(this.require(await this.send('BackupRestore', { key: id, body })));
   }
 
+  // ---------------------------------------------------------------- snapshots
+
+  /**
+   * Take a snapshot of a container (the `SnapshotCreate` operation) and resolve once it is ready. The other snapshot
+   * and clone calls are on the REST client.
+   */
+  async createSnapshot(container: string, request: SnapshotCreateRequest = {}): Promise<Snapshot> {
+    return toSnapshot(this.require(await this.send('SnapshotCreate', { container, body: snapshotCreateToWire(request) })));
+  }
+
+  /** List a container's snapshots, newest first (the `SnapshotList` operation). */
+  async listSnapshots(container: string, request: SnapshotListRequest = {}): Promise<EnumerationResult<Snapshot>> {
+    return toPage(this.require(await this.send('SnapshotList', { container, body: snapshotListToWire(request) })), toSnapshot);
+  }
+
+  /** Read a snapshot by name or identifier, or resolve null when it does not exist (the `SnapshotRead` operation). */
+  async readSnapshot(container: string, snapshot: string): Promise<Snapshot | null> {
+    const response = await this.send('SnapshotRead', { container, snapshot });
+    if (response.StatusCode === 404) return null;
+    return toSnapshot(this.require(response));
+  }
+
+  /** List the objects a snapshot holds, in key order (the `SnapshotObjectList` operation). */
+  async listSnapshotObjects(
+    container: string,
+    snapshot: string,
+    request: SnapshotObjectListRequest = {},
+  ): Promise<EnumerationResult<SnapshotObjectRecord>> {
+    const response = await this.send('SnapshotObjectList', { container, snapshot, body: snapshotObjectListToWire(request) });
+    return toPage(this.require(response), toSnapshotObjectRecord);
+  }
+
+  /**
+   * Read a string object as a snapshot holds it, or resolve null when the snapshot does not hold the key (the
+   * `SnapshotObjectRead` operation). A structured value has no payload here.
+   * @throws {MethodNotAllowedError} When `versionId` names a delete marker.
+   */
+  async readSnapshotObject(
+    container: string,
+    snapshot: string,
+    key: ObjectKey,
+    versionId?: string | null,
+  ): Promise<ObjectReadResult | null> {
+    const response = await this.send('SnapshotObjectRead', { container, snapshot, key, versionId });
+    if (response.StatusCode === 404) return null;
+    const data = this.require(response);
+    return {
+      data: response.DataBase64 ? base64ToBytes(response.DataBase64) : new Uint8Array(),
+      contentType: data.ContentType ?? null,
+      extentId: data.ExtentId ?? null,
+      sha256: data.Sha256 ?? null,
+      hasMetadataObject: false,
+      expiresUtc: toOptionalDate(data.ExpiresUtc),
+      valueType: (data.ValueType ?? 'String') as ValueType,
+      version: data.Version ?? 0,
+      memberCount: data.MemberCount ?? 0,
+      versionId: data.VersionId ?? null,
+      notModified: false,
+      ...toAttributeFields(data),
+    };
+  }
+
   // -------------------------------------------------------------- notifications
 
   /**
@@ -798,13 +870,14 @@ export class PepperXWebsocketClient extends PepperXStorageClient {
 
   private send(
     operation: string,
-    options: { container?: string; key?: ObjectKey; versionId?: string | null; body?: unknown } = {},
+    options: { container?: string; snapshot?: string; key?: ObjectKey; versionId?: string | null; body?: unknown } = {},
   ): Promise<ResponseEnvelope> {
     if (!this.socket) throw new Error('The client is not connected; call connect() first.');
 
     const requestId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const envelope: Record<string, unknown> = { RequestId: requestId, Operation: operation };
     if (options.container !== undefined) envelope.Container = options.container;
+    if (options.snapshot !== undefined) envelope.Snapshot = options.snapshot;
     // A text key goes in `Key` (`""` included), bytes in `KeyBase64`.
     if (options.key !== undefined) Object.assign(envelope, keyToWire(options.key));
     if (options.versionId != null) envelope.VersionId = options.versionId;

@@ -22,6 +22,8 @@ from pepperx import (
     BackupRestoreRequest,
     BackupState,
     BloomFilterValue,
+    CloneCreateRequest,
+    CloneState,
     CommandError,
     CommandNotAllowedError,
     CommandRequest,
@@ -41,6 +43,10 @@ from pepperx import (
     ServerMode,
     SettingsUpdateRequest,
     SetValue,
+    SnapshotCreateRequest,
+    SnapshotRestoreRequest,
+    SnapshotScheduleRequest,
+    SnapshotState,
     SortedSetEntry,
     SortedSetValue,
     StreamEntry,
@@ -361,6 +367,65 @@ def test_backups(client: PepperXClient, container: str) -> None:
         assert client.delete_backup(backup.id)
     assert client.read_backup(backup.id) is None
     assert client.delete_backup(backup.id) is False
+
+
+@requires_node
+def test_snapshots(client: PepperXClient, container: str) -> None:
+    """Snapshots, rollback, restore, clones, and schedules work in Durable mode and are refused in Memory mode."""
+    client.write_object(container, "s", b"first")
+    if MODE == ServerMode.MEMORY:
+        with pytest.raises(NotSupportedInModeError) as refused:
+            client.create_snapshot(container)
+        assert refused.value.status_code == 409
+        return
+
+    snapshot = client.create_snapshot(container, SnapshotCreateRequest(name="py"))
+    clone = _name()
+    target = _name()
+    try:
+        assert snapshot.state == SnapshotState.READY and snapshot.object_count == 1
+        client.write_object(container, "s", b"second")
+        client.write_object(container, "extra", b"x")
+        read = client.read_snapshot(container, "py")
+        assert read is not None and read.id == snapshot.id
+        assert client.read_snapshot_by_id(snapshot.id) is not None
+        assert snapshot.id in [s.id for s in client.list_snapshots(container).objects]
+        assert snapshot.id in [s.id for s in client.list_all_snapshots(containers=[container]).objects]
+        assert [o.key for o in client.list_snapshot_objects(container, "py").objects] == ["s"]
+        old = client.read_snapshot_object(container, "py", "s")
+        assert old is not None and old.data == b"first"
+        record = client.read_snapshot_object_metadata(container, "py", "s")
+        assert record is not None and record.size_bytes == 5
+        assert client.read_snapshot_object(container, "py", "extra") is None
+        space = client.read_snapshot_space(container)
+        assert space is not None and space.snapshot_count >= 1
+
+        rolled = client.rollback_snapshot(container, "py")
+        assert (rolled.keys_restored, rolled.keys_deleted) == (1, 1) and rolled.safety_snapshot_id
+        assert client.read_object(container, "s").data == b"first"  # type: ignore[union-attr]
+        assert client.delete_snapshot_by_id(rolled.safety_snapshot_id)
+        restored = client.restore_snapshot(container, "py", SnapshotRestoreRequest(keys=["s"], target_container=target))
+        assert restored.keys_restored == 1
+
+        made = client.clone_snapshot(container, "py", CloneCreateRequest(name=clone, wait=True))
+        assert made.state == CloneState.READY
+        assert client.read_clone(clone) is not None and client.read_clone(container) is None
+        lineage = client.read_lineage(container)
+        assert lineage is not None and clone in [c.container_name for c in lineage.clones]
+
+        schedule = client.put_snapshot_schedule(
+            container, "nightly", SnapshotScheduleRequest(cron="0 2 * * *", keep_daily=7)
+        )
+        assert schedule.name == "nightly" and schedule.next_run_utc is not None
+        assert [s.name for s in client.list_snapshot_schedules(container).objects] == ["nightly"]
+        assert client.delete_snapshot_schedule(container, "nightly")
+        assert client.read_snapshot_schedule(container, "nightly") is None
+    finally:
+        client.delete_container(clone, force=True)
+        client.delete_container(target, force=True)
+        assert client.delete_snapshot(container, "py")
+    assert client.read_snapshot(container, "py") is None
+    assert client.delete_snapshot(container, "py") is False
 
 
 @requires_node

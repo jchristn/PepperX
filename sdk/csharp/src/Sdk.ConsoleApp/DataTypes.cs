@@ -11,7 +11,7 @@ namespace PepperX.Sdk.ConsoleApp
     /// <summary>
     /// Walks through the data types against a live node in either mode: a leaderboard, a session hash with field
     /// expiry, a job queue on a stream, an atomic transfer, a JSON document, a Bloom filter, a time series, vector
-    /// similarity, and backups. Run it with <c>dotnet run -- datatypes</c>.
+    /// similarity, backups, and snapshots. Run it with <c>dotnet run -- datatypes</c>.
     /// </summary>
     public static class DataTypes
     {
@@ -45,6 +45,7 @@ namespace PepperX.Sdk.ConsoleApp
                     await TimeSeriesAsync(client, c, token).ConfigureAwait(false);
                     await VectorsAsync(client, c, token).ConfigureAwait(false);
                     await BackupsAsync(client, c, mode, token).ConfigureAwait(false);
+                    await SnapshotsAsync(client, c, mode, token).ConfigureAwait(false);
 
                     Console.WriteLine();
                     Console.WriteLine("Data types walkthrough complete.");
@@ -60,6 +61,7 @@ namespace PepperX.Sdk.ConsoleApp
                 {
                     try { await client.DeleteContainerAsync(c, true, token).ConfigureAwait(false); } catch (PepperXException) { }
                     try { await client.DeleteContainerAsync(c + "restored", true, token).ConfigureAwait(false); } catch (PepperXException) { }
+                    try { await client.DeleteContainerAsync(c + "clone", true, token).ConfigureAwait(false); } catch (PepperXException) { }
                 }
             }
         }
@@ -194,6 +196,29 @@ namespace PepperX.Sdk.ConsoleApp
             Console.WriteLine("  restored leaderboard leader: " + top[0].Member);
             await client.DeleteBackupAsync(backup.Id, token).ConfigureAwait(false);
             Console.WriteLine("  backup deleted");
+        }
+
+        private static async Task SnapshotsAsync(PepperXRestClient client, string c, ServerModeEnum mode, CancellationToken token)
+        {
+            Step("Snapshots and clones");
+            if (mode == ServerModeEnum.Memory)
+            {
+                Console.WriteLine("  skipped: snapshots apply to Durable mode only");
+                return;
+            }
+
+            Snapshot snapshot = await client.CreateSnapshotAsync(c, new SnapshotCreateRequest { Name = "walkthrough" }, token).ConfigureAwait(false);
+            Console.WriteLine("  snapshot " + snapshot.Id + " " + snapshot.State + ", " + snapshot.ObjectCount + " objects, writers waited " + snapshot.CaptureStallMs.ToString("F1") + " ms");
+            await client.ExecuteCommandAsync(c, "leaderboard", "DEL").ConfigureAwait(false);
+            SnapshotRollbackResult rolled = await client.RollbackSnapshotAsync(c, "walkthrough", null, token).ConfigureAwait(false);
+            Console.WriteLine("  rolled back: " + rolled.KeysRestored + " restored, " + rolled.KeysDeleted + " deleted; safety snapshot " + rolled.SafetySnapshotName);
+            List<SortedSetEntry> top = await client.SortedSetRangeAsync(c, "leaderboard", 0, 0, true, token).ConfigureAwait(false);
+            Console.WriteLine("  leaderboard leader after the rollback: " + top[0].Member);
+            CloneRecord clone = await client.CloneSnapshotAsync(c, "walkthrough", new CloneCreateRequest { Name = c + "clone", Wait = true }, token).ConfigureAwait(false);
+            Console.WriteLine("  clone " + clone.ContainerName + " " + clone.State + ", " + clone.CopiedObjects + " objects copied");
+            await client.DeleteSnapshotAsync(c, "walkthrough", token).ConfigureAwait(false);
+            if (rolled.SafetySnapshotId != null) await client.DeleteSnapshotByIdAsync(rolled.SafetySnapshotId, token).ConfigureAwait(false);
+            Console.WriteLine("  snapshots deleted");
         }
 
         private static void Step(string title)

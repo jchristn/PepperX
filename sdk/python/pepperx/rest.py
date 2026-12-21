@@ -81,6 +81,7 @@ from .models import (
     _parse_optional_datetime,
     format_expiry,
 )
+from .snapshots import AsyncSnapshotMethods, SnapshotMethods, snapshot_object_path
 from .storage import AsyncStorageMethods, StorageMethods, _StorageRequest
 from .values import (
     VALUE_CONTENT_TYPE,
@@ -653,7 +654,7 @@ def _top_keys_params(
     return params
 
 
-class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods):
+class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods, SnapshotMethods):
     """Synchronous client for the PepperX native REST API.
 
     Use as a context manager, or call :meth:`close` when finished.
@@ -1435,8 +1436,23 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods):
         _raise_for_status(response)
         return BackupRestoreResult.from_wire(response.json())
 
+    # ---------------------------------------------------------------------- snapshots
 
-class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods, AsyncStorageMethods):
+    def read_snapshot_object(
+        self, container: str, snapshot: str, key: KeyLike, version_id: str | None = None
+    ) -> ObjectReadResult | None:
+        """Read an object as a snapshot holds it, or return None when the snapshot or the key is not there
+        (``GET /v1.0/containers/{container}/snapshots/{snapshot}/object``). With ``version_id``, that version; a
+        delete marker's raises :class:`~pepperx.MethodNotAllowedError`. A structured value comes as its JSON value
+        envelope."""
+        response, data = self._get_raw(snapshot_object_path(container, snapshot, key, version_id))
+        if response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return _read_result(response, data)
+
+
+class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods, AsyncStorageMethods, AsyncSnapshotMethods):
     """Asynchronous client for the PepperX native REST API.
 
     Mirrors :class:`PepperXClient`. Use as an async context manager, or await :meth:`close`.
@@ -2093,3 +2109,16 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods, AsyncStora
         )
         _raise_for_status(response)
         return BackupRestoreResult.from_wire(response.json())
+
+    # ---------------------------------------------------------------------- snapshots
+
+    async def read_snapshot_object(
+        self, container: str, snapshot: str, key: KeyLike, version_id: str | None = None
+    ) -> ObjectReadResult | None:
+        """Read an object as a snapshot holds it, or return None when the snapshot or the key is not there (see
+        :meth:`PepperXClient.read_snapshot_object`)."""
+        response, data = await self._get_raw(snapshot_object_path(container, snapshot, key, version_id))
+        if response.status_code == 404:
+            return None
+        _raise_for_status(response)
+        return _read_result(response, data)

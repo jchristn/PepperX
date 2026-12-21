@@ -13,7 +13,7 @@ branch on values rather than parsing message text.
 
 Besides strings with labels, tags, and metadata, the clients cover PepperX's native data types: typed value
 envelopes for every Redis type, the command interface with typed replies and wrappers, transactions,
-and backups. See [Data types](#data-types).
+backups, and [snapshots and clones](#snapshots-and-clones). See [Data types](#data-types).
 
 PepperX is unauthenticated by design. It is backend infrastructure, and access control belongs to
 the application in front of it. Against a bare controller there are no credentials to configure; to reach
@@ -610,6 +610,62 @@ client.delete_backup(backup.id)
 
 The WebSocket client offers the same calls (without `run_async`).
 
+## Snapshots and clones
+
+A snapshot is a read-only view of one container at one instant. Taking one copies no payload: it holds every
+object, noncurrent version, and delete marker by reference, and writers wait at most `Snapshots.MaxCaptureStallMs`
+while the instant is fixed. A snapshot is addressed by its name or its `snp_` identifier under the container it was
+taken of, and it outlives the container. Snapshots are a Durable-mode feature; a node without a metadata database
+raises `NotSupportedInModeError`.
+
+```python
+from pepperx import (
+    CloneCreateRequest,
+    SnapshotCreateRequest,
+    SnapshotListRequest,
+    SnapshotObjectListRequest,
+    SnapshotRestoreRequest,
+    SnapshotScheduleRequest,
+)
+
+snap = client.create_snapshot("app", SnapshotCreateRequest(name="before-migration", retention_days=7))
+print(snap.state, snap.object_count, snap.as_of_utc)
+
+page = client.list_snapshots("app", SnapshotListRequest(max_results=100))
+every = client.list_all_snapshots(containers=["app", "photos"])      # GET /v1.0/snapshots
+objects = client.list_snapshot_objects("app", "before-migration", SnapshotObjectListRequest(prefix="2026/"))
+old = client.read_snapshot_object("app", "before-migration", "2026/a.txt")   # ObjectReadResult, or None
+record = client.read_snapshot_object_metadata("app", "before-migration", "2026/a.txt")
+
+# Put the container back as it was; a safety snapshot is taken first, so this can be undone.
+result = client.rollback_snapshot("app", "before-migration")
+print(result.keys_restored, result.keys_deleted, result.safety_snapshot_name)
+
+# Restore some keys into another container (created when missing).
+client.restore_snapshot("app", "before-migration", SnapshotRestoreRequest(keys=["2026/a.txt"], target_container="app-restored"))
+
+# Clone a snapshot, or the container as it is now. Without wait the call returns at once with state COPYING.
+client.clone_snapshot("app", "before-migration", CloneCreateRequest(name="app-copy", wait=True))
+started = client.clone_container("app", CloneCreateRequest(name="app-dev"))
+print(client.read_clone("app-dev").state, client.read_lineage("app").clones)
+
+print(client.read_snapshot_space("app").snapshot_exclusive_bytes)
+
+client.put_snapshot_schedule("app", "nightly", SnapshotScheduleRequest(cron="0 2 * * *", keep_daily=7))
+client.list_snapshot_schedules("app")
+client.delete_snapshot_schedule("app", "nightly")
+
+client.delete_snapshot("app", "before-migration")    # False when there was none
+```
+
+Reads return `None` and deletes return `False` when the snapshot, schedule, or container does not exist. The
+snapshot errors have their own codes: `ApiError.SNAPSHOT_NOT_FOUND`, `SNAPSHOT_NOT_READY`, `SNAPSHOT_LIMIT_REACHED`,
+`SNAPSHOTS_DISABLED`, and `CLONE_IN_PROGRESS` (deleting a snapshot a clone still copies from). `statistics()` reports
+the node's totals in `container_snapshots`.
+
+The async client offers the same calls. The WebSocket client has `create_snapshot`, `list_snapshots` (with
+`container` None for every container's), `read_snapshot`, `list_snapshot_objects`, and `read_snapshot_object`.
+
 ## Storage administration
 
 The sync, async, and WebSocket clients manage where object bytes live: the cluster's controllers and storage nodes, volumes, protection
@@ -1099,7 +1155,7 @@ PEPPERX_M24=1 pytest tests/test_keys_live.py   # binary and empty keys; needs a 
 PEPPERX_VERSIONING=1 pytest tests/test_versioning.py   # versioned containers; needs the versioning engine
 PEPPERX_STORAGE_CLUSTER=1 pytest tests/test_storage.py  # drains too; needs 4 or more storage nodes whose data may be lost
 python examples/console.py    # narrated end-to-end walkthrough
-python examples/datatypes.py  # data types, commands, transactions, and backups (either mode)
+python examples/datatypes.py  # data types, commands, transactions, backups, and snapshots (either mode)
 python examples/versioning.py # versioning: overwrite, list, read an old version, delete, undelete, restore
 PEPPERX_S3_URL=http://127.0.0.1:8001 python examples/s3.py   # boto3 against PepperX's S3 surface
 ruff check . && mypy pepperx

@@ -184,6 +184,29 @@ volumes, protection policies, jobs, unreadable objects, orphan shards, and rebal
 The offline tests in each SDK share [`fixtures/storage/storage.json`](fixtures/storage/storage.json): every call with its REST request,
 its WebSocket message, and a record of each type.
 
+## Snapshots and clones
+
+Every SDK takes, reads, and manages container snapshots and clones over REST
+([REST_API.md](../docs/REST_API.md#snapshots-and-clones)). Durable mode only: a node without a metadata database
+answers 409 `NotSupportedInMode`.
+
+| Capability | C# | Python | JavaScript |
+|---|---|---|---|
+| Take, list, read, delete a container's snapshot | `CreateSnapshotAsync`, `ListSnapshotsAsync`, `ReadSnapshotAsync`, `DeleteSnapshotAsync` | `create_snapshot`, `list_snapshots`, `read_snapshot`, `delete_snapshot` | `createSnapshot`, `listSnapshots`, `readSnapshot`, `deleteSnapshot` |
+| Every container's snapshots, and by identifier | `ListAllSnapshotsAsync`, `ReadSnapshotByIdAsync`, `DeleteSnapshotByIdAsync` | `list_all_snapshots`, `read_snapshot_by_id`, `delete_snapshot_by_id` | `listAllSnapshots`, `readSnapshotById`, `deleteSnapshotById` |
+| Read a snapshot in place | `ListSnapshotObjectsAsync`, `ReadSnapshotObjectAsync`, `ReadSnapshotObjectMetadataAsync` | `list_snapshot_objects`, `read_snapshot_object`, `read_snapshot_object_metadata` | `listSnapshotObjects`, `readSnapshotObject`, `readSnapshotObjectMetadata` |
+| Roll back, restore | `RollbackSnapshotAsync`, `RestoreSnapshotAsync` | `rollback_snapshot`, `restore_snapshot` | `rollbackSnapshot`, `restoreSnapshot` |
+| Clone a snapshot or a live container, and follow it | `CloneSnapshotAsync`, `CloneContainerAsync`, `ReadCloneAsync`, `ReadLineageAsync` | `clone_snapshot`, `clone_container`, `read_clone`, `read_lineage` | `cloneSnapshot`, `cloneContainer`, `readClone`, `readLineage` |
+| Space split | `ReadSnapshotSpaceAsync` | `read_snapshot_space` | `readSnapshotSpace` |
+| Schedules | `ListSnapshotSchedulesAsync`, `PutSnapshotScheduleAsync`, `ReadSnapshotScheduleAsync`, `DeleteSnapshotScheduleAsync` | `list_snapshot_schedules`, `put_snapshot_schedule`, `read_snapshot_schedule`, `delete_snapshot_schedule` | `listSnapshotSchedules`, `putSnapshotSchedule`, `readSnapshotSchedule`, `deleteSnapshotSchedule` |
+
+Reads return null and deletes false for a 404, as for backups. The WebSocket clients take a snapshot, list and
+read snapshots, list a snapshot's objects, and read an object from it (`createSnapshot`, `listSnapshots`,
+`readSnapshot`, `listSnapshotObjects`, `readSnapshotObject`, in each language's casing); rollback, restore,
+clones, and schedules are REST only. The offline tests in each SDK share
+[`fixtures/snapshots/snapshots.json`](fixtures/snapshots/snapshots.json): every call with its REST request, the
+WebSocket message where there is one, and a record of each type.
+
 ## Running the SDK tests
 
 Each SDK has unit tests that need no server, live tests against a running controller, and Warden tests that

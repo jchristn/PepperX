@@ -515,6 +515,42 @@ await client.deleteBackup(backup.id);
 `Creating`; poll `readBackup` to follow it. A Memory-mode controller refuses backups with
 `NotSupportedInModeError`.
 
+### Snapshots and clones
+
+A snapshot is a read-only view of one container at one instant. It holds every object, noncurrent version, and delete
+marker by reference, so no payload is copied. Snapshots need a Durable node; without a metadata database the calls
+throw `NotSupportedInModeError`.
+
+```ts
+const snap = await client.createSnapshot('app', { name: 'before-migration', retentionDays: 7 });
+const page = await client.listSnapshots('app', { maxResults: 100 });
+const objects = await client.listSnapshotObjects('app', 'before-migration', { prefix: 'users/' });
+const old = await client.readSnapshotObject('app', 'before-migration', 'users/42');
+
+// Undo everything since the snapshot; a safety snapshot is taken first so this can be undone too.
+const rolled = await client.rollbackSnapshot('app', 'before-migration');
+// Or bring back a few keys into another container.
+await client.restoreSnapshot('app', 'before-migration', { keys: ['users/42'], targetContainer: 'app-restored' });
+
+// A clone is a new, writable container: a full copy of a snapshot, or of the container now.
+await client.cloneSnapshot('app', 'before-migration', { name: 'app-test', wait: true });
+const clone = await client.cloneContainer('app', { name: 'app-dev' });
+const progress = await client.readClone('app-dev');
+
+await client.putSnapshotSchedule('app', 'nightly', { cron: '0 2 * * *', keepDaily: 7 });
+await client.deleteSnapshot('app', 'before-migration');
+```
+
+A snapshot is named by its name or its `snp_` identifier under the container it was taken of; `readSnapshotById`,
+`deleteSnapshotById`, and `listAllSnapshots` work across containers. `readSnapshotSpace` shows the bytes only snapshots
+hold, and `readLineage` what a container was cloned from and its clones. `cloneSnapshot` and `cloneContainer` resolve
+at once with the clone `Copying` unless `wait` is true; poll `readClone` to follow it. `read...` methods resolve to null
+and `delete...` methods to false when the thing does not exist. Failures carry the error codes `SnapshotNotFound`,
+`SnapshotNotReady`, `SnapshotLimitReached`, `SnapshotsDisabled`, and `CloneInProgress` in `errorType`.
+
+The WebSocket client has `createSnapshot`, `listSnapshots`, `readSnapshot`, `listSnapshotObjects`, and
+`readSnapshotObject`; the other calls are on the REST client.
+
 ### Server mode and memory
 
 A controller runs in `Durable` mode (PostgreSQL and storage nodes, persistent) or `Memory` mode (held in

@@ -25,6 +25,11 @@ const KNOWN_ERRORS: readonly string[] = [
   'PreconditionFailed',
   'StorageUnavailable',
   'PolicyUnsatisfiable',
+  'SnapshotNotFound',
+  'SnapshotNotReady',
+  'SnapshotLimitReached',
+  'SnapshotsDisabled',
+  'CloneInProgress',
 ];
 
 /**

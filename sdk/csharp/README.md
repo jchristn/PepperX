@@ -679,6 +679,65 @@ Pass `runAsync: true` to `CreateBackupAsync` to return at once in state `Creatin
 methods, except that `CreateBackupAsync` always waits. Backups raise `NotSupportedInModeException`
 on a Memory controller.
 
+## Snapshots and clones
+
+On a Durable controller, a snapshot is a read-only view of a container at one instant. It holds every
+object, noncurrent version, and delete marker by reference, so taking one copies no payload. A snapshot is
+addressed by its name or its `snp_` identifier, and it outlives its container. A clone is a new container
+that is an independent full copy of a snapshot, or of a container now.
+
+```csharp
+Snapshot snap = await client.CreateSnapshotAsync("app",
+    new SnapshotCreateRequest { Name = "before-migration", RetentionDays = 7 });
+EnumerationResult<SnapshotObjectRecord> objects = await client.ListSnapshotObjectsAsync("app", "before-migration",
+    new SnapshotObjectListRequest { Prefix = "users/" });
+ObjectReadResult? old = await client.ReadSnapshotObjectAsync("app", "before-migration", "users/42");
+
+SnapshotRollbackResult rolled = await client.RollbackSnapshotAsync("app", "before-migration");
+SnapshotRestoreResult restored = await client.RestoreSnapshotAsync("app", "before-migration",
+    new SnapshotRestoreRequest { Keys = new List<string> { "users/42" }, TargetContainer = "app-restored" });
+
+CloneRecord clone = await client.CloneSnapshotAsync("app", "before-migration",
+    new CloneCreateRequest { Name = "app-dev", Wait = true });
+await client.DeleteSnapshotAsync("app", "before-migration");
+```
+
+| Method | Route |
+|---|---|
+| `CreateSnapshotAsync(container, request)` | `POST /v1.0/containers/{container}/snapshots` |
+| `ListSnapshotsAsync(container, request)` | `GET /v1.0/containers/{container}/snapshots` |
+| `ListAllSnapshotsAsync(request, containers)` | `GET /v1.0/snapshots` |
+| `ReadSnapshotAsync(container, snapshot)` | `GET /v1.0/containers/{container}/snapshots/{snapshot}` |
+| `ReadSnapshotByIdAsync(id)` | `GET /v1.0/snapshots/{id}` |
+| `DeleteSnapshotAsync(container, snapshot)` | `DELETE /v1.0/containers/{container}/snapshots/{snapshot}` |
+| `DeleteSnapshotByIdAsync(id)` | `DELETE /v1.0/snapshots/{id}` |
+| `ListSnapshotObjectsAsync(container, snapshot, request)` | `GET .../snapshots/{snapshot}/objects` |
+| `ReadSnapshotObjectAsync(container, snapshot, key, versionId)` | `GET .../snapshots/{snapshot}/object` |
+| `ReadSnapshotObjectMetadataAsync(container, snapshot, key, versionId)` | `GET .../snapshots/{snapshot}/object/metadata` |
+| `RollbackSnapshotAsync(container, snapshot, request)` | `POST .../snapshots/{snapshot}/rollback` |
+| `RestoreSnapshotAsync(container, snapshot, request)` | `POST .../snapshots/{snapshot}/restore` |
+| `CloneSnapshotAsync(container, snapshot, request)` | `POST .../snapshots/{snapshot}/clone` |
+| `CloneContainerAsync(container, request)` | `POST /v1.0/containers/{container}/clone` |
+| `ReadCloneAsync(container)` | `GET /v1.0/containers/{container}/clone` |
+| `ReadSnapshotSpaceAsync(container)` | `GET /v1.0/containers/{container}/snapshot-space` |
+| `ReadLineageAsync(container)` | `GET /v1.0/containers/{container}/lineage` |
+| `ListSnapshotSchedulesAsync(container, request)` | `GET /v1.0/containers/{container}/snapshot-schedules` |
+| `PutSnapshotScheduleAsync(container, schedule, request)` | `PUT .../snapshot-schedules/{schedule}` |
+| `ReadSnapshotScheduleAsync(container, schedule)` | `GET .../snapshot-schedules/{schedule}` |
+| `DeleteSnapshotScheduleAsync(container, schedule)` | `DELETE .../snapshot-schedules/{schedule}` |
+
+Reads return null and deletes return false when the snapshot, schedule, or container does not exist.
+`RollbackSnapshotAsync` takes a safety snapshot first unless `PreserveCurrent` is false, so a rollback can
+be undone by rolling back to `SafetySnapshotName`. A clone returns at once in state `Copying` (the new
+container is writable already) unless `Wait` is true; follow it with `ReadCloneAsync`. A schedule takes
+snapshots on a five-field UTC cron expression and keeps what `KeepLast`, `KeepHourly`, `KeepDaily`, and
+`KeepWeekly` say. `StatisticsResponse.ContainerSnapshots` carries the node's counters.
+
+The WebSocket client has `CreateSnapshotAsync`, `ListSnapshotsAsync`, `ReadSnapshotAsync`,
+`ListSnapshotObjectsAsync`, and `ReadSnapshotObjectAsync`; the rest are REST only. Snapshot errors arrive as
+`PepperXException` with `ErrorType` `SnapshotNotFound`, `SnapshotNotReady`, `SnapshotLimitReached`,
+`SnapshotsDisabled`, or `CloneInProgress`. Snapshots raise `NotSupportedInModeException` on a Memory controller.
+
 ## Storage administration
 
 Both clients manage where object bytes live: the cluster's controllers and storage nodes, volumes, protection policies, storage
@@ -1182,14 +1241,15 @@ dotnet run --project src/Sdk.ConsoleApp -- s3          # the S3 example with AWS
 
 The data types walkthrough builds a leaderboard, a session hash with field expiry, a job queue on a
 stream with a consumer group, an atomic transfer, a JSON document, a Bloom filter, a time series,
-vector similarity search, and a backup and restore (skipped on a Memory controller). The `SdkUnit` and
+vector similarity search, a backup and restore, and a snapshot, rollback, and clone (both skipped on a Memory controller). The `SdkUnit` and
 `SdkKeys` suites need no controller. The `SdkKeysLive` suite (binary keys and the empty key) runs only when
 `PEPPERX_M24=1` is set, against a server with binary and empty key support. The `SdkVersioning` suite
 needs no controller; `SdkVersioningLive` runs only when `PEPPERX_VERSIONING=1` is set, against a server with
 the versioning engine. The `SdkObjectAttributes` suite (user metadata, content headers, conditions, Warden S3
 settings, from the shared fixtures) needs no controller; `SdkObjectAttributesLive` runs against the controller, its per-version
 case only with `PEPPERX_VERSIONING=1`. `SdkS3Live` runs the S3 example against `PEPPERX_S3_URL` and skips when
-nothing answers there. The `SdkStorageUnit` suite (storage
+nothing answers there. The `SdkSnapshotUnit` suite (snapshots and clones, from the shared fixture) needs no controller; `SdkSnapshot`
+runs against the controller. The `SdkStorageUnit` suite (storage
 administration, from the shared fixture) needs no controller; `SdkStorage` runs against the controller, and its drain case runs only when `PEPPERX_STORAGE_CLUSTER=1` is set, against a Durable controller with at least four
 storage nodes whose data may be lost. `SdkClusterSettingsUnit` (settings for the whole cluster, from the shared fixture) needs
 no controller; `SdkClusterSettings` needs a Durable one, and releases what it sets. Run the live suites once

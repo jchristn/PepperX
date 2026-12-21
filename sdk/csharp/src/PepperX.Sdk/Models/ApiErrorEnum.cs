@@ -74,6 +74,21 @@ namespace PepperX.Sdk.Models
         StorageUnavailable,
 
         /// <summary>The storage nodes that exist cannot hold a protection policy; retrying does not help (409).</summary>
-        PolicyUnsatisfiable
+        PolicyUnsatisfiable,
+
+        /// <summary>The container has no snapshot with that name or identifier (404).</summary>
+        SnapshotNotFound,
+
+        /// <summary>The snapshot is still being captured, or failed; only a ready snapshot can be read or used (409).</summary>
+        SnapshotNotReady,
+
+        /// <summary>The container already keeps <c>Snapshots.MaxPerContainer</c> snapshots; delete one first (409).</summary>
+        SnapshotLimitReached,
+
+        /// <summary>Snapshots are turned off on this node (<c>Snapshots.Enabled</c> false) (409).</summary>
+        SnapshotsDisabled,
+
+        /// <summary>A clone is still copying from the snapshot, so it cannot be deleted yet (409).</summary>
+        CloneInProgress
     }
 }

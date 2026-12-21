@@ -66,6 +66,20 @@ import {
   retentionToWire,
   toBackup,
   toContainer,
+  cloneCreateToWire,
+  snapshotCreateToWire,
+  snapshotQueryToString,
+  snapshotRestoreToWire,
+  snapshotRollbackToWire,
+  snapshotScheduleToWire,
+  toCloneRecord,
+  toContainerLineage,
+  toContainerSnapshotSpace,
+  toSnapshot,
+  toSnapshotObjectRecord,
+  toSnapshotRestoreResult,
+  toSnapshotRollbackResult,
+  toSnapshotSchedule,
   toObjectVersionPage,
   toRetention,
   toVersionRestoreResult,
@@ -96,6 +110,22 @@ import type {
   BackupCreateRequest,
   BackupRestoreRequest,
   BackupRestoreResult,
+  CloneCreateRequest,
+  CloneRecord,
+  ContainerLineage,
+  ContainerSnapshotSpace,
+  Snapshot,
+  SnapshotCreateRequest,
+  SnapshotListRequest,
+  SnapshotObjectListRequest,
+  SnapshotObjectRecord,
+  SnapshotRestoreRequest,
+  SnapshotRestoreResult,
+  SnapshotRollbackRequest,
+  SnapshotRollbackResult,
+  SnapshotSchedule,
+  SnapshotScheduleListRequest,
+  SnapshotScheduleRequest,
   ClusterSettings,
   Container,
   CreateContainerOptions,
@@ -246,6 +276,22 @@ async function payloadBytes(payload: ObjectPayload): Promise<Uint8Array> {
   if (payload instanceof Uint8Array) return payload;
   if (payload instanceof ArrayBuffer) return new Uint8Array(payload);
   return new Uint8Array(await new Response(payload as BodyInit).arrayBuffer());
+}
+
+function containerPath(container: string): string {
+  return `/v1.0/containers/${encodeURIComponent(container)}`;
+}
+
+function snapshotsPath(container: string): string {
+  return `${containerPath(container)}/snapshots`;
+}
+
+function snapshotPath(container: string, snapshot: string): string {
+  return `${snapshotsPath(container)}/${encodeURIComponent(snapshot)}`;
+}
+
+function schedulePath(container: string, schedule: string): string {
+  return `${containerPath(container)}/snapshot-schedules/${encodeURIComponent(schedule)}`;
 }
 
 function versionQuery(versionId?: string | null): string {
@@ -553,7 +599,11 @@ export class PepperXClient extends PepperXStorageClient {
       };
     }
     await this.throwIfError(response);
+    return this.readResultOf(response);
+  }
 
+  /** The result of a successful object read, from its payload and headers. */
+  private async readResultOf(response: Response): Promise<ObjectReadResult> {
     return {
       data: new Uint8Array(await response.arrayBuffer()),
       contentType: response.headers.get('content-type'),
@@ -925,6 +975,192 @@ export class PepperXClient extends PepperXStorageClient {
     });
     await this.throwIfError(response);
     return toRestoreResult(await response.json());
+  }
+
+  // ----------------------------------------------------------------- snapshots
+
+  /**
+   * Take a snapshot of a container (`POST /v1.0/containers/{container}/snapshots`): a read-only view of it at one
+   * instant that copies no payload. Resolves once the snapshot is ready.
+   * @throws {PepperXError} `SnapshotLimitReached`, `SnapshotsDisabled`, or `Conflict` (name taken, or writers did not
+   * finish within `Snapshots.MaxCaptureStallMs`) with 409; `NotSupportedInMode` without a metadata database.
+   */
+  async createSnapshot(container: string, request: SnapshotCreateRequest = {}): Promise<Snapshot> {
+    return toSnapshot((await this.snapshotSend('POST', snapshotsPath(container), snapshotCreateToWire(request)))!);
+  }
+
+  /** List a container's snapshots, newest first, including those of a deleted container that had the name. */
+  async listSnapshots(container: string, request: SnapshotListRequest = {}): Promise<EnumerationResult<Snapshot>> {
+    return toPage((await this.snapshotSend('GET', `${snapshotsPath(container)}?${snapshotQueryToString(request)}`))!, toSnapshot);
+  }
+
+  /** List every container's snapshots, newest first (`GET /v1.0/snapshots`), or only those of `containers`. */
+  async listAllSnapshots(request: SnapshotListRequest = {}, containers?: string[]): Promise<EnumerationResult<Snapshot>> {
+    return toPage((await this.snapshotSend('GET', `/v1.0/snapshots?${snapshotQueryToString(request, containers)}`))!, toSnapshot);
+  }
+
+  /** Read a snapshot by name or identifier, or resolve null when it does not exist. */
+  async readSnapshot(container: string, snapshot: string): Promise<Snapshot | null> {
+    const result = await this.snapshotSend('GET', snapshotPath(container, snapshot), undefined, true);
+    return result && toSnapshot(result);
+  }
+
+  /** Read a snapshot by identifier (`GET /v1.0/snapshots/{id}`), or resolve null when it does not exist. */
+  async readSnapshotById(id: string): Promise<Snapshot | null> {
+    const result = await this.snapshotSend('GET', `/v1.0/snapshots/${encodeURIComponent(id)}`, undefined, true);
+    return result && toSnapshot(result);
+  }
+
+  /**
+   * Delete a snapshot by name or identifier; payloads only it held are reclaimed. Resolves false when it did not exist.
+   * @throws {PepperXError} `CloneInProgress` (409) while a clone copies from it.
+   */
+  async deleteSnapshot(container: string, snapshot: string): Promise<boolean> {
+    return (await this.snapshotSend('DELETE', snapshotPath(container, snapshot), undefined, true)) !== null;
+  }
+
+  /** Delete a snapshot by identifier (`DELETE /v1.0/snapshots/{id}`). Resolves false when it did not exist. */
+  async deleteSnapshotById(id: string): Promise<boolean> {
+    return (await this.snapshotSend('DELETE', `/v1.0/snapshots/${encodeURIComponent(id)}`, undefined, true)) !== null;
+  }
+
+  /**
+   * List the objects a snapshot holds, in key order, as records without payload. Objects whose absolute expiry has
+   * passed are left out.
+   */
+  async listSnapshotObjects(
+    container: string,
+    snapshot: string,
+    request: SnapshotObjectListRequest = {},
+  ): Promise<EnumerationResult<SnapshotObjectRecord>> {
+    const path = `${snapshotPath(container, snapshot)}/objects?${snapshotQueryToString(request)}`;
+    return toPage((await this.snapshotSend('GET', path))!, toSnapshotObjectRecord);
+  }
+
+  /**
+   * Read an object as a snapshot holds it, or resolve null when the snapshot does not hold the key. A string returns
+   * its bytes; a structured value its JSON envelope. With `versionId`, that version.
+   * @throws {MethodNotAllowedError} When `versionId` names a delete marker.
+   */
+  async readSnapshotObject(
+    container: string,
+    snapshot: string,
+    key: ObjectKey,
+    versionId?: string | null,
+  ): Promise<ObjectReadResult | null> {
+    const response = await this.send('GET', `${snapshotPath(container, snapshot)}/object?${keyToQuery(key)}` + versionQuery(versionId));
+    if (response.status === 404) return null;
+    await this.throwIfError(response);
+    return this.readResultOf(response);
+  }
+
+  /** Read the record of an object in a snapshot (no payload), or resolve null when it does not hold the key. */
+  async readSnapshotObjectMetadata(
+    container: string,
+    snapshot: string,
+    key: ObjectKey,
+    versionId?: string | null,
+  ): Promise<SnapshotObjectRecord | null> {
+    const path = `${snapshotPath(container, snapshot)}/object/metadata?${keyToQuery(key)}` + versionQuery(versionId);
+    const result = await this.snapshotSend('GET', path, undefined, true);
+    return result && toSnapshotObjectRecord(result);
+  }
+
+  /**
+   * Make a container match a snapshot: keys it holds get its value, keys it does not hold are deleted. With
+   * `preserveCurrent` (the default) a safety snapshot is taken first, so the rollback can be undone.
+   */
+  async rollbackSnapshot(
+    container: string,
+    snapshot: string,
+    request: SnapshotRollbackRequest = {},
+  ): Promise<SnapshotRollbackResult> {
+    const result = await this.snapshotSend('POST', `${snapshotPath(container, snapshot)}/rollback`, snapshotRollbackToWire(request));
+    return toSnapshotRollbackResult(result!);
+  }
+
+  /**
+   * Restore some or all of a snapshot's current objects: `keys` (at most 1000) or `prefix`, or everything; into the
+   * container or into `targetContainer` (created when missing).
+   */
+  async restoreSnapshot(
+    container: string,
+    snapshot: string,
+    request: SnapshotRestoreRequest = {},
+  ): Promise<SnapshotRestoreResult> {
+    const result = await this.snapshotSend('POST', `${snapshotPath(container, snapshot)}/restore`, snapshotRestoreToWire(request));
+    return toSnapshotRestoreResult(result!);
+  }
+
+  /**
+   * Create a new container as an independent full copy of a snapshot. Resolves at once with the clone `Copying`, or
+   * with `wait` once the copy finishes; read its progress with {@link readClone}.
+   */
+  async cloneSnapshot(container: string, snapshot: string, request: CloneCreateRequest): Promise<CloneRecord> {
+    return toCloneRecord((await this.snapshotSend('POST', `${snapshotPath(container, snapshot)}/clone`, cloneCreateToWire(request)))!);
+  }
+
+  /**
+   * Create a new container as an independent full copy of a container now. An implicit snapshot fixes the instant and
+   * is deleted when the copy finishes, unless `keepSnapshot`.
+   */
+  async cloneContainer(container: string, request: CloneCreateRequest): Promise<CloneRecord> {
+    return toCloneRecord((await this.snapshotSend('POST', `${containerPath(container)}/clone`, cloneCreateToWire(request)))!);
+  }
+
+  /** Read the clone record of a container made by a clone, or resolve null when it is missing or not a clone. */
+  async readClone(container: string): Promise<CloneRecord | null> {
+    const result = await this.snapshotSend('GET', `${containerPath(container)}/clone`, undefined, true);
+    return result && toCloneRecord(result);
+  }
+
+  /** Read how a container's space divides between live data and its snapshots, or null when it does not exist. */
+  async readSnapshotSpace(container: string): Promise<ContainerSnapshotSpace | null> {
+    const result = await this.snapshotSend('GET', `${containerPath(container)}/snapshot-space`, undefined, true);
+    return result && toContainerSnapshotSpace(result);
+  }
+
+  /** Read what a container was cloned from and the clones made from it, or null when it does not exist. */
+  async readLineage(container: string): Promise<ContainerLineage | null> {
+    const result = await this.snapshotSend('GET', `${containerPath(container)}/lineage`, undefined, true);
+    return result && toContainerLineage(result);
+  }
+
+  /** List a container's snapshot schedules by name. */
+  async listSnapshotSchedules(
+    container: string,
+    request: SnapshotScheduleListRequest = {},
+  ): Promise<EnumerationResult<SnapshotSchedule>> {
+    const path = `${containerPath(container)}/snapshot-schedules?${snapshotQueryToString(request)}`;
+    return toPage((await this.snapshotSend('GET', path))!, toSnapshotSchedule);
+  }
+
+  /** Create or replace a snapshot schedule. */
+  async putSnapshotSchedule(container: string, schedule: string, request: SnapshotScheduleRequest): Promise<SnapshotSchedule> {
+    return toSnapshotSchedule((await this.snapshotSend('PUT', schedulePath(container, schedule), snapshotScheduleToWire(request)))!);
+  }
+
+  /** Read a snapshot schedule by name or identifier, with its next and last run, or null when it does not exist. */
+  async readSnapshotSchedule(container: string, schedule: string): Promise<SnapshotSchedule | null> {
+    const result = await this.snapshotSend('GET', schedulePath(container, schedule), undefined, true);
+    return result && toSnapshotSchedule(result);
+  }
+
+  /** Delete a snapshot schedule; the snapshots it took stay. Resolves false when it did not exist. */
+  async deleteSnapshotSchedule(container: string, schedule: string): Promise<boolean> {
+    return (await this.snapshotSend('DELETE', schedulePath(container, schedule), undefined, true)) !== null;
+  }
+
+  private async snapshotSend(
+    method: string,
+    path: string,
+    json?: unknown,
+    nullWhenMissing = false,
+  ): Promise<Record<string, any> | null> {
+    const response = await this.send(method, path, json === undefined ? {} : { json });
+    if (nullWhenMissing && response.status === 404) return null;
+    await this.throwIfError(response);
+    return response.status === 204 ? {} : await response.json();
   }
 
   // ---------------------------------------------------------------------- admin

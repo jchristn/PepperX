@@ -140,6 +140,21 @@ async function backups(client, mode) {
   }
 }
 
+async function snapshots(client, mode) {
+  step('Snapshots and clones');
+  try {
+    const snap = await client.createSnapshot(container, { name: 'walkthrough' });
+    detail(`snapshot ${snap.id}: ${snap.state}, ${snap.objectCount} objects as of ${snap.asOfUtc?.toISOString()}`);
+    const clone = await client.cloneSnapshot(container, snap.name, { name: `${container}c`, wait: true });
+    detail(`clone ${clone.containerName}: ${clone.state}, ${clone.copiedObjects} objects copied`);
+    await client.deleteContainer(`${container}c`, true);
+    await client.deleteSnapshot(container, snap.name);
+  } catch (error) {
+    if (!(error instanceof NotSupportedInModeError)) throw error;
+    detail(`skipped in ${mode} mode: ${error.message}`);
+  }
+}
+
 async function websocket() {
   step('The same surface over WebSockets');
   const ws = new PepperXWebsocketClient(WS_URL, { WebSocketImpl: WebSocket });
@@ -200,6 +215,7 @@ async function main() {
       await envelopes(client);
       await binaryKeys(client);
       await backups(client, mode);
+      await snapshots(client, mode);
       await websocket();
     } finally {
       await client.deleteContainer(container, true);

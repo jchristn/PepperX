@@ -19,6 +19,10 @@ namespace PepperX.Sdk.Models
         /// Memory mode. Null when talking to a server older than v0.2.0.</summary>
         public BackupStatistics? Backups { get; set; } = null;
 
+        /// <summary>Container snapshot and clone counters. <see cref="ContainerSnapshotStatistics.Applicable"/> is false
+        /// in Memory mode. Null when talking to a server older than v0.6.0.</summary>
+        public ContainerSnapshotStatistics? ContainerSnapshots { get; set; } = null;
+
         /// <summary>Keys by value type name across the node, for example <c>Hash</c>.</summary>
         public Dictionary<string, long> KeysByType
         {
