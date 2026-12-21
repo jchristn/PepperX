@@ -490,7 +490,19 @@ rebuilding the database, never affects the other. `CloneCreated` is published wh
 
 ## Search indexes in clones
 
-<!-- SN10: filled in when search definitions ship -->
+A snapshot keeps the container's search catalog: each index's `FT.CREATE` arguments and every `FT.ALTER` since, its
+aliases and synonym groups, and the container's dictionaries. It is read just before the objects are captured, so an
+index created, altered, or dropped in that moment may be missed.
+
+A clone (of a snapshot or of live data) recreates the catalog after its objects are copied, and a restore does the same
+into a `TargetContainer` it creates. The definitions are replayed as ordinary `FT.CREATE`, `FT.ALTER`, `FT.SYNUPDATE`,
+`FT.ALIASADD`, and `FT.DICTADD` commands, so each index is built from the clone's objects; a clone is `Ready` only once
+that is done. `SKIPINITIALSCAN` is dropped on replay, so the clone's index covers every matching object. A definition
+that cannot be recreated is skipped: a restore lists it in `Warnings`, a clone in the node log.
+
+Rollback, and restore into an existing container, leave the container's own definitions alone; its indexes follow the
+restored objects. Vector sets need nothing: a clone's sets build their graphs on the first `VSIM`. Snapshots taken before
+0.6.0 have no catalog. See also [SEARCH.md](SEARCH.md#snapshots-clones-and-restores).
 
 ---
 
@@ -521,11 +533,10 @@ fails records `LastError` on the schedule (`GET .../snapshot-schedules/{name}`),
 cron time. Runs missed while no controller was running are taken as one run, at the next maintenance pass. Deleting a schedule leaves the snapshots it took.
 
 **Who runs them.** Schedules, keep rules, and expiry run in the janitor's snapshot maintenance, every
-`Cluster.JanitorIntervalSeconds`, on every Durable controller. Each due run is claimed in PostgreSQL, so exactly one
-controller takes it. The same pass marks `Failed` the captures and clone copies whose controller stopped (after
+`Cluster.JanitorIntervalSeconds`, on every controller. In Durable mode each due run is claimed in PostgreSQL, so exactly
+one controller takes it. The same pass marks `Failed` the captures and clone copies whose controller stopped (after
 `Snapshots.StaleJobSeconds`, default 900) and refreshes `ExclusiveBytes`. With `Snapshots.Enabled` false, schedules do
-not run, but expiry still does. The janitor does not run snapshot maintenance in Memory mode
-([below](#memory-mode)).
+not run, but expiry still does.
 
 **Deleting** a snapshot removes its entries and manifest; the reclaimer then destroys the extents that nothing else holds.
 
@@ -542,7 +553,7 @@ not run, but expiry still does. The janitor does not run snapshot maintenance in
 | Container names in a node-wide list filter | 1000 |
 | Warnings in a rollback or restore result | 100 |
 
-The settings live in the `Snapshots` section of the settings file. All but `StaleJobSeconds` can be changed on a running
+The settings live in the `Snapshots` section of the settings file. Each can be changed on a running
 controller through `PUT /v1.0/admin/settings` ([REST_API.md](REST_API.md#put-v10adminsettings)) and overridden with an
 environment variable; a value outside its range is clamped to it.
 
@@ -554,7 +565,7 @@ environment variable; a value outside its range is clamped to it.
 | `Snapshots.CaptureAttempts` | 3 | 1 to 10 | `SnapshotsCaptureAttempts` | `PEPPERX_SNAPSHOTS_CAPTURE_ATTEMPTS` |
 | `Snapshots.CloneCopyBatchSize` | 500 | 10 to 10,000 | `SnapshotsCloneCopyBatchSize` | `PEPPERX_SNAPSHOTS_CLONE_COPY_BATCH_SIZE` |
 | `Snapshots.ExclusiveBytesIntervalSeconds` | 3600 | 60 to 86,400 | `SnapshotsExclusiveBytesIntervalSeconds` | `PEPPERX_SNAPSHOTS_EXCLUSIVE_BYTES_INTERVAL_SECONDS` |
-| `Snapshots.StaleJobSeconds` | 900 | 60 to 86,400 | Settings file only | None |
+| `Snapshots.StaleJobSeconds` | 900 | 60 to 86,400 | `SnapshotsStaleJobSeconds` | `PEPPERX_SNAPSHOTS_STALE_JOB_SECONDS` |
 
 `Snapshots.Enabled` false refuses new snapshots, clones, rollbacks, and restores with `409 SnapshotsDisabled` and stops
 schedules. Existing snapshots can still be listed, read, and deleted on every protocol. `CloneCopyBatchSize` also sets the
@@ -606,11 +617,8 @@ Snapshots and clones work in Memory mode, with these differences.
   statistics is every byte the snapshots hold.
 - **Rollback, restore, and clones** write through the ordinary write paths and the data-type engine, so indexes, events,
   and accounting stay right. A versioned clone replays history as ordinary writes, so its versions get new version IDs.
-- **No maintenance.** The janitor runs snapshot maintenance only on a controller that keeps extent references, which a
-  Memory controller does not. On a Memory controller, schedules can be created and read but do not take snapshots,
-  snapshot expiry (`RetentionDays`, `ExpiresUtc`) does not delete anything, keep rules are not applied,
-  `ExclusiveBytes` stays `null`, and the snapshot count and exclusive-bytes gauges are not updated. Delete snapshots
-  yourself.
+- **Maintenance** runs as in Durable mode: schedules take snapshots, keep rules and expiry delete them, and the gauges
+  update, every `Cluster.JanitorIntervalSeconds`.
 - **Lost on restart.** Snapshots, schedules, and clone records are held in process memory, like everything else, and
   have no manifest. A Memory controller has no peers, so the [upgrade check](#upgrading) does not apply.
 

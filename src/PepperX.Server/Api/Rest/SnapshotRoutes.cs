@@ -124,7 +124,7 @@ namespace PepperX.Server.Api.Rest
         public void Register(Webserver server)
         {
             if (server == null) throw new ArgumentNullException(nameof(server));
-            const string modeNote = "Durable mode keeps snapshots in PostgreSQL; a node without one answers 409 NotSupportedInMode.";
+            const string modeNote = "Durable mode keeps snapshots in PostgreSQL by reference; Memory mode copies values into memory, charged against Storage.Memory.MaxMemoryBytes (507 when they do not fit), and loses them on restart.";
 
             server.Post<SnapshotCreateRequest>("/v1.0/containers/{container}/snapshots", CreateAsync, openApi => openApi
                 .WithTag(Tag).WithDescription("Take a snapshot: a read-only view of the container at one instant, holding every object, noncurrent version, and delete marker by reference (no payload is copied). Writers to the container wait at most Snapshots.MaxCaptureStallMs while the instant is fixed. Returns once the snapshot is ready. " + modeNote)

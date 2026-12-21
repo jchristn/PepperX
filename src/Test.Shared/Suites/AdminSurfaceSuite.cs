@@ -362,9 +362,9 @@ namespace Test.Shared.Suites
                     await using (RestTestServer server = await StartAsync(null, ct))
                     {
                         JsonElement after = await SendJsonAsync(server, HttpMethod.Put, "/v1.0/admin/settings",
-                            "{\"SnapshotsMaxPerContainer\":2,\"SnapshotsMaxCaptureStallMs\":500,\"SnapshotsCaptureAttempts\":4,\"SnapshotsCloneCopyBatchSize\":50,\"SnapshotsExclusiveBytesIntervalSeconds\":120}", 200, ct);
+                            "{\"SnapshotsMaxPerContainer\":2,\"SnapshotsMaxCaptureStallMs\":500,\"SnapshotsCaptureAttempts\":4,\"SnapshotsCloneCopyBatchSize\":50,\"SnapshotsExclusiveBytesIntervalSeconds\":120,\"SnapshotsStaleJobSeconds\":600}", 200, ct);
                         List<string> live = Names(after.GetProperty("AppliedLive"));
-                        foreach (string name in new string[] { "MaxPerContainer", "MaxCaptureStallMs", "CaptureAttempts", "CloneCopyBatchSize", "ExclusiveBytesIntervalSeconds" })
+                        foreach (string name in new string[] { "MaxPerContainer", "MaxCaptureStallMs", "CaptureAttempts", "CloneCopyBatchSize", "ExclusiveBytesIntervalSeconds", "StaleJobSeconds" })
                             Check.True(live.Contains("Snapshots." + name), name + " is live");
                         JsonElement block = (await GetJsonAsync(server, "/v1.0/admin/settings", 200, ct)).GetProperty("Snapshots");
                         Check.Equal(2, block.GetProperty("MaxPerContainer").GetInt32(), "per container");
@@ -393,7 +393,8 @@ namespace Test.Shared.Suites
                             ("SnapshotsMaxCaptureStallMs", "9"),
                             ("SnapshotsCaptureAttempts", "11"),
                             ("SnapshotsCloneCopyBatchSize", "9"),
-                            ("SnapshotsExclusiveBytesIntervalSeconds", "59")
+                            ("SnapshotsExclusiveBytesIntervalSeconds", "59"),
+                            ("SnapshotsStaleJobSeconds", "59")
                         })
                         {
                             await ExpectErrorAsync(server, HttpMethod.Put, "/v1.0/admin/settings", "{\"" + field + "\":" + value + "}", 400, "BadRequest", field, ct);

@@ -224,6 +224,7 @@ namespace PepperX.Core.Settings
             settings.Snapshots.CaptureAttempts = OverrideInt("PEPPERX_SNAPSHOTS_CAPTURE_ATTEMPTS", settings.Snapshots.CaptureAttempts);
             settings.Snapshots.CloneCopyBatchSize = OverrideInt("PEPPERX_SNAPSHOTS_CLONE_COPY_BATCH_SIZE", settings.Snapshots.CloneCopyBatchSize);
             settings.Snapshots.ExclusiveBytesIntervalSeconds = OverrideInt("PEPPERX_SNAPSHOTS_EXCLUSIVE_BYTES_INTERVAL_SECONDS", settings.Snapshots.ExclusiveBytesIntervalSeconds);
+            settings.Snapshots.StaleJobSeconds = OverrideInt("PEPPERX_SNAPSHOTS_STALE_JOB_SECONDS", settings.Snapshots.StaleJobSeconds);
             settings.Storage.PendingExtentTimeoutSeconds = OverrideInt("PEPPERX_PENDING_EXTENT_TIMEOUT_SECONDS", settings.Storage.PendingExtentTimeoutSeconds);
             settings.Storage.VersionRetentionSweepIntervalSeconds = OverrideInt("PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS", settings.Storage.VersionRetentionSweepIntervalSeconds);
             settings.Storage.MaxUserMetadataBytes = OverrideInt("PEPPERX_MAX_USER_METADATA_BYTES", settings.Storage.MaxUserMetadataBytes);

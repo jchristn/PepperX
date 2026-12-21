@@ -489,8 +489,8 @@ settings are accepted and stored but ignored, and `GET /v1.0/containers/{contain
 container's gate for its whole length, shares string payloads, and deep-copies every structured value; every copied
 byte, shared payloads included, counts against `Storage.Memory.MaxMemoryBytes`, reserved all at once. A snapshot that does
 not fit is refused with `507 InsufficientStorage` and nothing is evicted to make room; deleting a snapshot gives its bytes
-back. Rollback, restore, and clones write through the ordinary write paths. Snapshot schedules and snapshot expiry do not
-run on a Memory controller, so delete snapshots you no longer need. Like everything else, snapshots are lost when the
+back. Rollback, restore, and clones write through the ordinary write paths. Snapshot schedules, keep rules, and expiry run
+as in Durable mode. Like everything else, snapshots are lost when the
 process stops.
 
 ---

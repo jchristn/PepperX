@@ -824,6 +824,10 @@ Log:
   section lists cache and retention); `Snapshots.StaleJobSeconds` exists (default 900) but has no environment variable
   or `PUT /v1.0/admin/settings` field; the OpenAPI note on `POST .../snapshots` still says a node without PostgreSQL
   answers `409 NotSupportedInMode`.
+- 2026-12-20: Fixed from the docs review: the janitor now runs snapshot maintenance in Memory mode too (it ran only
+  inside the extent-reference pass, which Memory mode skips), covered by T-MSN-07; `Snapshots.StaleJobSeconds` has an
+  environment variable and a live settings field; the OpenAPI mode note no longer says Memory mode refuses snapshots;
+  the SN10 section of SNAPSHOTS.md is filled in.
 
 ### SN18. UX design pass
 

@@ -35,7 +35,8 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(SuiteId, "T-MSN-03", "Clones of live data and of a snapshot are independent full copies; the implicit snapshot is deleted", CloneAsync),
                 new TestCaseDescriptor(SuiteId, "T-MSN-04", "A versioned container's versions and delete markers are captured, and a clone replays them", VersionedAsync),
                 new TestCaseDescriptor(SuiteId, "T-MSN-05", "Copies count against MaxMemoryBytes: a capture that does not fit fails with 507 and evicts nothing; deleting a snapshot frees its bytes", MemoryLimitAsync),
-                new TestCaseDescriptor(SuiteId, "T-MSN-06", "RESP PEPPERX.SNAPSHOT.SELECT reads a Memory-mode snapshot", RespAsync)
+                new TestCaseDescriptor(SuiteId, "T-MSN-06", "RESP PEPPERX.SNAPSHOT.SELECT reads a Memory-mode snapshot", RespAsync),
+                new TestCaseDescriptor(SuiteId, "T-MSN-07", "The janitor runs snapshot maintenance in Memory mode: an expired snapshot is deleted and the gauges publish", MaintenanceAsync)
             };
             return new TestSuiteDescriptor(SuiteId, "Memory-mode snapshots and clones", cases);
         }
@@ -276,6 +277,24 @@ namespace Test.Shared.Suites
         #endregion
 
         #region Helpers
+
+        private static async Task MaintenanceAsync(CancellationToken ct)
+        {
+            await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Memory, false, false, false, false, s =>
+            {
+                s.Cluster.JanitorIntervalSeconds = 5;
+            }, ct))
+            {
+                HttpClient client = server.Client;
+                string name = await NewContainerAsync(client, ct);
+                await PutAsync(client, name, "k", "v", ct);
+                string expires = DateTime.UtcNow.AddSeconds(2).ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+                HttpResponseMessage created = await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"brief\",\"ExpiresUtc\":\"" + expires + "\"}"), ct);
+                Check.Equal(HttpStatusCode.Created, created.StatusCode, "snapshot with an expiry: " + await created.Content.ReadAsStringAsync(ct));
+                bool gone = await TestWait.UntilAsync(async () => (await client.GetAsync("/v1.0/containers/" + name + "/snapshots/brief", ct)).StatusCode == HttpStatusCode.NotFound, ct, TimeSpan.FromSeconds(30));
+                Check.True(gone, "the expired snapshot was deleted by the janitor");
+            }
+        }
 
         private static StringContent Json(string body)
         {

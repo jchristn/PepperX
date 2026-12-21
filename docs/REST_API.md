@@ -2427,6 +2427,7 @@ curl -X PUT http://127.0.0.1:8000/v1.0/admin/settings \
 | `SnapshotsCaptureAttempts` | `Snapshots.CaptureAttempts` | 1 to 10 | Live |
 | `SnapshotsCloneCopyBatchSize` | `Snapshots.CloneCopyBatchSize` | 10 to 10,000 | Live |
 | `SnapshotsExclusiveBytesIntervalSeconds` | `Snapshots.ExclusiveBytesIntervalSeconds` | 60 to 86,400 | Live |
+| `SnapshotsStaleJobSeconds` | `Snapshots.StaleJobSeconds` | 60 to 86,400; a capture or clone whose node stopped is marked failed after this long | Live |
 
 A value out of range is refused with `400` naming the field, for example
 `MemoryEvictionSampleSize: 99 is out of range; use 1 to 64.` An invalid keyspace-event flag gets the

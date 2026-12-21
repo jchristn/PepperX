@@ -384,6 +384,7 @@ namespace PepperX.Core.Services
             if (u.SnapshotsCaptureAttempts.HasValue) Range("SnapshotsCaptureAttempts", u.SnapshotsCaptureAttempts.Value, 1, 10);
             if (u.SnapshotsCloneCopyBatchSize.HasValue) Range("SnapshotsCloneCopyBatchSize", u.SnapshotsCloneCopyBatchSize.Value, 10, 10000);
             if (u.SnapshotsExclusiveBytesIntervalSeconds.HasValue) Range("SnapshotsExclusiveBytesIntervalSeconds", u.SnapshotsExclusiveBytesIntervalSeconds.Value, 60, 86400);
+            if (u.SnapshotsStaleJobSeconds.HasValue) Range("SnapshotsStaleJobSeconds", u.SnapshotsStaleJobSeconds.Value, 60, 86400);
             if (u.RespMaxSubscriptionsPerConnection.HasValue) Range("RespMaxSubscriptionsPerConnection", u.RespMaxSubscriptionsPerConnection.Value, 1, 1000000);
             if (u.RespPubSubOutputBufferBytes.HasValue) Range("RespPubSubOutputBufferBytes", u.RespPubSubOutputBufferBytes.Value, _MiB, _GiB);
             if (u.RespStreamNodeMaxEntries.HasValue) Range("RespStreamNodeMaxEntries", u.RespStreamNodeMaxEntries.Value, 0, 1000000);
@@ -579,6 +580,7 @@ namespace PepperX.Core.Services
             Add(u.SnapshotsCaptureAttempts.HasValue, "Snapshots.CaptureAttempts", true, live, restart);
             Add(u.SnapshotsCloneCopyBatchSize.HasValue, "Snapshots.CloneCopyBatchSize", true, live, restart);
             Add(u.SnapshotsExclusiveBytesIntervalSeconds.HasValue, "Snapshots.ExclusiveBytesIntervalSeconds", true, live, restart);
+            Add(u.SnapshotsStaleJobSeconds.HasValue, "Snapshots.StaleJobSeconds", true, live, restart);
 
             // Between an empty list and one with entries lies a different shape of cluster, which only a start can build.
             Add(u.DistributedSeeds != null, "Storage.Distributed.Seeds", durable && u.DistributedSeeds?.Count > 0 && _RunningWithSeeds, live, restart);

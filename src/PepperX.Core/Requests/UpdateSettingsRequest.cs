@@ -381,6 +381,11 @@ namespace PepperX.Core.Requests
         public int? SnapshotsExclusiveBytesIntervalSeconds { get; set; } = null;
 
         /// <summary>
+        /// <c>Snapshots.StaleJobSeconds</c>: 60 to 86400. Live.
+        /// </summary>
+        public int? SnapshotsStaleJobSeconds { get; set; } = null;
+
+        /// <summary>
         /// <c>Storage.Distributed.Seeds</c>: host names of the separate storage nodes. Live between two lists that are not empty; otherwise at the next start.
         /// </summary>
         public List<string>? DistributedSeeds { get; set; } = null;
@@ -582,6 +587,7 @@ namespace PepperX.Core.Requests
             if (SnapshotsCaptureAttempts.HasValue) settings.Snapshots.CaptureAttempts = SnapshotsCaptureAttempts.Value;
             if (SnapshotsCloneCopyBatchSize.HasValue) settings.Snapshots.CloneCopyBatchSize = SnapshotsCloneCopyBatchSize.Value;
             if (SnapshotsExclusiveBytesIntervalSeconds.HasValue) settings.Snapshots.ExclusiveBytesIntervalSeconds = SnapshotsExclusiveBytesIntervalSeconds.Value;
+            if (SnapshotsStaleJobSeconds.HasValue) settings.Snapshots.StaleJobSeconds = SnapshotsStaleJobSeconds.Value;
 
             Settings.DistributedStorageSettings distributed = settings.Storage.Distributed;
             if (DistributedSeeds != null) distributed.Seeds = DistributedSeeds.ConvertAll(seed => seed.Trim());

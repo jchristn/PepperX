@@ -217,6 +217,18 @@ namespace PepperX.Core.Services
                         _Logging?.Warn(_Header + "extent reference pass failed: " + ex.Message);
                     }
                 }
+                else if (SnapshotMaintenance != null)
+                {
+                    // Memory mode has no extent reference pass, which runs snapshot maintenance in Durable mode.
+                    try
+                    {
+                        await SnapshotMaintenance(token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _Logging?.Warn(_Header + "snapshot maintenance failed: " + ex.Message);
+                    }
+                }
 
                 if (DateTime.UtcNow - _LastOrphanPassUtc >= _OrphanInterval)
                 {
