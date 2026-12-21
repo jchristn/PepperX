@@ -978,6 +978,42 @@ namespace Test.Shared.Suites
                 }
             });
 
+            yield return ServerCase("T-SNP-68", "No snapshot is taken while a live peer runs an older version; a dead one does not count", async ct =>
+            {
+                await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Durable, false, false, false, false, null, ct))
+                await using (IMetadataDatabaseDriver db = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(server.Settings!.Database, null, ct))
+                {
+                    string name = DbTest.NewContainerName();
+                    await server.Client.PutAsync("/v1.0/containers", Json("{\"Name\":\"" + name + "\"}"), ct);
+                    string peer = "nod_oldpeer" + Guid.NewGuid().ToString("N").Substring(0, 10);
+                    DateTime now = DateTime.UtcNow;
+                    NodeRecord dead = new NodeRecord { Id = peer, Hostname = "old", StartedUtc = now.AddHours(-2), LastHeartbeatUtc = now.AddHours(-1), CreatedUtc = now.AddHours(-2), Version = "0.5.0" };
+                    try
+                    {
+                        await db.Nodes.UpsertHeartbeatAsync(dead, ct);
+                        await Task.Delay(TimeSpan.FromSeconds(6), ct);
+                        Check.Equal(HttpStatusCode.Created, (await server.Client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"dead-peer\"}"), ct)).StatusCode, "a dead older peer does not block");
+
+                        dead.LastHeartbeatUtc = DateTime.UtcNow;
+                        await db.Nodes.UpsertHeartbeatAsync(dead, ct);
+                        await Task.Delay(TimeSpan.FromSeconds(6), ct);
+                        HttpResponseMessage refused = await server.Client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"live-peer\"}"), ct);
+                        string body = await refused.Content.ReadAsStringAsync(ct);
+                        Check.Equal(HttpStatusCode.Conflict, refused.StatusCode, "a live older peer blocks: " + body);
+                        Check.True(body.Contains(peer, StringComparison.Ordinal) && body.Contains("0.5.0", StringComparison.Ordinal), "the reason names the peer and its version: " + body);
+                        HttpResponseMessage clone = await server.Client.PostAsync("/v1.0/containers/" + name + "/clone", Json("{\"Name\":\"" + DbTest.NewContainerName() + "\"}"), ct);
+                        Check.Equal(HttpStatusCode.Conflict, clone.StatusCode, "a clone of live data needs a snapshot too");
+                    }
+                    finally
+                    {
+                        await db.Nodes.DeleteAsync(peer, CancellationToken.None);
+                        // Let every server's cached answer expire before the next case.
+                        await Task.Delay(TimeSpan.FromSeconds(6), CancellationToken.None);
+                    }
+                    Check.Equal(HttpStatusCode.Created, (await server.Client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"after\"}"), ct)).StatusCode, "taken again once the peer is gone");
+                }
+            });
+
             yield return ServerCase("T-SNP-65", "RESP: PEPPERX.SNAPSHOT.SELECT reads the snapshot with every read command, answers READONLY to writes, and NONE returns to live data", async ct =>
             {
                 RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct);

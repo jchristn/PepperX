@@ -63,6 +63,9 @@ namespace PepperX.Core.Services
         private static readonly TimeSpan _TouchInterval = TimeSpan.FromSeconds(5);
 
         private readonly IMetadataDatabaseDriver _Db;
+        private static readonly TimeSpan _PeerCheckInterval = TimeSpan.FromSeconds(5);
+        private DateTime _PeersCheckedUntil = DateTime.MinValue;
+        private string? _OlderPeer = null;
         private readonly ISnapshotMethods? _Methods;
         private readonly IExtentStorageDriver _Storage;
         private readonly PepperXSettings _AllSettings;
@@ -180,6 +183,7 @@ namespace PepperX.Core.Services
         private async Task<Snapshot> CreateCoreAsync(string containerName, SnapshotCreateRequest? request, SnapshotKindEnum kind, string? scheduleId, CancellationToken token)
         {
             ISnapshotMethods methods = Require();
+            await RequireCurrentPeersAsync(token).ConfigureAwait(false);
             request ??= new SnapshotCreateRequest();
             Container container = await _Containers.RequireAsync(containerName, token).ConfigureAwait(false);
 
@@ -1479,6 +1483,46 @@ namespace PepperX.Core.Services
                     SnapshotTelemetry.CopyEnded(clone);
                 }
             }
+        }
+
+        /// <summary>
+        /// A node from before snapshots writes through the capture fence, so no snapshot is taken while a live peer (one that
+        /// heartbeated within <c>Cluster.NodeDeadAfterSeconds</c>) runs an older version. The answer is cached briefly.
+        /// </summary>
+        private async Task RequireCurrentPeersAsync(CancellationToken token)
+        {
+            if (_IsMemory) return;
+            DateTime now = DateTime.UtcNow;
+            string? older = _OlderPeer;
+            if (now >= _PeersCheckedUntil)
+            {
+                older = null;
+                System.Version? ours = ParseVersion(Constants.ProductVersion);
+                TimeSpan alive = TimeSpan.FromSeconds(Math.Max(1, _AllSettings.Cluster.NodeDeadAfterSeconds));
+                if (ours != null)
+                {
+                    foreach (NodeRecord node in await _Db.Nodes.ListAsync(token).ConfigureAwait(false))
+                    {
+                        if (String.Equals(node.Id, _NodeId, StringComparison.Ordinal) || now - node.LastHeartbeatUtc > alive) continue;
+                        System.Version? theirs = ParseVersion(node.Version);
+                        if (theirs != null && theirs < ours)
+                        {
+                            older = "Node '" + node.Id + "' runs PepperX " + node.Version + ", older than " + Constants.ProductVersion + "; upgrade every node before taking a snapshot.";
+                            break;
+                        }
+                    }
+                }
+                _OlderPeer = older;
+                _PeersCheckedUntil = now + _PeerCheckInterval;
+            }
+            if (older != null) throw new PepperXException(ApiErrorEnum.Conflict, 409, older);
+        }
+
+        private static System.Version? ParseVersion(string? text)
+        {
+            if (String.IsNullOrWhiteSpace(text)) return null;
+            string core = text.Split('-', '+')[0].Trim();
+            return System.Version.TryParse(core, out System.Version? parsed) ? parsed : null;
         }
 
         private static async Task<T> MeasureAsync<T>(string operation, Func<Task<T>> run, Func<T, bool> succeeded)
