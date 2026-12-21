@@ -498,7 +498,8 @@ Warden serves the controller's snapshot routes on the REST data port with the sa
 names in paths, bodies, and responses are the tenant's frontend names, rewritten in both directions as on every other
 route. The resource type is `Snapshot`, scopable to one container like `Backup`; a clone also needs `Container:Create`.
 Of the built-in roles, `TenantAdmin` holds every snapshot operation through `All`, and `ContainerAdmin` holds every
-snapshot operation on its container. `Editor` and `Viewer` hold none.
+snapshot operation on its container. `Editor` and `Viewer` hold none, so they are answered `403` and the dashboard shows them
+no snapshots: to let someone read snapshots, or take them, assign a custom role with `Snapshot:Read` or `Snapshot:Create`.
 
 | Route | Request type | Needs |
 |---|---|---|

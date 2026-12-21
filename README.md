@@ -724,7 +724,7 @@ it is the only thing telling you where a destructive action will land.
 | View | What it's for |
 |---|---|
 | **Home** | Controller state at a glance: counts, keys by type, storage, traffic over time, and anything needing attention. In Memory mode, a memory gauge, hit rate, evictions, and the policy; in Durable mode, snapshot lag. |
-| **Data** | Tabs for Containers (create, tag, browse, delete; deleting a non-empty container makes you type its name), Objects (upload with labels, tags, and freeform JSON; filter by prefix, label, tag, or value type; a viewer for every data type, an envelope editor, and a command console on each key), Uploads (S3 multipart uploads in progress), Search (metadata filters across every container), Query (search indexes, a query box, and an aggregate builder), and Backups (Durable mode). Tables of deletable records offer multi-select and "Delete selected". |
+| **Data** | Tabs for Containers (create, tag, browse, snapshot, clone, delete; deleting a non-empty container makes you type its name), Objects (upload with labels, tags, and freeform JSON; filter by prefix, label, tag, or value type; a viewer for every data type, an envelope editor, and a command console on each key), Uploads (S3 multipart uploads in progress), Search (metadata filters across every container), Query (search indexes, a query box, and an aggregate builder), Backups (Durable mode), and Snapshots (every container's, deleted ones' too). A container has its own Snapshots tab (take, browse, compare with live, roll back and undo, restore, clone, and schedules) and Lineage tab. Tables of deletable records offer multi-select and "Delete selected". |
 | **Analytics** | Request history (every REST request, with full detail and success and failure filters) and traffic, latency, errors, connections, uploads, capacity, and inventory over time on every protocol, up to the last 90 days. Click a bar in a chart to narrow to that moment. Links to Grafana, Prometheus, Tempo, and Loki. |
 | **API Explorer** | Run any endpoint against the live controller. Operations come from the controller's own OpenAPI document. Container parameters are chosen from a list, and a credential (bearer token, Basic, or an API key in a header or the query string) can be attached for a gateway in front of PepperX. |
 | **Cluster** | Every controller and storage node with its state, and draining, returning, and retiring storage nodes. |
@@ -737,7 +737,7 @@ explains both modes; you can relaunch it from Settings.
 **With Warden**, the Warden dashboard (http://127.0.0.1:3000 in the Warden stack) signs in with an email and password
 (or an access key), shows only what the signed-in role may open, and has a tenant switcher for administrators. It
 adds request history, audit, and administration of tenants, users, credentials, roles, and grants, plus the proxy's
-controllers and replicas, and serves the same data, analytics, backup, and capacity views through Warden for the selected
+controllers and replicas, and serves the same data, snapshot, analytics, backup, and capacity views through Warden for the selected
 tenant. See [`dashboard/warden/`](dashboard/warden/).
 
 ---
