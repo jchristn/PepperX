@@ -351,6 +351,36 @@ namespace PepperX.Core.Requests
         public int? MaxUserMetadataBytes { get; set; } = null;
 
         /// <summary>
+        /// <c>Snapshots.Enabled</c>: whether new snapshots, clones, and rollbacks are allowed. Existing snapshots stay readable. Live.
+        /// </summary>
+        public bool? SnapshotsEnabled { get; set; } = null;
+
+        /// <summary>
+        /// <c>Snapshots.MaxPerContainer</c>: 1 to 10000. Live.
+        /// </summary>
+        public int? SnapshotsMaxPerContainer { get; set; } = null;
+
+        /// <summary>
+        /// <c>Snapshots.MaxCaptureStallMs</c>: 10 to 10000. Live.
+        /// </summary>
+        public int? SnapshotsMaxCaptureStallMs { get; set; } = null;
+
+        /// <summary>
+        /// <c>Snapshots.CaptureAttempts</c>: 1 to 10. Live.
+        /// </summary>
+        public int? SnapshotsCaptureAttempts { get; set; } = null;
+
+        /// <summary>
+        /// <c>Snapshots.CloneCopyBatchSize</c>: 10 to 10000. Live.
+        /// </summary>
+        public int? SnapshotsCloneCopyBatchSize { get; set; } = null;
+
+        /// <summary>
+        /// <c>Snapshots.ExclusiveBytesIntervalSeconds</c>: 60 to 86400. Live.
+        /// </summary>
+        public int? SnapshotsExclusiveBytesIntervalSeconds { get; set; } = null;
+
+        /// <summary>
         /// <c>Storage.Distributed.Seeds</c>: host names of the separate storage nodes. Live between two lists that are not empty; otherwise at the next start.
         /// </summary>
         public List<string>? DistributedSeeds { get; set; } = null;
@@ -546,6 +576,12 @@ namespace PepperX.Core.Requests
             if (S3VerifyChunkSignatures.HasValue) settings.S3.VerifyChunkSignatures = S3VerifyChunkSignatures.Value;
             if (S3AttestEncryptionAtRest.HasValue) settings.S3.AttestEncryptionAtRest = S3AttestEncryptionAtRest.Value;
             if (MaxUserMetadataBytes.HasValue) settings.Storage.MaxUserMetadataBytes = MaxUserMetadataBytes.Value;
+            if (SnapshotsEnabled.HasValue) settings.Snapshots.Enabled = SnapshotsEnabled.Value;
+            if (SnapshotsMaxPerContainer.HasValue) settings.Snapshots.MaxPerContainer = SnapshotsMaxPerContainer.Value;
+            if (SnapshotsMaxCaptureStallMs.HasValue) settings.Snapshots.MaxCaptureStallMs = SnapshotsMaxCaptureStallMs.Value;
+            if (SnapshotsCaptureAttempts.HasValue) settings.Snapshots.CaptureAttempts = SnapshotsCaptureAttempts.Value;
+            if (SnapshotsCloneCopyBatchSize.HasValue) settings.Snapshots.CloneCopyBatchSize = SnapshotsCloneCopyBatchSize.Value;
+            if (SnapshotsExclusiveBytesIntervalSeconds.HasValue) settings.Snapshots.ExclusiveBytesIntervalSeconds = SnapshotsExclusiveBytesIntervalSeconds.Value;
 
             Settings.DistributedStorageSettings distributed = settings.Storage.Distributed;
             if (DistributedSeeds != null) distributed.Seeds = DistributedSeeds.ConvertAll(seed => seed.Trim());

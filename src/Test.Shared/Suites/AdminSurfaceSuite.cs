@@ -357,6 +357,50 @@ namespace Test.Shared.Suites
                     }
                 }),
 
+                Case("T-API-63", "Settings PUT changes the Snapshots settings live in both modes and refuses out-of-range values naming the field", skip, async ct =>
+                {
+                    await using (RestTestServer server = await StartAsync(null, ct))
+                    {
+                        JsonElement after = await SendJsonAsync(server, HttpMethod.Put, "/v1.0/admin/settings",
+                            "{\"SnapshotsMaxPerContainer\":2,\"SnapshotsMaxCaptureStallMs\":500,\"SnapshotsCaptureAttempts\":4,\"SnapshotsCloneCopyBatchSize\":50,\"SnapshotsExclusiveBytesIntervalSeconds\":120}", 200, ct);
+                        List<string> live = Names(after.GetProperty("AppliedLive"));
+                        foreach (string name in new string[] { "MaxPerContainer", "MaxCaptureStallMs", "CaptureAttempts", "CloneCopyBatchSize", "ExclusiveBytesIntervalSeconds" })
+                            Check.True(live.Contains("Snapshots." + name), name + " is live");
+                        JsonElement block = (await GetJsonAsync(server, "/v1.0/admin/settings", 200, ct)).GetProperty("Snapshots");
+                        Check.Equal(2, block.GetProperty("MaxPerContainer").GetInt32(), "per container");
+                        Check.Equal(500, block.GetProperty("MaxCaptureStallMs").GetInt32(), "stall");
+                        Check.Equal(4, block.GetProperty("CaptureAttempts").GetInt32(), "attempts");
+                        Check.Equal(50, block.GetProperty("CloneCopyBatchSize").GetInt32(), "batch");
+                        Check.Equal(120, block.GetProperty("ExclusiveBytesIntervalSeconds").GetInt32(), "interval");
+
+                        // The cap takes effect on the next snapshot.
+                        string container = "snapcap" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                        await SendJsonAsync(server, HttpMethod.Put, "/v1.0/containers", "{\"Name\":\"" + container + "\"}", 201, ct);
+                        await SendJsonAsync(server, HttpMethod.Post, "/v1.0/containers/" + container + "/snapshots", "{\"Name\":\"one\"}", 201, ct);
+                        await SendJsonAsync(server, HttpMethod.Post, "/v1.0/containers/" + container + "/snapshots", "{\"Name\":\"two\"}", 201, ct);
+                        using (HttpResponseMessage third = await server.Client.PostAsync("/v1.0/containers/" + container + "/snapshots", new StringContent("{\"Name\":\"three\"}", Encoding.UTF8, "application/json"), ct))
+                            Check.False(third.IsSuccessStatusCode, "a third snapshot is over the live cap of 2: " + (int)third.StatusCode);
+
+                        after = await SendJsonAsync(server, HttpMethod.Put, "/v1.0/admin/settings", "{\"SnapshotsEnabled\":false}", 200, ct);
+                        Check.True(Names(after.GetProperty("AppliedLive")).Contains("Snapshots.Enabled"), "Enabled is live");
+                        await ExpectErrorAsync(server, HttpMethod.Post, "/v1.0/containers/" + container + "/snapshots", "{}", 409, "SnapshotsDisabled", "Snapshots.Enabled", ct);
+                        await GetJsonAsync(server, "/v1.0/containers/" + container + "/snapshots/one", 200, ct);
+
+                        foreach ((string field, string value) in new (string, string)[]
+                        {
+                            ("SnapshotsMaxPerContainer", "0"),
+                            ("SnapshotsMaxPerContainer", "10001"),
+                            ("SnapshotsMaxCaptureStallMs", "9"),
+                            ("SnapshotsCaptureAttempts", "11"),
+                            ("SnapshotsCloneCopyBatchSize", "9"),
+                            ("SnapshotsExclusiveBytesIntervalSeconds", "59")
+                        })
+                        {
+                            await ExpectErrorAsync(server, HttpMethod.Put, "/v1.0/admin/settings", "{\"" + field + "\":" + value + "}", 400, "BadRequest", field, ct);
+                        }
+                    }
+                }),
+
                 Case("T-API-62", "Settings PUT changes distributed storage live in Durable mode, and hides the cluster key", skip, async ct =>
                 {
                     await using (RestTestServer server = await StartAsync(null, ct))

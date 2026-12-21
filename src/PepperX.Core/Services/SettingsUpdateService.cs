@@ -379,6 +379,11 @@ namespace PepperX.Core.Services
             if (u.MaxJsonDocumentBytes.HasValue) Range("MaxJsonDocumentBytes", u.MaxJsonDocumentBytes.Value, _KiB, _GiB);
             if (u.VectorExactScanThreshold.HasValue) Range("VectorExactScanThreshold", u.VectorExactScanThreshold.Value, 0, 1000000);
             if (u.RespMaxTransactionCommands.HasValue) Range("RespMaxTransactionCommands", u.RespMaxTransactionCommands.Value, 1, 1000000);
+            if (u.SnapshotsMaxPerContainer.HasValue) Range("SnapshotsMaxPerContainer", u.SnapshotsMaxPerContainer.Value, 1, 10000);
+            if (u.SnapshotsMaxCaptureStallMs.HasValue) Range("SnapshotsMaxCaptureStallMs", u.SnapshotsMaxCaptureStallMs.Value, 10, 10000);
+            if (u.SnapshotsCaptureAttempts.HasValue) Range("SnapshotsCaptureAttempts", u.SnapshotsCaptureAttempts.Value, 1, 10);
+            if (u.SnapshotsCloneCopyBatchSize.HasValue) Range("SnapshotsCloneCopyBatchSize", u.SnapshotsCloneCopyBatchSize.Value, 10, 10000);
+            if (u.SnapshotsExclusiveBytesIntervalSeconds.HasValue) Range("SnapshotsExclusiveBytesIntervalSeconds", u.SnapshotsExclusiveBytesIntervalSeconds.Value, 60, 86400);
             if (u.RespMaxSubscriptionsPerConnection.HasValue) Range("RespMaxSubscriptionsPerConnection", u.RespMaxSubscriptionsPerConnection.Value, 1, 1000000);
             if (u.RespPubSubOutputBufferBytes.HasValue) Range("RespPubSubOutputBufferBytes", u.RespPubSubOutputBufferBytes.Value, _MiB, _GiB);
             if (u.RespStreamNodeMaxEntries.HasValue) Range("RespStreamNodeMaxEntries", u.RespStreamNodeMaxEntries.Value, 0, 1000000);
@@ -566,6 +571,14 @@ namespace PepperX.Core.Services
             Add(u.S3VerifyChunkSignatures.HasValue, "S3.VerifyChunkSignatures", true, live, restart);
             Add(u.S3AttestEncryptionAtRest.HasValue, "S3.AttestEncryptionAtRest", true, live, restart);
             Add(u.MaxUserMetadataBytes.HasValue, "Storage.MaxUserMetadataBytes", true, live, restart);
+
+            // The snapshot service reads these from the shared settings on every operation.
+            Add(u.SnapshotsEnabled.HasValue, "Snapshots.Enabled", true, live, restart);
+            Add(u.SnapshotsMaxPerContainer.HasValue, "Snapshots.MaxPerContainer", true, live, restart);
+            Add(u.SnapshotsMaxCaptureStallMs.HasValue, "Snapshots.MaxCaptureStallMs", true, live, restart);
+            Add(u.SnapshotsCaptureAttempts.HasValue, "Snapshots.CaptureAttempts", true, live, restart);
+            Add(u.SnapshotsCloneCopyBatchSize.HasValue, "Snapshots.CloneCopyBatchSize", true, live, restart);
+            Add(u.SnapshotsExclusiveBytesIntervalSeconds.HasValue, "Snapshots.ExclusiveBytesIntervalSeconds", true, live, restart);
 
             // Between an empty list and one with entries lies a different shape of cluster, which only a start can build.
             Add(u.DistributedSeeds != null, "Storage.Distributed.Seeds", durable && u.DistributedSeeds?.Count > 0 && _RunningWithSeeds, live, restart);
