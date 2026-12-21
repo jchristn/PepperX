@@ -583,7 +583,7 @@ not run, but expiry still does.
 
 | Limit | Value |
 |---|---|
-| Snapshot name | 1 to 128 letters, digits, `.`, `_`, or `-`, starting with a letter or digit; unique per container and case-sensitive. A name is looked up in the current container first; a snapshot of an earlier container of the same name is found by name only when the current one has none of that name, and otherwise by its `snp_` identifier |
+| Snapshot name | 1 to 128 letters, digits, `.`, `_`, or `-`, starting with a letter or digit; unique per container and case-sensitive. A name is looked up in the current container first; a snapshot of an earlier container of the same name is found by name only when the current one has none of that name, and otherwise by its `snp_` identifier. A delete is stricter, so that repeating it never removes another snapshot: a name means the current container's only, and when there is no current container, a name that several earlier ones used is refused (`409`) |
 | Manual and scheduled snapshots per container | `Snapshots.MaxPerContainer` (`409 SnapshotLimitReached` beyond it). Implicit and safety snapshots are not counted |
 | Rollbacks, restores, clones, and rollback previews at once, on one controller in Durable mode | A quarter of `Database.MaxPoolSize` (25 by default), as each keeps a database connection. More wait for their turn |
 | Keys per restore call | 1000 (`Keys` and `KeysBase64` together) |

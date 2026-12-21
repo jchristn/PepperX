@@ -517,7 +517,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
 
             // A snapshot outlives its container: the tools that read, delete, or restore snapshots also take the name of one
             // the tenant deleted, as their REST routes do.
-            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(_Surface, tenantId, name, RestSnapshotRoutes.AllowsRetired(scope.RequestType), RestPayload.GetString(args, "snapshot"), token).ConfigureAwait(false);
+            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(_Surface, tenantId, name, scope.RequestType, RestPayload.GetString(args, "snapshot"), token).ConfigureAwait(false);
             AuthorizationDecision decision = await AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Denied(message, context, scope, decision);
             if (container == null) return NotFound(message, context, "The container does not exist.");
@@ -539,6 +539,8 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                     break;
 
                 case "pepperx_snapshot_delete":
+                    string? ambiguous = await RestSnapshotRoutes.AmbiguousDeleteAsync(_Surface, tenantId, name, scope.RequestType, RestPayload.GetString(args, "snapshot"), token).ConfigureAwait(false);
+                    if (ambiguous != null) return ToolError(message, "Conflict", ambiguous);
                     audited = "SnapshotDelete";
                     break;
 
@@ -621,7 +623,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                 context.RequestType = scope.RequestType;
             }
 
-            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(_Surface, context.TenantId!, name, RestSnapshotRoutes.AllowsRetired(scope.RequestType), snapshot, token).ConfigureAwait(false);
+            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(_Surface, context.TenantId!, name, scope.RequestType, snapshot, token).ConfigureAwait(false);
             AuthorizationDecision decision = await AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Denied(message, context, scope, decision);
             if (container == null) return NotFound(message, context, "The container does not exist.");

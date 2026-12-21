@@ -96,6 +96,11 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string ReadByContainerNameWhere = " FROM snapshots WHERE container_name = @cname AND (name = @name OR id = @name) ORDER BY id DESC LIMIT 1;";
 
         /// <summary>
+        /// Count the snapshots of one name among all containers that have or had a container name.
+        /// </summary>
+        internal const string CountByContainerName = "SELECT count(*) FROM snapshots WHERE container_name = @cname AND name = @name;";
+
+        /// <summary>
         /// The filter of a listing. Parameters <c>@cid</c>, <c>@cname</c>, <c>@cnames</c>, <c>@kind</c> (each null for any).
         /// </summary>
         internal const string ListFilter =

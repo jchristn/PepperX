@@ -859,6 +859,50 @@ namespace Test.Shared.Suites
                 }
             });
 
+            yield return Shared("T-SNP-73", "A repeated delete by name never removes another container's snapshot", async (rig, ct) =>
+            {
+                string name = "again-" + Guid.NewGuid().ToString("N").Substring(0, 10);
+                List<string> ids = new List<string>();
+                for (int i = 0; i < 3; i++)
+                {
+                    await rig.Stack.Containers.CreateAsync(new ContainerCreateRequest { Name = name }, ct);
+                    ids.Add((await rig.Snapshots.CreateAsync(name, new SnapshotCreateRequest { Name = "same" }, ct)).Id);
+                    if (i < 2) await rig.Stack.Containers.DeleteAsync(name, true, ct);
+                }
+
+                // The live container's goes; asked again, the name is not another container's.
+                Check.Equal(ids[2], (await rig.Snapshots.DeleteAsync(name, "same", ct)).Id, "the live container's");
+                string? refusal = null;
+                try
+                {
+                    await rig.Snapshots.DeleteAsync(name, "same", ct);
+                }
+                catch (SnapshotNotFoundException ex)
+                {
+                    refusal = ex.Message;
+                }
+
+                Check.True(refusal != null && refusal.Contains(ids[1], StringComparison.Ordinal), "refused, saying which ID an earlier container's has: " + refusal);
+                Check.Equal(ids[1], (await rig.Snapshots.ReadAsync(name, "same", ct)).Id, "reading still finds it");
+
+                // With no live container the name must mean one snapshot.
+                await rig.Stack.Containers.DeleteAsync(name, true, ct);
+                int status = 0;
+                try
+                {
+                    await rig.Snapshots.DeleteAsync(name, "same", ct);
+                }
+                catch (PepperXException ex)
+                {
+                    status = ex.StatusCode;
+                }
+
+                Check.Equal(409, status, "two of that name are refused");
+                await rig.Snapshots.DeleteAsync(name, ids[1], ct);
+                Check.Equal(ids[0], (await rig.Snapshots.DeleteAsync(name, "same", ct)).Id, "the only one left, by name");
+                await Check.ThrowsAsync<SnapshotNotFoundException>(() => rig.Snapshots.DeleteAsync(name, "same", ct), "none left");
+            });
+
             yield return Shared("T-SNP-72", "A snapshot can be deleted as soon as its clone is Ready, and a clone whose node stopped loses its implicit snapshot", async (rig, ct) =>
             {
                 ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);

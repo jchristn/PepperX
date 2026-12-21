@@ -59,6 +59,7 @@ const DELETED_LOOKUP_LIMIT = 1000;
 
 /** The heading of the list, which takes the focus when a row that had it is deleted. */
 const LIST_HEADING = 'warden-snapshots-list';
+const SCHEDULES_HEADING = 'warden-snapshot-schedules-list';
 
 /** How often the list is re-read while a snapshot is still being captured. */
 const POLL_MS = 2000;
@@ -184,6 +185,7 @@ function SchedulesCard({ container, permissions }) {
   const [error, setError] = useState(null);
   const [editing, setEditing] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const focusSchedules = useFocusRequest(SCHEDULES_HEADING);
   const currentToken = tokens[tokens.length - 1];
 
   const load = useCallback(async () => {
@@ -236,6 +238,7 @@ function SchedulesCard({ container, permissions }) {
       await client.deleteSnapshotSchedule(container, deleteTarget.Name);
       notify(t('warden.snapshots.scheduleDeleted', { name: deleteTarget.Name }), 'success');
       setDeleteTarget(null);
+      focusSchedules();
       await load();
     } catch (caught) {
       notify(snapshotErrorText(t, caught), 'danger');
@@ -245,6 +248,7 @@ function SchedulesCard({ container, permissions }) {
   return (
     <Card
       title={t('warden.snapshots.schedulesTitle')}
+      titleId={SCHEDULES_HEADING}
       help={t('warden.snapshots.schedulesHelp')}
       actions={
         permissions.admin ? (
@@ -499,6 +503,11 @@ export function SnapshotsView() {
 
   if (refused) return <NotSupportedState answer={refused} />;
 
+  // Without a complete list of containers nobody can say which of two containers of one name is live, so their IDs tell
+  // their snapshots apart.
+  const mixedId = (item) =>
+    !live && page?.items.some((other) => other.ContainerName === item.ContainerName && other.ContainerId !== item.ContainerId) ? <code className="muted break-all">{item.ContainerId}</code> : null;
+
   const rowActions = (item) => {
     const state = containerStateOf(item, live);
     const ready = item.State === 'Ready';
@@ -535,6 +544,7 @@ export function SnapshotsView() {
           <ContainerStateBadge state="earlier" />
         </>
       ) : null}
+      {container ? <> {mixedId(item)}</> : null}
     </>
   );
 
@@ -644,7 +654,7 @@ export function SnapshotsView() {
               defaultHidden: Boolean(container),
               render: (item) => (
                 <span>
-                  {item.ContainerName} <ContainerStateBadge state={containerStateOf(item, live)} />
+                  {item.ContainerName} <ContainerStateBadge state={containerStateOf(item, live)} /> {mixedId(item)}
                 </span>
               ),
             },
@@ -726,6 +736,7 @@ export function SnapshotsView() {
       <SnapshotDetailModal
         snapshot={detail}
         containerState={containerStateOf(detail, live)}
+        showContainerId={!live}
         permissions={permissions}
         onClose={() => setDetail(null)}
         onCompare={(snapshot) => setCompareTarget(snapshot)}
@@ -755,7 +766,15 @@ export function SnapshotsView() {
         open={Boolean(deleteTarget)}
         danger
         title={t('warden.snapshots.deleteTitle')}
-        message={deleteTarget ? t('warden.snapshots.deleteConfirm', { name: deleteTarget.Name || deleteTarget.Id, container: deleteTarget.ContainerName }) : ''}
+        message={
+          deleteTarget
+            ? t(containerStateOf(deleteTarget, live) === 'earlier' ? 'warden.snapshots.deleteConfirmEarlier' : 'warden.snapshots.deleteConfirm', {
+                name: deleteTarget.Name || deleteTarget.Id,
+                container: deleteTarget.ContainerName,
+                time: formatters.dateTime(deleteTarget.AsOfUtc || deleteTarget.CreatedUtc),
+              })
+            : ''
+        }
         detail={deleteTarget ? deletionDetail(t, formatters, [deleteTarget]) : ''}
         confirmLabel={t('common.delete')}
         onConfirm={submitDelete}

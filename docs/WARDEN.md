@@ -558,7 +558,8 @@ deletes a container, its snapshots and backups stay the tenant's:
 
 The same holds when the tenant has since made another container with that name. `GET /v1.0/containers/{name}/snapshots` lists the
 snapshots of both, told apart by `ContainerId`, and a snapshot named in a path is looked for in the live container first and then in
-the earlier ones, so use its ID when both have one of that name. A restore of an earlier container's snapshot needs a
+the earlier ones, so use its ID when both have one of that name. A delete by name is about the live container only (`404` when it has none of that name), and when the container
+is deleted, a name that several earlier ones used answers `409`: delete those by ID. A restore of an earlier container's snapshot needs a
 `TargetContainer`, which can be the new container of that name. Over RESP and S3 the name means the live container only.
 
 **Audit.** A snapshot taken (`SnapshotCreated`), a snapshot deleted (`SnapshotDeleted`), a rollback

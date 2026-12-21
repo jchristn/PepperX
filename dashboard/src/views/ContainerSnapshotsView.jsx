@@ -36,6 +36,7 @@ import {
 } from '@components/snapshots/SnapshotDialogs.jsx';
 import { CompareSnapshotModal } from '@components/snapshots/SnapshotChanges.jsx';
 import useDeleteDetail from '@components/snapshots/useDeleteDetail.js';
+import useDeleteQuestion from '@components/snapshots/useDeleteQuestion.js';
 import useSnapshotColumns from '@components/snapshots/useSnapshotColumns.jsx';
 import {
   KEEP_RULES,
@@ -53,6 +54,7 @@ const BUSY_POLL_MS = 2000;
 
 /** The heading of the list, which takes the focus when the row that had it is deleted. */
 const LIST_HEADING = 'snapshots-list';
+const SCHEDULES_HEADING = 'snapshot-schedules-list';
 
 export default function ContainerSnapshotsView() {
   const { t } = useTranslation();
@@ -146,6 +148,7 @@ export default function ContainerSnapshotsView() {
   const stateOf = (item) => containerStateOf(item, known);
   const columns = useSnapshotColumns({ linkTo: (item) => snapshotPath(container, item.Id), container, stateOf });
   const describeDelete = useDeleteDetail();
+  const askDelete = useDeleteQuestion();
   const ready = (item) => item.State === 'Ready';
   /** For the actions that need the container the snapshot was taken of. */
   const liveOnly = (item) => {
@@ -155,6 +158,7 @@ export default function ContainerSnapshotsView() {
   };
 
   const focusList = useFocusRequest(LIST_HEADING);
+  const focusSchedules = useFocusRequest(SCHEDULES_HEADING);
   const submitDelete = async () => {
     try {
       await client.deleteSnapshot(container, deleteTarget.Id);
@@ -172,6 +176,7 @@ export default function ContainerSnapshotsView() {
       await client.deleteSnapshotSchedule(container, scheduleDelete.Name);
       notify(t('snapshots.scheduleDeleted', { name: scheduleDelete.Name }), 'success');
       setScheduleDelete(null);
+      focusSchedules();
       await loadSchedules();
     } catch (caught) {
       notify(snapshotErrorText(t, caught), 'danger');
@@ -415,7 +420,7 @@ export default function ContainerSnapshotsView() {
         open={Boolean(deleteTarget)}
         danger
         title={t('snapshots.deleteTitle')}
-        message={deleteTarget ? t('snapshots.deleteConfirm', { name: deleteTarget.Name, container }) : ''}
+        message={deleteTarget ? askDelete(deleteTarget, stateOf(deleteTarget)) : ''}
         detail={deleteTarget ? describeDelete([deleteTarget]) : null}
         confirmLabel={t('common.delete')}
         onConfirm={submitDelete}
@@ -448,6 +453,7 @@ function SchedulesCard({ schedules, error, onRetry, onAdd, onEdit, onToggle, onD
   return (
     <Card
       title={t('snapshots.schedulesTitle')}
+      titleId={SCHEDULES_HEADING}
       help={t('snapshots.schedulesHelp')}
       actions={
         <button type="button" className="button-secondary" onClick={onAdd}>

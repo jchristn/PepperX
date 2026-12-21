@@ -115,6 +115,18 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public Task<long> CountByContainerNameAsync(string containerName, string name, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerName)) throw new ArgumentNullException(nameof(containerName));
+            if (String.IsNullOrEmpty(name)) throw new ArgumentNullException(nameof(name));
+            return ScalarLongAsync(SnapshotQueries.CountByContainerName, cmd =>
+            {
+                cmd.Parameters.AddWithValue("cname", containerName);
+                cmd.Parameters.AddWithValue("name", name);
+            }, token);
+        }
+
+        /// <inheritdoc />
         public async Task<EnumerationResult<Snapshot>> EnumerateAsync(string? containerId, string? containerName, IReadOnlyCollection<string>? containerNames, SnapshotKindEnum? kind, int maxResults, string? continuationToken, int skip, CancellationToken token = default)
         {
             maxResults = Math.Clamp(maxResults, 1, 1000);

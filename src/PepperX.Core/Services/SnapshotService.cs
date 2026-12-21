@@ -391,7 +391,6 @@ namespace PepperX.Core.Services
             }
 
             Snapshot? orphan = await methods.ReadByContainerNameAsync(containerName, nameOrId, token).ConfigureAwait(false);
-            if (orphan != null && (container == null || !String.Equals(orphan.ContainerId, container.Id, StringComparison.Ordinal))) return orphan;
             if (orphan != null) return orphan;
             throw new SnapshotNotFoundException(containerName, nameOrId);
         }
@@ -411,15 +410,28 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Delete a container's snapshot by name or identifier. Payloads that only it held are reclaimed.
+        /// Delete a container's snapshot by name or identifier. Payloads that only it held are reclaimed. A name means one
+        /// snapshot or none, so that a repeated delete never removes another: the live container's while there is one, and
+        /// otherwise the only one of that name among the deleted containers. Any other is deleted by its identifier.
         /// </summary>
         /// <param name="containerName">Container.</param>
         /// <param name="nameOrId">Snapshot name or identifier.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The deleted snapshot.</returns>
+        /// <exception cref="SnapshotNotFoundException">No such snapshot, or only an earlier container has one of that name.</exception>
+        /// <exception cref="PepperXException">409 <c>Conflict</c>: the container is deleted, and several had a snapshot of that name.</exception>
         public async Task<Snapshot> DeleteAsync(string containerName, string nameOrId, CancellationToken token = default)
         {
             Snapshot snapshot = await ReadAsync(containerName, nameOrId, token).ConfigureAwait(false);
+            if (!String.Equals(snapshot.Id, nameOrId, StringComparison.Ordinal))
+            {
+                Container? live = await _Db.Containers.ReadByNameAsync(containerName, token).ConfigureAwait(false);
+                if (live != null && !String.Equals(live.Id, snapshot.ContainerId, StringComparison.Ordinal))
+                    throw new SnapshotNotFoundException(containerName, nameOrId, snapshot.Id);
+                if (live == null && await RequireMethods().CountByContainerNameAsync(containerName, nameOrId, token).ConfigureAwait(false) > 1)
+                    throw new PepperXException(ApiErrorEnum.Conflict, 409, "Several deleted containers named '" + containerName + "' have a snapshot named '" + nameOrId + "'. Delete it by its identifier.");
+            }
+
             await DeleteSnapshotAsync(snapshot, false, token).ConfigureAwait(false);
             return snapshot;
         }
@@ -974,7 +986,7 @@ namespace PepperX.Core.Services
             {
                 if (source == null) throw new ContainerNotFoundException(sourceContainerName);
                 // The name does not carry the clone's: a gateway that renames containers cannot rewrite it, since it is looked up by.
-                SnapshotCreateRequest create = new SnapshotCreateRequest { Name = DefaultName("clone") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6), Description = "Taken to clone '" + sourceContainerName + "' into '" + name + "'." };
+                SnapshotCreateRequest create = new SnapshotCreateRequest { Name = DefaultName("clone") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6), Description = "Taken to clone '" + sourceContainerName + "'." };
                 snapshot = await CreateAsync(sourceContainerName, create, SnapshotKindEnum.Implicit, null, token).ConfigureAwait(false);
             }
             else

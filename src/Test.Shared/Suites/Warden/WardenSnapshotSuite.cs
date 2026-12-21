@@ -358,8 +358,26 @@ namespace Test.Shared.Suites.Warden
                 }
 
                 await CallAsync(h, HttpMethod.Delete, "/v1.0/containers/orders/snapshots/second", adminA, null, 204, ct).ConfigureAwait(false);
+
+                // A delete by name is about the live container: repeated, it leaves an earlier container's snapshot alone.
+                string againId = Text(await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots", adminA, "{\"Name\":\"first\"}", 201, ct).ConfigureAwait(false), "Id");
+                await CallAsync(h, HttpMethod.Delete, "/v1.0/containers/orders/snapshots/first", adminA, null, 204, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Delete, "/v1.0/containers/orders/snapshots/first", adminA, null, 404, ct).ConfigureAwait(false);
+                await using (WardenWsClient ws = await h.WebsocketAsync(adminA, ct).ConfigureAwait(false))
+                {
+                    string repeated = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"SnapshotDelete\",\"Container\":\"orders\",\"Snapshot\":\"first\"}", ct).ConfigureAwait(false);
+                    Check.True(repeated.Contains("\"StatusCode\":404", StringComparison.Ordinal), "over WebSockets too: " + repeated);
+                }
+
+                Check.Equal(firstId, Text(await CallAsync(h, HttpMethod.Get, "/v1.0/containers/orders/snapshots/first", adminA, null, 200, ct).ConfigureAwait(false), "Id"), "the earlier container's is still there");
+                Check.True(againId != firstId, "two snapshots of one name");
+
+                // Two deleted containers with a snapshot of one name: the name is refused, the ID is not.
+                string twinId = Text(await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots", adminA, "{\"Name\":\"first\"}", 201, ct).ConfigureAwait(false), "Id");
                 WardenRestReply again = await RawAsync(h, HttpMethod.Delete, "/v1.0/containers/orders?force=true", adminA, null, ct).ConfigureAwait(false);
                 Check.True(again.Status == 200 || again.Status == 204, "delete again: " + again);
+                await CallAsync(h, HttpMethod.Delete, "/v1.0/containers/orders/snapshots/first", adminA, null, 409, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Delete, "/v1.0/containers/orders/snapshots/" + twinId, adminA, null, 204, ct).ConfigureAwait(false);
 
                 // Deleting by ID forgets the owner.
                 await CallAsync(h, HttpMethod.Delete, "/v1.0/snapshots/" + safetyId, adminA, null, 204, ct).ConfigureAwait(false);

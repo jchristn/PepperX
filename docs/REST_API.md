@@ -1773,7 +1773,7 @@ the container had, and `GET /v1.0/snapshots` still lists it.
 | `POST /v1.0/containers/{container}/snapshots` | Take a snapshot. Body (all optional): `Name`, `Description`, and `RetentionDays` (0 to 36500; 0 keeps it until deleted) or `ExpiresUtc` (not both). `201` with the ready snapshot |
 | `GET /v1.0/containers/{container}/snapshots` | List the container's snapshots, newest first, including those of a deleted container that had this name. Query: `maxResults`, `continuationToken`, `skip`, `kind` |
 | `GET /v1.0/containers/{container}/snapshots/{snapshot}` | Read a snapshot by name or identifier |
-| `DELETE /v1.0/containers/{container}/snapshots/{snapshot}` | Delete a snapshot. Payloads only it held are reclaimed. `204` |
+| `DELETE /v1.0/containers/{container}/snapshots/{snapshot}` | Delete a snapshot. Payloads only it held are reclaimed. `204`. A name means the live container's snapshot; one of an earlier container of that name is deleted by its identifier (`404` by name). When the container is deleted, a name that several containers of that name used is refused with `409 Conflict` |
 | `GET /v1.0/containers/{container}/snapshots/{snapshot}/objects` | List the snapshot's objects in key order. Query: `maxResults`, `continuationToken`, `skip`, `prefix`, `includeVersions` |
 | `GET /v1.0/containers/{container}/snapshots/{snapshot}/object?key={key}` | Read an object as the snapshot holds it |
 | `HEAD /v1.0/containers/{container}/snapshots/{snapshot}/object?key={key}` | The headers that GET would send, with no body; an error is its status with no body (`404` for a missing snapshot or key, `409` for a snapshot that is not ready) |

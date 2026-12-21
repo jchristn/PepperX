@@ -156,12 +156,12 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(404, DataTypeOpenApi.Error("No such snapshot (SnapshotNotFound)")));
 
             server.Delete("/v1.0/containers/{container}/snapshots/{snapshot}", DeleteAsync, openApi => openApi
-                .WithTag(Tag).WithDescription("Delete a snapshot. Payloads only it held are reclaimed.")
+                .WithTag(Tag).WithDescription("Delete a snapshot. Payloads only it held are reclaimed. A name means the live container's snapshot; one of an earlier container of that name is deleted by its identifier.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
                 .WithResponse(204, OpenApiResponseMetadata.Create("Deleted"))
                 .WithResponse(404, DataTypeOpenApi.Error("No such snapshot (SnapshotNotFound)"))
-                .WithResponse(409, DataTypeOpenApi.Error("A clone is still copying from it (CloneInProgress)")));
+                .WithResponse(409, DataTypeOpenApi.Error("A clone is still copying from it (CloneInProgress), or the container is deleted and several of that name had a snapshot of this name (Conflict)")));
 
             server.Get("/v1.0/containers/{container}/snapshots/{snapshot}/objects", ListObjectsAsync, openApi => openApi
                 .WithTag(Tag).WithDescription("List the snapshot's objects in key order, as records (key, size, type, labels, tags, expiry, version). Objects whose absolute expiry has passed by now are left out.")

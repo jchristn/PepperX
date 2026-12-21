@@ -441,6 +441,8 @@ describe('ContainerSnapshotsView', () => {
     expect(confirm).toHaveTextContent('Delete schedule nightly?');
     fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(calls(fetchMock, 'DELETE', '/snapshot-schedules/nightly')).toHaveLength(1));
+    // UXV-32: the row that had the focus is gone.
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Schedules', level: 2 })).toHaveFocus());
   });
 
   it('deletes a snapshot after confirmation', async () => {
@@ -452,7 +454,7 @@ describe('ContainerSnapshotsView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Actions for snapshot before-migration' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent('Delete snapshot before-migration of demo?');
+    expect(dialog).toHaveTextContent(/Delete snapshot before-migration of demo, taken .+\?/);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(calls(fetchMock, 'DELETE', '/snapshots/snp_1')).toHaveLength(1));
   });
@@ -901,6 +903,14 @@ describe('snapshot UX findings', () => {
     expect(calls(fetchMock, 'DELETE', '/containers/demo-copy?force=true')).toHaveLength(1);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     // UXV-19: back where the dialog was opened.
+    expect(cloneButton).toHaveFocus();
+
+    // UXV-29: opened again after a result, the form has the focus and gives it back.
+    fireEvent.click(cloneButton);
+    const again = await screen.findByRole('dialog');
+    expect(within(again).getByLabelText('New container name')).toHaveFocus();
+    fireEvent.keyDown(again, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(cloneButton).toHaveFocus();
   });
 

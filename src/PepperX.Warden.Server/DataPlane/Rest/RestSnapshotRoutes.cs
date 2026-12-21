@@ -75,22 +75,24 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         }
 
         /// <summary>
-        /// A container of the tenant by frontend name: a live one, or else (when <paramref name="allowRetired"/>) a
+        /// A container of the tenant by frontend name: a live one, or else (when <see cref="AllowsRetired"/>) a
         /// deleted one whose snapshots or backups the tenant still owns. A name can have had several containers: with a
         /// <paramref name="snapshot"/>, the one that holds it is found, the live one first and then the newest.
+        /// A delete by name is about the live container only while there is one, so that repeating it removes nothing else.
         /// </summary>
         /// <param name="surface">Shared services.</param>
         /// <param name="tenantId">Tenant.</param>
         /// <param name="name">Frontend name.</param>
-        /// <param name="allowRetired">Whether a deleted container counts.</param>
+        /// <param name="requestType">Request type, which decides whether a deleted container counts.</param>
         /// <param name="snapshot">Name or ID of the snapshot the request is about, or null.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The container, or null.</returns>
-        public static async Task<FrontendContainer?> FindAsync(RestSurface surface, string tenantId, string name, bool allowRetired, string? snapshot, CancellationToken token)
+        public static async Task<FrontendContainer?> FindAsync(RestSurface surface, string tenantId, string name, string? requestType, string? snapshot, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(surface);
             FrontendContainer? live = await surface.Namespace.ResolveAsync(tenantId, name, token).ConfigureAwait(false);
-            if (!allowRetired || surface.Ownership == null || (live != null && String.IsNullOrEmpty(snapshot))) return live;
+            if (!AllowsRetired(requestType) || surface.Ownership == null || (live != null && String.IsNullOrEmpty(snapshot))) return live;
+            if (live != null && DeletesByName(requestType, snapshot)) return live;
             List<FrontendContainer> all = await surface.TenantContainersAsync(tenantId, token).ConfigureAwait(false);
             List<FrontendContainer> candidates = await surface.Ownership.FindAllRetiredAsync(tenantId, name, all, token).ConfigureAwait(false);
             if (live != null)
@@ -103,11 +105,50 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             if (candidates.Count == 1 || String.IsNullOrEmpty(snapshot)) return candidates[0];
             foreach (FrontendContainer candidate in candidates)
             {
-                BackendResult read = await surface.Node.SendAsync(HttpMethod.Get, "/v1.0/containers/" + Uri.EscapeDataString(candidate.BackendName) + "/snapshots/" + Uri.EscapeDataString(snapshot), null, "snapshot.read", token).ConfigureAwait(false);
-                if (read.IsSuccess) return candidate;
+                if (await HoldsAsync(surface, candidate, snapshot, token).ConfigureAwait(false)) return candidate;
             }
 
             return candidates[0];
+        }
+
+        /// <summary>
+        /// Why a delete by name is refused (409 <c>Conflict</c>): the container is deleted, and several of the tenant's
+        /// deleted containers of that name have a snapshot of that name, so a repeated delete would remove another one.
+        /// </summary>
+        /// <param name="surface">Shared services.</param>
+        /// <param name="tenantId">Tenant.</param>
+        /// <param name="name">Frontend name.</param>
+        /// <param name="requestType">Request type; anything but a delete is never refused.</param>
+        /// <param name="snapshot">Snapshot name or ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The message, or null when the delete may go on.</returns>
+        public static async Task<string?> AmbiguousDeleteAsync(RestSurface surface, string tenantId, string name, string? requestType, string? snapshot, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(surface);
+            if (surface.Ownership == null || !DeletesByName(requestType, snapshot)) return null;
+            if (await surface.Namespace.ResolveAsync(tenantId, name, token).ConfigureAwait(false) != null) return null;
+            List<FrontendContainer> all = await surface.TenantContainersAsync(tenantId, token).ConfigureAwait(false);
+            List<FrontendContainer> candidates = await surface.Ownership.FindAllRetiredAsync(tenantId, name, all, token).ConfigureAwait(false);
+            if (candidates.Count < 2) return null;
+            int holders = 0;
+            foreach (FrontendContainer candidate in candidates)
+            {
+                if (await HoldsAsync(surface, candidate, snapshot!, token).ConfigureAwait(false) && ++holders > 1)
+                    return "Several deleted containers named '" + name + "' have a snapshot named '" + snapshot + "'. Delete it by its identifier.";
+            }
+
+            return null;
+        }
+
+        private static bool DeletesByName(string? requestType, string? snapshot)
+        {
+            return requestType == "SnapshotDelete" && !String.IsNullOrEmpty(snapshot) && !snapshot.StartsWith("snp_", StringComparison.Ordinal);
+        }
+
+        private static async Task<bool> HoldsAsync(RestSurface surface, FrontendContainer container, string snapshot, CancellationToken token)
+        {
+            BackendResult read = await surface.Node.SendAsync(HttpMethod.Get, "/v1.0/containers/" + Uri.EscapeDataString(container.BackendName) + "/snapshots/" + Uri.EscapeDataString(snapshot), null, "snapshot.read", token).ConfigureAwait(false);
+            return read.IsSuccess;
         }
 
         /// <summary>
@@ -227,7 +268,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             string name = parameters["container"];
             string? snapshot;
             parameters.TryGetValue("snapshot", out snapshot);
-            FrontendContainer? container = await FindAsync(_Surface, tenantId, name, AllowsRetired(scope.RequestType), snapshot, token).ConfigureAwait(false);
+            FrontendContainer? container = await FindAsync(_Surface, tenantId, name, scope.RequestType, snapshot, token).ConfigureAwait(false);
             AuthorizationDecision decision = await _Surface.AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return _Surface.Denied(state, context, scope, decision);
             if (container == null)
@@ -273,6 +314,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                     break;
 
                 case "SnapshotDelete":
+                    string? ambiguous = await AmbiguousDeleteAsync(_Surface, tenantId, name, scope.RequestType, snapshot, token).ConfigureAwait(false);
+                    if (ambiguous != null) return _Surface.Error(state, context, 409, "Conflict", ambiguous);
                     string? id = await SnapshotIdAsync(container, snapshot, token).ConfigureAwait(false);
                     if (id != null) state.AcceptedOwnership = PendingOwnership.Forget(OwnershipKindEnum.Snapshot, container, id);
                     break;

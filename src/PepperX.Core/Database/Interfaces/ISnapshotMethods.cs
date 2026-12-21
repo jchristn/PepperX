@@ -49,6 +49,15 @@ namespace PepperX.Core.Database.Interfaces
         Task<Snapshot?> ReadByContainerNameAsync(string containerName, string nameOrId, CancellationToken token = default);
 
         /// <summary>
+        /// How many snapshots have this name among all containers that have or had this container name.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="name">Snapshot name.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The number of snapshots.</returns>
+        Task<long> CountByContainerNameAsync(string containerName, string name, CancellationToken token = default);
+
+        /// <summary>
         /// A page of snapshots, newest first.
         /// </summary>
         /// <param name="containerId">Only this container's, or null.</param>

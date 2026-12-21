@@ -127,6 +127,20 @@ namespace PepperX.Core.Database.Memory.Implementations
         }
 
         /// <inheritdoc />
+        public Task<long> CountByContainerNameAsync(string containerName, string name, CancellationToken token = default)
+        {
+            lock (_Sync)
+            {
+                long count = 0;
+                foreach (Held held in _Snapshots.Values)
+                {
+                    if (String.Equals(held.Model.ContainerName, containerName, StringComparison.Ordinal) && String.Equals(held.Model.Name, name, StringComparison.Ordinal)) count++;
+                }
+                return Task.FromResult(count);
+            }
+        }
+
+        /// <inheritdoc />
         public Task<EnumerationResult<Snapshot>> EnumerateAsync(string? containerId, string? containerName, IReadOnlyCollection<string>? containerNames, SnapshotKindEnum? kind, int maxResults, string? continuationToken, int skip, CancellationToken token = default)
         {
             maxResults = Math.Clamp(maxResults, 1, 1000);

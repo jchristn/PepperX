@@ -72,6 +72,17 @@ function FormError({ text }) {
   ) : null;
 }
 
+/**
+ * Forget what an earlier opening left behind while the new one renders. An effect would be too late: the old result
+ * would be drawn once, and its heading would take the focus.
+ */
+function useOpeningReset(opening, reset) {
+  const [seen, setSeen] = useState(opening);
+  if (seen === opening) return;
+  setSeen(opening);
+  reset();
+}
+
 /** The heading of a result. It takes the focus, because the button that had it is gone. */
 function ResultHeading({ children }) {
   const ref = useRef(null);
@@ -298,6 +309,11 @@ export function RollbackModal({ snapshot, container, onClose, onDone }) {
   const error = useFormError();
   const [result, setResult] = useState(null);
 
+  useOpeningReset(snapshot, () => {
+    setUndo(null);
+    setResult(null);
+  });
+
   const target = snapshot ? undo ?? snapshot : null;
   const changes = useSnapshotChanges(container, result ? null : target);
 
@@ -517,6 +533,7 @@ export function RestoreSnapshotModal({ snapshot, container, isDeleted = false, i
   const error = useFormError();
   const [result, setResult] = useState(null);
 
+  useOpeningReset(snapshot, () => setResult(null));
   useEffect(() => {
     if (!snapshot) return;
     setScope(initialKeys?.length ? 'keys' : 'all');
@@ -713,6 +730,7 @@ export function CloneModal({ open, container, snapshot = null, onClose, onDone }
   // Counts the openings: an answer for an earlier one is told in a toast and leaves the form alone.
   const opening = useRef(0);
 
+  useOpeningReset(open, () => setTracking(null));
   useEffect(() => {
     if (!open) return;
     // A copy followed from an earlier opening stops being followed here; until then it is followed in the background.

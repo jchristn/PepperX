@@ -48,6 +48,8 @@ snapshot or of a container now. A container can be rolled back to a snapshot, or
 - **Search indexes travel with snapshots.** A snapshot keeps the container's index definitions, aliases, synonyms, and dictionaries;
   a clone, or a restore into a container it creates, recreates them and builds each index from the copied objects. Migration 21 adds the
   column that holds them.
+- **Deleting a snapshot by name** never reaches past the live container, so repeating a delete removes nothing else. A snapshot of an earlier
+  container of the same name is deleted by its ID.
 - **Schedules** (cron in UTC) with keep rules (last, hourly, daily, weekly; 1 to 10,000 each, or left out to keep every snapshot) and expiry
   for any snapshot, as an absolute time or in days (`RetentionDays` 0 keeps it until it is deleted). `CreateOnly` refuses to replace a
   schedule, and `POST .../snapshot-schedules/{schedule}/preview` answers which snapshots the next run would delete.

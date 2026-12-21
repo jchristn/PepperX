@@ -63,9 +63,9 @@ export function SnapshotErrorBanner({ error, onRetry = null }) {
   return <ErrorBanner error={error ? { message: snapshotErrorText(t, error) } : null} onRetry={onRetry} />;
 }
 
-/** Whether the server refused a name because something has it already. */
+/** Whether the server refused a name because something has it already (Warden's own answer for a container is `ContainerExists`). */
 export function isNameTaken(error) {
-  return error?.status === 409 && error.errorType === 'Conflict';
+  return error?.status === 409 && ['Conflict', 'ContainerExists'].includes(error.errorType);
 }
 
 /**

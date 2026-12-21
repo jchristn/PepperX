@@ -687,9 +687,11 @@ describe('UX validation', () => {
 
   it('UXV-12: ties a taken name and a bad cron expression to their fields', async () => {
     const taken = refusal(409, 'Conflict', 'The name is taken.');
+    // Warden provisions the clone's container itself, and names the refusal its own way.
+    const exists = refusal(409, 'ContainerExists', 'The name is taken.');
     const client = stubClient({
       createSnapshot: vi.fn(async () => Promise.reject(taken)),
-      cloneContainer: vi.fn(async () => Promise.reject(taken)),
+      cloneContainer: vi.fn(async () => Promise.reject(exists)),
       rollbackSnapshot: vi.fn(async () => Promise.reject(taken)),
       putSnapshotSchedule: vi.fn(async () => Promise.reject(refusal(400, 'BadRequest', 'A cron expression has five fields.'))),
     });
@@ -749,6 +751,33 @@ describe('UX validation', () => {
     fireEvent.click(within(topDialog()).getByRole('button', { name: t('common.delete') }));
     expect(await screen.findByText(t('warden.snapshots.empty'))).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: t('warden.snapshots.listTitle', { container: 'media' }) })).toHaveFocus();
+  });
+
+  it('UXV-30, UXV-33: tells two snapshots of one name apart, in the list and before a delete', async () => {
+    const live = { ...READY, Id: 'snp_live', ContainerId: 'wct_1' };
+    const earlier = { ...READY, Id: 'snp_earlier', ContainerId: 'wct_0' };
+    const lists = { listAllSnapshots: vi.fn(async () => page([live, earlier])), listSnapshots: vi.fn(async () => page([live, earlier])) };
+    const denied = vi.fn(async () => Promise.reject(refusal(403, 'AuthorizationDenied')));
+    renderPage({ client: stubClient({ ...lists, enumerateContainers: denied }) }, MEDIA);
+    expect(await screen.findByText('wct_0')).toBeInTheDocument();
+    expect(screen.getByText('wct_1')).toBeInTheDocument();
+    cleanup();
+
+    renderPage({ client: stubClient(lists) }, MEDIA);
+    const row = (await screen.findByText(t('warden.snapshots.earlierBadge'))).closest('tr');
+    expect(screen.queryByText('wct_0')).not.toBeInTheDocument();
+    fireEvent.click(within(row).getByRole('button', { name: t('warden.table.actionsFor', { name: 'nightly' }) }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: t('common.delete') }));
+    expect(topDialog()).toHaveTextContent(/Delete snapshot nightly of an earlier container named media, taken .+\?/);
+  });
+
+  it('UXV-32: puts the focus on the schedules when one is deleted', async () => {
+    const client = stubClient();
+    renderPage({ client }, MEDIA);
+    await screen.findByText('hourly');
+    await chooseAction('hourly', t('common.delete'));
+    fireEvent.click(within(topDialog()).getByRole('button', { name: t('common.delete') }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: t('warden.snapshots.schedulesTitle') })).toHaveFocus());
   });
 
   it('UXV-20: keeps the focus in the dialog while a rollback runs, whatever had it', async () => {

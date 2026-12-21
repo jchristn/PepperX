@@ -22,6 +22,7 @@ import ConfirmModal from '@components/ConfirmModal.jsx';
 import { PlusIcon, RefreshIcon } from '@components/Icons.jsx';
 import { CreateSnapshotModal, SnapshotsUnavailable } from '@components/snapshots/SnapshotDialogs.jsx';
 import useDeleteDetail from '@components/snapshots/useDeleteDetail.js';
+import useDeleteQuestion from '@components/snapshots/useDeleteQuestion.js';
 import useSnapshotColumns from '@components/snapshots/useSnapshotColumns.jsx';
 import { SNAPSHOT_KINDS, containerStateOf, isSnapshotBusy, isSnapshotsUnavailable, snapshotErrorText, snapshotPath } from '@utils/snapshots.js';
 
@@ -92,6 +93,7 @@ export default function SnapshotsView() {
     stateOf: (item) => containerStateOf(item, known(item.ContainerName)),
   });
   const describeDelete = useDeleteDetail();
+  const askDelete = useDeleteQuestion();
   const refresh = () => {
     setRevision((previous) => previous + 1);
     void load();
@@ -285,7 +287,7 @@ export default function SnapshotsView() {
         open={Boolean(deleteTarget)}
         danger
         title={t('snapshots.deleteTitle')}
-        message={deleteTarget ? t('snapshots.deleteConfirm', { name: deleteTarget.Name, container: deleteTarget.ContainerName }) : ''}
+        message={deleteTarget ? askDelete(deleteTarget, containerStateOf(deleteTarget, known(deleteTarget.ContainerName))) : ''}
         detail={deleteTarget ? describeDelete([deleteTarget]) : null}
         confirmLabel={t('common.delete')}
         onConfirm={submitDelete}

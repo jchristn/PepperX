@@ -205,7 +205,7 @@ export function CreateSnapshotModal({ open, container, onClose, onCreated }) {
 }
 
 /** One snapshot: its record, and its objects by prefix and page; an object opens in `SnapshotObjectModal`. */
-export function SnapshotDetailModal({ snapshot, containerState, permissions, onClose, onCompare, onRollback, onRestore, onClone, onDelete }) {
+export function SnapshotDetailModal({ snapshot, containerState, showContainerId = false, permissions, onClose, onCompare, onRollback, onRestore, onClone, onDelete }) {
   const { t } = useTranslation();
   const formatters = useFormatters();
   const { client, notify } = useApp();
@@ -335,7 +335,7 @@ export function SnapshotDetailModal({ snapshot, containerState, permissions, onC
         </dd>
         <dt>{t('search.container')}</dt>
         <dd>
-          {record.ContainerName} <ContainerStateBadge state={containerState} />
+          {record.ContainerName} <ContainerStateBadge state={containerState} /> {showContainerId && record.ContainerId ? <code className="muted break-all">{record.ContainerId}</code> : null}
         </dd>
         <dt>{t('warden.snapshots.kindLabel')}</dt>
         <dd>

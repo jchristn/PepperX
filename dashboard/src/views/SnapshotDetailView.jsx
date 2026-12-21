@@ -36,6 +36,7 @@ import {
 } from '@components/snapshots/SnapshotDialogs.jsx';
 import { CompareSnapshotModal } from '@components/snapshots/SnapshotChanges.jsx';
 import useDeleteDetail from '@components/snapshots/useDeleteDetail.js';
+import useDeleteQuestion from '@components/snapshots/useDeleteQuestion.js';
 import { downloadName, saveObject } from '@utils/download.js';
 import { emptyKeyGate, formatKeyRef, isBinaryKey, isEmptyKey, keyId, objectKeyOf } from '@utils/keys.js';
 import { formatPageTitle } from '@utils/pageTitle.js';
@@ -126,6 +127,7 @@ export default function SnapshotDetailView() {
   const isDeleted = containerState === 'deleted';
   const noLiveKey = noLiveReasonKey(containerState);
   const describeDelete = useDeleteDetail();
+  const askDelete = useDeleteQuestion();
 
   // The URL usually has the snapshot's ID, so its name comes with the record.
   const snapshotName = snapshot?.Name;
@@ -513,7 +515,7 @@ export default function SnapshotDetailView() {
         open={deleteOpen}
         danger
         title={t('snapshots.deleteTitle')}
-        message={t('snapshots.deleteConfirm', { name: snapshot.Name, container })}
+        message={askDelete(snapshot, containerState)}
         detail={describeDelete([snapshot])}
         confirmLabel={t('common.delete')}
         onConfirm={submitDelete}

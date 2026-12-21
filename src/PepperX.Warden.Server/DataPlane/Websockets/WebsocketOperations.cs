@@ -481,7 +481,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
 
             // A snapshot outlives its container: the operations that read, delete, or restore snapshots also take the name
             // of one the tenant deleted, as their REST routes do.
-            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(Surface, tenantId, name, RestSnapshotRoutes.AllowsRetired(scope.RequestType), request.Snapshot, token).ConfigureAwait(false);
+            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(Surface, tenantId, name, scope.RequestType, request.Snapshot, token).ConfigureAwait(false);
             AuthorizationDecision decision = await Surface.AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Answer(state, Surface.Denied(state, context, scope, decision), null);
             if (container == null)
@@ -520,6 +520,8 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
 
                 case "SnapshotDelete":
                     {
+                        string? ambiguous = await RestSnapshotRoutes.AmbiguousDeleteAsync(Surface, tenantId, name, scope.RequestType, request.Snapshot, token).ConfigureAwait(false);
+                        if (ambiguous != null) return Answer(state, Surface.Error(state, context, 409, "Conflict", ambiguous), null);
                         string? id = await _Snapshots.SnapshotIdAsync(container, request.Snapshot, token).ConfigureAwait(false);
                         if (id != null) state.AcceptedOwnership = PendingOwnership.Forget(OwnershipKindEnum.Snapshot, container, id);
                         state.AcceptedAudit = RestSnapshotRoutes.AuditOf(context, "SnapshotDelete", container, request.Snapshot);
@@ -570,7 +572,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
                 context.RequestType = scope.RequestType;
             }
 
-            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(Surface, context.TenantId!, name, RestSnapshotRoutes.AllowsRetired(scope.RequestType), snapshot, token).ConfigureAwait(false);
+            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(Surface, context.TenantId!, name, scope.RequestType, snapshot, token).ConfigureAwait(false);
             AuthorizationDecision decision = await Surface.AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Answer(state, Surface.Denied(state, context, scope, decision), null);
             if (container == null)

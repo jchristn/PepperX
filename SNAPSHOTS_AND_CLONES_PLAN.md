@@ -86,10 +86,10 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | SN14 | Telemetry and Grafana | SN3 to SN7 | S | Done on branch |
 | SN15 | ~~File protocol exposure (`.snapshot`, Previous Versions)~~ | | M | Dropped (moved to `FILE_PROTOCOLS_PLAN.md`, which builds the NFS and SMB frontends) |
 | SN16 | ~~Benchmarks~~ | | M | Dropped (no long-running benchmarks; correctness is shown by targeted tests) |
-| SN17 | Documentation | all others | M | In progress |
+| SN17 | Documentation | all others | M | Done on branch |
 | SN18 | UX design pass | SN0 | M | Done on branch; the maintainer has not read it |
 | SN19 | DX design pass | SN0 | M | Done on branch |
-| SN20 | UX validation against the implementation | SN12, SN13 | M | In progress |
+| SN20 | UX validation against the implementation | SN12, SN13 | M | Done on branch |
 | SN21 | DX validation against the implementation | SN4, SN11 | M | Done on branch |
 | SN22 | Architecture document and block diagrams | SN0 | M | Done on branch |
 | SN23 | RESP and S3 compatibility documents | SN4 | S | Done on branch |
@@ -830,7 +830,7 @@ Log:
 
 ### SN17. Documentation
 
-Status: In progress · Depends on: all others · Size: M
+Status: Done on branch (2026-12-21) · Depends on: all others · Size: M
 
 - [x] SN17.1 `docs/SNAPSHOTS.md` (model, consistency, costs, retention, rebuild limits, Memory mode); updates to
       `BACKUPS.md`, `VERSIONING.md`, `README.md`, both `DOCKERHUB_README.md` files, `WARDEN.md`. (Claude, 2026-12-20)
@@ -867,6 +867,7 @@ Log:
 - 2026-12-20: SN17.2. The CHANGELOG `[0.6.0]` entry covers the DX changes. The README, both Docker Hub pages, `docker/README.md`,
   the dashboard and SDK READMEs, and the documents that name the current release say 0.6.0; the README introduces snapshots
   and clones, and the upgrade text lists 0.5.0 to 0.6.0 among the releases that change the schema.
+- 2026-12-21: The rows of the [Product checklist](#product-checklist) were looked up in the merged code and documents; each is there.
 
 ### SN18. UX design pass
 
@@ -921,10 +922,10 @@ Log:
 
 ### SN20. UX validation against the implementation
 
-Status: In progress · Depends on: SN12, SN13 · Size: M
+Status: Done on branch (2026-12-21) · Depends on: SN12, SN13 · Size: M
 
 - [x] SN20.1 Walk every journey on the running product; write `user-testing/{date}-snapshots-ux.md`.
-- [ ] SN20.2 File every Blocker and Major as a task in the item it belongs to; fix; re-run the affected journeys.
+- [x] SN20.2 File every Blocker and Major as a task in the item it belongs to; fix; re-run the affected journeys.
 
 Acceptance: a report exists, and no Blocker or Major is open.
 
@@ -934,6 +935,10 @@ Log:
   Warden: all five journeys work in both dashboards but for one Blocker (in Warden, a deleted container's snapshots were
   out of reach once its name was used again); 2 Majors, 24 Minors. Fixed except UXV-24 and UXV-26 (Minor), each with its
   reason in the report's table.
+- 2026-12-21: SN20.2. Re-run by the same reviewer: the Blocker and both Majors are fixed. One new Major (a repeated delete by
+  name removed an earlier container's snapshot too) and 5 new Minors, all fixed and covered by tests (T-SNP-73, the Warden lifecycle
+  case, and dashboard tests), not walked again. Not checked by anyone: a screen reader, Firefox, Safari, touch, and the
+  translations by native speakers.
 
 ### SN21. DX validation against the implementation
 

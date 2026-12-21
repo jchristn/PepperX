@@ -30,9 +30,26 @@ namespace PepperX.Core.Exceptions
             PlainMessage = MessageOf(containerName, snapshot, false);
         }
 
+        /// <summary>
+        /// Instantiate for a delete by name that only a snapshot of an earlier container of that name would match.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="snapshot">Snapshot name.</param>
+        /// <param name="earlierId">Identifier of the earlier container's snapshot.</param>
+        public SnapshotNotFoundException(string containerName, string snapshot, string earlierId)
+            : base(ApiErrorEnum.SnapshotNotFound, 404, EarlierMessageOf(containerName, snapshot, earlierId))
+        {
+            PlainMessage = EarlierMessageOf(containerName, snapshot, earlierId);
+        }
+
         #endregion
 
         #region Private-Methods
+
+        private static string EarlierMessageOf(string containerName, string snapshot, string earlierId)
+        {
+            return MessageOf(containerName, snapshot, false) + " An earlier container of that name has one, which is deleted only by its identifier, '" + earlierId + "'.";
+        }
 
         private static string MessageOf(string containerName, string snapshot, bool hint)
         {
