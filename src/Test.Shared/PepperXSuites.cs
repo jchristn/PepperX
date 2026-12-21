@@ -129,6 +129,8 @@ namespace Test.Shared
                     SnapshotSuite.Build(),
                     SnapshotEnumerationSuite.Build(),
                     MemorySnapshotSuite.Build(),
+                    CloneSearchSuite.Build(TestTargetEnum.Durable),
+                    CloneSearchSuite.Build(TestTargetEnum.Memory),
                     BackupRebuildSuite.Build(),
                     DatabaseContainerSuite.Build(),
                     DatabaseContainerSuite.Build(TestTargetEnum.Memory),
