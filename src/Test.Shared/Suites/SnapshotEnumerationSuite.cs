@@ -36,10 +36,12 @@ namespace Test.Shared.Suites
                 ServerCase("T-SNE-02", "Every container's snapshots page by skip and by token, filtered by container, containers, and kind", NodeSnapshotsAsync),
                 ServerCase("T-SNE-03", "A snapshot's objects page by skip and by token in key order, with prefix and with versions", SnapshotObjectsAsync),
                 ServerCase("T-SNE-04", "A container's schedules page by skip and by token in name order", SchedulesAsync),
-                ServerCase("T-SNE-05", "A page holds at most 1000 records: 1000 are returned with one remaining, and maxResults 1001 is refused", ClampAsync),
+                ServerCase("T-SNE-05", "A page holds at most 1000 records: 1000 are returned with one remaining, and maxResults 1001 is read as 1000", ClampAsync),
                 ServerCase("T-SNE-06", "A page past the end, and a collection with nothing in it, are empty and final", EmptyAsync),
-                ServerCase("T-SNE-07", "Bad maxResults, skip, kind, and object continuation tokens are refused with 400", InvalidAsync),
-                ServerCase("T-SNE-08", "OpenAPI documents every snapshot route, and every schema it names exists", OpenApiAsync)
+                ServerCase("T-SNE-07", "Bad maxResults, skip, kind, and continuation tokens are refused with 400", InvalidAsync),
+                ServerCase("T-SNE-08", "OpenAPI documents every snapshot route, and every schema it names exists", OpenApiAsync),
+                ServerCase("T-SNE-09", "POST .../enumerate returns the same pages as GET for every snapshot collection", EnumerateAgreesAsync),
+                ServerCase("T-SNE-10", "A schedule name is at most 64 characters", ScheduleNameAsync)
             });
         }
 
@@ -178,7 +180,9 @@ namespace Test.Shared.Suites
                         Check.True(!Values(full, field).Contains(Values(rest, field)[0]), "not repeated in " + path);
                         JsonElement byDefault = await GetAsync(server.Client, path, ct).ConfigureAwait(false);
                         Check.Equal(100, Values(byDefault, field).Count, "100 by default from " + path);
-                        await ExpectStatusAsync(server.Client, path + join + "maxResults=1001", 400, ct).ConfigureAwait(false);
+                        JsonElement clamped = await GetAsync(server.Client, path + join + "maxResults=1001", ct).ConfigureAwait(false);
+                        Check.Equal(1000, clamped.GetProperty("MaxResults").GetInt32(), "1001 is read as 1000 by " + path);
+                        Check.Equal(1000, Values(clamped, field).Count, "1000 records from " + path + " with maxResults 1001");
                     }
                 }
                 finally
@@ -252,12 +256,16 @@ namespace Test.Shared.Suites
             };
             foreach (string path in paths)
             {
-                foreach (string query in new string[] { "maxResults=0", "maxResults=-1", "maxResults=1001", "maxResults=ten", "skip=-1", "skip=x" })
+                foreach (string query in new string[] { "maxResults=0", "maxResults=-1", "maxResults=ten", "skip=-1", "skip=x", "continuationToken=not-a-token" })
+                {
+                    // A schedule token is a schedule name, and not-a-token is a valid one; a bad name is checked below.
+                    if (path == paths[3] && query.StartsWith("continuationToken", StringComparison.Ordinal)) continue;
                     await ExpectStatusAsync(client, path + "?" + query, 400, ct).ConfigureAwait(false);
+                }
             }
             await ExpectStatusAsync(client, paths[0] + "?kind=Weekly", 400, ct).ConfigureAwait(false);
             await ExpectStatusAsync(client, paths[1] + "?kind=Weekly", 400, ct).ConfigureAwait(false);
-            await ExpectStatusAsync(client, paths[2] + "?continuationToken=not-a-token", 400, ct).ConfigureAwait(false);
+            await ExpectStatusAsync(client, paths[3] + "?continuationToken=" + Uri.EscapeDataString("not a name!"), 400, ct).ConfigureAwait(false);
             await ExpectStatusAsync(client, paths[1] + "?containers=" + String.Join(",", Enumerable.Range(0, 1001).Select(i => "c" + i)), 400, ct).ConfigureAwait(false);
             await client.DeleteAsync(paths[0] + "/bad-paging", ct).ConfigureAwait(false);
         }
@@ -289,6 +297,10 @@ namespace Test.Shared.Suites
                     ("put", "/v1.0/containers/{container}/snapshot-schedules/{schedule}"),
                     ("get", "/v1.0/containers/{container}/snapshot-schedules/{schedule}"),
                     ("delete", "/v1.0/containers/{container}/snapshot-schedules/{schedule}"),
+                    ("post", "/v1.0/containers/{container}/snapshots/enumerate"),
+                    ("post", "/v1.0/containers/{container}/snapshots/{snapshot}/objects/enumerate"),
+                    ("post", "/v1.0/containers/{container}/snapshot-schedules/enumerate"),
+                    ("post", "/v1.0/snapshots/enumerate"),
                     ("get", "/v1.0/snapshots"),
                     ("get", "/v1.0/snapshots/{id}"),
                     ("delete", "/v1.0/snapshots/{id}")
@@ -310,6 +322,74 @@ namespace Test.Shared.Suites
                 }
                 Check.True(missing.Count == 0, "OpenAPI is missing: " + String.Join("; ", missing));
             }
+        }
+
+        private static async Task EnumerateAgreesAsync(CancellationToken ct)
+        {
+            RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct).ConfigureAwait(false);
+            HttpClient client = server.Client;
+            (string name, string id) = await NewContainerAsync(server, ct).ConfigureAwait(false);
+            for (int i = 1; i <= Rows; i++) await PutObjectAsync(client, name, "k" + i, "v" + i, ct).ConfigureAwait(false);
+            await SendAsync(client, HttpMethod.Post, "/v1.0/containers/" + name + "/snapshots", "{\"Name\":\"holder\"}", 201, ct).ConfigureAwait(false);
+            foreach (int i in new int[] { 3, 1, 2 })
+                await SendAsync(client, HttpMethod.Put, "/v1.0/containers/" + name + "/snapshot-schedules/s" + i, "{\"Cron\":\"@daily\",\"Enabled\":false}", 200, ct).ConfigureAwait(false);
+            await using (IMetadataDatabaseDriver db = await OpenDbAsync(server, ct).ConfigureAwait(false))
+            {
+                string prefix = await SeedSnapshotsAsync(db, id, name, Rows, ct).ConfigureAwait(false);
+                try
+                {
+                    foreach ((string get, string post, string body, int total, string field) in new (string, string, string, int, string)[]
+                    {
+                        ("/v1.0/containers/" + name + "/snapshots?kind=Manual", "/v1.0/containers/" + name + "/snapshots/enumerate", "\"Kind\":\"Manual\"", 5, "Id"),
+                        ("/v1.0/snapshots?containers=" + name, "/v1.0/snapshots/enumerate", "\"Containers\":[\"" + name + "\"]", Rows + 1, "Id"),
+                        ("/v1.0/snapshots?container=" + name, "/v1.0/snapshots/enumerate", "\"Container\":\"" + name + "\"", Rows + 1, "Id"),
+                        ("/v1.0/containers/" + name + "/snapshots/holder/objects", "/v1.0/containers/" + name + "/snapshots/holder/objects/enumerate", "\"Prefix\":\"k\"", Rows, "Key"),
+                        ("/v1.0/containers/" + name + "/snapshot-schedules", "/v1.0/containers/" + name + "/snapshot-schedules/enumerate", null!, 3, "Name")
+                    })
+                    {
+                        List<string> byGet = await PagesAgreeAsync(server, get, total, field, ct).ConfigureAwait(false);
+                        List<string> byPost = new List<string>();
+                        string? token = null;
+                        int skipped = 0;
+                        while (true)
+                        {
+                            string json = "{\"MaxResults\":" + PageSize + (body != null ? "," + body : "") + (token != null ? ",\"ContinuationToken\":\"" + token + "\"" : "") + "}";
+                            JsonElement page = await SendAsync(client, HttpMethod.Post, post, json, 200, ct).ConfigureAwait(false);
+                            Check.Equal((long)total, page.GetProperty("TotalRecords").GetInt64(), "total of " + post);
+                            byPost.AddRange(Values(page, field));
+                            if (page.GetProperty("EndOfResults").GetBoolean()) break;
+                            token = page.GetProperty("ContinuationToken").GetString();
+                            Check.True(++skipped < 10, "POST pages of " + post + " come to an end");
+                        }
+                        Check.Equal(String.Join(",", byGet), String.Join(",", byPost), "GET and POST agree on " + post);
+                        JsonElement skippedPage = await SendAsync(client, HttpMethod.Post, post, "{\"MaxResults\":2,\"Skip\":1" + (body != null ? "," + body : "") + "}", 200, ct).ConfigureAwait(false);
+                        Check.Equal(String.Join(",", byGet.Skip(1).Take(2)), String.Join(",", Values(skippedPage, field)), "Skip in the body of " + post);
+                        JsonElement clamped = await SendAsync(client, HttpMethod.Post, post, "{\"MaxResults\":5000" + (body != null ? "," + body : "") + "}", 200, ct).ConfigureAwait(false);
+                        Check.Equal(1000, clamped.GetProperty("MaxResults").GetInt32(), "5000 in the body of " + post + " is read as 1000");
+                        await SendAsync(client, HttpMethod.Post, post, "{\"MaxResults\":0}", 400, ct).ConfigureAwait(false);
+                        await SendAsync(client, HttpMethod.Post, post, "{\"Skip\":-1}", 400, ct).ConfigureAwait(false);
+                    }
+                    await SendAsync(client, HttpMethod.Post, "/v1.0/snapshots/enumerate", "{\"Containers\":[" + String.Join(",", Enumerable.Range(0, 1001).Select(i => "\"c" + i + "\"")) + "]}", 400, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await DeleteSeededAsync(db, prefix, ct).ConfigureAwait(false);
+                }
+            }
+            await client.DeleteAsync("/v1.0/containers/" + name + "/snapshots/holder", ct).ConfigureAwait(false);
+            for (int i = 1; i <= 3; i++) await client.DeleteAsync("/v1.0/containers/" + name + "/snapshot-schedules/s" + i, ct).ConfigureAwait(false);
+        }
+
+        private static async Task ScheduleNameAsync(CancellationToken ct)
+        {
+            RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct).ConfigureAwait(false);
+            HttpClient client = server.Client;
+            (string name, string _) = await NewContainerAsync(server, ct).ConfigureAwait(false);
+            string longest = new string('s', 64);
+            await SendAsync(client, HttpMethod.Put, "/v1.0/containers/" + name + "/snapshot-schedules/" + longest, "{\"Cron\":\"@daily\",\"Enabled\":false}", 200, ct).ConfigureAwait(false);
+            JsonElement refused = await SendAsync(client, HttpMethod.Put, "/v1.0/containers/" + name + "/snapshot-schedules/" + longest + "s", "{\"Cron\":\"@daily\",\"Enabled\":false}", 400, ct).ConfigureAwait(false);
+            Check.True(refused.ToString().Contains("at most 64", StringComparison.Ordinal), "the reason: " + refused);
+            await client.DeleteAsync("/v1.0/containers/" + name + "/snapshot-schedules/" + longest, ct).ConfigureAwait(false);
         }
 
         #endregion

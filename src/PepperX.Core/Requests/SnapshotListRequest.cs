@@ -1,5 +1,6 @@
 namespace PepperX.Core.Requests
 {
+    using System.Collections.Generic;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -10,7 +11,7 @@ namespace PepperX.Core.Requests
         #region Public-Members
 
         /// <summary>
-        /// Page size, 1 to 1000. Default 100.
+        /// Page size, at least 1; more than 1000 is read as 1000. Default 100.
         /// </summary>
         public int MaxResults { get; set; } = 100;
 
@@ -28,6 +29,16 @@ namespace PepperX.Core.Requests
         /// Only snapshots of this kind, or null for all.
         /// </summary>
         public SnapshotKindEnum? Kind { get; set; } = null;
+
+        /// <summary>
+        /// Node-wide listing (<c>POST /v1.0/snapshots/enumerate</c>) only: those of containers with this name, or null.
+        /// </summary>
+        public string? Container { get; set; } = null;
+
+        /// <summary>
+        /// Node-wide listing only: those of these container names (at most 1000), or null.
+        /// </summary>
+        public List<string>? Containers { get; set; } = null;
 
         #endregion
 

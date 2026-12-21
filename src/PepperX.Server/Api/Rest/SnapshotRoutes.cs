@@ -58,7 +58,7 @@ namespace PepperX.Server.Api.Rest
         public static void RegisterOpenApi(OpenApiSettings api)
         {
             if (api == null) throw new ArgumentNullException(nameof(api));
-            api.Tags.Add(new OpenApiTag { Name = Tag, Description = "Container snapshots, rollback, restore, clones, and snapshot schedules (Durable mode)" });
+            api.Tags.Add(new OpenApiTag { Name = Tag, Description = "Container snapshots, rollback, restore, clones, and snapshot schedules" });
             if (api.Schemas == null) api.Schemas = new Dictionary<string, OpenApiSchemaMetadata>();
             Dictionary<string, OpenApiSchemaMetadata> s = api.Schemas;
             var snapshot = new
@@ -109,6 +109,9 @@ namespace PepperX.Server.Api.Rest
             AdminOpenApi.Add(s, typeof(ContainerLineage), "A container's lineage: the clone it was made by, if any, and the clones made from it, newest first.", new { ContainerName = "orders", ClonedFrom = (object?)null, Clones = new object[] { clone } });
             AdminOpenApi.Add(s, typeof(SnapshotSchedule), "A snapshot schedule, with its next and last run.", schedule);
             AdminOpenApi.Add(s, typeof(EnumerationResult<SnapshotSchedule>), "A page of a container's snapshot schedules in name order.", null, "SnapshotScheduleList");
+            AdminOpenApi.Add(s, typeof(SnapshotListRequest), "A snapshot list query. Every field is optional; Container and Containers apply to the node-wide list only.", new { MaxResults = 100, Skip = 0, Kind = "Manual", Containers = new string[] { "orders", "invoices" } });
+            AdminOpenApi.Add(s, typeof(SnapshotObjectListRequest), "A snapshot object list query. Every field is optional.", new { MaxResults = 100, Prefix = "2026/", IncludeVersions = false });
+            AdminOpenApi.Add(s, typeof(SnapshotScheduleListRequest), "A schedule list query. Every field is optional.", new { MaxResults = 100, Skip = 0 });
             AdminOpenApi.Add(s, typeof(SnapshotScheduleRequest), "A schedule. Cron is required: five UTC fields or @hourly, @daily, @weekly, @monthly. Keep rules are optional, 0 to 10000. The path names the schedule; Name may be left out.", new { Cron = "0 2 * * *", KeepDaily = 7, Enabled = true });
         }
 
@@ -134,7 +137,7 @@ namespace PepperX.Server.Api.Rest
             server.Get("/v1.0/containers/{container}/snapshots", ListAsync, openApi => openApi
                 .WithTag(Tag).WithDescription("List the container's snapshots, newest first, including those of a deleted container that had this name.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
-                .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Maximum results (1-1000, default 100)", false))
+                .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Maximum results (default 100; more than 1000 is read as 1000)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("continuationToken", "Token from the previous page", false))
                 .WithParameter(OpenApiParameterMetadata.Query("skip", "Records to skip", false))
                 .WithParameter(OpenApiParameterMetadata.Query("kind", "Only this kind: Manual, Scheduled, Implicit, or Safety", false))
@@ -160,7 +163,7 @@ namespace PepperX.Server.Api.Rest
                 .WithTag(Tag).WithDescription("List the snapshot's objects in key order, as records (key, size, type, labels, tags, expiry, version). Objects whose absolute expiry has passed by now are left out.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
-                .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Maximum results (1-1000, default 100)", false))
+                .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Maximum results (default 100; more than 1000 is read as 1000)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("continuationToken", "Token from the previous page", false))
                 .WithParameter(OpenApiParameterMetadata.Query("skip", "Records to skip", false))
                 .WithParameter(OpenApiParameterMetadata.Query("prefix", "Only keys with this prefix", false))
@@ -252,7 +255,7 @@ namespace PepperX.Server.Api.Rest
             server.Get("/v1.0/containers/{container}/snapshot-schedules", ListSchedulesAsync, openApi => openApi
                 .WithTag(Tag).WithDescription("List the container's snapshot schedules by name.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
-                .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Maximum results (1-1000, default 100)", false))
+                .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Maximum results (default 100; more than 1000 is read as 1000)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("continuationToken", "Token from the previous page", false))
                 .WithParameter(OpenApiParameterMetadata.Query("skip", "Records to skip", false))
                 .WithResponse(200, DataTypeOpenApi.Json("Paginated schedules", "SnapshotScheduleList"))
@@ -282,9 +285,40 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(204, OpenApiResponseMetadata.Create("Deleted"))
                 .WithResponse(404, DataTypeOpenApi.Error("No such schedule (NotFound)")));
 
+            server.Post<SnapshotListRequest>("/v1.0/containers/{container}/snapshots/enumerate", EnumerateAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("List the container's snapshots as GET .../snapshots does, with the query in a JSON body: MaxResults (more than 1000 is read as 1000), ContinuationToken, Skip, Kind.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithRequestBody(AdminOpenApi.Body("SnapshotListRequest", "MaxResults, ContinuationToken, Skip, Kind (all optional)"))
+                .WithResponse(200, DataTypeOpenApi.Json("Paginated snapshots", "SnapshotList"))
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid paging or token (BadRequest)")));
+
+            server.Post<SnapshotObjectListRequest>("/v1.0/containers/{container}/snapshots/{snapshot}/objects/enumerate", EnumerateObjectsAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("List the snapshot's objects as GET .../objects does, with the query in a JSON body: MaxResults (more than 1000 is read as 1000), ContinuationToken, Skip, Prefix, IncludeVersions.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
+                .WithRequestBody(AdminOpenApi.Body("SnapshotObjectListRequest", "MaxResults, ContinuationToken, Skip, Prefix, IncludeVersions (all optional)"))
+                .WithResponse(200, DataTypeOpenApi.Json("Paginated object records", "SnapshotObjectList"))
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid paging or token (BadRequest)"))
+                .WithResponse(404, DataTypeOpenApi.Error("No such snapshot (SnapshotNotFound)"))
+                .WithResponse(409, DataTypeOpenApi.Error("The snapshot is not ready (SnapshotNotReady)")));
+
+            server.Post<SnapshotScheduleListRequest>("/v1.0/containers/{container}/snapshot-schedules/enumerate", EnumerateSchedulesAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("List the container's schedules as GET .../snapshot-schedules does, with the query in a JSON body: MaxResults (more than 1000 is read as 1000), ContinuationToken, Skip.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithRequestBody(AdminOpenApi.Body("SnapshotScheduleListRequest", "MaxResults, ContinuationToken, Skip (all optional)"))
+                .WithResponse(200, DataTypeOpenApi.Json("Paginated schedules", "SnapshotScheduleList"))
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid paging or token (BadRequest)"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)")));
+
+            server.Post<SnapshotListRequest>("/v1.0/snapshots/enumerate", EnumerateAllAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("List every container's snapshots as GET /v1.0/snapshots does, with the query in a JSON body: MaxResults (more than 1000 is read as 1000), ContinuationToken, Skip, Kind, Container, Containers (at most 1000). The form to use when the container list is too long for a URL.")
+                .WithRequestBody(AdminOpenApi.Body("SnapshotListRequest", "MaxResults, ContinuationToken, Skip, Kind, Container, Containers (all optional)"))
+                .WithResponse(200, DataTypeOpenApi.Json("Paginated snapshots", "SnapshotList"))
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid paging, kind, or token, or more than 1000 containers (BadRequest)")));
+
             server.Get("/v1.0/snapshots", ListAllAsync, openApi => openApi
                 .WithTag(Tag).WithDescription("List every container's snapshots, newest first, including those of deleted containers.")
-                .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Maximum results (1-1000, default 100)", false))
+                .WithParameter(OpenApiParameterMetadata.Query("maxResults", "Maximum results (default 100; more than 1000 is read as 1000)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("continuationToken", "Token from the previous page", false))
                 .WithParameter(OpenApiParameterMetadata.Query("skip", "Records to skip", false))
                 .WithParameter(OpenApiParameterMetadata.Query("kind", "Only this kind: Manual, Scheduled, Implicit, or Safety", false))
@@ -341,10 +375,52 @@ namespace PepperX.Server.Api.Rest
                 List<string>? names = null;
                 if (containers != null)
                 {
-                    names = new List<string>(containers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-                    if (names.Count > 1000) throw new ArgumentException("containers names at most 1000 containers.");
+                    names = ContainerNames(new List<string>(containers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
                 }
                 return await _Snapshots.ListAsync(container, list, names, request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> EnumerateAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                SnapshotListRequest list = request.GetData<SnapshotListRequest>() ?? new SnapshotListRequest();
+                list.MaxResults = ClampMaxResults(list.MaxResults);
+                CheckSkip(list.Skip);
+                return await _Snapshots.ListAsync(RouteHelpers.Container(request), list, null, request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> EnumerateAllAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                SnapshotListRequest list = request.GetData<SnapshotListRequest>() ?? new SnapshotListRequest();
+                list.MaxResults = ClampMaxResults(list.MaxResults);
+                CheckSkip(list.Skip);
+                return await _Snapshots.ListAsync(list.Container, list, ContainerNames(list.Containers), request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> EnumerateObjectsAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                SnapshotObjectListRequest list = request.GetData<SnapshotObjectListRequest>() ?? new SnapshotObjectListRequest();
+                list.MaxResults = ClampMaxResults(list.MaxResults);
+                CheckSkip(list.Skip);
+                return await _Snapshots.ListObjectsAsync(RouteHelpers.Container(request), SnapshotName(request), list, request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> EnumerateSchedulesAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                SnapshotScheduleListRequest list = request.GetData<SnapshotScheduleListRequest>() ?? new SnapshotScheduleListRequest();
+                CheckSkip(list.Skip);
+                return await _Snapshots.ListSchedulesAsync(RouteHelpers.Container(request), ClampMaxResults(list.MaxResults), list.ContinuationToken, list.Skip, request.CancellationToken).ConfigureAwait(false);
             });
         }
 
@@ -390,7 +466,7 @@ namespace PepperX.Server.Api.Rest
             {
                 SnapshotObjectListRequest list = new SnapshotObjectListRequest
                 {
-                    MaxResults = IntQuery(request, "maxResults", 100, 1, 1000),
+                    MaxResults = MaxResultsQuery(request),
                     ContinuationToken = RouteHelpers.OptionalQuery(request, "continuationToken"),
                     Skip = IntQuery(request, "skip", 0, 0, Int32.MaxValue),
                     Prefix = RouteHelpers.OptionalQuery(request, "prefix"),
@@ -536,7 +612,7 @@ namespace PepperX.Server.Api.Rest
         {
             return RouteHelpers.HandleAsync(request, async () =>
             {
-                return await _Snapshots.ListSchedulesAsync(RouteHelpers.Container(request), IntQuery(request, "maxResults", 100, 1, 1000),
+                return await _Snapshots.ListSchedulesAsync(RouteHelpers.Container(request), MaxResultsQuery(request),
                     RouteHelpers.OptionalQuery(request, "continuationToken"), IntQuery(request, "skip", 0, 0, Int32.MaxValue), request.CancellationToken).ConfigureAwait(false);
             });
         }
@@ -581,7 +657,7 @@ namespace PepperX.Server.Api.Rest
         {
             SnapshotListRequest list = new SnapshotListRequest
             {
-                MaxResults = IntQuery(request, "maxResults", 100, 1, 1000),
+                MaxResults = MaxResultsQuery(request),
                 ContinuationToken = RouteHelpers.OptionalQuery(request, "continuationToken"),
                 Skip = IntQuery(request, "skip", 0, 0, Int32.MaxValue)
             };
@@ -593,6 +669,31 @@ namespace PepperX.Server.Api.Rest
                 list.Kind = parsed;
             }
             return list;
+        }
+
+        /// <summary>
+        /// <c>maxResults</c>: at least 1, and more than 1000 is read as 1000, as the other collections do.
+        /// </summary>
+        private static int MaxResultsQuery(ApiRequest request)
+        {
+            return ClampMaxResults(IntQuery(request, "maxResults", 100, 1, Int32.MaxValue));
+        }
+
+        private static int ClampMaxResults(int value)
+        {
+            if (value < 1) throw new ArgumentException("maxResults must be at least 1.");
+            return Math.Min(value, 1000);
+        }
+
+        private static void CheckSkip(int skip)
+        {
+            if (skip < 0) throw new ArgumentException("skip must be 0 or more.");
+        }
+
+        private static List<string>? ContainerNames(List<string>? names)
+        {
+            if (names != null && names.Count > 1000) throw new ArgumentException("containers names at most 1000 containers.");
+            return names;
         }
 
         private static int IntQuery(ApiRequest request, string name, int defaultValue, int min, int max)

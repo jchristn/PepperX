@@ -56,6 +56,8 @@ namespace PepperX.Core.Services
         private const string _Header = "[SnapshotService] ";
         private const int _MaxWarnings = 100;
         private const int _CapturePageSize = 1000;
+        private static readonly Regex _TokenPattern = new Regex("^" + Constants.SnapshotIdPrefix + "[A-Za-z0-9_]{1,64}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        private const int _MaxScheduleNameLength = 64;
         private static readonly Regex _NamePattern = new Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
         private static readonly TimeSpan _TouchInterval = TimeSpan.FromSeconds(5);
 
@@ -250,7 +252,10 @@ namespace PepperX.Core.Services
         {
             ISnapshotMethods methods = RequireMethods();
             request ??= new SnapshotListRequest();
-            return methods.EnumerateAsync(null, String.IsNullOrEmpty(containerName) ? null : containerName, allowedContainers, request.Kind, request.MaxResults, request.ContinuationToken, request.Skip, token);
+            // A token is the identifier of the last snapshot of the previous page; anything else is refused, not used as a bound.
+            if (request.ContinuationToken != null && !_TokenPattern.IsMatch(request.ContinuationToken))
+                throw new PepperXException(ApiErrorEnum.BadRequest, 400, "The continuation token is not valid.");
+            return methods.EnumerateAsync(null, String.IsNullOrEmpty(containerName) ? null : containerName, allowedContainers, request.Kind, Math.Clamp(request.MaxResults, 1, 1000), request.ContinuationToken, request.Skip, token);
         }
 
         /// <summary>
@@ -688,9 +693,22 @@ namespace PepperX.Core.Services
                 }
             }
 
-            if (request.Keys != null && request.Keys.Count > 0)
+            List<string> named = new List<string>();
+            if (request.Keys != null) named.AddRange(request.Keys);
+            if (request.KeysBase64 != null)
             {
-                List<string> keys = new List<string>(new HashSet<string>(request.Keys, StringComparer.Ordinal));
+                foreach (string encoded in request.KeysBase64)
+                {
+                    if (!RedisKeyCodec.TryFromBase64(encoded, out string? decoded) || decoded == null)
+                        throw new PepperXException(ApiErrorEnum.BadRequest, 400, "KeysBase64 holds '" + encoded + "', which is not base64.");
+                    named.Add(decoded);
+                }
+            }
+            if (named.Count > 1000) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Keys and KeysBase64 together name at most 1000 keys per call.");
+
+            if (named.Count > 0)
+            {
+                List<string> keys = new List<string>(new HashSet<string>(named, StringComparer.Ordinal));
                 for (int i = 0; i < keys.Count; i += 1000)
                 {
                     List<string> chunk = keys.GetRange(i, Math.Min(1000, keys.Count - i));
@@ -875,6 +893,8 @@ namespace PepperX.Core.Services
             if (String.IsNullOrWhiteSpace(request.Name)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Name the schedule.");
             string name = request.Name.Trim();
             ValidateName(name, "schedule");
+            if (name.Length > _MaxScheduleNameLength)
+                throw new PepperXException(ApiErrorEnum.BadRequest, 400, "A schedule name is at most " + _MaxScheduleNameLength + " characters; '" + name + "' has " + name.Length + ".");
             if (!CronSchedule.TryParse(request.Cron, out CronSchedule? cron, out string? error)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, error ?? "The cron expression is not valid.");
             ValidateKeep(request.KeepLast, "KeepLast");
             ValidateKeep(request.KeepHourly, "KeepHourly");
@@ -908,7 +928,10 @@ namespace PepperX.Core.Services
         {
             ISnapshotMethods methods = RequireMethods();
             Container container = await _Containers.RequireAsync(containerName, token).ConfigureAwait(false);
-            return await methods.EnumerateSchedulesAsync(container.Id, maxResults, continuationToken, skip, token).ConfigureAwait(false);
+            // A token is the name of the last schedule of the previous page.
+            if (continuationToken != null && !_NamePattern.IsMatch(continuationToken))
+                throw new PepperXException(ApiErrorEnum.BadRequest, 400, "The continuation token is not valid.");
+            return await methods.EnumerateSchedulesAsync(container.Id, Math.Clamp(maxResults, 1, 1000), continuationToken, skip, token).ConfigureAwait(false);
         }
 
         /// <summary>

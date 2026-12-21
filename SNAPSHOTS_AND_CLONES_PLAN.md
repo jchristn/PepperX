@@ -80,7 +80,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | SN8 | Surviving a rebuild | SN3 | M | Done on branch |
 | SN9 | Memory mode | SN0 (S4) | L | Done on branch |
 | SN10 | Search indexes and vector sets in clones and restores | SN5, SN6 | M | Not started |
-| SN11 | REST API, OpenAPI, Postman, SDKs, MCP | SN4 to SN7, SN19 | L | Not started |
+| SN11 | REST API, OpenAPI, Postman, SDKs, MCP | SN4 to SN7, SN19 | L | Done on branch |
 | SN12 | Node dashboard | SN11, SN18 | M | Not started |
 | SN13 | Warden: RBAC, scoping, audit, ownership | SN11, SN18 | L | Not started |
 | SN14 | Telemetry and Grafana | SN3 to SN7 | S | Not started |
@@ -657,19 +657,30 @@ Log:
 
 ### SN11. REST API, OpenAPI, Postman, SDKs, MCP
 
-Status: Not started · Depends on: SN4 to SN7, SN19 · Size: L
+Status: Done on branch · Depends on: SN4 to SN7, SN19 · Size: L
 
-- [ ] SN11.1 Routes in [API surface](#api-surface), registrar class, typed models, OpenAPI.
-- [ ] SN11.2 Enumeration tests for every collection (clamp at 1000, three pages by skip and token, equal timestamps,
+- [x] SN11.1 Routes in [API surface](#api-surface), registrar class, typed models, OpenAPI.
+- [x] SN11.2 Enumeration tests for every collection (clamp at 1000, three pages by skip and token, equal timestamps,
       `GET` equals `POST .../enumerate`, every ordering, empty page).
-- [ ] SN11.3 WebSocket operations, MCP tools, `docs/REST_API.md`, `docs/MCP_API.md`, Postman folder.
-- [ ] SN11.4 SDK methods in C#, JavaScript, Python with tests and README sections.
+- [x] SN11.3 WebSocket operations, MCP tools, `docs/REST_API.md`, `docs/MCP_API.md`, Postman folder.
+- [x] SN11.4 SDK methods in C#, JavaScript, Python with tests and README sections.
 
 Acceptance: product checklist complete for these surfaces.
 
 Log:
 
-- (none yet)
+- 2026-12-20: SN11.2 to SN11.4 done (the SN11.1 routes came with SN4). `SnapshotEnumerationSuite` (T-SNE-01 to 08)
+  pages container and node-wide snapshots, snapshot objects, and schedules by skip and by token over REST, with rows
+  that share a timestamp, and checks the 1000 cap, empty pages, refused paging, and OpenAPI. OpenAPI named 16 schemas
+  that were never registered; `SnapshotRoutes.RegisterOpenApi` adds them. The C#, JavaScript, and Python SDKs have a
+  method for every route and the five WebSocket operations, tested against the shared fixture
+  `sdk/fixtures/snapshots/snapshots.json` and live on Durable. REST, WebSocket, MCP, RESP, and S3 docs; a Postman
+  Snapshots folder.
+- 2026-12-20: Closed the gaps found on the way. Each list has a `POST .../enumerate` form that returns the same pages
+  (T-SNE-09). `maxResults` above 1000 is read as 1000, as the other collections do. Snapshot and schedule
+  continuation tokens are checked. Expired objects are left out in the data layer, so pages are full and counts
+  match. Schedule names are capped at 64 characters to fit their column (T-SNE-10). A restore reads `KeysBase64`
+  (T-SNP-15). Each list has one order (newest first, key order, or name order), so "every ordering" is that one.
 
 ### SN12. Node dashboard
 

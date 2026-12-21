@@ -170,21 +170,32 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "snapshot_id = @sid AND (@lo::bytea IS NULL OR object_key >= @lo) AND (@hi::bytea IS NULL OR object_key < @hi) AND (NOT @cur OR state = 'Active')";
 
         /// <summary>
+        /// The filter of a listing a client pages: <see cref="EntryFilter"/> without entries whose absolute expiry has passed, so
+        /// pages are full and counts match what is listed.
+        /// </summary>
+        internal const string ListedFilter = EntryFilter + " AND (expires_utc IS NULL OR expires_utc > now())";
+
+        /// <summary>
         /// A page of entries in key order, newest version first within a key, after a position.
         /// </summary>
         internal const string EntryPage =
-            "SELECT object_key, version_seq, record::text FROM snapshot_entries WHERE " + EntryFilter +
+            "SELECT object_key, version_seq, record::text FROM snapshot_entries WHERE " + ListedFilter +
             " AND (object_key > @k OR (object_key = @k AND version_seq < @seq)) ORDER BY object_key, version_seq DESC OFFSET @skip LIMIT @limit;";
 
         /// <summary>
-        /// Count entries.
+        /// Count the entries a listing shows.
         /// </summary>
-        internal const string EntryCount = "SELECT count(*) FROM snapshot_entries WHERE " + EntryFilter + ";";
+        internal const string EntryCount = "SELECT count(*) FROM snapshot_entries WHERE " + ListedFilter + ";";
 
         /// <summary>
-        /// Count entries after a position.
+        /// Count every entry, expired or not.
         /// </summary>
-        internal const string EntryCountAfter = "SELECT count(*) FROM snapshot_entries WHERE " + EntryFilter + " AND (object_key > @k OR (object_key = @k AND version_seq < @seq));";
+        internal const string EntryCountAll = "SELECT count(*) FROM snapshot_entries WHERE " + EntryFilter + ";";
+
+        /// <summary>
+        /// Count the entries a listing shows after a position.
+        /// </summary>
+        internal const string EntryCountAfter = "SELECT count(*) FROM snapshot_entries WHERE " + ListedFilter + " AND (object_key > @k OR (object_key = @k AND version_seq < @seq));";
 
         /// <summary>
         /// A batch of entries in key order, oldest version first within a key, after a position (for jobs).

@@ -418,7 +418,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public Task<long> CountEntriesAsync(string snapshotId, string? prefix, bool currentOnly, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(snapshotId)) throw new ArgumentNullException(nameof(snapshotId));
-            return ScalarLongAsync(SnapshotQueries.EntryCount, cmd => AddEntryFilter(cmd, snapshotId, prefix, currentOnly), token);
+            return ScalarLongAsync(SnapshotQueries.EntryCountAll, cmd => AddEntryFilter(cmd, snapshotId, prefix, currentOnly), token);
         }
 
         /// <inheritdoc />

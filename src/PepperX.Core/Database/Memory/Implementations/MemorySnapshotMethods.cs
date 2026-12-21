@@ -348,9 +348,11 @@ namespace PepperX.Core.Database.Memory.Implementations
             long available = 0;
             List<BackupObjectRecord> page = new List<BackupObjectRecord>();
             int skipped = 0;
+            DateTime now = DateTime.UtcNow;
             foreach (BackupObjectRecord r in view)
             {
                 if (!Matches(r, prefix, !includeVersions)) continue;
+                if (r.ExpiresUtc.HasValue && r.ExpiresUtc.Value <= now) continue;
                 total++;
                 if (afterKey != null)
                 {

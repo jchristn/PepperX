@@ -358,10 +358,35 @@ namespace Test.Shared.Suites
 
                 EnumerationResult<BackupObjectRecord> page = await rig.Snapshots.ListObjectsAsync(c.Name, snap.Id, null, ct);
                 Check.Equal("keep", String.Join(",", page.Objects.Select(o => o.Key)), "expired object hidden");
+                Check.Equal(1L, page.TotalRecords, "the count leaves the expired object out too");
+                Check.True(page.EndOfResults && page.RecordsRemaining == 0, "nothing reported remaining");
+                EnumerationResult<BackupObjectRecord> small = await rig.Snapshots.ListObjectsAsync(c.Name, snap.Id, new SnapshotObjectListRequest { MaxResults = 1 }, ct);
+                Check.Equal(1, small.Objects.Count, "a page of one is full");
                 await Check.ThrowsAsync<ObjectNotFoundException>(() => rig.Snapshots.ReadObjectAsync(c.Name, snap.Id, "brief", null, ct), "expired object not readable");
                 SnapshotRestoreResult restored = await rig.Snapshots.RestoreAsync(c.Name, snap.Id, new SnapshotRestoreRequest { TargetContainer = DbTest.NewContainerName() }, ct);
                 Check.Equal(1L, restored.KeysRestored, "one restored");
                 Check.Equal(1L, restored.ExpiredSkipped, "expired skipped");
+            });
+
+            yield return Shared("T-SNP-15", "A selective restore names keys by KeysBase64 as well as Keys", async (rig, ct) =>
+            {
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                string binary = PepperX.Core.DataTypes.RedisKeyCodec.Decode(new byte[] { 0x01, 0xFF, 0x7E });
+                await WriteAsync(rig, c.Name, binary, "bytes", ct);
+                await WriteAsync(rig, c.Name, "text", "t", ct);
+                await WriteAsync(rig, c.Name, "other", "o", ct);
+                Snapshot snap = await rig.Snapshots.CreateAsync(c.Name, null, ct);
+                string target = DbTest.NewContainerName();
+                SnapshotRestoreResult restored = await rig.Snapshots.RestoreAsync(c.Name, snap.Id, new SnapshotRestoreRequest
+                {
+                    TargetContainer = target,
+                    Keys = new List<string> { "text" },
+                    KeysBase64 = new List<string> { Convert.ToBase64String(new byte[] { 0x01, 0xFF, 0x7E }) }
+                }, ct);
+                Check.Equal(2L, restored.KeysRestored, "the text key and the binary key");
+                Check.Equal("bytes", await ReadTextAsync(rig, target, binary, ct), "the binary key restored");
+                PepperXException bad = await CatchAsync(() => rig.Snapshots.RestoreAsync(c.Name, snap.Id, new SnapshotRestoreRequest { TargetContainer = target, KeysBase64 = new List<string> { "!!not base64" } }, ct), "bad base64 refused");
+                Check.Equal(400, bad.StatusCode, "400");
             });
         }
 

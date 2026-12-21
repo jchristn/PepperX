@@ -1789,11 +1789,21 @@ the container had, and `GET /v1.0/snapshots` still lists it.
 
 The four lists (snapshots of a container, every snapshot, a snapshot's objects, and schedules) return the
 usual page (`Success`, `MaxResults`, `TotalRecords`, `RecordsRemaining`, `EndOfResults`, `ContinuationToken`,
-`Objects`). `maxResults` is 1 to 1000 (default 100); a value outside that range, or one that is not an integer,
-is `400 BadRequest`. `skip` (0 or more) skips records, after the token when both are given. Pass the page's
-`ContinuationToken` back as `continuationToken` for the next page; a page with `EndOfResults: true` has no
-token. Snapshots are listed newest first, objects in key order (newest version first within a key), and
-schedules by name. There is no `POST .../enumerate` form of these lists.
+`Objects`). `maxResults` defaults to 100; more than 1000 is read as 1000, and less than 1, or a value that is not
+an integer, is `400 BadRequest`. `skip` (0 or more) skips records, after the token when both are given. Pass the
+page's `ContinuationToken` back as `continuationToken` for the next page; a page with `EndOfResults: true` has no
+token, and a token the list did not return is `400`. Snapshots are listed newest first, objects in key order
+(newest version first within a key), and schedules by name; each list has that one order.
+
+Each list also has a `POST .../enumerate` form that takes the same query as a JSON body (`MaxResults`,
+`ContinuationToken`, `Skip`, and the list's filters) and returns the same pages:
+
+| Route | Body |
+|---|---|
+| `POST /v1.0/containers/{container}/snapshots/enumerate` | `MaxResults`, `ContinuationToken`, `Skip`, `Kind` |
+| `POST /v1.0/snapshots/enumerate` | As above, plus `Container` and `Containers` (at most 1000 names); the form to use when the list of names is too long for a URL |
+| `POST /v1.0/containers/{container}/snapshots/{snapshot}/objects/enumerate` | `MaxResults`, `ContinuationToken`, `Skip`, `Prefix`, `IncludeVersions` |
+| `POST /v1.0/containers/{container}/snapshot-schedules/enumerate` | `MaxResults`, `ContinuationToken`, `Skip` |
 
 `kind` is `Manual`, `Scheduled`, `Implicit` (taken by a clone of a live container), or `Safety` (taken before a
 rollback); any other value is `400`. On `GET /v1.0/snapshots`, `container` keeps the snapshots of containers
@@ -1895,9 +1905,8 @@ finish within `Snapshots.MaxCaptureStallMs` after `Snapshots.CaptureAttempts` tr
 
 The records have the same fields as the records of a [backup](BACKUPS.md) export, including internal ones such as
 `ExtentId` and `StorageLocation`. `includeVersions=true` lists noncurrent versions (`State: Noncurrent`) and delete
-markers (`IsDeleteMarker: true`) too. Objects whose absolute expiry has passed by now are left out, so a page can
-hold fewer records than `maxResults` while `EndOfResults` is still `false`. A continuation token that this listing
-did not return is `400`.
+markers (`IsDeleteMarker: true`) too. Objects whose absolute expiry has passed by now are left out, of the page and
+of `TotalRecords` and `RecordsRemaining` alike. A continuation token that this listing did not return is `400`.
 
 `GET .../snapshots/{snapshot}/object?key={key}` reads an object as the snapshot holds it. The key travels as
 `key` or `keyBase64`, as on the live [object routes](#objects). `versionId` reads one version the snapshot holds.
@@ -1962,11 +1971,12 @@ Restore the snapshot's current objects without touching anything else.
 | Field | Type | Notes |
 |---|---|---|
 | `Keys` | array | Only these keys, at most 1000 per call (more is a `400`) |
-| `Prefix` | string | Only keys with this prefix. Ignored when `Keys` is given |
+| `KeysBase64` | array | Only these keys, base64-encoded, for keys that are not UTF-8. Counted with `Keys` toward the 1000 |
+| `Prefix` | string | Only keys with this prefix. Ignored when `Keys` or `KeysBase64` is given |
 | `TargetContainer` | string | Restore into this container, created when missing. Default: the container in the path |
 | `Overwrite` | bool | Default `true`. `false` skips keys that exist in the target |
 
-With neither `Keys` nor `Prefix`, every current object is restored. When restoring into the container the
+With none of `Keys`, `KeysBase64`, and `Prefix`, every current object is restored. When restoring into the container the
 snapshot was taken of, a key that is unchanged since the snapshot is skipped.
 
 ```bash
@@ -2064,7 +2074,8 @@ snapshots share with live data. `404` if the container does not exist.
 ### Snapshot schedules
 
 `PUT /v1.0/containers/{container}/snapshot-schedules/{schedule}` creates or replaces a schedule. The name comes
-from the path; a `Name` in the body must match it or be left out.
+from the path; a `Name` in the body must match it or be left out. A schedule name is 1 to 64 letters, digits, `.`,
+`_`, or `-`, starting with a letter or digit.
 
 | Field | Type | Notes |
 |---|---|---|
