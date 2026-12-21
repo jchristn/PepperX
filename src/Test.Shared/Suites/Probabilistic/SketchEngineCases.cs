@@ -447,14 +447,19 @@ namespace Test.Shared.Suites.Probabilistic
             await s.Engine.ValueReplaceAsync(s.Context, new ValueReplaceRequest { Key = "env", Envelope = again.Envelope }, token).ConfigureAwait(false);
             Check.Equal(expected, await ReadsAsync(s, f, "env", false).ConfigureAwait(false), "replace overwrites on " + s.Target);
 
-            // COPY is refused as in Redis (RedisBloom types have no copy callback), with or without REPLACE, and
-            // leaves the destination alone; RENAME moves the sketch.
-            Check.Equal("-ERR not supported for this module key\r\n", await s.RunAsync("COPY", "k", "c").ConfigureAwait(false), "COPY");
-            Check.Equal(":0\r\n", await s.RunAsync("EXISTS", "c").ConfigureAwait(false), "a refused COPY creates nothing");
-            await BuildAsync(s, f, "c").ConfigureAwait(false);
+            // Redis refuses COPY of a RedisBloom type; PepperX copies it whole, and the copy is independent of its source.
+            // RENAME moves the sketch.
+            Check.Equal(":1\r\n", await s.RunAsync("COPY", "k", "c").ConfigureAwait(false), "COPY");
+            Check.Equal("+" + f.TypeName + "\r\n", await s.RunAsync("TYPE", "c").ConfigureAwait(false), "the copy's type");
+            Check.Equal(expected, await ReadsAsync(s, f, "c", true).ConfigureAwait(false), "the copy answers as the source, read fresh, on " + s.Target);
+            await s.OkAsync(SketchFamily.At(f.Write, "c")).ConfigureAwait(false);
+            Check.Equal(expected, await ReadsAsync(s, f, "k", false).ConfigureAwait(false), "writing the copy leaves the source alone on " + s.Target);
             Check.Equal(":0\r\n", await s.RunAsync("COPY", "k", "c").ConfigureAwait(false), "COPY onto an existing key without REPLACE");
-            Check.Equal("-ERR not supported for this module key\r\n", await s.RunAsync("COPY", "k", "c", "REPLACE").ConfigureAwait(false), "COPY REPLACE");
-            Check.Equal(expected, await ReadsAsync(s, f, "c", true).ConfigureAwait(false), "a refused COPY REPLACE keeps the destination on " + s.Target);
+            Check.Equal(":1\r\n", await s.RunAsync("COPY", "k", "c", "REPLACE").ConfigureAwait(false), "COPY REPLACE");
+            Check.Equal(expected, await ReadsAsync(s, f, "c", false).ConfigureAwait(false), "COPY REPLACE puts the source's sketch back on " + s.Target);
+            Check.Equal(":1\r\n", await s.RunAsync("DEL", "c").ConfigureAwait(false), "drop the copy");
+            await BuildAsync(s, f, "c").ConfigureAwait(false);
+            await s.OkAsync(SketchFamily.At(f.Write, "c")).ConfigureAwait(false);
             // An envelope copy is the supported way to duplicate a sketch.
             await s.Engine.ValueReplaceAsync(s.Context, new ValueReplaceRequest { Key = "c", Envelope = again.Envelope }, token).ConfigureAwait(false);
             Check.Equal(expected, await ReadsAsync(s, f, "c", true).ConfigureAwait(false), "an envelope copy answers the same on " + s.Target);

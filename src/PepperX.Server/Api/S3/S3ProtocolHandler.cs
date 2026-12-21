@@ -1733,8 +1733,6 @@ namespace PepperX.Server.Api.S3
             catch (Exception ex)
             {
                 if (ex is PepperX.Core.Exceptions.ObjectNotFoundException) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
-                if (ex is CommandException && String.Equals(ex.Message, RedisErrors.ModuleCopyNotSupported, StringComparison.Ordinal))
-                    throw new S3Exception(new Error(ErrorCode.NotImplemented, sourceKey));
                 throw S3ErrorMapper.Map(ex, key);
             }
         }

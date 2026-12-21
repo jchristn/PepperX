@@ -670,9 +670,9 @@ inputs, and an HLL string copied between PepperX and Redis with `GET` and `SET` 
 
 - `TYPE` and `SCAN ... TYPE` use Redis's names, including `ReJSON-RL`, `MBbloom--`, `MBbloomCF`,
   `CMSk-TYPE`, `TopK-TYPE`, `TDIS-TYPE`, `TSDB-TYPE`, and `vectorset`.
-- `COPY` (with `DB` and `REPLACE`) and `MOVE` work between databases. `COPY` of a Bloom, Cuckoo,
-  Count-min, Top-K, t-digest, or vector set key fails with `ERR not supported for this module key`,
-  as in Redis.
+- `COPY` (with `DB` and `REPLACE`) and `MOVE` work between databases. `COPY` also copies Bloom, Cuckoo,
+  Count-min, Top-K, t-digest, and vector set keys, which Redis refuses with
+  `ERR not supported for this module key`. The copy is independent of its source.
 - `UNLINK` is the same as `DEL`.
 - `OBJECT ENCODING` reports the encoding Redis would use (`listpack`, `hashtable`, `intset`,
   `skiplist`, `quicklist`, and so on), including after a value shrinks.
@@ -908,7 +908,8 @@ the same distance may come back in a different order when `COUNT` cuts the resul
 - HNSW graphs and `Q8`, `BIN`, and `NOQUANT` quantization as in Redis. `NOQUANT` scores may differ
   from Redis by one unit in the last place, and `VSIM` results with equal scores may come back in a
   different order.
-- `COPY` of a vector set fails with `ERR not supported for this module key`, as in Redis.
+- `COPY` of a vector set copies it, where Redis answers `ERR not supported for this module key`. The copy's
+  graph is built on its first `VSIM`.
 - **Durable mode:** elements are rows, and each controller keeps an HNSW graph in a cache that is rebuilt
   when another controller changed the set. `VSIM` with `TRUTH`, or on a set smaller than
   `Storage.VectorExactScanThreshold` (1,000 by default), is an exact scan; ties then come back oldest

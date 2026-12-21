@@ -802,11 +802,20 @@ namespace Test.Shared.Suites.Vectors
             await OkAsync(engine, context, token, "VADD", "k1", "VALUES", "3", "0", "1", "0", "b").ConfigureAwait(false);
             await OkAsync(engine, context, token, "SET", "other", "v").ConfigureAwait(false);
 
-            Check.Equal("-ERR not supported for this module key\r\n", await RunAsync(engine, context, token, "COPY", "k1", "k2").ConfigureAwait(false), "COPY refused");
-            Check.Equal(":0\r\n", await RunAsync(engine, context, token, "EXISTS", "k2").ConfigureAwait(false), "nothing copied");
-            Check.Equal(":0\r\n", await RunAsync(engine, context, token, "COPY", "k1", "other").ConfigureAwait(false), "an existing destination without REPLACE answers 0 first");
-            Check.Equal("-ERR not supported for this module key\r\n", await RunAsync(engine, context, token, "COPY", "k1", "other", "REPLACE").ConfigureAwait(false), "COPY REPLACE refused");
+            // Redis refuses COPY of a vector set; PepperX copies it whole, and the copy is independent of its source.
+            Check.Equal(":1\r\n", await RunAsync(engine, context, token, "COPY", "k1", "k2").ConfigureAwait(false), "COPY");
+            Check.Equal(":2\r\n", await RunAsync(engine, context, token, "VCARD", "k2").ConfigureAwait(false), "the copy holds both elements");
+            Check.Equal("*1\r\n$1\r\nb\r\n", await RunAsync(engine, context, token, "VSIM", "k2", "VALUES", "3", "0", "1", "0", "COUNT", "1").ConfigureAwait(false), "search on the copy builds its graph");
+            Check.Equal("#t\r\n", await RunAsync(engine, context, token, "VADD", "k2", "VALUES", "3", "0", "0", "1", "z").ConfigureAwait(false), "write the copy");
+            Check.Equal(":2\r\n", await RunAsync(engine, context, token, "VCARD", "k1").ConfigureAwait(false), "the source is unchanged by a write to the copy");
+            Check.Equal("*1\r\n$1\r\na\r\n", await RunAsync(engine, context, token, "VSIM", "k1", "VALUES", "3", "0", "0", "1", "COUNT", "1").ConfigureAwait(false), "the source's graph has no z");
+            Check.Equal(":1\r\n", await RunAsync(engine, context, token, "DEL", "k2").ConfigureAwait(false), "drop the copy");
+            Check.Equal(":0\r\n", await RunAsync(engine, context, token, "COPY", "k1", "other").ConfigureAwait(false), "an existing destination without REPLACE answers 0");
             Check.Equal("$1\r\nv\r\n", await RunAsync(engine, context, token, "GET", "other").ConfigureAwait(false), "the destination is untouched");
+            Check.Equal(":1\r\n", await RunAsync(engine, context, token, "COPY", "k1", "other", "REPLACE").ConfigureAwait(false), "COPY REPLACE");
+            Check.Equal("+vectorset\r\n", await RunAsync(engine, context, token, "TYPE", "other").ConfigureAwait(false), "replaced with a vector set");
+            Check.Equal(":1\r\n", await RunAsync(engine, context, token, "DEL", "other").ConfigureAwait(false), "drop it");
+            Check.Equal("+OK\r\n", await RunAsync(engine, context, token, "SET", "other", "v").ConfigureAwait(false), "a string again");
             Check.Equal(":0\r\n", await RunAsync(engine, context, token, "COPY", "missing", "k3").ConfigureAwait(false), "a missing source answers 0");
 
             Check.Equal("$3\r\nraw\r\n", await RunAsync(engine, context, token, "OBJECT", "ENCODING", "k1").ConfigureAwait(false), "OBJECT ENCODING");
