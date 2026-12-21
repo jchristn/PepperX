@@ -672,9 +672,11 @@ namespace PepperX.Warden.Core.Security
             // container the snapshot was taken of; a clone also needs Container:Create, checked when it is provisioned.
             r.Add(new RouteTemplate("POST", c + "/snapshots", Authorized("SnapshotCreate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Create, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshots", Authorized("SnapshotList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", c + "/snapshots/enumerate", Authorized("SnapshotEnumerate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}", Authorized("SnapshotRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("DELETE", c + "/snapshots/{snapshot}", Authorized("SnapshotDelete", ResourceTypeEnum.Snapshot, OperationTypeEnum.Delete, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/objects", Authorized("SnapshotObjectList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/objects/enumerate", Authorized("SnapshotObjectEnumerate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/object", Authorized("SnapshotObjectRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/object/metadata", Authorized("SnapshotObjectReadMetadata", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/rollback", Admin("SnapshotRollback", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));
@@ -685,10 +687,12 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("GET", c + "/snapshot-space", Authorized("SnapshotSpaceRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/lineage", Authorized("ContainerLineageRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshot-schedules", Authorized("SnapshotScheduleList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", c + "/snapshot-schedules/enumerate", Authorized("SnapshotScheduleEnumerate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshot-schedules/{schedule}", Authorized("SnapshotScheduleRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("PUT", c + "/snapshot-schedules/{schedule}", Admin("SnapshotScheduleUpdate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));
             r.Add(new RouteTemplate("DELETE", c + "/snapshot-schedules/{schedule}", Admin("SnapshotScheduleDelete", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));
             r.Add(new RouteTemplate("GET", "/v1.0/snapshots", Listing("SnapshotListAll", ResourceTypeEnum.Snapshot)));
+            r.Add(new RouteTemplate("POST", "/v1.0/snapshots/enumerate", Listing("SnapshotEnumerateAll", ResourceTypeEnum.Snapshot)));
             r.Add(new RouteTemplate("GET", "/v1.0/snapshots/{id}", Authorized("SnapshotReadById", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("DELETE", "/v1.0/snapshots/{id}", Authorized("SnapshotDeleteById", ResourceTypeEnum.Snapshot, OperationTypeEnum.Delete, "container")));
 

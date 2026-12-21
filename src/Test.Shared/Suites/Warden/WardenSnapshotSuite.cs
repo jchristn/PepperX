@@ -69,6 +69,24 @@ namespace Test.Shared.Suites.Warden
                 Check.True(listed.Contains(firstId, StringComparison.Ordinal) && !listed.Contains("wx-", StringComparison.Ordinal), "listed with frontend names: " + listed);
                 await ExpectOwnerAsync(h, OwnershipKindEnum.Snapshot, firstId, a.Id, ct).ConfigureAwait(false);
 
+                // The POST enumerate forms answer as the GET lists do, with frontend names.
+                foreach (string path in new string[] { "/v1.0/containers/orders/snapshots/enumerate", "/v1.0/containers/orders/snapshots/first/objects/enumerate", "/v1.0/containers/orders/snapshot-schedules/enumerate" })
+                {
+                    WardenRestReply page = await RawAsync(h, HttpMethod.Post, path, adminA, "{\"MaxResults\":10}", ct).ConfigureAwait(false);
+                    Check.Equal(200, page.Status, "POST " + path + ": " + page);
+                    Check.False(page.Body.Contains("wx-", StringComparison.Ordinal), "no backend name from " + path + ": " + page.Body);
+                    await CallAsync(h, HttpMethod.Post, path, adminB, "{}", 404, ct).ConfigureAwait(false);
+                }
+                string enumerated = (await RawAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/enumerate", adminA, "{}", ct).ConfigureAwait(false)).Body;
+                Check.True(enumerated.Contains(firstId, StringComparison.Ordinal), "the snapshot in the POST list: " + enumerated);
+                string objects = (await RawAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/objects/enumerate", adminA, "{\"Prefix\":\"k\"}", ct).ConfigureAwait(false)).Body;
+                Check.True(objects.Contains("\"k\"", StringComparison.Ordinal), "the object in the POST list: " + objects);
+                string allPost = (await RawAsync(h, HttpMethod.Post, "/v1.0/snapshots/enumerate", adminA, "{\"Containers\":[\"orders\"]}", ct).ConfigureAwait(false)).Body;
+                Check.True(allPost.Contains(firstId, StringComparison.Ordinal) && allPost.Contains("\"orders\"", StringComparison.Ordinal) && !allPost.Contains("wx-", StringComparison.Ordinal), "A's node-wide POST list: " + allPost);
+                string allPostB = (await RawAsync(h, HttpMethod.Post, "/v1.0/snapshots/enumerate", adminB, "{\"Containers\":[\"orders\"]}", ct).ConfigureAwait(false)).Body;
+                Check.False(allPostB.Contains(firstId, StringComparison.Ordinal), "B's node-wide POST list naming A's container: " + allPostB);
+                await CallAsync(h, HttpMethod.Post, "/v1.0/snapshots/enumerate", adminA, "{\"Containers\":\"orders\"}", 400, ct).ConfigureAwait(false);
+
                 // Tenant B sees none of it.
                 await CallAsync(h, HttpMethod.Get, "/v1.0/snapshots/" + firstId, adminB, null, 404, ct).ConfigureAwait(false);
                 await CallAsync(h, HttpMethod.Delete, "/v1.0/snapshots/" + firstId, adminB, null, 404, ct).ConfigureAwait(false);

@@ -31,7 +31,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         private const int _MaxNames = 1000;
         private static readonly HashSet<string> _RetiredAllowed = new HashSet<string>(StringComparer.Ordinal)
         {
-            "SnapshotList", "SnapshotRead", "SnapshotDelete", "SnapshotObjectList", "SnapshotObjectRead", "SnapshotObjectReadMetadata", "SnapshotRestore", OperationScopeMap.CloneFromSnapshotRequestType
+            "SnapshotList", "SnapshotEnumerate", "SnapshotObjectEnumerate", "SnapshotRead", "SnapshotDelete", "SnapshotObjectList", "SnapshotObjectRead", "SnapshotObjectReadMetadata", "SnapshotRestore", OperationScopeMap.CloneFromSnapshotRequestType
         };
 
         private readonly RestSurface _Surface;
@@ -256,6 +256,15 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                     query = CapQuery(RestSurface.Query(gateway));
                     break;
 
+                case "SnapshotEnumerate":
+                case "SnapshotObjectEnumerate":
+                case "SnapshotScheduleEnumerate":
+                    // The POST forms carry their paging in the body; container names are only in the path.
+                    GatewayDecision? unreadable = _Surface.ReadJson(gateway, state, context, out body);
+                    if (unreadable != null) return unreadable;
+                    CapMax(body!);
+                    break;
+
                 case "ContainerLineageRead":
                 case "CloneRead":
                     // Lineage and clone records name other containers (sources, ancestors, descendants): the tenant's own
@@ -268,7 +277,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
             state.AcceptedAudit = AuditOf(context, scope.RequestType, container, snapshot);
             state.Mode = scope.RequestType == "SnapshotObjectRead" ? RestRewriteModeEnum.Headers : RestRewriteModeEnum.Json;
-            bool list = scope.RequestType == "SnapshotList" || scope.RequestType == "SnapshotObjectList" || scope.RequestType == "SnapshotScheduleList";
+            bool list = scope.RequestType == "SnapshotList" || scope.RequestType == "SnapshotObjectList" || scope.RequestType == "SnapshotScheduleList"
+                || scope.RequestType == "SnapshotEnumerate" || scope.RequestType == "SnapshotObjectEnumerate" || scope.RequestType == "SnapshotScheduleEnumerate";
             GatewayDecision forward = _Surface.Forward(state, context, path, query, list);
             if (body != null) forward.ReplaceBody(RestPayload.ToBytes(body), PepperX.Warden.Core.Constants.JsonContentType);
             return forward;
@@ -289,13 +299,45 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         {
             AuthorizationDecision decision = await _Surface.AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return _Surface.Denied(state, context, scope, decision);
+            bool post = String.Equals(gateway.Method, "POST", StringComparison.OrdinalIgnoreCase);
             NameValueCollection query = RestSurface.Query(gateway);
-            string? many = query.Get("containers");
-            List<string>? names = String.IsNullOrEmpty(many) ? null : new List<string>(many.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            JsonObject? body = null;
+            string? single;
+            List<string>? names;
+            if (post)
+            {
+                GatewayDecision? refusal = _Surface.ReadJson(gateway, state, context, out body);
+                if (refusal != null) return refusal;
+                single = RestPayload.GetString(body!, "Container");
+                bool valid;
+                names = RestPayload.GetStrings(body!, "Containers", out valid);
+                if (!valid) return _Surface.Error(state, context, 400, "BadRequest", "Containers must be an array of strings.");
+            }
+            else
+            {
+                single = query.Get("container");
+                string? many = query.Get("containers");
+                names = String.IsNullOrEmpty(many) ? null : new List<string>(many.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            }
+
             if (names != null && names.Count > _MaxNames) return _Surface.Error(state, context, 400, "BadRequest", "containers accepts at most 1000 names.");
-            List<FrontendContainer> selected = await SelectAsync(context, decision.Bypass, query.Get("container"), names, token).ConfigureAwait(false);
+            List<FrontendContainer> selected = await SelectAsync(context, decision.Bypass, single, names, token).ConfigureAwait(false);
             if (selected.Count > _MaxNames) return _Surface.Error(state, context, 400, "TooManyContainers", "Name at most 1000 containers.");
             foreach (FrontendContainer container in selected) state.Touch(container);
+            if (post)
+            {
+                JsonArray backends = new JsonArray();
+                foreach (FrontendContainer container in selected) backends.Add(container.BackendName);
+                if (selected.Count == 0) backends.Add(ContainerSelection.NoMatchBackendName);
+                RestPayload.Set(body!, "Containers", backends);
+                RestPayload.Remove(body!, "Container");
+                CapMax(body!);
+                state.Mode = RestRewriteModeEnum.Json;
+                GatewayDecision forward = _Surface.Forward(state, context, "/v1.0/snapshots/enumerate", null, true);
+                forward.ReplaceBody(RestPayload.ToBytes(body!), PepperX.Warden.Core.Constants.JsonContentType);
+                return forward;
+            }
+
             Dictionary<string, string> replace = new Dictionary<string, string>(StringComparer.Ordinal);
 
             // No container selected: still ask the node, with a name that matches nothing, so its own answer (an empty
@@ -472,7 +514,13 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             return _Surface.Error(state, context, 404, "NotFound", "The snapshot does not exist.");
         }
 
-        private string? CapQuery(NameValueCollection query)
+        private void CapMax(JsonObject body)
+        {
+            int? max = RestPayload.GetInt(body, "MaxResults");
+            if (max != null && max.Value > _Surface.Options.MaxListResults) RestPayload.Set(body, "MaxResults", _Surface.Options.MaxListResults);
+        }
+
+                private string? CapQuery(NameValueCollection query)
         {
             string? raw = query.Get("maxResults");
             int value;

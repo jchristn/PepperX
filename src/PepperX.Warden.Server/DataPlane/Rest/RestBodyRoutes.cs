@@ -35,6 +35,10 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 "/v1.0/backups/enumerate",
                 "/v1.0/backups/{id}/restore",
                 "/v1.0/containers/{container}/snapshots/{snapshot}/restore",
+                "/v1.0/containers/{container}/snapshots/enumerate",
+                "/v1.0/containers/{container}/snapshots/{snapshot}/objects/enumerate",
+                "/v1.0/containers/{container}/snapshot-schedules/enumerate",
+                "/v1.0/snapshots/enumerate",
                 "/v1.0/containers/{container}/snapshots/{snapshot}/clone",
                 "/v1.0/containers/{container}/clone"
             };

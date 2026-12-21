@@ -321,6 +321,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 case "BackupRestore":
                     return await _Collections.BackupByIdAsync(gateway, state, context, scope, parameters!["id"], CanonicalPath(route, gateway.Path, null), token).ConfigureAwait(false);
                 case "SnapshotListAll":
+                case "SnapshotEnumerateAll":
                     return await _Snapshots.ListAllAsync(gateway, state, context, scope, token).ConfigureAwait(false);
                 case "SnapshotReadById":
                 case "SnapshotDeleteById":

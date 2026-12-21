@@ -504,9 +504,11 @@ snapshot operation on its container. `Editor` and `Viewer` hold none.
 |---|---|---|
 | `POST /v1.0/containers/{c}/snapshots` | `SnapshotCreate` | `Snapshot:Create` |
 | `GET /v1.0/containers/{c}/snapshots` (`maxResults`, `continuationToken`, `kind`) | `SnapshotList` | `Snapshot:Read` |
+| `POST /v1.0/containers/{c}/snapshots/enumerate` | `SnapshotEnumerate` | `Snapshot:Read`; `MaxResults` is capped as on the GET form |
 | `GET /v1.0/containers/{c}/snapshots/{s}` | `SnapshotRead` | `Snapshot:Read` |
 | `DELETE /v1.0/containers/{c}/snapshots/{s}` | `SnapshotDelete` | `Snapshot:Delete` |
 | `GET /v1.0/containers/{c}/snapshots/{s}/objects` | `SnapshotObjectList` | `Snapshot:Read` |
+| `POST /v1.0/containers/{c}/snapshots/{s}/objects/enumerate` | `SnapshotObjectEnumerate` | `Snapshot:Read` |
 | `GET /v1.0/containers/{c}/snapshots/{s}/object?key=` | `SnapshotObjectRead` | `Snapshot:Read` |
 | `GET /v1.0/containers/{c}/snapshots/{s}/object/metadata?key=` | `SnapshotObjectReadMetadata` | `Snapshot:Read` |
 | `POST /v1.0/containers/{c}/snapshots/{s}/rollback` | `SnapshotRollback` | `Snapshot:Admin` |
@@ -517,10 +519,12 @@ snapshot operation on its container. `Editor` and `Viewer` hold none.
 | `GET /v1.0/containers/{c}/snapshot-space` | `SnapshotSpaceRead` | `Snapshot:Read` |
 | `GET /v1.0/containers/{c}/lineage` | `ContainerLineageRead` | `Container:Read` |
 | `GET /v1.0/containers/{c}/snapshot-schedules` | `SnapshotScheduleList` | `Snapshot:Read` |
+| `POST /v1.0/containers/{c}/snapshot-schedules/enumerate` | `SnapshotScheduleEnumerate` | `Snapshot:Read` |
 | `GET /v1.0/containers/{c}/snapshot-schedules/{name}` | `SnapshotScheduleRead` | `Snapshot:Read` |
 | `PUT /v1.0/containers/{c}/snapshot-schedules/{name}` | `SnapshotScheduleUpdate` | `Snapshot:Admin` |
 | `DELETE /v1.0/containers/{c}/snapshot-schedules/{name}` | `SnapshotScheduleDelete` | `Snapshot:Admin` |
 | `GET /v1.0/snapshots` (`container`, `containers=a,b`, `maxResults`, `continuationToken`, `kind`) | `SnapshotListAll` | Narrowed to the tenant's containers whose snapshots the caller may read, including containers deleted since |
+| `POST /v1.0/snapshots/enumerate` (`Container`, `Containers`, `MaxResults`, `ContinuationToken`, `Kind` in the body) | `SnapshotEnumerateAll` | Narrowed as `GET /v1.0/snapshots` is; Warden replaces `Containers` with the selected backend names |
 | `GET /v1.0/snapshots/{id}` | `SnapshotReadById` | `Snapshot:Read` on the snapshot's container |
 | `DELETE /v1.0/snapshots/{id}` | `SnapshotDeleteById` | `Snapshot:Delete` on the snapshot's container |
 
