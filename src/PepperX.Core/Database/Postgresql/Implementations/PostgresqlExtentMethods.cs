@@ -208,7 +208,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 await using (NpgsqlBatch batch = new NpgsqlBatch(connection, tx))
                 {
                     // The key lock first (E5.1), in the same round trip; the update sees what is committed once it has it.
-                    NpgsqlBatchCommand advisory = new NpgsqlBatchCommand(Queries.KeyLockQueries.Acquire);
+                    NpgsqlBatchCommand advisory = new NpgsqlBatchCommand(Queries.SnapshotQueries.FenceAndKeyLock);
+                    advisory.Parameters.AddWithValue("fence", containerId);
                     advisory.Parameters.AddWithValue("id", PepperX.Core.DataTypes.KeyLockOrder.LockId(containerId, key));
                     batch.BatchCommands.Add(advisory);
 
@@ -1384,7 +1385,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             await using (NpgsqlBatch batch = new NpgsqlBatch(connection, tx))
             {
-                NpgsqlBatchCommand advisory = new NpgsqlBatchCommand(Queries.KeyLockQueries.Acquire);
+                NpgsqlBatchCommand advisory = new NpgsqlBatchCommand(Queries.SnapshotQueries.FenceAndKeyLock);
+                advisory.Parameters.AddWithValue("fence", containerId);
                 advisory.Parameters.AddWithValue("id", PepperX.Core.DataTypes.KeyLockOrder.LockId(containerId, key));
                 batch.BatchCommands.Add(advisory);
                 if (condition != null)
@@ -1474,8 +1476,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// </summary>
         internal static async Task LockKeyAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, CancellationToken token)
         {
-            await using (NpgsqlCommand advisory = new NpgsqlCommand(Queries.KeyLockQueries.Acquire, connection, tx))
+            await using (NpgsqlCommand advisory = new NpgsqlCommand(Queries.SnapshotQueries.FenceAndKeyLock, connection, tx))
             {
+                advisory.Parameters.AddWithValue("fence", containerId);
                 advisory.Parameters.AddWithValue("id", PepperX.Core.DataTypes.KeyLockOrder.LockId(containerId, key));
                 await advisory.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }

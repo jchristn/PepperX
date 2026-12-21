@@ -128,6 +128,17 @@ namespace PepperX.Core.Database.Postgresql
             }
         }
 
+        private static List<string> FenceContainers(List<CombinedCommand> batch)
+        {
+            List<string> ids = new List<string>();
+            foreach (CombinedCommand command in batch)
+            {
+                string id = command.Context.Container.Id;
+                if (!ids.Contains(id)) ids.Add(id);
+            }
+            return ids;
+        }
+
         /// <summary>
         /// Run several commands on one key in one transaction. An error reply undoes only its own command. Any other
         /// failure before the commit undoes them all and throws, and the caller runs them one at a time.
@@ -145,7 +156,7 @@ namespace PepperX.Core.Database.Postgresql
                 bool committing = false;
                 try
                 {
-                    await session.LockAsync(ordered, null, none).ConfigureAwait(false);
+                    await session.LockAsync(ordered, null, FenceContainers(batch), none).ConfigureAwait(false);
                     bool open = false;
                     foreach (CombinedCommand command in batch)
                     {

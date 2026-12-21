@@ -143,6 +143,7 @@ namespace PepperX.Core.Database.Postgresql
         private readonly HashSet<long> _HeldLocks = new HashSet<long>();
         private long _HighestLock = Int64.MinValue;
         private readonly HashSet<long> _RequestedLocks = new HashSet<long>();
+        private readonly HashSet<string> _Fenced = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<long> _CommandLocks = new List<long>();
         private Dictionary<string, Extent?>? _Prefetched = null;
         private string? _PrefetchedContainerId = null;
@@ -213,18 +214,48 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Task.</returns>
         internal async Task LockAsync(long[] lockIds, DateTime? frozenNow, CancellationToken token)
         {
+            await LockAsync(lockIds, frozenNow, null, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Take the capture fences of <paramref name="fences"/> shared (SNAPSHOTS_AND_CLONES_PLAN.md SN3.1), then advisory locks
+        /// (ascending), and fix the clock: the frozen time when given, otherwise PostgreSQL's wall clock read after the lock wait.
+        /// </summary>
+        /// <param name="lockIds">Lock ids, ascending and distinct.</param>
+        /// <param name="frozenNow">Frozen time, or null.</param>
+        /// <param name="fences">Containers whose capture fence to share, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task LockAsync(long[] lockIds, DateTime? frozenNow, IReadOnlyCollection<string>? fences, CancellationToken token)
+        {
             DateTime? clock = null;
             if (lockIds.Length > 0)
             {
                 Count(lockIds.Length);
                 _RequestedLocks.UnionWith(lockIds);
-                await using (NpgsqlCommand cmd = Command(EngineQueries.LockAndClock))
+                await using (NpgsqlBatch batch = new NpgsqlBatch(_Connection, Transaction))
                 {
-                    cmd.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = lockIds });
-                    object? result = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
-                    if (result is DateTime dt) clock = dt;
+                    bool fenced = fences != null && fences.Count > 0;
+                    if (fenced)
+                    {
+                        string[] names = new string[fences!.Count];
+                        int i = 0;
+                        foreach (string f in fences) names[i++] = f;
+                        NpgsqlBatchCommand fence = new NpgsqlBatchCommand(SnapshotQueries.FenceSharedMany);
+                        fence.Parameters.Add(new NpgsqlParameter("fences", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = names });
+                        batch.BatchCommands.Add(fence);
+                    }
+                    NpgsqlBatchCommand locks = new NpgsqlBatchCommand(EngineQueries.LockAndClock);
+                    locks.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = lockIds });
+                    batch.BatchCommands.Add(locks);
+                    await using (NpgsqlDataReader reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        if (fenced) await reader.NextResultAsync(token).ConfigureAwait(false);
+                        if (await reader.ReadAsync(token).ConfigureAwait(false) && !reader.IsDBNull(0)) clock = reader.GetDateTime(0);
+                    }
                 }
                 foreach (long id in lockIds) Hold(id);
+                if (fences != null) foreach (string f in fences) _Fenced.Add(f);
             }
 
             if (frozenNow.HasValue)
@@ -319,6 +350,14 @@ namespace PepperX.Core.Database.Postgresql
             await using (NpgsqlBatch batch = new NpgsqlBatch(_Connection, Transaction))
             {
                 if (_CommandHasSavepoint && _SavepointOpen) batch.BatchCommands.Add(new NpgsqlBatchCommand(EngineQueries.ReleaseSavepoint));
+                bool fencing = missing.Length > 0 && !_Fenced.Contains(container.Id);
+                if (fencing)
+                {
+                    // The container's capture fence, shared, before its key locks (SNAPSHOTS_AND_CLONES_PLAN.md SN3.1).
+                    NpgsqlBatchCommand fence = new NpgsqlBatchCommand(SnapshotQueries.FenceShared);
+                    fence.Parameters.AddWithValue("fence", container.Id);
+                    batch.BatchCommands.Add(fence);
+                }
                 if (missing.Length > 0)
                 {
                     bool briefly = MustGiveWay(missing);
@@ -340,7 +379,8 @@ namespace PepperX.Core.Database.Postgresql
                 Dictionary<string, Extent?>? found = null;
                 await using (NpgsqlDataReader reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    // Only the lock and row queries have result sets.
+                    // Only the fence, lock, and row queries have result sets.
+                    if (fencing) await reader.NextResultAsync(token).ConfigureAwait(false);
                     if (missing.Length > 0) await reader.NextResultAsync(token).ConfigureAwait(false);
                     if (read)
                     {
@@ -358,6 +398,7 @@ namespace PepperX.Core.Database.Postgresql
                     }
                 }
                 foreach (long id in missing) Hold(id);
+                if (fencing) _Fenced.Add(container.Id);
                 if (_CommandHasSavepoint) _SavepointOpen = true;
                 _PrefetchedContainerId = container.Id;
                 _Prefetched = found;

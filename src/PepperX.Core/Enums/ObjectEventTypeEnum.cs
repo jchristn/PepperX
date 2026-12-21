@@ -51,6 +51,32 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// A backup was restored (D37). Each restored object also emits <see cref="Written"/>.
         /// </summary>
-        BackupRestored
+        BackupRestored,
+
+        /// <summary>
+        /// A snapshot of a container became ready. <see cref="Events.ObjectEvent.SnapshotId"/> names it.
+        /// </summary>
+        SnapshotCreated,
+
+        /// <summary>
+        /// A snapshot was deleted, by request, by its expiry, or by a schedule's keep rules.
+        /// </summary>
+        SnapshotDeleted,
+
+        /// <summary>
+        /// A container was rolled back to a snapshot. Each key the rollback changed also emits <see cref="Written"/>,
+        /// <see cref="Modified"/>, or <see cref="Deleted"/>.
+        /// </summary>
+        SnapshotRolledBack,
+
+        /// <summary>
+        /// A clone was created and its copy started. The event's container is the clone.
+        /// </summary>
+        CloneCreated,
+
+        /// <summary>
+        /// A clone's copy finished; the clone accepts writes.
+        /// </summary>
+        CloneReady
     }
 }

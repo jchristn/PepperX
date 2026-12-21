@@ -156,6 +156,18 @@ namespace PepperX.Core.Storage
         public Task<bool> DeleteBackupExportAsync(string backupId, CancellationToken token = default) => _Write.DeleteBackupExportAsync(backupId, token);
 
         /// <inheritdoc />
+        public Task<string> WriteSnapshotManifestAsync(string snapshotId, System.IO.Stream content, CancellationToken token = default) => _Write.WriteSnapshotManifestAsync(snapshotId, content, token);
+
+        /// <inheritdoc />
+        public Task<System.IO.Stream?> OpenSnapshotManifestAsync(string snapshotId, CancellationToken token = default) => _Write.OpenSnapshotManifestAsync(snapshotId, token);
+
+        /// <inheritdoc />
+        public Task<bool> DeleteSnapshotManifestAsync(string snapshotId, CancellationToken token = default) => _Write.DeleteSnapshotManifestAsync(snapshotId, token);
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<string>> ListSnapshotManifestsAsync(CancellationToken token = default) => _Write.ListSnapshotManifestsAsync(token);
+
+        /// <inheritdoc />
         public Task DeleteContainerManifestAsync(string containerId, CancellationToken token = default) => _Write.DeleteContainerManifestAsync(containerId, token);
 
         /// <inheritdoc />

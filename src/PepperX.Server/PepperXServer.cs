@@ -173,6 +173,12 @@ namespace PepperX.Server
         public BackupService? Backups { get; private set; }
 
         /// <summary>
+        /// Container snapshots and clones (SNAPSHOTS_AND_CLONES_PLAN.md), available after start. Without a metadata database that
+        /// keeps them it refuses every operation.
+        /// </summary>
+        public SnapshotService? ContainerSnapshots { get; private set; }
+
+        /// <summary>
         /// Storage administration, available after start.
         /// </summary>
         public StorageAdminServices? StorageAdmin { get; private set; } = null;
@@ -401,6 +407,15 @@ namespace PepperX.Server
             Backups = new BackupService(_Db, _Storage, _Settings, containers, deletes, _Cache, _Snapshots, _Events, _NodeId, _Logging);
             BackupService backupsForJanitor = Backups;
             if (backupsForJanitor.Available) _Janitor.BackupMaintenance = async ct => { await backupsForJanitor.RunMaintenanceAsync(ct).ConfigureAwait(false); };
+
+            // Snapshots and clones reuse the backup service's per-record restore and snapshot-file writer.
+            ContainerSnapshots = new SnapshotService(_Db, _Storage, _Settings, containers, Backups, deletes, _Cache, _Events, _NodeId, _Logging);
+            SnapshotService snapshotsForJanitor = ContainerSnapshots;
+            if (_Db.Snapshots != null)
+            {
+                _Janitor.SnapshotMaintenance = async ct => { await snapshotsForJanitor.RunMaintenanceAsync(ct).ConfigureAwait(false); };
+                containers.Deleted = (id, ct) => snapshotsForJanitor.OnContainerDeletedAsync(id, ct);
+            }
 
             _RestForwarded = new ForwardedClientResolver(_Settings.Rest.TrustedProxies);
             _Capture = new RequestHistoryCaptureService(_Db, _Settings.RequestHistory, _Logging, _RestForwarded);

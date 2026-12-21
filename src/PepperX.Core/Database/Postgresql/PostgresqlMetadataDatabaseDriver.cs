@@ -122,6 +122,11 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         public IBackupMethods? Backups => _Backups;
 
+        /// <summary>
+        /// Container snapshots, schedules, and clone lineage.
+        /// </summary>
+        public ISnapshotMethods? Snapshots => _Snapshots;
+
         /// <inheritdoc />
         public IExtentShardMethods? Shards => _Shards;
 
@@ -168,6 +173,7 @@ namespace PepperX.Core.Database.Postgresql
         private IFunctionMethods? _Functions;
         private PostgresqlStructuredValueMethods? _Structured;
         private PostgresqlBackupMethods? _Backups;
+        private PostgresqlSnapshotMethods? _Snapshots;
         private NpgsqlDataSource? _ShardSource;
         private NpgsqlDataSource? _ShardChangeSource;
         private PostgresqlExtentShardMethods? _Shards;
@@ -233,6 +239,7 @@ namespace PepperX.Core.Database.Postgresql
             _ClaimSource = NpgsqlDataSource.Create(claim.ConnectionString);
             _Structured = new PostgresqlStructuredValueMethods(_DataSource, _ClaimSource, Hashes, Lists, Sets, SortedSets, Streams);
             _Backups = new PostgresqlBackupMethods(_DataSource, _Structured);
+            _Snapshots = new PostgresqlSnapshotMethods(_DataSource, _Structured);
 
 
             // Shard rows have pools of their own for the same reason: an expiry record, for one, is written while the main pool waits for it.

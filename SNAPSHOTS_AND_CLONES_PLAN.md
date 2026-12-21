@@ -71,8 +71,8 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 |---|---|---|---|---|
 | SN0 | Decisions and design review | | S | Done on branch |
 | SN1 | ~~Cross-container file sharing~~ | SN0 | L | Dropped (S1: clones are full copies, so no file is shared across containers) |
-| SN2 | Snapshot model and schema | SN0, SN19 | M | Not started |
-| SN3 | Atomic capture | SN2 | XL | Not started |
+| SN2 | Snapshot model and schema | SN0, SN19 | M | Done on branch |
+| SN3 | Atomic capture | SN2 | XL | Done on branch |
 | SN4 | Reading snapshots (REST, S3, WebSockets, MCP, RESP) | SN3, SN19 | L | Not started |
 | SN5 | Clones | SN3 | XL | Not started |
 | SN6 | Restore and rollback | SN3, SN5 | L | Not started |
@@ -203,16 +203,19 @@ snapshot is unaffected when the live row changes or is deleted.
 A capture (`SnapshotService.CreateAsync`) runs these steps.
 
 1. Insert the `snapshots` row as `Capturing`.
-2. Raise the container's capture fence: a row lock on the container's `container_capture` row that every write path
-   to the container already takes in share mode (one extra indexed lock per write; measured in SN16). Writers queue
+2. Raise the container's capture fence: ~~a row lock on the container's `container_capture` row~~ a two-key advisory
+   lock per container (`pg_advisory_lock(1349084998, hashtext(container id))`), with no table, that every write path
+   to the container takes in share mode beside its key lock (one extra indexed lock per write; measured in SN16). Writers queue
    for at most `MaxCaptureStallMs`; if the capture has not taken its snapshot by then, it gives up and retries, and
    after `CaptureAttempts` it fails.
 3. Open a `REPEATABLE READ` transaction and run one cheap statement so PostgreSQL fixes the transaction's snapshot.
    Release the fence. Writers continue; the capture transaction sees the container as it was.
 4. Within that transaction: insert `snapshot_entries` for every live string and every noncurrent version (S3) with
    `INSERT ... SELECT`; for each structured value whose current snapshot file matches the live version, reference that
-   file; for each whose file is stale, copy its member rows into snapshot-owned rows (the versioning copy SQL,
-   `MemberCopySql`, already handles every type including vector sets and sketches) and enter the new row.
+   file; for each whose file is stale, ~~copy its member rows into snapshot-owned rows (the versioning copy SQL,
+   `MemberCopySql`, already handles every type including vector sets and sketches) and enter the new row~~ read the
+   value in the same transaction and write a snapshot file of that version (the backup capture's path), entered once
+   the transaction ends. Snapshot files are what clones, rollbacks, and reads use, so no member rows are copied.
 5. Commit, set `Ready`, publish a `SnapshotCreated` event, and queue snapshot files for any structured values copied in
    step 4 so they survive a rebuild (SN8).
 
@@ -258,8 +261,10 @@ copy: it shares no file with its source, so deleting or rebuilding either one ne
 
 Clone creation returns once the container exists and the copy job is queued; `GET /v1.0/containers/{name}` shows
 `CloneState` (`Copying`, `Ready`, `Failed`) and progress. ~~While it runs, reads of a key not yet copied are served from
-the snapshot.~~ While it runs the clone is readable but holds only what has been copied; writes are refused with
-`409 CloneInProgress` so the copy cannot overwrite them.
+the snapshot.~~ While it runs the clone is readable but holds only what has been copied; ~~writes are refused with
+`409 CloneInProgress` so the copy cannot overwrite them~~ writes are accepted, and the copy never overwrites a key the
+clone already has, so a key written during the copy keeps the written value. (PepperX has no single write path on
+which to refuse writes per container without slowing every write.)
 
 ~~The string-sharing rule is the one change that touches existing behavior: `CanShareFile` must allow sharing a file
 whose header names another container (S1).~~ No existing sharing rule changes (S1).
@@ -460,36 +465,46 @@ Log:
 
 ### SN2. Snapshot model and schema
 
-Status: Not started · Depends on: SN0, SN19 · Size: M
+Status: Done on branch · Depends on: SN0, SN19 · Size: M
 
-- [ ] SN2.1 Migration: tables in [Model](#model), `container_capture` rows, indexes.
-- [ ] SN2.2 `ISnapshotMethods` (domain-specific methods) with SQL in `Queries/`.
-- [ ] SN2.3 `ExtentReferenceQueries.Referenced` includes `snapshot_entries`.
-- [ ] SN2.4 Models with PrettyId prefixes `snp_`, `sch_`.
+- [x] SN2.1 Migration: tables in [Model](#model), ~~`container_capture` rows,~~ indexes (migration 20).
+- [x] SN2.2 `ISnapshotMethods` (domain-specific methods) with SQL in `Queries/`.
+- [x] SN2.3 `ExtentReferenceQueries.Referenced` includes `snapshot_entries`.
+- [x] SN2.4 Models with PrettyId prefixes `snp_`, `sch_`.
 
 Acceptance: schema migrates forward from 15 on an existing database.
 
 Log:
 
-- (none yet)
+- 2026-12-20: Migration 20 adds `snapshots`, `snapshot_entries` (holding extents with `ON DELETE RESTRICT`),
+  `snapshot_schedules`, and `clones`. No `container_capture` table: the fence is an advisory lock (see SN3).
+  `Referenced()` also keeps every extent of a container while a capture of it, or a backup in scope, is running, so a
+  capture never meets an extent reclaimed after its instant; the janitor releases those afterwards.
 
 ### SN3. Atomic capture
 
-Status: Not started · Depends on: SN2 · Size: XL
+Status: Done on branch · Depends on: SN2 · Size: XL
 
-- [ ] SN3.1 Capture fence taken in share mode by every write path to a container (strings, structured, metadata,
+- [x] SN3.1 Capture fence taken in share mode by every write path to a container (strings, structured, metadata,
       expiry, deletes, multipart complete, scripts, transactions).
-- [ ] SN3.2 Capture sequence in [Capture](#capture) with retries and failure handling.
-- [ ] SN3.3 Structured member copy into snapshot-owned rows; deferred snapshot files.
-- [ ] SN3.4 `SnapshotCreated` event.
-- [ ] SN3.5 `SnapshotCaptureSuite` with a reference model.
-- [ ] SN3.6 Backups use the same sequence; `BACKUPS.md` consistency note updated.
+- [x] SN3.2 Capture sequence in [Capture](#capture) with retries and failure handling.
+- [x] SN3.3 ~~Structured member copy into snapshot-owned rows;~~ deferred snapshot files.
+- [x] SN3.4 `SnapshotCreated` event.
+- [x] SN3.5 ~~`SnapshotCaptureSuite`~~ `SnapshotSuite` (T-SNP) with a reference model.
+- [x] SN3.6 Backups use the same sequence; `BACKUPS.md` consistency note updated.
 
 Acceptance: under concurrent writers, every snapshot equals the reference model at one instant; the fence stall bound is tested.
 
 Log:
 
-- (none yet)
+- 2026-12-20: Fence as a shared two-key advisory lock taken with the key lock (object writes and deletes, key-lock
+  helpers, and the engine's session, command, and combined-batch locks), so every command path takes it in the same
+  round trip it already makes. Multi-statement writes run in one transaction, so `REPEATABLE READ` alone already shows
+  each of them whole; the fence also orders the capture after the writes in flight. Structured values that changed
+  since their last snapshot file are read in the capture's transaction and written to a new file, as backups do,
+  instead of copying member rows. Backups use the same sequence (`BeginFencedAsync`). T-SNP-02 checks one instant
+  under a concurrent writer; T-SNP-05 the stall bound. Backup, DurableEngine, DurableScript, DurableSnapshot,
+  CrossProtocolWrites, RespTransaction, and Snapshot suites pass.
 
 ### SN4. Reading snapshots
 

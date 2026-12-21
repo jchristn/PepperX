@@ -28,6 +28,11 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// A changed expiration time of an object.
         /// </summary>
-        ExpiryRecord
+        ExpiryRecord,
+
+        /// <summary>
+        /// The manifest of a container snapshot: its record and every entry, so a rebuild from storage alone restores it.
+        /// </summary>
+        SnapshotManifest
     }
 }

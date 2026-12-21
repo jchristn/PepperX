@@ -294,7 +294,7 @@ namespace PepperX.Core.Database.Postgresql
                     bool committed = false;
                     try
                     {
-                        await session.LockAsync(ordered, context.NowUtc, token).ConfigureAwait(false);
+                        await session.LockAsync(ordered, context.NowUtc, new[] { context.Container.Id }, token).ConfigureAwait(false);
                         locked = true;
                         result = await body(session).ConfigureAwait(false);
                         await session.EndCommandAsync(token).ConfigureAwait(false);

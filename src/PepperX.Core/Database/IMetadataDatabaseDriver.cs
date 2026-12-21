@@ -76,6 +76,12 @@ namespace PepperX.Core.Database
         IBackupMethods? Backups => null;
 
         /// <summary>
+        /// Container snapshots, schedules, and clone lineage, or null when the database keeps none (Memory mode keeps them in the
+        /// snapshot service itself).
+        /// </summary>
+        ISnapshotMethods? Snapshots => null;
+
+        /// <summary>
         /// Rows that name shards, or null when extents are not kept on storage nodes.
         /// </summary>
         IExtentShardMethods? Shards => null;

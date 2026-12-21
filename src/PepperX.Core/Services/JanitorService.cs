@@ -65,6 +65,13 @@ namespace PepperX.Core.Services
         public Func<CancellationToken, Task>? BackupMaintenance { get; set; } = null;
 
         /// <summary>
+        /// Snapshot maintenance run on every pass (schedules, expiry, stale captures and clones), set by the host when
+        /// snapshots are available; null to skip. It runs before retained extents are released, so what it frees goes in the
+        /// same pass.
+        /// </summary>
+        public Func<CancellationToken, Task>? SnapshotMaintenance { get; set; } = null;
+
+        /// <summary>
         /// Analytics maintenance run on every pass beside the request history prune (per-tier retention and slow
         /// request pruning, M25-04), set by the host when analytics is wired; null to skip.
         /// </summary>
@@ -264,6 +271,18 @@ namespace PepperX.Core.Services
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     _Logging?.Warn(_Header + "backup maintenance failed: " + ex.Message);
+                }
+            }
+
+            if (SnapshotMaintenance != null)
+            {
+                try
+                {
+                    await SnapshotMaintenance(token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _Logging?.Warn(_Header + "snapshot maintenance failed: " + ex.Message);
                 }
             }
 

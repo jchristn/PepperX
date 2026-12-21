@@ -63,6 +63,24 @@ namespace PepperX.Core.Helpers
         }
 
         /// <summary>
+        /// Generate a snapshot identifier (prefix <c>snp_</c>). K-sortable, so newer snapshots sort after older ones.
+        /// </summary>
+        /// <returns>Snapshot identifier.</returns>
+        public static string GenerateSnapshotId()
+        {
+            return _Generator.GenerateKSortable(Constants.SnapshotIdPrefix, Constants.IdLength);
+        }
+
+        /// <summary>
+        /// Generate a snapshot schedule identifier (prefix <c>sch_</c>). K-sortable.
+        /// </summary>
+        /// <returns>Schedule identifier.</returns>
+        public static string GenerateSnapshotScheduleId()
+        {
+            return _Generator.GenerateKSortable(Constants.SnapshotScheduleIdPrefix, Constants.IdLength);
+        }
+
+        /// <summary>
         /// Generate the identifier of a protection policy. K-sortable.
         /// </summary>
         /// <returns>Identifier.</returns>

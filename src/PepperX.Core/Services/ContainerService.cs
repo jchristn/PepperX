@@ -32,6 +32,12 @@ namespace PepperX.Core.Services
         public event Action<string?>? MappingChanged;
 
         /// <summary>
+        /// Called with a container's identifier once it is deleted (the snapshot service forgets its schedules and clone
+        /// record; its snapshots stay). Failures are logged, not thrown.
+        /// </summary>
+        public Func<string, CancellationToken, Task>? Deleted { get; set; } = null;
+
+        /// <summary>
         /// Checks that the protection of a new container exists and fits the storage nodes, or null when the node sets no protection.
         /// </summary>
         public Func<Container, CancellationToken, Task>? CheckProtection { get; set; } = null;
@@ -648,6 +654,17 @@ namespace PepperX.Core.Services
                     else await _Storage.DeleteContainerAsync(container.Id, token).ConfigureAwait(false);
                 }
                 _Cache.Remove(container.Id);
+                if (Deleted != null)
+                {
+                    try
+                    {
+                        await Deleted(container.Id, token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        System.Diagnostics.Trace.TraceWarning("[ContainerService] after deleting container " + container.Id + ": " + ex.Message);
+                    }
+                }
             }
             catch (Exception __ex)
             {

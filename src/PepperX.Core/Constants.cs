@@ -78,6 +78,16 @@ namespace PepperX.Core
         public const string BackupIdPrefix = "bkp_";
 
         /// <summary>
+        /// Prefix of snapshot identifiers.
+        /// </summary>
+        public const string SnapshotIdPrefix = "snp_";
+
+        /// <summary>
+        /// Prefix of snapshot schedule identifiers.
+        /// </summary>
+        public const string SnapshotScheduleIdPrefix = "sch_";
+
+        /// <summary>
         /// Protection policy identifier prefix.
         /// </summary>
         public const string ProtectionPolicyIdPrefix = "pol_";

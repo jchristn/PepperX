@@ -49,9 +49,12 @@ documents, and the other types in [`DATA_TYPES.md`](DATA_TYPES.md)) live in Post
 with periodic snapshot extents. A backup:
 
 1. creates a record in the `backups` table in state `Creating`;
-2. in one statement, references the extent of every live string in scope;
-3. for each structured value, references its current snapshot extent if that snapshot holds the
-   value's current version, or writes a new snapshot first and references that;
+2. fixes its point in time: a `REPEATABLE READ` transaction takes its snapshot of the database. A container backup
+   first holds the container's writers back for at most `Snapshots.MaxCaptureStallMs` (the capture fence that
+   [container snapshots](SNAPSHOTS.md) use), so the point in time falls between writes;
+3. in that transaction, references the extent of every live string in scope, and for each structured value its
+   current snapshot extent if that snapshot holds the version the transaction sees, or writes a new snapshot of
+   that version first and references it once the transaction ends;
 4. writes a metadata export (each object's key, labels, tags, metadata object, content type, expiry,
    and extent, and for a string its user metadata, content headers, checksum, and part layout)
    to an extent of its own on the storage nodes, under the default protection policy. The backup's `ExportLocation` is
@@ -514,10 +517,10 @@ The WebSocket operations and MCP tools return the same error, `POST /v1.0/admin/
 - **Restored structured values lose their metadata object.** Labels, tags, and expiry are restored;
   the freeform metadata object of a hash, list, JSON document, or other structured value is not.
   Strings keep theirs.
-- **Strings and structured values are captured at slightly different moments.** Strings are
-  referenced in one statement; structured snapshots are referenced right after, in a short second
-  transaction. A write that lands between the two can appear in one part of the backup and not the
-  other. If a snapshot is reclaimed in that window, the capture starts over (up to three attempts).
+- ~~**Strings and structured values are captured at slightly different moments.**~~ Fixed in v0.6.0: strings and
+  structured values are read in one `REPEATABLE READ` transaction, so a backup shows every object as of one point in
+  time. While a backup is `Creating`, no extent in its scope is reclaimed, and the janitor releases what was kept once
+  it finishes. If the capture meets a conflicting change anyway, it starts over (up to three attempts).
 - **A restore holds the export in memory.** Restoring a backup of millions of objects needs memory in
   proportion to its object count.
 - **`ExpiredRemoved` in a rehydration report** now means "not restored, file kept": the object had

@@ -220,7 +220,10 @@ namespace PepperX.Core.Database.Postgresql
                     "CREATE TABLE IF NOT EXISTS cluster_settings (id smallint PRIMARY KEY CHECK (id = 1), revision bigint NOT NULL, settings jsonb NOT NULL, " +
                     "updated_utc timestamptz NOT NULL, updated_by text NOT NULL);",
                     "ALTER TABLE nodes ADD COLUMN IF NOT EXISTS settings_status jsonb NULL;"
-                })
+                }),
+
+                // SNAPSHOTS_AND_CLONES_PLAN.md SN2. A pure addition: nothing an earlier version wrote changes.
+                new SchemaMigration(20, "Container snapshots, schedules, and clones", SnapshotsAndClones())
             };
         }
 
@@ -728,6 +731,106 @@ namespace PepperX.Core.Database.Postgresql
                     PRIMARY KEY (backup_id, extent_id)
                 );",
                 @"CREATE INDEX IF NOT EXISTS ix_backup_extents_extent ON backup_extents (extent_id);"
+            };
+        }
+
+        private static List<string> SnapshotsAndClones()
+        {
+            return new List<string>
+            {
+                @"CREATE TABLE IF NOT EXISTS snapshots (
+                    id varchar(64) PRIMARY KEY,
+                    container_id varchar(64) NOT NULL,
+                    container_name varchar(255) NOT NULL,
+                    name varchar(255) NOT NULL,
+                    description text,
+                    state varchar(16) NOT NULL,
+                    kind varchar(16) NOT NULL,
+                    node_id varchar(64),
+                    as_of_utc timestamptz,
+                    completed_utc timestamptz,
+                    expires_utc timestamptz,
+                    object_count bigint NOT NULL DEFAULT 0,
+                    version_count bigint NOT NULL DEFAULT 0,
+                    total_bytes bigint NOT NULL DEFAULT 0,
+                    exclusive_bytes bigint,
+                    exclusive_utc timestamptz,
+                    schedule_id varchar(64),
+                    capture_stall_ms double precision NOT NULL DEFAULT 0,
+                    manifest_location text,
+                    error text,
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    last_update_utc timestamptz NOT NULL DEFAULT now()
+                );",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_snapshots_container_name ON snapshots (container_id, name);",
+                @"CREATE INDEX IF NOT EXISTS ix_snapshots_container ON snapshots (container_id, id DESC);",
+                @"CREATE INDEX IF NOT EXISTS ix_snapshots_expires ON snapshots (expires_utc) WHERE expires_utc IS NOT NULL;",
+                // The reclaimer asks, for every extent it would destroy, whether a capture of its container is running (so the
+                // extent is kept until the capture has referenced what it needs). The partial index keeps that one lookup.
+                @"CREATE INDEX IF NOT EXISTS ix_snapshots_capturing ON snapshots (container_id) WHERE state = 'Capturing';",
+
+                // One row per key and version a snapshot holds. The record is the object's metadata at the snapshot's instant (the
+                // same record a backup exports); extent_id holds its payload (a string's own extent, a structured value's snapshot
+                // file) so the reclaimer keeps it, and is null for a delete marker. Deleting a snapshot drops its rows (CASCADE);
+                // the database refuses to drop an extent a snapshot still holds (RESTRICT).
+                @"CREATE TABLE IF NOT EXISTS snapshot_entries (
+                    snapshot_id varchar(64) NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE,
+                    object_key bytea NOT NULL,
+                    version_seq bigint NOT NULL,
+                    state varchar(16) NOT NULL,
+                    value_type smallint NOT NULL,
+                    extent_id varchar(64) REFERENCES extents(id) ON DELETE RESTRICT,
+                    size_bytes bigint NOT NULL DEFAULT 0,
+                    expires_utc timestamptz,
+                    record jsonb NOT NULL,
+                    PRIMARY KEY (snapshot_id, object_key, version_seq)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_snapshot_entries_current ON snapshot_entries (snapshot_id, object_key) WHERE state = 'Active';",
+                @"CREATE INDEX IF NOT EXISTS ix_snapshot_entries_extent ON snapshot_entries (extent_id) WHERE extent_id IS NOT NULL;",
+
+                @"CREATE TABLE IF NOT EXISTS snapshot_schedules (
+                    id varchar(64) PRIMARY KEY,
+                    container_id varchar(64) NOT NULL,
+                    container_name varchar(255) NOT NULL,
+                    name varchar(64) NOT NULL,
+                    cron varchar(128) NOT NULL,
+                    keep_last integer,
+                    keep_hourly integer,
+                    keep_daily integer,
+                    keep_weekly integer,
+                    enabled boolean NOT NULL DEFAULT true,
+                    next_run_utc timestamptz,
+                    last_run_utc timestamptz,
+                    last_snapshot_id varchar(64),
+                    last_error text,
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    last_update_utc timestamptz NOT NULL DEFAULT now()
+                );",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_snapshot_schedules_container_name ON snapshot_schedules (container_id, name);",
+                @"CREATE INDEX IF NOT EXISTS ix_snapshot_schedules_due ON snapshot_schedules (next_run_utc) WHERE enabled;",
+
+                @"CREATE TABLE IF NOT EXISTS clones (
+                    container_id varchar(64) PRIMARY KEY,
+                    container_name varchar(255) NOT NULL,
+                    source_container_id varchar(64) NOT NULL,
+                    source_container_name varchar(255) NOT NULL,
+                    source_snapshot_id varchar(64) NOT NULL,
+                    source_snapshot_name varchar(255) NOT NULL,
+                    implicit_snapshot boolean NOT NULL DEFAULT false,
+                    keep_snapshot boolean NOT NULL DEFAULT false,
+                    state varchar(16) NOT NULL,
+                    total_objects bigint NOT NULL DEFAULT 0,
+                    copied_objects bigint NOT NULL DEFAULT 0,
+                    copied_bytes bigint NOT NULL DEFAULT 0,
+                    failed_objects bigint NOT NULL DEFAULT 0,
+                    error text,
+                    node_id varchar(64),
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    completed_utc timestamptz,
+                    last_update_utc timestamptz NOT NULL DEFAULT now()
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_clones_source ON clones (source_container_id, created_utc DESC);",
+                @"CREATE INDEX IF NOT EXISTS ix_clones_copying ON clones (last_update_utc) WHERE state = 'Copying';"
             };
         }
 
