@@ -14,7 +14,7 @@ snapshot or of a container now. A container can be rolled back to a snapshot, or
 ### Upgrade notes
 
 - **Upgrade every node before taking a snapshot.** A node from before 0.6.0 writes through the capture fence. Until every live node runs
-  0.6.0, a snapshot (and a clone of live data, which takes one) is refused with `409` naming the older node.
+  0.6.0, a snapshot (and a clone of live data, which takes one) is refused with `409 ClusterUpgradeRequired` naming the older node.
 - **Migrations add tables and change nothing that exists.** Migration 20 adds the snapshot, schedule, and clone tables. In Warden, migration 4
   adds `snapshotownership` and rebuilds `backupownership`, which no earlier version wrote.
 - **Memory-mode snapshots live in memory.** Their copies count against `Storage.Memory.MaxMemoryBytes`, and they are gone after a restart.
@@ -26,13 +26,24 @@ snapshot or of a container now. A container can be rolled back to a snapshot, or
   container, including noncurrent versions; read them over S3 with `x-pepperx-snapshot` or `?snapshot=`, and over RESP after
   `PEPPERX.SNAPSHOT.SELECT`, which answers `READONLY` to writes.
 - **Rollback** makes a container match a snapshot, after taking a safety snapshot it can be rolled back to. **Selective restore** copies some or
-  all of a snapshot's objects (`Keys`, `KeysBase64`, or `Prefix`) into the container or another one.
+  all of a snapshot's objects into the container or another one; the request names `Keys`, `KeysBase64`, or `Prefix`, or sets `All`, so an
+  empty body restores nothing. Both results carry `Succeeded`, false when any key failed.
 - **Clones** of a snapshot, or of a container now through an implicit snapshot that is deleted when the copy finishes (`KeepSnapshot` keeps
-  it). The clone's progress and lineage can be read; the container's settings are copied, its RESP database index is not.
+  it). The clone's progress and lineage can be read; the container's settings are copied, its RESP database index is not. With `Wait`, a copy
+  that fails answers `409 CloneFailed` with the clone record.
+- **WebSocket operations and MCP tools** for all of it except rollback and changing schedules, which are REST only: `SnapshotCreate`, `List`,
+  `Read`, `Delete`, `Restore`, `Space`, `ObjectList`, `ObjectRead`, `ScheduleList`, and `ScheduleRead`, `CloneCreate`, `CloneRead`, and
+  `ContainerLineage`, and the `pepperx_snapshot_*`, `pepperx_clone_*`, and `pepperx_container_lineage` tools (50 tools in all).
+- **Events** `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed`, with `SnapshotId`.
+- **Error codes** `SnapshotNotFound`, `SnapshotNotReady`, `SnapshotLimitReached`, `SnapshotsDisabled`, `CloneFailed`, `CaptureTimeout` (`503`
+  with `Retry-After`: writers did not pause in time), and `ClusterUpgradeRequired` (`409`: a live node runs an older version).
+- **SDK wait helpers** for clones: `WaitForCloneAsync`, `waitForClone`, and `wait_for_clone` poll until the clone is ready, and throw when it
+  failed or the wait timed out.
 - **Search indexes travel with snapshots.** A snapshot keeps the container's index definitions, aliases, synonyms, and dictionaries;
   a clone, or a restore into a container it creates, recreates them and builds each index from the copied objects. Migration 21 adds the
   column that holds them.
-- **Schedules** (cron in UTC) with keep rules (last, hourly, daily, weekly) and expiry for any snapshot, as an absolute time or in days.
+- **Schedules** (cron in UTC) with keep rules (last, hourly, daily, weekly; 1 to 10,000 each, or left out to keep every snapshot) and expiry
+  for any snapshot, as an absolute time or in days (`RetentionDays` 0 keeps it until it is deleted).
 - **Space accounting**: `GET /v1.0/containers/{container}/snapshot-space` splits a container's bytes between live data, bytes only its snapshots
   hold, and bytes they share with live data.
 - **Rebuild from storage** registers Durable-mode snapshots again from their manifests.

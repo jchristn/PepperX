@@ -69,7 +69,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 
 | ID | Item | Depends on | Size | Status |
 |---|---|---|---|---|
-| SN0 | Decisions and design review | | S | Done on branch |
+| SN0 | Decisions and design review | | S | In progress |
 | SN1 | ~~Cross-container file sharing~~ | SN0 | L | Dropped (S1: clones are full copies, so no file is shared across containers) |
 | SN2 | Snapshot model and schema | SN0, SN19 | M | Done on branch |
 | SN3 | Atomic capture | SN2 | XL | Done on branch |
@@ -81,14 +81,14 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | SN9 | Memory mode | SN0 (S4) | L | Done on branch |
 | SN10 | Search indexes and vector sets in clones and restores | SN5, SN6 | M | Done on branch |
 | SN11 | REST API, OpenAPI, Postman, SDKs, MCP | SN4 to SN7, SN19 | L | Done on branch |
-| SN12 | Node dashboard | SN11, SN18 | M | Not started |
+| SN12 | Node dashboard | SN11, SN18 | M | Done on branch |
 | SN13 | Warden: RBAC, scoping, audit, ownership | SN11, SN18 | L | Done on branch |
 | SN14 | Telemetry and Grafana | SN3 to SN7 | S | Done on branch |
 | SN15 | ~~File protocol exposure (`.snapshot`, Previous Versions)~~ | | M | Dropped (moved to `FILE_PROTOCOLS_PLAN.md`, which builds the NFS and SMB frontends) |
 | SN16 | ~~Benchmarks~~ | | M | Dropped (no long-running benchmarks; correctness is shown by targeted tests) |
 | SN17 | Documentation | all others | M | In progress |
 | SN18 | UX design pass | SN0 | M | Not started |
-| SN19 | DX design pass | SN0 | M | Not started |
+| SN19 | DX design pass | SN0 | M | Done on branch |
 | SN20 | UX validation against the implementation | SN12, SN13 | M | Not started |
 | SN21 | DX validation against the implementation | SN4, SN11 | M | Not started |
 | SN22 | Architecture document and block diagrams | SN0 | M | In progress |
@@ -231,7 +231,7 @@ Snapshots are addressed by container and snapshot name (or ID) as explicit param
 
 | Surface | Access |
 |---|---|
-| REST | `GET /v1.0/containers/{c}/snapshots/{s}/objects` (paged), `GET .../objects/{key}`, `HEAD`, ranges |
+| REST | `GET /v1.0/containers/{c}/snapshots/{s}/objects` (paged), ~~`GET .../objects/{key}`~~ `GET .../object?key=`, `HEAD`, ranges |
 | S3 | The `x-pepperx-snapshot` request header or the `?snapshot=` query parameter on `GetObject`, `HeadObject`, and `ListObjectsV2` (a bucket name cannot carry it, since `@` is not valid there); writes with either are refused with 405 |
 | WebSockets, MCP | `snapshot` parameter on read and list operations; MCP list tools paged |
 | RESP | `PEPPERX.SNAPSHOT.SELECT` (S6); reads served from snapshot entries; `SCAN`, `KEYS`, `TYPE`, `TTL` reflect the snapshot's instant |
@@ -259,8 +259,8 @@ copy: it shares no file with its source, so deleting or rebuilding either one ne
   extent IDs.
 - **Expiry** follows S5: the clone keeps each key's absolute expiry; keys already past it are not copied.
 
-Clone creation returns once the container exists and the copy job is queued; `GET /v1.0/containers/{name}` shows
-`CloneState` (`Copying`, `Ready`, `Failed`) and progress. ~~While it runs, reads of a key not yet copied are served from
+Clone creation returns once the container exists and the copy job is queued; ~~`GET /v1.0/containers/{name}` shows
+`CloneState`~~ `GET /v1.0/containers/{name}/clone` shows `State` (`Copying`, `Ready`, `Failed`) and progress. ~~While it runs, reads of a key not yet copied are served from
 the snapshot.~~ While it runs the clone is readable but holds only what has been copied; ~~writes are refused with
 `409 CloneInProgress` so the copy cannot overwrite them~~ writes are accepted, and the copy never overwrites a key the
 clone already has, so a key written during the copy keeps the written value. (PepperX has no single write path on
@@ -331,15 +331,18 @@ Node REST (collections paged with `EnumerationQuery` and `EnumerationResult<T>`,
 | Route | Purpose |
 |---|---|
 | `POST/GET /v1.0/containers/{c}/snapshots`, `GET/DELETE /.../snapshots/{s}` | Create, list, read, delete |
-| `GET /.../snapshots/{s}/objects`, `GET/HEAD /.../snapshots/{s}/objects/{key}` | Read in place |
+| `GET /.../snapshots/{s}/objects`, ~~`GET/HEAD /.../snapshots/{s}/objects/{key}`~~ `GET/HEAD /.../snapshots/{s}/object?key=` (a key may hold any byte, `/` included), `GET .../object/metadata?key=` | Read in place |
 | `POST /.../snapshots/{s}/rollback`, `POST /.../snapshots/{s}/restore` | Rollback, selective restore |
 | `POST /.../snapshots/{s}/clone`, `POST /v1.0/containers/{c}/clone` | Clone from a snapshot or live |
-| `GET/POST/PUT/DELETE /v1.0/containers/{c}/snapshot-schedules` | Schedules |
+| `GET /v1.0/containers/{c}/snapshot-schedules`, `GET/PUT/DELETE .../snapshot-schedules/{name}` (~~`POST`~~: `PUT` creates, 201, or replaces, 200) | Schedules |
+| `GET /v1.0/containers/{c}/clone` | Clone record and progress |
+| `GET /v1.0/containers/{c}/snapshot-space` | Space split |
 | `GET /v1.0/containers/{c}/lineage` | Clone lineage |
 
-WebSocket operations and MCP tools mirror these (MCP: list and read tools, plus create; rollback and delete are not MCP
-tools, so an agent cannot destroy data through them). SDKs in C#, JavaScript, and Python gain the same methods. Events:
-`SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`.
+WebSocket operations and MCP tools mirror these ~~(MCP: list and read tools, plus create; rollback and delete are not MCP
+tools, so an agent cannot destroy data through them)~~ except rollback and schedule changes, which are REST only. Snapshot
+delete and restore are operations and tools because backups' are (DX-13). SDKs in C#, JavaScript, and Python gain the same methods. Events:
+`SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, `CloneFailed`.
 
 ## Settings
 
@@ -432,7 +435,7 @@ struck out. Validation runs alongside, not instead of, the simulated user sessio
 
 ### SN0. Decisions and design review
 
-Status: Not started · Depends on: none · Size: S
+Status: In progress · Depends on: none · Size: S
 
 - [x] SN0.1 [HUMAN] Answer S1 to S10. (maintainer, 2026-12-20)
 - [x] SN0.2 Rewrite sections the answers change; strike out what they replace. (Claude, 2026-12-20)
@@ -854,18 +857,32 @@ Log:
 
 ### SN19. DX design pass
 
-Status: Not started · Depends on: SN0 · Size: M
+Status: Done on branch · Depends on: SN0 · Size: M
 
 - [x] SN19.1 [HUMAN] Assign the DX reviewer: a separate agent that did not write the code (maintainer, 2026-12-20).
-- [ ] SN19.2 Write `design/snapshots/DX.md` with the contents listed in [Design reviews](#design-reviews).
-- [ ] SN19.3 The reviewer writes each DX task against the design in all three SDKs and with curl, and records friction.
-- [ ] SN19.4 Fold changes into this plan, striking out what they replace.
+- [x] SN19.2 Write `design/snapshots/DX.md` with the contents listed in [Design reviews](#design-reviews).
+- [x] SN19.3 The reviewer writes each DX task against the design in all three SDKs and with curl, and records friction.
+- [x] SN19.4 Fold changes into this plan, striking out what they replace.
 
 Acceptance: every route, tool, setting, and error has an example and an agreed name, and the DX tasks read naturally in all three SDKs.
 
 Log:
 
-- (none yet)
+- 2026-12-20: `design/snapshots/DX.md` written by a separate agent against the build at 65174cb2 (the pass came after the
+  code, so it reviews what exists): every route with an example, the three tasks in each SDK, settings, errors, naming,
+  a friction log, and 31 findings (2 Blockers, 13 Majors, 16 Minors). Its Status column says what was done with each.
+- 2026-12-20: Fixed on the server, in the SDKs, and in the docs: every Blocker and every Major but DX-05. Keep rules refuse
+  0; snapshot and clone events reach the SDKs, with `CloneFailed`; a clone waited for that fails is `409 CloneFailed`;
+  SDK clone wait helpers; `Succeeded` on rollback and restore; a failed capture gives its name up; `CaptureTimeout` and
+  `ClusterUpgradeRequired`; restore needs a selector or `All`; `RetentionDays` 0 keeps until deleted.
+- 2026-12-20: DX-13: WebSocket operations and MCP tools for clones, lineage, space, schedule reads, snapshot delete, and
+  restore (T-SNP-69, WardenSnapshot Protocols). Merging it with the DX-03 fix showed that Warden dropped its registry row
+  for a waited clone whose copy failed, leaving a container on the node that no tenant owned; the row now stays, so the
+  tenant can read and delete the partial container (WardenSnapshot CloneFailed).
+- 2026-12-20: Deferred: DX-05 (async conventions differ from backups'; the wait helpers cover the need, and changing
+  conventions churns every SDK), the async rollback of DX-06 with it, the rename in DX-12 (the structured-value `Snapshots`
+  statistics section shipped in a release; the docs say which is which), and the Minors DX-19, DX-20, DX-21, and the
+  rename in DX-24, each with its reason in the Status column.
 
 ### SN20. UX validation against the implementation
 
