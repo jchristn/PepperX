@@ -211,11 +211,20 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(200, DataTypeOpenApi.Json("Object record", "BackupObjectRecord"))
                 .WithResponse(404, DataTypeOpenApi.Error("No such snapshot or key")));
 
+            server.Post("/v1.0/containers/{container}/snapshots/{snapshot}/rollback/preview", PreviewRollbackAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Show what a rollback to the snapshot would do now, changing nothing: the rollback result's counts with DryRun true, and in Changes up to 1000 of the keys it would restore or delete (ChangesTruncated says there are more). Writers go on, so a rollback made later can differ.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Path("snapshot", "Snapshot name or identifier (snp_...)"))
+                .WithResponse(200, DataTypeOpenApi.Json("What a rollback would do", "SnapshotRollbackResult"))
+                .WithResponse(400, DataTypeOpenApi.Error("The snapshot was taken of an earlier container with this name (BadRequest)"))
+                .WithResponse(404, DataTypeOpenApi.Error("No such container or snapshot"))
+                .WithResponse(409, DataTypeOpenApi.Error("The snapshot is not ready, or snapshots are disabled")));
+
             server.Post<SnapshotRollbackRequest>("/v1.0/containers/{container}/snapshots/{snapshot}/rollback", RollbackAsync, openApi => openApi
                 .WithTag(Tag).WithDescription("Make the container match the snapshot: keys it holds get its value, keys it does not hold are deleted, unchanged keys are left alone. With PreserveCurrent (default true) a safety snapshot of the container is taken first, so the rollback can be undone by rolling back to it. Writes made while it runs are not held back.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
-                .WithRequestBody(AdminOpenApi.Body("SnapshotRollbackRequest", "PreserveCurrent (default true), SafetySnapshotName (optional), DryRun (default false: true changes nothing and answers what a rollback would do)"))
+                .WithRequestBody(AdminOpenApi.Body("SnapshotRollbackRequest", "PreserveCurrent (default true), SafetySnapshotName (optional)"))
                 .WithResponse(200, DataTypeOpenApi.Json("Rollback result; check Succeeded, as some keys can fail", "SnapshotRollbackResult"))
                 .WithResponse(400, DataTypeOpenApi.Error("The snapshot was taken of an earlier container with this name; use restore (BadRequest)"))
                 .WithResponse(404, DataTypeOpenApi.Error("No such container or snapshot"))
@@ -643,7 +652,15 @@ namespace PepperX.Server.Api.Rest
             });
         }
 
-                private Task<object> RollbackAsync(ApiRequest request)
+                private Task<object> PreviewRollbackAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                return await _Snapshots.PreviewRollbackAsync(RouteHelpers.Container(request), SnapshotName(request), request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        private Task<object> RollbackAsync(ApiRequest request)
         {
             return RouteHelpers.HandleAsync(request, async () =>
             {

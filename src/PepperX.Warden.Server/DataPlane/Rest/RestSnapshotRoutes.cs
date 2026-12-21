@@ -224,7 +224,6 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             string path = RestDecisionHandler.CanonicalPath(route, gateway.Path, container.BackendName);
             string? query = null;
             JsonObject? body = null;
-            bool dryRun = false;
             switch (scope.RequestType)
             {
                 case OperationScopeMap.CloneFromSnapshotRequestType:
@@ -236,11 +235,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                     break;
 
                 case "SnapshotRollback":
-                    // A dry run changes nothing, so it is no rollback to audit and has no safety snapshot to own.
-                    GatewayDecision? unread = _Surface.ReadJson(gateway, state, context, out body);
-                    if (unread != null) return unread;
-                    dryRun = RestPayload.GetBool(body!, "DryRun");
-                    if (!dryRun) state.AcceptedOwnership = PendingOwnership.Record(OwnershipKindEnum.Snapshot, container, "SafetySnapshotId");
+                    state.AcceptedOwnership = PendingOwnership.Record(OwnershipKindEnum.Snapshot, container, "SafetySnapshotId");
                     break;
 
                 case "SnapshotDelete":
@@ -280,7 +275,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                     break;
             }
 
-            state.AcceptedAudit = dryRun ? null : AuditOf(context, scope.RequestType, container, snapshot);
+            state.AcceptedAudit = AuditOf(context, scope.RequestType, container, snapshot);
             state.Mode = scope.RequestType == "SnapshotObjectRead" || scope.RequestType == "SnapshotObjectHead" ? RestRewriteModeEnum.Headers : RestRewriteModeEnum.Json;
             bool list = scope.RequestType == "SnapshotList" || scope.RequestType == "SnapshotObjectList" || scope.RequestType == "SnapshotScheduleList"
                 || scope.RequestType == "SnapshotEnumerate" || scope.RequestType == "SnapshotObjectEnumerate" || scope.RequestType == "SnapshotScheduleEnumerate";

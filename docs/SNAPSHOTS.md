@@ -407,8 +407,8 @@ rules leave it until the operation ends.
    instead of copying it.
 4. `SnapshotRolledBack` is published.
 
-**See it first.** With `"DryRun": true` nothing changes and no safety snapshot is taken: the answer counts, and lists up to
-1000 of, the keys a rollback now would restore or delete. Both dashboards show it before you confirm.
+**See it first.** `POST .../snapshots/{s}/rollback/preview` changes nothing and takes no body: the answer counts, and lists up
+to 1000 of, the keys a rollback now would restore or delete. Both dashboards show it before you confirm.
 
 The result counts `KeysRestored`, `KeysDeleted`, `KeysUnchanged`, `ExpiredSkipped`, and `Failed`, with up to 100
 `Warnings` naming keys that failed, and `Succeeded` (true when `Failed` is 0). A key that fails does not stop the

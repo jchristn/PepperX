@@ -111,7 +111,8 @@ const dryRun = {
   ...rolledBack, SafetySnapshotId: null, SafetySnapshotName: null, DryRun: true, ChangesTruncated: false,
   Changes: [{ Key: 'a', Change: 'Restore' }, { Key: 'new', Change: 'Delete' }, { Key: 'b', Change: 'Restore' }],
 };
-const realRollbacks = (fetchMock) => calls(fetchMock, 'POST', '/rollback').map(bodyOf).filter((body) => !body.DryRun);
+const previewed = ['POST /v1.0/containers/demo/snapshots/snp_1/rollback/preview', () => response({ json: dryRun })];
+const realRollbacks = (fetchMock) => calls(fetchMock, 'POST', '/rollback').filter(([url]) => !String(url).endsWith('/preview')).map(bodyOf);
 const notFound = () => response({ status: 404, json: { Error: 'NotFound', Message: "Container 'demo' was not found." } });
 
 /** An answer that comes when the test says so. */
@@ -214,7 +215,7 @@ describe('ApiClient snapshot routes', () => {
     await api.restoreSnapshot('demo', 'snp_1', { all: true });
     await api.cloneContainer('demo', { name: 'copy', keepSnapshot: true });
     await api.putSnapshotSchedule('demo', 'nightly', { cron: '@daily', keepDaily: '7', keepLast: '', enabled: true });
-    await api.rollbackSnapshot('demo', 'snp_1', { dryRun: true });
+    await api.previewRollback('demo', 'snp_1');
     await api.putSnapshotSchedule('demo', 'nightly', { cron: '@daily', createOnly: true });
     await api.previewSnapshotSchedule('demo', 'nightly', { cron: '@daily', keepLast: '3', enabled: true });
     await api.listSnapshotObjects('demo', 'snp_1', { prefix: 'user:', includeVersions: true });
@@ -228,7 +229,7 @@ describe('ApiClient snapshot routes', () => {
       'POST /v1.0/containers/demo/snapshots/snp_1/restore',
       'POST /v1.0/containers/demo/clone',
       'PUT /v1.0/containers/demo/snapshot-schedules/nightly',
-      'POST /v1.0/containers/demo/snapshots/snp_1/rollback',
+      'POST /v1.0/containers/demo/snapshots/snp_1/rollback/preview',
       'PUT /v1.0/containers/demo/snapshot-schedules/nightly',
       'POST /v1.0/containers/demo/snapshot-schedules/nightly/preview',
       'GET /v1.0/containers/demo/snapshots/snp_1/objects?maxResults=100&prefix=user%3A&includeVersions=true',
@@ -241,7 +242,6 @@ describe('ApiClient snapshot routes', () => {
       { Overwrite: true, All: true },
       { Name: 'copy', KeepSnapshot: true, Wait: false },
       { Cron: '@daily', Enabled: true, KeepDaily: 7 },
-      { DryRun: true },
       { Cron: '@daily', Enabled: true, CreateOnly: true },
       { Cron: '@daily', Enabled: true, KeepLast: 3 },
     ]);
@@ -312,10 +312,8 @@ describe('ContainerSnapshotsView', () => {
 
   it('rolls back with a safety snapshot by default, and asks for the name without one', async () => {
     const { fetchMock } = renderAt(at, route, <ContainerSnapshotsView />, [
-      [
-        'POST /v1.0/containers/demo/snapshots/snp_1/rollback',
-        ({ body }) => response({ json: body.DryRun ? dryRun : rolledBack }),
-      ],
+      previewed,
+      ['POST /v1.0/containers/demo/snapshots/snp_1/rollback$', () => response({ json: rolledBack })],
       ...base,
     ]);
     await screen.findByText('before-migration');
@@ -632,7 +630,7 @@ describe('snapshot UX findings', () => {
 
   it('UX-04: says what a rollback would change before it is confirmed', async () => {
     const { fetchMock } = renderAt(at, route, <ContainerSnapshotsView />, [
-      ['POST /v1.0/containers/demo/snapshots/snp_1/rollback', ({ body }) => response({ json: body.DryRun ? { ...dryRun, ChangesTruncated: true } : rolledBack })],
+      ['POST /v1.0/containers/demo/snapshots/snp_1/rollback/preview', () => response({ json: { ...dryRun, ChangesTruncated: true } })],
       ...base,
     ]);
     const dialog = await openRollback();
@@ -657,30 +655,18 @@ describe('snapshot UX findings', () => {
     expect(within(dialog).getByRole('button', { name: 'Roll back' })).toBeEnabled();
   });
 
-  it('UX-04: says it when a controller ignores the dry run and rolls back, and never asks it again', async () => {
-    const { fetchMock } = renderAt(at, route, <ContainerSnapshotsView />, [
-      ['POST /v1.0/containers/demo/snapshots/snp_1/rollback', () => response({ json: rolledBack })],
-      ...base,
-    ]);
-    const dialog = await openRollback();
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('rolled demo back for real. Safety snapshot: pre-rollback-1.');
-    expect(within(dialog).queryByRole('button', { name: 'Retry' })).toBeNull();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await openRollback();
-    expect(calls(fetchMock, 'POST', '/rollback')).toHaveLength(1);
-  });
-
   it('UX-04: compares a snapshot with the live container', async () => {
     const { fetchMock } = renderAt(detailAt, detailRoute, <SnapshotDetailView />, [
       ['GET /v1.0/containers/demo/snapshots/snp_1$', () => response({ json: snapshot })],
-      ['POST /v1.0/containers/demo/snapshots/snp_1/rollback', () => response({ json: dryRun })],
+      previewed,
     ]);
     fireEvent.click(await screen.findByRole('button', { name: 'Compare with live' }));
     const dialog = await screen.findByRole('dialog', { name: 'before-migration compared with demo' });
     expect(await within(dialog).findByText('2 keys differ or are missing in the live container')).toBeInTheDocument();
     expect(within(dialog).getByText('1 key is only in the live container')).toBeInTheDocument();
     expect(within(dialog).getByText('new').closest('tr')).toHaveTextContent('Only in live');
-    expect(calls(fetchMock, 'POST', '/rollback').map(bodyOf)).toEqual([{ DryRun: true }]);
+    expect(calls(fetchMock, 'POST', '/rollback/preview')).toHaveLength(1);
+    expect(realRollbacks(fetchMock)).toHaveLength(0);
   });
 
   it('UX-05: shows the name to type in its own letter case', async () => {
@@ -692,11 +678,13 @@ describe('snapshot UX findings', () => {
 
   it('UX-06, UX-23: says that a rollback worked only in part, and undoes it from the result', async () => {
     const { fetchMock } = renderAt(at, route, <ContainerSnapshotsView />, [
+      previewed,
+      ['POST /v1.0/containers/demo/snapshots/snp_9/rollback/preview', () => response({ json: dryRun })],
       [
-        'POST /v1.0/containers/demo/snapshots/snp_1/rollback',
-        ({ body }) => response({ json: body.DryRun ? dryRun : { ...rolledBack, Failed: 6, Succeeded: false, Warnings: ["key 'x' failed"] } }),
+        'POST /v1.0/containers/demo/snapshots/snp_1/rollback$',
+        () => response({ json: { ...rolledBack, Failed: 6, Succeeded: false, Warnings: ["key 'x' failed"] } }),
       ],
-      ['POST /v1.0/containers/demo/snapshots/snp_9/rollback', ({ body }) => response({ json: body.DryRun ? dryRun : { ...rolledBack, SnapshotId: 'snp_9' } })],
+      ['POST /v1.0/containers/demo/snapshots/snp_9/rollback$', () => response({ json: { ...rolledBack, SnapshotId: 'snp_9' } })],
       ['GET /v1.0/containers/demo/snapshots/snp_9$', () => response({ json: { ...snapshot, Id: 'snp_9', Name: 'pre-rollback-1', Kind: 'Safety' } })],
       ...base,
     ]);
@@ -713,7 +701,7 @@ describe('snapshot UX findings', () => {
     await waitFor(() => expect(within(dialog).getByLabelText('Take a safety snapshot of the container first')).toHaveFocus());
     fireEvent.click(within(dialog).getByRole('button', { name: 'Roll back' }));
     expect(await screen.findByText('demo rolled back to pre-rollback-1.')).toBeInTheDocument();
-    expect(calls(fetchMock, 'POST', '/snapshots/snp_9/rollback').map(bodyOf).filter((body) => !body.DryRun)).toHaveLength(1);
+    expect(realRollbacks(fetchMock)).toHaveLength(2);
   });
 
   it('UX-09: says what the next run of a schedule keeps, deletes, and frees', async () => {
@@ -829,7 +817,8 @@ describe('snapshot UX findings', () => {
   it('UX-16: cannot be closed while a rollback runs', async () => {
     const answer = held(response({ json: rolledBack }));
     renderAt(at, route, <ContainerSnapshotsView />, [
-      ['POST /v1.0/containers/demo/snapshots/snp_1/rollback', ({ body }) => (body.DryRun ? response({ json: dryRun }) : answer.handler())],
+      previewed,
+      ['POST /v1.0/containers/demo/snapshots/snp_1/rollback$', () => answer.handler()],
       ...base,
     ]);
     const dialog = await openRollback();

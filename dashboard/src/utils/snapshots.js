@@ -8,7 +8,8 @@
  * | Container Snapshots tab (`/data/containers/:c/snapshots`) | `GET /v1.0/containers/{c}/snapshots` | `listSnapshots` |
  * | | `POST /v1.0/containers/{c}/snapshots` | `createSnapshot` |
  * | | `DELETE /v1.0/containers/{c}/snapshots/{s}` | `deleteSnapshot` |
- * | | `POST /v1.0/containers/{c}/snapshots/{s}/rollback` (also with `DryRun`, for the dialog and Compare with live) | `rollbackSnapshot` |
+ * | | `POST /v1.0/containers/{c}/snapshots/{s}/rollback` | `rollbackSnapshot` |
+ * | | `POST /v1.0/containers/{c}/snapshots/{s}/rollback/preview` (the dialog and Compare with live) | `previewRollback` |
  * | | `POST /v1.0/containers/{c}/snapshots/{s}/restore` | `restoreSnapshot` |
  * | | `POST /v1.0/containers/{c}/snapshots/{s}/clone` | `cloneSnapshot` |
  * | | `POST /v1.0/containers/{c}/clone` | `cloneContainer` |

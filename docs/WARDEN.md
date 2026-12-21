@@ -513,6 +513,7 @@ snapshot operation on its container. `Editor` and `Viewer` hold none.
 | `HEAD /v1.0/containers/{c}/snapshots/{s}/object?key=` | `SnapshotObjectHead` | `Snapshot:Read` |
 | `GET /v1.0/containers/{c}/snapshots/{s}/object/metadata?key=` | `SnapshotObjectReadMetadata` | `Snapshot:Read` |
 | `POST /v1.0/containers/{c}/snapshots/{s}/rollback` | `SnapshotRollback` | `Snapshot:Admin` |
+| `POST /v1.0/containers/{c}/snapshots/{s}/rollback/preview` | `SnapshotRollbackPreview` | `Snapshot:Admin` (it names live keys) |
 | `POST /v1.0/containers/{c}/snapshots/{s}/restore` | `SnapshotRestore` | `Snapshot:Admin` on the container, and on `TargetContainer` when the body names one |
 | `POST /v1.0/containers/{c}/snapshots/{s}/clone` | `CloneFromSnapshot` | `Snapshot:Read` on the container and `Container:Create` |
 | `POST /v1.0/containers/{c}/clone` | `CloneFromContainer` | `Snapshot:Create` on the container and `Container:Create` |
@@ -557,7 +558,7 @@ deletes a container, its snapshots and backups stay the tenant's:
 
 **Audit.** A snapshot taken (`SnapshotCreated`), a snapshot deleted (`SnapshotDeleted`), a rollback
 (`SnapshotRolledBack`), a restore (`SnapshotRestored`), and a clone (`ContainerCloned`) are audited when the
-controller accepts them, with the frontend container name (a rollback with `DryRun` changes nothing and is not); denials are audited as `AuthorizationDenied` like every
+controller accepts them, with the frontend container name; denials are audited as `AuthorizationDenied` like every
 other data-plane denial. Reads are in request history only.
 
 **Other protocols.**

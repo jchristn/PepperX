@@ -618,7 +618,7 @@ export function RollbackModal({ snapshot, onClose, onDone, onOpenSnapshot, onUnd
           <p>{t('warden.snapshots.rollbackConfirm', { container, name })}</p>
           <p className="field-hint">{t('warden.snapshots.rollbackDetail')}</p>
           <h3 className="detail-heading">{t('warden.snapshots.changesTitle')}</h3>
-          <RollbackChanges snapshot={snapshot} preview={preview} />
+          <RollbackChanges preview={preview} />
           <Field id="rollback-preserve-input" label={t('warden.snapshots.preserve')} hint={preserve ? t('warden.snapshots.preserveHint') : null}>
             <label className="checkbox-row" htmlFor="rollback-preserve-input">
               <input id="rollback-preserve-input" type="checkbox" checked={preserve} disabled={busy} onChange={(event) => setPreserve(event.target.checked)} />

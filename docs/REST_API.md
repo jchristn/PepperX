@@ -1779,6 +1779,7 @@ the container had, and `GET /v1.0/snapshots` still lists it.
 | `HEAD /v1.0/containers/{container}/snapshots/{snapshot}/object?key={key}` | The headers that GET would send, with no body; an error is its status with no body (`404` for a missing snapshot or key, `409` for a snapshot that is not ready) |
 | `GET /v1.0/containers/{container}/snapshots/{snapshot}/object/metadata?key={key}` | Read the record of an object in the snapshot, without its payload |
 | `POST /v1.0/containers/{container}/snapshots/{snapshot}/rollback` | Make the container match the snapshot |
+| `POST /v1.0/containers/{container}/snapshots/{snapshot}/rollback/preview` | What a rollback would restore and delete, changing nothing |
 | `POST /v1.0/containers/{container}/snapshots/{snapshot}/restore` | Restore some or all of the snapshot's current objects, into the container or another one |
 | `POST /v1.0/containers/{container}/snapshots/{snapshot}/clone` | Create a new container as a full copy of the snapshot |
 | `POST /v1.0/containers/{container}/clone` | Create a new container as a full copy of this container now |
@@ -1951,7 +1952,6 @@ deleted, and unchanged keys are left alone. Writes made while it runs are not he
 |---|---|---|
 | `PreserveCurrent` | bool | Default `true`: take a `Safety` snapshot of the container first, so the rollback can be undone by rolling back to it |
 | `SafetySnapshotName` | string | Name of the safety snapshot. Default `pre-rollback-<time>` |
-| `DryRun` | bool | Default `false`. `true` changes nothing, takes no safety snapshot, and answers what a rollback now would do |
 
 ```bash
 curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/before-migration/rollback' \
@@ -1975,12 +1975,6 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/before-mig
 }
 ```
 
-With `DryRun`, the counts are what a rollback at that moment would do (writes made since can change them), `DryRun` is
-true, and `Changes` lists up to 1000 of the keys it would change: `{"Key":"2026/a.txt","Change":"Restore"}`, where
-`Restore` writes the snapshot's value over a live one that differs or brings a missing key back, and `Delete` removes a key
-the snapshot does not hold. A key that is not valid UTF-8 has a null `Key` and its bytes in `KeyBase64`. `ChangesTruncated`
-is true when there were more. A dry run publishes no event.
-
 The answer is `200` even when some keys failed: check `Succeeded` (true when `Failed` is 0). `Warnings` holds up
 to 100 messages about keys that failed. To undo a rollback, roll back to its safety snapshot without taking another:
 
@@ -1995,6 +1989,24 @@ objects. Errors: `400 BadRequest` when the snapshot was taken
 of an earlier container with this name (restore it instead), `404` for an unknown container or snapshot,
 `409 SnapshotNotReady`, `409 SnapshotsDisabled`, `409 Conflict` (the `SafetySnapshotName` is taken),
 `409 ClusterUpgradeRequired`, and `503 CaptureTimeout` (the safety snapshot could not pause writers; retry).
+
+### `POST /v1.0/containers/{container}/snapshots/{snapshot}/rollback/preview`
+
+What a rollback to the snapshot would do now. It takes no body, changes nothing, takes no safety snapshot, and publishes no
+event. The answer has the fields of a rollback's, with `DryRun` true, and `Changes` lists up to 1000 of the keys that would
+change:
+
+```json
+{
+  "KeysRestored": 1, "KeysDeleted": 1, "KeysUnchanged": 186, "DryRun": true, "ChangesTruncated": false,
+  "Changes": [ { "Key": "2026/a.txt", "Change": "Restore" }, { "Key": "2026/new.txt", "Change": "Delete" } ]
+}
+```
+
+`Restore` writes the snapshot's value over a live one that differs, or brings a missing key back; `Delete` removes a key the
+snapshot does not hold. A key that is not valid UTF-8 has a null `Key` and its bytes in `KeyBase64`. `ChangesTruncated` is
+true when there were more. Writers go on, so a rollback made later can differ. Errors are the rollback's, but for those of
+its safety snapshot.
 
 ### `POST /v1.0/containers/{container}/snapshots/{snapshot}/restore`
 

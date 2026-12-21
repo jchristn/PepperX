@@ -150,8 +150,8 @@ and otherwise renders the PepperX view with that client.
   Deleted badge: they open, browse, restore into a named target, clone, and delete, but do not roll back). Choosing a
   container lists its snapshots and adds take snapshot, clone the container now, the space card, its lineage
   (`SnapshotLineage.jsx`), and its schedules. An object of a snapshot opens in `SnapshotObjectModal.jsx` (value, record,
-  download through `GET .../snapshots/{s}/object`). Roll back and "Compare with live" show the same dry run
-  (`SnapshotParts.jsx`, a rollback with `DryRun`), and the schedule form previews the next run (`POST .../preview`).
+  download through `GET .../snapshots/{s}/object`). Roll back and "Compare with live" show the same preview
+  (`SnapshotParts.jsx`, `POST .../rollback/preview`), and the schedule form previews the next run (`POST .../preview`).
   Adding a schedule sends `CreateOnly`, so it never replaces one. The calls are on `WardenDataClient`. On a Memory-mode
   node the page asks `GET /v1.0/snapshots` first and shows the
   node's `409 NotSupportedInMode` answer, as Backups does. The tab is gated on `Snapshot:Read`, and actions the

@@ -1213,7 +1213,6 @@
     },
     "changesTruncated": "仅列出前 {{count}} 个键；上方的数字包含全部键。",
     "changesFailed": "无法比较：{{error}}",
-    "previewRan": "此控制器无法预览回滚：它已将 {{container}} 实际回滚到 {{name}}。请先检查该容器再继续。",
     "safetyOffWarning": "没有安全快照，回滚将无法撤销：快照之后写入的键会丢失。",
     "rollingBack": "正在回滚...",
     "rollbackResult": "已回滚",

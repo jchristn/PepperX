@@ -419,7 +419,7 @@ namespace Test.Shared.Suites
                 await WriteAsync(rig, c.Name, "c", "added", ct);
                 await DurableTestHelper.SeedAsync(rig.Stack.Db, c.Id, "h", DurableTestHelper.Hash("f", "2", "g", "3"), ct);
 
-                SnapshotRollbackResult dry = await rig.Snapshots.RollbackAsync(c.Name, "good", new SnapshotRollbackRequest { DryRun = true }, ct);
+                SnapshotRollbackResult dry = await rig.Snapshots.PreviewRollbackAsync(c.Name, "good", ct);
                 Check.True(dry.DryRun && dry.SafetySnapshotId == null, "a dry run takes no safety snapshot");
                 Check.Equal("a:Restore,b:Restore,c:Delete,h:Restore", String.Join(",", dry.Changes!.Select(x => x.Key + ":" + x.Change).OrderBy(x => x, StringComparer.Ordinal)), "what a rollback would change");
                 Check.True(dry.KeysRestored == 3 && dry.KeysDeleted == 1 && dry.KeysUnchanged == 1 && !dry.ChangesTruncated, "its counts");
@@ -908,6 +908,12 @@ namespace Test.Shared.Suites
                 HttpResponseMessage preview = await client.PostAsync("/v1.0/containers/" + name + "/snapshot-schedules/nightly/preview", Json("{\"Cron\":\"0 3 * * *\",\"KeepDaily\":7}"), ct);
                 Check.Equal(HttpStatusCode.OK, preview.StatusCode, "preview");
                 Check.Equal(1, (int)JsonNode.Parse(await preview.Content.ReadAsStringAsync(ct))!["Kept"]!, "preview counts the next snapshot");
+                await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"look\"}"), ct);
+                HttpResponseMessage look = await client.PostAsync("/v1.0/containers/" + name + "/snapshots/look/rollback/preview", null, ct);
+                string looked = await look.Content.ReadAsStringAsync(ct);
+                Check.Equal(HttpStatusCode.OK, look.StatusCode, "rollback preview without a body: " + looked);
+                Check.True((bool)JsonNode.Parse(looked)!["DryRun"]!, "marked as a dry run");
+                Check.Equal(HttpStatusCode.NotFound, (await client.PostAsync("/v1.0/containers/" + name + "/snapshots/nope/rollback/preview", null, ct)).StatusCode, "preview of an unknown snapshot");
                 HttpResponseMessage zero = await client.PutAsync("/v1.0/containers/" + name + "/snapshot-schedules/zero", Json("{\"Cron\":\"0 2 * * *\",\"KeepLast\":0}"), ct);
                 Check.Equal(HttpStatusCode.BadRequest, zero.StatusCode, "a keep rule of 0 is refused");
                 Check.True((await zero.Content.ReadAsStringAsync(ct)).Contains("KeepLast takes 1 to 10000; leave it out to keep every snapshot.", StringComparison.Ordinal), "the reason says to leave it out");

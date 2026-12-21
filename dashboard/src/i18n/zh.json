@@ -1666,7 +1666,6 @@
     "changesEstimate": "这是估计值：写入仍在进行，实际回滚时数字可能不同。",
     "compareEstimate": "这是估计值：比较期间写入仍在进行。",
     "changesFailed": "无法确定将发生的更改：{{message}}",
-    "dryRunUnknown": "此控制器不支持试运行，已实际回滚 {{container}}。安全快照：{{safety}}。",
     "showKeys": "显示键",
     "changeColumn": "更改",
     "change": {

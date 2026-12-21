@@ -198,6 +198,12 @@ class SnapshotMethods:
         path = _snapshot(container, snapshot, f"/object/metadata?{key_query(key)}{_version(version_id)}")
         return _map(self._storage(_get(path), missing=True), SnapshotObjectRecord.from_wire)
 
+    def preview_snapshot_rollback(self, container: str, snapshot: str) -> SnapshotRollbackResult:
+        """What a rollback to the snapshot would do now, changing nothing: the counts, and in ``changes`` up to 1000 of the
+        keys it would restore or delete. Writers go on, so a rollback made later can differ."""
+        path = _snapshot(container, snapshot, "/rollback/preview")
+        return SnapshotRollbackResult.from_wire(self._storage(_send("POST", path)))
+
     def rollback_snapshot(
         self, container: str, snapshot: str, request: SnapshotRollbackRequest | None = None
     ) -> SnapshotRollbackResult:
@@ -358,6 +364,12 @@ class AsyncSnapshotMethods:
         """Read the record of an object in a snapshot, or None."""
         path = _snapshot(container, snapshot, f"/object/metadata?{key_query(key)}{_version(version_id)}")
         return _map(await self._storage(_get(path), missing=True), SnapshotObjectRecord.from_wire)
+
+    async def preview_snapshot_rollback(self, container: str, snapshot: str) -> SnapshotRollbackResult:
+        """What a rollback to the snapshot would do now, changing nothing: the counts, and in ``changes`` up to 1000 of the
+        keys it would restore or delete. Writers go on, so a rollback made later can differ."""
+        path = _snapshot(container, snapshot, "/rollback/preview")
+        return SnapshotRollbackResult.from_wire(await self._storage(_send("POST", path)))
 
     async def rollback_snapshot(
         self, container: str, snapshot: str, request: SnapshotRollbackRequest | None = None

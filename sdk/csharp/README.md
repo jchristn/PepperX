@@ -727,6 +727,7 @@ await client.DeleteSnapshotAsync("app", "before-migration");
 | `ListSnapshotObjectsAsync(container, snapshot, request)` | `GET .../snapshots/{snapshot}/objects` |
 | `ReadSnapshotObjectAsync(container, snapshot, key, versionId)` | `GET .../snapshots/{snapshot}/object` |
 | `ReadSnapshotObjectMetadataAsync(container, snapshot, key, versionId)` | `GET .../snapshots/{snapshot}/object/metadata` |
+| `PreviewSnapshotRollbackAsync(container, snapshot)` | `POST .../snapshots/{snapshot}/rollback/preview` |
 | `RollbackSnapshotAsync(container, snapshot, request)` | `POST .../snapshots/{snapshot}/rollback` |
 | `RestoreSnapshotAsync(container, snapshot, request)` | `POST .../snapshots/{snapshot}/restore` |
 | `CloneSnapshotAsync(container, snapshot, request)` | `POST .../snapshots/{snapshot}/clone` |

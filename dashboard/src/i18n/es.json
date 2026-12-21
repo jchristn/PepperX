@@ -1666,7 +1666,6 @@
     "changesEstimate": "Una estimación: las escrituras continúan, así que las cifras pueden ser otras cuando reviertas.",
     "compareEstimate": "Una estimación: las escrituras continuaron durante la comparación.",
     "changesFailed": "No se pudo determinar qué cambiaría: {{message}}",
-    "dryRunUnknown": "Este controlador no admite simulaciones y ha revertido {{container}} de verdad. Instantánea de seguridad: {{safety}}.",
     "showKeys": "Mostrar claves",
     "changeColumn": "Cambio",
     "change": {

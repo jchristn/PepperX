@@ -1213,7 +1213,6 @@
     },
     "changesTruncated": "Solo se muestran las primeras {{count}} claves; las cifras de arriba las cuentan todas.",
     "changesFailed": "La comparación no está disponible: {{error}}",
-    "previewRan": "Este controlador no puede mostrar una vista previa de la reversión: en su lugar revirtió {{container}} a {{name}}. Compruebe el contenedor antes de continuar.",
     "safetyOffWarning": "Sin una instantánea de seguridad, la reversión no se puede deshacer: se pierden las claves escritas desde la instantánea.",
     "rollingBack": "Revirtiendo...",
     "rollbackResult": "Revertido",

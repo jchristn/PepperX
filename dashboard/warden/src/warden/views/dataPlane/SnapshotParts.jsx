@@ -154,23 +154,21 @@ export function CloneName({ clone }) {
 
 /**
  * What a rollback to `snapshot` would change now (`WardenDataClient.previewRollback`): `{ loading, result, error }`.
- * A controller that does not know the dry run rolls the container back instead; its answer lacks `DryRun`, and
- * `ran` says so.
  */
 export function useRollbackPreview(snapshot) {
   const { client } = useApp();
-  const [state, setState] = useState({ loading: true, result: null, error: null, ran: false });
+  const [state, setState] = useState({ loading: true, result: null, error: null });
   const id = snapshot?.Id;
   const container = snapshot?.ContainerName;
 
   useEffect(() => {
     if (!id) return undefined;
     const controller = new AbortController();
-    setState({ loading: true, result: null, error: null, ran: false });
+    setState({ loading: true, result: null, error: null });
     client
       .previewRollback(container, id, { signal: controller.signal })
-      .then((result) => !controller.signal.aborted && setState({ loading: false, result, error: null, ran: result?.DryRun !== true }))
-      .catch((error) => !controller.signal.aborted && setState({ loading: false, result: null, error, ran: false }));
+      .then((result) => !controller.signal.aborted && setState({ loading: false, result, error: null }))
+      .catch((error) => !controller.signal.aborted && setState({ loading: false, result: null, error }));
     return () => controller.abort();
   }, [client, container, id]);
 
@@ -178,28 +176,18 @@ export function useRollbackPreview(snapshot) {
 }
 
 /**
- * The counts of a dry run and its keys. `mode` words them: `change` for a rollback about to run (keys behind a
+ * The counts of a preview and its keys. `mode` words them: `change` for a rollback about to run (keys behind a
  * button), `compare` for a comparison (keys shown).
  */
-export function RollbackChanges({ snapshot, preview, mode = 'change' }) {
+export function RollbackChanges({ preview, mode = 'change' }) {
   const { t } = useTranslation();
   const formatters = useFormatters();
   const listId = useId();
   const compare = mode === 'compare';
   const [open, setOpen] = useState(compare);
-  const { loading, result, error, ran } = preview;
+  const { loading, result, error } = preview;
 
   if (error) return <FormError message={t('warden.snapshots.changesFailed', { error: error.message })} />;
-  if (ran) {
-    return (
-      <div className="banner banner-danger" role="alert">
-        <span>
-          {t('warden.snapshots.previewRan', { container: snapshot.ContainerName, name: snapshot.Name || snapshot.Id })}
-          {result?.SafetySnapshotName ? ` ${t('warden.snapshots.safetyTaken', { name: result.SafetySnapshotName })}` : ''}
-        </span>
-      </div>
-    );
-  }
 
   const changes = result?.Changes ?? [];
   const same = !result?.KeysRestored && !result?.KeysDeleted;
@@ -265,7 +253,7 @@ export function RollbackChanges({ snapshot, preview, mode = 'change' }) {
   );
 }
 
-/** Compare the live container with a snapshot, from the same dry run as Roll back. Changes nothing. */
+/** Compare the live container with a snapshot, from the same preview as Roll back. Changes nothing. */
 export function CompareModal({ snapshot, onClose }) {
   const { t } = useTranslation();
   const preview = useRollbackPreview(snapshot);
@@ -283,7 +271,7 @@ export function CompareModal({ snapshot, onClose }) {
         </button>
       }
     >
-      <RollbackChanges snapshot={snapshot} preview={preview} mode="compare" />
+      <RollbackChanges preview={preview} mode="compare" />
     </Modal>
   );
 }

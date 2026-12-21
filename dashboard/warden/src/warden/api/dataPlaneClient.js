@@ -318,12 +318,12 @@ export default class WardenDataClient extends ApiClient {
   }
 
   /**
-   * What a rollback to the snapshot would do now, changing nothing: the rollback result's counts, plus `DryRun: true`,
+   * What a rollback to the snapshot would do now, changing nothing: the rollback result's counts, plus
    * `Changes` (`{ Key, Change: 'Restore' | 'Delete' }`, at most 1000), and `ChangesTruncated`. An estimate, since
-   * writers go on. A caller must check `DryRun`: a controller that does not know the field rolls back.
+   * writers go on.
    */
   previewRollback(container, snapshot, { signal } = {}) {
-    return this._request('POST', `${this._snapshotPath(container, snapshot)}/rollback`, { body: { DryRun: true }, signal });
+    return this._request('POST', `${this._snapshotPath(container, snapshot)}/rollback/preview`, { signal });
   }
 
   /** Make the container match the snapshot; `preserveCurrent` (default true) takes a safety snapshot first. */

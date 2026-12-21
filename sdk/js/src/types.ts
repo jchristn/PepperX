@@ -1774,8 +1774,6 @@ export interface SnapshotRollbackRequest {
   preserveCurrent?: boolean;
   /** Name of the safety snapshot. */
   safetySnapshotName?: string;
-  /** Change nothing and take no safety snapshot; answer what a rollback now would do. Default false. */
-  dryRun?: boolean;
 }
 
 /**

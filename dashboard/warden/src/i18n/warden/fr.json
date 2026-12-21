@@ -1213,7 +1213,6 @@
     },
     "changesTruncated": "Seules les {{count}} premières clés sont listées ; les chiffres ci-dessus les comptent toutes.",
     "changesFailed": "La comparaison n'est pas disponible : {{error}}",
-    "previewRan": "Ce contrôleur ne peut pas prévisualiser un retour arrière : il a ramené {{container}} à {{name}}. Vérifiez le conteneur avant de continuer.",
     "safetyOffWarning": "Sans instantané de sécurité, le retour arrière est irréversible : les clés écrites depuis l'instantané sont perdues.",
     "rollingBack": "Retour arrière en cours...",
     "rollbackResult": "Retour arrière effectué",

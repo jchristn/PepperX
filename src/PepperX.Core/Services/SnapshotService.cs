@@ -639,12 +639,23 @@ namespace PepperX.Core.Services
         /// <returns>Result.</returns>
         public Task<SnapshotRollbackResult> RollbackAsync(string containerName, string nameOrId, SnapshotRollbackRequest? request, CancellationToken token = default)
         {
-            // A dry run is a read, not a rollback to count.
-            if (request != null && request.DryRun) return RollbackCoreAsync(containerName, nameOrId, request, token);
-            return MeasureAsync("rollback", () => RollbackCoreAsync(containerName, nameOrId, request, token), r => r.Failed == 0);
+            return MeasureAsync("rollback", () => RollbackCoreAsync(containerName, nameOrId, request, false, token), r => r.Failed == 0);
         }
 
-        private async Task<SnapshotRollbackResult> RollbackCoreAsync(string containerName, string nameOrId, SnapshotRollbackRequest? request, CancellationToken token)
+        /// <summary>
+        /// What a rollback to a snapshot would do now: the counts, and up to 1000 of the keys it would change. Changes nothing.
+        /// Writers go on, so a rollback made later can differ.
+        /// </summary>
+        /// <param name="containerName">Container.</param>
+        /// <param name="nameOrId">Snapshot.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result, with <see cref="SnapshotRollbackResult.DryRun"/> true.</returns>
+        public Task<SnapshotRollbackResult> PreviewRollbackAsync(string containerName, string nameOrId, CancellationToken token = default)
+        {
+            return RollbackCoreAsync(containerName, nameOrId, null, true, token);
+        }
+
+        private async Task<SnapshotRollbackResult> RollbackCoreAsync(string containerName, string nameOrId, SnapshotRollbackRequest? request, bool dryRun, CancellationToken token)
         {
             ISnapshotMethods methods = Require();
             request ??= new SnapshotRollbackRequest();
@@ -658,9 +669,9 @@ namespace PepperX.Core.Services
                     + "'; restore it into this one with POST .../restore instead.");
             }
 
-            SnapshotRollbackResult result = new SnapshotRollbackResult { ContainerName = container.Name, SnapshotId = snapshot.Id, DryRun = request.DryRun };
-            if (request.DryRun) result.Changes = new List<SnapshotRollbackChange>();
-            if (request.PreserveCurrent && !request.DryRun)
+            SnapshotRollbackResult result = new SnapshotRollbackResult { ContainerName = container.Name, SnapshotId = snapshot.Id, DryRun = dryRun };
+            if (dryRun) result.Changes = new List<SnapshotRollbackChange>();
+            if (request.PreserveCurrent && !dryRun)
             {
                 SnapshotCreateRequest safety = new SnapshotCreateRequest
                 {
@@ -694,7 +705,7 @@ namespace PepperX.Core.Services
                 foreach (string key in keys)
                 {
                     if (current.Contains(key)) continue;
-                    if (request.DryRun)
+                    if (dryRun)
                     {
                         result.KeysDeleted++;
                         AddChange(result, key, SnapshotRollbackChangeEnum.Delete);
@@ -739,7 +750,7 @@ namespace PepperX.Core.Services
                             result.KeysUnchanged++;
                             continue;
                         }
-                        if (request.DryRun) AddChange(result, record.Key, SnapshotRollbackChangeEnum.Restore);
+                        if (dryRun) AddChange(result, record.Key, SnapshotRollbackChangeEnum.Restore);
                         else await RestoreRecordAsync(record, container, token).ConfigureAwait(false);
                         result.KeysRestored++;
                     }
@@ -756,7 +767,7 @@ namespace PepperX.Core.Services
             }
 
             result.DurationMs = Stopwatch.GetElapsedTime(ts).TotalMilliseconds;
-            if (request.DryRun) return result;
+            if (dryRun) return result;
             _Logging?.Info(_Header + "rolled container '" + container.Name + "' back to snapshot " + snapshot.Id + ": " + result.KeysRestored + " restored, "
                 + result.KeysDeleted + " deleted, " + result.KeysUnchanged + " unchanged, " + result.Failed + " failed");
             Publish(ObjectEventTypeEnum.SnapshotRolledBack, container.Id, container.Name, snapshot.Id, snapshot.Name, null);

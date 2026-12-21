@@ -689,6 +689,7 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("HEAD", c + "/snapshots/{snapshot}/object", Authorized("SnapshotObjectHead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/object/metadata", Authorized("SnapshotObjectReadMetadata", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/rollback", Admin("SnapshotRollback", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));
+            r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/rollback/preview", Admin("SnapshotRollbackPreview", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));
             r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/restore", Admin("SnapshotRestore", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));
             r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/clone", Authorized(CloneFromSnapshotRequestType, ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("POST", c + "/clone", Authorized(CloneFromContainerRequestType, ResourceTypeEnum.Snapshot, OperationTypeEnum.Create, "container")));

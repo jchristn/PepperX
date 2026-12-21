@@ -1709,20 +1709,16 @@ class SnapshotScheduleListRequest:
 @dataclass
 class SnapshotRollbackRequest:
     """A rollback request. With ``preserve_current`` (the default) a safety snapshot of the container is taken first,
-    named ``safety_snapshot_name`` when given. With ``dry_run`` nothing is changed and no safety snapshot is taken: the
-    result says what a rollback now would do."""
+    named ``safety_snapshot_name`` when given."""
 
     preserve_current: bool = True
     safety_snapshot_name: str | None = None
-    dry_run: bool = False
 
     def to_wire(self) -> dict[str, Any]:
         """Serialize to the JSON shape the server expects."""
         body: dict[str, Any] = {"PreserveCurrent": self.preserve_current}
         if self.safety_snapshot_name is not None:
             body["SafetySnapshotName"] = self.safety_snapshot_name
-        if self.dry_run:
-            body["DryRun"] = True
         return body
 
 

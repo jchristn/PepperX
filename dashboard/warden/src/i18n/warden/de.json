@@ -1213,7 +1213,6 @@
     },
     "changesTruncated": "Nur die ersten {{count}} Schlüssel sind aufgeführt; die Zahlen oben zählen alle.",
     "changesFailed": "Der Vergleich ist nicht verfügbar: {{error}}",
-    "previewRan": "Dieser Controller kann das Zurücksetzen nicht als Vorschau zeigen: Er hat {{container}} stattdessen auf {{name}} zurückgesetzt. Prüfen Sie den Container, bevor Sie fortfahren.",
     "safetyOffWarning": "Ohne Sicherungs-Snapshot kann das Zurücksetzen nicht rückgängig gemacht werden: Seit dem Snapshot geschriebene Schlüssel gehen verloren.",
     "rollingBack": "Wird zurückgesetzt...",
     "rollbackResult": "Zurückgesetzt",

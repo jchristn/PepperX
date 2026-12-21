@@ -1666,7 +1666,6 @@
     "changesEstimate": "Eine Schätzung: Es wird weiter geschrieben, daher können die Zahlen beim Zurücksetzen abweichen.",
     "compareEstimate": "Eine Schätzung: Während des Vergleichs wurde weiter geschrieben.",
     "changesFailed": "Was sich ändern würde, konnte nicht ermittelt werden: {{message}}",
-    "dryRunUnknown": "Dieser Controller kennt keine Probeläufe und hat {{container}} tatsächlich zurückgesetzt. Sicherungs-Snapshot: {{safety}}.",
     "showKeys": "Schlüssel anzeigen",
     "changeColumn": "Änderung",
     "change": {

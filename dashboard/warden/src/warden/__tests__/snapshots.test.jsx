@@ -320,19 +320,12 @@ describe('UX review: restore, browse, compare, and roll back', () => {
     expect(client.rollbackSnapshot).not.toHaveBeenCalled();
   });
 
-  it('UX-04: still offers the rollback when the preview fails, and says so when a controller ran it instead', async () => {
+  it('UX-04: still offers the rollback when the preview fails', async () => {
     const client = stubClient({ previewRollback: vi.fn(async () => Promise.reject(new Error('busy'))) });
     renderPage({ client }, MEDIA);
     await chooseAction('nightly', t('warden.snapshots.rollback'));
     expect(await within(topDialog()).findByText(t('warden.snapshots.changesFailed', { error: 'busy' }))).toBeInTheDocument();
     expect(within(topDialog()).getByRole('button', { name: t('warden.snapshots.rollback') })).toBeEnabled();
-    cleanup();
-
-    renderPage({ client: stubClient({ previewRollback: vi.fn(async () => ({ KeysRestored: 1, SafetySnapshotName: 'pre-x' })) }) }, MEDIA);
-    await chooseAction('nightly', t('warden.snapshots.rollback'));
-    const alert = await within(topDialog()).findByRole('alert');
-    expect(alert).toHaveTextContent(t('warden.snapshots.previewRan', { container: 'media', name: 'nightly' }));
-    expect(alert).toHaveTextContent('pre-x');
   });
 
   it('UX-06, UX-23, UX-37: keeps a partial result open with what failed, focuses it, and offers Undo', async () => {
@@ -624,10 +617,10 @@ describe('WardenDataClient snapshot calls', () => {
     await client.restoreSnapshot('media', 'snp_1', { all: true, targetContainer: 'other' });
     expect(JSON.parse(fetchMock.mock.calls[8][1].body)).toEqual({ Overwrite: true, All: true, TargetContainer: 'other' });
 
-    // UX-04: a dry run says only that.
+    // UX-04: a preview has a route of its own, so no controller can take it for a rollback.
     await client.previewRollback('media', 'snp_1');
-    expect(fetchMock.mock.calls[9][0]).toBe('http://127.0.0.1:8000/v1.0/containers/media/snapshots/snp_1/rollback');
-    expect(JSON.parse(fetchMock.mock.calls[9][1].body)).toEqual({ DryRun: true });
+    expect(fetchMock.mock.calls[9][0]).toBe('http://127.0.0.1:8000/v1.0/containers/media/snapshots/snp_1/rollback/preview');
+    expect(fetchMock.mock.calls[9][1].body).toBeUndefined();
 
     // UX-03 and UX-09.
     await client.putSnapshotSchedule('media', 'nightly', { cron: '@daily', createOnly: true });

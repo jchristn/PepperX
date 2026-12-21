@@ -191,6 +191,22 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
+        /// Show what a rollback to a snapshot would do now, changing nothing: the counts, and up to 1000 of the keys it would
+        /// restore or delete. Writers go on, so a rollback made later can differ.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="snapshot">Snapshot name or identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The result, with <see cref="SnapshotRollbackResult.DryRun"/> true.</returns>
+        public async Task<SnapshotRollbackResult> PreviewSnapshotRollbackAsync(string container, string snapshot, CancellationToken token = default)
+        {
+            using (HttpRequestMessage message = new HttpRequestMessage(HttpMethod.Post, SnapshotPath(container, snapshot) + "/rollback/preview"))
+            {
+                return await SendAsync<SnapshotRollbackResult>(message, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// Make a container match a snapshot of it: keys the snapshot holds get its value, keys it does not hold are
         /// deleted, unchanged keys are left alone. By default a safety snapshot is taken first, so the rollback can be
         /// undone by rolling back to it.

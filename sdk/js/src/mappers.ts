@@ -1142,7 +1142,6 @@ export function snapshotQueryToString(
 export function snapshotRollbackToWire(request: SnapshotRollbackRequest = {}): Record<string, unknown> {
   const body: Record<string, unknown> = { PreserveCurrent: request.preserveCurrent ?? true };
   if (request.safetySnapshotName != null) body.SafetySnapshotName = request.safetySnapshotName;
-  if (request.dryRun) body.DryRun = true;
   return body;
 }
 

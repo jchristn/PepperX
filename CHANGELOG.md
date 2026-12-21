@@ -29,8 +29,8 @@ snapshot or of a container now. A container can be rolled back to a snapshot, or
   `PEPPERX.SNAPSHOT.SELECT`, which answers `READONLY` to writes.
 - **Rollback** makes a container match a snapshot, after taking a safety snapshot it can be rolled back to. **Selective restore** copies some or
   all of a snapshot's objects into the container or another one; the request names `Keys`, `KeysBase64`, or `Prefix`, or sets `All`, so an
-  empty body restores nothing. Both results carry `Succeeded`, false when any key failed. With `DryRun`, a rollback changes nothing and answers
-  which keys it would restore and delete.
+  empty body restores nothing. Both results carry `Succeeded`, false when any key failed. `POST .../rollback/preview`
+  answers which keys a rollback would restore and delete, and changes nothing.
 - **Clones** of a snapshot, or of a container now through an implicit snapshot that is deleted when the copy finishes (`KeepSnapshot` keeps
   it). The clone's progress and lineage can be read; the container's settings are copied, its RESP database index is not. With `Wait`, a copy
   that fails answers `409 CloneFailed` with the clone record.

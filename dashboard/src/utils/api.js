@@ -1108,14 +1108,19 @@ export default class ApiClient {
   /**
    * Make the container match the snapshot. `preserveCurrent` (default true) takes a safety snapshot first, named
    * `safetySnapshotName` when given. Resolves to the rollback result (KeysRestored, KeysDeleted, SafetySnapshotId, ...).
-   *
-   * `dryRun` changes nothing and takes no safety snapshot: the counts are what a rollback now would do, with
-   * `DryRun: true`, `Changes` (`{ Key, Change: 'Restore' | 'Delete' }`, at most 1000), and `ChangesTruncated`.
    */
-  rollbackSnapshot(container, snapshot, { preserveCurrent = true, safetySnapshotName, dryRun = false } = {}) {
-    const body = dryRun ? { DryRun: true } : { PreserveCurrent: Boolean(preserveCurrent) };
-    if (!dryRun && preserveCurrent && safetySnapshotName) body.SafetySnapshotName = safetySnapshotName;
+  rollbackSnapshot(container, snapshot, { preserveCurrent = true, safetySnapshotName } = {}) {
+    const body = { PreserveCurrent: Boolean(preserveCurrent) };
+    if (preserveCurrent && safetySnapshotName) body.SafetySnapshotName = safetySnapshotName;
     return this._request('POST', `${this._snapshotPath(container, snapshot)}/rollback`, { body });
+  }
+
+  /**
+   * What a rollback now would do, changing nothing: the rollback result's counts, with `Changes`
+   * (`{ Key, Change: 'Restore' | 'Delete' }`, at most 1000) and `ChangesTruncated`.
+   */
+  previewRollback(container, snapshot) {
+    return this._request('POST', `${this._snapshotPath(container, snapshot)}/rollback/preview`);
   }
 
   /**

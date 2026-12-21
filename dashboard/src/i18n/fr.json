@@ -1666,7 +1666,6 @@
     "changesEstimate": "Une estimation : les écritures continuent, les chiffres peuvent donc différer au moment du rétablissement.",
     "compareEstimate": "Une estimation : les écritures ont continué pendant la comparaison.",
     "changesFailed": "Impossible de déterminer ce qui changerait : {{message}}",
-    "dryRunUnknown": "Ce contrôleur ne connaît pas la simulation et a réellement rétabli {{container}}. Instantané de sécurité : {{safety}}.",
     "showKeys": "Afficher les clés",
     "changeColumn": "Modification",
     "change": {

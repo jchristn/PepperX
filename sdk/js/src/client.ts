@@ -1077,6 +1077,14 @@ export class PepperXClient extends PepperXStorageClient {
   }
 
   /**
+   * Show what a rollback to a snapshot would do now, changing nothing: the counts, and up to 1000 of the keys it would
+   * restore or delete. Writers go on, so a rollback made later can differ.
+   */
+  async previewSnapshotRollback(container: string, snapshot: string): Promise<SnapshotRollbackResult> {
+    return toSnapshotRollbackResult((await this.snapshotSend('POST', `${snapshotPath(container, snapshot)}/rollback/preview`))!);
+  }
+
+  /**
    * Make a container match a snapshot: keys it holds get its value, keys it does not hold are deleted. With
    * `preserveCurrent` (the default) a safety snapshot is taken first, so the rollback can be undone. A 200 does not
    * mean every key was rolled back: check `succeeded` or `failed` on the result.

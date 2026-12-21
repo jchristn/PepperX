@@ -1,6 +1,6 @@
 /**
- * What rolling a container back to a snapshot would change, from a dry run of the rollback, and "Compare with live",
- * which shows the same dry run as a comparison. Writers go on meanwhile, so both call it an estimate.
+ * What rolling a container back to a snapshot would change, from a preview of the rollback, and "Compare with live",
+ * which shows the same preview as a comparison. Writers go on meanwhile, so both call it an estimate.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -14,10 +14,7 @@ import KeyLabel from '../KeyLabel.jsx';
 import Modal from '../Modal.jsx';
 import { Badge } from '../Badges.jsx';
 
-/** Clients whose controller ignored `DryRun` and rolled back. They are not asked a second time. */
-const withoutDryRun = new WeakSet();
-
-/** Ask for the dry run while there is a `snapshot`: `{ result, error, loading, reload }`; no `reload` where it is unsafe. */
+/** Ask for the dry run while there is a `snapshot`: `{ result, error, loading, reload }`. */
 export function useSnapshotChanges(container, snapshot) {
   const { t } = useTranslation();
   const { client } = useApp();
@@ -28,20 +25,14 @@ export function useSnapshotChanges(container, snapshot) {
   const reload = useCallback(async () => {
     run.current += 1;
     const current = run.current;
-    if (!client || !snapshotId || withoutDryRun.has(client)) {
+    if (!client || !snapshotId) {
       setState({ result: null, error: null, loading: false });
       return;
     }
     setState({ result: null, error: null, loading: true });
     let next;
     try {
-      const result = await client.rollbackSnapshot(container, snapshotId, { dryRun: true });
-      // A controller that ignores `DryRun` has just rolled back. Say so, rather than show it as a forecast.
-      if (result?.DryRun !== true) withoutDryRun.add(client);
-      next =
-        result?.DryRun === true
-          ? { result, error: null, loading: false }
-          : { result: null, error: t('snapshots.dryRunUnknown', { container, safety: result?.SafetySnapshotName || result?.SafetySnapshotId || t('common.none') }), loading: false };
+      next = { result: await client.previewRollback(container, snapshotId), error: null, loading: false };
     } catch (caught) {
       next = { result: null, error: t('snapshots.changesFailed', { message: snapshotErrorText(t, caught) }), loading: false };
     }
@@ -55,7 +46,7 @@ export function useSnapshotChanges(container, snapshot) {
     };
   }, [reload]);
 
-  return { ...state, reload: client && withoutDryRun.has(client) ? null : reload };
+  return { ...state, reload };
 }
 
 /** The keys that change, deletions first: they are what cannot be seen in the snapshot. */
@@ -147,7 +138,7 @@ export function CompareSnapshotModal({ snapshot, container, onClose }) {
       size="large"
       footer={
         <>
-          <button type="button" className="button-secondary" onClick={() => void state.reload?.()} disabled={state.loading || !state.reload}>
+          <button type="button" className="button-secondary" onClick={() => void state.reload()} disabled={state.loading}>
             {t('common.refresh')}
           </button>
           <button type="button" className="button-primary" onClick={onClose}>

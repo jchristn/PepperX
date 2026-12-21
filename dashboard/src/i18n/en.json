@@ -1666,7 +1666,6 @@
     "changesEstimate": "An estimate: writes go on, so the figures can differ when you roll back.",
     "compareEstimate": "An estimate: writes went on while the two were compared.",
     "changesFailed": "What would change could not be worked out: {{message}}",
-    "dryRunUnknown": "This controller does not know dry runs and rolled {{container}} back for real. Safety snapshot: {{safety}}.",
     "showKeys": "Show keys",
     "changeColumn": "Change",
     "change": {

@@ -154,14 +154,25 @@
       "MissingIsNull": true
     },
     {
+      "Name": "PreviewSnapshotRollback",
+      "Container": "reports",
+      "Snapshot": "before-migration",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/containers/reports/snapshots/before-migration/rollback/preview"
+      },
+      "Status": 200,
+      "Returns": "SnapshotRollbackResult",
+      "Page": false
+    },
+    {
       "Name": "RollbackSnapshot",
       "Container": "reports",
       "Snapshot": "before-migration",
       "Type": "SnapshotRollbackRequest",
       "Request": {
         "PreserveCurrent": true,
-        "SafetySnapshotName": "pre-rollback",
-        "DryRun": true
+        "SafetySnapshotName": "pre-rollback"
       },
       "Rest": {
         "Method": "POST",

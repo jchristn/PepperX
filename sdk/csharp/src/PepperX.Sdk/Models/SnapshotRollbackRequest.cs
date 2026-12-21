@@ -15,10 +15,6 @@ namespace PepperX.Sdk.Models
         /// <summary>Name of the safety snapshot, or null for a generated one.</summary>
         public string? SafetySnapshotName { get; set; } = null;
 
-        /// <summary>Change nothing and take no safety snapshot; answer what a rollback now would do, with the keys it would
-        /// change.</summary>
-        public bool DryRun { get; set; } = false;
-
         #endregion
 
         #region Constructors-and-Factories

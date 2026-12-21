@@ -6155,17 +6155,12 @@
           ]
         },
         {
-          "name": "Roll back (dry run)",
+          "name": "Preview a rollback",
           "request": {
             "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
+            "header": [],
             "url": {
-              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots/{{snapshotId}}/rollback",
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots/{{snapshotId}}/rollback/preview",
               "host": [
                 "{{restUrl}}"
               ],
@@ -6175,17 +6170,9 @@
                 "pm-{{runId}}",
                 "snapshots",
                 "{{snapshotId}}",
-                "rollback"
+                "rollback",
+                "preview"
               ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"DryRun\": true\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
             },
             "auth": {
               "type": "bearer",

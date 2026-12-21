@@ -1213,7 +1213,6 @@
     },
     "changesTruncated": "Only the first {{count}} keys are listed; the figures above count all of them.",
     "changesFailed": "The comparison is not available: {{error}}",
-    "previewRan": "This controller cannot preview a rollback: it rolled {{container}} back to {{name}} instead. Check the container before you go on.",
     "safetyOffWarning": "Without a safety snapshot the rollback cannot be undone: keys written since the snapshot are lost.",
     "rollingBack": "Rolling back...",
     "rollbackResult": "Rolled back",

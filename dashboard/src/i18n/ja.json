@@ -1666,7 +1666,6 @@
     "changesEstimate": "これは見積もりです。書き込みは続いているため、ロールバック時の数字は異なることがあります。",
     "compareEstimate": "これは見積もりです。比較中も書き込みは続いていました。",
     "changesFailed": "変更内容を確認できませんでした: {{message}}",
-    "dryRunUnknown": "このコントローラーは試行に対応しておらず、{{container}} を実際にロールバックしました。安全用スナップショット: {{safety}}。",
     "showKeys": "キーを表示",
     "changeColumn": "変更",
     "change": {
