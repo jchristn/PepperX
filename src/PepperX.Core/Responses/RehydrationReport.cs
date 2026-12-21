@@ -41,6 +41,12 @@ namespace PepperX.Core.Responses
         public long FunctionLibrariesRestored { get; set; } = 0;
 
         /// <summary>
+        /// Container snapshots registered from their manifests (SNAPSHOTS_AND_CLONES_PLAN.md SN8). Their files are kept
+        /// as snapshot-only rows, never brought back as live objects.
+        /// </summary>
+        public long SnapshotsRestored { get; set; } = 0;
+
+        /// <summary>
         /// Number of database rows added.
         /// </summary>
         public long RowsAdded { get; set; } = 0;

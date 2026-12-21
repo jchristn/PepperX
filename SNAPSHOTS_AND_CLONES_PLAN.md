@@ -77,7 +77,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | SN5 | Clones | SN3 | XL | Done on branch |
 | SN6 | Restore and rollback | SN3, SN5 | L | Done on branch |
 | SN7 | Space accounting, retention, schedules | SN3 | M | Done on branch |
-| SN8 | Surviving a rebuild | SN3 | M | Not started |
+| SN8 | Surviving a rebuild | SN3 | M | Done on branch |
 | SN9 | Memory mode | SN0 (S4) | L | Not started |
 | SN10 | Search indexes and vector sets in clones and restores | SN5, SN6 | M | Not started |
 | SN11 | REST API, OpenAPI, Postman, SDKs, MCP | SN4 to SN7, SN19 | L | Not started |
@@ -592,18 +592,25 @@ Log:
 
 ### SN8. Surviving a rebuild
 
-Status: Not started · Depends on: SN3 · Size: M
+Status: Done on branch · Depends on: SN3 · Size: M
 
-- [ ] SN8.1 Snapshot manifests written through the driver.
+- [x] SN8.1 Snapshot manifests written through the driver.
 - ~~SN8.2 Sharing manifests with sequence numbers.~~ (S1)
-- [ ] SN8.3 Rebuild reads both; "references only" marking generalized.
-- [ ] SN8.4 `SnapshotRehydrationSuite`.
+- [x] SN8.3 Rebuild reads ~~both~~ the manifests; "references only" marking generalized.
+- [x] SN8.4 ~~`SnapshotRehydrationSuite`~~ T-SNP-14 in `SnapshotSuite`.
 
 Acceptance: dropping the database and rebuilding restores every snapshot, and every clone as an ordinary container.
 
 Log:
 
-- (none yet)
+- 2026-12-20: A `Ready` snapshot writes `.snapshots/.../{id}.json` through the driver, and deleting it deletes the
+  manifest. `RehydrationService` registers the manifests (`SnapshotService.RegisterFromManifestsAsync`) after the live
+  objects are back and before unreferenced files are forgotten: a file a live object has is shared, a file only
+  snapshots hold gets a `Retained` row and leaves the unreferenced count. A file stops being live with the reclaimer's
+  existing mark (the reference query covers snapshot entries), so the rebuild never brings it back as an object. The
+  report gains `SnapshotsRestored`; a second rebuild registers nothing twice. A clone is an ordinary container with
+  its own files, so it needs nothing. Rehydration, DistributedRehydration, DriverConversion, BackupRebuild,
+  ExpiryRehydration, BinaryKeyStorage, DurableSnapshot, and Snapshot suites pass.
 
 ### SN9. Memory mode
 

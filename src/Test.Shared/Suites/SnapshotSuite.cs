@@ -278,6 +278,55 @@ namespace Test.Shared.Suites
                 Check.True(stats.ContainerSnapshots.SnapshotCount >= 2, "statistics count");
             });
 
+            yield return Fresh("T-SNP-14", "A rebuild from storage registers every snapshot from its manifest and never brings back a value only a snapshot holds", async (rig, ct) =>
+            {
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                await WriteAsync(rig, c.Name, "a", "first value", ct);
+                await WriteAsync(rig, c.Name, "b", "deleted later", ct);
+                await WriteAsync(rig, c.Name, "same", "unchanged", ct);
+                Extent h = await DurableTestHelper.SeedAsync(rig.Stack.Db, c.Id, "h", DurableTestHelper.Hash("f", "v"), ct);
+                Check.True(await rig.Writer.WriteSnapshotAsync(h.Id, ct), "hash written to a file");
+                Snapshot snap = await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "before" }, ct);
+                await WriteAsync(rig, c.Name, "a", "second value", ct);
+                await rig.Stack.Deletes.DeleteAsync(c.Name, "b", ct);
+                await rig.Stack.Janitor.ReclaimReferencesAsync(ct);
+
+                string database = await PostgresTestFixture.CreateDatabaseAsync(ct);
+                try
+                {
+                    await using IMetadataDatabaseDriver fresh = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(database), null, ct);
+                    using (ServiceStack rebuilt = await ServiceStack.CreateAsync(fresh, rig.Root, DeleteCoordinationModeEnum.Cluster, null, ct))
+                    using (Rig after = new Rig(rebuilt, rig.Root))
+                    {
+                        RehydrationReport report = await new RehydrationService(fresh, rebuilt.Storage).RehydrateAsync(RehydrationModeEnum.Rebuild, ct);
+                        Check.True(report.Success, "rebuilt: " + String.Join("; ", report.Drift));
+                        Check.Equal(1L, report.SnapshotsRestored, "one snapshot registered");
+                        Check.True(await fresh.Extents.ReadActiveAsync(c.Id, "b", ct) == null, "a key only the snapshot holds stays deleted");
+                        Check.True(await fresh.Extents.ReadActiveAsync(c.Id, "same", ct) != null, "a live key is back");
+                        Check.Equal("second value", await ReadTextAsync(after, c.Name, "a", ct), "live value");
+                        Snapshot back = await after.Snapshots.ReadAsync(c.Name, "before", ct);
+                        Check.Equal(snap.Id, back.Id, "same identifier");
+                        Check.Equal(snap.AsOfUtc, back.AsOfUtc, "same instant");
+                        Check.Equal("first value", await SnapshotTextAsync(after, c.Name, "before", "a", ct), "overwritten value from the snapshot");
+                        Check.Equal("deleted later", await SnapshotTextAsync(after, c.Name, "before", "b", ct), "deleted value from the snapshot");
+                        Check.Equal("unchanged", await SnapshotTextAsync(after, c.Name, "before", "same", ct), "shared value from the snapshot");
+                        (Snapshot _, BackupObjectRecord hash) = await after.Snapshots.ReadObjectAsync(c.Name, "before", "h", null, ct);
+                        Check.Equal(ValueTypeEnum.Hash, hash.ValueType, "structured entry");
+                        Check.Equal(1L, (await after.Snapshots.ReadValueAsync(hash, ct)).Count, "structured value from the snapshot");
+
+                        RehydrationReport again = await new RehydrationService(fresh, rebuilt.Storage).RehydrateAsync(RehydrationModeEnum.Rebuild, ct);
+                        Check.Equal(0L, again.SnapshotsRestored, "a second rebuild registers nothing twice");
+                        await after.Snapshots.DeleteAsync(c.Name, "before", ct);
+                        await rebuilt.Janitor.ReclaimReferencesAsync(ct);
+                        Check.True(await fresh.Extents.ReadActiveAsync(c.Id, "same", ct) != null, "deleting the snapshot leaves live data");
+                    }
+                }
+                finally
+                {
+                    await PostgresTestFixture.DropDatabaseAsync(database, ct);
+                }
+            });
+
             yield return Fresh("T-SNP-11", "A snapshot outlives its container and is found by the name the container had", async (rig, ct) =>
             {
                 ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
@@ -891,7 +940,7 @@ namespace Test.Shared.Suites
             if (!PostgresTestFixture.IsAvailable()) return new TestCaseDescriptor(SuiteId, caseId, displayName, _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable");
             return new TestCaseDescriptor(SuiteId, caseId, displayName, ct => DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
             {
-                using (Rig rig = new Rig(stack))
+                using (Rig rig = new Rig(stack, root))
                 {
                     await body(rig, ct).ConfigureAwait(false);
                     await rig.Snapshots.WaitForRunningAsync().ConfigureAwait(false);
@@ -909,7 +958,7 @@ namespace Test.Shared.Suites
                 try
                 {
                     using (ServiceStack stack = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, null, ct).ConfigureAwait(false))
-                    using (Rig rig = new Rig(stack))
+                    using (Rig rig = new Rig(stack, root))
                     {
                         await body(rig, ct).ConfigureAwait(false);
                         await rig.Snapshots.WaitForRunningAsync().ConfigureAwait(false);
@@ -977,6 +1026,7 @@ namespace Test.Shared.Suites
         private sealed class Rig : IDisposable
         {
             internal ServiceStack Stack { get; }
+            internal string Root { get; }
             internal StructuredSnapshotWriter Writer { get; }
             internal BackupService Backups { get; }
             internal SnapshotService Snapshots { get; }
@@ -986,9 +1036,10 @@ namespace Test.Shared.Suites
                 return Stack.Db.Snapshots!.CountEntriesAsync(snapshotId, null, false, ct);
             }
 
-            internal Rig(ServiceStack stack)
+            internal Rig(ServiceStack stack, string root)
             {
                 Stack = stack;
+                Root = root;
                 Writer = DurableTestHelper.Writer(stack, 3600);
                 Backups = new BackupService(stack.Db, stack.Storage, stack.Settings, stack.Containers, stack.Deletes, stack.Cache, Writer, stack.Events, stack.NodeId);
                 Snapshots = new SnapshotService(stack.Db, stack.Storage, stack.Settings, stack.Containers, Backups, stack.Deletes, stack.Cache, stack.Events, stack.NodeId);

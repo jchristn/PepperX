@@ -1038,17 +1038,35 @@ namespace PepperX.Core.Services
         /// <returns>Snapshots registered.</returns>
         public async Task<int> RegisterFromManifestsAsync(CancellationToken token = default)
         {
-            ISnapshotMethods? methods = _Methods;
-            if (methods == null) return 0;
-            int registered = 0;
-            IReadOnlyList<string> ids = await _Storage.ListSnapshotManifestsAsync(token).ConfigureAwait(false);
+            return (await RegisterFromManifestsAsync(_Db, _Storage, _Logging, token).ConfigureAwait(false)).Snapshots;
+        }
+
+        /// <summary>
+        /// Register snapshots that storage holds manifests for but the database does not know: the step a rebuild runs
+        /// after the live objects are back (SN8). A file a row already names (a live object's) is shared; a file only
+        /// snapshots need gets a <c>Retained</c> row. A manifest whose snapshot is registered already is skipped.
+        /// </summary>
+        /// <param name="db">Metadata database.</param>
+        /// <param name="storage">Extent storage.</param>
+        /// <param name="logging">Logging, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What was registered.</returns>
+        public static async Task<SnapshotRegistration> RegisterFromManifestsAsync(IMetadataDatabaseDriver db, IExtentStorageDriver storage, LoggingModule? logging, CancellationToken token = default)
+        {
+            if (db == null) throw new ArgumentNullException(nameof(db));
+            if (storage == null) throw new ArgumentNullException(nameof(storage));
+            SnapshotRegistration result = new SnapshotRegistration();
+            ISnapshotMethods? methods = db.Snapshots;
+            if (methods == null) return result;
+            PepperXSerializer serializer = new PepperXSerializer();
+            IReadOnlyList<string> ids = await storage.ListSnapshotManifestsAsync(token).ConfigureAwait(false);
             foreach (string id in ids)
             {
                 token.ThrowIfCancellationRequested();
                 if (await methods.ReadAsync(id, token).ConfigureAwait(false) != null) continue;
                 try
                 {
-                    SnapshotManifest? manifest = await ReadManifestAsync(id, token).ConfigureAwait(false);
+                    SnapshotManifest? manifest = await ReadManifestAsync(storage, serializer, id, token).ConfigureAwait(false);
                     if (manifest == null || manifest.Snapshot == null) continue;
                     Dictionary<string, Extent> extents = new Dictionary<string, Extent>(StringComparer.Ordinal);
                     List<BackupObjectRecord> entries = new List<BackupObjectRecord>();
@@ -1061,11 +1079,12 @@ namespace PepperX.Core.Services
                         }
                         string fileId = String.IsNullOrEmpty(obj.FileExtentId) ? obj.ExtentId : obj.FileExtentId;
                         if (String.IsNullOrEmpty(fileId)) continue;
+                        IExtentStorageDriver driver = obj.StorageDriver.HasValue ? storage.For(obj.StorageDriver.Value) : storage;
                         if (!extents.ContainsKey(fileId))
                         {
-                            if (!await DriverOf(obj).ExistsAsync(obj.StorageLocation, token).ConfigureAwait(false))
+                            if (!await driver.ExistsAsync(obj.StorageLocation, token).ConfigureAwait(false))
                             {
-                                _Logging?.Warn(_Header + "snapshot " + id + ": the file of key '" + RedisKeyCodec.Display(obj.Key) + "' is missing from storage; it is left out");
+                                logging?.Warn(_Header + "snapshot " + id + ": the file of key '" + RedisKeyCodec.Display(obj.Key) + "' is missing from storage; it is left out");
                                 continue;
                             }
                             extents[fileId] = new Extent
@@ -1079,7 +1098,7 @@ namespace PepperX.Core.Services
                                 Md5 = obj.ValueType == ValueTypeEnum.String ? obj.Md5 : null,
                                 Etag = obj.Etag,
                                 ContentType = obj.ContentType,
-                                StorageDriver = DriverOf(obj).Type,
+                                StorageDriver = driver.Type,
                                 StorageLocation = obj.StorageLocation,
                                 HasMetadataObject = obj.HasMetadataObject,
                                 CreatedUtc = obj.CreatedUtc,
@@ -1097,15 +1116,17 @@ namespace PepperX.Core.Services
                     Snapshot snapshot = manifest.Snapshot;
                     snapshot.State = SnapshotStateEnum.Ready;
                     await methods.RegisterAsync(snapshot, new List<Extent>(extents.Values), entries, token).ConfigureAwait(false);
-                    registered++;
-                    _Logging?.Info(_Header + "registered snapshot " + id + " (" + snapshot.Name + ") of container '" + snapshot.ContainerName + "' from its manifest");
+                    result.Snapshots++;
+                    foreach (Extent extent in extents.Values) result.Extents[extent.Id] = extent.SizeBytes;
+                    logging?.Info(_Header + "registered snapshot " + id + " (" + snapshot.Name + ") of container '" + snapshot.ContainerName + "' from its manifest");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    _Logging?.Warn(_Header + "could not register snapshot " + id + " from its manifest: " + ex.Message);
+                    result.Failed++;
+                    logging?.Warn(_Header + "could not register snapshot " + id + " from its manifest: " + ex.Message);
                 }
             }
-            return registered;
+            return result;
         }
 
         #endregion
@@ -1547,15 +1568,15 @@ namespace PepperX.Core.Services
             };
         }
 
-        private async Task<SnapshotManifest?> ReadManifestAsync(string id, CancellationToken token)
+        private static async Task<SnapshotManifest?> ReadManifestAsync(IExtentStorageDriver storage, PepperXSerializer serializer, string id, CancellationToken token)
         {
-            Stream? stream = await _Storage.OpenSnapshotManifestAsync(id, token).ConfigureAwait(false);
+            Stream? stream = await storage.OpenSnapshotManifestAsync(id, token).ConfigureAwait(false);
             if (stream == null) return null;
             await using (stream.ConfigureAwait(false))
             using (MemoryStream ms = new MemoryStream())
             {
                 await stream.CopyToAsync(ms, token).ConfigureAwait(false);
-                return _Serializer.DeserializeJson<SnapshotManifest>(ms.ToArray());
+                return serializer.DeserializeJson<SnapshotManifest>(ms.ToArray());
             }
         }
 
