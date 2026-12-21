@@ -10,7 +10,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import '@testing-library/jest-dom/vitest';
 
-import '../../i18n/index.js';
+import i18n from '../../i18n/index.js';
 import { AppProvider } from '../../context/AppContext.jsx';
 import ToastHost from '../Toast.jsx';
 import ApiClient from '../../utils/api.js';
@@ -21,9 +21,14 @@ import {
   parseKeyList,
   snapshotExpiryFields,
   snapshotTone,
+  containerStateOf,
   validKeep,
+  validateScheduleName,
   validateSnapshotName,
 } from '../../utils/snapshots.js';
+import { downloadName } from '../../utils/download.js';
+import { pageLabel } from '../../utils/pageTitle.js';
+import SnapshotSettings from '../SnapshotSettings.jsx';
 import ContainerSnapshotsView from '../../views/ContainerSnapshotsView.jsx';
 import SnapshotDetailView from '../../views/SnapshotDetailView.jsx';
 import ContainerLineageView from '../../views/ContainerLineageView.jsx';
@@ -98,6 +103,26 @@ const snapshot = {
 const list = (items) => response({ json: { Objects: items, TotalRecords: items.length, EndOfResults: true } });
 const space = { ContainerName: 'demo', LiveBytes: 2048, SnapshotExclusiveBytes: 512, SharedBytes: 1024, SnapshotCount: 1 };
 
+const rolledBack = {
+  ContainerName: 'demo', SnapshotId: 'snp_1', SafetySnapshotId: 'snp_9', SafetySnapshotName: 'pre-rollback-1',
+  KeysRestored: 2, KeysDeleted: 1, KeysUnchanged: 5, ExpiredSkipped: 0, Failed: 0, Succeeded: true, Warnings: [], DurationMs: 12,
+};
+const dryRun = {
+  ...rolledBack, SafetySnapshotId: null, SafetySnapshotName: null, DryRun: true, ChangesTruncated: false,
+  Changes: [{ Key: 'a', Change: 'Restore' }, { Key: 'new', Change: 'Delete' }, { Key: 'b', Change: 'Restore' }],
+};
+const realRollbacks = (fetchMock) => calls(fetchMock, 'POST', '/rollback').map(bodyOf).filter((body) => !body.DryRun);
+const notFound = () => response({ status: 404, json: { Error: 'NotFound', Message: "Container 'demo' was not found." } });
+
+/** An answer that comes when the test says so. */
+function held(answer) {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = () => resolve(answer);
+  });
+  return { handler: () => gate, release };
+}
+
 beforeEach(() => {
   window.localStorage.setItem('pepperx.endpoint', ENDPOINT);
 });
@@ -131,6 +156,10 @@ describe('snapshot helpers', () => {
     expect(validKeep('10000')).toBe(true);
     expect(validKeep('-1')).toBe(false);
     expect(validKeep('1.5')).toBe(false);
+    expect(validKeep('0')).toBe(false);
+    expect(validateScheduleName('a'.repeat(64))).toBeNull();
+    expect(validateScheduleName('a'.repeat(65))).toBe('snapshots.scheduleNameInvalid');
+    expect(validateScheduleName('')).toBe('snapshots.nameRequired');
   });
 
   it('turns the expiry choice into request fields', () => {
@@ -150,6 +179,25 @@ describe('snapshot helpers', () => {
   });
 });
 
+describe('containerStateOf', () => {
+  it('tells a live container from a deleted one and from another one with the same name', () => {
+    const item = { ContainerId: 'c1' };
+    expect(containerStateOf(item, undefined)).toBe('live');
+    expect(containerStateOf(item, { exists: true, id: 'c1' })).toBe('live');
+    expect(containerStateOf(item, { exists: true, id: 'c2' })).toBe('earlier');
+    expect(containerStateOf(item, { exists: false })).toBe('deleted');
+  });
+});
+
+describe('downloads', () => {
+  it('names the file after the key', () => {
+    expect(downloadName('orders/2026/001.json')).toBe('001.json');
+    expect(downloadName('users:1')).toBe('users_1');
+    expect(downloadName('h:1', { isEnvelope: true })).toBe('h_1.json');
+    expect(downloadName({ Key: null, KeyBase64: '/w==' })).toBe('object');
+  });
+});
+
 describe('ApiClient snapshot routes', () => {
   const client = () => new ApiClient(ENDPOINT);
 
@@ -166,6 +214,9 @@ describe('ApiClient snapshot routes', () => {
     await api.restoreSnapshot('demo', 'snp_1', { all: true });
     await api.cloneContainer('demo', { name: 'copy', keepSnapshot: true });
     await api.putSnapshotSchedule('demo', 'nightly', { cron: '@daily', keepDaily: '7', keepLast: '', enabled: true });
+    await api.rollbackSnapshot('demo', 'snp_1', { dryRun: true });
+    await api.putSnapshotSchedule('demo', 'nightly', { cron: '@daily', createOnly: true });
+    await api.previewSnapshotSchedule('demo', 'nightly', { cron: '@daily', keepLast: '3', enabled: true });
     await api.listSnapshotObjects('demo', 'snp_1', { prefix: 'user:', includeVersions: true });
     const urls = fetchMock.mock.calls.map(([url, init]) => `${init.method} ${String(url).replace(ENDPOINT, '')}`);
     expect(urls).toEqual([
@@ -177,6 +228,9 @@ describe('ApiClient snapshot routes', () => {
       'POST /v1.0/containers/demo/snapshots/snp_1/restore',
       'POST /v1.0/containers/demo/clone',
       'PUT /v1.0/containers/demo/snapshot-schedules/nightly',
+      'POST /v1.0/containers/demo/snapshots/snp_1/rollback',
+      'PUT /v1.0/containers/demo/snapshot-schedules/nightly',
+      'POST /v1.0/containers/demo/snapshot-schedules/nightly/preview',
       'GET /v1.0/containers/demo/snapshots/snp_1/objects?maxResults=100&prefix=user%3A&includeVersions=true',
     ]);
     const bodies = fetchMock.mock.calls.filter(([, init]) => init.body).map((call) => bodyOf(call));
@@ -187,6 +241,9 @@ describe('ApiClient snapshot routes', () => {
       { Overwrite: true, All: true },
       { Name: 'copy', KeepSnapshot: true, Wait: false },
       { Cron: '@daily', Enabled: true, KeepDaily: 7 },
+      { DryRun: true },
+      { Cron: '@daily', Enabled: true, CreateOnly: true },
+      { Cron: '@daily', Enabled: true, KeepLast: 3 },
     ]);
   });
 
@@ -257,15 +314,12 @@ describe('ContainerSnapshotsView', () => {
     const { fetchMock } = renderAt(at, route, <ContainerSnapshotsView />, [
       [
         'POST /v1.0/containers/demo/snapshots/snp_1/rollback',
-        () =>
-          response({
-            json: { ContainerName: 'demo', SnapshotId: 'snp_1', SafetySnapshotId: 'snp_9', SafetySnapshotName: 'pre-rollback-1', KeysRestored: 2, KeysDeleted: 1, KeysUnchanged: 5, ExpiredSkipped: 0, Failed: 0, Warnings: [], DurationMs: 12 },
-          }),
+        ({ body }) => response({ json: body.DryRun ? dryRun : rolledBack }),
       ],
       ...base,
     ]);
     await screen.findByText('before-migration');
-    fireEvent.click(screen.getAllByRole('button', { name: 'Actions' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for snapshot before-migration' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Roll back' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent('A safety snapshot of the container as it is now is taken first');
@@ -284,7 +338,7 @@ describe('ContainerSnapshotsView', () => {
     fireEvent.click(button);
     expect(await within(dialog).findByText('Rollback result')).toBeInTheDocument();
     expect(within(dialog).getByRole('link', { name: 'pre-rollback-1' })).toHaveAttribute('href', '/data/containers/demo/snapshots/snp_9');
-    expect(bodyOf(calls(fetchMock, 'POST', '/rollback')[0])).toEqual({ PreserveCurrent: true });
+    expect(realRollbacks(fetchMock)).toEqual([{ PreserveCurrent: true }]);
   });
 
   it('restores everything with All set, as the server requires', async () => {
@@ -296,7 +350,7 @@ describe('ContainerSnapshotsView', () => {
       ...base,
     ]);
     await screen.findByText('before-migration');
-    fireEvent.click(screen.getAllByRole('button', { name: 'Actions' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for snapshot before-migration' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Restore' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
@@ -313,7 +367,7 @@ describe('ContainerSnapshotsView', () => {
       ...base,
     ]);
     await screen.findByText('before-migration');
-    fireEvent.click(screen.getAllByRole('button', { name: 'Actions' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for snapshot before-migration' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Restore' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('button', { name: 'Restore' })).toHaveClass('button-danger');
@@ -377,13 +431,13 @@ describe('ContainerSnapshotsView', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Enter five cron fields');
     fireEvent.change(within(dialog).getByLabelText('Cron'), { target: { value: '@daily' } });
-    fireEvent.change(within(dialog).getByLabelText('Weekly'), { target: { value: '4' } });
+    fireEvent.change(within(dialog).getByLabelText('One per week (weeks)'), { target: { value: '4' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(calls(fetchMock, 'PUT', '/snapshot-schedules/nightly')).toHaveLength(1));
-    expect(bodyOf(calls(fetchMock, 'PUT', '/snapshot-schedules/nightly')[0])).toEqual({ Cron: '@daily', Enabled: true, KeepDaily: 7, KeepWeekly: 4 });
+    expect(bodyOf(calls(fetchMock, 'PUT', '/snapshot-schedules/nightly')[0])).toEqual({ Cron: '@daily', Enabled: true, KeepDaily: 7, KeepWeekly: 4, CreateOnly: true });
 
     const row = (await screen.findByText('nightly')).closest('tr');
-    fireEvent.click(within(row).getByRole('button', { name: 'Actions' }));
+    fireEvent.click(within(row).getByRole('button', { name: 'Actions for schedule nightly' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
     const confirm = await screen.findByRole('dialog');
     expect(confirm).toHaveTextContent('Delete schedule nightly?');
@@ -397,7 +451,7 @@ describe('ContainerSnapshotsView', () => {
       ...base,
     ]);
     await screen.findByText('before-migration');
-    fireEvent.click(screen.getAllByRole('button', { name: 'Actions' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for snapshot before-migration' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent('Delete snapshot before-migration of demo?');
@@ -498,7 +552,7 @@ describe('SnapshotsView', () => {
     expect(await screen.findByText('4 ready')).toBeInTheDocument();
     expect(screen.getByText('2 schedules enabled')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'demo' })).toHaveAttribute('href', '/data/containers/demo/snapshots');
-    fireEvent.click(screen.getAllByRole('button', { name: 'Actions' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for snapshot before-migration' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
@@ -512,5 +566,409 @@ describe('SnapshotsView', () => {
     ]);
     expect(await screen.findByText('No snapshots yet. Take one from here or from a container\'s Snapshots tab.')).toBeInTheDocument();
     expect(screen.queryByText('Clones copying')).toBeNull();
+  });
+});
+
+/** The UX review of the snapshot pages (`design/snapshots/UX.md`); each test names its finding. */
+describe('snapshot UX findings', () => {
+  const at = '/data/containers/demo/snapshots';
+  const route = '/data/containers/:container/snapshots';
+  const detailAt = '/data/containers/demo/snapshots/snp_1';
+  const detailRoute = '/data/containers/:container/snapshots/:snapshot';
+  const nightly = { Id: 'sch_1', Name: 'nightly', Cron: '0 2 * * *', KeepDaily: 365, Enabled: true, NextRunUtc: '2026-12-21T02:00:00Z' };
+  const base = [
+    ['GET /v1.0/containers/demo/snapshots\\?', () => list([snapshot])],
+    ['GET /v1.0/containers/demo/snapshot-space', () => response({ json: space })],
+    ['GET /v1.0/containers/demo/snapshot-schedules', () => list([nightly])],
+  ];
+
+  const openMenu = async (item, action) => {
+    fireEvent.click(await screen.findByRole('button', { name: `Actions for ${item}` }));
+    if (action) fireEvent.click(screen.getByRole('menuitem', { name: action }));
+  };
+  const openRollback = async () => {
+    await openMenu('snapshot before-migration', 'Roll back');
+    return screen.findByRole('dialog');
+  };
+  const openAddSchedule = async () => {
+    await screen.findByText('nightly');
+    fireEvent.click(screen.getByRole('button', { name: 'Add schedule' }));
+    return screen.findByRole('dialog');
+  };
+
+  it('UX-03: refuses to add a schedule whose name is in the list, and offers to edit it', async () => {
+    const { fetchMock } = renderAt(at, route, <ContainerSnapshotsView />, base);
+    const dialog = await openAddSchedule();
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'nightly' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('There is already a schedule named nightly.');
+    expect(within(dialog).getByLabelText('Name')).toHaveAttribute('aria-invalid', 'true');
+    expect(within(dialog).getByLabelText('Name')).toHaveFocus();
+    expect(calls(fetchMock, 'PUT', '/snapshot-schedules')).toHaveLength(0);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Edit nightly' }));
+    expect(await within(dialog).findByText('Edit schedule nightly')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('One per day (days)')).toHaveValue(365);
+  });
+
+  it('UX-03: adds with CreateOnly, so a schedule the list does not know is not replaced either', async () => {
+    const { fetchMock } = renderAt(at, route, <ContainerSnapshotsView />, [
+      ['PUT /v1.0/containers/demo/snapshot-schedules/hourly', () => response({ status: 409, json: { Error: 'Conflict', Message: 'exists' } })],
+      ['GET /v1.0/containers/demo/snapshot-schedules/hourly', () => response({ json: { ...nightly, Name: 'hourly', KeepDaily: null, KeepHourly: 48 } })],
+      ...base,
+    ]);
+    const dialog = await openAddSchedule();
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'hourly' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Edit hourly' }));
+    expect(bodyOf(calls(fetchMock, 'PUT', '/snapshot-schedules/hourly')[0]).CreateOnly).toBe(true);
+    await waitFor(() => expect(within(dialog).getByLabelText('One per hour (hours)')).toHaveValue(48));
+
+    // Editing may replace: that is what it is for.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls(fetchMock, 'PUT', '/snapshot-schedules/hourly')).toHaveLength(2));
+    expect(bodyOf(calls(fetchMock, 'PUT', '/snapshot-schedules/hourly')[1])).not.toHaveProperty('CreateOnly');
+  });
+
+  it('UX-04: says what a rollback would change before it is confirmed', async () => {
+    const { fetchMock } = renderAt(at, route, <ContainerSnapshotsView />, [
+      ['POST /v1.0/containers/demo/snapshots/snp_1/rollback', ({ body }) => response({ json: body.DryRun ? { ...dryRun, ChangesTruncated: true } : rolledBack })],
+      ...base,
+    ]);
+    const dialog = await openRollback();
+    expect(await within(dialog).findByText("2 keys get the snapshot's value")).toBeInTheDocument();
+    expect(within(dialog).getByText('1 key is deleted')).toBeInTheDocument();
+    expect(within(dialog).getByText('5 keys do not change')).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('An estimate');
+    expect(dialog).toHaveTextContent('Only the first 3 keys are listed.');
+    // Deletions come first.
+    expect(within(dialog).getAllByRole('row', { hidden: true })[1]).toHaveTextContent('newDeleted');
+    expect(realRollbacks(fetchMock)).toHaveLength(0);
+    expect(calls(fetchMock, 'POST', '/rollback')).toHaveLength(1);
+  });
+
+  it('UX-04: lets a rollback go on when the forecast fails, and says so', async () => {
+    renderAt(at, route, <ContainerSnapshotsView />, [
+      ['POST /v1.0/containers/demo/snapshots/snp_1/rollback', () => response({ status: 500, json: { Error: 'InternalError', Message: 'boom' } })],
+      ...base,
+    ]);
+    const dialog = await openRollback();
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('What would change could not be worked out: boom');
+    expect(within(dialog).getByRole('button', { name: 'Roll back' })).toBeEnabled();
+  });
+
+  it('UX-04: says it when a controller ignores the dry run and rolls back, and never asks it again', async () => {
+    const { fetchMock } = renderAt(at, route, <ContainerSnapshotsView />, [
+      ['POST /v1.0/containers/demo/snapshots/snp_1/rollback', () => response({ json: rolledBack })],
+      ...base,
+    ]);
+    const dialog = await openRollback();
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('rolled demo back for real. Safety snapshot: pre-rollback-1.');
+    expect(within(dialog).queryByRole('button', { name: 'Retry' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await openRollback();
+    expect(calls(fetchMock, 'POST', '/rollback')).toHaveLength(1);
+  });
+
+  it('UX-04: compares a snapshot with the live container', async () => {
+    const { fetchMock } = renderAt(detailAt, detailRoute, <SnapshotDetailView />, [
+      ['GET /v1.0/containers/demo/snapshots/snp_1$', () => response({ json: snapshot })],
+      ['POST /v1.0/containers/demo/snapshots/snp_1/rollback', () => response({ json: dryRun })],
+    ]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Compare with live' }));
+    const dialog = await screen.findByRole('dialog', { name: 'before-migration compared with demo' });
+    expect(await within(dialog).findByText('2 keys differ or are missing in the live container')).toBeInTheDocument();
+    expect(within(dialog).getByText('1 key is only in the live container')).toBeInTheDocument();
+    expect(within(dialog).getByText('new').closest('tr')).toHaveTextContent('Only in live');
+    expect(calls(fetchMock, 'POST', '/rollback').map(bodyOf)).toEqual([{ DryRun: true }]);
+  });
+
+  it('UX-05: shows the name to type in its own letter case', async () => {
+    renderAt(at, route, <ContainerSnapshotsView />, base);
+    const dialog = await openRollback();
+    fireEvent.click(within(dialog).getByLabelText('Take a safety snapshot of the container first'));
+    expect(within(dialog).getByText('Type demo to confirm')).toHaveClass('as-typed');
+  });
+
+  it('UX-06, UX-23: says that a rollback worked only in part, and undoes it from the result', async () => {
+    const { fetchMock } = renderAt(at, route, <ContainerSnapshotsView />, [
+      [
+        'POST /v1.0/containers/demo/snapshots/snp_1/rollback',
+        ({ body }) => response({ json: body.DryRun ? dryRun : { ...rolledBack, Failed: 6, Succeeded: false, Warnings: ["key 'x' failed"] } }),
+      ],
+      ['POST /v1.0/containers/demo/snapshots/snp_9/rollback', ({ body }) => response({ json: body.DryRun ? dryRun : { ...rolledBack, SnapshotId: 'snp_9' } })],
+      ['GET /v1.0/containers/demo/snapshots/snp_9$', () => response({ json: { ...snapshot, Id: 'snp_9', Name: 'pre-rollback-1', Kind: 'Safety' } })],
+      ...base,
+    ]);
+    const dialog = await openRollback();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Roll back' }));
+    const heading = await within(dialog).findByRole('heading', { name: 'Rolled back in part' });
+    expect(heading).toHaveFocus();
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('demo was only partly rolled back: 6 keys failed.');
+    expect(screen.queryByText('demo rolled back to before-migration.')).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Roll back again' })).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Undo this rollback' }));
+    expect(await within(dialog).findByText('Roll back to pre-rollback-1')).toBeInTheDocument();
+    await waitFor(() => expect(within(dialog).getByLabelText('Take a safety snapshot of the container first')).toHaveFocus());
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Roll back' }));
+    expect(await screen.findByText('demo rolled back to pre-rollback-1.')).toBeInTheDocument();
+    expect(calls(fetchMock, 'POST', '/snapshots/snp_9/rollback').map(bodyOf).filter((body) => !body.DryRun)).toHaveLength(1);
+  });
+
+  it('UX-09: says what the next run of a schedule keeps, deletes, and frees', async () => {
+    const { fetchMock } = renderAt(at, route, <ContainerSnapshotsView />, [
+      [
+        'POST /v1.0/containers/demo/snapshot-schedules/nightly/preview',
+        ({ body }) => response({ json: body.KeepDaily === 9 ? { Kept: 9, Deleted: 3, FreedBytes: 2048, Snapshots: [{ ...snapshot, Id: 'snp_o', Name: 'nightly-old' }] } : { Kept: 12, Deleted: 0, FreedBytes: 0, Snapshots: [] } }),
+      ],
+      ...base,
+    ]);
+    await openMenu('schedule nightly', 'Edit');
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText(/Keeps 12 and deletes none/)).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('A snapshot that any rule keeps is kept');
+    fireEvent.change(within(dialog).getByLabelText('One per day (days)'), { target: { value: '9' } });
+    expect(await within(dialog).findByText(/Keeps 9 and deletes 3, which frees at least 2 KiB/)).toBeInTheDocument();
+    expect(within(dialog).getByText('nightly-old')).toBeInTheDocument();
+    expect(bodyOf(calls(fetchMock, 'POST', '/preview')[0])).toEqual({ Cron: '0 2 * * *', Enabled: true, KeepDaily: 365 });
+    expect(calls(fetchMock, 'PUT', '/snapshot-schedules')).toHaveLength(0);
+  });
+
+  it('UX-10: refuses 0 in a keep rule, at the field', async () => {
+    const { fetchMock } = renderAt(at, route, <ContainerSnapshotsView />, base);
+    const dialog = await openAddSchedule();
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'weekly' } });
+    const field = within(dialog).getByLabelText('Newest (snapshots)');
+    expect(field).toHaveAttribute('min', '1');
+    fireEvent.change(field, { target: { value: '0' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('Use a whole number from 1 to 10000, or leave the field empty.');
+    expect(field).toHaveAttribute('aria-describedby', alert.id);
+    expect(calls(fetchMock, 'PUT', '/snapshot-schedules')).toHaveLength(0);
+  });
+
+  it('UX-13: offers only what a deleted container still allows', async () => {
+    const { fetchMock } = renderAt(at, route, <ContainerSnapshotsView />, [
+      ['GET /v1.0/containers/demo$', notFound],
+      ['GET /v1.0/containers/demo/snapshots\\?', () => list([snapshot])],
+      ['GET /v1.0/containers/demo/snapshot-(space|schedules)', notFound],
+      ['POST /v1.0/containers/demo/snapshots/snp_1/restore', () => response({ json: { TargetContainer: 'other', KeysRestored: 3, Failed: 0, Succeeded: true, Warnings: [] } })],
+    ]);
+    expect(await screen.findByText('Deleted')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Take snapshot' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clone container' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add schedule' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    await openMenu('snapshot before-migration');
+    const rollback = screen.getByRole('menuitem', { name: /Roll back/ });
+    expect(rollback).toHaveAttribute('aria-disabled', 'true');
+    expect(rollback).toHaveAccessibleDescription(/demo has been deleted/);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Restore' }));
+
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Enter the container to restore into.');
+    fireEvent.change(within(dialog).getByLabelText('Target container'), { target: { value: 'other' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
+    expect(await within(dialog).findByText('Restore result')).toBeInTheDocument();
+    expect(bodyOf(calls(fetchMock, 'POST', '/restore')[0])).toEqual({ Overwrite: true, All: true, TargetContainer: 'other' });
+  });
+
+  it('UX-13: marks deleted containers in the list of all snapshots, and turns Roll back off on the snapshot page', async () => {
+    const { unmount } = renderAt('/data/snapshots', '/data/snapshots', <SnapshotsView />, [
+      ['GET /v1.0/containers/demo$', notFound],
+      ['GET /v1.0/snapshots\\?', () => list([snapshot])],
+    ]);
+    expect((await screen.findByText('Deleted')).closest('td')).toHaveTextContent('demo');
+    unmount();
+
+    renderAt(detailAt, detailRoute, <SnapshotDetailView />, [
+      ['GET /v1.0/containers/demo$', () => response({ json: { Id: 'c2', Name: 'demo' } })],
+      ['GET /v1.0/containers/demo/snapshots/snp_1$', () => response({ json: { ...snapshot, ContainerId: 'c1' } })],
+    ]);
+    expect(await screen.findByText('Earlier container')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Roll back' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Compare with live' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeEnabled();
+  });
+
+  it('UX-14: has the snapshot settings on the Settings page, and leads there when snapshots are off', async () => {
+    const block = { Enabled: false, MaxPerContainer: 256, MaxCaptureStallMs: 200, CaptureAttempts: 3, CloneCopyBatchSize: 500, ExclusiveBytesIntervalSeconds: 3600, StaleJobSeconds: 900 };
+    const { fetchMock, unmount } = renderAt('/s', '/s', <SnapshotSettings settings={{ Snapshots: block }} />, [
+      ['PUT /v1.0/admin/settings', () => response({ json: { AppliedLive: ['Snapshots.Enabled', 'Snapshots.MaxPerContainer'], RestartRequired: [] } })],
+    ]);
+    const enabled = await screen.findByRole('checkbox', { name: 'Allow snapshots' });
+    expect(enabled).not.toBeChecked();
+    fireEvent.click(enabled);
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Snapshots per container/ }), { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Must be at least 1.')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Snapshots per container/ }), { target: { value: '50' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls(fetchMock, 'PUT', '/admin/settings')).toHaveLength(1));
+    expect(bodyOf(calls(fetchMock, 'PUT', '/admin/settings')[0])).toEqual({ SnapshotsEnabled: true, SnapshotsMaxPerContainer: 50 });
+    unmount();
+
+    renderAt(at, route, <ContainerSnapshotsView />, [
+      ['GET /v1.0/containers/demo/snapshots\\?', () => response({ status: 409, json: { Error: 'SnapshotsDisabled', Message: 'off' } })],
+    ]);
+    expect(await screen.findByRole('link', { name: 'Open settings' })).toHaveAttribute('href', '/node/settings');
+  });
+
+  it('UX-15: says in the row that the last run of a schedule failed, and why', async () => {
+    renderAt(at, route, <ContainerSnapshotsView />, [
+      ['GET /v1.0/containers/demo/snapshot-schedules', () => list([{ ...nightly, LastRunUtc: '2026-12-20T02:00:00Z', LastError: 'The limit of 256 snapshots is reached.' }])],
+      ...base,
+    ]);
+    expect(await screen.findByText('Last run failed: The limit of 256 snapshots is reached.')).toBeVisible();
+  });
+
+  it('UX-16: cannot be closed while a rollback runs', async () => {
+    const answer = held(response({ json: rolledBack }));
+    renderAt(at, route, <ContainerSnapshotsView />, [
+      ['POST /v1.0/containers/demo/snapshots/snp_1/rollback', ({ body }) => (body.DryRun ? response({ json: dryRun }) : answer.handler())],
+      ...base,
+    ]);
+    const dialog = await openRollback();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Roll back' }));
+    expect(await within(dialog).findByRole('button', { name: 'Rolling back' })).toBeInTheDocument();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    fireEvent.click(document.querySelector('.modal-backdrop'));
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeDisabled();
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    answer.release();
+    expect(await within(dialog).findByRole('link', { name: 'pre-rollback-1' })).toBeInTheDocument();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('UX-17: finds a container on the server, and takes a name the list does not hold', async () => {
+    const { fetchMock } = renderAt('/data/snapshots', '/data/snapshots', <SnapshotsView />, [
+      [
+        'POST /v1.0/containers/enumerate',
+        ({ body }) => response({ json: body.Prefix ? { Objects: [{ Id: 'c9', Name: 'orders-900' }], TotalRecords: 1 } : { Objects: [{ Id: 'c1', Name: 'demo' }], TotalRecords: 900 } }),
+      ],
+      ['GET /v1.0/snapshots\\?', () => list([snapshot])],
+      ['POST /v1.0/containers/orders-900/snapshots', () => response({ status: 201, json: { ...snapshot, Name: 'n', ContainerName: 'orders-900' } })],
+    ]);
+    expect(await screen.findByText('The list shows the first 1 of 900. Type more of the name to narrow it.')).toBeInTheDocument();
+    const filter = screen.getByRole('combobox', { name: 'Container' });
+    fireEvent.change(filter, { target: { value: 'gone' } });
+    expect(calls(fetchMock, 'GET', 'container=gone')).toHaveLength(0);
+    fireEvent.keyDown(filter, { key: 'Enter' });
+    await waitFor(() => expect(calls(fetchMock, 'GET', 'container=gone')).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Take snapshot' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Container'), { target: { value: 'orders-9' } });
+    await waitFor(() => expect(dialog.querySelector('datalist option[value="orders-900"]')).not.toBeNull());
+    expect(calls(fetchMock, 'POST', '/containers/enumerate').map(bodyOf).some((body) => body.Prefix === 'orders-9')).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText('Container'), { target: { value: 'orders-900' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Take snapshot' }));
+    await waitFor(() => expect(calls(fetchMock, 'POST', '/containers/orders-900/snapshots')).toHaveLength(1));
+  });
+
+  it('UX-19: does not say that there are none when they could not be loaded', async () => {
+    renderAt(at, route, <ContainerSnapshotsView />, [
+      ['GET /v1.0/containers/demo/snapshots\\?', () => response({ status: 403, json: { Error: 'AccessDenied', Message: 'no' } })],
+      ...base,
+    ]);
+    expect(await screen.findByText('Snapshots could not be loaded.')).toBeInTheDocument();
+    expect(screen.queryByText(/No snapshots of this container yet/)).toBeNull();
+  });
+
+  it('UX-25, UX-26, UX-28: checks the name, says what a clone costs, and cleans up after a failed copy', async () => {
+    const failed = { ContainerName: 'demo-copy', SourceContainerName: 'demo', State: 'Failed', TotalObjects: 4, CopiedObjects: 1, CopiedBytes: 10, FailedObjects: 3, Error: 'disk full' };
+    const { fetchMock } = renderAt(at, route, <ContainerSnapshotsView />, [
+      ['GET /v1.0/containers/demo$', () => response({ json: { Id: 'c1', Name: 'demo', TotalBytes: 4096 } })],
+      ['POST /v1.0/containers/demo/clone', () => response({ status: 409, json: { Error: 'CloneFailed', Message: 'failed', Context: { Clone: failed } } })],
+      ['DELETE /v1.0/containers/demo-copy', () => response({ status: 204 })],
+      ...base,
+    ]);
+    await screen.findByText('before-migration');
+    fireEvent.click(screen.getByRole('button', { name: 'Clone container' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText(/at least as much space again: 4 KiB/)).toBeInTheDocument();
+    const name = within(dialog).getByLabelText('New container name');
+    fireEvent.change(name, { target: { value: 'Demo_Copy' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clone' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('lowercase letters');
+    expect(calls(fetchMock, 'POST', '/clone')).toHaveLength(0);
+
+    fireEvent.change(name, { target: { value: 'demo-copy' } });
+    fireEvent.click(within(dialog).getByLabelText('Wait for the copy to finish'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clone' }));
+    expect(await within(dialog).findByRole('heading', { name: 'The copy failed' })).toHaveFocus();
+    expect(within(dialog).getByRole('link', { name: 'Open container' })).toHaveAttribute('href', '/data/containers/demo-copy');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete partial copy' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Delete partial copy' });
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('Partial copy demo-copy deleted.')).toBeInTheDocument();
+    expect(calls(fetchMock, 'DELETE', '/containers/demo-copy?force=true')).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('UX-27: shows a finished clone without a progress bar, and a source that is gone without a link', async () => {
+    renderAt('/data/containers/demo/lineage', '/data/containers/:container/lineage', <ContainerLineageView />, [
+      ['GET /v1.0/containers/prod(/|$)', notFound],
+      [
+        'GET /v1.0/containers/demo/lineage',
+        () =>
+          response({
+            json: { ContainerName: 'demo', ClonedFrom: { ContainerName: 'demo', SourceContainerName: 'prod', SourceSnapshotId: 'snp_p', SourceSnapshotName: 'weekly', State: 'Ready', TotalObjects: 2, CopiedObjects: 2, CopiedBytes: 20 }, Clones: [] },
+          }),
+      ],
+    ]);
+    await waitFor(() => expect(screen.getAllByText('Deleted')).toHaveLength(2));
+    expect(screen.queryByRole('link', { name: 'prod' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'weekly' })).toBeNull();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+
+  it('UX-29: turns a schedule off with the rest of it unchanged', async () => {
+    const { fetchMock } = renderAt(at, route, <ContainerSnapshotsView />, [
+      ['PUT /v1.0/containers/demo/snapshot-schedules/nightly', () => response({ json: { ...nightly, Enabled: false } })],
+      ['GET /v1.0/containers/demo/snapshot-schedules/nightly', () => response({ json: { ...nightly, KeepWeekly: 8 } })],
+      ...base,
+    ]);
+    await openMenu('schedule nightly', 'Turn off');
+    expect(await screen.findByText('Schedule nightly is off.')).toBeInTheDocument();
+    expect(bodyOf(calls(fetchMock, 'PUT', '/snapshot-schedules/nightly')[0])).toEqual({ Cron: '0 2 * * *', Enabled: false, KeepDaily: 365, KeepWeekly: 8 });
+  });
+
+  it('UX-30: says how much a delete frees', async () => {
+    renderAt(at, route, <ContainerSnapshotsView />, base);
+    await openMenu('snapshot before-migration', 'Delete');
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Frees about 100 B.');
+  });
+
+  it('UX-24, UX-36: names the object in its menu and checkbox, and saves it under its key', async () => {
+    const saved = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function click() {
+      saved.push(this.download);
+    });
+    URL.createObjectURL = vi.fn(() => 'blob:x');
+    URL.revokeObjectURL = vi.fn();
+    renderAt(detailAt, detailRoute, <SnapshotDetailView />, [
+      ['GET /v1.0/containers/demo/snapshots/snp_1$', () => response({ json: snapshot })],
+      ['GET /v1.0/containers/demo/snapshots/snp_1/objects', () => list([{ Key: 'orders/1.json', ValueType: 'String', SizeBytes: 5 }])],
+      ['GET /v1.0/containers/demo/snapshots/snp_1/object\\?', () => ({ ...response({ text: '{}' }), blob: async () => new Blob(['{}']) })],
+    ]);
+    expect(await screen.findByRole('checkbox', { name: 'Select orders/1.json' })).toBeInTheDocument();
+    await openMenu('object orders/1.json', 'Download payload');
+    await waitFor(() => expect(saved).toEqual(['1.json']));
+    vi.restoreAllMocks();
+  });
+
+  it('UX-39: names the container and the snapshot in the page title', async () => {
+    const t = i18n.getFixedT('en');
+    expect(pageLabel(t, '/data/containers/ux18-shop/snapshots')).toBe('Snapshots of ux18-shop');
+    expect(pageLabel(t, '/data/containers/ux18-shop/lineage')).toBe('Lineage of ux18-shop');
+    expect(pageLabel(t, '/data/containers')).toBe('Containers');
+    renderAt(detailAt, detailRoute, <SnapshotDetailView />, [['GET /v1.0/containers/demo/snapshots/snp_1$', () => response({ json: snapshot })]]);
+    await waitFor(() => expect(document.title).toBe('PepperX | Snapshot before-migration of demo'));
   });
 });

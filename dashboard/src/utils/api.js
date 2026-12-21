@@ -251,6 +251,16 @@ export function analyticsMockScenario() {
   return value === 'true' || value === '1' ? 'data' : value;
 }
 
+/** The body of a schedule: empty keep rules are left out. */
+function scheduleBody({ cron, keepLast, keepHourly, keepDaily, keepWeekly, enabled = true }) {
+  const body = { Cron: cron, Enabled: Boolean(enabled) };
+  const keep = { KeepLast: keepLast, KeepHourly: keepHourly, KeepDaily: keepDaily, KeepWeekly: keepWeekly };
+  for (const [field, value] of Object.entries(keep)) {
+    if (value !== undefined && value !== null && value !== '') body[field] = Number(value);
+  }
+  return body;
+}
+
 /** Client for a single PepperX node. */
 export default class ApiClient {
   constructor(baseUrl) {
@@ -303,6 +313,12 @@ export default class ApiClient {
 
     const text = await response.text();
     return text ? JSON.parse(text) : null;
+  }
+
+  /** The bytes at one of this client's own URLs ({@link objectUrl}, {@link snapshotObjectUrl}), to save as a file. */
+  async fetchBlob(url) {
+    const response = await this._request('GET', url.slice(this.baseUrl.length), { raw: true });
+    return response.blob();
   }
 
   // ---------------------------------------------------------------- health
@@ -1092,10 +1108,13 @@ export default class ApiClient {
   /**
    * Make the container match the snapshot. `preserveCurrent` (default true) takes a safety snapshot first, named
    * `safetySnapshotName` when given. Resolves to the rollback result (KeysRestored, KeysDeleted, SafetySnapshotId, ...).
+   *
+   * `dryRun` changes nothing and takes no safety snapshot: the counts are what a rollback now would do, with
+   * `DryRun: true`, `Changes` (`{ Key, Change: 'Restore' | 'Delete' }`, at most 1000), and `ChangesTruncated`.
    */
-  rollbackSnapshot(container, snapshot, { preserveCurrent = true, safetySnapshotName } = {}) {
-    const body = { PreserveCurrent: Boolean(preserveCurrent) };
-    if (preserveCurrent && safetySnapshotName) body.SafetySnapshotName = safetySnapshotName;
+  rollbackSnapshot(container, snapshot, { preserveCurrent = true, safetySnapshotName, dryRun = false } = {}) {
+    const body = dryRun ? { DryRun: true } : { PreserveCurrent: Boolean(preserveCurrent) };
+    if (!dryRun && preserveCurrent && safetySnapshotName) body.SafetySnapshotName = safetySnapshotName;
     return this._request('POST', `${this._snapshotPath(container, snapshot)}/rollback`, { body });
   }
 
@@ -1146,14 +1165,19 @@ export default class ApiClient {
     return toBackupPage(await this._request('GET', path));
   }
 
-  /** Create or replace a schedule: `{ cron, keepLast, keepHourly, keepDaily, keepWeekly, enabled }`; empty keep rules are left out. */
-  putSnapshotSchedule(container, name, { cron, keepLast, keepHourly, keepDaily, keepWeekly, enabled = true } = {}) {
-    const body = { Cron: cron, Enabled: Boolean(enabled) };
-    const keep = { KeepLast: keepLast, KeepHourly: keepHourly, KeepDaily: keepDaily, KeepWeekly: keepWeekly };
-    for (const [field, value] of Object.entries(keep)) {
-      if (value !== undefined && value !== null && value !== '') body[field] = Number(value);
-    }
+  /**
+   * Create or replace a schedule: `{ cron, keepLast, keepHourly, keepDaily, keepWeekly, enabled }`; empty keep rules are
+   * left out. With `createOnly` a name that exists is refused (409 Conflict) and nothing changes.
+   */
+  putSnapshotSchedule(container, name, { createOnly = false, ...schedule } = {}) {
+    const body = scheduleBody(schedule);
+    if (createOnly) body.CreateOnly = true;
     return this._request('PUT', `/v1.0/containers/${encodeURIComponent(container)}/snapshot-schedules/${encodeURIComponent(name)}`, { body });
+  }
+
+  /** What the next run of a schedule with these rules would delete: `{ Kept, Deleted, FreedBytes, Snapshots }`. Saves nothing. */
+  previewSnapshotSchedule(container, name, schedule = {}) {
+    return this._request('POST', `/v1.0/containers/${encodeURIComponent(container)}/snapshot-schedules/${encodeURIComponent(name)}/preview`, { body: scheduleBody(schedule) });
   }
 
   readSnapshotSchedule(container, name) {

@@ -34,15 +34,13 @@ import ProtectionFields, {
   useProtectionChoices,
 } from '@components/storage/ContainerProtection.jsx';
 import { errorText } from '@utils/storage.js';
+import { CONTAINER_NAME_PATTERN } from '@utils/snapshots.js';
 import {
   MAX_DEFAULT_TTL_SECONDS,
   defaultTtlToDraft,
   defaultTtlToRequest,
   validateDefaultTtlDraft,
 } from '@utils/expiry.js';
-
-/** Mirrors the server's container naming rule, so bad names fail before a round trip. */
-const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 
 /**
  * The server's own container-cache defaults, mirrored here so the create modal shows exactly what an
@@ -422,7 +420,7 @@ export default function ContainersView() {
 
   const submitCreate = async () => {
     const name = newName.trim();
-    if (!NAME_PATTERN.test(name)) {
+    if (!CONTAINER_NAME_PATTERN.test(name)) {
       setNameError(t('containers.nameInvalid'));
       return;
     }

@@ -1,7 +1,7 @@
 /**
  * One snapshot (`/data/containers/:container/snapshots/:snapshot`, SNAPSHOTS_AND_CLONES_PLAN.md SN12): its record,
  * its objects (by prefix, with noncurrent versions and delete markers on request), one object as the snapshot holds it,
- * and the actions: roll back, restore (everything, a prefix, or the selected keys), clone, delete.
+ * and the actions: compare with live, roll back, restore (everything, a prefix, or the selected keys), clone, delete.
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -10,17 +10,19 @@ import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
+import useLiveContainers from '@hooks/useLiveContainers.js';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import EmptyState, { ErrorBanner, LoadingState } from '@components/EmptyState.jsx';
 import DataTable from '@components/DataTable.jsx';
 import ActionMenu from '@components/ActionMenu.jsx';
+import DownloadLink from '@components/DownloadLink.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import Modal from '@components/Modal.jsx';
 import KeyLabel from '@components/KeyLabel.jsx';
 import { CopyableId } from '@components/CopyButton.jsx';
 import { Badge } from '@components/Badges.jsx';
 import { FilterActions } from '@components/FilterBar.jsx';
-import { DownloadIcon, RefreshIcon } from '@components/Icons.jsx';
+import { RefreshIcon } from '@components/Icons.jsx';
 import { useValueTypeLabel } from '@components/DataTypePanels.jsx';
 import ValueViewer from '@components/values/ValueViewer.jsx';
 import ContainerTabs from '@components/snapshots/ContainerTabs.jsx';
@@ -32,8 +34,12 @@ import {
   SnapshotStateBadge,
   SnapshotsUnavailable,
 } from '@components/snapshots/SnapshotDialogs.jsx';
-import { formatKeyRef, isBinaryKey, isEmptyKey, keyId, objectKeyOf } from '@utils/keys.js';
-import { containerTabPath, isSnapshotBusy, isSnapshotsUnavailable } from '@utils/snapshots.js';
+import { CompareSnapshotModal } from '@components/snapshots/SnapshotChanges.jsx';
+import useDeleteDetail from '@components/snapshots/useDeleteDetail.js';
+import { downloadName, saveObject } from '@utils/download.js';
+import { emptyKeyGate, formatKeyRef, isBinaryKey, isEmptyKey, keyId, objectKeyOf } from '@utils/keys.js';
+import { formatPageTitle } from '@utils/pageTitle.js';
+import { containerStateOf, containerTabPath, isSnapshotBusy, isSnapshotsUnavailable, noLiveReasonKey, snapshotErrorText } from '@utils/snapshots.js';
 import { MISSING_VALUE } from '../i18n/formatters.js';
 
 const POLL_MS = 2000;
@@ -48,7 +54,7 @@ export default function SnapshotDetailView() {
 
   const [snapshot, setSnapshot] = useState(null);
   const [error, setError] = useState(null);
-  const [containers, setContainers] = useState([]);
+  const [revision, setRevision] = useState(0);
 
   const [prefixDraft, setPrefixDraft] = useState('');
   const [prefix, setPrefix] = useState('');
@@ -61,6 +67,7 @@ export default function SnapshotDetailView() {
   const [selected, setSelected] = useState(() => new Set());
 
   const [viewing, setViewing] = useState(null);
+  const [compareOpen, setCompareOpen] = useState(false);
   const [rollbackOpen, setRollbackOpen] = useState(false);
   const [restore, setRestore] = useState(null);
   const [cloneOpen, setCloneOpen] = useState(false);
@@ -114,13 +121,17 @@ export default function SnapshotDetailView() {
     void loadObjects();
   }, [loadObjects]);
 
+  const known = useLiveContainers([container], revision)(container);
+  const containerState = containerStateOf(snapshot, known);
+  const isDeleted = containerState === 'deleted';
+  const noLiveKey = noLiveReasonKey(containerState);
+  const describeDelete = useDeleteDetail();
+
+  // The URL usually has the snapshot's ID, so its name comes with the record.
+  const snapshotName = snapshot?.Name;
   useEffect(() => {
-    if (!client) return;
-    client
-      .enumerateContainers({ pageSize: 100 })
-      .then((result) => setContainers(result.items))
-      .catch(() => setContainers([]));
-  }, [client]);
+    if (snapshotName) document.title = formatPageTitle(t('snapshots.pageTitle', { name: snapshotName, container }));
+  }, [snapshotName, container, t]);
 
   const resetPaging = () => {
     setTokens([null]);
@@ -133,6 +144,18 @@ export default function SnapshotDetailView() {
   const restorable = (item) => !item.IsDeleteMarker && !item.NoncurrentSinceUtc && !isBinaryKey(objectKeyOf(item)) && !isEmptyKey(objectKeyOf(item));
   const selectedKeys = items.filter((item) => selected.has(rowId(item))).map((item) => item.Key);
 
+  const objectLabel = (item) => formatKeyRef(objectKeyOf(item)).text;
+
+  const download = async (item) => {
+    const objectKey = objectKeyOf(item);
+    const url = client.snapshotObjectUrl(container, snapshot.Id, objectKey, item.NoncurrentSinceUtc ? item.VersionId : undefined);
+    try {
+      await saveObject(client, url, downloadName(objectKey, { isEnvelope: isStructured(item) }), item.SizeBytes);
+    } catch (caught) {
+      notify(t('objects.downloadFailed', { message: snapshotErrorText(t, caught) }), 'danger');
+    }
+  };
+
   const submitDelete = async () => {
     try {
       await client.deleteSnapshot(container, snapshot.Id);
@@ -140,7 +163,7 @@ export default function SnapshotDetailView() {
       setDeleteOpen(false);
       navigate(containerTabPath(container, 'snapshots'));
     } catch (caught) {
-      notify(caught.message, 'danger');
+      notify(snapshotErrorText(t, caught), 'danger');
     }
   };
 
@@ -196,13 +219,31 @@ export default function SnapshotDetailView() {
     <div className="page">
       <PageHeader
         breadcrumb={breadcrumb}
-        title={t('snapshots.snapshotTitle', { name: snapshot.Name })}
+        title={
+          <>
+            {t('snapshots.snapshotTitle', { name: snapshot.Name })}{' '}
+            {noLiveKey ? <Badge tone="warning">{t(isDeleted ? 'snapshots.deletedBadge' : 'snapshots.earlierBadge')}</Badge> : null}
+          </>
+        }
         subtitle={snapshot.Description || t('snapshots.snapshotSubtitle', { container })}
         actions={
           <>
-            <button type="button" className="button-secondary" onClick={() => void Promise.all([loadSnapshot(), loadObjects()])}>
+            <button type="button" className="button-secondary" onClick={() => {
+                setRevision((previous) => previous + 1);
+                void Promise.all([loadSnapshot(), loadObjects()]);
+              }}
+            >
               <RefreshIcon size={16} />
               {t('common.refresh')}
+            </button>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => setCompareOpen(true)}
+              disabled={!ready || Boolean(noLiveKey)}
+              aria-describedby={noLiveKey ? 'snapshot-no-live' : undefined}
+            >
+              {t('snapshots.compare')}
             </button>
             <button type="button" className="button-secondary" onClick={() => setCloneOpen(true)} disabled={!ready}>
               {t('snapshots.clone')}
@@ -210,13 +251,25 @@ export default function SnapshotDetailView() {
             <button type="button" className="button-secondary" onClick={() => setRestore({ keys: null })} disabled={!ready}>
               {t('backups.restore')}
             </button>
-            <button type="button" className="button-danger" onClick={() => setRollbackOpen(true)} disabled={!ready}>
+            <button
+              type="button"
+              className="button-danger"
+              onClick={() => setRollbackOpen(true)}
+              disabled={!ready || Boolean(noLiveKey)}
+              aria-describedby={noLiveKey ? 'snapshot-no-live' : undefined}
+            >
               {t('snapshots.rollback')}
             </button>
           </>
         }
       />
       <ContainerTabs container={container} />
+
+      {noLiveKey ? (
+        <div className="banner banner-warning" role="note" id="snapshot-no-live">
+          <span>{t(noLiveKey, { container })}</span>
+        </div>
+      ) : null}
 
       <Card
         title={t('snapshots.detailsTitle')}
@@ -382,8 +435,16 @@ export default function SnapshotDetailView() {
                   style: { width: '48px' },
                   render: (item) => (
                     <ActionMenu
+                      label={t('snapshots.actionsForObject', { name: objectLabel(item) })}
                       items={[
                         { key: 'view', label: t('common.view'), onClick: () => setViewing(item), disabled: item.IsDeleteMarker },
+                        {
+                          key: 'download',
+                          label: isStructured(item) ? t('viewer.downloadEnvelope') : t('objects.downloadPayload'),
+                          onClick: () => void download(item),
+                          disabled: item.IsDeleteMarker,
+                          ...emptyKeyGate(objectKeyOf(item), t),
+                        },
                         { key: 'restore', label: t('snapshots.restoreKey'), onClick: () => setRestore({ keys: [item.Key] }), disabled: !restorable(item) },
                       ]}
                     />
@@ -392,15 +453,16 @@ export default function SnapshotDetailView() {
               ]}
               items={items}
               loading={objectsLoading && !objects}
-              emptyMessage={prefix ? t('snapshots.objectsEmptyPrefix', { prefix }) : t('snapshots.objectsEmpty')}
+              emptyMessage={objectsError ? t('snapshots.objectsLoadFailed') : prefix ? t('snapshots.objectsEmptyPrefix', { prefix }) : t('snapshots.objectsEmpty')}
               rowId={rowId}
+              rowLabel={objectLabel}
               onRowClick={(item) => (item.IsDeleteMarker ? null : setViewing(item))}
               selectable
               selected={selected}
               onSelectedChange={(next) => setSelected(new Set([...next].filter((id) => items.some((item) => rowId(item) === id && restorable(item)))))}
             />
             <div className="table-pagination">
-              <span className="table-pagination-summary">{t('snapshots.objectsTotal', { count: objects?.totalCount ?? 0 })}</span>
+              <span className="table-pagination-summary">{objects ? t('snapshots.objectsTotal', { count: objects.totalCount }) : null}</span>
               <div className="table-pagination-controls">
                 <button
                   type="button"
@@ -437,11 +499,12 @@ export default function SnapshotDetailView() {
         onClose={() => setViewing(null)}
         onRestore={restorable(viewing ?? {}) && viewing ? () => setRestore({ keys: [viewing.Key] }) : null}
       />
+      <CompareSnapshotModal snapshot={compareOpen ? snapshot : null} container={container} onClose={() => setCompareOpen(false)} />
       <RollbackModal snapshot={rollbackOpen ? snapshot : null} container={container} onClose={() => setRollbackOpen(false)} />
       <RestoreSnapshotModal
         snapshot={restore ? snapshot : null}
         container={container}
-        containers={containers}
+        isDeleted={isDeleted}
         initialKeys={restore?.keys ?? null}
         onClose={() => setRestore(null)}
       />
@@ -451,13 +514,18 @@ export default function SnapshotDetailView() {
         danger
         title={t('snapshots.deleteTitle')}
         message={t('snapshots.deleteConfirm', { name: snapshot.Name, container })}
-        detail={t('snapshots.deleteDetail')}
+        detail={describeDelete([snapshot])}
         confirmLabel={t('common.delete')}
         onConfirm={submitDelete}
         onCancel={() => setDeleteOpen(false)}
       />
     </div>
   );
+}
+
+/** Whether an object is a hash, list, or other structured value, which is downloaded as JSON. */
+function isStructured(item) {
+  return Boolean(item.ValueType) && item.ValueType !== 'String';
 }
 
 const OBJECT_TABS = ['value', 'details'];
@@ -482,7 +550,7 @@ function SnapshotObjectModal({ record, container, snapshot, onClose, onRestore }
   }, [identity, emptyKey]);
 
   if (!record) return null;
-  const structured = record.ValueType && record.ValueType !== 'String';
+  const structured = isStructured(record);
   const activeTab = emptyKey ? 'details' : tab;
 
   return (
@@ -500,10 +568,7 @@ function SnapshotObjectModal({ record, container, snapshot, onClose, onRestore }
             </button>
           ) : null}
           {emptyKey ? null : (
-            <a className="button-secondary" href={client.snapshotObjectUrl(container, snapshot.Id, objectKey, versionId)} target="_blank" rel="noreferrer">
-              <DownloadIcon size={16} />
-              {structured ? t('viewer.downloadEnvelope') : t('objects.downloadPayload')}
-            </a>
+            <DownloadLink url={client.snapshotObjectUrl(container, snapshot.Id, objectKey, versionId)} objectKey={objectKey} sizeBytes={record.SizeBytes} isEnvelope={structured} />
           )}
         </>
       }

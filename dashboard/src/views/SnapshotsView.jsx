@@ -5,21 +5,24 @@
  * and cloned; here it can be taken and deleted.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
+import useLiveContainers from '@hooks/useLiveContainers.js';
 import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
 import { ErrorBanner } from '@components/EmptyState.jsx';
 import DataTable from '@components/DataTable.jsx';
+import ContainerNameInput from '@components/ContainerNameInput.jsx';
 import ActionMenu from '@components/ActionMenu.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import { PlusIcon, RefreshIcon } from '@components/Icons.jsx';
 import { CreateSnapshotModal, SnapshotsUnavailable } from '@components/snapshots/SnapshotDialogs.jsx';
+import useDeleteDetail from '@components/snapshots/useDeleteDetail.js';
 import useSnapshotColumns from '@components/snapshots/useSnapshotColumns.jsx';
-import { SNAPSHOT_KINDS, isSnapshotBusy, isSnapshotsUnavailable, snapshotPath } from '@utils/snapshots.js';
+import { SNAPSHOT_KINDS, containerStateOf, isSnapshotBusy, isSnapshotsUnavailable, snapshotErrorText, snapshotPath } from '@utils/snapshots.js';
 
 const BUSY_POLL_MS = 2000;
 
@@ -29,6 +32,7 @@ export default function SnapshotsView() {
   const { client, notify, mayDelete } = useApp();
   const formatters = useFormatters();
 
+  const [containerDraft, setContainerDraft] = useState('');
   const [containerFilter, setContainerFilter] = useState('');
   const [kind, setKind] = useState('');
   const [pageSize, setPageSize] = useState(25);
@@ -36,7 +40,7 @@ export default function SnapshotsView() {
   const [page, setPage] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [containers, setContainers] = useState([]);
+  const [revision, setRevision] = useState(0);
   const [stats, setStats] = useState(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -68,14 +72,6 @@ export default function SnapshotsView() {
     void load();
   }, [load]);
 
-  useEffect(() => {
-    if (!client) return;
-    client
-      .enumerateContainers({ pageSize: 100 })
-      .then((result) => setContainers(result.items))
-      .catch(() => setContainers([]));
-  }, [client]);
-
   const busy = (page?.items ?? []).some(isSnapshotBusy);
   useEffect(() => {
     if (!busy) return undefined;
@@ -85,7 +81,17 @@ export default function SnapshotsView() {
 
   const resetPaging = () => setTokens([null]);
   const open = (item) => navigate(snapshotPath(item.ContainerName, item.Id));
-  const columns = useSnapshotColumns({ linkTo: (item) => snapshotPath(item.ContainerName, item.Id) });
+  const items = useMemo(() => page?.items ?? [], [page]);
+  const known = useLiveContainers(items.map((item) => item.ContainerName), revision);
+  const columns = useSnapshotColumns({
+    linkTo: (item) => snapshotPath(item.ContainerName, item.Id),
+    stateOf: (item) => containerStateOf(item, known(item.ContainerName)),
+  });
+  const describeDelete = useDeleteDetail();
+  const refresh = () => {
+    setRevision((previous) => previous + 1);
+    void load();
+  };
 
   const submitDelete = async () => {
     try {
@@ -94,7 +100,7 @@ export default function SnapshotsView() {
       setDeleteTarget(null);
       await load();
     } catch (caught) {
-      notify(caught.message, 'danger');
+      notify(snapshotErrorText(t, caught), 'danger');
     }
   };
 
@@ -116,7 +122,7 @@ export default function SnapshotsView() {
         subtitle={t('snapshots.subtitle')}
         actions={
           <>
-            <button type="button" className="button-secondary" onClick={() => void load()} disabled={loading}>
+            <button type="button" className="button-secondary" onClick={refresh} disabled={loading}>
               <RefreshIcon size={16} />
               {t('common.refresh')}
             </button>
@@ -156,21 +162,18 @@ export default function SnapshotsView() {
           <div className="inline-filters">
             <label htmlFor="snapshots-filter-container">
               <span>{t('search.container')}</span>
-              <select
+              <ContainerNameInput
                 id="snapshots-filter-container"
-                value={containerFilter}
-                onChange={(event) => {
-                  setContainerFilter(event.target.value);
+                aria-label={t('search.container')}
+                placeholder={t('backups.allScopes')}
+                value={containerDraft}
+                onChange={setContainerDraft}
+                onCommit={(name) => {
+                  if (name === containerFilter) return;
+                  setContainerFilter(name);
                   resetPaging();
                 }}
-              >
-                <option value="">{t('backups.allScopes')}</option>
-                {containers.map((entry) => (
-                  <option key={entry.Id} value={entry.Name}>
-                    {entry.Name}
-                  </option>
-                ))}
-              </select>
+              />
             </label>
             <label htmlFor="snapshots-filter-kind">
               <span>{t('snapshots.kindLabel')}</span>
@@ -220,6 +223,7 @@ export default function SnapshotsView() {
               style: { width: '48px' },
               render: (item) => (
                 <ActionMenu
+                  label={t('snapshots.actionsFor', { name: item.Name || item.Id })}
                   items={[
                     { key: 'view', label: t('common.view'), onClick: () => open(item) },
                     { key: 'delete', label: t('common.delete'), variant: 'danger', onClick: () => setDeleteTarget(item), disabled: item.State === 'Deleting' },
@@ -228,9 +232,9 @@ export default function SnapshotsView() {
               ),
             },
           ]}
-          items={page?.items ?? []}
+          items={items}
           loading={loading && !page}
-          emptyMessage={containerFilter || kind ? t('snapshots.emptyKind') : t('snapshots.emptyAll')}
+          emptyMessage={error ? t('snapshots.loadFailed') : containerFilter || kind ? t('snapshots.emptyKind') : t('snapshots.emptyAll')}
           rowId={(item) => item.Id}
           onRowClick={open}
           selectionKey={`${currentToken ?? ''}|${containerFilter}|${kind}|${pageSize}`}
@@ -239,12 +243,12 @@ export default function SnapshotsView() {
             deleteOne: (item) => client.deleteSnapshotById(item.Id),
             rowLabel: (item) => `${item.ContainerName}/${item.Name}`,
             disabledReason: (item) => (item.State === 'Deleting' ? t('snapshots.bulkDeleting') : null),
-            confirmDetail: () => t('snapshots.deleteDetail'),
+            confirmDetail: describeDelete,
             onDone: () => load(),
           }}
         />
         <div className="table-pagination">
-          <span className="table-pagination-summary">{t('snapshots.total', { count: page?.totalCount ?? 0 })}</span>
+          <span className="table-pagination-summary">{page ? t('snapshots.total', { count: page.totalCount }) : null}</span>
           <div className="table-pagination-controls">
             <button type="button" className="button-secondary" disabled={loading || tokens.length <= 1} onClick={() => setTokens((previous) => previous.slice(0, -1))}>
               {t('query.previous')}
@@ -263,7 +267,6 @@ export default function SnapshotsView() {
 
       <CreateSnapshotModal
         open={createOpen}
-        containers={containers}
         onClose={() => setCreateOpen(false)}
         onCreated={async () => {
           resetPaging();
@@ -276,7 +279,7 @@ export default function SnapshotsView() {
         danger
         title={t('snapshots.deleteTitle')}
         message={deleteTarget ? t('snapshots.deleteConfirm', { name: deleteTarget.Name, container: deleteTarget.ContainerName }) : ''}
-        detail={t('snapshots.deleteDetail')}
+        detail={deleteTarget ? describeDelete([deleteTarget]) : null}
         confirmLabel={t('common.delete')}
         onConfirm={submitDelete}
         onCancel={() => setDeleteTarget(null)}
