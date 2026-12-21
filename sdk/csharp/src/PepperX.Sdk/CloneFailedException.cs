@@ -65,7 +65,7 @@ namespace PepperX.Sdk
         {
             if (clone == null) throw new ArgumentNullException(nameof(clone));
             return "The copy into clone '" + clone.ContainerName + "' failed"
-                + (String.IsNullOrEmpty(clone.Error) ? "" : ": " + clone.Error)
+                + (String.IsNullOrEmpty(clone.Error) ? "" : ": " + clone.Error!.TrimEnd('.'))
                 + ". The container holds a partial copy; delete it and clone again.";
         }
 

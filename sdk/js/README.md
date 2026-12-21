@@ -833,7 +833,8 @@ client; MCP tools carry the same fields (see `docs/MCP_API.md`).
 Subscribe a connection to object changes and receive them as listener callbacks. Event types are
 `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified` (a command
 changed a structured value in place; `event.command` names it, for example `hset`, and
-`event.valueType` and `event.version` describe the result). Every filter field is optional, including
+`event.valueType` and `event.version` describe the result), and for a container's snapshots and clones
+`SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed`. Every filter field is optional, including
 `valueTypes`, which limits events to keys of the listed value types.
 
 ```ts

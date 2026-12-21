@@ -37,6 +37,8 @@ snapshot or of a container now. A container can be rolled back to a snapshot, or
 - **WebSocket operations and MCP tools** for all of it except rollback and changing schedules, which are REST only: `SnapshotCreate`, `List`,
   `Read`, `Delete`, `Restore`, `Space`, `ObjectList`, `ObjectRead`, `ScheduleList`, and `ScheduleRead`, `CloneCreate`, `CloneRead`, and
   `ContainerLineage`, and the `pepperx_snapshot_*`, `pepperx_clone_*`, and `pepperx_container_lineage` tools (50 tools in all).
+- **Misspelled members are refused.** The snapshot, clone, and schedule requests answer `400` for a member they do not know, with the names
+  there are, over REST, WebSockets, and MCP.
 - **Events** `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed`, with `SnapshotId`.
 - **Error codes** `SnapshotNotFound`, `SnapshotNotReady`, `SnapshotLimitReached`, `SnapshotsDisabled`, `CloneFailed`, `CaptureTimeout` (`503`
   with `Retry-After`: writers did not pause in time), and `ClusterUpgradeRequired` (`409`: a live node runs an older version).

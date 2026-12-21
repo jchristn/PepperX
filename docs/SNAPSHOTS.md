@@ -101,7 +101,6 @@ The answer is `201` once the snapshot is `Ready`:
   "ContainerId": "ctr_mz1m1a1b_Re1Po2Rt3Ss",
   "ContainerName": "reports",
   "Name": "before-migration",
-  "Description": null,
   "State": "Ready",
   "Kind": "Manual",
   "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
@@ -111,15 +110,14 @@ The answer is `201` once the snapshot is `Ready`:
   "ObjectCount": 2,
   "VersionCount": 0,
   "TotalBytes": 10,
-  "ExclusiveBytes": null,
-  "ExclusiveBytesUtc": null,
-  "ScheduleId": null,
   "CaptureStallMs": 1.4,
-  "Error": null,
   "CreatedUtc": "2026-12-20T10:00:00.100000Z",
   "LastUpdateUtc": "2026-12-20T10:00:00.141000Z"
 }
 ```
+
+A field without a value is left out: `Description`, `ExclusiveBytes` (until maintenance has worked it out), `ScheduleId`, and
+`Error`.
 
 **3. Change the live container.**
 
@@ -585,7 +583,8 @@ The settings live in the `Snapshots` section of the settings file. (The statisti
 snapshot statistics are in `ContainerSnapshots`.) The environment variables use the plural section name,
 `PEPPERX_SNAPSHOTS_`, as `PEPPERX_NOTIFICATIONS_` does. Each can be changed on a running
 controller through `PUT /v1.0/admin/settings` ([REST_API.md](REST_API.md#put-v10adminsettings)) and overridden with an
-environment variable; a value outside its range is clamped to it.
+environment variable; there and in the settings file a value outside its range is clamped to it, while `PUT /v1.0/admin/settings` refuses it
+with `400`.
 
 | Setting | Default | Range | `PUT /v1.0/admin/settings` field | Environment variable |
 |---|---|---|---|---|
@@ -640,7 +639,7 @@ Snapshots and clones work in Memory mode, with these differences.
   payload; every structured value, sketches and vector sets included, is deep-copied into the snapshot file format.
   Writers to the container wait for the whole capture, not only a fence. The capture waits at most
   `Snapshots.MaxCaptureStallMs` to enter the gate (a running script can hold it) and is not retried: if it does not
-  get in, the request answers `409 Conflict`. `Snapshots.CaptureAttempts` does not apply.
+  get in, the request answers `503 CaptureTimeout`; try again. `Snapshots.CaptureAttempts` does not apply.
 - **Copies count against `Storage.Memory.MaxMemoryBytes`,** shared string payloads included, all at once. A snapshot
   that does not fit fails with `507 InsufficientStorage`, and nothing is evicted to make room. Deleting a snapshot gives
   its bytes back. `snapshot-space` reports every byte as `SnapshotExclusiveBytes`, and `ExclusiveBytes` in the

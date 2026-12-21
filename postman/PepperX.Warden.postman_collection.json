@@ -344,11 +344,6 @@
       "value": ""
     },
     {
-      "key": "snapshotsSupported",
-      "value": "",
-      "description": "'true' or 'false': whether the node behind Warden keeps snapshots (a Memory-mode node answers 409 NotSupportedInMode); set by the first Snapshots request."
-    },
-    {
       "key": "snapshotId",
       "value": "",
       "description": "The snapshot taken in Snapshots."
@@ -5421,19 +5416,7 @@
     {
       "id": "43d61072-059a-5138-9722-f9ad2ccf389e",
       "name": "Snapshots",
-      "description": "Snapshots and clones through Warden's REST data port, on the container the Containers folder made, as the tenant administrator: the tenant-wide list, take, list with paging and a kind filter, read, the objects and an object's payload and record, space, rollback with a safety snapshot, restore into a new container, clone a snapshot and the container now, the clone record and lineage, a schedule's create, list, read, and delete, the tenant-wide list narrowed to containers and paged, read and delete by ID, and a deleted container's snapshot (still listed by its old name, not rolled back). Permissions are on resource type `Snapshot` (docs/WARDEN.md, Snapshots and clones). A Memory-mode node answers the first request `409 NotSupportedInMode` and the rest of the folder is skipped.",
-      "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "// The first request asks whether the node keeps snapshots; on a Memory-mode node the rest are skipped.",
-              "if (pm.info.requestName !== \"List the tenant's snapshots\" && pm.collectionVariables.get('snapshotsSupported') === 'false') { pm.execution.skipRequest(); }"
-            ]
-          }
-        }
-      ],
+      "description": "Snapshots and clones through Warden's REST data port, on the container the Containers folder made, as the tenant administrator: the tenant-wide list, take, list with paging and a kind filter, read, the objects and an object's payload and record, space, rollback with a safety snapshot, restore into a new container, clone a snapshot and the container now, the clone record and lineage, a schedule's create, list, read, and delete, the tenant-wide list narrowed to containers and paged, read and delete by ID, and a deleted container's snapshot (still listed by its old name, not rolled back). Permissions are on resource type `Snapshot` (docs/WARDEN.md, Snapshots and clones). It works in both modes.",
       "item": [
         {
           "id": "dc8e155f-be1b-5ae7-a777-b08cae2363c8",
@@ -5457,7 +5440,7 @@
                 }
               ]
             },
-            "description": "Every snapshot of the tenant's containers that the caller may read (`Snapshot:Read`), including containers deleted since, newest first. Snapshots live in a Durable node's PostgreSQL database: a Memory-mode node answers `409 NotSupportedInMode`, recorded in `snapshotsSupported`, and the rest of the folder is skipped.",
+            "description": "Every snapshot of the tenant's containers that the caller may read (`Snapshot:Read`), including containers deleted since, newest first.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -5476,10 +5459,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is one of [200, 409]\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 409]); });",
-                  "pm.collectionVariables.set('snapshotsSupported', pm.response.code === 200 ? 'true' : 'false');",
-                  "if (pm.response.code === 409) { pm.test('Refusal is NotSupportedInMode', function () { pm.expect(pm.response.json().Error).to.eql('NotSupportedInMode'); }); }",
-                  "if (pm.response.code === 200) { pm.test('Objects is an array', function () { pm.expect(pm.response.json().Objects).to.be.an('array'); }); }"
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('Objects is an array', function () { pm.expect(pm.response.json().Objects).to.be.an('array'); });"
                 ]
               }
             }

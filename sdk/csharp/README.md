@@ -369,8 +369,9 @@ await using (PepperXWebsocketClient client = new PepperXWebsocketClient("ws://12
 }
 ```
 
-Event types are `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, and `Expired`. A few
-things to know:
+Event types are `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified` for
+objects, and `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed` for a
+container's snapshots and clones. A few things to know:
 
 - Delivery is at-most-once with no replay, and events fan out across every controller in the cluster.
 - `SubscribeAsync` returns before the subscription's first notification arrives.

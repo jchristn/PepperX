@@ -1,6 +1,7 @@
 namespace PepperX.Core.Requests
 {
     using System.Collections.Generic;
+    using System.Text.Json.Serialization;
 
     /// <summary>
     /// Copy selected keys from a snapshot into the live container or another container. Name the keys with
@@ -8,6 +9,7 @@ namespace PepperX.Core.Requests
     /// object; a request with none of them is refused (400). To make a container match a snapshot, keys it does not hold
     /// deleted, roll back instead.
     /// </summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class SnapshotRestoreRequest
     {
         #region Public-Members

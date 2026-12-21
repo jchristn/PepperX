@@ -1,8 +1,11 @@
 namespace PepperX.Core.Requests
 {
+    using System.Text.Json.Serialization;
+
     /// <summary>
     /// Create or replace a snapshot schedule. See <see cref="PepperX.Core.Models.SnapshotSchedule"/> for the fields.
     /// </summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class SnapshotScheduleRequest
     {
         #region Public-Members

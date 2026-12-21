@@ -746,6 +746,52 @@ namespace Test.Shared.Suites
                 foreach (string key in new string[] { "k05", "k25", "k26" }) Check.Equal("old", await SnapshotTextAsync(rig, c.Name, row.Id, key, ct), key + " as it was at the instant");
             });
 
+            yield return Fresh("T-SNP-48", "A snapshot deleted while it is taken says so, and a failed clone or rollback leaves no snapshot behind", async (rig, ct) =>
+            {
+                rig.Stack.Settings.Snapshots.MaxCaptureStallMs = 10000;
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                await WriteAsync(rig, c.Name, "k", "v", ct);
+                await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "good" }, ct);
+                Task<Snapshot> capture;
+                await using (NpgsqlConnection hold = await DurableTestHelper.Pg(rig.Stack.Db).DataSource.OpenConnectionAsync(ct))
+                await using (NpgsqlTransaction tx = await hold.BeginTransactionAsync(ct))
+                {
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT pg_advisory_xact_lock_shared(1349084998, hashtext(@i))", hold, tx))
+                    {
+                        cmd.Parameters.AddWithValue("i", c.Id);
+                        await cmd.ExecuteNonQueryAsync(ct);
+                    }
+                    capture = rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "going" }, ct);
+                    await Task.Delay(500, ct);
+                    await rig.Snapshots.DeleteAsync(c.Name, "going", ct);
+                    await tx.RollbackAsync(ct);
+                }
+                PepperXException ex = await FailureOfAsync(() => capture);
+                Check.Equal("Snapshot 'going' was deleted while it was being taken; take another.", ex.Message, "plain words");
+                Check.Equal(409, ex.StatusCode, "409");
+
+                rig.Stack.Settings.Snapshots.MaxCaptureStallMs = 50;
+                rig.Stack.Settings.Snapshots.CaptureAttempts = 1;
+                await using (NpgsqlConnection hold = await DurableTestHelper.Pg(rig.Stack.Db).DataSource.OpenConnectionAsync(ct))
+                await using (NpgsqlTransaction tx = await hold.BeginTransactionAsync(ct))
+                {
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT pg_advisory_xact_lock_shared(1349084998, hashtext(@i))", hold, tx))
+                    {
+                        cmd.Parameters.AddWithValue("i", c.Id);
+                        await cmd.ExecuteNonQueryAsync(ct);
+                    }
+                    PepperXException clone = await FailureOfAsync(() => rig.Snapshots.CloneAsync(c.Name, null, new CloneCreateRequest { Name = DbTest.NewContainerName() }, ct));
+                    Check.Equal(ApiErrorEnum.CaptureTimeout, clone.ErrorType, "the clone's snapshot timed out");
+                    PepperXException rollback = await FailureOfAsync(() => rig.Snapshots.RollbackAsync(c.Name, "good", null, ct));
+                    Check.Equal(ApiErrorEnum.CaptureTimeout, rollback.ErrorType, "the safety snapshot timed out");
+                    PepperXException manual = await FailureOfAsync(() => rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "mine" }, ct));
+                    Check.Equal(ApiErrorEnum.CaptureTimeout, manual.ErrorType, "a manual one timed out");
+                    await tx.RollbackAsync(ct);
+                }
+                EnumerationResult<Snapshot> left = await rig.Snapshots.ListAsync(c.Name, new SnapshotListRequest(), null, ct);
+                Check.Equal("good,mine", String.Join(",", left.Objects.Select(s => s.Name).OrderBy(n => n, StringComparer.Ordinal)), "only what was asked for by name is kept");
+            });
+
             yield return Shared("T-SNP-46", "Giving up a stale capture leaves a snapshot that became ready alone", async (rig, ct) =>
             {
                 ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
@@ -971,6 +1017,7 @@ namespace Test.Shared.Suites
                     try { await s3.PutObjectAsync(new PutObjectRequest { BucketName = name, Key = "a/one", ContentBody = "no" }, ct); }
                     catch (AmazonS3Exception ex) { refused = ex; }
                     Check.True(refused != null && (int)refused.StatusCode == 405, "a write naming a snapshot is 405");
+                    Check.True(refused!.Message.Contains("Snapshot 's3view' is read-only", StringComparison.Ordinal) && refused.Message.Contains("x-pepperx-snapshot", StringComparison.Ordinal), "and says why: " + refused.Message);
                     AmazonS3Exception? missing = null;
                     try { using (GetObjectResponse _ = await s3.GetObjectAsync(new GetObjectRequest { BucketName = name, Key = "a/three" }, ct)) { } }
                     catch (AmazonS3Exception ex) { missing = ex; }
@@ -1409,6 +1456,33 @@ namespace Test.Shared.Suites
                 Check.True(noKeyBody.Contains("Snapshot 'held' of container '" + name + "' does not hold key 'absent' (or it has expired).", StringComparison.Ordinal), "names the snapshot, not the live container: " + noKeyBody);
                 HttpResponseMessage noSelector = await client.PostAsync("/v1.0/containers/" + name + "/snapshots/held/restore", Json("{}"), ct);
                 Check.Equal(HttpStatusCode.BadRequest, noSelector.StatusCode, "a restore needs a selector");
+                HttpResponseMessage typo = await client.PostAsync("/v1.0/containers/" + name + "/snapshots/held/restore", Json("{\"All\":true,\"TargetContianer\":\"other\"}"), ct);
+                string typoBody = await typo.Content.ReadAsStringAsync(ct);
+                Check.True(typo.StatusCode == HttpStatusCode.BadRequest && typoBody.Contains("TargetContianer: unknown member; use ", StringComparison.Ordinal), "a misspelled member is refused: " + typoBody);
+                foreach (string misspelled in new string[] { "/snapshots", "/snapshots/held/rollback", "/snapshots/held/clone", "/clone" })
+                    Check.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/v1.0/containers/" + name + misspelled, Json("{\"DryRun\":true}"), ct)).StatusCode, "unknown member on " + misspelled);
+                Check.Equal(HttpStatusCode.BadRequest, (await client.PutAsync("/v1.0/containers/" + name + "/snapshot-schedules/n", Json("{\"Cron\":\"@daily\",\"KeepDialy\":7}"), ct)).StatusCode, "unknown member of a schedule");
+                Check.Equal(HttpStatusCode.BadRequest, (await client.PutAsync("/v1.0/containers/" + name + "/snapshot-schedules/n", Json("{\"Cron\":\"0 0 31 2 *\"}"), ct)).StatusCode, "a schedule that never runs");
+                HttpResponseMessage badTime = await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"ExpiresUtc\":\"soon\"}"), ct);
+                Check.True((await badTime.Content.ReadAsStringAsync(ct)).Contains("ExpiresUtc must be a time in ISO 8601", StringComparison.Ordinal), "a bad time is named");
+
+                await client.PutAsync("/v1.0/containers/" + name + "/object?key=r", new StringContent("0123456789"), ct);
+                await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"ranged\"}"), ct);
+                foreach (string range in new string[] { "bytes=2-4", "bytes=7-", "bytes=0-99", "bytes=10-12" })
+                {
+                    HttpRequestMessage part = new HttpRequestMessage(HttpMethod.Get, "/v1.0/containers/" + name + "/snapshots/ranged/object?key=r");
+                    part.Headers.TryAddWithoutValidation("Range", range);
+                    HttpResponseMessage got = await client.SendAsync(part, ct);
+                    string shown = (int)got.StatusCode + " " + got.Content.Headers.ContentRange + " " + await got.Content.ReadAsStringAsync(ct);
+                    string expected = range switch
+                    {
+                        "bytes=2-4" => "206 bytes 2-4/10 234",
+                        "bytes=7-" => "206 bytes 7-9/10 789",
+                        "bytes=0-99" => "206 bytes 0-9/10 0123456789",
+                        _ => "416 bytes */10 "
+                    };
+                    Check.Equal(expected, shown, range);
+                }
                 string badClone = "Bad_Name";
                 Check.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/v1.0/containers/" + name + "/clone", Json("{\"Name\":\"" + badClone + "\"}"), ct)).StatusCode, "an invalid clone name");
                 JsonNode implicitList = JsonNode.Parse(await client.GetStringAsync("/v1.0/containers/" + name + "/snapshots?kind=Implicit", ct))!;

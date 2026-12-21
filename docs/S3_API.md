@@ -1538,7 +1538,8 @@ curl -H 'x-pepperx-snapshot: before-migration' 'http://127.0.0.1:8001/reports?li
 - Each of these responses carries `x-pepperx-snapshot` with the snapshot's identifier.
 - Snapshot reads return the object's user metadata, content headers, and (when asked for, on a whole read) its
   stored checksum, as live reads do.
-- `HeadBucket` that names a snapshot is `200` when the bucket has that snapshot ready and `404` otherwise. Every
+- `HeadBucket` that names a snapshot is `200` when the bucket has that snapshot ready, `403` when it is not ready, and `404` when
+  there is none. Every
   other operation that names a snapshot is `405 MethodNotAllowed`: a snapshot is read-only. `partNumber` with a
   snapshot is `400 InvalidArgument`.
 - An unknown snapshot is `404 NoSuchKey` and a snapshot that is not ready is `403 InvalidObjectState`, each with

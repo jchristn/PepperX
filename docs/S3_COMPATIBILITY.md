@@ -245,12 +245,28 @@ def add_snapshot(request, **kwargs):
 s3.meta.events.register("before-sign.s3.*", add_snapshot)
 ```
 
+```js
+// AWS SDK for JavaScript v3: a client for reading the snapshot. Keep another one for writing.
+s3.middlewareStack.add((next) => (args) => {
+  args.request.headers["x-pepperx-snapshot"] = "nightly-20261219-020000";
+  return next(args);
+}, { step: "build", name: "pepperxSnapshot" });
+```
+
+```csharp
+// AWSSDK.S3
+client.BeforeRequestEvent += (sender, e) =>
+{
+    if (e is WebServiceRequestEventArgs request) request.Headers["x-pepperx-snapshot"] = "nightly-20261219-020000";
+};
+```
+
 | Operation | With a snapshot |
 |---|---|
 | `GetObject` | Reads the object as the snapshot holds it: whole or with `Range`, a structured value as its envelope, with the conditional read headers and the `response-*` overrides. `versionId` reads a version the snapshot holds |
 | `HeadObject` | The same, without the body |
 | `ListObjects`, `ListObjectsV2` | Lists the snapshot's current, unexpired objects, with `prefix`, `delimiter`, paging, and `encoding-type` as for live objects |
-| `HeadBucket` | `200` with `x-pepperx-snapshot` when the bucket has the snapshot and it is ready, otherwise `404` |
+| `HeadBucket` | `200` with `x-pepperx-snapshot` when the bucket has the snapshot and it is ready, `403` when it is not ready, `404` when there is none |
 | Any other operation (`PutObject`, `DeleteObject`, `CopyObject`, `ListObjectVersions`, the tagging and multipart operations, `ListBuckets`, and the rest) | `405 MethodNotAllowed`: a snapshot is read-only. Nothing runs |
 
 | Error | When |

@@ -119,10 +119,10 @@ flowchart TB
         node["node: PepperX in Memory mode<br/>all metadata, payloads, and snapshots in process memory"]
         dash["dashboard :80"]
         subgraph tel["telemetry profile"]
-            otel["otel-collector"]
-            prom["prometheus :9090<br/>volume prometheus-data"]
-            tempo["tempo :3200<br/>volume tempo-data"]
-            loki["loki :3100<br/>volume loki-data"]
+            otel["otel-collector<br/>published 4327, 4328"]
+            prom["prometheus :9090<br/>volume prometheus-data<br/>published 9091"]
+            tempo["tempo :3200<br/>volume tempo-data<br/>published 3201"]
+            loki["loki :3100<br/>volume loki-data<br/>published 3101"]
             graf["grafana :3000<br/>volume grafana-data"]
         end
     end
@@ -159,15 +159,29 @@ flowchart TB
         end
         pg[("postgres :5432<br/>volume postgres-data")]
         dash["dashboard :80"]
+        subgraph tel["telemetry profile"]
+            otel["otel-collector"]
+            prom["prometheus :9090<br/>volume prometheus-data"]
+            tempo["tempo :3200<br/>volume tempo-data"]
+            loki["loki :3100<br/>volume loki-data"]
+            graf["grafana :3000<br/>volume grafana-data"]
+        end
     end
     clients -->|"8200 REST, 8201 S3, 8202 WebSockets,<br/>8203 MCP HTTP, 8204 MCP TCP, 6382 RESP"| ctl
     browser -->|3020| dash
     browser -->|8200| ctl
+    browser -->|3021| graf
     ctl --> pg
+    ctl -.->|OTLP 4317| otel
+    otel -.->|push| tempo
+    otel -.->|push| loki
+    prom -.->|scrape 8889| otel
+    graf -.-> prom
+    graf -.-> tempo
+    graf -.-> loki
 ```
 
-The telemetry profile runs the same five services as in the Memory stack, each with its volume, and the controller sends to them in the same
-way. It is left out of the diagram. Only Grafana has a published port, 3021. Nothing has to be copied to grow from here to the next shape
+Of the telemetry services only Grafana has a published port, 3021. Nothing has to be copied to grow from here to the next shape
 ([STORAGE.md](STORAGE.md#from-one-node-to-separate-storage-nodes)).
 
 <a id="durable"></a>
@@ -258,10 +272,14 @@ flowchart TB
         eui["edge-ui :80"]
         subgraph tel["telemetry profile"]
             otel["otel-collector"]
-            prom["prometheus :9090<br/>volume prometheus-data"]
-            tempo["tempo :3200<br/>volume tempo-data"]
+            prom["prometheus :9090<br/>volume prometheus-data<br/>published on 127.0.0.1:9090"]
+            tempo["tempo :3200<br/>volume tempo-data<br/>published on 127.0.0.1:3200"]
             loki["loki :3100<br/>volume loki-data"]
             graf["grafana :3000<br/>volume grafana-data"]
+        end
+        subgraph bench["bench profile, off by default"]
+            bsb["bench-switchboard"]
+            bh["bench-harness<br/>volumes bench-nuget, bench-build"]
         end
     end
     clients -->|"8000 to 8004 and 6379 data plane,<br/>9000 Warden management, 9001 edge management,<br/>3000 to 3002 web"| edge

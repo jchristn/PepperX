@@ -553,7 +553,13 @@ namespace PepperX.Server.Api.Rest
                     return await ObjectRoutes.SendEnvelopeAsync(request, value, rangeOffset, rangeCount, record.CreatedUtc, conditions).ConfigureAwait(false);
                 }
 
-                await using (ObjectReadHandle handle = await _Snapshots.OpenStringAsync(record, request.CancellationToken).ConfigureAwait(false))
+                if (rangeOffset.HasValue)
+                {
+                    long left = Math.Max(0, record.SizeBytes - rangeOffset.Value);
+                    rangeCount = Math.Min(rangeCount ?? left, left);
+                }
+                bool isPastEnd = rangeCount == 0;
+                await using (ObjectReadHandle handle = await _Snapshots.OpenStringAsync(record, isPastEnd ? null : rangeOffset, isPastEnd ? null : rangeCount, request.CancellationToken).ConfigureAwait(false))
                 {
                     string etag = RestConditionalRead.Etag(record.Etag, record.Md5, record.Sha256);
                     if (RestConditionalRead.NotModified(conditions, etag, record.CreatedUtc))
@@ -569,7 +575,15 @@ namespace PepperX.Server.Api.Rest
                     if (!String.IsNullOrEmpty(record.Md5)) response.Headers.Add(Constants.Md5Header, record.Md5);
                     if (record.ExpiresUtc.HasValue) response.Headers.Add(Constants.ExpiresUtcHeader, RouteHelpers.FormatExpiry(record.ExpiresUtc.Value));
                     ObjectAttributeFields.AddHeaders(response, record.Attributes);
-                    response.StatusCode = 200;
+                    if (isPastEnd)
+                    {
+                        response.StatusCode = 416;
+                        response.Headers.Add("Content-Range", "bytes */" + record.SizeBytes);
+                        await response.Send(request.CancellationToken).ConfigureAwait(false);
+                        return null!;
+                    }
+                    response.StatusCode = rangeOffset.HasValue ? 206 : 200;
+                    if (rangeOffset.HasValue) response.Headers.Add("Content-Range", "bytes " + rangeOffset.Value + "-" + (rangeOffset.Value + rangeCount!.Value - 1) + "/" + record.SizeBytes);
                     await response.Send(handle.Payload.Length, handle.Payload, request.CancellationToken).ConfigureAwait(false);
                     return null!;
                 }

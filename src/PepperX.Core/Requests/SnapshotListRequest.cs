@@ -2,10 +2,12 @@ namespace PepperX.Core.Requests
 {
     using System.Collections.Generic;
     using PepperX.Core.Enums;
+    using System.Text.Json.Serialization;
 
     /// <summary>
     /// List a container's snapshots, newest first (the JSON body of <c>POST .../snapshots/enumerate</c>).
     /// </summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class SnapshotListRequest
     {
         #region Public-Members

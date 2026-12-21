@@ -197,7 +197,7 @@ class CloneFailedError(PepperXError):
         """The error for a clone record read in state ``FAILED``."""
         message = (
             f"The copy into clone '{clone.container_name}' failed"
-            + (f": {clone.error}" if clone.error else "")
+            + (f": {clone.error.rstrip('.')}" if clone.error else "")
             + ". The container holds a partial copy; delete it and clone again."
         )
         return CloneFailedError(ApiError.CLONE_FAILED, 409, message, None, clone)

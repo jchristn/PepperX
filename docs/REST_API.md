@@ -1840,9 +1840,7 @@ with that name, and `containers` takes names, comma-separated, at most 1000 (mor
   "TotalBytes": 1048576,
   "ExclusiveBytes": 4096,
   "ExclusiveBytesUtc": "2026-12-01T11:15:00.000000Z",
-  "ScheduleId": null,
   "CaptureStallMs": 1.25,
-  "Error": null,
   "CreatedUtc": "2026-12-01T11:10:00.100000Z",
   "LastUpdateUtc": "2026-12-01T11:15:00.000000Z"
 }

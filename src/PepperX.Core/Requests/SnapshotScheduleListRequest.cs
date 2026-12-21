@@ -1,8 +1,11 @@
 namespace PepperX.Core.Requests
 {
+    using System.Text.Json.Serialization;
+
     /// <summary>
     /// List a container's snapshot schedules by name (the JSON body of <c>POST .../snapshot-schedules/enumerate</c>).
     /// </summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class SnapshotScheduleListRequest
     {
         #region Public-Members

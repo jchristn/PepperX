@@ -73,6 +73,8 @@ namespace PepperX.Core.Serialization
                     throw new JsonException(property.Name + " must be one of " + String.Join(", ", Enum.GetNames(type)) + ".");
             }
             else if (type == typeof(bool) && value.ValueKind != JsonValueKind.True && value.ValueKind != JsonValueKind.False) throw new JsonException(property.Name + " must be true or false.");
+            else if (type == typeof(DateTime) && (value.ValueKind != JsonValueKind.String || !value.TryGetDateTime(out _))) throw new JsonException(property.Name + " must be a time in ISO 8601, for example 2027-01-31T00:00:00Z.");
+            else if (type == typeof(List<string>) && (value.ValueKind != JsonValueKind.Array || value.EnumerateArray().Any(item => item.ValueKind != JsonValueKind.String))) throw new JsonException(property.Name + " must be a list of strings.");
             else if (type == typeof(string) && value.ValueKind != JsonValueKind.String) throw new JsonException(property.Name + " must be a string.");
             else if (_Integers.Contains(type) && (value.ValueKind != JsonValueKind.Number || !(type == typeof(int) ? value.TryGetInt32(out _) : value.TryGetInt64(out _)))) throw new JsonException(property.Name + " must be a whole number.");
         }

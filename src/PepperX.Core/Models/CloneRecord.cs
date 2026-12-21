@@ -102,7 +102,7 @@ namespace PepperX.Core.Models
         public DateTime LastUpdateUtc { get; set; } = DateTime.UtcNow;
 
         /// <summary>
-        /// Share of the copy done, 0 to 100.
+        /// Share of the objects copied, 0 to 100; objects that could not be copied do not count.
         /// </summary>
         public double PercentComplete
         {
@@ -110,7 +110,7 @@ namespace PepperX.Core.Models
             {
                 if (State == CloneStateEnum.Ready) return 100;
                 if (TotalObjects <= 0) return 0;
-                return Math.Round(Math.Min(100.0, 100.0 * (CopiedObjects + FailedObjects) / TotalObjects), 1);
+                return Math.Round(Math.Min(100.0, 100.0 * CopiedObjects / TotalObjects), 1);
             }
         }
 

@@ -1,8 +1,11 @@
 namespace PepperX.Core.Requests
 {
+    using System.Text.Json.Serialization;
+
     /// <summary>
     /// Clone a container, from one of its snapshots or from its live state.
     /// </summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class CloneCreateRequest
     {
         #region Public-Members

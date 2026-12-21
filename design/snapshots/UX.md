@@ -295,6 +295,9 @@ time against the limit, operations by kind and outcome, copy progress, and durat
 
 ## Findings
 
+Status, 2026-12-20: every finding is fixed except UX-33, UX-38, and most of UX-34, which are Minor and left as they are. The
+plan's SN18 log says how. Line numbers are those of the build that was reviewed.
+
 Paths: `node/` is `dashboard/src/`, `warden/` is `dashboard/warden/src/warden/`. "Mocked" means the server's answer was
 simulated.
 

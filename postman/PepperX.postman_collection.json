@@ -15721,7 +15721,7 @@
         },
         {
           "name": "Snapshots",
-          "description": "Container snapshots and clones (docs/REST_API.md, Snapshots and clones): take two snapshots of {{container}}, page through them by token and by skip, list every container's, read the snapshot's objects in place, roll back (taking a safety snapshot), restore a key into {{container}}-snaprestore, clone the snapshot and the live container, read clone status and lineage, put, list, read, and delete a schedule, and delete everything it made. Durable mode only: a Memory-mode node answers 409 NotSupportedInMode, and when baseUrl is a Memory node the requests after the first are skipped.",
+          "description": "Container snapshots and clones (docs/REST_API.md, Snapshots and clones): take two snapshots of {{container}}, page through them by token and by skip, list every container's, read the snapshot's objects in place, roll back (taking a safety snapshot), restore a key into {{container}}-snaprestore, clone the snapshot and the live container, read clone status and lineage, put, list, read, and delete a schedule, and delete everything it made. It works in both modes. It uses {{container}} and its objects, so run the Containers and Objects folders first.",
           "item": [
             {
               "name": "Create snapshot",
@@ -15786,49 +15786,6 @@
                     }
                   ],
                   "body": "{\n  \"Id\": \"snp_mz1m2b3c_Hq7Wn4KxR2d\",\n  \"ContainerId\": \"ctr_mz1m1a1b_Re1Po2Rt3Ss\",\n  \"ContainerName\": \"telemetry\",\n  \"Name\": \"pm-1796556353\",\n  \"Description\": \"Taken by the Postman collection\",\n  \"State\": \"Ready\",\n  \"Kind\": \"Manual\",\n  \"NodeId\": \"nod_mz1k0a1b_We2Rt3Yu4Io\",\n  \"AsOfUtc\": \"2026-12-20T11:10:00.123456Z\",\n  \"CompletedUtc\": \"2026-12-20T11:10:00.212000Z\",\n  \"ExpiresUtc\": \"2026-12-21T11:10:00.100000Z\",\n  \"ObjectCount\": 29,\n  \"VersionCount\": 0,\n  \"TotalBytes\": 29983,\n  \"CaptureStallMs\": 1.25,\n  \"CreatedUtc\": \"2026-12-20T11:10:00.100000Z\",\n  \"LastUpdateUtc\": \"2026-12-20T11:10:00.212000Z\"\n}",
-                  "originalRequest": {
-                    "method": "POST",
-                    "header": [
-                      {
-                        "key": "Content-Type",
-                        "value": "application/json"
-                      }
-                    ],
-                    "url": {
-                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots",
-                      "host": [
-                        "{{baseUrl}}"
-                      ],
-                      "path": [
-                        "v1.0",
-                        "containers",
-                        "{{container}}",
-                        "snapshots"
-                      ]
-                    },
-                    "body": {
-                      "mode": "raw",
-                      "raw": "{\n  \"Name\": \"pm-{{$timestamp}}\",\n  \"Description\": \"Taken by the Postman collection\",\n  \"RetentionDays\": 1\n}",
-                      "options": {
-                        "raw": {
-                          "language": "json"
-                        }
-                      }
-                    }
-                  }
-                },
-                {
-                  "name": "409 Conflict",
-                  "status": "Conflict",
-                  "code": 409,
-                  "_postman_previewlanguage": "json",
-                  "header": [
-                    {
-                      "key": "Content-Type",
-                      "value": "application/json"
-                    }
-                  ],
-                  "body": "{\n  \"Error\": \"NotSupportedInMode\",\n  \"Message\": \"Snapshots are kept in the metadata database; this node has none.\",\n  \"StatusCode\": 409\n}",
                   "originalRequest": {
                     "method": "POST",
                     "header": [
@@ -16264,7 +16221,7 @@
                     }
                   ]
                 },
-                "description": "maxResults outside 1 to 1000 is refused, not clamped."
+                "description": "A maxResults over 1000 is read as 1000: 200, not an error. (0 is refused with 400.)"
               },
               "response": [],
               "id": "9180a828-e34e-5350-9ff3-7a79c49523ac",
@@ -17266,7 +17223,7 @@
                     "restore"
                   ]
                 },
-                "description": "Restore Keys (at most 1000) or a Prefix, or everything, into the container or into TargetContainer (created when missing). Overwrite false skips keys that exist.",
+                "description": "Restore Keys (at most 1000) or a Prefix, or everything, into the container or into TargetContainer (created when missing). Overwrite false skips keys that exist. Name Keys, KeysBase64, or a Prefix, or set All to true to restore everything.",
                 "body": {
                   "mode": "raw",
                   "raw": "{\n  \"Keys\": [\"{{snapshotObjectKey}}\"],\n  \"TargetContainer\": \"{{container}}-snaprestore\",\n  \"Overwrite\": true\n}",

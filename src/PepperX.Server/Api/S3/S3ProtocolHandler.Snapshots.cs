@@ -58,7 +58,8 @@ namespace PepperX.Server.Api.S3
         /// </summary>
         private static void RefuseSnapshotWrite(S3Context ctx, string? operation)
         {
-            if (RequestedSnapshot(ctx) == null) return;
+            string? snapshot = RequestedSnapshot(ctx);
+            if (snapshot == null) return;
             if (operation == null)
             {
                 // A request with no query string: classify it here.
@@ -69,7 +70,9 @@ namespace PepperX.Server.Api.S3
                 operation = S3Operations.Match(ctx.Http.Request.Method.ToString(), level, new Dictionary<string, string>(), copySource).Operation;
             }
             if (operation == "GetObject" || operation == "HeadObject" || operation == "ListObjects" || operation == "ListObjectsV2" || operation == "HeadBucket") return;
-            throw new S3Exception(new Error(ErrorCode.MethodNotAllowed, ctx.Request.Key ?? ctx.Request.Bucket));
+            Error refused = new Error(ErrorCode.MethodNotAllowed, S3KeyRules.XmlSafe(ctx.Request.Key ?? ctx.Request.Bucket));
+            refused.Message = "Snapshot '" + S3KeyRules.XmlSafe(snapshot) + "' is read-only, and " + (operation ?? "this operation") + " does not read from snapshots. Leave out the " + SnapshotHeader + " header (or the ?" + SnapshotQuery + "= parameter) to use the live bucket.";
+            throw new S3Exception(refused);
         }
 
         private async Task<bool> SnapshotExistsAsync(S3Context ctx, string snapshotName)

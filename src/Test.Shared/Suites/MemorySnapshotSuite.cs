@@ -38,7 +38,8 @@ namespace Test.Shared.Suites
                 new TestCaseDescriptor(SuiteId, "T-MSN-06", "RESP PEPPERX.SNAPSHOT.SELECT reads a Memory-mode snapshot", RespAsync),
                 new TestCaseDescriptor(SuiteId, "T-MSN-07", "The janitor runs snapshot maintenance in Memory mode: an expired snapshot is deleted and the gauges publish", MaintenanceAsync),
                 new TestCaseDescriptor(SuiteId, "T-MSN-08", "A failed snapshot answers HEAD with 409 and no body, says to delete it, and gives its name up to a new capture", FailedNameAsync),
-                new TestCaseDescriptor(SuiteId, "T-MSN-09", "A clone with Wait whose copy fails answers 409 CloneFailed with the record, not 201", CloneFailedAsync)
+                new TestCaseDescriptor(SuiteId, "T-MSN-09", "A clone with Wait whose copy fails answers 409 CloneFailed with the record, not 201", CloneFailedAsync),
+                new TestCaseDescriptor(SuiteId, "T-MSN-10", "A capture that a script holds off answers 503 CaptureTimeout within the limit, indexes included, and never leaves a snapshot without them", ScriptHoldsAsync)
             };
             return new TestSuiteDescriptor(SuiteId, "Memory-mode snapshots and clones", cases);
         }
@@ -101,6 +102,27 @@ namespace Test.Shared.Suites
             Check.True((long)space["SnapshotExclusiveBytes"]! > 0, "charged bytes reported");
             Check.Equal(0L, (long)space["SharedBytes"]!, "nothing counted as shared");
             Check.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/v1.0/containers/" + name + "/snapshots/v1", ct)).StatusCode, "deleted");
+        }
+
+        private static async Task ScriptHoldsAsync(CancellationToken ct)
+        {
+            RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Memory, ct);
+            HttpClient client = server.Client;
+            string name = await NewContainerAsync(client, ct);
+            using (RawResp r = await RawResp.ConnectAsync("127.0.0.1:" + server.RespPort, ct))
+            {
+                Check.Equal("+OK\r\n", await r.CommandAsync("PEPPERX.SELECT", name), "select");
+                Check.Equal("+OK\r\n", await r.CommandAsync("FT.CREATE", "idx", "ON", "HASH", "PREFIX", "1", "doc:", "SCHEMA", "title", "TEXT"), "index");
+                Task<string> script = Task.Run(() => r.CommandAsync("EVAL", "redis.call('SET', KEYS[1], '1') local s = os.clock() while os.clock() - s < 3 do end return 1", "1", "busy")); // The helper reads the reply synchronously.
+                await Task.Delay(300, ct);
+                System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+                HttpResponseMessage held = await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"held\"}"), ct);
+                string body = await held.Content.ReadAsStringAsync(ct);
+                Check.Equal(HttpStatusCode.ServiceUnavailable, held.StatusCode, "refused while the script runs: " + body);
+                Check.True(watch.ElapsedMilliseconds < 2000, "within the limit, not the 5 seconds a command waits: " + watch.ElapsedMilliseconds);
+                Check.True(body.Contains("CaptureTimeout", StringComparison.Ordinal) && !body.Contains("attempt", StringComparison.Ordinal), "no attempts are claimed: " + body);
+                Check.Equal(":1\r\n", await script, "the script ended");
+            }
         }
 
         private static async Task RollbackAsync(CancellationToken ct)

@@ -275,7 +275,8 @@ anything is sent.
 A WebSocket connection can subscribe to object events across the whole cluster: `Written`,
 `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified`. A command that changes a
 structured value in place raises `Modified`, with `event.command` naming it and `event.value_type`
-and `event.version` set. Every filter is optional. Delivery is at-most-once with no replay, and
+and `event.version` set. Snapshots and clones raise `SnapshotCreated`, `SnapshotDeleted`,
+`SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed` for their container. Every filter is optional. Delivery is at-most-once with no replay, and
 subscriptions end when the connection closes.
 
 ```python

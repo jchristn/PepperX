@@ -954,7 +954,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (String.IsNullOrEmpty(token)) return (null, 0);
             int dot = token.LastIndexOf('.');
             if (dot < 0 || !long.TryParse(token.AsSpan(dot + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out long seq) || !RedisKeyCodec.TryFromBase64(token.Substring(0, dot), out string? key) || key == null)
-                throw new ArgumentException("The continuation token is not valid.", nameof(token));
+                throw new ArgumentException("The continuation token is not valid.");
             return (key, seq);
         }
 

@@ -256,19 +256,22 @@ namespace PepperX.Core.Services
 
             long ts = Stopwatch.GetTimestamp();
 
-            // The catalog is read just before the objects are captured: an index created, altered, or dropped between the two
-            // is the one gap (definitions change rarely; the objects themselves are captured at one instant).
-            SearchCatalogExport? catalog = await ExportSearchCatalogAsync(container, token).ConfigureAwait(false);
-
             // From here until the snapshot is Ready the row is kept fresh, however long one page, value, or manifest takes, so
             // that maintenance fails only captures whose node stopped.
             await using CaptureHeartbeat heartbeat = new CaptureHeartbeat(methods, snapshot.Id);
 
             SnapshotCaptureResult captured;
+            string? catalogJson;
             try
             {
+                // The catalog is read just before the objects are captured: an index created, altered, or dropped between the two
+                // is the one gap (definitions change rarely; the objects themselves are captured at one instant). A snapshot whose
+                // indexes cannot be read fails: its clones would lack them, and nothing would say so.
+                SearchCatalogExport? catalog = await ExportSearchCatalogAsync(container, token).ConfigureAwait(false);
+                catalogJson = catalog == null ? null : _Serializer.SerializeJson(catalog);
                 SnapshotCaptureSink sink = new SnapshotCaptureSink(this, snapshot.Id);
                 captured = await methods.CaptureAsync(snapshot, sink, _Settings.MaxCaptureStallMs, _Settings.CaptureAttempts, _CapturePageSize, token).ConfigureAwait(false);
+                if (catalogJson != null) await methods.WriteSearchCatalogAsync(snapshot.Id, catalogJson, token).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -283,11 +286,23 @@ namespace PepperX.Core.Services
                     _Logging?.Warn(_Header + "could not mark snapshot " + snapshot.Id + " failed: " + inner.Message);
                 }
                 _Logging?.Warn(_Header + "snapshot " + snapshot.Id + " of container '" + container.Name + "' failed: " + reason);
+                bool isDeleted = false;
+                try
+                {
+                    isDeleted = await methods.ReadAsync(snapshot.Id, CancellationToken.None).ConfigureAwait(false) == null;
+                    // Nobody asked for an implicit or a safety snapshot by itself, so a failed one is not left behind.
+                    if (!isDeleted && (kind == SnapshotKindEnum.Implicit || kind == SnapshotKindEnum.Safety)) await DeleteQuietlyAsync(snapshot).ConfigureAwait(false);
+                }
+                catch (Exception inner)
+                {
+                    _Logging?.Warn(_Header + "could not read snapshot " + snapshot.Id + " after it failed: " + inner.Message);
+                }
                 if (ex is OperationCanceledException || ex is PepperXException) throw;
+                if (isDeleted) throw DeletedWhileTaken(name);
                 if (ex is PepperX.Core.Database.Postgresql.Implementations.CaptureFenceTimeoutException)
                 {
                     throw new PepperXException(ApiErrorEnum.CaptureTimeout, 503, "Writers to container '" + container.Name + "' did not pause within Snapshots.MaxCaptureStallMs ("
-                        + _Settings.MaxCaptureStallMs + " ms) after " + _Settings.CaptureAttempts + " attempt(s); try again, or raise Snapshots.MaxCaptureStallMs.", ex);
+                        + _Settings.MaxCaptureStallMs + " ms)" + (_IsMemory ? String.Empty : " after " + _Settings.CaptureAttempts + " attempt(s)") + "; try again, or raise Snapshots.MaxCaptureStallMs.", ex);
                 }
                 throw new PepperXException(ApiErrorEnum.Conflict, 409, "The snapshot of container '" + container.Name + "' could not be captured: " + reason, ex);
             }
@@ -297,20 +312,6 @@ namespace PepperX.Core.Services
             snapshot.VersionCount = captured.VersionCount;
             snapshot.TotalBytes = captured.TotalBytes;
             snapshot.CaptureStallMs = Math.Round(captured.StallMs, 3);
-
-            string? catalogJson = catalog == null ? null : _Serializer.SerializeJson(catalog);
-            if (catalogJson != null)
-            {
-                try
-                {
-                    await methods.WriteSearchCatalogAsync(snapshot.Id, catalogJson, token).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    _Logging?.Warn(_Header + "snapshot " + snapshot.Id + ": its search catalog could not be kept, so clones of it get no indexes: " + ex.Message);
-                    catalogJson = null;
-                }
-            }
 
             // A Memory-mode snapshot does not outlive the process, so it has no manifest to rebuild from.
             string? manifest = _IsMemory ? null : await WriteManifestAsync(snapshot, catalogJson, token).ConfigureAwait(false);
@@ -327,8 +328,7 @@ namespace PepperX.Core.Services
                     throw new PepperXException(ApiErrorEnum.Conflict, 409, "The capture of snapshot '" + name + "' was given up after no sign of progress for Snapshots.StaleJobSeconds; take it again.");
                 }
 
-                // Deleted while it was being captured.
-                throw new SnapshotNotFoundException(container.Name, snapshot.Id);
+                throw DeletedWhileTaken(name);
             }
 
             foreach (string warning in captured.Warnings) _Logging?.Warn(_Header + "snapshot " + snapshot.Id + ": " + warning);
@@ -1137,11 +1137,12 @@ namespace PepperX.Core.Services
         {
             ValidateName(name, "schedule", _MaxScheduleNameLength);
             if (!CronSchedule.TryParse(request.Cron, out CronSchedule? cron, out string? error)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, error ?? "The cron expression is not valid.");
+            if (!cron!.Next(DateTime.UtcNow).HasValue) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "The cron expression '" + request.Cron + "' names a time that never comes, so the schedule would never run.");
             ValidateKeep(request.KeepLast, "KeepLast");
             ValidateKeep(request.KeepHourly, "KeepHourly");
             ValidateKeep(request.KeepDaily, "KeepDaily");
             ValidateKeep(request.KeepWeekly, "KeepWeekly");
-            return cron!;
+            return cron;
         }
 
         /// <summary>
@@ -1251,7 +1252,7 @@ namespace PepperX.Core.Services
             {
                 if (_Jobs.ContainsKey(clone.ContainerId)) continue;
                 clone.State = CloneStateEnum.Failed;
-                clone.Error = "The node copying it stopped; delete the container and clone again.";
+                clone.Error = "The node copying it stopped";
                 clone.CompletedUtc = DateTime.UtcNow;
                 await methods.UpdateCloneAsync(clone, token).ConfigureAwait(false);
                 _Logging?.Warn(_Header + "failed stale clone '" + clone.ContainerName + "'");
@@ -1486,23 +1487,35 @@ namespace PepperX.Core.Services
             await engine.ValueReplaceAsync(context, replace, token).ConfigureAwait(false);
         }
 
+        private static PepperXException DeletedWhileTaken(string name)
+        {
+            return new PepperXException(ApiErrorEnum.Conflict, 409, "Snapshot '" + name + "' was deleted while it was being taken; take another.");
+        }
+
         /// <summary>
-        /// Read a container's Query Engine catalog for a snapshot, or null when it has none or it cannot be read (logged: the
-        /// snapshot is taken without it, and clones of it get no indexes).
+        /// Read a container's Query Engine catalog for a snapshot, or null when it has none. In Memory mode a script that holds
+        /// the container is waited for as the capture itself waits, at most <c>Snapshots.MaxCaptureStallMs</c>.
         /// </summary>
         private async Task<SearchCatalogExport?> ExportSearchCatalogAsync(Container container, CancellationToken token)
         {
             IDataTypeEngine? engine = SearchEngine;
             if (engine == null) return null;
-            try
+            using (CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
-                SearchCatalogExport catalog = await PepperX.Core.DataTypes.Search.SearchCatalogTransfer.ExportAsync(engine, container.Id, container.Name, token).ConfigureAwait(false);
-                return catalog.IsEmpty ? null : catalog;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _Logging?.Warn(_Header + "the search catalog of container '" + container.Name + "' could not be read for a snapshot; clones of it get no indexes: " + ex.Message);
-                return null;
+                if (_IsMemory) limit.CancelAfter(_Settings.MaxCaptureStallMs);
+                try
+                {
+                    SearchCatalogExport catalog = await PepperX.Core.DataTypes.Search.SearchCatalogTransfer.ExportAsync(engine, container.Id, container.Name, limit.Token).ConfigureAwait(false);
+                    return catalog.IsEmpty ? null : catalog;
+                }
+                catch (Exception ex) when (_IsMemory && !token.IsCancellationRequested && (ex is OperationCanceledException || ex is ScriptBusyException))
+                {
+                    throw new PepperX.Core.Database.Postgresql.Implementations.CaptureFenceTimeoutException("A script held container '" + container.Name + "' for more than " + _Settings.MaxCaptureStallMs + " ms (Snapshots.MaxCaptureStallMs); try again.");
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    throw new InvalidOperationException("its search indexes could not be read: " + ex.Message, ex);
+                }
             }
         }
 
@@ -1922,8 +1935,7 @@ namespace PepperX.Core.Services
                 clone.State = clone.FailedObjects > 0 ? CloneStateEnum.Failed : CloneStateEnum.Ready;
                 if (clone.FailedObjects > 0)
                 {
-                    clone.Error = clone.FailedObjects + " object(s) could not be copied, among them " + String.Join(", ", failedKeys)
-                        + "; delete the container and clone again.";
+                    clone.Error = clone.FailedObjects + " object(s) could not be copied, among them " + String.Join(", ", failedKeys);
                 }
                 clone.CompletedUtc = DateTime.UtcNow;
                 await methods.UpdateCloneAsync(clone, token).ConfigureAwait(false);

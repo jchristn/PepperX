@@ -260,8 +260,8 @@ OK
 | Reply | When |
 |---|---|
 | `+OK` | The snapshot was found and is ready; the session now reads it. Or `NONE`: the session ended (also when there was none) |
-| `-ERR Container '<container>' has no snapshot named '<snapshot>'. List its snapshots with GET /v1.0/containers/<container>/snapshots.` | No such snapshot. The connection stays where it was, in its earlier snapshot session if it had one |
-| `-ERR Snapshot '<name>' is <state>; only a ready snapshot can be read or used.` | The snapshot is still being taken, or is being deleted |
+| `-ERR Container '<container>' has no snapshot named '<snapshot>'.` | No such snapshot. The connection stays where it was, in its earlier snapshot session if it had one |
+| `-ERR Snapshot '<name>' is <state>; only a ready snapshot can be read or used.`, and what to do | The snapshot is still being taken, or is being deleted |
 | `-ERR snapshots are not available on this node` | The node keeps no snapshots. `Snapshots.Enabled` set to false stops new snapshots, not reads of existing ones |
 | `-ERR syntax error` | One argument other than `NONE` |
 | `-ERR wrong number of arguments for 'pepperx.snapshot.select' command` | No argument, or more than two |

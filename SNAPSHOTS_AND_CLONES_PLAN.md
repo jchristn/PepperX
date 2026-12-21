@@ -87,11 +87,11 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | SN15 | ~~File protocol exposure (`.snapshot`, Previous Versions)~~ | | M | Dropped (moved to `FILE_PROTOCOLS_PLAN.md`, which builds the NFS and SMB frontends) |
 | SN16 | ~~Benchmarks~~ | | M | Dropped (no long-running benchmarks; correctness is shown by targeted tests) |
 | SN17 | Documentation | all others | M | In progress |
-| SN18 | UX design pass | SN0 | M | Not started |
+| SN18 | UX design pass | SN0 | M | Done on branch; the maintainer has not read it |
 | SN19 | DX design pass | SN0 | M | Done on branch |
-| SN20 | UX validation against the implementation | SN12, SN13 | M | Not started |
-| SN21 | DX validation against the implementation | SN4, SN11 | M | Not started |
-| SN22 | Architecture document and block diagrams | SN0 | M | In progress |
+| SN20 | UX validation against the implementation | SN12, SN13 | M | In progress |
+| SN21 | DX validation against the implementation | SN4, SN11 | M | In progress |
+| SN22 | Architecture document and block diagrams | SN0 | M | Done on branch |
 | SN23 | RESP and S3 compatibility documents | SN4 | S | Done on branch |
 
 ~~**Milestones.** M1: SN0 to SN4, SN7, SN11, SN14 (snapshots in Durable mode). M2: SN5, SN6, SN8, SN10 (clones and
@@ -727,7 +727,7 @@ Log:
 
 ### SN12. Node dashboard
 
-Status: Done on branch (SN18 UX design review still to run against it) · Depends on: SN11, SN18 · Size: M
+Status: Done on branch · Depends on: SN11, SN18 · Size: M
 
 - [x] SN12.1 Route inventory before building.
 - [x] SN12.2 Snapshots tab per container (list, create, browse, rollback with confirmation, clone, schedules,
@@ -745,7 +745,7 @@ Log:
   space. A snapshot page browses objects and versions, views or downloads values, restores selected keys. Data >
   Snapshots lists all snapshots with the ContainerSnapshots stats. Route inventory in dashboard/src/utils/snapshots.js.
   Six languages; 20 Vitest tests; modals, visual, and locales QA on Durable and Memory nodes. Built before SN18, so
-  SN18 reviews the as-built UI. Open: snapshot string reads ignore Range (SnapshotRoutes OpenStringAsync); the UI cannot
+  SN18 reviews the as-built UI. ~~Open: snapshot string reads ignore Range (SnapshotRoutes OpenStringAsync);~~ (fixed, DXV-04) the UI cannot
   name binary keys for KeysBase64; rows lack IsLatest (the UI infers it from NoncurrentSinceUtc).
 
 ### SN13. Warden: RBAC, scoping, audit, ownership
@@ -867,18 +867,25 @@ Log:
 
 ### SN18. UX design pass
 
-Status: Not started · Depends on: SN0 · Size: M
+Status: Done on branch; SN18.4's review by the maintainer is open · Depends on: SN0 · Size: M
 
 - [x] SN18.1 [HUMAN] Assign the UX designer: a separate agent that did not write the code (maintainer, 2026-12-20).
-- [ ] SN18.2 Walk the journeys in [Design reviews](#design-reviews) against the current product and the plan.
-- [ ] SN18.3 Write `design/snapshots/UX.md` with the contents listed in [Design reviews](#design-reviews).
-- [ ] SN18.4 Review with the maintainer; fold changes into this plan, striking out what they replace.
+- [x] SN18.2 Walk the journeys in [Design reviews](#design-reviews) against the current product and the plan.
+- [x] SN18.3 Write `design/snapshots/UX.md` with the contents listed in [Design reviews](#design-reviews).
+- [ ] SN18.4 [HUMAN] Review with the maintainer (the changes are folded in already, Claude, 2026-12-20); fold changes into this plan, striking out what they replace.
 
 Acceptance: every journey has a design, every new page and dialog has a wireframe and all its states, and the plan agrees with the design.
 
 Log:
 
-- (none yet)
+- 2026-12-20: `design/snapshots/UX.md` written by a separate agent against the product as built (SN12 and SN13 came
+  first): the five journeys, a page inventory, copy, languages, accessibility, and 39 findings (3 Blockers).
+- 2026-12-20: Fixed. Server: a rollback preview (`POST .../rollback/preview`, a route of its own so that a server without
+  it cannot take it for a rollback), a preview of a schedule's keep rules, create-only schedules (`409` for a name in
+  use), a Grafana alert for failed operations, and Warden checks a restore before it creates the target (T-SNP-47, T-SNP-20,
+  T-SNP-40, WardenSnapshot). Both dashboards: "Compare with live", what a rollback changes, partial results with Undo,
+  schedule previews, value viewer and download in Warden, lineage in Warden, wording in six languages, keyboard and focus.
+- 2026-12-20: Left as it is: UX-33, UX-38, and most of UX-34 (all Minor).
 
 ### SN19. DX design pass
 
@@ -911,7 +918,7 @@ Log:
 
 ### SN20. UX validation against the implementation
 
-Status: Not started · Depends on: SN12, SN13 · Size: M
+Status: In progress · Depends on: SN12, SN13 · Size: M
 
 - [ ] SN20.1 Walk every journey on the running product; write `user-testing/{date}-snapshots-ux.md`.
 - [ ] SN20.2 File every Blocker and Major as a task in the item it belongs to; fix; re-run the affected journeys.
@@ -924,21 +931,26 @@ Log:
 
 ### SN21. DX validation against the implementation
 
-Status: Not started · Depends on: SN4, SN11 · Size: M
+Status: In progress (the re-run) · Depends on: SN4, SN11 · Size: M
 
-- [ ] SN21.1 Do every DX task from the docs alone in all three SDKs, Postman, and curl; write `user-testing/{date}-snapshots-dx.md`.
-- [ ] SN21.2 Provoke every documented error and judge its message; fix what does not say what to do.
+- [x] SN21.1 Do every DX task from the docs alone in all three SDKs, Postman, and curl; write `user-testing/{date}-snapshots-dx.md`.
+- [x] SN21.2 Provoke every documented error and judge its message; fix what does not say what to do.
 - [ ] SN21.3 File, fix, and re-run as for UX.
 
 Acceptance: a report exists, and no Blocker or Major is open.
 
 Log:
 
-- (none yet)
+- 2026-12-20: `user-testing/2026-12-20-snapshots-dx.md` by a separate agent: every task can be done from the docs alone,
+  in both modes; 2 Blockers, 7 Majors, 15 Minors. The Blockers (a snapshot deleted while a rollback or a clone reads it)
+  were found in a build from before SN0.3's snapshot hold, which had fixed them. The rest are fixed, each with its decision
+  in the report's table (T-SNP-48, T-SNP-62, T-SNP-63, T-MSN-10): among them, unknown members of a request body are refused, a
+  range of a string in a snapshot is `206`, and a capture that cannot read the search indexes fails instead of leaving
+  them out.
 
 ### SN22. Architecture document and block diagrams
 
-Status: In progress · Depends on: SN0 · Size: M
+Status: Done on branch · Depends on: SN0 · Size: M
 
 `docs/ARCHITECTURE.md` is the one place that shows how PepperX fits together, with a block diagram for every deployment
 mode. Diagrams are Mermaid blocks in the document, so they render on GitHub and change in reviewable diffs. Whichever
@@ -961,7 +973,7 @@ Deployment modes this plan draws or changes: Memory (snapshots held in the contr
 - [x] SN22.5 `README.md` has an Architecture section that explains the deployment modes in a few paragraphs, shows the
       default mode's diagram, and links to `docs/ARCHITECTURE.md`; `docs/README.md` lists it; both
       `DOCKERHUB_README.md` files link to it by its GitHub URL. Updated whenever SN22.4 changes a mode. (Claude, 2026-12-20)
-- [ ] SN22.6 The DX validation reviewer checks each diagram against the shipped compose files and settings: every
+- [x] SN22.6 The DX validation reviewer checks each diagram against the shipped compose files and settings: every
       service, port, and volume in a compose file appears in its mode's diagram, and nothing appears that is not there.
 
 Acceptance: `docs/ARCHITECTURE.md` has a current block diagram for every deployment mode, matches what is built, and is
@@ -980,6 +992,8 @@ Log:
   diagrams are unchanged, as snapshots add no service, port, or volume. The README's Architecture section and diagram
   mention snapshots; `docs/README.md` and both `DOCKERHUB_README.md` files already link the document. The diagrams were
   checked against the code by reading it, not rendered. SN22.6 is the DX reviewer's.
+- 2026-12-20: SN22.6: nothing drawn is missing from a compose file. The telemetry services of the single stack, the published
+  telemetry ports, and the `bench` profile were in the text only and are now drawn; all 11 diagrams render with mermaid-cli.
 
 ### SN23. RESP and S3 compatibility documents
 

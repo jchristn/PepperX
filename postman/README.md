@@ -79,7 +79,7 @@ later folders depend on.
   space split, roll back (taking a safety snapshot), restore a key into `{{container}}-snaprestore`, clone the
   snapshot (`Wait`) and the live container, read clone status and lineage, put, list, read, and delete a
   schedule, delete what it made, and list snapshots on a Memory controller, which keeps them in process memory.
-  On a Memory `baseUrl` the requests after the first are skipped.
+  It works in both modes, and needs the Containers and Objects folders to have run.
 - **Binary and empty keys**: a key that is not valid UTF-8 through the command interface
   (`KeyBase64` in the body, `?keyBase64=`, a `KEYS` reply with `"ReplyEncoding": "Base64"`), `Key`
   and `KeyBase64` naming different bytes and invalid base64 refused with `400` (the same bytes in both
@@ -296,8 +296,7 @@ rollback with a safety snapshot (the changed object reads back as the snapshot h
 container, clone of the snapshot (`Wait`) and of the container now, the clone record and lineage, a disabled schedule
 created, listed, read, and deleted, the tenant-wide list narrowed with `containers` and paged with `container`, read and
 delete by ID, and a deleted container's snapshot: still listed by the container's old name, its rollback refused, and
-then deleted. Its first request records in `snapshotsSupported` whether the controller keeps snapshots; a Memory-mode
-controller answers `409 NotSupportedInMode` and the rest of the folder is skipped.
+then deleted. It works in both modes.
 
 **Settings** also reads `dataPlane.s3Protocol`, changes `baseDomains`, `postObjectEnabled`, and
 `verifyChunkSignatures` live (`appliedLive`), shows a base domain that is not a domain name refused with the field

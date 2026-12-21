@@ -1,8 +1,11 @@
 namespace PepperX.Core.Requests
 {
+    using System.Text.Json.Serialization;
+
     /// <summary>
     /// List the objects in a snapshot, in key order (the JSON body of <c>POST .../snapshots/{snapshot}/objects/enumerate</c>).
     /// </summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class SnapshotObjectListRequest
     {
         #region Public-Members

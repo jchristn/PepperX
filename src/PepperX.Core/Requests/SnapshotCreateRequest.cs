@@ -1,10 +1,12 @@
 namespace PepperX.Core.Requests
 {
     using System;
+    using System.Text.Json.Serialization;
 
     /// <summary>
     /// Take a snapshot of a container.
     /// </summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class SnapshotCreateRequest
     {
         #region Public-Members

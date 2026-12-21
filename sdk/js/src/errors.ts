@@ -344,7 +344,7 @@ export class CloneFailedError extends PepperXError {
   static fromRecord(clone: CloneRecord): CloneFailedError {
     const message =
       `The copy into clone '${clone.containerName}' failed` +
-      (clone.error ? `: ${clone.error}` : '') +
+      (clone.error ? `: ${clone.error.replace(/\.+$/, '')}` : '') +
       '. The container holds a partial copy; delete it and clone again.';
     return new CloneFailedError(409, message, null, clone);
   }
