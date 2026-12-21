@@ -35,6 +35,20 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         Task<RespContainerTarget?> ResolveNameAsync(RequestContext context, string name, CancellationToken token);
 
         /// <summary>
+        /// Find a container of the caller's tenant whose snapshots a <c>PEPPERX.SNAPSHOT.SELECT</c> reads: an existing
+        /// one, or one the tenant deleted whose snapshots it still owns. Never creates a container. The default resolves
+        /// like <see cref="ResolveNameAsync"/>.
+        /// </summary>
+        /// <param name="context">The authenticated connection.</param>
+        /// <param name="name">Frontend name as the client sent it.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The target, or null.</returns>
+        Task<RespContainerTarget?> FindSnapshotContainerAsync(RequestContext context, string name, CancellationToken token)
+        {
+            return ResolveNameAsync(context, name, token);
+        }
+
+        /// <summary>
         /// Every database index of the caller's tenant that selects a container now. Creates nothing and checks no
         /// permission.
         /// </summary>

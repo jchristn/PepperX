@@ -1439,14 +1439,14 @@ namespace Test.Shared.Suites
             return new StringContent(json, Encoding.UTF8, "application/json");
         }
 
-        private static async Task<ClientWebSocket> ConnectWsAsync(RestTestServer server, CancellationToken ct)
+        internal static async Task<ClientWebSocket> ConnectWsAsync(RestTestServer server, CancellationToken ct)
         {
             ClientWebSocket ws = new ClientWebSocket();
             await ws.ConnectAsync(new Uri("ws://127.0.0.1:" + server.WsPort + "/"), ct).ConfigureAwait(false);
             return ws;
         }
 
-        private static async Task<WsResponse> WsRawAsync(ClientWebSocket ws, object request, CancellationToken ct)
+        internal static async Task<WsResponse> WsRawAsync(ClientWebSocket ws, object request, CancellationToken ct)
         {
             byte[] bytes = Encoding.UTF8.GetBytes(_Serializer.SerializeJson(request, false) ?? "{}");
             await ws.SendAsync(bytes, WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
@@ -1472,7 +1472,7 @@ namespace Test.Shared.Suites
             }
         }
 
-        private static async Task<JsonNode> WsAsync(ClientWebSocket ws, object request, CancellationToken ct, int expectedStatus = 0)
+        internal static async Task<JsonNode> WsAsync(ClientWebSocket ws, object request, CancellationToken ct, int expectedStatus = 0)
         {
             WsResponse response = await WsRawAsync(ws, request, ct).ConfigureAwait(false);
             Check.True(response.Success, "WS request succeeds: " + response.Raw);
@@ -1508,7 +1508,7 @@ namespace Test.Shared.Suites
             }
         }
 
-        private sealed class WsResponse
+        internal sealed class WsResponse
         {
             internal string Raw { get; set; } = String.Empty;
             internal bool Success { get; set; } = false;
@@ -1516,7 +1516,7 @@ namespace Test.Shared.Suites
             internal JsonNode? Result { get; set; } = null;
         }
 
-        private sealed class McpClient : IDisposable
+        internal sealed class McpClient : IDisposable
         {
             private const string _Version = "2025-11-25";
             private readonly HttpClient _Http;

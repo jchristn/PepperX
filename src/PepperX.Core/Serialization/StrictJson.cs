@@ -18,11 +18,11 @@ namespace PepperX.Core.Serialization
         private static readonly Type[] _Integers = new Type[] { typeof(int), typeof(long) };
 
         /// <summary>
-        /// Check a body. Types without the attribute are left alone, and so is text that is not a JSON object: the parser reports that.
+        /// Check a body. Types without the attribute are left alone.
         /// </summary>
         /// <param name="json">Body.</param>
         /// <param name="type">Type that it is read into.</param>
-        /// <exception cref="JsonException">A member is unknown, or its value is of the wrong kind. The message names it and what is allowed.</exception>
+        /// <exception cref="JsonException">A member is unknown, or its value is of the wrong kind. The message names it and what is allowed. Or the body is not a JSON object.</exception>
         public static void Check(string json, Type type)
         {
             ArgumentNullException.ThrowIfNull(json);
@@ -35,13 +35,14 @@ namespace PepperX.Core.Serialization
             {
                 document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
             }
-            catch (JsonException)
+            catch (JsonException ex)
             {
-                return;
+                throw new JsonException("The body is not valid JSON" + (ex.LineNumber.HasValue ? " (line " + (ex.LineNumber.Value + 1) + ", byte " + ((ex.BytePositionInLine ?? 0) + 1) + ")" : String.Empty) + ".");
             }
             using (document)
             {
-                if (document.RootElement.ValueKind != JsonValueKind.Object) return;
+                if (document.RootElement.ValueKind == JsonValueKind.Null) return;
+                if (document.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException("The body must be a JSON object, not " + document.RootElement.ValueKind.ToString().ToLowerInvariant() + ".");
                 foreach (JsonProperty member in document.RootElement.EnumerateObject())
                 {
                     PropertyInfo? property = properties.Find(known => known.Name == member.Name);
@@ -73,6 +74,8 @@ namespace PepperX.Core.Serialization
                     throw new JsonException(property.Name + " must be one of " + String.Join(", ", Enum.GetNames(type)) + ".");
             }
             else if (type == typeof(bool) && value.ValueKind != JsonValueKind.True && value.ValueKind != JsonValueKind.False) throw new JsonException(property.Name + " must be true or false.");
+            else if (type == typeof(DateTime) && (value.ValueKind != JsonValueKind.String || !value.TryGetDateTime(out _))) throw new JsonException(property.Name + " must be a time in ISO 8601, for example 2027-01-31T00:00:00Z.");
+            else if (type == typeof(List<string>) && (value.ValueKind != JsonValueKind.Array || value.EnumerateArray().Any(item => item.ValueKind != JsonValueKind.String))) throw new JsonException(property.Name + " must be a list of strings.");
             else if (type == typeof(string) && value.ValueKind != JsonValueKind.String) throw new JsonException(property.Name + " must be a string.");
             else if (_Integers.Contains(type) && (value.ValueKind != JsonValueKind.Number || !(type == typeof(int) ? value.TryGetInt32(out _) : value.TryGetInt64(out _)))) throw new JsonException(property.Name + " must be a whole number.");
         }

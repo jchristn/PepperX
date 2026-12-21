@@ -28,11 +28,13 @@ import CommandConsole from '@components/values/CommandConsole.jsx';
 import Collapsible from '@components/Collapsible.jsx';
 import { Badge } from '@components/Badges.jsx';
 import { useValueTypeLabel } from '@components/DataTypePanels.jsx';
+import { downloadName, saveObject } from '@utils/download.js';
 import { VALUE_TYPES } from '@utils/valueTypes.js';
 import { emptyKeyGate, formatKeyRef, isEmptyKey, keyId, objectKeyOf } from '@utils/keys.js';
 import KeyLabel from '@components/KeyLabel.jsx';
 import Modal from '@components/Modal.jsx';
 import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
+import ContainerTabs from '@components/snapshots/ContainerTabs.jsx';
 import TableFrame from '@components/TableFrame.jsx';
 import EmptyState, { ErrorBanner } from '@components/EmptyState.jsx';
 import { ChipInput, Field, FilterActions, FilterGrid, TagEditor, cleanTags } from '@components/FilterBar.jsx';
@@ -429,7 +431,13 @@ export default function ObjectsView() {
               {
                 key: 'download',
                 label: t('objects.downloadPayload'),
-                onClick: () => window.open(client.objectUrl(container, objectKeyOf(item)), '_blank', 'noopener'),
+                onClick: () =>
+                  void saveObject(
+                    client,
+                    client.objectUrl(container, objectKeyOf(item)),
+                    downloadName(objectKeyOf(item), { isEnvelope: Boolean(item.ValueType) && item.ValueType !== 'String' }),
+                    item.SizeBytes,
+                  ).catch((caught) => notify(t('objects.downloadFailed', { message: caught.message }), 'danger')),
                 ...gate,
               },
               {
@@ -501,6 +509,8 @@ export default function ObjectsView() {
           ) : null
         }
       />
+
+      {discrete ? null : <ContainerTabs container={container} />}
 
       <ErrorBanner error={error} onRetry={() => void load()} />
 

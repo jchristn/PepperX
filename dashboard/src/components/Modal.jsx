@@ -5,7 +5,7 @@
  * otherwise clip them. Body scroll is locked while open so the page behind does not drift.
  *
  * Keyboard: focus moves into the dialog when it opens, Tab and Shift+Tab cycle inside it, Escape
- * closes it, and focus goes back to the control that opened it. When a dialog opens over another (a
+ * closes it (not while `isBusy`: its result would be lost), and focus goes back to the control that opened it. When a dialog opens over another (a
  * delete confirmation over the value viewer), only the topmost one handles keys.
  */
 
@@ -46,13 +46,16 @@ export default function Modal({
   children,
   footer = null,
   size = 'medium',
+  isBusy = false,
 }) {
   const { t } = useTranslation();
   const panelRef = useRef(null);
   // Held in a ref so a parent passing a new onClose on every render does not re-run the open effect,
   // which would pull focus back to the first field while the operator is typing.
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  // While an operation runs, Escape, the backdrop, and the close button are off, as the dialog's Cancel is.
+  const close = isBusy ? undefined : onClose;
+  onCloseRef.current = close;
 
   useEffect(() => {
     if (!open) return undefined;
@@ -94,8 +97,9 @@ export default function Modal({
     window.addEventListener('keydown', handleKeyDown);
 
     // Move focus into the dialog so keyboard users are not still on the trigger behind the overlay.
+    // A disabled control (a name that cannot change, a Refresh that is loading) does not take it.
     const focusable = panelRef.current?.querySelector(
-      'input, select, textarea, button:not(.modal-close)',
+      'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not(.modal-close):not([disabled])',
     );
     (focusable ?? panelRef.current)?.focus?.();
 
@@ -108,10 +112,19 @@ export default function Modal({
     };
   }, [open]);
 
+  // The control that had the focus may turn off when an operation starts or ends. The dialog takes it then, so that it
+  // does not fall to the page behind.
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!open || !panel) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || (panel.contains(active) && active.disabled)) panel.focus();
+  }, [open, isBusy]);
+
   if (!open) return null;
 
   return createPortal(
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={close}>
       <div
         ref={panelRef}
         className={`modal modal-${size}`}
@@ -131,7 +144,8 @@ export default function Modal({
             <button
               type="button"
               className="button-icon modal-close"
-              onClick={onClose}
+              onClick={close}
+              disabled={isBusy}
               title={t('common.close')}
               aria-label={t('common.close')}
             >

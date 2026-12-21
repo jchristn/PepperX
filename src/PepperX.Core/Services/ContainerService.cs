@@ -32,6 +32,12 @@ namespace PepperX.Core.Services
         public event Action<string?>? MappingChanged;
 
         /// <summary>
+        /// Called with a container's identifier once it is deleted (the snapshot service forgets its schedules and clone
+        /// record; its snapshots stay). Failures are logged, not thrown.
+        /// </summary>
+        public Func<string, CancellationToken, Task>? Deleted { get; set; } = null;
+
+        /// <summary>
         /// Checks that the protection of a new container exists and fits the storage nodes, or null when the node sets no protection.
         /// </summary>
         public Func<Container, CancellationToken, Task>? CheckProtection { get; set; } = null;
@@ -128,7 +134,16 @@ namespace PepperX.Core.Services
 
                 await _Db.Containers.CreateAsync(container, token).ConfigureAwait(false);
                 if (hasProtection && ProtectionChanged != null) await ProtectionChanged(token).ConfigureAwait(false);
-                await _Storage.WriteContainerManifestAsync(ToManifest(container), token).ConfigureAwait(false);
+                try
+                {
+                    await _Storage.WriteContainerManifestAsync(ToManifest(container), token).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // The caller is told that nothing was stored, so that a retry can create it.
+                    await UndoCreateAsync(container.Id, hasProtection).ConfigureAwait(false);
+                    throw;
+                }
                 _Cache.Configure(container.Id, container.Cache);
 
                 return ContainerResponse.FromModel(container);
@@ -648,6 +663,17 @@ namespace PepperX.Core.Services
                     else await _Storage.DeleteContainerAsync(container.Id, token).ConfigureAwait(false);
                 }
                 _Cache.Remove(container.Id);
+                if (Deleted != null)
+                {
+                    try
+                    {
+                        await Deleted(container.Id, token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        System.Diagnostics.Trace.TraceWarning("[ContainerService] after deleting container " + container.Id + ": " + ex.Message);
+                    }
+                }
             }
             catch (Exception __ex)
             {
@@ -658,6 +684,29 @@ namespace PepperX.Core.Services
             finally
             {
                 PepperXTelemetry.RecordContainer("delete", Stopwatch.GetElapsedTime(__ts).TotalSeconds, __ok);
+            }
+        }
+
+        private async Task UndoCreateAsync(string containerId, bool hasProtection)
+        {
+            try
+            {
+                Container? made = await _Db.Containers.ReadByIdAsync(containerId, CancellationToken.None).ConfigureAwait(false);
+                if (made == null || made.ObjectCount > 0) return;
+                try
+                {
+                    await _Db.Containers.DeleteAsync(containerId, CancellationToken.None).ConfigureAwait(false);
+                }
+                finally
+                {
+                    MappingChanged?.Invoke(containerId);
+                }
+                if (hasProtection && ProtectionChanged != null) await ProtectionChanged(CancellationToken.None).ConfigureAwait(false);
+                await _Storage.DeleteContainerAsync(containerId, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.TraceWarning("[ContainerService] could not undo the creation of container " + containerId + ": " + ex.Message);
             }
         }
 

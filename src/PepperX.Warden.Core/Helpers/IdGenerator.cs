@@ -90,5 +90,11 @@ namespace PepperX.Warden.Core.Helpers
         /// <summary>Protection policy publication ID (<c>ppp_</c>).</summary>
         /// <returns>The ID.</returns>
         public static string ProtectionPolicyPublicationId() { return Generate("ppp_"); }
+
+        /// <summary>
+        /// New snapshot or backup ownership record ID (<c>own_</c>).
+        /// </summary>
+        /// <returns>The ID.</returns>
+        public static string OwnershipId() { return Generate("own_"); }
     }
 }

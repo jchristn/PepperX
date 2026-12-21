@@ -27,7 +27,7 @@
  * | `WARDEN_QA_PAGES` | every page | A comma-separated subset of pages (paths under `/dashboard/`), for a quick pass |
  * | `WARDEN_QA_PAGES_ONLY` | off | `1` skips the dialogs, the tour, the multi-delete step, and the Proxy dialogs |
  * | `WARDEN_QA_BULK` | off | `1` runs the multi-delete step even with `WARDEN_QA_PAGES_ONLY=1` (it creates two `qa-bulk-` tenants, deletes them from the Tenants page, and nukes the one refused) |
- * | `WARDEN_TENANT_EMAIL`, `WARDEN_TENANT_PASSWORD`, `WARDEN_TENANT_ID` | none | A tenant administrator: when set, a second pass signs in as them and visits the tenant pages (Backups, Users, Analytics, Capacity), and checks that the node pages (Clients, Node settings) and Tenants are neither listed nor open |
+ * | `WARDEN_TENANT_EMAIL`, `WARDEN_TENANT_PASSWORD`, `WARDEN_TENANT_ID` | none | A tenant administrator: when set, a second pass signs in as them and visits the tenant pages (Backups, Snapshots, Users, Analytics, Capacity), and checks that the node pages (Clients, Node settings) and Tenants are neither listed nor open |
  * | `WARDEN_QA_CORS_SHIM` | off | `1` papers over two server CORS defects (see HANDOFF.md) so the pages behind them can be checked: adds `Access-Control-Allow-Origin` to data plane answers Warden builds itself, and collapses the doubled header on the management `/openapi.json`. Off, the run reports them |
  */
 
@@ -45,7 +45,7 @@ const WIDTHS = (process.env.WARDEN_QA_WIDTHS || '1280,768,390').split(',').map(N
 const THEMES = (process.env.WARDEN_QA_THEMES || 'light,dark').split(',');
 
 const ALL_PAGES = [
-  'home', 'setup', 'data/containers', 'data/objects', 'data/uploads', 'data/search', 'data/query', 'data/registry', 'data/backups', 'data/connect',
+  'home', 'setup', 'data/containers', 'data/objects', 'data/uploads', 'data/search', 'data/query', 'data/registry', 'data/backups', 'data/snapshots', 'data/connect',
   'analytics/protocols', 'analytics/latency', 'analytics/errors', 'analytics/hotspots', 'analytics/connections', 'analytics/capacity',
   'tenancy/tenants', 'tenancy/accounts', 'access/users', 'access/credentials', 'access/roles', 'access/permissions',
   'access/role-permissions', 'access/assignments', 'access/effective-permissions', 'activity/requests', 'activity/audit',
@@ -67,7 +67,7 @@ const PAGES_ONLY = process.env.WARDEN_QA_PAGES_ONLY === '1';
 const TENANT_EMAIL = process.env.WARDEN_TENANT_EMAIL;
 const TENANT_PASSWORD = process.env.WARDEN_TENANT_PASSWORD;
 const TENANT_ID = process.env.WARDEN_TENANT_ID;
-const TENANT_PAGES = ['home', 'data/backups', 'data/connect', 'access/users', 'analytics/protocols', 'analytics/latency', 'analytics/errors', 'analytics/hotspots', 'node/capacity'];
+const TENANT_PAGES = ['home', 'data/backups', 'data/snapshots', 'data/connect', 'access/users', 'analytics/protocols', 'analytics/latency', 'analytics/errors', 'analytics/hotspots', 'node/capacity'];
 const NODE_ONLY_PAGES = ['cluster', 'storage/overview', 'storage/policies', 'node/clients', 'node/settings', 'tenancy/tenants'];
 
 const DRAIN = process.env.WARDEN_QA_DRAIN === '1';

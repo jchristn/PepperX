@@ -369,8 +369,9 @@ await using (PepperXWebsocketClient client = new PepperXWebsocketClient("ws://12
 }
 ```
 
-Event types are `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, and `Expired`. A few
-things to know:
+Event types are `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified` for
+objects, and `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed` for a
+container's snapshots and clones. A few things to know:
 
 - Delivery is at-most-once with no replay, and events fan out across every controller in the cluster.
 - `SubscribeAsync` returns before the subscription's first notification arrives.
@@ -678,6 +679,101 @@ Pass `runAsync: true` to `CreateBackupAsync` to return at once in state `Creatin
 `ObjectsRestored`; it is part of that total, not added to it. The WebSocket client has the same
 methods, except that `CreateBackupAsync` always waits. Backups raise `NotSupportedInModeException`
 on a Memory controller.
+
+## Snapshots and clones
+
+A snapshot is a read-only view of a container at one instant: every object, noncurrent version, and delete
+marker. Snapshots work in Durable and Memory modes; on a Durable controller a snapshot holds objects by
+reference, so taking one copies no payload. A snapshot is addressed by its name or its `snp_` identifier, and it
+outlives its container. A clone is a new container
+that is an independent full copy of a snapshot, or of a container now.
+
+```csharp
+Snapshot snap = await client.CreateSnapshotAsync("app",
+    new SnapshotCreateRequest { Name = "before-migration", RetentionDays = 7 });
+EnumerationResult<SnapshotObjectRecord> objects = await client.ListSnapshotObjectsAsync("app", "before-migration",
+    new SnapshotObjectListRequest { Prefix = "users/" });
+ObjectReadResult? old = await client.ReadSnapshotObjectAsync("app", "before-migration", "users/42");
+
+SnapshotRollbackResult rolled = await client.RollbackSnapshotAsync("app", "before-migration");
+if (!rolled.Succeeded) Console.WriteLine(rolled.Failed + " keys failed: " + String.Join("; ", rolled.Warnings));
+SnapshotRestoreResult restored = await client.RestoreSnapshotAsync("app", "before-migration",
+    new SnapshotRestoreRequest { Keys = new List<string> { "users/42" }, TargetContainer = "app-restored" });
+
+await client.CloneSnapshotAsync("app", "before-migration", new CloneCreateRequest { Name = "app-dev" });
+try
+{
+    CloneRecord clone = await client.WaitForCloneAsync("app-dev", TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(30));
+}
+catch (CloneFailedException ex)
+{
+    Console.WriteLine("Copy failed: " + ex.CloneError);   // delete the partial container "app-dev"
+}
+catch (CloneWaitTimeoutException ex)
+{
+    Console.WriteLine(ex.Message);                       // the copy keeps running on the server
+}
+await client.DeleteSnapshotAsync("app", "before-migration");
+```
+
+| Method | Route |
+|---|---|
+| `CreateSnapshotAsync(container, request)` | `POST /v1.0/containers/{container}/snapshots` |
+| `ListSnapshotsAsync(container, request)` | `GET /v1.0/containers/{container}/snapshots` |
+| `ListAllSnapshotsAsync(request, containers)` | `GET /v1.0/snapshots` |
+| `ReadSnapshotAsync(container, snapshot)` | `GET /v1.0/containers/{container}/snapshots/{snapshot}` |
+| `ReadSnapshotByIdAsync(id)` | `GET /v1.0/snapshots/{id}` |
+| `DeleteSnapshotAsync(container, snapshot)` | `DELETE /v1.0/containers/{container}/snapshots/{snapshot}` |
+| `DeleteSnapshotByIdAsync(id)` | `DELETE /v1.0/snapshots/{id}` |
+| `ListSnapshotObjectsAsync(container, snapshot, request)` | `GET .../snapshots/{snapshot}/objects` |
+| `ReadSnapshotObjectAsync(container, snapshot, key, versionId)` | `GET .../snapshots/{snapshot}/object` |
+| `ReadSnapshotObjectMetadataAsync(container, snapshot, key, versionId)` | `GET .../snapshots/{snapshot}/object/metadata` |
+| `PreviewSnapshotRollbackAsync(container, snapshot)` | `POST .../snapshots/{snapshot}/rollback/preview` |
+| `RollbackSnapshotAsync(container, snapshot, request)` | `POST .../snapshots/{snapshot}/rollback` |
+| `RestoreSnapshotAsync(container, snapshot, request)` | `POST .../snapshots/{snapshot}/restore` |
+| `CloneSnapshotAsync(container, snapshot, request)` | `POST .../snapshots/{snapshot}/clone` |
+| `CloneContainerAsync(container, request)` | `POST /v1.0/containers/{container}/clone` |
+| `ReadCloneAsync(container)` | `GET /v1.0/containers/{container}/clone` |
+| `WaitForCloneAsync(container, pollInterval, timeout)` | polls `GET /v1.0/containers/{container}/clone` |
+| `ReadSnapshotSpaceAsync(container)` | `GET /v1.0/containers/{container}/snapshot-space` |
+| `ReadLineageAsync(container)` | `GET /v1.0/containers/{container}/lineage` |
+| `ListSnapshotSchedulesAsync(container, request)` | `GET /v1.0/containers/{container}/snapshot-schedules` |
+| `PutSnapshotScheduleAsync(container, schedule, request)` | `PUT .../snapshot-schedules/{schedule}` |
+| `PreviewSnapshotScheduleAsync(container, schedule, request)` | `POST .../snapshot-schedules/{schedule}/preview` |
+| `ReadSnapshotScheduleAsync(container, schedule)` | `GET .../snapshot-schedules/{schedule}` |
+| `DeleteSnapshotScheduleAsync(container, schedule)` | `DELETE .../snapshot-schedules/{schedule}` |
+
+Reads return null and deletes return false when the snapshot, schedule, or container does not exist.
+`RollbackSnapshotAsync` takes a safety snapshot first unless `PreserveCurrent` is false, so a rollback can
+be undone by rolling back to `SafetySnapshotName`. Rollback and restore answer 200 even when some keys failed:
+check `Succeeded` (true only when `Failed` is 0). A restore must name `Keys`, `KeysBase64`, or `Prefix`, or set
+`All = true`; the server refuses an empty request (including a null one) with 400, and to make the container
+match the snapshot you roll back instead.
+
+A clone returns at once in state `Copying` (the new container is writable already) unless `Wait` is true. Wait
+for it with `WaitForCloneAsync`, which polls `ReadCloneAsync` (every second and for up to 30 minutes by default;
+`Timeout.InfiniteTimeSpan` for no limit) and returns the record once it is `Ready`. It throws
+`CloneFailedException` (its `Clone` carries the record and `CloneError` the reason; delete the partial container)
+when the copy failed, `CloneWaitTimeoutException` (a `TimeoutException` with `Container` and `LastClone`) when the
+time is up (the copy keeps running), and a `NotFound` `PepperXException` when the container is not a clone.
+`Wait = true` is bounded by the HTTP timeout; a failed copy then answers 409 `CloneFailed`, raised as
+`CloneFailedException` with the record from the error's `Context`. `CloneRecord.PercentComplete` gives progress
+from 0 to 100. A schedule takes
+snapshots on a five-field UTC cron expression and keeps what `KeepLast`, `KeepHourly`, `KeepDaily`, and
+`KeepWeekly` say. `StatisticsResponse.ContainerSnapshots` carries the node's counters.
+
+The WebSocket client has `CreateSnapshotAsync`, `ListSnapshotsAsync`, `ReadSnapshotAsync`,
+`ListSnapshotObjectsAsync`, and `ReadSnapshotObjectAsync`; the rest are REST only. Snapshot errors arrive as
+`PepperXException` with `ErrorType` `SnapshotNotFound`, `SnapshotNotReady`, `SnapshotLimitReached`,
+`SnapshotsDisabled`, `CloneInProgress`, `CloneFailed` (409), `CaptureTimeout` (503 with `Retry-After`: writers
+did not pause within `Snapshots.MaxCaptureStallMs`; retry), or `ClusterUpgradeRequired` (409: an older node
+refuses the operation).
+
+Subscriptions can name `ObjectEventTypeEnum.SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`,
+`CloneCreated`, `CloneReady`, and `CloneFailed`. These events set `ObjectEvent.SnapshotId` (also in `Key`, for
+older clients) and the snapshot's name in `Reason`; on a clone event `ContainerName` is the clone. `SizeBytes` is
+the snapshot's total bytes on `SnapshotCreated` and the bytes copied on `CloneReady` and `CloneFailed`. An event
+type this SDK does not know arrives as `ObjectEventTypeEnum.Unknown`; it is never dropped.
 
 ## Storage administration
 
@@ -1182,14 +1278,15 @@ dotnet run --project src/Sdk.ConsoleApp -- s3          # the S3 example with AWS
 
 The data types walkthrough builds a leaderboard, a session hash with field expiry, a job queue on a
 stream with a consumer group, an atomic transfer, a JSON document, a Bloom filter, a time series,
-vector similarity search, and a backup and restore (skipped on a Memory controller). The `SdkUnit` and
+vector similarity search, a backup and restore, and a snapshot, rollback, and clone (both skipped on a Memory controller). The `SdkUnit` and
 `SdkKeys` suites need no controller. The `SdkKeysLive` suite (binary keys and the empty key) runs only when
 `PEPPERX_M24=1` is set, against a server with binary and empty key support. The `SdkVersioning` suite
 needs no controller; `SdkVersioningLive` runs only when `PEPPERX_VERSIONING=1` is set, against a server with
 the versioning engine. The `SdkObjectAttributes` suite (user metadata, content headers, conditions, Warden S3
 settings, from the shared fixtures) needs no controller; `SdkObjectAttributesLive` runs against the controller, its per-version
 case only with `PEPPERX_VERSIONING=1`. `SdkS3Live` runs the S3 example against `PEPPERX_S3_URL` and skips when
-nothing answers there. The `SdkStorageUnit` suite (storage
+nothing answers there. The `SdkSnapshotUnit` suite (snapshots and clones, from the shared fixture) needs no controller; `SdkSnapshot`
+runs against the controller. The `SdkStorageUnit` suite (storage
 administration, from the shared fixture) needs no controller; `SdkStorage` runs against the controller, and its drain case runs only when `PEPPERX_STORAGE_CLUSTER=1` is set, against a Durable controller with at least four
 storage nodes whose data may be lost. `SdkClusterSettingsUnit` (settings for the whole cluster, from the shared fixture) needs
 no controller; `SdkClusterSettings` needs a Durable one, and releases what it sets. Run the live suites once

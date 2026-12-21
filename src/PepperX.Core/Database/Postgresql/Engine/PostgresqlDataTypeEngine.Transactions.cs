@@ -264,7 +264,7 @@ namespace PepperX.Core.Database.Postgresql
                     {
                         if (hasScripts) await session.LimitLocksAsync(_ScriptLocks, waitToken).ConfigureAwait(false);
                         if (hasScripts && attempt >= _ConflictRetries) await session.LockScriptsAsync(waitToken).ConfigureAwait(false);
-                        await session.LockAsync(KeyLockOrder.Order(known), context.NowUtc, waitToken).ConfigureAwait(false);
+                        await session.LockAsync(KeyLockOrder.Order(known), context.NowUtc, new[] { context.Container.Id }, waitToken).ConfigureAwait(false);
                         locked = true;
                         outcome = await body(session).ConfigureAwait(false);
                         if (!outcome.Commit)

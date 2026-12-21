@@ -118,6 +118,7 @@ describe('old URLs', () => {
       '/search': '/data/search',
       '/query': '/data/query',
       '/backups': '/data/backups',
+      '/snapshots': '/data/snapshots',
       '/capacity': '/node/capacity',
       '/clients': '/node/clients',
       '/settings': '/node/settings',

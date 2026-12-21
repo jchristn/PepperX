@@ -108,6 +108,17 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         }
 
         /// <summary>
+        /// Whether a property (in any case) is JSON true.
+        /// </summary>
+        /// <param name="obj">Object.</param>
+        /// <param name="name">Property name.</param>
+        /// <returns>True when it is.</returns>
+        public static bool GetBool(JsonObject obj, string name)
+        {
+            return Get(obj, name) is JsonValue value && value.TryGetValue(out bool set) && set;
+        }
+
+        /// <summary>
         /// Read an integer property ignoring case.
         /// </summary>
         /// <param name="obj">Object.</param>

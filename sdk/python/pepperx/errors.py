@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from enum import Enum
 from typing import TYPE_CHECKING, Any
 
-from .models import ApiError, FailureDomainLevel
+from .models import ApiError, CloneRecord, FailureDomainLevel
 
 if TYPE_CHECKING:
     from .warden_models import WardenTenantNukeResult
@@ -161,6 +162,63 @@ class ConditionalWriteConflictError(PepperXError):
     key again and retry. A 409 on an unconditional or ``no_overwrite`` write stays a plain :class:`PepperXError`."""
 
 
+class CloneFailedError(PepperXError):
+    """A clone's copy ended ``FAILED`` (``CLONE_FAILED``): raised by ``wait_for_clone``, or when the server answers a
+    clone with ``wait=True`` with 409 ``CloneFailed``. The clone container holds a partial copy; delete it and clone
+    again. ``clone`` is the :class:`~pepperx.CloneRecord` (from the error's ``Context.Clone`` for a server error), or
+    None when the server sent none."""
+
+    def __init__(
+        self,
+        error_type: ApiError,
+        status_code: int,
+        message: str,
+        body: str | None = None,
+        clone: CloneRecord | None = None,
+    ) -> None:
+        super().__init__(error_type, status_code, message, body)
+        if clone is None:
+            try:
+                payload = json.loads(body) if body else None
+            except ValueError:
+                payload = None
+            context = payload.get("Context") if isinstance(payload, dict) else None
+            wire = context.get("Clone") if isinstance(context, dict) else None
+            clone = CloneRecord.from_wire(wire) if isinstance(wire, dict) else None
+        self.clone: CloneRecord | None = clone
+
+    @property
+    def clone_error(self) -> str | None:
+        """Why the copy failed, from the record, or None."""
+        return self.clone.error if self.clone is not None else None
+
+    @staticmethod
+    def from_record(clone: CloneRecord) -> CloneFailedError:
+        """The error for a clone record read in state ``FAILED``."""
+        message = (
+            f"The copy into clone '{clone.container_name}' failed"
+            + (f": {clone.error.rstrip('.')}" if clone.error else "")
+            + ". The container holds a partial copy; delete it and clone again."
+        )
+        return CloneFailedError(ApiError.CLONE_FAILED, 409, message, None, clone)
+
+
+class CloneWaitTimeoutError(TimeoutError):
+    """``wait_for_clone`` gave up: the clone was still copying when the timeout passed. Only the wait ended; the copy
+    keeps running on the server. Wait again, or read progress with ``read_clone``. ``container`` is the clone,
+    ``clone`` the last record read, and ``timeout_seconds`` how long the wait lasted."""
+
+    def __init__(self, container: str, clone: CloneRecord, timeout_seconds: float) -> None:
+        state = clone.state.value if isinstance(clone.state, Enum) else clone.state
+        super().__init__(
+            f"Clone '{container}' is still {state} ({clone.percent_complete:g}% complete) after {timeout_seconds:g} s; "
+            "the copy keeps running on the server."
+        )
+        self.container = container
+        self.clone = clone
+        self.timeout_seconds = timeout_seconds
+
+
 _ERROR_TYPES: dict[ApiError, type[PepperXError]] = {
     ApiError.INSUFFICIENT_STORAGE: InsufficientStorageError,
     ApiError.NOT_SUPPORTED_IN_MODE: NotSupportedInModeError,
@@ -174,6 +232,7 @@ _ERROR_TYPES: dict[ApiError, type[PepperXError]] = {
     ApiError.PRECONDITION_FAILED: PreconditionFailedError,
     ApiError.STORAGE_UNAVAILABLE: StorageUnavailableError,
     ApiError.POLICY_UNSATISFIABLE: PolicyUnsatisfiableError,
+    ApiError.CLONE_FAILED: CloneFailedError,
 }
 
 

@@ -2,8 +2,8 @@
 
 An administrative console for operating a PepperX controller in either mode (Durable or Memory):
 containers and objects with a viewer and editor for every data type, a command console, the Query
-Engine, backups, cross-container metadata search, capacity, memory, and cluster health, request
-history, and an API explorer. Version 0.5.0, alpha.
+Engine, backups, container snapshots and clones, cross-container metadata search, capacity, memory, and cluster health, request
+history, and an API explorer. Version 0.6.0, alpha.
 
 ```bash
 npm install
@@ -34,6 +34,7 @@ src/
     useAnalyticsParams.js  Analytics range and filters in the query string.
   utils/
     api.js            ApiClient, the single point of backend access.
+    snapshots.js      Snapshot helpers, and the route inventory of the Snapshots pages.
     analytics.js      Analytics tab keys, protocol colors, URL parsing, window arithmetic.
     analyticsMock.js  Dev-only mock of /v1.0/admin/analytics, also used by the tests.
     navigation.js     Sections (Data, Node), their tabs, and the old URLs that redirect to them.
@@ -52,6 +53,7 @@ src/
   components/         Shared UI. Built before the views, and used by all of them.
     values/           The value viewer per type, the envelope editor, the command console, and the Lua script editor.
     analytics/        Analytics tabs, toolbar, ChartFrame, and the SVG chart kit.
+    snapshots/        Container tabs, snapshot columns, and the snapshot, rollback, restore, clone, and schedule dialogs.
   views/              One file per route.
     analytics/        One lazily loaded panel per Analytics tab.
 qa/                   Playwright QA sweeps. See qa/README.md.
@@ -84,7 +86,7 @@ deleted and why (they stay selected).
 
 **Related pages are tabs, not sidebar entries.** The sidebar has seven entries: Home, Data, Analytics,
 API Explorer, Cluster, Storage, and Controller. Data (`/data/<tab>`) holds Containers, Objects, Uploads, Search,
-Query, and Backups; Storage (`/storage/<tab>`) holds Overview, Volumes, Policies, Jobs, and Rebalance; Controller
+Query, Backups, and Snapshots; Storage (`/storage/<tab>`) holds Overview, Volumes, Policies, Jobs, and Rebalance; Controller
 (`/node/<tab>`) holds Capacity, Connect, and Settings. Each tab is a link with its own URL
 (`SectionTabs.jsx`), so back, forward, and bookmarks land on it; the section URL opens the first tab. The
 old top-level URLs (`/containers`, `/containers/:container`, `/capacity`, `/settings#analytics-settings`,
@@ -356,6 +358,39 @@ Delete permanently (behind a confirmation that it cannot be undone); a latest de
 Undelete, which deletes the marker by its version ID. Delete markers offer no download: reading one by
 its version ID answers 405. Capacity shows each container's noncurrent figures, and the backup form has
 "Include all versions". Strings live under `versioning.*`.
+
+## Snapshots, clones, and lineage
+
+Container snapshots (`archive/SNAPSHOTS_AND_CLONES_PLAN.md` SN12). Which page calls which route is listed at the top of
+`utils/snapshots.js`. A container's pages have their own tabs under the header (`components/snapshots/ContainerTabs.jsx`):
+Objects (`/data/containers/:c`), Snapshots (`.../snapshots`), and Lineage (`.../lineage`); the Containers row menu opens
+the last two, and its Create snapshot and Create clone open the dialogs of the Snapshots tab where it is.
+
+- **Snapshots tab** (`ContainerSnapshotsView`): the space split from `snapshot-space` (live, held only by snapshots,
+  shared with live data), the snapshots with kind, state, as-of time, objects, exclusive bytes, and expiry (filter by kind,
+  paged by continuation token, multi-delete), and the schedules (cron, keep rules, enabled, next and last run). Take
+  snapshot (name, description, expiry never, after 1 to 36500 days, or at a time), Clone container (from live, optionally
+  keeping the implicit snapshot), Add or edit schedule (cron or `@hourly`..`@monthly`, keep last, hourly, daily, weekly),
+  and per snapshot Browse, Roll back, Restore, Clone, and Delete.
+- **Snapshot page** (`SnapshotDetailView`, `.../snapshots/:id`): the record, the objects by prefix (noncurrent versions
+  and delete markers on request), an object's value and record read through the snapshot's object routes (read-only; the
+  value viewers that would send commands to the live key show the envelope instead), and restore of the selected keys.
+- **Roll back** says up front that a safety snapshot of the container is taken first, so the rollback can be undone by
+  rolling back to it; unchecking it shows a warning and needs the container's name typed. The result links the safety
+  snapshot.
+- **Restore** takes everything, a list of keys (at most 1000), or a prefix; into the container or another one (created
+  when missing); overwriting or skipping keys that exist. Restoring over the source container's keys uses the danger
+  button and says so.
+- **Clone** (from a snapshot or from live) waits for the copy when asked, otherwise shows its progress from
+  `GET /containers/{new}/clone` and keeps following it after the dialog closes.
+- **Lineage tab** (`ContainerLineageView`): what the container was cloned from (with the copy's progress while it runs)
+  and the clones made from it.
+- **Data > Snapshots** (`SnapshotsView`, `/data/snapshots`): every container's snapshots, deleted containers' included,
+  with the `ContainerSnapshots` section of `/v1.0/admin/stats` above them, as Backups shows its section.
+
+Snapshots work in both modes. A controller with `Snapshots.Enabled` off, or without a snapshot store, answers 409
+(`SnapshotsDisabled`, `NotSupportedInMode`); every snapshot page then explains that instead of showing an error. Strings live under
+`snapshots.*`.
 
 ## Objects and Uploads pages
 

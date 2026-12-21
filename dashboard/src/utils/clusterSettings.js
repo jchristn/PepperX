@@ -5,6 +5,7 @@
  * The API names settings in the flat spelling of `PUT /v1.0/admin/settings` (`DistributedRepairConcurrency`).
  */
 
+import { SNAPSHOT_FIELDS } from './snapshotSettings.js';
 import { DISTRIBUTED_FIELDS, distributedShape } from './distributedSettings.js';
 import { SCRIPTING_FIELDS } from './scripts.js';
 import { STORAGE_FIELDS } from './storageSettings.js';
@@ -48,6 +49,7 @@ const GROUPS = [
     settings: S3_FIELDS.map((name) => ({ name: name === 'MaxUserMetadataBytes' ? name : `S3${name}`, labelKey: `settings.s3Field.${name}`, read: (settings) => settings?.S3?.[name] })),
   },
   { titleKey: 'settings.scriptingSection', settings: SCRIPTING_FIELDS.map(({ name }) => ({ name: `Scripting${name}`, labelKey: `settings.scriptingField.${name}`, read: (settings) => settings?.Scripting?.[name] })) },
+  { titleKey: 'settings.snapshotsSection', settings: SNAPSHOT_FIELDS.map(({ name }) => ({ name: `Snapshots${name}`, labelKey: `settings.snapshotsField.${name}`, read: (settings) => settings?.Snapshots?.[name] })) },
   { titleKey: 'analytics.settings.title', settings: ANALYTICS_FIELDS.map((name) => ({ name: `Analytics${name}`, labelKey: `analytics.settings.field.${name}`, read: (settings) => settings?.Analytics?.[name] })) },
   { titleKey: 'settings.editable', settings: Object.entries(GENERAL_FIELDS).map(([name, labelKey]) => ({ name, labelKey, read: (settings) => settings?.[name] })) },
 ];

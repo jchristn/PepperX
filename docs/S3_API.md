@@ -1,6 +1,6 @@
 # PepperX S3 API
 
-PepperX 0.5.0 (alpha) speaks enough of the S3 API that existing S3 tooling (the AWS CLI, the AWS
+PepperX 0.6.0 (alpha) speaks enough of the S3 API that existing S3 tooling (the AWS CLI, the AWS
 SDKs, the MinIO client, `s3cmd`, `rclone`) works against it unchanged for the operations it supports. The
 point is not S3 compatibility for its own sake; it is that you do not have to write a PepperX client to use
 PepperX from a language that already has an S3 one.
@@ -9,6 +9,8 @@ The surface covers buckets, objects, tags, multipart uploads, versioning, user m
 conditional requests, presigned URLs, and browser POST uploads. Configuration S3 models that PepperX has no
 use for (bucket policies, replication, website hosting, and the like) is refused with `501`, never accepted
 and ignored; [What is not implemented](#what-is-not-implemented) lists it with the reasons.
+[`S3_COMPATIBILITY.md`](S3_COMPATIBILITY.md) summarizes the support of every S3 operation and lists every
+extension beyond S3, such as snapshot reads with `x-pepperx-snapshot` or `?snapshot=`.
 
 Default port: **8001**. The S3 surface works the same in Durable and Memory mode (see
 [`MEMORY_MODE.md`](MEMORY_MODE.md)).
@@ -32,6 +34,7 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 - [ACLs and Object Ownership](#acls-and-object-ownership)
 - [Headers PepperX refuses](#headers-pepperx-refuses)
 - [Versioning](#versioning)
+- [Snapshots](#snapshots)
 - [What is not implemented](#what-is-not-implemented)
 - [Errors](#errors)
 - [Monitoring](#monitoring)
@@ -1516,6 +1519,35 @@ aws --endpoint-url http://127.0.0.1:8001 s3api put-bucket-lifecycle-configuratio
 
 ---
 
+## Snapshots
+
+A bucket's [snapshots](SNAPSHOTS.md) can be read over S3. Name the snapshot
+(its name or `snp_` identifier) in the `x-pepperx-snapshot` header, or in the `snapshot` query parameter for
+clients that cannot add headers; the header wins when both are given.
+
+```bash
+curl 'http://127.0.0.1:8001/reports/2026/a.txt?snapshot=before-migration'
+curl -H 'x-pepperx-snapshot: before-migration' 'http://127.0.0.1:8001/reports?list-type=2&prefix=2026/'
+```
+
+- `GetObject` and `HeadObject` return the object as the snapshot holds it, with the same headers, ranges,
+  conditional reads, and structured-value envelopes as a live read. `versionId` reads a version the snapshot
+  holds; a version that is a delete marker is `405 MethodNotAllowed` with `x-amz-delete-marker: true`.
+- `ListObjects` and `ListObjectsV2` list the snapshot's current objects, with prefix, delimiter, and paging as in
+  [Listing](#listing).
+- Each of these responses carries `x-pepperx-snapshot` with the snapshot's identifier.
+- Snapshot reads return the object's user metadata, content headers, and (when asked for, on a whole read) its
+  stored checksum, as live reads do.
+- `HeadBucket` that names a snapshot is `200` when the bucket has that snapshot ready, `403` when it is not ready, and `404` when
+  there is none. Every
+  other operation that names a snapshot is `405 MethodNotAllowed`: a snapshot is read-only. `partNumber` with a
+  snapshot is `400 InvalidArgument`.
+- An unknown snapshot is `404 NoSuchKey` and a snapshot that is not ready is `403 InvalidObjectState`, each with
+  PepperX's message. A `versionId` the snapshot does not hold is `404 NoSuchVersion`.
+- Memory mode has snapshots too; they live in process memory and are lost when the node restarts.
+
+---
+
 ## What is not implemented
 
 PepperX leaves out the parts of S3 that have no meaning on it, or that another part of PepperX already does better.
@@ -1626,6 +1658,9 @@ gets the status without a body, as every `HEAD` error does. Warden adds a few of
 | `ListBuckets` with a bad `max-buckets`, a `continuation-token` the controller did not issue, or a `bucket-region` other than `S3.Region` | `InvalidArgument` | 400 |
 | Container not found | `NoSuchBucket` | 404 |
 | Object not found or expired (except `DeleteObject`, which answers `204` for a missing key) | `NoSuchKey` | 404 |
+| A [snapshot](#snapshots) that does not exist | `NoSuchKey` | 404 |
+| A [snapshot](#snapshots) that is not ready | `InvalidObjectState` | 403 |
+| A write or any operation other than `GetObject`, `HeadObject`, `ListObjects`, `ListObjectsV2`, or `HeadBucket` that names a [snapshot](#snapshots) | `MethodNotAllowed` | 405 |
 | Bucket already exists | `BucketAlreadyExists` | 409 |
 | Bucket not empty | `BucketNotEmpty` | 409 |
 | Payload over `Storage.MaxObjectBytes`, or envelope over `Storage.MaxStructuredWriteBytes` ([Limits](#limits)) | `EntityTooLarge` | 400 |
@@ -2044,6 +2079,7 @@ needs no setting for it.
 
 ## See also
 
+- [`S3_COMPATIBILITY.md`](S3_COMPATIBILITY.md): S3 compatibility by operation, and every extension beyond S3
 - [`DATA_TYPES.md`](DATA_TYPES.md): envelopes for every type
 - [`REST_API.md`](REST_API.md): the complete surface, including labels, metadata objects, paging, and
   the command interface

@@ -255,11 +255,11 @@ TENANTVIEW=0
 [ "$WARDEN" = "1" ] && [ "$ISADMIN" = "0" ] && TENANTVIEW=1
 post '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 if [ "$TENANTVIEW" = "1" ]; then
-  px_eq "tools/list returns 24 tools" "24" "$(jb '.result.tools | length')"
+  px_eq "tools/list returns 41 tools" "41" "$(jb '.result.tools | length')"
   px_eq "tools/list hides the system administrator tools" "[]" \
     "$(jb -c '[.result.tools[].name | select(. == "pepperx_stats" or . == "pepperx_nodes" or startswith("pepperx_memory_"))]')"
 else
-  px_eq "tools/list returns 37 tools" "37" "$(jb '.result.tools | length')"
+  px_eq "tools/list returns 50 tools" "50" "$(jb '.result.tools | length')"
 fi
 px_eq "tools/list includes pepperx_command" "true" "$(jb '[.result.tools[].name] | index("pepperx_command") != null')"
 

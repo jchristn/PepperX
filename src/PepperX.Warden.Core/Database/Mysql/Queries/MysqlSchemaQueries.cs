@@ -25,7 +25,27 @@ namespace PepperX.Warden.Core.Database.Mysql.Queries
             {
                 new SchemaMigration(1, "Initial schema: identity, RBAC, audit, request history, containers, sessions, leases", Version1()),
                 new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2()),
-                new SchemaMigration(3, "Protection policies published to tenants", Version3())
+                new SchemaMigration(3, "Protection policies published to tenants", Version3()),
+                new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4())
+            };
+        }
+
+        private static List<string> Version4()
+        {
+            // backupownership was created by version 1 and never written, so it is replaced rather than altered.
+            return new List<string>
+            {
+                "DROP TABLE IF EXISTS backupownership",
+                "CREATE TABLE IF NOT EXISTS backupownership (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    backupid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    containerguid VARCHAR(64) NULL,\n    containername VARCHAR(64) NULL,\n    backendname VARCHAR(64) NULL,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_backupownership_guid ON backupownership (guid)",
+                "CREATE UNIQUE INDEX ux_backupownership_backup ON backupownership (backupid)",
+                "CREATE INDEX ix_backupownership_tenant_created ON backupownership (tenantguid, createdutc, id)",
+                "CREATE INDEX ix_backupownership_tenant_container ON backupownership (tenantguid, containername)",
+                "CREATE TABLE IF NOT EXISTS snapshotownership (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    snapshotid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    containerguid VARCHAR(64) NULL,\n    containername VARCHAR(64) NULL,\n    backendname VARCHAR(64) NULL,\n    active TINYINT(1) NOT NULL DEFAULT 1,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_snapshotownership_guid ON snapshotownership (guid)",
+                "CREATE UNIQUE INDEX ux_snapshotownership_snapshot ON snapshotownership (snapshotid)",
+                "CREATE INDEX ix_snapshotownership_tenant_created ON snapshotownership (tenantguid, createdutc, id)",
+                "CREATE INDEX ix_snapshotownership_tenant_container ON snapshotownership (tenantguid, containername)"
             };
         }
 

@@ -13,7 +13,7 @@ branch on values rather than parsing message text.
 
 Besides strings with labels, tags, and metadata, the clients cover PepperX's native data types: typed value
 envelopes for every Redis type, the command interface with typed replies and wrappers, transactions,
-and backups. See [Data types](#data-types).
+backups, and [snapshots and clones](#snapshots-and-clones). See [Data types](#data-types).
 
 PepperX is unauthenticated by design. It is backend infrastructure, and access control belongs to
 the application in front of it. Against a bare controller there are no credentials to configure; to reach
@@ -275,7 +275,8 @@ anything is sent.
 A WebSocket connection can subscribe to object events across the whole cluster: `Written`,
 `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified`. A command that changes a
 structured value in place raises `Modified`, with `event.command` naming it and `event.value_type`
-and `event.version` set. Every filter is optional. Delivery is at-most-once with no replay, and
+and `event.version` set. Snapshots and clones raise `SnapshotCreated`, `SnapshotDeleted`,
+`SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed` for their container. Every filter is optional. Delivery is at-most-once with no replay, and
 subscriptions end when the connection closes.
 
 ```python
@@ -609,6 +610,98 @@ client.delete_backup(backup.id)
 ```
 
 The WebSocket client offers the same calls (without `run_async`).
+
+## Snapshots and clones
+
+A snapshot is a read-only view of one container at one instant: every object, noncurrent version, and delete marker.
+Snapshots work in Durable and Memory modes. On a Durable node taking one copies no payload (it holds objects by
+reference), and writers wait at most `Snapshots.MaxCaptureStallMs` while the instant is fixed. A snapshot is addressed
+by its name or its `snp_` identifier under the container it was taken of, and it outlives the container.
+
+```python
+from pepperx import (
+    CloneCreateRequest,
+    CloneFailedError,
+    CloneWaitTimeoutError,
+    SnapshotCreateRequest,
+    SnapshotListRequest,
+    SnapshotObjectListRequest,
+    SnapshotRestoreRequest,
+    SnapshotScheduleRequest,
+)
+
+snap = client.create_snapshot("app", SnapshotCreateRequest(name="before-migration", retention_days=7))
+print(snap.state, snap.object_count, snap.as_of_utc)
+
+page = client.list_snapshots("app", SnapshotListRequest(max_results=100))
+every = client.list_all_snapshots(containers=["app", "photos"])      # GET /v1.0/snapshots
+objects = client.list_snapshot_objects("app", "before-migration", SnapshotObjectListRequest(prefix="2026/"))
+old = client.read_snapshot_object("app", "before-migration", "2026/a.txt")   # ObjectReadResult, or None
+record = client.read_snapshot_object_metadata("app", "before-migration", "2026/a.txt")
+
+# See what a rollback would change first. Nothing is written.
+look = client.preview_snapshot_rollback("app", "before-migration")
+print(look.keys_restored, "to restore,", look.keys_deleted, "to delete:", [change.key for change in look.changes or []])
+
+# Put the container back as it was; a safety snapshot is taken first, so this can be undone.
+result = client.rollback_snapshot("app", "before-migration")
+print(result.keys_restored, result.keys_deleted, result.safety_snapshot_name)
+# A large rollback can outlast the client's timeout; the server finishes it all the same, so do not send it again.
+if not result.succeeded:                              # 200 even when some keys failed
+    print(result.failed, "keys failed:", result.warnings)
+
+# Restore some keys into another container (created when missing). Name keys, keys_base64, or prefix, or all=True.
+client.restore_snapshot("app", "before-migration", SnapshotRestoreRequest(keys=["2026/a.txt"], target_container="app-restored"))
+
+# Clone a snapshot, or the container as it is now. Without wait the call returns at once with state COPYING.
+client.clone_snapshot("app", "before-migration", CloneCreateRequest(name="app-copy"))
+started = client.clone_container("app", CloneCreateRequest(name="app-dev"))
+try:
+    clone = client.wait_for_clone("app-dev", poll_seconds=1.0, timeout_seconds=1800)
+    print(clone.state, clone.percent_complete, client.read_lineage("app").clones)
+except CloneFailedError as failed:
+    print("copy failed:", failed.clone_error)        # delete the partial container
+except CloneWaitTimeoutError as waiting:
+    print(waiting)                                    # the copy keeps running on the server
+
+print(client.read_snapshot_space("app").snapshot_exclusive_bytes)
+
+client.put_snapshot_schedule("app", "nightly", SnapshotScheduleRequest(cron="0 2 * * *", keep_daily=7))
+plan = client.preview_snapshot_schedule("app", "nightly", SnapshotScheduleRequest(cron="0 2 * * *", keep_daily=2))
+print(plan.deleted, "snapshots would go")             # what a change of the rules would delete; saves nothing
+client.list_snapshot_schedules("app")
+client.delete_snapshot_schedule("app", "nightly")
+
+client.delete_snapshot("app", "before-migration")    # False when there was none
+```
+
+Reads return `None` and deletes return `False` when the snapshot, schedule, or container does not exist. The
+snapshot errors have their own codes: `ApiError.SNAPSHOT_NOT_FOUND`, `SNAPSHOT_NOT_READY`, `SNAPSHOT_LIMIT_REACHED`,
+`SNAPSHOTS_DISABLED`, `CLONE_IN_PROGRESS` (deleting a snapshot a clone still copies from), `CLONE_FAILED` (409),
+`CAPTURE_TIMEOUT` (503 with `Retry-After`: writers did not pause within `Snapshots.MaxCaptureStallMs`; retry), and
+`CLUSTER_UPGRADE_REQUIRED` (409: an older node refuses the operation). `statistics()` reports the node's totals in
+`container_snapshots`.
+
+`wait_for_clone` is the recommended way to wait for a clone: it polls `read_clone` (every `poll_seconds`, default
+1.0, for up to `timeout_seconds`, default 1800; None for no limit) and returns the record once it is `READY`. It raises
+`CloneFailedError` (`clone` holds the record and `clone_error` the reason; delete the partial container) when the copy
+failed, `CloneWaitTimeoutError` (a `TimeoutError` with `container` and the last `clone`) when the time is up (the copy
+keeps running), and a `NOT_FOUND` `PepperXError` when the container is not a clone. `wait=True` is bounded by the HTTP
+timeout; a failed copy then answers 409 `CloneFailed`, raised as `CloneFailedError` with the record from the error's
+`Context`. Clone records carry `percent_complete` (0 to 100).
+
+Rollback and restore return even when some keys failed: check `succeeded` (True only when `failed` is 0). A restore
+must name `keys`, `keys_base64`, or `prefix`, or set `all=True`; the server refuses an empty request (including the
+default None) with 400. To make the container match the snapshot, roll back instead.
+
+Subscriptions can name `ObjectEventType.SNAPSHOT_CREATED`, `SNAPSHOT_DELETED`, `SNAPSHOT_ROLLED_BACK`,
+`CLONE_CREATED`, `CLONE_READY`, and `CLONE_FAILED`. These events set `snapshot_id` (also in `key`, for older clients)
+and the snapshot's name in `reason`; on a clone event `container_name` is the clone. `size_bytes` is the snapshot's
+total bytes on `SNAPSHOT_CREATED` and the bytes copied on `CLONE_READY` and `CLONE_FAILED`. An event type the SDK does
+not know is kept as its string; it is never dropped.
+
+The async client offers the same calls. The WebSocket client has `create_snapshot`, `list_snapshots` (with
+`container` None for every container's), `read_snapshot`, `list_snapshot_objects`, and `read_snapshot_object`.
 
 ## Storage administration
 
@@ -1099,7 +1192,7 @@ PEPPERX_M24=1 pytest tests/test_keys_live.py   # binary and empty keys; needs a 
 PEPPERX_VERSIONING=1 pytest tests/test_versioning.py   # versioned containers; needs the versioning engine
 PEPPERX_STORAGE_CLUSTER=1 pytest tests/test_storage.py  # drains too; needs 4 or more storage nodes whose data may be lost
 python examples/console.py    # narrated end-to-end walkthrough
-python examples/datatypes.py  # data types, commands, transactions, and backups (either mode)
+python examples/datatypes.py  # data types, commands, transactions, backups, and snapshots (either mode)
 python examples/versioning.py # versioning: overwrite, list, read an old version, delete, undelete, restore
 PEPPERX_S3_URL=http://127.0.0.1:8001 python examples/s3.py   # boto3 against PepperX's S3 surface
 ruff check . && mypy pepperx

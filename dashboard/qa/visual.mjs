@@ -33,6 +33,14 @@ function isExpectedAnalytics404(message) {
   return /status of 404/.test(message.text()) && /\/v1\.0\/admin\/analytics/.test(message.location()?.url || '');
 }
 
+/**
+ * A 409 from a snapshot route is a node without snapshots (Snapshots.Enabled off, or no snapshot store): the
+ * Snapshots pages show their "not available" state, so it is reported separately, like the analytics 404s.
+ */
+function isExpectedSnapshot409(message) {
+  return /status of 409/.test(message.text()) && /\/v1\.0\/(snapshots|containers\/[^/]+\/(snapshots|snapshot-space|snapshot-schedules|lineage))/.test(message.location()?.url || '');
+}
+
 const VIEWPORTS = [
   { name: 'desktop', width: 1280, height: 900 },
   { name: 'tablet', width: 768, height: 1024 },
@@ -51,6 +59,9 @@ const ROUTES = [
   ['search', '/data/search'],
   ['query', '/data/query'],
   ['backups', '/data/backups'],
+  ['snapshots', '/data/snapshots'],
+  ['container-snapshots', '/data/containers/telemetry/snapshots'],
+  ['container-lineage', '/data/containers/telemetry/lineage'],
   ['node', '/node'],
   ['capacity', '/node/capacity'],
   ['clients', '/node/clients'],
@@ -91,6 +102,7 @@ for (const theme of ['light', 'dark']) {
     page.on('console', (message) => {
       if (message.type() !== 'error') return;
       if (isExpectedAnalytics404(message)) notes.push(`[analytics-404 ${theme}/${viewport.name}] ${message.location()?.url}`);
+      else if (isExpectedSnapshot409(message)) notes.push(`[snapshots-409 ${theme}/${viewport.name}] ${message.location()?.url}`);
       else problems.push(`[console ${theme}/${viewport.name}] ${message.text()}`);
     });
     page.on('pageerror', (error) => problems.push(`[pageerror ${theme}/${viewport.name}] ${error.message}`));

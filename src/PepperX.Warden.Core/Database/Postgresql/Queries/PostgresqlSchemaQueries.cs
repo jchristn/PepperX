@@ -23,7 +23,27 @@ namespace PepperX.Warden.Core.Database.Postgresql.Queries
             {
                 new SchemaMigration(1, "Initial schema: identity, RBAC, audit, request history, containers, sessions, leases", Version1()),
                 new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2()),
-                new SchemaMigration(3, "Protection policies published to tenants", Version3())
+                new SchemaMigration(3, "Protection policies published to tenants", Version3()),
+                new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4())
+            };
+        }
+
+        private static List<string> Version4()
+        {
+            // backupownership was created by version 1 and never written, so it is replaced rather than altered.
+            return new List<string>
+            {
+                "DROP TABLE IF EXISTS backupownership",
+                "CREATE TABLE IF NOT EXISTS backupownership (\n    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    backupid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    containerguid VARCHAR(64) NULL,\n    containername VARCHAR(64) NULL,\n    backendname VARCHAR(64) NULL,\n    active BOOLEAN NOT NULL DEFAULT TRUE,\n    createdutc TIMESTAMP NOT NULL,\n    lastupdateutc TIMESTAMP NOT NULL\n)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_backupownership_guid ON backupownership (guid)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_backupownership_backup ON backupownership (backupid)",
+                "CREATE INDEX IF NOT EXISTS ix_backupownership_tenant_created ON backupownership (tenantguid, createdutc, id)",
+                "CREATE INDEX IF NOT EXISTS ix_backupownership_tenant_container ON backupownership (tenantguid, containername)",
+                "CREATE TABLE IF NOT EXISTS snapshotownership (\n    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    snapshotid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    containerguid VARCHAR(64) NULL,\n    containername VARCHAR(64) NULL,\n    backendname VARCHAR(64) NULL,\n    active BOOLEAN NOT NULL DEFAULT TRUE,\n    createdutc TIMESTAMP NOT NULL,\n    lastupdateutc TIMESTAMP NOT NULL\n)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_snapshotownership_guid ON snapshotownership (guid)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_snapshotownership_snapshot ON snapshotownership (snapshotid)",
+                "CREATE INDEX IF NOT EXISTS ix_snapshotownership_tenant_created ON snapshotownership (tenantguid, createdutc, id)",
+                "CREATE INDEX IF NOT EXISTS ix_snapshotownership_tenant_container ON snapshotownership (tenantguid, containername)"
             };
         }
 

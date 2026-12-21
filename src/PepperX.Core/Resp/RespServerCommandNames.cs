@@ -46,6 +46,18 @@ namespace PepperX.Core.Resp
                     new string[] { "container" })
             },
             {
+                "pepperx.snapshot.select",
+                new RespExtensionCommand(
+                    "pepperx.snapshot.select",
+                    -2,
+                    new string[] { "loading", "stale", "noscript" },
+                    new string[] { "@connection", "@read" },
+                    "Reads a snapshot of a container, read-only, until NONE, SELECT, PEPPERX.SELECT, or RESET.",
+                    "connection",
+                    "O(1)",
+                    new string[] { "container", "snapshot" })
+            },
+            {
                 "pepperx.scriptcontext",
                 new RespExtensionCommand(
                     "pepperx.scriptcontext",
@@ -103,6 +115,7 @@ namespace PepperX.Core.Resp
             { "function", new string[] { "load", "delete", "list", "stats", "kill", "flush", "dump", "restore", "help" } },
             { "script", new string[] { "load", "exists", "flush", "kill", "debug", "help" } },
             { "pepperx.select", Array.Empty<string>() },
+            { "pepperx.snapshot.select", Array.Empty<string>() },
             { "pepperx.scriptcontext", Array.Empty<string>() },
             { "pepperx.scriptdenials", Array.Empty<string>() }
         };

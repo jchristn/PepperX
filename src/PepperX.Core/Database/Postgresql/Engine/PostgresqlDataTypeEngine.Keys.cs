@@ -768,18 +768,9 @@ namespace PepperX.Core.Database.Postgresql
                 return;
             }
 
-            // Redis's vector set and RedisBloom module types (Bloom, Cuckoo, Count-min, Top-K, t-digest) have no copy
-            // callback, so COPY of them is refused.
-            switch (source.ValueType)
-            {
-                case ValueTypeEnum.VectorSet:
-                case ValueTypeEnum.BloomFilter:
-                case ValueTypeEnum.CuckooFilter:
-                case ValueTypeEnum.CountMinSketch:
-                case ValueTypeEnum.TopK:
-                case ValueTypeEnum.TDigest:
-                    throw new CommandException(RedisErrors.ModuleCopyNotSupported);
-            }
+            // Redis refuses COPY of a vector set or a RedisBloom module type (no copy callback); PepperX copies them with
+            // the same SQL a noncurrent version uses. The copy's new extent id has no cached vector graph, so the first
+            // VSIM on it rebuilds the graph from the copied rows.
             Extent copy = await s.CreateAsync(to, destinationKey, source.ValueType, source.ExpiresUtc, false, token).ConfigureAwait(false);
             long count = source.MemberCount;
             long bytes = source.MemberBytes;
@@ -800,6 +791,7 @@ namespace PepperX.Core.Database.Postgresql
                 case ValueTypeEnum.Stream: sql = EngineQueries.CopyStream; break;
                 case ValueTypeEnum.Json: sql = JsonQueries.Copy; break;
                 case ValueTypeEnum.TimeSeries: sql = String.Empty; break;
+                case ValueTypeEnum.VectorSet: sql = VectorSetQueries.Copy; break;
                 case ValueTypeEnum.BloomFilter:
                 case ValueTypeEnum.CuckooFilter:
                 case ValueTypeEnum.CountMinSketch:

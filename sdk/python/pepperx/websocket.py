@@ -52,6 +52,11 @@ from .models import (
     OverflowNotification,
     RestoreVersionResult,
     ServerMode,
+    Snapshot,
+    SnapshotCreateRequest,
+    SnapshotListRequest,
+    SnapshotObjectListRequest,
+    SnapshotObjectRecord,
     Statistics,
     Subscription,
     TopKeysResponse,
@@ -61,7 +66,7 @@ from .models import (
     _parse_optional_datetime,
     format_expiry,
 )
-from .storage import AsyncStorageMethods, _StorageRequest
+from .storage import AsyncStorageMethods, _page, _StorageRequest
 from .values import (
     Argument,
     CommandReply,
@@ -689,6 +694,58 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods, A
                 raise
         return await self.execute_command(container, None, by_source)
 
+    # ---------------------------------------------------------------------- snapshots
+
+    async def create_snapshot(self, container: str, request: SnapshotCreateRequest | None = None) -> Snapshot:
+        """Take a snapshot of a container (``SnapshotCreate``). Returns once it is ready."""
+        body = (request or SnapshotCreateRequest()).to_wire()
+        return Snapshot.from_wire(self._require(await self._send("SnapshotCreate", container=container, body=body)))
+
+    async def list_snapshots(
+        self, container: str | None, request: SnapshotListRequest | None = None
+    ) -> EnumerationResult[Snapshot]:
+        """List a container's snapshots, newest first (``SnapshotList``); with ``container`` None, every
+        container's."""
+        body = (request or SnapshotListRequest()).to_wire()
+        return _page(
+            self._require(await self._send("SnapshotList", container=container, body=body)), Snapshot.from_wire
+        )
+
+    async def read_snapshot(self, container: str, snapshot: str) -> Snapshot | None:
+        """Read a snapshot by name or identifier (``SnapshotRead``), or None when there is none."""
+        response = await self._send("SnapshotRead", container=container, snapshot=snapshot)
+        if response.get("StatusCode") == 404:
+            return None
+        return Snapshot.from_wire(self._require(response))
+
+    async def list_snapshot_objects(
+        self, container: str, snapshot: str, request: SnapshotObjectListRequest | None = None
+    ) -> EnumerationResult[SnapshotObjectRecord]:
+        """List a snapshot's objects in key order (``SnapshotObjectList``)."""
+        body = (request or SnapshotObjectListRequest()).to_wire()
+        response = await self._send("SnapshotObjectList", container=container, snapshot=snapshot, body=body)
+        return _page(self._require(response), SnapshotObjectRecord.from_wire)
+
+    async def read_snapshot_object(
+        self, container: str, snapshot: str, key: KeyLike, version_id: str | None = None
+    ) -> ObjectReadResult | None:
+        """Read an object as a snapshot holds it (``SnapshotObjectRead``), or None when the snapshot or the key is
+        not there. A structured value's ``data`` is its JSON value envelope, as over REST."""
+        response = await self._send(
+            "SnapshotObjectRead", container=container, key=key, version_id=version_id, snapshot=snapshot
+        )
+        if response.get("StatusCode") == 404:
+            return None
+        self._raise(response)
+        result = _ws_read_result(response)
+        fields = response.get("Result") or {}
+        result.value_type = ValueType.parse(fields.get("ValueType"))
+        result.version = int(fields.get("Version") or 0)
+        if not response.get("DataBase64") and "Value" in fields:
+            result.data = json.dumps(fields["Value"]).encode("utf-8")
+            result.member_count = int(fields.get("MemberCount") or 0)
+        return result
+
     # ------------------------------------------------------------------------ backups
 
     async def create_backup(self, request: BackupCreateRequest | None = None) -> Backup:
@@ -824,6 +881,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods, A
         key: KeyLike | None = None,
         body: Any | None = None,
         version_id: str | None = None,
+        snapshot: str | None = None,
     ) -> dict[str, Any]:
         """Send one envelope and await its correlated response."""
         if self._socket is None:
@@ -836,6 +894,8 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods, A
         envelope.update(key_fields(key))
         if version_id is not None:
             envelope["VersionId"] = version_id
+        if snapshot is not None:
+            envelope["Snapshot"] = snapshot
         if body is not None:
             envelope["Body"] = body
 

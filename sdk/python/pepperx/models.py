@@ -39,6 +39,19 @@ class ApiError(str, Enum):
     PRECONDITION_FAILED = "PreconditionFailed"
     STORAGE_UNAVAILABLE = "StorageUnavailable"
     POLICY_UNSATISFIABLE = "PolicyUnsatisfiable"
+    SNAPSHOT_NOT_FOUND = "SnapshotNotFound"
+    SNAPSHOT_NOT_READY = "SnapshotNotReady"
+    SNAPSHOT_LIMIT_REACHED = "SnapshotLimitReached"
+    SNAPSHOTS_DISABLED = "SnapshotsDisabled"
+    CLONE_IN_PROGRESS = "CloneInProgress"
+    CLONE_FAILED = "CloneFailed"
+    """A clone with ``wait`` ended ``Failed`` (409); raised as :class:`~pepperx.CloneFailedError`, whose ``clone``
+    holds the record from the error's ``Context``."""
+    CAPTURE_TIMEOUT = "CaptureTimeout"
+    """Writers did not pause within ``Snapshots.MaxCaptureStallMs`` (503, with ``Retry-After``); retry, or raise the
+    setting."""
+    CLUSTER_UPGRADE_REQUIRED = "ClusterUpgradeRequired"
+    """An older node in the cluster refuses the operation (409); upgrade every node first."""
 
     @staticmethod
     def parse(value: str | None) -> ApiError:
@@ -166,7 +179,13 @@ def _parse_lenient(enum: type[Enum], value: Any) -> Any:
 
 
 class ObjectEventType(str, Enum):
-    """The kind of change an :class:`ObjectEvent` describes."""
+    """The kind of change an :class:`ObjectEvent` describes.
+
+    The snapshot and clone events carry ``snapshot_id``, and ``reason`` holds the snapshot's name; on a clone event
+    the container fields name the clone (the new container). ``SNAPSHOT_CREATED`` and ``CLONE_READY`` (and
+    ``CLONE_FAILED``) set ``size_bytes`` to the snapshot's total bytes and the bytes copied. An event type this SDK does
+    not know is kept as its string, never dropped.
+    """
 
     WRITTEN = "Written"
     METADATA_UPDATED = "MetadataUpdated"
@@ -174,6 +193,13 @@ class ObjectEventType(str, Enum):
     EXPIRY_CHANGED = "ExpiryChanged"
     EXPIRED = "Expired"
     MODIFIED = "Modified"
+    SNAPSHOT_CREATED = "SnapshotCreated"
+    SNAPSHOT_DELETED = "SnapshotDeleted"
+    SNAPSHOT_ROLLED_BACK = "SnapshotRolledBack"
+    CLONE_CREATED = "CloneCreated"
+    CLONE_READY = "CloneReady"
+    CLONE_FAILED = "CloneFailed"
+    """A clone's copy failed, leaving a partial container to delete."""
 
 
 _EVENT_TYPE_VALUES = {t.value for t in ObjectEventType}
@@ -618,7 +644,8 @@ class ObjectEvent:
 
     ``event_type`` is ``MODIFIED`` when a data-type command changed a structured value in place, in
     which case ``command`` names it (for example ``hset``). An event type this SDK does not know is
-    kept as its string.
+    kept as its string. On a snapshot or clone event ``snapshot_id`` is the snapshot (``snp_...``; ``key`` also holds
+    it, for older clients) and ``reason`` its name; ``reason`` is ``Evicted`` for a Memory-mode eviction.
     """
 
     event_id: str = ""
@@ -635,6 +662,8 @@ class ObjectEvent:
     value_type: ValueType | None = None
     command: str | None = None
     version: int | None = None
+    reason: str | None = None
+    snapshot_id: str | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ObjectEvent:
@@ -655,6 +684,8 @@ class ObjectEvent:
             value_type=ValueType.parse(data.get("ValueType")) if data.get("ValueType") else None,
             command=data.get("Command"),
             version=data.get("Version"),
+            reason=data.get("Reason"),
+            snapshot_id=data.get("SnapshotId"),
         )
 
 
@@ -758,6 +789,7 @@ class Statistics:
     backups: BackupStatistics | None = None
     keys_by_type: dict[str, int] = field(default_factory=dict)
     snapshots: SnapshotStatistics | None = None
+    container_snapshots: ContainerSnapshotStatistics | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> Statistics:
@@ -789,6 +821,11 @@ class Statistics:
             backups=BackupStatistics.from_wire(data["Backups"]) if data.get("Backups") else None,
             keys_by_type=dict(data.get("KeysByType") or {}),
             snapshots=SnapshotStatistics.from_wire(data["Snapshots"]) if data.get("Snapshots") else None,
+            container_snapshots=(
+                ContainerSnapshotStatistics.from_wire(data["ContainerSnapshots"])
+                if data.get("ContainerSnapshots")
+                else None
+            ),
         )
 
 
@@ -1125,6 +1162,650 @@ class BackupRestoreResult:
             warnings=list(data.get("Warnings") or []),
             duration_ms=float(data.get("DurationMs", 0) or 0),
         )
+
+
+# ------------------------------------------------------------------------------ snapshots and clones
+
+
+class SnapshotState(str, Enum):
+    """The state of a container snapshot."""
+
+    CAPTURING = "Capturing"
+    READY = "Ready"
+    FAILED = "Failed"
+    DELETING = "Deleting"
+
+
+class SnapshotKind(str, Enum):
+    """Why a snapshot exists: taken by a caller, by a schedule, by a clone of a live container, or before a rollback."""
+
+    MANUAL = "Manual"
+    SCHEDULED = "Scheduled"
+    IMPLICIT = "Implicit"
+    SAFETY = "Safety"
+
+
+class CloneState(str, Enum):
+    """The state of a clone's copy."""
+
+    COPYING = "Copying"
+    READY = "Ready"
+    FAILED = "Failed"
+
+
+@dataclass
+class Snapshot:
+    """A read-only view of a container at one instant (``as_of_utc``). It holds every object, noncurrent version, and
+    delete marker by reference, and outlives its container.
+
+    ``exclusive_bytes`` is what deleting it would free, refreshed every ``Snapshots.ExclusiveBytesIntervalSeconds``
+    (``exclusive_bytes_utc``); None until first computed.
+    """
+
+    id: str = ""
+    container_id: str = ""
+    container_name: str = ""
+    name: str = ""
+    description: str | None = None
+    state: SnapshotState | str = SnapshotState.CAPTURING
+    kind: SnapshotKind | str = SnapshotKind.MANUAL
+    node_id: str | None = None
+    as_of_utc: datetime | None = None
+    completed_utc: datetime | None = None
+    expires_utc: datetime | None = None
+    object_count: int = 0
+    version_count: int = 0
+    total_bytes: int = 0
+    exclusive_bytes: int | None = None
+    exclusive_bytes_utc: datetime | None = None
+    schedule_id: str | None = None
+    capture_stall_ms: float = 0.0
+    error: str | None = None
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> Snapshot:
+        """Build from the server's JSON representation."""
+        return Snapshot(
+            id=data.get("Id", ""),
+            container_id=data.get("ContainerId", ""),
+            container_name=data.get("ContainerName", ""),
+            name=data.get("Name", ""),
+            description=data.get("Description"),
+            state=_parse_lenient(SnapshotState, data.get("State")) or SnapshotState.CAPTURING,
+            kind=_parse_lenient(SnapshotKind, data.get("Kind")) or SnapshotKind.MANUAL,
+            node_id=data.get("NodeId"),
+            as_of_utc=_parse_optional_datetime(data.get("AsOfUtc")),
+            completed_utc=_parse_optional_datetime(data.get("CompletedUtc")),
+            expires_utc=_parse_optional_datetime(data.get("ExpiresUtc")),
+            object_count=data.get("ObjectCount", 0),
+            version_count=data.get("VersionCount", 0),
+            total_bytes=data.get("TotalBytes", 0),
+            exclusive_bytes=data.get("ExclusiveBytes"),
+            exclusive_bytes_utc=_parse_optional_datetime(data.get("ExclusiveBytesUtc")),
+            schedule_id=data.get("ScheduleId"),
+            capture_stall_ms=float(data.get("CaptureStallMs", 0) or 0),
+            error=data.get("Error"),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+        )
+
+
+@dataclass
+class SnapshotObjectRecord:
+    """An object, noncurrent version, or delete marker as a snapshot holds it (no payload).
+
+    ``state`` is ``Active`` for the current version, ``Noncurrent``, or ``DeleteMarker``. ``key_bytes`` has the key's
+    bytes, also for a key that is not valid UTF-8 (then ``key`` is None).
+    """
+
+    container_id: str = ""
+    container_name: str = ""
+    key: str | None = ""
+    key_bytes: bytes | None = None
+    extent_id: str = ""
+    value_type: ValueType = ValueType.STRING
+    size_bytes: int = 0
+    sha256: str = ""
+    md5: str | None = None
+    etag: str | None = None
+    content_type: str | None = None
+    labels: list[str] = field(default_factory=list)
+    tags: dict[str, str] = field(default_factory=dict)
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    expires_utc: datetime | None = None
+    version: int = 0
+    member_count: int = 0
+    version_id: str = "null"
+    state: str = "Active"
+    is_delete_marker: bool = False
+    noncurrent_since_utc: datetime | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SnapshotObjectRecord:
+        """Build from the server's JSON representation."""
+        key, key_bytes = key_from_wire(data)
+        return SnapshotObjectRecord(
+            container_id=data.get("ContainerId", ""),
+            container_name=data.get("ContainerName", ""),
+            key=key,
+            key_bytes=key_bytes,
+            extent_id=data.get("ExtentId", ""),
+            value_type=ValueType.parse(data.get("ValueType")),
+            size_bytes=data.get("SizeBytes", 0),
+            sha256=data.get("Sha256", ""),
+            md5=data.get("Md5"),
+            etag=data.get("Etag"),
+            content_type=data.get("ContentType"),
+            labels=list(data.get("Labels") or []),
+            tags=dict(data.get("Tags") or {}),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            expires_utc=_parse_optional_datetime(data.get("ExpiresUtc")),
+            version=data.get("Version", 0),
+            member_count=data.get("MemberCount", 0),
+            version_id=data.get("VersionId") or "null",
+            state=data.get("State") or "Active",
+            is_delete_marker=bool(data.get("IsDeleteMarker", False)),
+            noncurrent_since_utc=_parse_optional_datetime(data.get("NoncurrentSinceUtc")),
+        )
+
+
+@dataclass
+class SnapshotRollbackChange:
+    """A key that a rollback would change. ``change`` is ``Restore`` (the snapshot's value is written over the live one,
+    or a missing key comes back) or ``Delete`` (the snapshot does not hold the key). ``key`` is None when it is not valid
+    UTF-8; its bytes are then in ``key_base64``."""
+
+    key: str | None = None
+    key_base64: str | None = None
+    change: str = "Restore"
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SnapshotRollbackChange:
+        """Build from the server's JSON representation."""
+        return SnapshotRollbackChange(
+            key=data.get("Key"), key_base64=data.get("KeyBase64"), change=data.get("Change", "Restore")
+        )
+
+
+@dataclass
+class SnapshotRollbackResult:
+    """The outcome of rolling a container back to a snapshot. ``safety_snapshot_id`` names the snapshot taken first
+    (roll back to it to undo), or None when ``preserve_current`` was False."""
+
+    container_name: str = ""
+    snapshot_id: str = ""
+    safety_snapshot_id: str | None = None
+    safety_snapshot_name: str | None = None
+    keys_restored: int = 0
+    keys_deleted: int = 0
+    keys_unchanged: int = 0
+    expired_skipped: int = 0
+    failed: int = 0
+    succeeded: bool = True
+    """True when every key was handled (``failed`` is 0). A 200 response does not mean every key succeeded; check
+    ``succeeded`` or ``failed``."""
+    warnings: list[str] = field(default_factory=list)
+    duration_ms: float = 0.0
+    dry_run: bool = False
+    """True when nothing was changed: the counts are what a rollback at that moment would have done."""
+    changes: list[SnapshotRollbackChange] | None = None
+    """For a dry run, up to 1000 of the keys a rollback would change; None otherwise."""
+    changes_truncated: bool = False
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SnapshotRollbackResult:
+        """Build from the server's JSON representation."""
+        return SnapshotRollbackResult(
+            container_name=data.get("ContainerName", ""),
+            snapshot_id=data.get("SnapshotId", ""),
+            safety_snapshot_id=data.get("SafetySnapshotId"),
+            safety_snapshot_name=data.get("SafetySnapshotName"),
+            keys_restored=data.get("KeysRestored", 0),
+            keys_deleted=data.get("KeysDeleted", 0),
+            keys_unchanged=data.get("KeysUnchanged", 0),
+            expired_skipped=data.get("ExpiredSkipped", 0),
+            failed=data.get("Failed", 0),
+            succeeded=bool(data.get("Succeeded", (data.get("Failed") or 0) == 0)),
+            warnings=list(data.get("Warnings") or []),
+            duration_ms=float(data.get("DurationMs", 0) or 0),
+            dry_run=bool(data.get("DryRun", False)),
+            changes=None
+            if data.get("Changes") is None
+            else [SnapshotRollbackChange.from_wire(change) for change in data["Changes"]],
+            changes_truncated=bool(data.get("ChangesTruncated", False)),
+        )
+
+
+@dataclass
+class SnapshotSchedulePreview:
+    """What a schedule's next run would keep and delete. ``kept`` counts the snapshot that run takes; ``freed_bytes`` is
+    the least that deleting ``snapshots`` (newest first) frees, by the last measurement."""
+
+    kept: int = 0
+    deleted: int = 0
+    freed_bytes: int = 0
+    snapshots: list[Snapshot] = field(default_factory=list)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SnapshotSchedulePreview:
+        """Build from the server's JSON representation."""
+        return SnapshotSchedulePreview(
+            kept=data.get("Kept", 0),
+            deleted=data.get("Deleted", 0),
+            freed_bytes=data.get("FreedBytes", 0),
+            snapshots=[Snapshot.from_wire(item) for item in data.get("Snapshots") or []],
+        )
+
+
+@dataclass
+class SnapshotRestoreResult:
+    """The outcome of restoring objects from a snapshot."""
+
+    snapshot_id: str = ""
+    target_container: str = ""
+    keys_restored: int = 0
+    bytes_restored: int = 0
+    not_found: int = 0
+    skipped: int = 0
+    expired_skipped: int = 0
+    failed: int = 0
+    succeeded: bool = True
+    """True when every key was handled (``failed`` is 0). A 200 response does not mean every key succeeded; check
+    ``succeeded`` or ``failed``."""
+    warnings: list[str] = field(default_factory=list)
+    duration_ms: float = 0.0
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SnapshotRestoreResult:
+        """Build from the server's JSON representation."""
+        return SnapshotRestoreResult(
+            snapshot_id=data.get("SnapshotId", ""),
+            target_container=data.get("TargetContainer", ""),
+            keys_restored=data.get("KeysRestored", 0),
+            bytes_restored=data.get("BytesRestored", 0),
+            not_found=data.get("NotFound", 0),
+            skipped=data.get("Skipped", 0),
+            expired_skipped=data.get("ExpiredSkipped", 0),
+            failed=data.get("Failed", 0),
+            succeeded=bool(data.get("Succeeded", (data.get("Failed") or 0) == 0)),
+            warnings=list(data.get("Warnings") or []),
+            duration_ms=float(data.get("DurationMs", 0) or 0),
+        )
+
+
+@dataclass
+class CloneRecord:
+    """A container made by a clone: its source snapshot, and the progress of the copy.
+
+    ``implicit_snapshot`` is True for a clone of a live container, whose snapshot is deleted when the copy finishes
+    unless ``keep_snapshot``.
+    """
+
+    container_id: str = ""
+    container_name: str = ""
+    source_container_id: str = ""
+    source_container_name: str = ""
+    source_snapshot_id: str = ""
+    source_snapshot_name: str = ""
+    implicit_snapshot: bool = False
+    keep_snapshot: bool = False
+    state: CloneState | str = CloneState.COPYING
+    total_objects: int = 0
+    copied_objects: int = 0
+    copied_bytes: int = 0
+    failed_objects: int = 0
+    error: str | None = None
+    node_id: str | None = None
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    completed_utc: datetime | None = None
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+    percent_complete: float = 0.0
+    """Share of the copy done, 0 to 100, as the server computes it: 100 once ``READY``, otherwise copied plus failed
+    objects over ``total_objects`` (0 while the total is not known), rounded to one decimal."""
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> CloneRecord:
+        """Build from the server's JSON representation."""
+        return CloneRecord(
+            container_id=data.get("ContainerId", ""),
+            container_name=data.get("ContainerName", ""),
+            source_container_id=data.get("SourceContainerId", ""),
+            source_container_name=data.get("SourceContainerName", ""),
+            source_snapshot_id=data.get("SourceSnapshotId", ""),
+            source_snapshot_name=data.get("SourceSnapshotName", ""),
+            implicit_snapshot=bool(data.get("ImplicitSnapshot", False)),
+            keep_snapshot=bool(data.get("KeepSnapshot", False)),
+            state=_parse_lenient(CloneState, data.get("State")) or CloneState.COPYING,
+            total_objects=data.get("TotalObjects", 0),
+            copied_objects=data.get("CopiedObjects", 0),
+            copied_bytes=data.get("CopiedBytes", 0),
+            failed_objects=data.get("FailedObjects", 0),
+            error=data.get("Error"),
+            node_id=data.get("NodeId"),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            completed_utc=_parse_optional_datetime(data.get("CompletedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+            percent_complete=float(data.get("PercentComplete", 0) or 0),
+        )
+
+
+@dataclass
+class ContainerSnapshotSpace:
+    """How a container's space divides: live bytes, bytes only its snapshots hold (deleting every snapshot frees
+    them), and bytes its snapshots share with live data."""
+
+    container_name: str = ""
+    live_bytes: int = 0
+    snapshot_exclusive_bytes: int = 0
+    shared_bytes: int = 0
+    snapshot_count: int = 0
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> ContainerSnapshotSpace:
+        """Build from the server's JSON representation."""
+        return ContainerSnapshotSpace(
+            container_name=data.get("ContainerName", ""),
+            live_bytes=data.get("LiveBytes", 0),
+            snapshot_exclusive_bytes=data.get("SnapshotExclusiveBytes", 0),
+            shared_bytes=data.get("SharedBytes", 0),
+            snapshot_count=data.get("SnapshotCount", 0),
+        )
+
+
+@dataclass
+class ContainerLineage:
+    """What a container was cloned from (None when it is not a clone), and the clones made from it, newest first."""
+
+    container_name: str = ""
+    cloned_from: CloneRecord | None = None
+    clones: list[CloneRecord] = field(default_factory=list)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> ContainerLineage:
+        """Build from the server's JSON representation."""
+        source = data.get("ClonedFrom")
+        return ContainerLineage(
+            container_name=data.get("ContainerName", ""),
+            cloned_from=CloneRecord.from_wire(source) if source else None,
+            clones=[CloneRecord.from_wire(c) for c in (data.get("Clones") or [])],
+        )
+
+
+@dataclass
+class SnapshotSchedule:
+    """A schedule that takes snapshots of a container and prunes the ones it took.
+
+    ``cron`` is five UTC fields or ``@hourly``, ``@daily``, ``@weekly``, ``@monthly``. ``keep_last`` keeps the newest
+    N; ``keep_hourly``, ``keep_daily``, and ``keep_weekly`` keep the newest of each of the last N hours, days, and ISO
+    weeks. With no keep rule every snapshot is kept until its own expiry.
+    """
+
+    id: str = ""
+    container_id: str = ""
+    container_name: str = ""
+    name: str = ""
+    cron: str = ""
+    keep_last: int | None = None
+    keep_hourly: int | None = None
+    keep_daily: int | None = None
+    keep_weekly: int | None = None
+    enabled: bool = True
+    next_run_utc: datetime | None = None
+    last_run_utc: datetime | None = None
+    last_snapshot_id: str | None = None
+    last_error: str | None = None
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SnapshotSchedule:
+        """Build from the server's JSON representation."""
+        return SnapshotSchedule(
+            id=data.get("Id", ""),
+            container_id=data.get("ContainerId", ""),
+            container_name=data.get("ContainerName", ""),
+            name=data.get("Name", ""),
+            cron=data.get("Cron", ""),
+            keep_last=data.get("KeepLast"),
+            keep_hourly=data.get("KeepHourly"),
+            keep_daily=data.get("KeepDaily"),
+            keep_weekly=data.get("KeepWeekly"),
+            enabled=bool(data.get("Enabled", True)),
+            next_run_utc=_parse_optional_datetime(data.get("NextRunUtc")),
+            last_run_utc=_parse_optional_datetime(data.get("LastRunUtc")),
+            last_snapshot_id=data.get("LastSnapshotId"),
+            last_error=data.get("LastError"),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+        )
+
+
+@dataclass
+class ContainerSnapshotStatistics:
+    """Container snapshot counters in statistics. ``applicable`` is False when snapshots are turned off
+    (``Snapshots.Enabled`` false). Snapshots work in Durable and Memory modes."""
+
+    applicable: bool = True
+    snapshot_count: int = 0
+    ready_snapshots: int = 0
+    exclusive_bytes: int = 0
+    referenced_extents: int = 0
+    clones_copying: int = 0
+    enabled_schedules: int = 0
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> ContainerSnapshotStatistics:
+        """Build from the server's JSON representation."""
+        return ContainerSnapshotStatistics(
+            applicable=bool(data.get("Applicable", True)),
+            snapshot_count=data.get("SnapshotCount", 0),
+            ready_snapshots=data.get("ReadySnapshots", 0),
+            exclusive_bytes=data.get("ExclusiveBytes", 0),
+            referenced_extents=data.get("ReferencedExtents", 0),
+            clones_copying=data.get("ClonesCopying", 0),
+            enabled_schedules=data.get("EnabledSchedules", 0),
+        )
+
+
+@dataclass
+class SnapshotCreateRequest:
+    """A snapshot request. Every field is optional: ``name`` (1 to 128 letters, digits, ``.``, ``_``, ``-``) defaults
+    to ``snap-<time>``; give ``retention_days`` or ``expires_utc``, not both."""
+
+    name: str | None = None
+    description: str | None = None
+    retention_days: int | None = None
+    expires_utc: datetime | str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body: dict[str, Any] = {}
+        if self.name is not None:
+            body["Name"] = self.name
+        if self.description is not None:
+            body["Description"] = self.description
+        if self.retention_days is not None:
+            body["RetentionDays"] = self.retention_days
+        if self.expires_utc is not None:
+            body["ExpiresUtc"] = format_expiry(self.expires_utc)
+        return body
+
+
+@dataclass
+class SnapshotListRequest:
+    """Paging and the kind filter for listing snapshots, newest first. ``max_results`` is 1 to 1000."""
+
+    max_results: int = 100
+    skip: int = 0
+    continuation_token: str | None = None
+    kind: SnapshotKind | str | None = None
+
+    def to_params(self) -> list[tuple[str, str]]:
+        """The query string, in the order the server documents."""
+        params = _paging_params(self.max_results, self.skip, self.continuation_token)
+        if self.kind is not None:
+            params.append(("kind", SnapshotKind(self.kind).value))
+        return params
+
+    def to_wire(self) -> dict[str, Any]:
+        """The WebSocket body."""
+        body: dict[str, Any] = {"MaxResults": self.max_results, "Skip": self.skip}
+        if self.continuation_token:
+            body["ContinuationToken"] = self.continuation_token
+        if self.kind is not None:
+            body["Kind"] = SnapshotKind(self.kind).value
+        return body
+
+
+@dataclass
+class SnapshotObjectListRequest:
+    """Paging and filters for listing a snapshot's objects in key order. ``include_versions`` lists noncurrent
+    versions and delete markers too."""
+
+    max_results: int = 100
+    skip: int = 0
+    continuation_token: str | None = None
+    prefix: str | None = None
+    include_versions: bool = False
+
+    def to_params(self) -> list[tuple[str, str]]:
+        """The query string, in the order the server documents."""
+        params = _paging_params(self.max_results, self.skip, self.continuation_token)
+        if self.prefix:
+            params.append(("prefix", self.prefix))
+        if self.include_versions:
+            params.append(("includeVersions", "true"))
+        return params
+
+    def to_wire(self) -> dict[str, Any]:
+        """The WebSocket body."""
+        body: dict[str, Any] = {
+            "MaxResults": self.max_results,
+            "Skip": self.skip,
+            "IncludeVersions": self.include_versions,
+        }
+        if self.continuation_token:
+            body["ContinuationToken"] = self.continuation_token
+        if self.prefix:
+            body["Prefix"] = self.prefix
+        return body
+
+
+@dataclass
+class SnapshotScheduleListRequest:
+    """Paging for listing a container's snapshot schedules by name."""
+
+    max_results: int = 100
+    skip: int = 0
+    continuation_token: str | None = None
+
+    def to_params(self) -> list[tuple[str, str]]:
+        """The query string, in the order the server documents."""
+        return _paging_params(self.max_results, self.skip, self.continuation_token)
+
+
+@dataclass
+class SnapshotRollbackRequest:
+    """A rollback request. With ``preserve_current`` (the default) a safety snapshot of the container is taken first,
+    named ``safety_snapshot_name`` when given."""
+
+    preserve_current: bool = True
+    safety_snapshot_name: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body: dict[str, Any] = {"PreserveCurrent": self.preserve_current}
+        if self.safety_snapshot_name is not None:
+            body["SafetySnapshotName"] = self.safety_snapshot_name
+        return body
+
+
+@dataclass
+class SnapshotRestoreRequest:
+    """A selective restore: ``keys`` (at most 1000 per call; ``keys_base64`` for keys that are not UTF-8) or
+    ``prefix``, or ``all=True`` for every object; into the snapshot's container or into ``target_container`` (created
+    when missing). With ``overwrite`` False keys that exist are skipped. The server refuses (400) a request that names
+    none of ``keys``, ``keys_base64``, and ``prefix`` and does not set ``all``; to make the container match the
+    snapshot, roll back instead."""
+
+    keys: list[str] | None = None
+    keys_base64: list[str] | None = None
+    prefix: str | None = None
+    target_container: str | None = None
+    overwrite: bool = True
+    all: bool = False
+    """Restore every current object of the snapshot. Needed when no keys and no prefix are named. Unlike a rollback it
+    takes no safety snapshot and deletes nothing."""
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body: dict[str, Any] = {"Overwrite": self.overwrite}
+        if self.keys is not None:
+            body["Keys"] = list(self.keys)
+        if self.keys_base64 is not None:
+            body["KeysBase64"] = list(self.keys_base64)
+        if self.prefix is not None:
+            body["Prefix"] = self.prefix
+        if self.all:
+            body["All"] = True
+        if self.target_container is not None:
+            body["TargetContainer"] = self.target_container
+        return body
+
+
+@dataclass
+class CloneCreateRequest:
+    """A clone request. ``name`` (the new container) is required. ``keep_snapshot`` keeps the implicit snapshot of a
+    clone of a live container; ``wait`` returns once the copy finishes instead of at once."""
+
+    name: str = ""
+    keep_snapshot: bool = False
+    wait: bool = False
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        return {"Name": self.name, "KeepSnapshot": self.keep_snapshot, "Wait": self.wait}
+
+
+@dataclass
+class SnapshotScheduleRequest:
+    """A schedule's settings; the name comes from the path. ``cron`` is required. With ``create_only`` the server refuses
+    (409) a name that exists instead of replacing that schedule."""
+
+    cron: str = ""
+    keep_last: int | None = None
+    keep_hourly: int | None = None
+    keep_daily: int | None = None
+    keep_weekly: int | None = None
+    enabled: bool = True
+    create_only: bool = False
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body: dict[str, Any] = {"Cron": self.cron, "Enabled": self.enabled}
+        for name, value in (
+            ("KeepLast", self.keep_last),
+            ("KeepHourly", self.keep_hourly),
+            ("KeepDaily", self.keep_daily),
+            ("KeepWeekly", self.keep_weekly),
+        ):
+            if value is not None:
+                body[name] = value
+        if self.create_only:
+            body["CreateOnly"] = True
+        return body
+
+
+def _paging_params(max_results: int, skip: int, continuation_token: str | None) -> list[tuple[str, str]]:
+    """``maxResults``, then ``skip`` when above zero, then ``continuationToken`` when set."""
+    params: list[tuple[str, str]] = [("maxResults", str(max_results))]
+    if skip > 0:
+        params.append(("skip", str(skip)))
+    if continuation_token:
+        params.append(("continuationToken", continuation_token))
+    return params
 
 
 @dataclass

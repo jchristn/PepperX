@@ -460,10 +460,11 @@ namespace Test.Shared.Suites
                     // A structured copy into a bucket that does not exist fails as a string copy does.
                     await ExpectCopyErrorAsync(s3, new CopyObjectRequest { SourceBucket = a, SourceKey = "h", DestinationBucket = DbTest.NewContainerName(), DestinationKey = "h" }, 404, "NoSuchBucket", "structured copy to a missing bucket", ct);
 
-                    // Module types that refuse RESP COPY refuse here too.
+                    // Module types copy as RESP COPY copies them.
                     await DataTypeApi.CommandAsync(a, "bf", "BF.ADD", new object?[] { "item" }, ct);
-                    await ExpectCopyErrorAsync(s3, new CopyObjectRequest { SourceBucket = a, SourceKey = "bf", DestinationBucket = a, DestinationKey = "bf2" }, 501, "NotImplemented", "Bloom filter copy", ct);
-                    Check.False(await ExistsAsync(s3, a, "z9", ct) || await ExistsAsync(s3, a, "bf2", ct), "refused copies wrote nothing");
+                    await s3.CopyObjectAsync(new CopyObjectRequest { SourceBucket = a, SourceKey = "bf", DestinationBucket = a, DestinationKey = "bf2" }, ct);
+                    Check.True(await ExistsAsync(s3, a, "bf2", ct), "the Bloom filter was copied");
+                    Check.False(await ExistsAsync(s3, a, "z9", ct), "refused copies wrote nothing");
                 }, ct);
             }));
 

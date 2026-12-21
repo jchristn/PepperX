@@ -7,7 +7,7 @@
   **A protocol-agnostic storage backend: key-value storage with native Redis data types and searchable metadata, reachable over REST, S3, Redis RESP, WebSockets, and MCP from one namespace, in a durable multi-node mode or a single-node in-memory mode.**
 
   [![Status](https://img.shields.io/badge/status-alpha-orange)](#status)
-  [![Version](https://img.shields.io/badge/version-0.5.0-blue)](CHANGELOG.md)
+  [![Version](https://img.shields.io/badge/version-0.6.0-blue)](CHANGELOG.md)
   [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE.md)
   [![.NET](https://img.shields.io/badge/.NET-10.0-512BD4)](https://dotnet.microsoft.com/)
 
@@ -17,13 +17,17 @@
 
 ## Status
 
-**Alpha, v0.5.0.** Everything documented here works and is covered by tests: more than 7,000 backend test
+**Alpha, v0.6.0.** Everything documented here works and is covered by tests: more than 7,000 backend test
 cases on the console runner, with the same suites run by xUnit and NUnit, on .NET 10, plus Redis parity scripts
 that compare replies with a real Redis 8.12.1, and an S3 client matrix (the AWS CLI, boto3, the AWS SDK for
 JavaScript v3, rclone, s3cmd, and the MinIO client; AWSSDK.S3 runs in the suites). It has not been run in
 production. Interfaces, the database schema, and the format of stored files may change before 1.0. Pin your versions.
 
-0.5.0 gives Durable mode a storage backend of its own: objects are kept on [storage nodes](docs/STORAGE.md), as copies or erasure
+0.6.0 adds container [snapshots and clones](docs/SNAPSHOTS.md) in both modes: read-only views of a container at one instant that can be
+read in place, rolled back to, and taken on a schedule, and new containers copied from them ([CHANGELOG](CHANGELOG.md)). Upgrade every
+controller before you take the first snapshot.
+
+0.5.0 gave Durable mode a storage backend of its own: objects are kept on [storage nodes](docs/STORAGE.md), as copies or erasure
 coded, and no longer on a volume that every server shares ([CHANGELOG](CHANGELOG.md#050---2026-12-20)). The server does not start on data
 of 0.4.0 or earlier until you have [converted it](docs/OPERATIONS.md#converting-the-storage-of-040-or-earlier).
 
@@ -75,6 +79,7 @@ PepperX runs in one of two modes, chosen at startup. See [MEMORY_MODE.md](docs/M
 | Persistence | Full. Survives restarts; the database can be rebuilt from the stored files | **None. Data is lost when the process stops** |
 | Limits | Disk and PostgreSQL capacity | A memory limit with Redis's eight eviction policies |
 | Backups | Yes ([BACKUPS.md](docs/BACKUPS.md)) | Refused |
+| Snapshots and clones | Yes, sharing payloads with live data ([SNAPSHOTS.md](docs/SNAPSHOTS.md)) | Yes, as copies counted against the memory limit, lost on restart |
 | Use it for | Data you need to keep, at any size | A cache, session store, rate limiter, queue, or leaderboard on one controller, at lower latency |
 
 Both modes run the same data types, commands, and protocols with the same replies. A **controller** is a server process that answers clients; a **storage node** holds the bytes. The API calls a controller a
@@ -260,7 +265,7 @@ flowchart TB
     lb["Load balancer (Switchboard)"]
     c1["controller 1"]
     c2["controller N"]
-    pg[("PostgreSQL<br/>metadata, structured values")]
+    pg[("PostgreSQL<br/>metadata, structured values, snapshots")]
     s1["storage nodes<br/>zone a"]
     s2["storage nodes<br/>zone b"]
     s3["storage nodes<br/>zone c"]
@@ -281,8 +286,8 @@ flowchart TB
 - **Durable, single node** is one controller with a storage node inside its process, and PostgreSQL. It keeps one copy, and can grow into the first shape without copying data.
 - **Memory** is one controller that keeps everything in RAM, without PostgreSQL.
 
-PepperX.Warden can stand in front of each. [Architecture](docs/ARCHITECTURE.md) has a diagram of every shape with its ports and volumes, and
-[Storage](docs/STORAGE.md) explains copies, erasure coding, and repair.
+PepperX.Warden can stand in front of each. [Architecture](docs/ARCHITECTURE.md) has a diagram of every shape with its ports and volumes, and of how
+container snapshots are captured, cloned, rolled back, and rebuilt, and [Storage](docs/STORAGE.md) explains copies, erasure coding, and repair.
 
 ---
 
@@ -360,7 +365,7 @@ access control and business logic. PepperX.Warden is that layer, built in this r
   Redis and is chosen for persistence and multiple controllers, not latency. Memory mode is the low-latency
   mode, but it is one controller with no persistence. Both run Lua scripts and functions
   ([SCRIPTING.md](docs/SCRIPTING.md)). Neither supports ACLs, loading third-party modules (`MODULE LOAD`), the Redis Cluster
-  protocol, replication, `MONITOR`, or `WAIT`. Memory-mode persistence is not available. [RESP_API.md](docs/RESP_API.md) lists every command and every known difference.
+  protocol, replication, `MONITOR`, or `WAIT`. Memory-mode persistence is not available. [RESP_API.md](docs/RESP_API.md) lists every command and every known difference, and [RESP_COMPATIBILITY.md](docs/RESP_COMPATIBILITY.md) summarizes support by command family and the `PEPPERX.*` commands beyond Redis.
 - **Not a full S3.** PepperX implements the parts of S3 that object clients use every day, and refuses the rest
   rather than pretend. There are no bucket policies, no real ACLs (every bucket reports Object Ownership
   `BucketOwnerEnforced`, and an ACL other than the owner's full control is `400 AccessControlListNotSupported`),
@@ -369,7 +374,7 @@ access control and business logic. PepperX.Warden is that layer, built in this r
   Lifecycle configuration covers only what PepperX enforces: expiring noncurrent versions, removing expired delete
   markers, and aborting incomplete multipart uploads. A header that asks for one of the missing guarantees is
   refused (`501 NotImplemented` or `400`), never silently ignored, so a client is not told its data is encrypted or
-  locked when it is not. [S3_API.md](docs/S3_API.md#what-is-not-implemented) lists every gap.
+  locked when it is not. [S3_API.md](docs/S3_API.md#what-is-not-implemented) lists every gap, and [S3_COMPATIBILITY.md](docs/S3_COMPATIBILITY.md) summarizes support by operation and every extension beyond S3.
 
 ---
 
@@ -388,6 +393,7 @@ access control and business logic. PepperX.Warden is that layer, built in this r
 | **Object versioning** | Per container and off by default: an overwrite, or any command that changes a hash, list, or other structured value, keeps the previous value as a noncurrent version, and a delete leaves a delete marker, so anything can be read back or restored by version ID. It follows Amazon S3's model on S3 (the AWS CLI's version commands and `ListObjectVersions` work unchanged) and applies on every other protocol too, with retention rules, also settable as S3 lifecycle rules, to bound the history. See [VERSIONING.md](docs/VERSIONING.md). |
 | **Object metadata** | Beside labels, tags, and the JSON object, a string object keeps S3 user metadata (`x-amz-meta-*`, 2 KB by default) and the content headers `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`, and `Expires`, per version. They are set and returned over S3, REST, WebSockets, and MCP, and S3's `response-*` overrides rename a download. See [S3_API.md](docs/S3_API.md#user-metadata-and-content-headers). |
 | **Conditional requests** | `If-Match`, `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` on S3 and REST reads (`304`, `412`), and `If-None-Match: *` and `If-Match` on writes for create-only writes and compare-and-swap, checked again under the key lock as the write commits, across every controller. See [S3_API.md](docs/S3_API.md#conditional-writes). |
+| **Snapshots and clones** | A read-only view of a container at one instant, versions and delete markers included. In Durable mode writers to the container wait at most `Snapshots.MaxCaptureStallMs` (200 ms by default) while it is taken. Read it in place over REST, S3, RESP, WebSockets, and MCP, roll the container back to it (after a safety snapshot), restore single keys, or clone it into an independent new container. Schedules with keep rules and expiry keep restore points. A Durable snapshot copies no payloads and survives a rebuild from storage. See [SNAPSHOTS.md](docs/SNAPSHOTS.md). |
 | **Backups** | Durable mode: a backup of a container or of everything is a database record that references the extents of every object. Nothing a backup references is destroyed, and a restore copies no payloads. See [BACKUPS.md](docs/BACKUPS.md). |
 | **Protection policies** | Durable mode: two or more copies, or erasure coding such as 4+2, per container or as the default, across hosts or zones. Storage nodes check their data on their own, and controllers repair what is damaged or missing. Drain, rebalance, and replace disks while clients go on. See [STORAGE.md](docs/STORAGE.md). |
 | **Immutable string extents** | A string write never mutates: a replace writes a new extent and atomically repoints the key, so readers already streaming the old one finish safely. Structured values change in place under a per-key lock. |
@@ -444,7 +450,7 @@ Only Switchboard publishes ports, on PepperX's usual layout.
 ```bash
 docker compose up -d
 curl http://127.0.0.1:8000/v1.0/api/health
-# {"Status":"Healthy","Product":"PepperX","Version":"0.5.0","Mode":"Durable"}
+# {"Status":"Healthy","Product":"PepperX","Version":"0.6.0","Mode":"Durable"}
 ```
 
 | | |
@@ -542,7 +548,7 @@ A single node in your own setup, for example a Memory-mode controller published 
 docker run -d --name pepperx \
   -p 127.0.0.1:8000:8000 -p 127.0.0.1:8001:8001 -p 127.0.0.1:8003:8003 -p 127.0.0.1:6379:6379 \
   -v "$PWD/config/memory.json:/app/pepperx.json:ro" \
-  jchristn77/pepperx-server:v0.5.0
+  jchristn77/pepperx-server:v0.6.0
 ```
 
 **A single Durable node is a supported production configuration.** Everything works the same: every
@@ -690,7 +696,7 @@ The compose files in `docker/` pull published images. To build and push multi-ar
 images (`linux/amd64` and `linux/arm64/v8`) to Docker Hub with Docker Build Cloud:
 
 ```bash
-./build-all.sh v0.5.0          # build-all.bat on Windows
+./build-all.sh v0.6.0          # build-all.bat on Windows
 ```
 
 That builds `jchristn77/pepperx-server`, `jchristn77/pepperx-storage`, `jchristn77/pepperx-dashboard`, `jchristn77/pepperx-warden`, and
@@ -699,7 +705,7 @@ That builds `jchristn77/pepperx-server`, `jchristn77/pepperx-storage`, `jchristn
 use `docker build` as above; [`docker/README.md`](docker/README.md#running-a-local-build) shows how to run it.
 
 **Upgrading.** Read the release's CHANGELOG entry. A release that changes the schema (0.1.x to 0.2.0,
-0.2.0 to 0.3.0, 0.3.0 to 0.4.0, 0.4.0 to 0.5.0) needs every controller stopped first; do not mix versions against one database. If you pulled the 0.3.0
+0.2.0 to 0.3.0, 0.3.0 to 0.4.0, 0.4.0 to 0.5.0, 0.5.0 to 0.6.0) needs every controller stopped first; do not mix versions against one database. If you pulled the 0.3.0
 images before the publication of 2026-12-17, pull again: it fixes security faults in PepperX.Warden. Images of 2026-12-16 and before may
 also lack schema migrations 9 and 10 and a fix for Durable controllers that crashed under their first load, so move every Durable controller
 together. The images of 2026-12-18 add migrations 14 to 17: stop every Durable controller before you start one on them. See
@@ -718,7 +724,7 @@ it is the only thing telling you where a destructive action will land.
 | View | What it's for |
 |---|---|
 | **Home** | Controller state at a glance: counts, keys by type, storage, traffic over time, and anything needing attention. In Memory mode, a memory gauge, hit rate, evictions, and the policy; in Durable mode, snapshot lag. |
-| **Data** | Tabs for Containers (create, tag, browse, delete; deleting a non-empty container makes you type its name), Objects (upload with labels, tags, and freeform JSON; filter by prefix, label, tag, or value type; a viewer for every data type, an envelope editor, and a command console on each key), Uploads (S3 multipart uploads in progress), Search (metadata filters across every container), Query (search indexes, a query box, and an aggregate builder), and Backups (Durable mode). Tables of deletable records offer multi-select and "Delete selected". |
+| **Data** | Tabs for Containers (create, tag, browse, snapshot, clone, delete; deleting a non-empty container makes you type its name), Objects (upload with labels, tags, and freeform JSON; filter by prefix, label, tag, or value type; a viewer for every data type, an envelope editor, and a command console on each key), Uploads (S3 multipart uploads in progress), Search (metadata filters across every container), Query (search indexes, a query box, and an aggregate builder), Backups (Durable mode), and Snapshots (every container's, deleted ones' too). A container has its own Snapshots tab (take, browse, compare with live, roll back and undo, restore, clone, and schedules) and Lineage tab. Tables of deletable records offer multi-select and "Delete selected". |
 | **Analytics** | Request history (every REST request, with full detail and success and failure filters) and traffic, latency, errors, connections, uploads, capacity, and inventory over time on every protocol, up to the last 90 days. Click a bar in a chart to narrow to that moment. Links to Grafana, Prometheus, Tempo, and Loki. |
 | **API Explorer** | Run any endpoint against the live controller. Operations come from the controller's own OpenAPI document. Container parameters are chosen from a list, and a credential (bearer token, Basic, or an API key in a header or the query string) can be attached for a gateway in front of PepperX. |
 | **Cluster** | Every controller and storage node with its state, and draining, returning, and retiring storage nodes. |
@@ -731,7 +737,7 @@ explains both modes; you can relaunch it from Settings.
 **With Warden**, the Warden dashboard (http://127.0.0.1:3000 in the Warden stack) signs in with an email and password
 (or an access key), shows only what the signed-in role may open, and has a tenant switcher for administrators. It
 adds request history, audit, and administration of tenants, users, credentials, roles, and grants, plus the proxy's
-controllers and replicas, and serves the same data, analytics, backup, and capacity views through Warden for the selected
+controllers and replicas, and serves the same data, snapshot, analytics, backup, and capacity views through Warden for the selected
 tenant. See [`dashboard/warden/`](dashboard/warden/).
 
 ---
@@ -830,12 +836,14 @@ See [WARDEN.md](docs/WARDEN.md#authentication) and [Operations: Security](docs/O
 |---|---|
 | [REST API](docs/REST_API.md) | The complete surface |
 | [S3](docs/S3_API.md), [RESP](docs/RESP_API.md), [WebSockets](docs/WEBSOCKETS_API.md), [MCP](docs/MCP_API.md) | Per-protocol references, each with a "Through Warden" section |
+| [S3 compatibility](docs/S3_COMPATIBILITY.md), [RESP compatibility](docs/RESP_COMPATIBILITY.md) | What PepperX supports of S3 and Redis, what differs, what is not supported, and every extension beyond them |
 | [Data types](docs/DATA_TYPES.md) | Every type, the JSON envelope, how each protocol reads and writes it, and the command interface |
 | [Scripting](docs/SCRIPTING.md) | Lua scripts and functions for application developers: examples, client libraries, job queues, limits, errors |
 | [Search](docs/SEARCH.md) | The Query Engine (`FT.*`) |
 | [Memory mode](docs/MEMORY_MODE.md) | Choosing a mode, memory limits and eviction, sizing, and moving from Redis |
 | [Versioning](docs/VERSIONING.md) | Object versioning: versions, delete markers, retention, and how each protocol reads them |
 | [Backups](docs/BACKUPS.md) | Backups, restores, and extent references in Durable mode |
+| [Snapshots and clones](docs/SNAPSHOTS.md) | Point-in-time container snapshots: reading them in place, rollback, restore, clones, schedules, and costs |
 | [Telemetry](docs/TELEMETRY.md) | Metrics, traces, logs, and the Grafana dashboards |
 | [Analytics](docs/ANALYTICS.md) | Built-in request, latency, and capacity analytics: what is measured, tiers, privacy, and the routes |
 | [Caching](docs/CACHING.md) | The per-container object cache: settings, coherence across controllers, tuning |

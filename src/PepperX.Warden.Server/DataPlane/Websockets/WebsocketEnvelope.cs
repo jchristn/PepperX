@@ -162,6 +162,19 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
                 request.Container = text;
             }
 
+            JsonNode? snapshot = Take(obj, "Snapshot");
+            if (snapshot != null)
+            {
+                string? text = StringOf(snapshot);
+                if (text == null)
+                {
+                    problem = "Snapshot must be a string.";
+                    return request;
+                }
+
+                request.Snapshot = text;
+            }
+
             request.Key = Take(obj, "Key");
             request.KeyBase64 = Take(obj, "KeyBase64");
             request.VersionId = Take(obj, "VersionId");
@@ -187,6 +200,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             JsonObject envelope = new JsonObject();
             envelope["Operation"] = request.Operation;
             if (container != null) envelope["Container"] = container;
+            if (request.Snapshot != null) envelope["Snapshot"] = request.Snapshot;
             if (request.Key != null) envelope["Key"] = Detach(request.Key);
             if (request.KeyBase64 != null) envelope["KeyBase64"] = Detach(request.KeyBase64);
             if (request.VersionId != null) envelope["VersionId"] = Detach(request.VersionId);

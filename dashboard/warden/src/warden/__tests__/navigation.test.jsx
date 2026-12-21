@@ -102,11 +102,11 @@ afterEach(() => {
 });
 
 describe('navigation table', () => {
-  it('keeps the sidebar to twelve entries over thirty-seven pages', () => {
+  it('keeps the sidebar to twelve entries over thirty-eight pages', () => {
     expect(NAV_ENTRIES).toHaveLength(12);
-    expect(NAV_ITEMS).toHaveLength(37);
-    expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(37);
-    expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(37);
+    expect(NAV_ITEMS).toHaveLength(38);
+    expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(38);
+    expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(38);
   });
 
   it('maps every old page URL to its tab', () => {
@@ -215,6 +215,13 @@ describe('tab URLs', () => {
     await waitFor(() => expect(document.title).toContain('Proxy'));
     navigateTo(-1);
     await waitFor(() => expect(location()).toBe('/dashboard/system/server'));
+  });
+
+  it("names the container in the title of its Snapshots page (UXV-16)", async () => {
+    renderAs(ADMIN, '/dashboard/data/snapshots?container=media');
+    await waitFor(() => expect(document.title).toBe('PepperX Warden | Snapshots of media'));
+    navigateTo('/dashboard/data/snapshots');
+    await waitFor(() => expect(document.title).toBe('PepperX Warden | Snapshots'));
   });
 
   it.each([

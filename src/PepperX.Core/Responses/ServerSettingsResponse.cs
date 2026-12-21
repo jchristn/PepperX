@@ -187,6 +187,11 @@ namespace PepperX.Core.Responses
         public DistributedStorageSettingsView Distributed { get; set; } = new DistributedStorageSettingsView();
 
         /// <summary>
+        /// The <c>Snapshots</c> settings.
+        /// </summary>
+        public PepperX.Core.Settings.SnapshotSettings Snapshots { get; set; } = new PepperX.Core.Settings.SnapshotSettings();
+
+        /// <summary>
         /// The <c>Resp.Scripting</c> settings: Lua scripts and functions.
         /// </summary>
         public ScriptingSettingsView Scripting
@@ -346,6 +351,7 @@ namespace PepperX.Core.Responses
                 LogMinimumSeverity = settings.Logging.MinimumSeverity,
                 Memory = settings.Storage.Memory.Clone(),
                 Distributed = DistributedStorageSettingsView.FromSettings(settings.Storage.Distributed),
+                Snapshots = settings.Snapshots.Clone(),
                 StructuredValues = StructuredValueSettingsView.FromSettings(settings.Storage),
                 RespDataTypes = RespDataTypeSettingsView.FromSettings(settings.Resp),
                 Scripting = ScriptingSettingsView.FromSettings(settings.Resp.Scripting),

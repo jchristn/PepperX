@@ -228,6 +228,51 @@ namespace PepperX.Core.Storage
         }
 
         /// <summary>
+        /// Write a snapshot's manifest (its record and entries), replacing any previous one. The default refuses: only drivers that
+        /// keep files hold snapshot manifests. Added in v0.6.0 with a default implementation.
+        /// </summary>
+        /// <param name="snapshotId">Snapshot identifier.</param>
+        /// <param name="content">Manifest content, read to end.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Driver-relative location of the manifest.</returns>
+        Task<string> WriteSnapshotManifestAsync(string snapshotId, System.IO.Stream content, CancellationToken token = default)
+        {
+            throw new NotSupportedException("The " + Name + " storage driver does not store snapshot manifests.");
+        }
+
+        /// <summary>
+        /// Open a snapshot's manifest for reading, or null when it does not exist. Added in v0.6.0 with a default implementation.
+        /// </summary>
+        /// <param name="snapshotId">Snapshot identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Readable stream the caller disposes, or null.</returns>
+        Task<System.IO.Stream?> OpenSnapshotManifestAsync(string snapshotId, CancellationToken token = default)
+        {
+            return Task.FromResult<System.IO.Stream?>(null);
+        }
+
+        /// <summary>
+        /// Delete a snapshot's manifest. Added in v0.6.0 with a default implementation.
+        /// </summary>
+        /// <param name="snapshotId">Snapshot identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when a manifest was deleted.</returns>
+        Task<bool> DeleteSnapshotManifestAsync(string snapshotId, CancellationToken token = default)
+        {
+            return Task.FromResult(false);
+        }
+
+        /// <summary>
+        /// The identifiers of every snapshot whose manifest storage holds. Added in v0.6.0 with a default implementation.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Snapshot identifiers.</returns>
+        Task<IReadOnlyList<string>> ListSnapshotManifestsAsync(CancellationToken token = default)
+        {
+            return Task.FromResult<IReadOnlyList<string>>(new List<string>());
+        }
+
+        /// <summary>
         /// Find again what the database should know about where extents are: after it was lost, or restored from an older copy. The default does
         /// nothing, for a driver that keeps no such rows.
         /// </summary>

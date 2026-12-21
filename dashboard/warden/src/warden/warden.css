@@ -51,6 +51,46 @@
   font-family: var(--font-mono);
 }
 
+/* The tenant and the principal are two chips of one size. The tenant's select or input is the chip itself, not a
+   bordered field inside a box: it has no frame of its own, and the chip shows the focus. The tenant chip is a
+   <label> for administrators, so the form label's margin, capitals, and weight are taken off. */
+.warden-topbar .warden-chip {
+  height: 28px;
+  margin: 0;
+  padding-block: 0;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.warden-topbar [data-tour='tenant'] select,
+.warden-topbar [data-tour='tenant'] input {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: 180px;
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+  box-shadow: none;
+  text-overflow: ellipsis;
+}
+
+.warden-topbar [data-tour='tenant'] select {
+  cursor: pointer;
+}
+
+/* The open list is drawn by the browser in the select's colours. */
+.warden-topbar [data-tour='tenant'] option {
+  color: var(--color-text);
+  background-color: var(--color-surface);
+}
+
+.warden-topbar [data-tour='tenant']:focus-within {
+  border-color: var(--color-focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-focus) 22%, transparent);
+}
+
 .warden-topbar-context > * {
   flex-shrink: 0;
 }
@@ -409,8 +449,8 @@
 
   .warden-topbar [data-tour='tenant'] select,
   .warden-topbar [data-tour='tenant'] input {
-    width: 130px;
-    min-width: 0;
+    width: auto;
+    max-width: 130px;
   }
 
   .warden-topbar .topbar-locale select {
@@ -628,7 +668,7 @@ a.button-primary:hover {
 
 /* ------------------------------------------------------------ node answers */
 
-/* A node's refusal shown as the page's state (Backups on a Memory-mode node): the status and code, then the message. */
+/* A node's refusal shown as the page's state (Backups or Snapshots on a Memory-mode node): the status and code, then the message. */
 .warden-node-answer {
   display: inline-flex;
   flex-wrap: wrap;
@@ -640,6 +680,26 @@ a.button-primary:hover {
 .warden-node-answer-hint {
   display: block;
   margin-top: var(--spacing-sm);
+}
+
+/* The keys a rollback would change: up to 1000 rows, scrolled inside the dialog. */
+.snapshot-changes {
+  max-height: 260px;
+  margin-top: var(--spacing-sm);
+  overflow: auto;
+}
+
+.snapshot-changes-toggle {
+  display: block;
+  margin: var(--spacing-xs) 0 var(--spacing-md);
+}
+
+.detail-heading + .banner + .detail-grid {
+  margin-top: var(--spacing-md);
+}
+
+.snapshot-schedule-preview {
+  margin: var(--spacing-md) 0;
 }
 
 /* The note icon keeps its size beside a long note (flex would squeeze it to a dot). */

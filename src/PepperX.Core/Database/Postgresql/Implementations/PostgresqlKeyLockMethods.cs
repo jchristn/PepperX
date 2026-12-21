@@ -35,8 +35,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (connection == null) throw new ArgumentNullException(nameof(connection));
             if (transaction == null) throw new ArgumentNullException(nameof(transaction));
             long id = KeyLockOrder.LockId(containerId, key);
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(KeyLockQueries.Acquire, connection, transaction))
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.FenceAndKeyLock, connection, transaction))
             {
+                cmd.Parameters.AddWithValue("fence", containerId);
                 cmd.Parameters.AddWithValue("id", id);
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
@@ -56,7 +57,20 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
         public Task<long[]> AcquireAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string containerId, IEnumerable<string> keys, CancellationToken token = default)
         {
-            return AcquireIdsAsync(connection, transaction, KeyLockOrder.LockIds(containerId, keys), token);
+            return AcquireFencedAsync(connection, transaction, containerId, keys, token);
+        }
+
+        private async Task<long[]> AcquireFencedAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string containerId, IEnumerable<string> keys, CancellationToken token)
+        {
+            if (connection == null) throw new ArgumentNullException(nameof(connection));
+            if (transaction == null) throw new ArgumentNullException(nameof(transaction));
+            // The container's capture fence first, shared (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN3.1), then the key locks.
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.FenceShared, connection, transaction))
+            {
+                cmd.Parameters.AddWithValue("fence", containerId);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+            return await AcquireIdsAsync(connection, transaction, KeyLockOrder.LockIds(containerId, keys), token).ConfigureAwait(false);
         }
 
         /// <summary>

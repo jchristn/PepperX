@@ -47,6 +47,12 @@ namespace PepperX.Server.Api.Websockets
         public BackupService? Backups { get; set; } = null;
 
         /// <summary>
+        /// Snapshot service for the snapshot operations (SN4.3), set by the host before <c>Start</c>; null answers them
+        /// with NotImplemented.
+        /// </summary>
+        public SnapshotService? Snapshots { get; set; } = null;
+
+        /// <summary>
         /// Storage administration, set by the host.
         /// </summary>
         public StorageAdminServices? Storage { get; set; } = null;
@@ -370,7 +376,11 @@ namespace PepperX.Server.Api.Websockets
             {
                 ok = false;
                 if (ex.StatusCode >= 500) PepperXTelemetry.RecordException(activity, ex);
-                response = Fail(request.RequestId, ex.ErrorType, ex.StatusCode, Rest.RouteHelpers.MessageOf(ex));
+                string message = Rest.RouteHelpers.MessageOf(ex);
+
+                // A snapshot error's message may point at a REST route; a WebSocket client gets the plain sentence.
+                if (IsSnapshotOperation(request.Operation)) message = RestHint.Strip(message);
+                response = Fail(request.RequestId, ex.ErrorType, ex.StatusCode, message);
                 response.Error!.Context = ex.Context;
             }
             catch (NotSupportedException ex)
@@ -551,6 +561,74 @@ namespace PepperX.Server.Api.Websockets
 
                 case WsOperationEnum.BackupRestore:
                     return Ok(request, await RequireBackups().RestoreAsync(RequireBackupId(request), Bind<BackupRestoreRequest>(request.Body) ?? new BackupRestoreRequest(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.SnapshotCreate:
+                    return Ok(request, await RequireSnapshots().CreateAsync(RequireContainer(request), Bind<SnapshotCreateRequest>(request.Body) ?? new SnapshotCreateRequest(), ct).ConfigureAwait(false), 201);
+
+                case WsOperationEnum.SnapshotList:
+                    {
+                        // Container narrows to one container; the body's Containers to several (at most 1000), as on REST.
+                        SnapshotListRequest list = Bind<SnapshotListRequest>(request.Body) ?? new SnapshotListRequest();
+                        CheckMaxResults(list.MaxResults);
+                        string? one = !String.IsNullOrEmpty(request.Container) ? request.Container : list.Container;
+                        return Ok(request, await RequireSnapshots().ListAsync(String.IsNullOrEmpty(one) ? null : one, list, list.Containers, ct).ConfigureAwait(false));
+                    }
+
+                case WsOperationEnum.SnapshotRead:
+                    return Ok(request, await RequireSnapshots().ReadAsync(RequireContainer(request), RequireSnapshot(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.SnapshotObjectList:
+                    {
+                        SnapshotObjectListRequest list = Bind<SnapshotObjectListRequest>(request.Body) ?? new SnapshotObjectListRequest();
+                        CheckMaxResults(list.MaxResults);
+                        return Ok(request, await RequireSnapshots().ListObjectsAsync(RequireContainer(request), RequireSnapshot(request), list, ct).ConfigureAwait(false));
+                    }
+
+                case WsOperationEnum.SnapshotObjectRead:
+                    return await SnapshotObjectReadAsync(request, ct).ConfigureAwait(false);
+
+                case WsOperationEnum.SnapshotDelete:
+                    await RequireSnapshots().DeleteAsync(RequireContainer(request), RequireSnapshot(request), ct).ConfigureAwait(false);
+                    return Ok(request, new { Deleted = true }, 204);
+
+                case WsOperationEnum.SnapshotRestore:
+                    return Ok(request, await RequireSnapshots().RestoreAsync(RequireContainer(request), RequireSnapshot(request), Bind<SnapshotRestoreRequest>(request.Body) ?? new SnapshotRestoreRequest(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.SnapshotSpace:
+                    return Ok(request, await RequireSnapshots().ReadSpaceAsync(RequireContainer(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.SnapshotScheduleList:
+                    {
+                        SnapshotScheduleListRequest list = Bind<SnapshotScheduleListRequest>(request.Body) ?? new SnapshotScheduleListRequest();
+                        CheckMaxResults(list.MaxResults);
+                        if (list.Skip < 0) throw new ArgumentException("Skip must be 0 or more.");
+                        return Ok(request, await RequireSnapshots().ListSchedulesAsync(RequireContainer(request), list.MaxResults, list.ContinuationToken, list.Skip, ct).ConfigureAwait(false));
+                    }
+
+                case WsOperationEnum.SnapshotScheduleRead:
+                    {
+                        if (String.IsNullOrEmpty(request.Key)) throw new ArgumentException("Key (the schedule's name or identifier) is required.");
+                        return Ok(request, await RequireSnapshots().ReadScheduleAsync(RequireContainer(request), request.Key, ct).ConfigureAwait(false));
+                    }
+
+                case WsOperationEnum.CloneCreate:
+                    {
+                        // With Snapshot, a clone of that snapshot (POST .../snapshots/{s}/clone); without, of the container now (POST .../clone).
+                        CloneCreateRequest body = Bind<CloneCreateRequest>(request.Body) ?? new CloneCreateRequest();
+                        CloneRecord clone = await RequireSnapshots().CloneAsync(RequireContainer(request), String.IsNullOrEmpty(request.Snapshot) ? null : request.Snapshot, body, ct).ConfigureAwait(false);
+                        return Ok(request, clone, clone.State == CloneStateEnum.Copying ? 202 : 201);
+                    }
+
+                case WsOperationEnum.CloneRead:
+                    {
+                        string container = RequireContainer(request);
+                        CloneRecord? clone = await RequireSnapshots().ReadCloneAsync(container, ct).ConfigureAwait(false);
+                        if (clone == null) throw new PepperXException(ApiErrorEnum.NotFound, 404, "Container '" + container + "' was not made by a clone.");
+                        return Ok(request, clone);
+                    }
+
+                case WsOperationEnum.ContainerLineage:
+                    return Ok(request, await RequireSnapshots().ReadLineageAsync(RequireContainer(request), ct).ConfigureAwait(false));
 
                 case WsOperationEnum.Memory:
                     return Ok(request, RequireMemory().GetMemory());
@@ -1046,6 +1124,65 @@ namespace PepperX.Server.Api.Websockets
             if (key == null) throw new ArgumentException("Key or KeyBase64 is required.");
             if (key.Length == 0) throw new ArgumentException(ObjectWriteService.EmptyKeyMessage);
             return key;
+        }
+
+        private SnapshotService RequireSnapshots()
+        {
+            if (Snapshots == null) throw new PepperXException(ApiErrorEnum.NotImplemented, 501, "Snapshots are not available on this node.");
+            return Snapshots;
+        }
+
+        /// <summary>
+        /// A list operation's page size: 1 to 1000, as BackupList and the MCP list tools take it; outside that is 400.
+        /// </summary>
+        private static void CheckMaxResults(int maxResults)
+        {
+            if (maxResults < 1 || maxResults > 1000) throw new ArgumentException("MaxResults must be from 1 to 1000.");
+        }
+
+        private static bool IsSnapshotOperation(WsOperationEnum operation)
+        {
+            return (operation >= WsOperationEnum.SnapshotCreate && operation <= WsOperationEnum.ContainerLineage);
+        }
+
+        private static string RequireSnapshot(WsRequestEnvelope request)
+        {
+            if (String.IsNullOrEmpty(request.Snapshot)) throw new ArgumentException("Snapshot (a snapshot name or identifier) is required.");
+            return request.Snapshot;
+        }
+
+        private async Task<WsResponseEnvelope> SnapshotObjectReadAsync(WsRequestEnvelope request, CancellationToken ct)
+        {
+            SnapshotService snapshots = RequireSnapshots();
+            string key = RequireKey(request);
+            string? versionId = ObjectVersions.Parse(request.VersionId);
+            (Snapshot snapshot, BackupObjectRecord record) = await snapshots.ReadObjectAsync(RequireContainer(request), RequireSnapshot(request), key, versionId, ct).ConfigureAwait(false);
+            if (record.IsDeleteMarker) return Fail(request.RequestId, ApiErrorEnum.MethodNotAllowed, 405, "Version '" + versionId + "' is a delete marker, which has no content.");
+            if (record.ValueType != ValueTypeEnum.String)
+            {
+                WsObjectReadRequest paging = Bind<WsObjectReadRequest>(request.Body) ?? new WsObjectReadRequest();
+                StructuredValueRead value = await snapshots.RenderValueAsync(record, paging.Offset ?? 0, paging.Count, ct).ConfigureAwait(false);
+                return Ok(request, StructuredReadJson(key, value, record.VersionId));
+            }
+            await using (ObjectReadHandle handle = await snapshots.OpenStringAsync(record, ct).ConfigureAwait(false))
+            using (MemoryStream ms = new MemoryStream())
+            {
+                await handle.Payload.CopyToAsync(ms, ct).ConfigureAwait(false);
+                WsResponseEnvelope response = Ok(request, KeyJson.WithKey(new
+                {
+                    Key = KeyJson.Text(record.Key),
+                    SnapshotId = snapshot.Id,
+                    record.SizeBytes,
+                    record.Sha256,
+                    record.ContentType,
+                    record.ExpiresUtc,
+                    ValueType = ValueTypeEnum.String.ToString(),
+                    record.Version,
+                    record.VersionId
+                }, record.Key));
+                response.DataBase64 = Convert.ToBase64String(ms.ToArray());
+                return response;
+            }
         }
 
         private static string RequireBackupId(WsRequestEnvelope request)

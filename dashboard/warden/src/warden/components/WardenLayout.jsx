@@ -55,9 +55,12 @@ export default function WardenLayout() {
 
   const item = itemForPath(location.pathname);
   useEffect(() => {
-    const page = item ? t(`warden.nav.${item.id}`) : null;
+    // The Snapshots page is about one container when its address names one, so the tab says which.
+    const container = item?.id === 'snapshots' ? new URLSearchParams(location.search).get('container') : null;
+    const name = item ? t(`warden.nav.${item.id}`) : null;
+    const page = container ? t('warden.snapshots.listTitle', { container }) : name;
     document.title = page ? t('warden.app.pageTitle', { page }) : t('warden.app.title');
-  }, [item, t]);
+  }, [item, location.search, t]);
 
   return (
     <ProtectedRoute>

@@ -6,9 +6,9 @@ including binary payloads, labels, tags, the freeform JSON metadata object, and 
 
 | Language | Package | Version | Clients | Docs |
 |---|---|---|---|---|
-| C# | `PepperX.Sdk` | 0.5.0 | `PepperXRestClient`, `PepperXWebsocketClient`, `WardenManagementClient` | [csharp/](csharp/README.md) |
-| Python | `pepperx` | 0.5.0 | `PepperXClient`, `AsyncPepperXClient`, `AsyncPepperXWebsocketClient`, `WardenManagementClient`, `AsyncWardenManagementClient` | [python/](python/README.md) |
-| JavaScript | `@joelchristner/pepperx-sdk` | 0.5.0 | `PepperXClient`, `PepperXWebsocketClient`, `WardenManagementClient` | [js/](js/README.md) |
+| C# | `PepperX.Sdk` | 0.6.0 | `PepperXRestClient`, `PepperXWebsocketClient`, `WardenManagementClient` | [csharp/](csharp/README.md) |
+| Python | `pepperx` | 0.6.0 | `PepperXClient`, `AsyncPepperXClient`, `AsyncPepperXWebsocketClient`, `WardenManagementClient`, `AsyncWardenManagementClient` | [python/](python/README.md) |
+| JavaScript | `@joelchristner/pepperx-sdk` | 0.6.0 | `PepperXClient`, `PepperXWebsocketClient`, `WardenManagementClient` | [js/](js/README.md) |
 
 Shared conventions across all three:
 
@@ -183,6 +183,54 @@ volumes, protection policies, jobs, unreadable objects, orphan shards, and rebal
 
 The offline tests in each SDK share [`fixtures/storage/storage.json`](fixtures/storage/storage.json): every call with its REST request,
 its WebSocket message, and a record of each type.
+
+## Snapshots and clones
+
+Every SDK takes, reads, and manages container snapshots and clones over REST
+([REST_API.md](../docs/REST_API.md#snapshots-and-clones)). Snapshots work in Durable and Memory modes.
+
+| Capability | C# | Python | JavaScript |
+|---|---|---|---|
+| Take, list, read, delete a container's snapshot | `CreateSnapshotAsync`, `ListSnapshotsAsync`, `ReadSnapshotAsync`, `DeleteSnapshotAsync` | `create_snapshot`, `list_snapshots`, `read_snapshot`, `delete_snapshot` | `createSnapshot`, `listSnapshots`, `readSnapshot`, `deleteSnapshot` |
+| Every container's snapshots, and by identifier | `ListAllSnapshotsAsync`, `ReadSnapshotByIdAsync`, `DeleteSnapshotByIdAsync` | `list_all_snapshots`, `read_snapshot_by_id`, `delete_snapshot_by_id` | `listAllSnapshots`, `readSnapshotById`, `deleteSnapshotById` |
+| Read a snapshot in place | `ListSnapshotObjectsAsync`, `ReadSnapshotObjectAsync`, `ReadSnapshotObjectMetadataAsync` | `list_snapshot_objects`, `read_snapshot_object`, `read_snapshot_object_metadata` | `listSnapshotObjects`, `readSnapshotObject`, `readSnapshotObjectMetadata` |
+| See what a rollback would change | `PreviewSnapshotRollbackAsync` | `preview_snapshot_rollback` | `previewSnapshotRollback` |
+| Roll back, restore | `RollbackSnapshotAsync`, `RestoreSnapshotAsync` | `rollback_snapshot`, `restore_snapshot` | `rollbackSnapshot`, `restoreSnapshot` |
+| Clone a snapshot or a live container, and follow it | `CloneSnapshotAsync`, `CloneContainerAsync`, `ReadCloneAsync`, `ReadLineageAsync` | `clone_snapshot`, `clone_container`, `read_clone`, `read_lineage` | `cloneSnapshot`, `cloneContainer`, `readClone`, `readLineage` |
+| Wait for a clone | `WaitForCloneAsync(container, pollInterval, timeout)` | `wait_for_clone(container, poll_seconds, timeout_seconds)` | `waitForClone(container, { pollMs, timeoutMs })` |
+| Typed errors | `CloneFailedException`, `CloneWaitTimeoutException` (a `TimeoutException`) | `CloneFailedError`, `CloneWaitTimeoutError` (a `TimeoutError`) | `CloneFailedError`, `CloneWaitTimeoutError` |
+| Space split | `ReadSnapshotSpaceAsync` | `read_snapshot_space` | `readSnapshotSpace` |
+| Schedules | `ListSnapshotSchedulesAsync`, `PutSnapshotScheduleAsync`, `ReadSnapshotScheduleAsync`, `DeleteSnapshotScheduleAsync` | `list_snapshot_schedules`, `put_snapshot_schedule`, `read_snapshot_schedule`, `delete_snapshot_schedule` | `listSnapshotSchedules`, `putSnapshotSchedule`, `readSnapshotSchedule`, `deleteSnapshotSchedule` |
+
+Reads return null and deletes false for a 404, as for backups.
+
+- **Wait for a clone by polling.** Create the clone without `Wait`, then call the wait helper: it reads
+  `GET /v1.0/containers/{container}/clone` every second (by default) and returns the record once it is `Ready`. It
+  throws the clone-failed error (carrying the record and its `Error`; delete the partial container) when the copy
+  failed, a timeout error naming the container and its last state after 30 minutes by default (the copy keeps
+  running on the server), and `NotFound` when the container is not a clone. `Wait: true` is bounded by the HTTP
+  timeout; when the copy fails it answers 409 `CloneFailed` with the record in the error's `Context`, which the SDKs
+  raise as the same clone-failed error. Clone records carry `PercentComplete` (0 to 100).
+- **Check `Succeeded` after a rollback or restore.** Both answer 200 even when some keys failed; `Succeeded` is
+  true only when `Failed` is 0.
+- **Name what to restore.** A restore must name `Keys`, `KeysBase64`, or `Prefix`, or set `All: true`; the server
+  refuses an empty request with 400. To make the container match the snapshot, roll back instead.
+- **Error codes.** Besides `SnapshotNotFound`, `SnapshotNotReady`, `SnapshotLimitReached`, `SnapshotsDisabled`, and
+  `CloneInProgress`, the error enums carry `CloneFailed` (409), `CaptureTimeout` (503 with `Retry-After`: writers
+  did not pause within `Snapshots.MaxCaptureStallMs`; retry), and `ClusterUpgradeRequired` (409: an older node
+  refuses the operation).
+- **Events.** A subscription can name `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`,
+  `CloneReady`, and `CloneFailed`. These events carry `SnapshotId` (also in `Key`, for older clients) and the
+  snapshot's name in `Reason`; on a clone event the container fields name the clone. `SizeBytes` is the snapshot's
+  total bytes on `SnapshotCreated` and the bytes copied on `CloneReady` and `CloneFailed`. An event type an SDK does
+  not know is delivered (as `Unknown` in C#, as its string in Python and JavaScript), never dropped.
+
+The WebSocket clients take a snapshot, list and
+read snapshots, list a snapshot's objects, and read an object from it (`createSnapshot`, `listSnapshots`,
+`readSnapshot`, `listSnapshotObjects`, `readSnapshotObject`, in each language's casing); rollback, restore,
+clones, and schedules are REST only. The offline tests in each SDK share
+[`fixtures/snapshots/snapshots.json`](fixtures/snapshots/snapshots.json): every call with its REST request, the
+WebSocket message where there is one, and a record of each type.
 
 ## Running the SDK tests
 

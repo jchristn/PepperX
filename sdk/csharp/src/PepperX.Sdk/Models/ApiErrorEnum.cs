@@ -74,6 +74,36 @@ namespace PepperX.Sdk.Models
         StorageUnavailable,
 
         /// <summary>The storage nodes that exist cannot hold a protection policy; retrying does not help (409).</summary>
-        PolicyUnsatisfiable
+        PolicyUnsatisfiable,
+
+        /// <summary>The container has no snapshot with that name or identifier (404).</summary>
+        SnapshotNotFound,
+
+        /// <summary>The snapshot is still being captured, or failed; only a ready snapshot can be read or used (409).</summary>
+        SnapshotNotReady,
+
+        /// <summary>The container already keeps <c>Snapshots.MaxPerContainer</c> snapshots; delete one first (409).</summary>
+        SnapshotLimitReached,
+
+        /// <summary>Snapshots are turned off on this node (<c>Snapshots.Enabled</c> false) (409).</summary>
+        SnapshotsDisabled,
+
+        /// <summary>A clone is still copying from the snapshot, so it cannot be deleted yet (409).</summary>
+        CloneInProgress,
+
+        /// <summary>A clone created with <c>Wait</c> true finished copying in state <c>Failed</c>, leaving a partial
+        /// container (409). The error's <c>Context</c> holds the clone record under <c>Clone</c>; the SDK throws
+        /// <see cref="PepperX.Sdk.CloneFailedException"/>, whose <c>Clone</c> carries it. Delete the partial container
+        /// and clone again.</summary>
+        CloneFailed,
+
+        /// <summary>Writers to the container did not pause within <c>Snapshots.MaxCaptureStallMs</c>, so the snapshot
+        /// could not fix its instant (503, with <c>Retry-After</c>). Retryable: try again, or raise
+        /// <c>Snapshots.MaxCaptureStallMs</c>.</summary>
+        CaptureTimeout,
+
+        /// <summary>An older node in the cluster refuses the operation; upgrade every node first (409). Retrying does
+        /// not help until the cluster is upgraded.</summary>
+        ClusterUpgradeRequired
     }
 }

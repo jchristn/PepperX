@@ -17,6 +17,7 @@ The API, the settings, the compose service, and the database table call a contro
 - [Writes](#writes)
 - [Reads](#reads)
 - [Deletes and background work](#deletes-and-background-work)
+- [Snapshots and clones](#snapshots-and-clones)
 - [Telemetry](#telemetry)
 
 ## Components
@@ -46,9 +47,9 @@ commands go to a data-type engine. Below them are two interfaces, `IMetadataData
 flowchart TB
     subgraph node["Controller"]
         handlers["Protocol handlers: REST, S3, WebSockets, MCP, RESP"]
-        services["Object services: write, read, delete, expiry, multipart, search, backup"]
+        services["Object services: write, read, delete, expiry, multipart, search, backup, snapshot"]
         engine["Data-type engine"]
-        workers["Background work: janitor, sweepers, snapshot writer, retention, heartbeat"]
+        workers["Background work: janitor (with snapshot schedules and expiry), sweepers, snapshot writer, retention, heartbeat"]
         meta["IMetadataDatabaseDriver"]
         storage["IExtentStorageDriver"]
         handlers --> services
@@ -86,6 +87,9 @@ only a snapshot, written a little later so that the value can be rebuilt if the 
 | Staged multipart parts | Extents on storage nodes | Process memory |
 | Container and function manifests | Extents on storage nodes, and PostgreSQL | Process memory |
 | Backup exports | Extents on storage nodes | Backups are refused |
+| Container snapshots: the snapshot, its entries, schedules, and clone records | PostgreSQL tables `snapshots`, `snapshot_entries`, `snapshot_schedules`, and `clones`. Each entry references the extent that holds its payload | Process memory, held by the Memory metadata driver |
+| Payloads a container snapshot holds | The container's own extents, kept as `Retained` once no live row uses them; structured values in snapshot files (extents) | Strings share the live payload; structured values are deep copies, counted against the memory limit |
+| Container snapshot manifests | System extents in the `_system` namespace on storage nodes, written through the storage driver | None; lost on restart |
 | Protection policies, storage nodes, repair and drain jobs | PostgreSQL | None |
 | Read leases, heartbeats, pub/sub between controllers | PostgreSQL | Not needed with one controller |
 | Object cache | Memory of each controller, checked against PostgreSQL before every hit | Not used |
@@ -112,13 +116,13 @@ flowchart TB
     clients["Clients"]
     browser["Browser"]
     subgraph stack["compose.memory.yaml"]
-        node["node: PepperX in Memory mode<br/>all metadata and payloads in process memory"]
+        node["node: PepperX in Memory mode<br/>all metadata, payloads, and snapshots in process memory"]
         dash["dashboard :80"]
         subgraph tel["telemetry profile"]
-            otel["otel-collector"]
-            prom["prometheus :9090<br/>volume prometheus-data"]
-            tempo["tempo :3200<br/>volume tempo-data"]
-            loki["loki :3100<br/>volume loki-data"]
+            otel["otel-collector<br/>published 4327, 4328"]
+            prom["prometheus :9090<br/>volume prometheus-data<br/>published 9091"]
+            tempo["tempo :3200<br/>volume tempo-data<br/>published 3201"]
+            loki["loki :3100<br/>volume loki-data<br/>published 3101"]
             graf["grafana :3000<br/>volume grafana-data"]
         end
     end
@@ -155,15 +159,29 @@ flowchart TB
         end
         pg[("postgres :5432<br/>volume postgres-data")]
         dash["dashboard :80"]
+        subgraph tel["telemetry profile"]
+            otel["otel-collector"]
+            prom["prometheus :9090<br/>volume prometheus-data"]
+            tempo["tempo :3200<br/>volume tempo-data"]
+            loki["loki :3100<br/>volume loki-data"]
+            graf["grafana :3000<br/>volume grafana-data"]
+        end
     end
     clients -->|"8200 REST, 8201 S3, 8202 WebSockets,<br/>8203 MCP HTTP, 8204 MCP TCP, 6382 RESP"| ctl
     browser -->|3020| dash
     browser -->|8200| ctl
+    browser -->|3021| graf
     ctl --> pg
+    ctl -.->|OTLP 4317| otel
+    otel -.->|push| tempo
+    otel -.->|push| loki
+    prom -.->|scrape 8889| otel
+    graf -.-> prom
+    graf -.-> tempo
+    graf -.-> loki
 ```
 
-The telemetry profile runs the same five services as in the Memory stack, each with its volume, and the controller sends to them in the same
-way. It is left out of the diagram. Only Grafana has a published port, 3021. Nothing has to be copied to grow from here to the next shape
+Of the telemetry services only Grafana has a published port, 3021. Nothing has to be copied to grow from here to the next shape
 ([STORAGE.md](STORAGE.md#from-one-node-to-separate-storage-nodes)).
 
 <a id="durable"></a>
@@ -254,10 +272,14 @@ flowchart TB
         eui["edge-ui :80"]
         subgraph tel["telemetry profile"]
             otel["otel-collector"]
-            prom["prometheus :9090<br/>volume prometheus-data"]
-            tempo["tempo :3200<br/>volume tempo-data"]
+            prom["prometheus :9090<br/>volume prometheus-data<br/>published on 127.0.0.1:9090"]
+            tempo["tempo :3200<br/>volume tempo-data<br/>published on 127.0.0.1:3200"]
             loki["loki :3100<br/>volume loki-data"]
             graf["grafana :3000<br/>volume grafana-data"]
+        end
+        subgraph bench["bench profile, off by default"]
+            bsb["bench-switchboard"]
+            bh["bench-harness<br/>volumes bench-nuget, bench-build"]
         end
     end
     clients -->|"8000 to 8004 and 6379 data plane,<br/>9000 Warden management, 9001 edge management,<br/>3000 to 3002 web"| edge
@@ -307,7 +329,7 @@ flowchart TB
     clients["Clients and browsers"]
     warden["Warden, one or more replicas"]
     wdb[("Warden database<br/>SQLite for one replica,<br/>MySQL, PostgreSQL, or SQL Server for more")]
-    node["PepperX node in Memory mode<br/>all metadata and payloads in process memory"]
+    node["PepperX node in Memory mode<br/>all metadata, payloads, and snapshots in process memory"]
     clients -->|"8000 to 8004 and 6379 data plane,<br/>9000 management"| warden
     warden --> wdb
     warden -->|"six PepperX ports"| node
@@ -376,17 +398,190 @@ when `Storage.VerifyChecksumOnRead` is on.
 ## Deletes and background work
 
 A delete marks the row and returns. The shards go later, after the leases have drained, and under a lock on the row that
-also checks whether a backup or a restored object still refers to it. Such an extent is kept as `Retained`.
+also checks whether a backup, a container snapshot, or a restored object still refers to it. Such an extent is kept as `Retained`.
 
 Each Durable controller runs the same background work, and no controller is a leader. Where two controllers could collide, locks or claims
 in PostgreSQL decide. The janitor finishes deletes, reclaims abandoned writes and uploads, purges expired leases and
-dead controllers, and reports extents that no row names. It does not delete those. The other loops sweep expired keys, write
+dead controllers, and reports extents that no row names. It does not delete those. It also runs container snapshot
+maintenance: due schedules and their keep rules, expired snapshots, and exclusive bytes. The other loops sweep expired keys, write
 structured snapshots, apply version retention, and send heartbeats. A Memory controller expires keys on access and with a
 sampling loop.
 
 Storage has background work of its own, which any controller with `Storage.Distributed.RunBackgroundJobs` may do: deleting old shards, repairing and
 re-protecting extents, drains, rebalancing, and comparing storage nodes with the database. Claims in PostgreSQL keep two controllers off the same
 extent, and another one goes on when the first stops. Storage nodes check their own files in the meantime and report damage when a controller asks.
+
+## Snapshots and clones
+
+A container snapshot is a read-only view of one container at one instant; a clone is a new container copied from one.
+[SNAPSHOTS.md](SNAPSHOTS.md) describes them for users. They add no process, port, or volume to any deployment: in Durable
+mode a snapshot is rows in PostgreSQL that point at extents the storage nodes already keep, plus a manifest stored like
+any other system extent, and in Memory mode it is held in the controller's memory.
+
+| | Durable mode | Memory mode |
+|---|---|---|
+| The snapshot and its schedules and clone records | `snapshots`, `snapshot_schedules`, and `clones` in PostgreSQL (migration 20) | The Memory metadata driver (`MemorySnapshotMethods`), in process memory |
+| One entry per object, noncurrent version, and delete marker | `snapshot_entries`: a copy of the object's metadata and the `extent_id` that holds its payload, `ON DELETE RESTRICT` | A list in the snapshot's memory record |
+| String payloads | The container's own extents, by reference. The reference query covers `snapshot_entries`, so the reclaimer keeps a referenced extent as `Retained` | The live immutable payload, shared |
+| Structured values | A snapshot file (an extent) of the version the snapshot saw: the value's current one when it holds that version, otherwise one written by the capture | A deep copy in the snapshot file format, stored as a payload record under `~snapshots/` |
+| What survives a rebuild | The manifest, a system extent in the `_system` namespace, written through the storage driver when the snapshot is ready | Nothing; everything is lost on restart |
+| Capture consistency | The capture fence (an advisory lock per container) and one `REPEATABLE READ` transaction | The container gate's write side, held for the whole capture |
+| Space | Shared with live data until it changes | Every copied byte counts against `Storage.Memory.MaxMemoryBytes` |
+
+Behind Warden nothing changes on the controllers. Warden maps tenant container names to backend names on every snapshot
+route and keeps `snapshotownership` and `backupownership` rows in its own database, so a tenant keeps its snapshots after
+it deletes the container ([WARDEN.md](WARDEN.md#snapshots-and-clones)).
+
+### Capture
+
+Writers to a container take its fence in share mode together with their key lock. The capture takes it exclusively,
+only until its transaction has fixed its view of the database, so writers wait at most about
+`Snapshots.MaxCaptureStallMs`. The rest of the capture reads that fixed view while writers carry on.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant N as Controller
+    participant W as Writers to the container
+    participant P as PostgreSQL
+    participant S as Storage nodes
+    C->>N: POST /v1.0/containers/{c}/snapshots
+    N->>P: Refuse if a live peer in nodes runs an older version
+    N->>P: Insert the snapshots row, state Capturing
+    N->>P: pg_advisory_lock on the container's fence, lock_timeout MaxCaptureStallMs
+    Note over W,P: Writes in flight finish. New writes wait for their shared fence
+    alt Fence not taken in time, or a serialization conflict
+        N->>P: Give the fence up and start again, up to CaptureAttempts
+    end
+    N->>P: BEGIN REPEATABLE READ, then one statement fixes the view and releases the fence
+    Note over W,P: Writers continue. The transaction still sees the container at AsOfUtc
+    loop Pages of current objects, noncurrent versions, and delete markers
+        N->>P: Read the page in the transaction
+        opt A structured value whose snapshot file is older than the version seen
+            N->>S: Write a snapshot file of that version (entered after the commit)
+        end
+        N->>P: Insert snapshot_entries: string extents, current snapshot files, markers
+    end
+    N->>P: COMMIT, then enter the snapshot files written for the capture
+    N->>S: Write the manifest as a system extent in _system
+    N->>P: State Ready, with the manifest's location
+    N-->>C: 201 with the snapshot
+```
+
+In Memory mode the capture takes the container gate's write side (waiting at most `Snapshots.MaxCaptureStallMs` for a
+script to leave), copies every entry while holding it, then reserves the copies' bytes against the memory limit all at
+once. A snapshot that does not fit is refused with `507` and nothing is evicted.
+
+### A snapshot shares, a clone copies
+
+A snapshot of a container references that container's own extents, so a rebuild, which assigns each file by the container
+and key in its header, still finds every file. A clone is a full copy: the clone job reads each entry and writes a new
+extent whose header names the clone, so the clone and its source share nothing.
+
+```mermaid
+flowchart LR
+    subgraph orders["Container orders, now"]
+        la["a.txt, unchanged"]
+        lb["b.txt, rewritten after the snapshot"]
+    end
+    subgraph snap["Snapshot of orders"]
+        ea["entry a.txt"]
+        eb["entry b.txt"]
+    end
+    subgraph dev["Clone orders-dev"]
+        ca["a.txt"]
+        cb["b.txt"]
+    end
+    xa[("extent A<br/>header: orders, a.txt<br/>Active")]
+    xbold[("extent B1<br/>header: orders, b.txt<br/>Retained")]
+    xbnew[("extent B2<br/>header: orders, b.txt<br/>Active")]
+    ya[("extent A copy<br/>header: orders-dev, a.txt")]
+    yb[("extent B1 copy<br/>header: orders-dev, b.txt")]
+    la --> xa
+    ea --> xa
+    lb --> xbnew
+    eb --> xbold
+    ca --> ya
+    cb --> yb
+    xa -. "copied by the clone job" .-> ya
+    xbold -. "copied by the clone job" .-> yb
+```
+
+`SharedBytes` in `GET .../snapshot-space` is extent A here; `SnapshotExclusiveBytes` is extent B1, which deleting the
+snapshot would free. The clone's extents are its own and are counted as its live bytes. A structured value is copied the same way: the clone rebuilds it from
+the snapshot file into member rows of its own.
+
+### Rollback
+
+Rollback runs in the request. With `PreserveCurrent` it first takes a `Safety` snapshot through the capture above, so the
+container's state before the rollback can be rolled back to in turn. Then it deletes the live keys the snapshot does not
+hold and restores the keys whose value differs. It does not hold writers back.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant N as Controller
+    participant P as PostgreSQL
+    participant S as Storage nodes
+    C->>N: POST /v1.0/containers/{c}/snapshots/{s}/rollback
+    N->>P: Read the container and the snapshot: Ready, and of this container
+    opt PreserveCurrent, the default
+        N->>P: Take a Safety snapshot of the container (the capture above)
+    end
+    loop Pass 1: live keys, 1000 at a time
+        N->>P: Which of these keys does the snapshot hold, unexpired?
+        N->>P: Delete the rest (a delete marker in a versioned container)
+    end
+    loop Pass 2: the snapshot's current entries, CloneCopyBatchSize at a time
+        N->>P: Same extent, version, and expiry as the live row?
+        alt Changed or missing
+            N->>P: A string at its own key: a new live row sharing the snapshot's file
+            N->>S: Otherwise copy the payload, or read the structured value's snapshot file
+            N->>P: and write the value's rows
+        end
+    end
+    N->>N: Publish SnapshotRolledBack
+    N-->>C: 200 with KeysRestored, KeysDeleted, KeysUnchanged, and the safety snapshot
+```
+
+In Memory mode both passes write through the ordinary write service and the data-type engine.
+
+### What a rebuild restores
+
+`rehydrate --mode Rebuild` (and `Repair`) rebuilds the database from the storage nodes. Snapshots come back from their
+manifests, after the live objects and before files that no row names are reported.
+
+```mermaid
+flowchart TB
+    subgraph sn["Storage nodes"]
+        cm["Container and function manifests"]
+        ext["Extent shards, each header naming container, key, and version"]
+        sm["Snapshot manifests: system extents in _system"]
+    end
+    subgraph rh["RehydrationService"]
+        r1["1. Containers from their manifests"]
+        r2["2. Live objects and versions from extent headers"]
+        r3["3. SnapshotService.RegisterFromManifestsAsync:<br/>each manifest whose snapshot the database does not know"]
+        r4["4. Report files that no row names"]
+    end
+    subgraph pg["PostgreSQL"]
+        live["containers, extents: Active and Noncurrent"]
+        snaps["snapshots, Ready, and snapshot_entries"]
+        ret["extents: Retained, for files only snapshots hold"]
+        gone["Not rebuilt: snapshot_schedules, clones"]
+    end
+    cm --> r1 --> live
+    ext --> r2 --> live
+    sm --> r3
+    r3 --> snaps
+    r3 -->|"a file a live row already has: shared"| live
+    r3 -->|"a file only snapshots hold"| ret
+    r1 --> r2 --> r3 --> r4
+```
+
+A clone needs no step of its own: its files name it in their headers, so step 2 rebuilds it as an ordinary container.
+An entry whose file is missing from storage is left out with a warning, and the report counts registered snapshots in
+`SnapshotsRestored`.
 
 ## Telemetry
 

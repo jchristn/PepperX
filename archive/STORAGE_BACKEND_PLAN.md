@@ -1489,7 +1489,7 @@ Log:
 
 ## Relationship to the other plans
 
-`SNAPSHOTS_AND_CLONES_PLAN.md` shares payloads between containers through references; the distributed driver must never
+`archive/SNAPSHOTS_AND_CLONES_PLAN.md` shares payloads between containers through references; the distributed driver must never
 destroy a shard while any reference holds its extent, which the reclaimer already guarantees. `FILE_PROTOCOLS_PLAN.md`
 stores file content as chunk extents; those chunks are ordinary extents to this driver, and small random writes there
 make the lease-free read path and `ChunkBytes` choices here matter.

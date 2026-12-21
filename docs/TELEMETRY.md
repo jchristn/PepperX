@@ -444,7 +444,7 @@ path. The names in parentheses are the matching fields of RESP `INFO`.
 produces thousands of series; aggregate it in queries, or drop the label in the collector if that is
 too many.
 
-**Snapshots** (Durable mode). After a structured value changes, the snapshot writer records a typed
+**Snapshots** (Durable mode; structured-value snapshots, not container snapshots, which are below). After a structured value changes, the snapshot writer records a typed
 snapshot extent within `Storage.StructuredSnapshotDelaySeconds`, so rehydration can restore it. Lag
 here is how far a rebuild from the storage nodes would be behind the database.
 
@@ -465,6 +465,25 @@ values last published by the janitor and the backup service.
 | `pepperx_backup_count` | gauge | none; backups |
 | `pepperx_storage_retained_extents` / `pepperx_storage_retained_bytes` | gauge | none; extents kept only because a backup or a restored object still references them |
 | `pepperx_storage_unreferenced_files` / `pepperx_storage_unreferenced_bytes` | gauge | none; extents that have shards in the database but belong to no object, backup, or upload. They are reported, never deleted. Files that the database does not know at all are in `GET /v1.0/admin/storage/orphans` |
+
+**Container snapshots and clones** (both modes; see [SNAPSHOTS.md](SNAPSHOTS.md)). These are not the structured-value
+snapshots above (`pepperx_snapshot_*`). Labels never carry a container or snapshot name. The clone gauges count the
+copies running on the controller that reports them.
+
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_container_snapshot_operations` | counter | `pepperx_operation` (`capture`, `rollback`, `restore`, `clone`, `schedule_run`, `delete`), `pepperx_status` (`ok`, `error`), and `pepperx_kind` (`manual`, `scheduled`, `implicit`, `safety`) on captures |
+| `pepperx_container_snapshot_capture_duration` | histogram (s) | `pepperx_kind`, `pepperx_status` |
+| `pepperx_container_snapshot_capture_stall` | histogram (s) | `pepperx_kind`; how long the capture fence held writers of the container back |
+| `pepperx_container_snapshot_capture_stall_limit` | gauge (s) | none; `Snapshots.MaxCaptureStallMs` |
+| `pepperx_container_snapshot_fence_timeouts` | counter | none; capture attempts whose fence was not taken within `Snapshots.MaxCaptureStallMs`. Each is retried, up to `Snapshots.CaptureAttempts` |
+| `pepperx_container_snapshot_operation_duration` | histogram (s) | `pepperx_operation` (`rollback`, `restore`, `clone`), `pepperx_status`. A rollback or restore with failed keys counts as `error` |
+| `pepperx_container_snapshot_count` | gauge | none; snapshots |
+| `pepperx_container_snapshot_exclusive_bytes` | gauge (bytes) | none; bytes only snapshots hold (what deleting every snapshot would free) |
+| `pepperx_clone_copying` | gauge | none; clone copies running |
+| `pepperx_clone_oldest_copying_age` | gauge (s) | none; how long the oldest running copy has run (0 with none) |
+| `pepperx_clone_copying_objects` / `pepperx_clone_copying_bytes` | gauge | none; what the running copies have copied so far |
+| `pepperx_clone_copied_objects` / `pepperx_clone_copied_bytes` | counter | none; totals of finished copies |
 
 #### Query Engine (`pepperx_search_query*`, `pepperx_search_indexing`, `pepperx_search_indexes`)
 | Metric | Type | Labels |
@@ -529,6 +548,9 @@ Data types add these internal spans:
 | `datatype.transaction` | One Durable data-type command's PostgreSQL transaction | `db.system`, `pepperx.locks` (advisory locks taken) |
 | `datatype.exec` | One Durable `MULTI`/`EXEC` or `/transaction` | same |
 | `snapshot.pass` | A snapshot pass that wrote at least one snapshot (Durable) | `pepperx.snapshots_written`, `pepperx.snapshots_pending` |
+| `pepperx.container_snapshot.capture` | A container snapshot capture, from start to ready | `pepperx.operation`, `pepperx.kind`, `pepperx.snapshot.objects` |
+| `pepperx.container_snapshot.rollback` / `.restore` | A rollback or a restore | `pepperx.operation` |
+| `pepperx.container_snapshot.clone` | A clone's copy, from start to Ready or Failed | `pepperx.operation`, `pepperx.clone.objects` |
 | `memory.eviction` | An eviction pass (Memory) | `pepperx.eviction_policy`, `pepperx.growth_bytes` |
 | `memory.active_expiry` | An active expiry pass that removed something (Memory) | `pepperx.expired_keys`, `pepperx.expired_fields`, `pepperx.expired_members`, `pepperx.sampled`, `pepperx.budget_exhausted` |
 
@@ -735,11 +757,15 @@ Two existing dashboards gained a row in 0.2.0:
 - **`PepperX - Storage`, Backups row:** backup count, retained bytes, unreferenced bytes, and the
   backup operation rate.
 
+Container snapshots added a **Snapshots and clones** row to `PepperX - Storage` in 0.6.0: snapshot count and exclusive
+bytes, capture p95 and fence stall p95 against the limit, operations by kind and outcome, and clone copies running
+with their progress and the age of the oldest.
+
 Object versioning added a **Versioning** row to `PepperX - Overview` (the rate of each `pepperx_versioning_*`
 counter) and to `PepperX - S3`.
 
 `PepperX - Data Types` has four rows: **Operations**, **Transactions, Pub/Sub, and Blocking**,
-**Snapshots (Durable)**, and **Backups**. Its snapshot and backup panels stay empty on a Memory controller,
+**Snapshots (Durable)** (the structured-value snapshot writer), and **Backups**. Its snapshot and backup panels stay empty on a Memory controller,
 and `PepperX - Memory` stays empty on a Durable controller; that is expected. Eviction and active-expiry
 passes appear as spans in Tempo rather than as panels.
 
@@ -757,7 +783,8 @@ Warden verified, failures in red).
 
 ## Alerts
 
-Grafana provisions these rules from `docker/grafana/provisioning/alerting/pepperx-storage.yaml`. They appear in Grafana
+Grafana provisions these rules from `docker/grafana/provisioning/alerting/pepperx-storage.yaml` and
+`docker/grafana/provisioning/alerting/pepperx-snapshots.yaml`. They appear in Grafana
 under **Alerting**. To be notified, add a contact point and a notification policy there; every rule has the labels
 `service=pepperx` and `severity`.
 
@@ -772,6 +799,10 @@ under **Alerting**. To be notified, add a contact point and a notification polic
 | Volume takes no writes | A volume is read-only or failed for 1 minute | critical | Replace the disk, and retire the volume |
 | Slow disk | Flush p99 over 100 ms for 10 minutes | warning | `PepperX - Storage Nodes` shows which |
 | Damage not repaired | Damaged shards remain for 1 hour | warning | `GET /v1.0/admin/storage/health` |
+| Scheduled snapshot failed | A scheduled capture or schedule run failed in the last hour | warning | `GET /v1.0/containers/{c}/snapshot-schedules/{name}` shows `LastError`; the node log has the reason |
+| Snapshot fence stall over the limit | A capture's fence was not taken within `Snapshots.MaxCaptureStallMs` in the last 15 minutes | warning | Captures retry up to `Snapshots.CaptureAttempts` times; a container under heavy writes may need a higher limit or a quieter time for its schedule |
+| Clone stuck | A clone copy has run for more than 1 hour | warning | `GET /v1.0/containers/{c}/clone` shows its progress; a copy whose node stopped is marked `Failed` after `Snapshots.StaleJobSeconds` |
+| Clone, rollback, or restore failed | One failed, in whole or for some keys, in the last 15 minutes | warning | The result's `Warnings` name the keys; for a clone, `GET .../clone` shows `Error` |
 
 A storage node whose protocol version a controller cannot speak counts as down, and
 `GET /v1.0/admin/storage/nodes/{storageNodeId}` names both versions.

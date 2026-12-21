@@ -332,6 +332,34 @@ namespace PepperX.Warden.Core.Enums
         /// A system administrator drained, undrained, or retired a storage node or one of its volumes. The record's
         /// resource is the storage node or the volume.
         /// </summary>
-        StorageNodeStateChanged
+        StorageNodeStateChanged,
+
+        /// <summary>
+        /// A snapshot of a container was taken through Warden. The record's resource is the container; the description
+        /// names the snapshot.
+        /// </summary>
+        SnapshotCreated,
+
+        /// <summary>
+        /// A snapshot was deleted through Warden. The record's resource is the container it was taken of.
+        /// </summary>
+        SnapshotDeleted,
+
+        /// <summary>
+        /// A container was rolled back to one of its snapshots. The record's resource is the container.
+        /// </summary>
+        SnapshotRolledBack,
+
+        /// <summary>
+        /// Objects were restored from a snapshot into its container or another one. The record's resource is the
+        /// container the snapshot was taken of; the description names the target.
+        /// </summary>
+        SnapshotRestored,
+
+        /// <summary>
+        /// A container was created as a clone of a snapshot, or of another container as it was then. The record's resource
+        /// is the new container; the description names the source.
+        /// </summary>
+        ContainerCloned
     }
 }

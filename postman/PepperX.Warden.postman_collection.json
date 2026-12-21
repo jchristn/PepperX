@@ -342,6 +342,36 @@
     {
       "key": "protectionPolicyId",
       "value": ""
+    },
+    {
+      "key": "snapshotId",
+      "value": "",
+      "description": "The snapshot taken in Snapshots."
+    },
+    {
+      "key": "secondSnapshotId",
+      "value": "",
+      "description": "The second snapshot taken in Snapshots, for paging."
+    },
+    {
+      "key": "safetySnapshotId",
+      "value": "",
+      "description": "The safety snapshot the rollback took."
+    },
+    {
+      "key": "cloneSnapshotId",
+      "value": "",
+      "description": "The clone's snapshot, kept after the clone is deleted."
+    },
+    {
+      "key": "snapshotsToken",
+      "value": "",
+      "description": "Continuation token of the container's snapshot list."
+    },
+    {
+      "key": "allSnapshotsToken",
+      "value": "",
+      "description": "Continuation token of the tenant-wide snapshot list."
     }
   ],
   "item": [
@@ -5376,6 +5406,2061 @@
                   "  pm.expect(r.objects).to.be.an(\"array\");",
                   "  pm.expect(r).to.have.property(\"endOfResults\");",
                   "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "43d61072-059a-5138-9722-f9ad2ccf389e",
+      "name": "Snapshots",
+      "description": "Snapshots and clones through Warden's REST data port, on the container the Containers folder made, as the tenant administrator: the tenant-wide list, take, list with paging and a kind filter, read, the objects and an object's payload and record, space, rollback with a safety snapshot, restore into a new container, clone a snapshot and the container now, the clone record and lineage, a schedule's create, list, read, and delete, the tenant-wide list narrowed to containers and paged, read and delete by ID, and a deleted container's snapshot (still listed by its old name, not rolled back). Permissions are on resource type `Snapshot` (docs/WARDEN.md, Snapshots and clones). It works in both modes.",
+      "item": [
+        {
+          "id": "dc8e155f-be1b-5ae7-a777-b08cae2363c8",
+          "name": "List the tenant's snapshots",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/snapshots?maxResults=10",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "snapshots"
+              ],
+              "query": [
+                {
+                  "key": "maxResults",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "Every snapshot of the tenant's containers that the caller may read (`Snapshot:Read`), including containers deleted since, newest first.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('Objects is an array', function () { pm.expect(pm.response.json().Objects).to.be.an('array'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "595aabef-0079-5b1b-9089-3f116124bdd2",
+          "name": "Write an object to snapshot",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/plain"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/object?key=pm/snap.txt",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "object"
+              ],
+              "query": [
+                {
+                  "key": "key",
+                  "value": "pm/snap.txt"
+                }
+              ]
+            },
+            "description": "A current object for the snapshot to hold; changed after the snapshot and put back by the rollback.",
+            "body": {
+              "mode": "raw",
+              "raw": "snapshot me",
+              "options": {
+                "raw": {
+                  "language": "text"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is one of [200, 201]\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 201]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "67e9b7b5-a935-525f-8351-7493d67406bb",
+          "name": "Take a snapshot",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshots"
+              ]
+            },
+            "description": "`Snapshot:Create` on the container. Returns once the snapshot is ready. Warden records the tenant as its owner (`snapshotownership`) and audits `SnapshotCreated`. Captured into snapshotId.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Name\": \"pm-snap-{{runId}}\",\n  \"Description\": \"Taken by the Postman collection\",\n  \"RetentionDays\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                  "const s = pm.response.json();",
+                  "pm.test('State is Ready', function () { pm.expect(s.State).to.eql('Ready'); });",
+                  "pm.test('ContainerName is the tenant name', function () { pm.expect(s.ContainerName).to.eql(pm.variables.replaceIn('pm-{{runId}}')); });",
+                  "pm.collectionVariables.set('snapshotId', s.Id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "102bfb7c-e142-5b17-a516-c9a087e4fe4d",
+          "name": "Take a second snapshot",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshots"
+              ]
+            },
+            "description": "A second snapshot, so the list routes below have two pages of one. `ExpiresUtc` instead of `RetentionDays`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Name\": \"pm-snap2-{{runId}}\",\n  \"ExpiresUtc\": \"2099-01-01T00:00:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                  "pm.collectionVariables.set('secondSnapshotId', pm.response.json().Id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b4e1329f-6b9c-5716-b35e-e7a021e28b3f",
+          "name": "List the container's snapshots, one per page",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots?maxResults=1",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshots"
+              ],
+              "query": [
+                {
+                  "key": "maxResults",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "`Snapshot:Read`. Paged by continuation token; the token is captured into snapshotsToken for the next page.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "const b = pm.response.json();",
+                  "pm.test('One snapshot on the page', function () { pm.expect(b.Objects.length).to.eql(1); });",
+                  "pm.test('More to come', function () { pm.expect(b.EndOfResults).to.eql(false); });",
+                  "pm.collectionVariables.set('snapshotsToken', b.ContinuationToken || '');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "be3bc12a-f8c5-5e7a-8419-002082922e1b",
+          "name": "List the container's snapshots, next page",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots?maxResults=1&continuationToken={{snapshotsToken}}",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshots"
+              ],
+              "query": [
+                {
+                  "key": "maxResults",
+                  "value": "1"
+                },
+                {
+                  "key": "continuationToken",
+                  "value": "{{snapshotsToken}}"
+                }
+              ]
+            },
+            "description": "The second page, from the previous continuation token.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('snapshotsToken')) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('One snapshot on the page', function () { pm.expect(pm.response.json().Objects.length).to.eql(1); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "8f6d3ea1-302b-50f9-a426-6a50f115e902",
+          "name": "List only manual snapshots",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots?kind=Manual&maxResults=10",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshots"
+              ],
+              "query": [
+                {
+                  "key": "kind",
+                  "value": "Manual"
+                },
+                {
+                  "key": "maxResults",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "`kind` is one of `Manual`, `Scheduled`, `Implicit`, or `Safety`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('Every row is Manual', function () { pm.response.json().Objects.forEach(function (s) { pm.expect(s.Kind).to.eql('Manual'); }); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "3c566e6c-01d1-5152-b342-d4927d9a86ab",
+          "name": "Read the snapshot",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots/{{snapshotId}}",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshots",
+                "{{snapshotId}}"
+              ]
+            },
+            "description": "`Snapshot:Read`. State, instant (`AsOfUtc`), counts, writer pause, expiry, and exclusive bytes.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('Id matches', function () { pm.expect(pm.response.json().Id).to.eql(pm.variables.get('snapshotId')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "06514d7e-8d73-5871-8df0-075e19b1cab5",
+          "name": "List the snapshot's objects",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots/{{snapshotId}}/objects?maxResults=10&prefix=pm/&includeVersions=true",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshots",
+                "{{snapshotId}}",
+                "objects"
+              ],
+              "query": [
+                {
+                  "key": "maxResults",
+                  "value": "10"
+                },
+                {
+                  "key": "prefix",
+                  "value": "pm/"
+                },
+                {
+                  "key": "includeVersions",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "`Snapshot:Read`. Records in key order; `includeVersions` adds noncurrent versions and delete markers.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('pm/snap.txt is held', function () { pm.expect(pm.response.json().Objects.map(function (o) { return o.Key; })).to.include('pm/snap.txt'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "499e44ea-de5e-5477-9b62-9cf6732af6a9",
+          "name": "Read an object from the snapshot",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots/{{snapshotId}}/object?key=pm/snap.txt",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshots",
+                "{{snapshotId}}",
+                "object"
+              ],
+              "query": [
+                {
+                  "key": "key",
+                  "value": "pm/snap.txt"
+                }
+              ]
+            },
+            "description": "`Snapshot:Read`. The payload as the snapshot holds it, with `x-pepperx-snapshot`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('Body is the snapshotted value', function () { pm.expect(pm.response.text()).to.eql('snapshot me'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "2db29041-f411-5090-a246-023c8309273d",
+          "name": "Read an object's record from the snapshot",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots/{{snapshotId}}/object/metadata?key=pm/snap.txt",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshots",
+                "{{snapshotId}}",
+                "object",
+                "metadata"
+              ],
+              "query": [
+                {
+                  "key": "key",
+                  "value": "pm/snap.txt"
+                }
+              ]
+            },
+            "description": "`Snapshot:Read`. The record without the payload.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('Key matches', function () { pm.expect(pm.response.json().Key).to.eql('pm/snap.txt'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "f36eb4f4-39c8-5f24-b94c-7ab1f7c61e71",
+          "name": "Change the object after the snapshot",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/plain"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/object?key=pm/snap.txt",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "object"
+              ],
+              "query": [
+                {
+                  "key": "key",
+                  "value": "pm/snap.txt"
+                }
+              ]
+            },
+            "description": "The live object moves on; the snapshot does not.",
+            "body": {
+              "mode": "raw",
+              "raw": "changed",
+              "options": {
+                "raw": {
+                  "language": "text"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is one of [200, 201]\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 201]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b05ecfc0-8757-5531-ad95-30359da3509d",
+          "name": "Read the container's snapshot space",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshot-space",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshot-space"
+              ]
+            },
+            "description": "`Snapshot:Read`. Live bytes, bytes only the snapshots hold, and bytes they share with live data.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('SnapshotCount is at least 2', function () { pm.expect(pm.response.json().SnapshotCount).to.be.at.least(2); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Preview a rollback",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots/{{snapshotId}}/rollback/preview",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshots",
+                "{{snapshotId}}",
+                "rollback",
+                "preview"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "`Snapshot:Admin`. What a rollback to the snapshot would do now: how many keys it would restore, delete, and leave alone, and up to 1000 of the keys it would change. Changes nothing, takes no safety snapshot, and needs no body."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Marked as a dry run\", function () { pm.expect(r.DryRun).to.eql(true); });",
+                  "pm.test(\"No safety snapshot\", function () { pm.expect(r.SafetySnapshotId || null).to.eql(null); });",
+                  "pm.test(\"Lists changes\", function () { pm.expect(r.Changes).to.be.an(\"array\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "7b65b1d3-d231-546b-bfb4-927b0b91c97f",
+          "name": "Roll back to the snapshot",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots/{{snapshotId}}/rollback",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshots",
+                "{{snapshotId}}",
+                "rollback"
+              ]
+            },
+            "description": "`Snapshot:Admin`. A safety snapshot of the container is taken first (`PreserveCurrent`), captured into safetySnapshotId. Audited as `SnapshotRolledBack`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"PreserveCurrent\": true,\n  \"SafetySnapshotName\": \"pm-safety-{{runId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "const r = pm.response.json();",
+                  "pm.test('A key was restored', function () { pm.expect(r.KeysRestored).to.be.at.least(1); });",
+                  "pm.test('A safety snapshot was taken', function () { pm.expect(r.SafetySnapshotId).to.be.a('string'); });",
+                  "pm.collectionVariables.set('safetySnapshotId', r.SafetySnapshotId || '');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "8a2c14ad-36b6-5569-b813-d17fa00f60a4",
+          "name": "Read the object after the rollback",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/object?key=pm/snap.txt",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "object"
+              ],
+              "query": [
+                {
+                  "key": "key",
+                  "value": "pm/snap.txt"
+                }
+              ]
+            },
+            "description": "The live object is back to the snapshot's value.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('Body is the snapshotted value', function () { pm.expect(pm.response.text()).to.eql('snapshot me'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "0032ddc5-867e-5636-95e0-d7f7e8b6c132",
+          "name": "Restore a prefix into a new container",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots/{{snapshotId}}/restore",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshots",
+                "{{snapshotId}}",
+                "restore"
+              ]
+            },
+            "description": "`Snapshot:Admin` on the source and on `TargetContainer`, which Warden creates in the tenant when missing. Audited as `SnapshotRestored`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Prefix\": \"pm/\",\n  \"TargetContainer\": \"pm-restore-{{runId}}\",\n  \"Overwrite\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('Keys restored into the target', function () { const r = pm.response.json(); pm.expect(r.KeysRestored).to.be.at.least(1); pm.expect(r.TargetContainer).to.eql(pm.variables.replaceIn('pm-restore-{{runId}}')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "86e32ef1-2b20-5c3a-9469-93a6b5a420e3",
+          "name": "Clone the snapshot",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots/{{snapshotId}}/clone",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshots",
+                "{{snapshotId}}",
+                "clone"
+              ]
+            },
+            "description": "`Snapshot:Read` on the source and `Container:Create`. Warden provisions the new container in the caller's tenant; with `Wait` the answer is `201` once the copy finishes. Audited as `ContainerCloned`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Name\": \"pm-clone-{{runId}}\",\n  \"Wait\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                  "pm.test('Clone is Ready', function () { pm.expect(pm.response.json().State).to.eql('Ready'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "8aceea50-9281-5372-86d6-fb17277d8fd3",
+          "name": "Clone the container now",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/clone",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "clone"
+              ]
+            },
+            "description": "`Snapshot:Create` on the source and `Container:Create`. An implicit snapshot fixes the instant and is deleted when the copy finishes (no `KeepSnapshot`). Without `Wait` the answer is `202` at once.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Name\": \"pm-live-{{runId}}\",\n  \"KeepSnapshot\": false,\n  \"Wait\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is one of [201, 202]\", function () { pm.expect(pm.response.code).to.be.oneOf([201, 202]); });",
+                  "pm.test('Clone record names the new container', function () { pm.expect(pm.response.json().ContainerName).to.eql(pm.variables.replaceIn('pm-live-{{runId}}')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "03363311-152b-536b-85bf-d2579125f527",
+          "name": "Read the clone's record",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-clone-{{runId}}/clone",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-clone-{{runId}}",
+                "clone"
+              ]
+            },
+            "description": "`Container:Read` on the clone. Source, state, and progress, with tenant names.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('Source is the container', function () { pm.expect(pm.response.json().SourceContainerName).to.eql(pm.variables.replaceIn('pm-{{runId}}')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "3b34f58e-c07d-5037-9488-d3a639733162",
+          "name": "Read the container's lineage",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/lineage",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "lineage"
+              ]
+            },
+            "description": "`Container:Read`. What the container was cloned from and the clones made from it; Warden drops rows that name another tenant's containers.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('Clones is an array', function () { pm.expect(pm.response.json().Clones).to.be.an('array'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "c63f58ed-8c31-5fe3-9dfc-d71b708b10f9",
+          "name": "Create a schedule",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshot-schedules/pm-nightly",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshot-schedules",
+                "pm-nightly"
+              ]
+            },
+            "description": "`Snapshot:Admin`. Cron is five UTC fields or `@hourly`, `@daily`, `@weekly`, `@monthly`; disabled here so the run takes no scheduled snapshots.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Cron\": \"@daily\",\n  \"KeepLast\": 7,\n  \"KeepDaily\": 30,\n  \"Enabled\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('Cron is @daily', function () { pm.expect(pm.response.json().Cron).to.eql('@daily'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Preview a schedule's keep rules",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshot-schedules/pm-nightly/preview",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshot-schedules",
+                "pm-nightly",
+                "preview"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Cron\": \"0 2 * * *\",\n  \"KeepDaily\": 7\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "`Snapshot:Read`. Which of the schedule's snapshots its next run would keep and delete if it were saved with this body, and the least that deleting them frees. Saves nothing."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Counts what it would keep and delete\", function () { pm.expect(r.Kept).to.be.a(\"number\"); pm.expect(r.Deleted).to.be.a(\"number\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "7bd1276f-7ce3-5099-8580-376eae1113cd",
+          "name": "List schedules",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshot-schedules?maxResults=10",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshot-schedules"
+              ],
+              "query": [
+                {
+                  "key": "maxResults",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "`Snapshot:Read`. Paged like the other lists.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('pm-nightly is listed', function () { pm.expect(pm.response.json().Objects.map(function (s) { return s.Name; })).to.include('pm-nightly'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "659024bd-105f-5330-9535-2fa7bd0f27a2",
+          "name": "Read the schedule",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshot-schedules/pm-nightly",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshot-schedules",
+                "pm-nightly"
+              ]
+            },
+            "description": "`Snapshot:Read`. With its next and last run.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('Enabled is false', function () { pm.expect(pm.response.json().Enabled).to.eql(false); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "fff4c981-b1f1-5f08-b382-defb3bda648a",
+          "name": "Delete the schedule",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshot-schedules/pm-nightly",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshot-schedules",
+                "pm-nightly"
+              ]
+            },
+            "description": "`Snapshot:Admin`. The snapshots it took stay.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "5d50eb6b-e66b-5509-93cf-2db104d43fc3",
+          "name": "List the tenant's snapshots of two containers",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/snapshots?containers=pm-{{runId}},pm-clone-{{runId}}&maxResults=10",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "snapshots"
+              ],
+              "query": [
+                {
+                  "key": "containers",
+                  "value": "pm-{{runId}},pm-clone-{{runId}}"
+                },
+                {
+                  "key": "maxResults",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "`containers` names several containers (comma-separated); `container` names one.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('Only those containers', function () { const names = [pm.variables.replaceIn('pm-{{runId}}'), pm.variables.replaceIn('pm-clone-{{runId}}')]; pm.response.json().Objects.forEach(function (s) { pm.expect(names).to.include(s.ContainerName); }); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "23bfe1be-a676-5367-8271-3f6a4fca05c1",
+          "name": "List the tenant's snapshots of one container, one per page",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/snapshots?container=pm-{{runId}}&maxResults=1",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "snapshots"
+              ],
+              "query": [
+                {
+                  "key": "container",
+                  "value": "pm-{{runId}}"
+                },
+                {
+                  "key": "maxResults",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "Paged by continuation token, captured into allSnapshotsToken.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "const b = pm.response.json();",
+                  "pm.test('One snapshot on the page', function () { pm.expect(b.Objects.length).to.eql(1); });",
+                  "pm.collectionVariables.set('allSnapshotsToken', b.ContinuationToken || '');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "dd893196-2b86-5b4b-9b72-9f1def566ca1",
+          "name": "List the tenant's snapshots of one container, next page",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/snapshots?container=pm-{{runId}}&maxResults=1&continuationToken={{allSnapshotsToken}}",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "snapshots"
+              ],
+              "query": [
+                {
+                  "key": "container",
+                  "value": "pm-{{runId}}"
+                },
+                {
+                  "key": "maxResults",
+                  "value": "1"
+                },
+                {
+                  "key": "continuationToken",
+                  "value": "{{allSnapshotsToken}}"
+                }
+              ]
+            },
+            "description": "The next page.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('allSnapshotsToken')) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "c0ca3ad5-d1df-518b-940f-ef30b4e511f9",
+          "name": "Read the snapshot by ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/snapshots/{{snapshotId}}",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "snapshots",
+                "{{snapshotId}}"
+              ]
+            },
+            "description": "`Snapshot:Read` on the snapshot's container.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('Id matches', function () { pm.expect(pm.response.json().Id).to.eql(pm.variables.get('snapshotId')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "5f7304ba-b800-5158-84c4-88be07cdafb8",
+          "name": "Delete the safety snapshot by ID",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/snapshots/{{safetySnapshotId}}",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "snapshots",
+                "{{safetySnapshotId}}"
+              ]
+            },
+            "description": "`Snapshot:Delete` on the snapshot's container. Audited as `SnapshotDeleted`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('safetySnapshotId')) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "a5cc319c-0bc9-5a36-bb79-f71affaacd56",
+          "name": "Snapshot the clone",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-clone-{{runId}}/snapshots",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-clone-{{runId}}",
+                "snapshots"
+              ]
+            },
+            "description": "A snapshot of the clone, kept after the clone is deleted below. Captured into cloneSnapshotId.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Name\": \"pm-clone-snap-{{runId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                  "pm.collectionVariables.set('cloneSnapshotId', pm.response.json().Id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "820c5928-e7ff-5b48-b3a3-8a3219d611c6",
+          "name": "Delete the clone",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-clone-{{runId}}?force=true",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-clone-{{runId}}"
+              ],
+              "query": [
+                {
+                  "key": "force",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Before deleting a container Warden records the tenant as owner of every snapshot and backup the node holds for it, so they stay visible to the tenant.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is one of [200, 204]\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 204]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "ec17142e-02f1-5f24-82f9-1490a93d3531",
+          "name": "List the deleted container's snapshots",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-clone-{{runId}}/snapshots",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-clone-{{runId}}",
+                "snapshots"
+              ]
+            },
+            "description": "A deleted container's snapshots are listed by its old name.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test('The snapshot is still listed', function () { pm.expect(pm.response.json().Objects.map(function (s) { return s.Id; })).to.include(pm.variables.get('cloneSnapshotId')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "55f3d198-1d30-5a12-b1cc-41542703a830",
+          "name": "Roll back a deleted container's snapshot",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-clone-{{runId}}/snapshots/{{cloneSnapshotId}}/rollback",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-clone-{{runId}}",
+                "snapshots",
+                "{{cloneSnapshotId}}",
+                "rollback"
+              ]
+            },
+            "description": "There is no container to roll back, so this is refused. Restore with a `TargetContainer`, or clone, instead.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"PreserveCurrent\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Refused', function () { pm.expect(pm.response.code).to.be.within(400, 499); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "ad00512f-f051-56e5-9e5c-d7b2e4338ec0",
+          "name": "Delete the deleted container's snapshot",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/snapshots/{{cloneSnapshotId}}",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "snapshots",
+                "{{cloneSnapshotId}}"
+              ]
+            },
+            "description": "Still the tenant's to delete.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "16eaacc2-497d-5bb0-a885-3c575039204c",
+          "name": "Delete the second snapshot",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots/{{secondSnapshotId}}",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshots",
+                "{{secondSnapshotId}}"
+              ]
+            },
+            "description": "`Snapshot:Delete`, by container and name or ID.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "863b82d5-de89-583a-b1f5-6014349a5a08",
+          "name": "Delete the snapshot",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots/{{snapshotId}}",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshots",
+                "{{snapshotId}}"
+              ]
+            },
+            "description": "`Snapshot:Delete`. Audited as `SnapshotDeleted`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "e9dc6573-771d-57b7-ae5a-a47cf3ff8124",
+          "name": "Read the deleted snapshot",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/snapshots/{{snapshotId}}",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "snapshots",
+                "{{snapshotId}}"
+              ]
+            },
+            "description": "Gone.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });"
                 ]
               }
             }

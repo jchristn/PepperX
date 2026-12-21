@@ -84,13 +84,15 @@ namespace PepperX.Core.Database.Postgresql.Queries
             ExtentReferenceQueries.Referenced("e.id") + " RETURNING ";
 
         /// <summary>
-        /// Reference every live string in scope (one statement, so the set is the transaction snapshot's).
-        /// Restored rows are referenced themselves; their shared file is protected through them.
+        /// Count the strings in scope: live ones, and with <c>@versions</c> the noncurrent versions too.
         /// </summary>
-        internal const string ReferenceLiveStrings =
-            "INSERT INTO backup_extents (backup_id, extent_id) SELECT @bid, id FROM extents " +
-            "WHERE value_type = 0 AND ((state = 'Active' AND (expires_utc IS NULL OR expires_utc > now())) OR (@versions AND state = 'Noncurrent')) " +
-            "AND (@cid::varchar IS NULL OR container_id = @cid) ON CONFLICT DO NOTHING;";
+        internal const string CountLiveStrings = "SELECT count(*) FROM extents e WHERE " + _LiveStrings + ";";
+
+        /// <summary>
+        /// Reference extents. Parameters <c>@bid</c> and <c>@ids</c> (varchar[]).
+        /// </summary>
+        internal const string ReferenceExtents =
+            "INSERT INTO backup_extents (backup_id, extent_id) SELECT @bid, x FROM unnest(@ids) AS x ON CONFLICT DO NOTHING;";
 
         /// <summary>
         /// Object versioning (V5): a page of the delete markers in scope by id (markers have no file, so a backup
@@ -108,11 +110,14 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "AND (@cid::varchar IS NULL OR container_id = @cid);";
 
         /// <summary>
-        /// A page of the backup's referenced strings by id; the column list (prefixed <c>e.</c>) is prepended by
-        /// the caller.
+        /// A page of the strings in scope by id; the column list (prefixed <c>e.</c>) is prepended by the caller.
         /// </summary>
-        internal const string ReferencedStringsPageWhere =
-            " FROM backup_extents b JOIN extents e ON e.id = b.extent_id WHERE b.backup_id = @bid AND e.value_type = 0 AND e.id > @after ORDER BY e.id LIMIT @limit;";
+        internal const string LiveStringsPageWhere =
+            " FROM extents e WHERE " + _LiveStrings + " AND e.id > @after ORDER BY e.id LIMIT @limit;";
+
+        private const string _LiveStrings =
+            "e.value_type = 0 AND ((e.state = 'Active' AND (e.expires_utc IS NULL OR e.expires_utc > now())) OR (@versions AND e.state = 'Noncurrent')) " +
+            "AND (@cid::varchar IS NULL OR e.container_id = @cid)";
 
         /// <summary>
         /// A page of live structured values in scope by id, with the id and version of each one's current

@@ -30,6 +30,11 @@ namespace Test.Shared.Suites.Warden
         public const string ForeignBackupId = "bkp_tenantb_0000000000000000";
 
         /// <summary>
+        /// A snapshot ID tenant A tries as if it were tenant B's (snapshots by ID are checked against their container).
+        /// </summary>
+        public const string ForeignSnapshotId = "snp_tenantb_0000000000000000";
+
+        /// <summary>
         /// The harness.
         /// </summary>
         public WardenHarness Harness { get; }

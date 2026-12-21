@@ -3,9 +3,9 @@
 REST-equivalent operations over a single persistent connection. It exists for clients that issue
 many small operations and would otherwise pay connection setup on each one, and for clients that want
 several requests in flight at once without a connection pool. It also carries the data-type command
-interface, backups, the Memory-mode report, and pushed change notifications.
+interface, backups, snapshot reads, the Memory-mode report, and pushed change notifications.
 
-This document describes PepperX 0.5.0, which is alpha software.
+This document describes PepperX 0.6.0, which is alpha software.
 
 Default port: **8002** (`Websocket.Port`). Endpoint: `ws://127.0.0.1:8002/`.
 
@@ -37,6 +37,7 @@ list is empty by default. See
 - [Commands and transactions](#commands-and-transactions)
 - [Object expiry](#object-expiry)
 - [Backups](#backups)
+- [Snapshots](#snapshots)
 - [Versioning](#versioning)
 - [Memory mode](#memory-mode)
 - [Analytics](#analytics)
@@ -77,9 +78,10 @@ envelopes.
 | `RequestId` | string | Echoed back on the response. Required if you want to correlate. |
 | `Operation` | enum | See [operations](#operations) |
 | `Container` | string | Container name, when the operation needs one |
-| `Key` | string | Object key (or backup id for the `Backup*` operations), when the operation needs one |
+| `Key` | string | Object key (or backup id for the `Backup*` operations, schedule name or `sch_` id for `SnapshotScheduleRead`), when the operation needs one |
 | `KeyBase64` | string | The key bytes in base64 (standard or URL-safe alphabet), in place of `Key`, for a key that is not valid UTF-8. With `Key` as well, both must name the same bytes |
 | `VersionId` | string | An object version for `ObjectRead`, `ObjectReadMetadata`, `ObjectUpdateMetadata`, `ObjectDelete`, and `ObjectVersionRestore`: a version ID from a listing or a write, or `null` (the string) for the null version. Absent addresses the current version. See [versioning](#versioning) |
+| `Snapshot` | string | A snapshot name or identifier (`snp_...`) for `SnapshotRead`, `SnapshotObjectList`, `SnapshotObjectRead`, `SnapshotDelete`, and `SnapshotRestore`, and for `CloneCreate` to clone that snapshot. See [snapshots](#snapshots) |
 | `Body` | object | Operation-specific payload |
 
 ### Binary keys and the empty key
@@ -179,10 +181,23 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `Command` | yes | optional | `{ Key, Command, Arguments, ArgumentEncoding }` | `POST /v1.0/containers/{c}/command` |
 | `Transaction` | yes | | `{ Watch, Commands }` | `POST /v1.0/containers/{c}/transaction` |
 | `BackupCreate` | optional | | `{ Name, Container, RetentionDays, IncludeVersions }` | `POST /v1.0/backups` |
-| `BackupList` | optional | | `{ MaxResults, ContinuationToken, Container, Containers }`; the envelope's `Container` stands in for `Body.Container` | `POST /v1.0/backups/enumerate` |
+| `BackupList` | optional | | `{ MaxResults, ContinuationToken, Container, Containers }`; the envelope's `Container` stands in for `Body.Container`. `MaxResults` 1 to 1000 | `POST /v1.0/backups/enumerate` |
 | `BackupRead` | | backup id | | `GET /v1.0/backups/{id}` |
 | `BackupDelete` | | backup id | | `DELETE /v1.0/backups/{id}` |
 | `BackupRestore` | | backup id | `{ TargetContainer, SourceContainer, ClearTarget }` | `POST /v1.0/backups/{id}/restore` |
+| `SnapshotCreate` | yes | | `{ Name, Description, RetentionDays, ExpiresUtc }` | `POST /v1.0/containers/{c}/snapshots` |
+| `SnapshotList` | optional | | `{ MaxResults, ContinuationToken, Skip, Kind, Container, Containers }`; without a container, every container's snapshots. `MaxResults` 1 to 1000 | `GET /v1.0/containers/{c}/snapshots`, `GET /v1.0/snapshots` |
+| `SnapshotRead` | yes | | (the envelope's `Snapshot`) | `GET /v1.0/containers/{c}/snapshots/{s}` |
+| `SnapshotObjectList` | yes | | `{ MaxResults, ContinuationToken, Skip, Prefix, IncludeVersions }` (and the envelope's `Snapshot`). `MaxResults` 1 to 1000 | `GET .../snapshots/{s}/objects` |
+| `SnapshotObjectRead` | yes | yes | `{ Offset, Count }` for structured values; the envelope's `Snapshot` and `VersionId` | `GET .../snapshots/{s}/object` |
+| `SnapshotDelete` | yes | | (the envelope's `Snapshot`) | `DELETE /v1.0/containers/{c}/snapshots/{s}` |
+| `SnapshotRestore` | yes | | `{ Keys, KeysBase64, Prefix, All, TargetContainer, Overwrite }` (and the envelope's `Snapshot`) | `POST .../snapshots/{s}/restore` |
+| `SnapshotSpace` | yes | | | `GET /v1.0/containers/{c}/snapshot-space` |
+| `SnapshotScheduleList` | yes | | `{ MaxResults, ContinuationToken, Skip }`. `MaxResults` 1 to 1000 | `GET /v1.0/containers/{c}/snapshot-schedules` |
+| `SnapshotScheduleRead` | yes | schedule name or id | | `GET /v1.0/containers/{c}/snapshot-schedules/{s}` |
+| `CloneCreate` | yes | | `{ Name, KeepSnapshot, Wait }`; with the envelope's `Snapshot` a clone of that snapshot, without one of the container now | `POST .../snapshots/{s}/clone`, `POST /v1.0/containers/{c}/clone` |
+| `CloneRead` | yes | | | `GET /v1.0/containers/{c}/clone` |
+| `ContainerLineage` | yes | | | `GET /v1.0/containers/{c}/lineage` |
 | `AdminStats` | | | | `GET /v1.0/admin/stats` |
 | `AdminNodes` | | | | `GET /v1.0/admin/nodes` |
 | `Memory` | | | | `GET /v1.0/admin/memory` |
@@ -236,6 +251,10 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 The enumeration query body is the same as on REST; see
 [search and enumeration](REST_API.md#search-and-enumeration). Its `ValueTypes` filter limits results
 to keys of the listed data types, and every result carries `ValueType`.
+
+`BackupList`, `SnapshotList`, `SnapshotObjectList`, and `SnapshotScheduleList` take a `MaxResults` from 1 to 1000
+(default 100). A value outside that range is refused with `400 BadRequest` (`MaxResults must be from 1 to 1000.`),
+as the MCP list tools refuse it. (REST's snapshot routes read more than 1000 as 1000.)
 
 `ContainerDelete` deletes only an empty container (`{ "Deleted": true }`, `StatusCode` `204`); a container
 that still holds objects fails with `409 NotEmpty`. There is no `force` over WebSockets; use REST or MCP to delete a container with its
@@ -445,6 +464,71 @@ container; by default a backup holds current objects only.
 
 ---
 
+## Snapshots
+
+The `Snapshot*`, `Clone*`, and `ContainerLineage` operations are the WebSocket form of the snapshot and clone routes
+in [`REST_API.md`](REST_API.md#snapshots-and-clones): take, list, read, and delete snapshots, read a snapshot's
+objects in place, restore objects from one, clone a snapshot or a container, read a clone's progress and a container's
+lineage, and read the space snapshots take and the schedules that take them. The container travels in `Container`
+and the snapshot's name or `snp_` identifier in `Snapshot`. Bodies and results are the REST ones.
+
+Delete and restore are here because the backup operations have them (`BackupDelete`, `BackupRestore`). Rollback
+and the schedule changes (`PUT` and `DELETE .../snapshot-schedules/{s}`) have no backup equivalent and stay REST only.
+
+```json
+{ "RequestId": "s1", "Operation": "SnapshotCreate", "Container": "reports", "Body": { "Name": "before-migration", "RetentionDays": 7 } }
+{ "RequestId": "s2", "Operation": "SnapshotObjectList", "Container": "reports", "Snapshot": "before-migration", "Body": { "Prefix": "2026/", "MaxResults": 100 } }
+{ "RequestId": "s3", "Operation": "SnapshotObjectRead", "Container": "reports", "Snapshot": "before-migration", "Key": "2026/a.txt" }
+{ "RequestId": "s4", "Operation": "CloneCreate", "Container": "reports", "Snapshot": "before-migration", "Body": { "Name": "reports-dev" } }
+{ "RequestId": "s5", "Operation": "CloneRead", "Container": "reports-dev" }
+{ "RequestId": "s6", "Operation": "SnapshotScheduleRead", "Container": "reports", "Key": "nightly" }
+```
+
+| Operation | Result |
+|---|---|
+| `SnapshotCreate` | The ready snapshot (`StatusCode` `201`). The operation returns once the capture finishes |
+| `SnapshotList` | One page of snapshots, newest first: of `Container` (including those of a deleted container that had the name), of the body's `Containers` (at most 1000 names; more is `400`), or of every container when neither is given. `MaxResults` from 1 to 1000 (default 100); `Kind` is `Manual`, `Scheduled`, `Implicit`, or `Safety` |
+| `SnapshotRead` | The snapshot record |
+| `SnapshotObjectList` | One page of object records in key order. `IncludeVersions: true` lists noncurrent versions and delete markers too. Objects whose expiry has passed are left out |
+| `SnapshotObjectRead` | The object as the snapshot holds it, in the same shape as `ObjectRead`: a string's metadata in `Result` (`Key`, `SnapshotId`, `SizeBytes`, `Sha256`, `ContentType`, `ExpiresUtc`, `ValueType`, `Version`, `VersionId`) and its bytes in the response's `DataBase64`; a structured value's envelope, paged by `Body.Offset` and `Body.Count`. The envelope's `VersionId` reads one version |
+| `SnapshotDelete` | `{ "Deleted": true }` with `StatusCode` `204`, as `BackupDelete`. Payloads only this snapshot held are reclaimed |
+| `SnapshotRestore` | The restore result (`KeysRestored`, `BytesRestored`, `NotFound`, `Skipped`, `ExpiredSkipped`, `Failed`, `Succeeded`, `Warnings`, ...), as `POST .../restore` answers it. Name what to restore with `Keys` or `KeysBase64` (together at most 1000), `Prefix`, or `All: true`; `TargetContainer` (created when missing) restores into another container. Check `Succeeded` (true when `Failed` is 0) |
+| `SnapshotSpace` | `{ ContainerName, LiveBytes, SnapshotExclusiveBytes, SharedBytes, SnapshotCount }` |
+| `SnapshotScheduleList` | One page of the container's schedules by name |
+| `SnapshotScheduleRead` | The schedule named by the envelope's `Key` (its name or `sch_` id) |
+| `CloneCreate` | The clone record: `StatusCode` `202` while it copies (`State` `Copying`), or with `Body.Wait: true` `201` once it is `Ready` (a copy that fails is `409 CloneFailed` with the record in `Error.Context`). With the envelope's `Snapshot` it copies that snapshot; without one, the container as it is now, through an implicit snapshot that is deleted afterwards unless `KeepSnapshot` |
+| `CloneRead` | The clone record of a container made by a clone (`State`, progress, `Error`); `404 NotFound` for a container that is not a clone |
+| `ContainerLineage` | `{ ContainerName, ClonedFrom, Clones }` |
+
+```json
+{
+  "RequestId": "s3",
+  "Type": "Response",
+  "Success": true,
+  "StatusCode": 200,
+  "Result": {
+    "Key": "2026/a.txt",
+    "SnapshotId": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+    "SizeBytes": 5,
+    "Sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+    "ContentType": "text/plain",
+    "ExpiresUtc": null,
+    "ValueType": "String",
+    "Version": 3,
+    "VersionId": "null"
+  },
+  "DataBase64": "aGVsbG8="
+}
+```
+
+The snapshot record and the object records are the ones the REST routes return. A missing `Snapshot` is
+`400 BadRequest`; an unknown snapshot `404 SnapshotNotFound`; a snapshot that is not ready
+`409 SnapshotNotReady`; a key the snapshot does not hold `404 NotFound`; a `VersionId` that names a delete marker
+`405 MethodNotAllowed`; a clone into a container that exists `409 Conflict`. Error messages are the REST ones without
+the REST route some of them end with. Snapshots work in Memory mode too; they are lost when the node restarts.
+
+---
+
 ## Versioning
 
 The versioning operations are the WebSocket form of the REST [versioning](REST_API.md#versioning)
@@ -643,15 +727,18 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 | `ExpiryChanged` | An expiry is set, changed, or cleared after the write (`ExpiresUtc` is the new value, absent when cleared). Not raised when a condition was not met |
 | `Expired` | An expired key was removed. The key became invisible at its expiry time; this event reports its removal |
 | `BackupCreated`, `BackupDeleted`, `BackupRestored` | A backup was taken, deleted, or restored. `BackupId` and `Key` are the backup id, `ContainerName` the container (empty for a backup of all containers), and `SizeBytes` the bytes captured or restored. Each restored object also raises `Written` |
+| `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack` | A [container snapshot](SNAPSHOTS.md) became ready, was deleted, or was rolled back to. `SnapshotId` and `Key` are the snapshot's identifier (`snp_...`; `Key` repeats it so older clients that read `Key` still see it), `Reason` its name, `ContainerName` the container, and `SizeBytes` the snapshot's `TotalBytes` on `SnapshotCreated`. Each key a rollback changes also raises `Written` or `Deleted` |
+| `CloneCreated`, `CloneReady`, `CloneFailed` | A clone was created, finished copying, or ended `Failed` (objects that could not be copied, or its node stopped; read `GET /v1.0/containers/{clone}/clone` for the error, then delete the clone). `ContainerName` is the clone, `SnapshotId` and `Key` the identifier of the snapshot it copies, `Reason` that snapshot's name, and `SizeBytes` the bytes copied on `CloneReady` and `CloneFailed`. A client waiting for `CloneReady` should also watch for `CloneFailed` |
 
 | Field | Notes |
 |---|---|
 | `ValueType` | The key's data type after the change (before it, for `Deleted` and `Expired`) |
 | `Command` | The keyspace event name of the change (for example `hset`, `lpush`, `json.set`), or null |
-| `Reason` | Why the key changed or went away when it was not the caller's own operation: `Evicted` for a Memory-mode eviction; `overwritten` or `type_changed` on a `RESTORE` over an existing key |
+| `Reason` | Why the key changed or went away when it was not the caller's own operation: `Evicted` for a Memory-mode eviction; `overwritten` or `type_changed` on a `RESTORE` over an existing key. On snapshot and clone events, the snapshot's name |
 | `Version` | The key's version after the change, when known |
 | `Created` | `true` on the first event of a new key |
 | `BackupId` | Set on backup events only |
+| `SnapshotId` | Set on snapshot and clone events only: the snapshot's identifier (the C#, JavaScript, and Python SDKs expose it as `SnapshotId` / `snapshotId` / `snapshot_id`, and an event type an SDK does not know parses as unknown instead of being dropped) |
 | `NodeId` | The controller that made the change |
 
 For a key that is not valid UTF-8, `Key` is null and `KeyBase64` holds the key bytes; an event for
@@ -879,7 +966,9 @@ empty answer, not `403`. Because Warden always sends the controller a container 
 [`Containers`](ANALYTICS.md#restricting-to-a-set-of-containers) apply: `Breakdown` needs `GroupBy` of `protocol`,
 `container`, or `node` (its default, `operation`, is a `400`). An unknown `View` is `403` here, not `400`.
 `BackupList` takes `Container` and `Containers` and shows only backups of containers you can read backups for;
-the other backup operations follow REST's rules.
+the other backup operations follow REST's rules. The snapshot and clone operations follow the rules of their REST
+routes ([WARDEN.md](WARDEN.md#snapshots-and-clones)): `CloneCreate` creates the new container in your tenant, and
+`SnapshotRestore` creates a `TargetContainer` that does not exist there.
 
 **Long-lived connections are rechecked.** When an authorization version moves (a session revoked, a credential,
 user, role, or tenant changed) and every `dataPlane.websocketProtocol.recheckIntervalSeconds` (30 by default),

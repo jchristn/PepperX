@@ -100,6 +100,11 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         public RestScripts? Scripts { get; set; } = null;
 
         /// <summary>
+        /// Snapshot and backup ownership (S10 in <c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c>), or null when not kept.
+        /// </summary>
+        public OwnershipService? Ownership { get; set; } = null;
+
+        /// <summary>
         /// The allowed CORS origins (the management port's <c>Management.CorsOrigins</c>), read on every answer Warden
         /// builds itself and on every preflight. Defaults to any origin (<c>*</c>). Never null.
         /// </summary>
@@ -399,6 +404,42 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             state.VersionDeleteContext = null;
             AuditRecord record = VersionDeleteAudit.Record(context, context.TenantId, state.Target?.Id, statusCode);
             audit.Post(record);
+        }
+
+        /// <summary>
+        /// Record or forget the snapshot or backup ownership a request waits for
+        /// (<see cref="RestRequestState.AcceptedOwnership"/>) once the node accepted it (2xx). Never throws.
+        /// </summary>
+        /// <param name="state">Request state.</param>
+        /// <param name="statusCode">The node's status code.</param>
+        /// <param name="result">The node's answer (the response object), or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="state"/> is null.</exception>
+        public async Task SettleOwnershipAsync(RestRequestState state, int? statusCode, JsonNode? result, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(state);
+            PendingOwnership? pending = state.AcceptedOwnership;
+            state.AcceptedOwnership = null;
+            OwnershipService? ownership = Ownership;
+            if (pending == null || ownership == null) return;
+            if (statusCode == null || statusCode.Value < 200 || statusCode.Value >= 300) return;
+            try
+            {
+                if (pending.ForgetId != null)
+                {
+                    await ownership.ForgetAsync(pending.Kind, pending.ForgetId, token).ConfigureAwait(false);
+                    return;
+                }
+
+                JsonObject? obj = result as JsonObject;
+                string? id = obj == null || pending.Property == null ? null : RestPayload.GetString(obj, pending.Property);
+                await ownership.RecordAsync(pending.Kind, pending.Container, id, token).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                Logging?.Warn("[RestSurface] ownership not settled: " + e.Message);
+            }
         }
 
         /// <summary>

@@ -112,6 +112,33 @@ namespace PepperX.Server.Api.Mcp
         /// <summary>Backup identifier (backup tools).</summary>
         public string? BackupId { get; set; } = null;
 
+        /// <summary>Snapshot name or identifier (snapshot tools).</summary>
+        public string? Snapshot { get; set; } = null;
+
+        /// <summary>Keys to restore, as UTF-8 text (pepperx_snapshot_restore).</summary>
+        public List<string>? Keys { get; set; } = null;
+
+        /// <summary>Keys to restore, base64-encoded (pepperx_snapshot_restore).</summary>
+        public List<string>? KeysBase64 { get; set; } = null;
+
+        /// <summary>Restore every object of the snapshot (pepperx_snapshot_restore).</summary>
+        public bool All { get; set; } = false;
+
+        /// <summary>Replace keys that exist in the target, or null for the default, true (pepperx_snapshot_restore).</summary>
+        public bool? Overwrite { get; set; } = null;
+
+        /// <summary>Schedule name or identifier (pepperx_snapshot_schedule_read).</summary>
+        public string? Schedule { get; set; } = null;
+
+        /// <summary>Keep the implicit snapshot of a clone of the live container (pepperx_clone_create).</summary>
+        public bool KeepSnapshot { get; set; } = false;
+
+        /// <summary>Wait for a clone's copy to finish (pepperx_clone_create).</summary>
+        public bool Wait { get; set; } = false;
+
+        /// <summary>Description of a new snapshot (snapshot tools).</summary>
+        public string? Description { get; set; } = null;
+
         /// <summary>Days to keep a new backup, or null for the node default (backup tools).</summary>
         public int? RetentionDays { get; set; } = null;
 

@@ -100,6 +100,11 @@ namespace PepperX.Core.Database.Memory
         }
 
         /// <summary>
+        /// Container snapshots, held in process memory (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN9).
+        /// </summary>
+        public ISnapshotMethods? Snapshots => _Snapshots;
+
+        /// <summary>
         /// The store this driver adapts.
         /// </summary>
         public MemoryStore Store
@@ -123,6 +128,7 @@ namespace PepperX.Core.Database.Memory
         private readonly MemoryRequestHistoryMethods _RequestHistory;
         private readonly MemoryMultipartMethods _Multipart;
         private readonly MemoryEventMethods _Events;
+        private readonly MemorySnapshotMethods _Snapshots;
         private bool _Disposed = false;
 
         #endregion
@@ -145,6 +151,7 @@ namespace PepperX.Core.Database.Memory
             _RequestHistory = new MemoryRequestHistoryMethods(store);
             _Multipart = new MemoryMultipartMethods();
             _Events = new MemoryEventMethods();
+            _Snapshots = new MemorySnapshotMethods(store);
         }
 
         #endregion

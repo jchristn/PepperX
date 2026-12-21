@@ -297,7 +297,7 @@ curl http://127.0.0.1:9000/v1.0/api/health
 ```
 
 ```json
-{ "status": "Healthy", "product": "PepperX.Warden", "version": "0.5.0", "startTimeUtc": "2026-12-09T22:02:09.500399Z", "uptimeMs": 234228.545 }
+{ "status": "Healthy", "product": "PepperX.Warden", "version": "0.6.0", "startTimeUtc": "2026-12-09T22:02:09.500399Z", "uptimeMs": 234228.545 }
 ```
 
 Readiness has five checks (`nodes`, `database`, `sharedstate`, `proxy`, `dataplane`; what each means is in
@@ -873,7 +873,7 @@ curl -X POST http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/roles/r
 |---|---|
 | `name` | Free text |
 | `permissionType` | `Permit` or `Deny`. A matching deny wins over any permit. |
-| `resourceTypes` | Any of `All`, `Account`, `Tenant`, `Admin`, `User`, `Credential`, `Session`, `Role`, `Permission`, `Assignment`, `Audit`, `Container`, `Object`, `SearchIndex`, `Channel`, `Script`, `Backup`, `Analytics`, `RequestHistory`, `Node`, `Proxy`, `Settings`, `ObjectVersion` (`Delete` permits permanently deleting an object version; held by `TenantAdmin` and `ContainerAdmin` only; see "Object versions" in `WARDEN.md` for the operations that need it) |
+| `resourceTypes` | Any of `All`, `Account`, `Tenant`, `Admin`, `User`, `Credential`, `Session`, `Role`, `Permission`, `Assignment`, `Audit`, `Container`, `Object`, `SearchIndex`, `Channel`, `Script`, `Backup`, `Analytics`, `RequestHistory`, `Node`, `Proxy`, `Settings`, `ObjectVersion` (`Delete` permits permanently deleting an object version; held by `TenantAdmin` and `ContainerAdmin` only; see "Object versions" in `WARDEN.md` for the operations that need it), `Snapshot` (snapshots of a container, their objects, rollback, restore, clones, and snapshot schedules; scopable to one container; held by `TenantAdmin` and `ContainerAdmin`; see "Snapshots and clones" in `WARDEN.md`) |
 | `operationTypes` | Any of `All`, `Create`, `Read`, `Write` (Create, Update, and Delete), `Update`, `Delete`, `Execute`, `Admin` |
 | `active` | `true` or `false` |
 
@@ -1042,7 +1042,8 @@ Event types: `AuthSuccess`, `AuthFailure`, `AdminApiKeyUsed`, `RateLimited`, `Te
 `ContainerProvisioned`, `ContainerProvisionFailed`, `ContainerDeleted`, `ContainerAdopted`, `ContainerReleased`,
 `ReconcileFinding`, `AuditPurged`, `AccountCreated`, `AccountUpdated`, `AccountDeleted`, `TenantNuked`,
 `TenantNukeIncomplete`, `UserNuked`, `NodeDrained`, `NodeUndrained`, `ObjectVersionDeleted`, `ScriptManaged`,
-`ContainerPolicyChanged`, `ProtectionPolicyPublished`, `StorageNodeStateChanged`. In a body, an unknown event type is a `400`; records return them in camelCase.
+`ContainerPolicyChanged`, `ProtectionPolicyPublished`, `StorageNodeStateChanged`, `SnapshotCreated`, `SnapshotDeleted`,
+`SnapshotRolledBack`, `SnapshotRestored`, `ContainerCloned`. In a body, an unknown event type is a `400`; records return them in camelCase.
 
 There is no event type for a successful object read or write: on every protocol (REST, WebSockets, RESP, MCP, and
 S3, `PutObject`, `CopyObject`, `DeleteObject`, `DeleteObjects`, `CompleteMultipartUpload`, and POST uploads
@@ -1052,7 +1053,8 @@ denials only. A denied request without credentials is recorded without a tenant,
 (`claimed tenant: ten_...`). Container lifecycle (`ContainerProvisioned`, `ContainerDeleted`) and permanent version deletes
 (`ObjectVersionDeleted`) are the data-plane successes that are audited, with changed container protection
 (`ContainerPolicyChanged`), storage nodes and volumes that were drained, undrained, or retired
-(`StorageNodeStateChanged`), and changes to scripts and function
+(`StorageNodeStateChanged`), snapshots taken, deleted, rolled back, and restored (`SnapshotCreated`,
+`SnapshotDeleted`, `SnapshotRolledBack`, `SnapshotRestored`), clones (`ContainerCloned`), and changes to scripts and function
 libraries (`ScriptManaged`: `statusDescription` names the SHA-1 or the library, and `details` holds the source of a
 loaded library when `scripting.auditFunctionSource` is on). See [WARDEN.md](WARDEN.md#accounting).
 
@@ -1522,7 +1524,7 @@ Every replica renews a heartbeat lease every 10 seconds, and the list is read fr
 {
   "id": "joels-mbp-dbad413f",
   "hostname": "joels-mbp",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "self": true,
   "alive": true,
   "draining": false,

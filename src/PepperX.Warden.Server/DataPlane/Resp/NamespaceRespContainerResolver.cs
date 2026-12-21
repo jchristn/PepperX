@@ -28,6 +28,12 @@ namespace PepperX.Warden.Server.DataPlane.Resp
     /// </summary>
     public sealed class NamespaceRespContainerResolver : IRespContainerResolver
     {
+        /// <summary>
+        /// Snapshot and backup ownership (S10 in <c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c>), or null: lets
+        /// <see cref="FindSnapshotContainerAsync"/> find a container the tenant deleted.
+        /// </summary>
+        public OwnershipService? Ownership { get; set; } = null;
+
         private readonly ContainerNamespaceService _Namespace;
         private readonly ContainerProvisioningService _Provisioning;
         private readonly RespIndexService _Indexes;
@@ -86,6 +92,22 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             }
 
             return null;
+        }
+
+        /// <inheritdoc />
+        public async Task<RespContainerTarget?> FindSnapshotContainerAsync(RequestContext context, string name, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            string? tenantId = context.TenantId;
+            if (String.IsNullOrEmpty(tenantId) || String.IsNullOrEmpty(name)) return null;
+            FrontendContainer? container = await _Namespace.ResolveAsync(tenantId, name, token).ConfigureAwait(false);
+            if (container == null && Ownership != null)
+            {
+                // No live container has the name, so every record that names it is of a deleted one.
+                container = await Ownership.FindRetiredAsync(tenantId, name, Array.Empty<FrontendContainer>(), token).ConfigureAwait(false);
+            }
+
+            return ToTarget(container);
         }
 
         /// <inheritdoc />

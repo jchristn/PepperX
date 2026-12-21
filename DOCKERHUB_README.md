@@ -20,9 +20,9 @@
 | [`jchristn77/pepperx-storage`](https://hub.docker.com/r/jchristn77/pepperx-storage) | A storage node, which keeps objects on its own disks for several controllers | 8010, internal |
 | [`jchristn77/pepperx-dashboard`](https://hub.docker.com/r/jchristn77/pepperx-dashboard) | The PepperX admin dashboard (React, served by nginx) | 80 |
 
-The current release is **v0.5.0 (alpha)**, which keeps Durable objects on storage nodes, as copies or erasure coded, instead of on a
-volume that every controller shares. Stop every Durable controller before the first v0.5.0 controller starts, and read the
-[upgrade notes](https://github.com/jchristn/PepperX/blob/main/CHANGELOG.md#050---2026-12-20) first. The release is covered by
+The current release is **v0.6.0 (alpha)**, which adds container snapshots and clones. Durable objects are kept on storage nodes, as copies
+or erasure coded (from v0.5.0). Stop every Durable controller before the first v0.6.0 controller starts, and read the
+[upgrade notes](https://github.com/jchristn/PepperX/blob/main/CHANGELOG.md) first. The release is covered by
 more than 7,000 backend test cases, by Redis parity scripts run against a real Redis 8.12.1, and by an S3 client
 matrix (the AWS CLI, boto3, the AWS SDK for JavaScript v3, rclone, s3cmd, and the MinIO client), but it has not run in
 production yet. Interfaces, the database schema, and
@@ -88,6 +88,10 @@ carry on when one fails, and the missing pieces are made again on the others ([S
 delete leaves a marker instead of destroying anything. Old versions can be read, listed, and restored over S3 with
 the AWS CLI's usual version commands, or over REST, WebSockets, and MCP, and retention settings expire them on a
 schedule. See [VERSIONING.md](https://github.com/jchristn/PepperX/blob/main/docs/VERSIONING.md).
+
+**Snapshots and clones.** Take a read-only snapshot of a container at one instant, read it in place on every protocol,
+roll the container back to it, or clone it into an independent new container, by hand or on a schedule with keep
+rules. In Durable mode a snapshot copies no payloads. See [SNAPSHOTS.md](https://github.com/jchristn/PepperX/blob/main/docs/SNAPSHOTS.md).
 
 **A fast single-node cache.** Memory mode keeps everything in RAM on one controller, with Redis's eviction policies and a
 memory limit you can change without a restart.
@@ -168,10 +172,10 @@ docker run -d --name pepperx \
   -p 127.0.0.1:8000:8000 -p 127.0.0.1:8001:8001 -p 127.0.0.1:8002:8002 \
   -p 127.0.0.1:8003:8003 -p 127.0.0.1:8004:8004 -p 127.0.0.1:6379:6379 \
   -v "$PWD/memory.json:/app/pepperx.json:ro" \
-  jchristn77/pepperx-server:v0.5.0
+  jchristn77/pepperx-server:v0.6.0
 
 curl http://127.0.0.1:8000/v1.0/api/health
-# {"Status":"Healthy","Product":"PepperX","Version":"0.5.0","Mode":"Memory"}
+# {"Status":"Healthy","Product":"PepperX","Version":"0.6.0","Mode":"Memory"}
 ```
 
 Store an object with labels and tags, read it back, and find it by its metadata:
@@ -209,7 +213,7 @@ curl 'http://127.0.0.1:8000/v1.0/containers/resp0/object?key=session:42'   # Red
 ```bash
 docker run -d --name pepperx-dashboard -p 127.0.0.1:3000:80 \
   -e PEPPERX_SERVER_URL=http://127.0.0.1:8000 \
-  jchristn77/pepperx-dashboard:v0.5.0
+  jchristn77/pepperx-dashboard:v0.6.0
 ```
 
 Open http://127.0.0.1:3000. `PEPPERX_SERVER_URL` is the controller's REST address as your browser sees it. There is no
@@ -229,7 +233,7 @@ docker run -d --name pepperx --network your-network \
   -v "$PWD/pepperx.json:/app/pepperx.json" \
   -v pepperx-storage:/app/data/storage \
   -e PEPPERX_DB_HOSTNAME=postgres -e PEPPERX_DB_USERNAME=pepperx -e PEPPERX_DB_PASSWORD=change-me \
-  jchristn77/pepperx-server:v0.5.0
+  jchristn77/pepperx-server:v0.6.0
 ```
 
 There is one copy of the data, so a lost volume is lost data. To run several controllers, or to survive the loss of a disk, start

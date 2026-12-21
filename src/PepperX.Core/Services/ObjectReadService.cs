@@ -874,8 +874,10 @@ namespace PepperX.Core.Services
 
             if (offset.HasValue)
             {
-                long length = count ?? (extent.SizeBytes - offset.Value);
-                return _Storage.For(extent).OpenReadRangeAsync(extent.StorageLocation, offset.Value, length, token);
+                // A range that starts past the end reads nothing; the protocol answers 416 from the object's size.
+                long start = Math.Min(offset.Value, extent.SizeBytes);
+                long length = Math.Min(count ?? Int64.MaxValue, extent.SizeBytes - start);
+                return _Storage.For(extent).OpenReadRangeAsync(extent.StorageLocation, start, length, token);
             }
 
             return _Storage.For(extent).OpenReadAsync(extent.StorageLocation, _StorageSettings.VerifyChecksumOnRead, token);

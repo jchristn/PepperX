@@ -56,6 +56,22 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
         }
 
+        /// <summary>
+        /// Longest a container backup holds the container's writers while it fixes its point in time, in milliseconds
+        /// (the host sets it from <c>Snapshots.MaxCaptureStallMs</c>). Default 200.
+        /// </summary>
+        public int FenceStallMs
+        {
+            get
+            {
+                return _FenceStallMs;
+            }
+            set
+            {
+                _FenceStallMs = Math.Clamp(value, 10, 10000);
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -68,6 +84,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private readonly PostgresqlStructuredValueMethods _Structured;
         private int _PageSize = 500;
         private int _CaptureAttempts = 3;
+        private int _FenceStallMs = 200;
 
         #endregion
 
@@ -446,14 +463,31 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (String.IsNullOrEmpty(snapshotExtentId)) throw new ArgumentNullException(nameof(snapshotExtentId));
             if (written == null) throw new ArgumentNullException(nameof(written));
 
+            Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task>? reference = null;
+            if (!String.IsNullOrEmpty(backupId)) reference = (c, t, ct) => InsertReferenceAsync(c, t, backupId, snapshotExtentId, ct);
+            return await RecordSnapshotCoreAsync(_DataSource, liveExtentId, version, snapshotExtentId, written, reference, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Record a structured-value snapshot file written for a capture (a backup or a container snapshot) or by the snapshot writer:
+        /// in one transaction, make the capture's reference (when given), then make the file the value's current snapshot if the value
+        /// is still at the version written, otherwise settle it as <c>Retained</c> when referenced or <c>Deleting</c> when not.
+        /// </summary>
+        /// <param name="dataSource">Data source.</param>
+        /// <param name="liveExtentId">The live value.</param>
+        /// <param name="version">The value's version the file holds.</param>
+        /// <param name="snapshotExtentId">The file's extent.</param>
+        /// <param name="written">What the write reported.</param>
+        /// <param name="reference">Records the capture's reference to the file in the transaction, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The outcome, with extents to reclaim.</returns>
+        internal static async Task<SnapshotRecordResult> RecordSnapshotCoreAsync(NpgsqlDataSource dataSource, string liveExtentId, long version, string snapshotExtentId, ExtentWriteResult written, Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task>? reference, CancellationToken token)
+        {
             SnapshotRecordResult result = new SnapshotRecordResult();
-            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlConnection connection = await dataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
-                if (!String.IsNullOrEmpty(backupId))
-                {
-                    await InsertReferenceAsync(connection, tx, backupId, snapshotExtentId, token).ConfigureAwait(false);
-                }
+                if (reference != null) await reference(connection, tx, token).ConfigureAwait(false);
 
                 bool liveActive = false;
                 long liveVersion = -1;
@@ -485,7 +519,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
                     if (promoted == 0)
                     {
-                        // The intent row was reclaimed (and its file with it) before the record: nothing to record.
+                        // The intent row was reclaimed (and its file with it) before the record. A capture that needs it must
+                        // fail, or it would end without this value; the snapshot writer has nothing to record.
+                        if (reference != null) throw Reclaimed(snapshotExtentId);
                         await tx.RollbackAsync(token).ConfigureAwait(false);
                         return result;
                     }
@@ -523,7 +559,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     // The value changed (or went away) since it was read, or the source is a noncurrent structured
                     // version (D10, V25), whose snapshot never becomes a current one. A backup still needs the snapshot
                     // as of its point in time; nothing else does.
-                    string state = String.IsNullOrEmpty(backupId) ? ExtentStateEnum.Deleting.ToString() : ExtentStateEnum.Retained.ToString();
+                    string state = reference == null ? ExtentStateEnum.Deleting.ToString() : ExtentStateEnum.Retained.ToString();
                     List<Extent> settled = new List<Extent>();
                     await using (NpgsqlCommand cmd = new NpgsqlCommand(ExtentReferenceQueries.SettleSnapshotReturning + PostgresqlExtentMethods.Columns + ";", connection, tx))
                     {
@@ -532,12 +568,18 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         AddWritten(cmd, written);
                         await ReadExtentsAsync(cmd, settled, token).ConfigureAwait(false);
                     }
-                    if (String.IsNullOrEmpty(backupId)) result.Released.AddRange(settled);
+                    if (reference != null && settled.Count == 0) throw Reclaimed(snapshotExtentId);
+                    if (reference == null) result.Released.AddRange(settled);
                 }
 
                 await tx.CommitAsync(token).ConfigureAwait(false);
                 return result;
             }
+        }
+
+        private static InvalidOperationException Reclaimed(string snapshotExtentId)
+        {
+            return new InvalidOperationException("The file of a structured value (" + snapshotExtentId + ") was reclaimed before the capture could record it; try again, or raise Storage.PendingExtentTimeoutSeconds.");
         }
 
         #endregion
@@ -731,7 +773,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     captures.AddRange(attemptCaptures);
                     break;
                 }
-                catch (PostgresException ex) when (attempt < _CaptureAttempts && (ex.SqlState == _SerializationFailure || ex.SqlState == _DeadlockDetected || ex.SqlState == _ForeignKeyViolation))
+                catch (Exception ex) when (attempt < _CaptureAttempts && PostgresqlSnapshotMethods.IsRetryable(ex))
                 {
                     // A concurrent change reclaimed an extent between the snapshot and its reference: start over.
                     // Snapshots written so far are settled without the backup (they may still become current).
@@ -894,25 +936,28 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         private async Task CaptureOnceAsync(Backup backup, IBackupCaptureSink sink, BackupCaptureResult result, List<BackupSnapshotCapture> captures, CancellationToken token)
         {
-            // The backup's point in time: every live string is referenced in one statement, committed at once. The
-            // references are short-lived row locks, so deletes are never held up for the length of the backup; an
-            // object deleted from here on keeps its extent (Retained) because the reference exists.
-            long strings;
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(BackupQueries.ReferenceLiveStrings))
-            {
-                cmd.Parameters.AddWithValue("bid", backup.Id);
-                cmd.Parameters.AddWithValue("versions", backup.IncludeVersions);
-                cmd.Parameters.Add(new NpgsqlParameter("cid", NpgsqlDbType.Varchar) { Value = (object?)backup.ContainerId ?? DBNull.Value });
-                strings = await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-            }
-
             // Current snapshots of structured values are referenced after the read, in one short transaction; one
             // reclaimed meanwhile fails that insert (foreign key) and the capture starts over.
             List<string> snapshotRefs = new List<string>();
 
+            // archive/SNAPSHOTS_AND_CLONES_PLAN.md SN3.6: one point in time for strings and structured values alike. A container backup
+            // fences the container's writers while its REPEATABLE READ snapshot is fixed, as a container snapshot does; a node
+            // backup fixes its snapshot without a fence. While the backup is Creating no extent in its scope is reclaimed
+            // (ExtentReferenceQueries.Referenced), so every string the snapshot sees can still be referenced in it.
+            // The references are written on a connection of their own: in the REPEATABLE READ transaction, the foreign key check of
+            // an object overwritten since the instant is a serialization failure.
+            await using (NpgsqlConnection referencing = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
-            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = (await PostgresqlSnapshotMethods.BeginFencedAsync(connection, backup.ContainerId, backup.ContainerName, _FenceStallMs, token).ConfigureAwait(false)).Transaction)
             {
+                long strings;
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(BackupQueries.CountLiveStrings, connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("versions", backup.IncludeVersions);
+                    cmd.Parameters.Add(new NpgsqlParameter("cid", NpgsqlDbType.Varchar) { Value = (object?)backup.ContainerId ?? DBNull.Value });
+                    strings = Convert.ToInt64(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false));
+                }
+
                 long structured;
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(BackupQueries.CountLiveStructured, connection, tx))
                 {
@@ -927,19 +972,27 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 await sink.OnProgressAsync(planned, 0, token).ConfigureAwait(false);
                 Dictionary<string, string> containerNames = new Dictionary<string, string>(StringComparer.Ordinal);
 
-                // Strings: the referenced rows themselves.
+                // Strings: the rows themselves, each page referenced as it is read.
                 string after = String.Empty;
                 while (true)
                 {
                     List<Extent> page = new List<Extent>();
-                    await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + PrefixedColumns() + BackupQueries.ReferencedStringsPageWhere, connection, tx))
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + PrefixedColumns() + BackupQueries.LiveStringsPageWhere, connection, tx))
                     {
-                        cmd.Parameters.AddWithValue("bid", backup.Id);
+                        cmd.Parameters.AddWithValue("versions", backup.IncludeVersions);
+                        cmd.Parameters.Add(new NpgsqlParameter("cid", NpgsqlDbType.Varchar) { Value = (object?)backup.ContainerId ?? DBNull.Value });
                         cmd.Parameters.AddWithValue("after", after);
                         cmd.Parameters.AddWithValue("limit", _PageSize);
                         await ReadExtentsAsync(cmd, page, token).ConfigureAwait(false);
                     }
                     if (page.Count == 0) break;
+
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand(BackupQueries.ReferenceExtents, referencing))
+                    {
+                        cmd.Parameters.AddWithValue("bid", backup.Id);
+                        cmd.Parameters.AddWithValue("ids", page.ConvertAll(e => e.Id).ToArray());
+                        await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    }
 
                     await HydrateAsync(connection, tx, page, token).ConfigureAwait(false);
                     await ResolveContainerNamesAsync(connection, tx, page, containerNames, token).ConfigureAwait(false);
@@ -1111,7 +1164,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
         }
 
-        private static async Task ReleaseRetainedAsync(NpgsqlConnection connection, NpgsqlTransaction tx, List<string> ids, List<Extent> released, CancellationToken token)
+        internal static async Task ReleaseRetainedAsync(NpgsqlConnection connection, NpgsqlTransaction tx, List<string> ids, List<Extent> released, CancellationToken token)
         {
             if (ids.Count == 0) return;
             await using (NpgsqlCommand cmd = new NpgsqlCommand(BackupQueries.ReleaseRetainedManyReturning + PostgresqlExtentMethods.Columns + ";", connection, tx))
@@ -1121,7 +1174,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
         }
 
-        private static async Task ReadExtentsAsync(NpgsqlCommand cmd, List<Extent> into, CancellationToken token)
+        internal static async Task ReadExtentsAsync(NpgsqlCommand cmd, List<Extent> into, CancellationToken token)
         {
             await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
             {
@@ -1129,7 +1182,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
         }
 
-        private static async Task HydrateAsync(NpgsqlConnection connection, NpgsqlTransaction tx, List<Extent> rows, CancellationToken token)
+        internal static async Task HydrateAsync(NpgsqlConnection connection, NpgsqlTransaction tx, List<Extent> rows, CancellationToken token)
         {
             if (rows.Count == 0) return;
             Dictionary<string, Extent> byId = new Dictionary<string, Extent>(StringComparer.Ordinal);
@@ -1212,7 +1265,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             cmd.Parameters.Add(new NpgsqlParameter("md5", NpgsqlDbType.Varchar) { Value = (object?)written.Md5 ?? DBNull.Value });
         }
 
-        private static string PrefixedColumns()
+        internal static string PrefixedColumns()
         {
             string[] names = PostgresqlExtentMethods.Columns.Split(',');
             for (int i = 0; i < names.Length; i++) names[i] = "e." + names[i].Trim();

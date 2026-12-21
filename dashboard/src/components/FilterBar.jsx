@@ -12,14 +12,23 @@ export function FilterGrid({ children, wide = false }) {
   return <div className={`filter-grid${wide ? ' is-wide' : ''}`}>{children}</div>;
 }
 
-export function Field({ id, label, hint = null, error = null, children, span = 1 }) {
+/**
+ * A labelled control. The control whose `id` is the field's gets `aria-invalid` and its description from `error`.
+ * `asTyped` shows the label in its own letter case, for one that names something to type.
+ */
+export function Field({ id, label, hint = null, error = null, children, span = 1, asTyped = false }) {
+  const errorId = `${id}-error`;
   return (
     <div className="form-field" style={span > 1 ? { gridColumn: `span ${span}` } : undefined}>
-      <label htmlFor={id} title={hint || undefined}>
+      <label htmlFor={id} title={hint || undefined} className={asTyped ? 'as-typed' : undefined}>
         {label}
       </label>
-      {children}
-      {error ? <p className="field-error" role="alert">{error}</p> : null}
+      {React.Children.map(children, (child) =>
+        error && React.isValidElement(child) && child.props.id === id
+          ? React.cloneElement(child, { 'aria-invalid': true, 'aria-describedby': [child.props['aria-describedby'], errorId].filter(Boolean).join(' ') })
+          : child,
+      )}
+      {error ? <p className="field-error" role="alert" id={errorId}>{error}</p> : null}
       {hint && !error ? <p className="field-hint">{hint}</p> : null}
     </div>
   );

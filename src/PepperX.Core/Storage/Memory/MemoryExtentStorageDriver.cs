@@ -348,7 +348,8 @@ namespace PepperX.Core.Storage.Memory
         {
             foreach (MemoryPayloadRecord record in _Store.SnapshotPayloadRecords())
             {
-                if (record.UploadId == null) yield return record.Location;
+                // Snapshot copies (SN9) are held by their snapshot, not by an extent row.
+                if (record.UploadId == null && !record.Location.StartsWith(PepperX.Core.Database.Memory.Implementations.MemorySnapshotMethods.LocationPrefix, StringComparison.Ordinal)) yield return record.Location;
             }
         }
 

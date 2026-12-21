@@ -21,7 +21,7 @@ namespace PepperX.Core
         /// <summary>
         /// Product version.
         /// </summary>
-        public const string ProductVersion = "0.5.0";
+        public const string ProductVersion = "0.6.0";
 
         #endregion
 
@@ -76,6 +76,16 @@ namespace PepperX.Core
         /// Backup identifier prefix.
         /// </summary>
         public const string BackupIdPrefix = "bkp_";
+
+        /// <summary>
+        /// Prefix of snapshot identifiers.
+        /// </summary>
+        public const string SnapshotIdPrefix = "snp_";
+
+        /// <summary>
+        /// Prefix of snapshot schedule identifiers.
+        /// </summary>
+        public const string SnapshotScheduleIdPrefix = "sch_";
 
         /// <summary>
         /// Protection policy identifier prefix.

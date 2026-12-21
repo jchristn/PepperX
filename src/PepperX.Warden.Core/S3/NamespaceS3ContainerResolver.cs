@@ -39,6 +39,12 @@ namespace PepperX.Warden.Core.S3
     {
         private const int _PageSize = 1000;
         private const int _MaxPages = 1000;
+        /// <summary>
+        /// Snapshot and backup ownership (S10 in <c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c>), or null. When set, a bucket delete
+        /// first records the owner of every snapshot and backup the node holds of the container.
+        /// </summary>
+        public OwnershipService? Ownership { get; set; } = null;
+
         private readonly ContainerNamespaceService _Namespace;
         private readonly DatabaseDriverBase _Database;
 
@@ -132,8 +138,12 @@ namespace PepperX.Warden.Core.S3
         {
             ArgumentNullException.ThrowIfNull(mapping);
             bool moved = await _Database.Containers.TransitionAsync(mapping.TenantId, mapping.ContainerId, ContainerStateEnum.Active, ContainerStateEnum.Deleting, token).ConfigureAwait(false);
-            if (moved) await _Namespace.InvalidateAsync(ToContainer(mapping), token).ConfigureAwait(false);
-            return moved;
+            if (!moved) return false;
+            FrontendContainer container = ToContainer(mapping);
+            await _Namespace.InvalidateAsync(container, token).ConfigureAwait(false);
+            OwnershipService? ownership = Ownership;
+            if (ownership != null) await ownership.RetireAsync(container, token).ConfigureAwait(false);
+            return true;
         }
 
         /// <inheritdoc />

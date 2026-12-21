@@ -1,6 +1,6 @@
 # PepperX Search (Query Engine)
 
-PepperX 0.5.0 (alpha) includes the Redis Query Engine: the `FT.*` commands that index hashes and JSON
+PepperX 0.6.0 (alpha) includes the Redis Query Engine: the `FT.*` commands that index hashes and JSON
 documents and search them by text, tag, number, location, shape, and vector. The commands, their
 arguments, their errors, and their replies follow Redis 8.12.1, and the parity suites compare
 PepperX's replies with a live Redis 8.12.1 in RESP2 and RESP3.
@@ -30,6 +30,7 @@ the command interface), [`RESP_API.md`](RESP_API.md), [`REST_API.md`](REST_API.m
 - [Configuration (`FT.CONFIG`)](#configuration-ftconfig)
 - [Using search from REST, WebSockets, and MCP](#using-search-from-rest-websockets-and-mcp)
 - [Consistency across Durable controllers](#consistency-across-durable-controllers)
+- [Snapshots, clones, and restores](#snapshots-clones-and-restores)
 - [Events and keyspace notifications](#events-and-keyspace-notifications)
 - [Telemetry](#telemetry)
 - [Limits](#limits)
@@ -454,6 +455,37 @@ They do not create the container. Indexes are created and changed only with `FT.
 
 ---
 
+## Snapshots, clones, and restores
+
+A container snapshot ([REST API](REST_API.md#snapshots-and-clones)) keeps the container's search catalog with its
+objects: each index's `FT.CREATE` arguments and every `FT.ALTER` since, the aliases, the synonym groups, and the
+dictionaries. It does not keep index contents; those are rebuilt from objects.
+
+| Operation | Search definitions afterwards |
+|---|---|
+| Clone of a snapshot, or of live data (an implicit snapshot) | The snapshot's definitions, recreated once the objects are copied and before the clone is `Ready`; each index is built from the clone's objects |
+| Restore into a container the restore creates (`TargetContainer` that did not exist) | The snapshot's definitions, recreated after the objects are restored |
+| Restore into a container that exists, including the snapshot's own | Unchanged: the container keeps its own definitions, and its indexes follow the restored objects |
+| Rollback | Unchanged: the container keeps its current definitions, and its indexes follow the rolled-back objects |
+
+So `FT.SEARCH` on a clone returns what it returned on the source at the snapshot's instant. Vector sets are objects
+and are copied like any other, so `VSIM` on a clone does the same; in Durable mode the clone's graph is built from
+its own rows on first use. Details:
+
+- The catalog is read just before the objects are captured. An index created, altered, or dropped in between, or a
+  dictionary or synonym change made then, may be missed; the objects themselves are captured at one instant.
+- Definitions are recreated by replaying the commands, in order: `FT.CREATE`, each `FT.ALTER`, `FT.SYNUPDATE` per
+  group, `FT.ALIASADD` per alias, then `FT.DICTADD`. `SKIPINITIALSCAN` is left out of `FT.CREATE` and `FT.ALTER`,
+  because every object is already in the target: a clone's index covers every matching object, where the
+  source's covered only those written after the index was made.
+- A definition that cannot be recreated is skipped and the rest go on: the clone is still `Ready` and the node logs
+  a warning; a restore lists it in `Warnings`. An index that cannot be created takes its alters, synonyms, and
+  aliases with it.
+- In Durable mode the catalog is also written to the snapshot's manifest, so a database rebuilt from storage keeps
+  it. A snapshot taken before catalogs were kept has none, and clones of it get no indexes.
+
+---
+
 ## Events and keyspace notifications
 
 `FT.*` commands publish no keyspace notifications and no PepperX object events of their own, as in
@@ -517,7 +549,7 @@ read.
 
 ## Differences from Redis
 
-These are the known differences in 0.5.0. Everything not listed here is intended to match Redis
+These are the known differences in 0.6.0. Everything not listed here is intended to match Redis
 8.12.1, and the parity suites check it.
 
 - **Indexes are per container.** Redis indexes are server-wide and cover database 0. In PepperX an

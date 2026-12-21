@@ -1,0 +1,649 @@
+{
+  "Description": "Snapshots and clones: every SDK method with the REST request it sends (and the WebSocket envelope, for the five operations WebSockets has), and one record of each model with every field set. Query strings list maxResults, skip, continuationToken, then the filters in the order shown; values are percent-encoded, and containers is joined with commas before encoding. Status 404 makes a read return null and a delete return false. The C#, JavaScript, and Python unit tests all run it.",
+  "Calls": [
+    {
+      "Name": "CreateSnapshot",
+      "Container": "reports",
+      "Type": "SnapshotCreateRequest",
+      "Request": {
+        "Name": "before-migration",
+        "Description": "Before the schema migration",
+        "RetentionDays": 7
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/containers/reports/snapshots"
+      },
+      "Websocket": {
+        "Operation": "SnapshotCreate"
+      },
+      "Status": 201,
+      "Returns": "Snapshot",
+      "Page": false
+    },
+    {
+      "Name": "ListSnapshots",
+      "Container": "reports",
+      "Type": "SnapshotListRequest",
+      "Query": true,
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "ContinuationToken": "snp_mz1m2a00_Aa1Bb2Cc3Dd",
+        "Kind": "Scheduled"
+      },
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/containers/reports/snapshots?maxResults=25&skip=50&continuationToken=snp_mz1m2a00_Aa1Bb2Cc3Dd&kind=Scheduled"
+      },
+      "Websocket": {
+        "Operation": "SnapshotList"
+      },
+      "Status": 200,
+      "Returns": "Snapshot",
+      "Page": true
+    },
+    {
+      "Name": "ListAllSnapshots",
+      "Type": "SnapshotListRequest",
+      "Query": true,
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "ContinuationToken": "snp_mz1m2a00_Aa1Bb2Cc3Dd",
+        "Kind": "Manual"
+      },
+      "Containers": [
+        "reports",
+        "photos"
+      ],
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/snapshots?maxResults=25&skip=50&continuationToken=snp_mz1m2a00_Aa1Bb2Cc3Dd&kind=Manual&containers=reports%2Cphotos"
+      },
+      "Status": 200,
+      "Returns": "Snapshot",
+      "Page": true
+    },
+    {
+      "Name": "ReadSnapshot",
+      "Container": "reports",
+      "Snapshot": "before-migration",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/containers/reports/snapshots/before-migration"
+      },
+      "Websocket": {
+        "Operation": "SnapshotRead"
+      },
+      "Status": 200,
+      "Returns": "Snapshot",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "ReadSnapshotById",
+      "Id": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/snapshots/snp_mz1m2b3c_Hq7Wn4KxR2d"
+      },
+      "Status": 200,
+      "Returns": "Snapshot",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "DeleteSnapshot",
+      "Container": "reports",
+      "Snapshot": "before-migration",
+      "Rest": {
+        "Method": "DELETE",
+        "Path": "/v1.0/containers/reports/snapshots/before-migration"
+      },
+      "Status": 204,
+      "MissingIsFalse": true
+    },
+    {
+      "Name": "DeleteSnapshotById",
+      "Id": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+      "Rest": {
+        "Method": "DELETE",
+        "Path": "/v1.0/snapshots/snp_mz1m2b3c_Hq7Wn4KxR2d"
+      },
+      "Status": 204,
+      "MissingIsFalse": true
+    },
+    {
+      "Name": "ListSnapshotObjects",
+      "Container": "reports",
+      "Snapshot": "before-migration",
+      "Type": "SnapshotObjectListRequest",
+      "Query": true,
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "ContinuationToken": "NjEyZjc0Nzg3NDozOQ",
+        "Prefix": "2026/",
+        "IncludeVersions": true
+      },
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/containers/reports/snapshots/before-migration/objects?maxResults=25&skip=50&continuationToken=NjEyZjc0Nzg3NDozOQ&prefix=2026%2F&includeVersions=true"
+      },
+      "Websocket": {
+        "Operation": "SnapshotObjectList"
+      },
+      "Status": 200,
+      "Returns": "SnapshotObjectRecord",
+      "Page": true
+    },
+    {
+      "Name": "ReadSnapshotObjectMetadata",
+      "Container": "reports",
+      "Snapshot": "before-migration",
+      "Key": "2026/a.txt",
+      "VersionId": "ver_mz1m2d5e_Tg6Yh7Uj8Ik",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/containers/reports/snapshots/before-migration/object/metadata?key=2026%2Fa.txt&versionId=ver_mz1m2d5e_Tg6Yh7Uj8Ik"
+      },
+      "Status": 200,
+      "Returns": "SnapshotObjectRecord",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "PreviewSnapshotRollback",
+      "Container": "reports",
+      "Snapshot": "before-migration",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/containers/reports/snapshots/before-migration/rollback/preview"
+      },
+      "Status": 200,
+      "Returns": "SnapshotRollbackResult",
+      "Page": false
+    },
+    {
+      "Name": "RollbackSnapshot",
+      "Container": "reports",
+      "Snapshot": "before-migration",
+      "Type": "SnapshotRollbackRequest",
+      "Request": {
+        "PreserveCurrent": true,
+        "SafetySnapshotName": "pre-rollback"
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/containers/reports/snapshots/before-migration/rollback"
+      },
+      "Status": 200,
+      "Returns": "SnapshotRollbackResult",
+      "Page": false
+    },
+    {
+      "Name": "RestoreSnapshot",
+      "Container": "reports",
+      "Snapshot": "before-migration",
+      "Type": "SnapshotRestoreRequest",
+      "Request": {
+        "Keys": [
+          "2026/a.txt",
+          "2026/b.txt"
+        ],
+        "TargetContainer": "reports-restored",
+        "Overwrite": false
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/containers/reports/snapshots/before-migration/restore"
+      },
+      "Status": 200,
+      "Returns": "SnapshotRestoreResult",
+      "Page": false
+    },
+    {
+      "Name": "CloneSnapshot",
+      "Container": "reports",
+      "Snapshot": "before-migration",
+      "Type": "CloneCreateRequest",
+      "Request": {
+        "Name": "reports-copy",
+        "Wait": true
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/containers/reports/snapshots/before-migration/clone"
+      },
+      "Status": 201,
+      "Returns": "CloneRecord",
+      "Page": false
+    },
+    {
+      "Name": "CloneContainer",
+      "Container": "reports",
+      "Type": "CloneCreateRequest",
+      "Request": {
+        "Name": "reports-dev",
+        "KeepSnapshot": true,
+        "Wait": false
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/containers/reports/clone"
+      },
+      "Status": 202,
+      "Returns": "CloneRecord",
+      "Page": false
+    },
+    {
+      "Name": "ReadClone",
+      "Container": "reports-dev",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/containers/reports-dev/clone"
+      },
+      "Status": 200,
+      "Returns": "CloneRecord",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "ReadSnapshotSpace",
+      "Container": "reports",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/containers/reports/snapshot-space"
+      },
+      "Status": 200,
+      "Returns": "ContainerSnapshotSpace",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "ReadLineage",
+      "Container": "reports",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/containers/reports/lineage"
+      },
+      "Status": 200,
+      "Returns": "ContainerLineage",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "ListSnapshotSchedules",
+      "Container": "reports",
+      "Type": "SnapshotScheduleListRequest",
+      "Query": true,
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "ContinuationToken": "hourly"
+      },
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/containers/reports/snapshot-schedules?maxResults=25&skip=50&continuationToken=hourly"
+      },
+      "Status": 200,
+      "Returns": "SnapshotSchedule",
+      "Page": true
+    },
+    {
+      "Name": "PutSnapshotSchedule",
+      "Container": "reports",
+      "Schedule": "nightly",
+      "Type": "SnapshotScheduleRequest",
+      "Request": {
+        "Cron": "0 2 * * *",
+        "KeepLast": 3,
+        "KeepHourly": 24,
+        "KeepDaily": 7,
+        "KeepWeekly": 4,
+        "Enabled": true,
+        "CreateOnly": true
+      },
+      "Rest": {
+        "Method": "PUT",
+        "Path": "/v1.0/containers/reports/snapshot-schedules/nightly"
+      },
+      "Status": 200,
+      "Returns": "SnapshotSchedule",
+      "Page": false
+    },
+    {
+      "Name": "PreviewSnapshotSchedule",
+      "Container": "reports",
+      "Schedule": "nightly",
+      "Type": "SnapshotScheduleRequest",
+      "Request": {
+        "Cron": "0 2 * * *",
+        "KeepDaily": 7
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/containers/reports/snapshot-schedules/nightly/preview"
+      },
+      "Status": 200,
+      "Returns": "SnapshotSchedulePreview",
+      "Page": false
+    },
+    {
+      "Name": "ReadSnapshotSchedule",
+      "Container": "reports",
+      "Schedule": "nightly",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/containers/reports/snapshot-schedules/nightly"
+      },
+      "Status": 200,
+      "Returns": "SnapshotSchedule",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "DeleteSnapshotSchedule",
+      "Container": "reports",
+      "Schedule": "nightly",
+      "Rest": {
+        "Method": "DELETE",
+        "Path": "/v1.0/containers/reports/snapshot-schedules/nightly"
+      },
+      "Status": 204,
+      "MissingIsFalse": true
+    }
+  ],
+  "Records": {
+    "Snapshot": {
+      "Id": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+      "ContainerId": "ctr_mz1m1a1b_Re1Po2Rt3Ss",
+      "ContainerName": "reports",
+      "Name": "before-migration",
+      "Description": "Before the schema migration",
+      "State": "Ready",
+      "Kind": "Scheduled",
+      "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
+      "AsOfUtc": "2026-12-01T11:10:00.123456Z",
+      "CompletedUtc": "2026-12-01T11:11:00.123456Z",
+      "ExpiresUtc": "2026-12-01T11:12:00.123456Z",
+      "ObjectCount": 201,
+      "VersionCount": 202,
+      "TotalBytes": 203,
+      "ExclusiveBytes": 204,
+      "ExclusiveBytesUtc": "2026-12-01T11:13:00.123456Z",
+      "ScheduleId": "sch_mz1m2c4d_Lp8Vb3NzQ5e",
+      "CaptureStallMs": 12.5,
+      "Error": "Error text",
+      "CreatedUtc": "2026-12-01T11:14:00.123456Z",
+      "LastUpdateUtc": "2026-12-01T11:15:00.123456Z"
+    },
+    "SnapshotObjectRecord": {
+      "ContainerId": "ctr_mz1m1a1b_Re1Po2Rt3Ss",
+      "ContainerName": "reports",
+      "Key": "2026/a.txt",
+      "ExtentId": "ext_mz1k9d3e_Kj5Hg6Fd7Sa",
+      "ValueType": "Hash",
+      "SizeBytes": 401,
+      "Sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+      "Md5": "5d41402abc4b2a76b9719d911017c592",
+      "Etag": "\"5d41402abc4b2a76b9719d911017c592\"",
+      "ContentType": "text/plain",
+      "Labels": [
+        "blue",
+        "red"
+      ],
+      "Tags": {
+        "team": "a"
+      },
+      "CreatedUtc": "2026-12-01T11:20:00.123456Z",
+      "ExpiresUtc": "2026-12-01T11:21:00.123456Z",
+      "Version": 402,
+      "MemberCount": 403,
+      "VersionId": "ver_mz1m2d5e_Tg6Yh7Uj8Ik",
+      "State": "Noncurrent",
+      "IsDeleteMarker": true,
+      "NoncurrentSinceUtc": "2026-12-01T11:22:00.123456Z"
+    },
+    "SnapshotRollbackResult": {
+      "ContainerName": "reports",
+      "SnapshotId": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+      "SafetySnapshotId": "snp_mz1m2e6f_Sa1Fe2Ty3Zz",
+      "SafetySnapshotName": "pre-rollback",
+      "KeysRestored": 501,
+      "KeysDeleted": 502,
+      "KeysUnchanged": 503,
+      "ExpiredSkipped": 504,
+      "Failed": 0,
+      "Succeeded": true,
+      "Warnings": [
+        "Key 'x' was skipped: its expiry has passed"
+      ],
+      "DryRun": true,
+      "Changes": [
+        {
+          "Key": "2026/a.txt",
+          "KeyBase64": "MjAyNi9hLnR4dA==",
+          "Change": "Restore"
+        }
+      ],
+      "ChangesTruncated": true,
+      "DurationMs": 12.5
+    },
+    "SnapshotRestoreResult": {
+      "SnapshotId": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+      "TargetContainer": "reports-restored",
+      "KeysRestored": 601,
+      "BytesRestored": 602,
+      "NotFound": 603,
+      "Skipped": 604,
+      "ExpiredSkipped": 605,
+      "Failed": 606,
+      "Succeeded": false,
+      "Warnings": [
+        "Key 'x' failed: Error text"
+      ],
+      "DurationMs": 12.5
+    },
+    "CloneRecord": {
+      "ContainerId": "ctr_mz1m3a1b_Cl1On2Ee3Rr",
+      "ContainerName": "reports-dev",
+      "SourceContainerId": "ctr_mz1m1a1b_Re1Po2Rt3Ss",
+      "SourceContainerName": "reports",
+      "SourceSnapshotId": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+      "SourceSnapshotName": "before-migration",
+      "ImplicitSnapshot": true,
+      "KeepSnapshot": true,
+      "State": "Copying",
+      "TotalObjects": 301,
+      "CopiedObjects": 302,
+      "CopiedBytes": 303,
+      "FailedObjects": 304,
+      "Error": "Error text",
+      "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
+      "CreatedUtc": "2026-12-01T11:01:00.123456Z",
+      "CompletedUtc": "2026-12-01T11:02:00.123456Z",
+      "LastUpdateUtc": "2026-12-01T11:03:00.123456Z",
+      "PercentComplete": 42.5
+    },
+    "ContainerSnapshotSpace": {
+      "ContainerName": "reports",
+      "LiveBytes": 701,
+      "SnapshotExclusiveBytes": 702,
+      "SharedBytes": 703,
+      "SnapshotCount": 704
+    },
+    "ContainerLineage": {
+      "ContainerName": "reports",
+      "ClonedFrom": {
+        "ContainerId": "ctr_mz1m3a1b_Cl1On2Ee3Rr",
+        "ContainerName": "reports-dev",
+        "SourceContainerId": "ctr_mz1m1a1b_Re1Po2Rt3Ss",
+        "SourceContainerName": "reports",
+        "SourceSnapshotId": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+        "SourceSnapshotName": "before-migration",
+        "ImplicitSnapshot": true,
+        "KeepSnapshot": true,
+        "State": "Copying",
+        "TotalObjects": 301,
+        "CopiedObjects": 302,
+        "CopiedBytes": 303,
+        "FailedObjects": 304,
+        "Error": "Error text",
+        "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
+        "CreatedUtc": "2026-12-01T11:01:00.123456Z",
+        "CompletedUtc": "2026-12-01T11:02:00.123456Z",
+        "LastUpdateUtc": "2026-12-01T11:03:00.123456Z",
+        "PercentComplete": 42.5
+      },
+      "Clones": [
+        {
+          "ContainerId": "ctr_mz1m3a1b_Cl1On2Ee3Rr",
+          "ContainerName": "reports-dev",
+          "SourceContainerId": "ctr_mz1m1a1b_Re1Po2Rt3Ss",
+          "SourceContainerName": "reports",
+          "SourceSnapshotId": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+          "SourceSnapshotName": "before-migration",
+          "ImplicitSnapshot": true,
+          "KeepSnapshot": true,
+          "State": "Copying",
+          "TotalObjects": 301,
+          "CopiedObjects": 302,
+          "CopiedBytes": 303,
+          "FailedObjects": 304,
+          "Error": "Error text",
+          "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
+          "CreatedUtc": "2026-12-01T11:01:00.123456Z",
+          "CompletedUtc": "2026-12-01T11:02:00.123456Z",
+          "LastUpdateUtc": "2026-12-01T11:03:00.123456Z",
+          "PercentComplete": 42.5
+        }
+      ]
+    },
+    "SnapshotSchedule": {
+      "Id": "sch_mz1m2c4d_Lp8Vb3NzQ5e",
+      "ContainerId": "ctr_mz1m1a1b_Re1Po2Rt3Ss",
+      "ContainerName": "reports",
+      "Name": "nightly",
+      "Cron": "0 2 * * *",
+      "KeepLast": 3,
+      "KeepHourly": 24,
+      "KeepDaily": 7,
+      "KeepWeekly": 4,
+      "Enabled": true,
+      "NextRunUtc": "2026-12-01T11:30:00.123456Z",
+      "LastRunUtc": "2026-12-01T11:31:00.123456Z",
+      "LastSnapshotId": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+      "LastError": "Error text",
+      "CreatedUtc": "2026-12-01T11:32:00.123456Z",
+      "LastUpdateUtc": "2026-12-01T11:33:00.123456Z"
+    },
+    "SnapshotSchedulePreview": {
+      "Kept": 801,
+      "Deleted": 802,
+      "FreedBytes": 803,
+      "Snapshots": [
+        {
+          "Id": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+          "ContainerId": "ctr_mz1m1a1b_Re1Po2Rt3Ss",
+          "ContainerName": "reports",
+          "Name": "before-migration",
+          "Description": "Before the schema migration",
+          "State": "Ready",
+          "Kind": "Scheduled",
+          "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
+          "AsOfUtc": "2026-12-01T11:10:00.123456Z",
+          "CompletedUtc": "2026-12-01T11:11:00.123456Z",
+          "ExpiresUtc": "2026-12-01T11:12:00.123456Z",
+          "ObjectCount": 201,
+          "VersionCount": 202,
+          "TotalBytes": 203,
+          "ExclusiveBytes": 204,
+          "ExclusiveBytesUtc": "2026-12-01T11:13:00.123456Z",
+          "ScheduleId": "sch_mz1m2c4d_Lp8Vb3NzQ5e",
+          "CaptureStallMs": 12.5,
+          "Error": "Error text",
+          "CreatedUtc": "2026-12-01T11:14:00.123456Z",
+          "LastUpdateUtc": "2026-12-01T11:15:00.123456Z"
+        }
+      ]
+    }
+  },
+  "ObjectRead": {
+    "Description": "ReadSnapshotObject: the REST response of a string object read from a snapshot, and the WebSocket SnapshotObjectRead response.",
+    "Container": "reports",
+    "Snapshot": "before-migration",
+    "Key": "2026/a.txt",
+    "VersionId": "ver_mz1m2d5e_Tg6Yh7Uj8Ik",
+    "Rest": {
+      "Method": "GET",
+      "Path": "/v1.0/containers/reports/snapshots/before-migration/object?key=2026%2Fa.txt&versionId=ver_mz1m2d5e_Tg6Yh7Uj8Ik",
+      "Status": 200,
+      "Headers": {
+        "Content-Type": "text/plain",
+        "x-pepperx-snapshot": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+        "x-pepperx-version-id": "ver_mz1m2d5e_Tg6Yh7Uj8Ik",
+        "ETag": "\"5d41402abc4b2a76b9719d911017c592\""
+      },
+      "Body": "hello"
+    },
+    "Websocket": {
+      "Operation": "SnapshotObjectRead",
+      "Result": {
+        "Key": "2026/a.txt",
+        "SnapshotId": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+        "SizeBytes": 5,
+        "Sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+        "ContentType": "text/plain",
+        "ExpiresUtc": null,
+        "ValueType": "String",
+        "Version": 3,
+        "VersionId": "ver_mz1m2d5e_Tg6Yh7Uj8Ik"
+      },
+      "DataBase64": "aGVsbG8="
+    }
+  },
+  "Errors": [
+    {
+      "Error": "SnapshotNotFound",
+      "StatusCode": 404,
+      "Message": "Container 'reports' has no snapshot named 'nope'. List its snapshots with GET /v1.0/containers/reports/snapshots."
+    },
+    {
+      "Error": "SnapshotNotReady",
+      "StatusCode": 409,
+      "Message": "Snapshot 'before-migration' is Capturing; only a ready snapshot can be read or used."
+    },
+    {
+      "Error": "SnapshotLimitReached",
+      "StatusCode": 409,
+      "Message": "Container 'reports' has 100 snapshot(s), the most Snapshots.MaxPerContainer allows; delete one first."
+    },
+    {
+      "Error": "SnapshotsDisabled",
+      "StatusCode": 409,
+      "Message": "Snapshots are disabled on this node (Snapshots.Enabled)."
+    },
+    {
+      "Error": "CloneInProgress",
+      "StatusCode": 409,
+      "Message": "Snapshot 'before-migration' is being copied into a clone; delete it when the copy finishes."
+    },
+    {
+      "Error": "CloneFailed",
+      "StatusCode": 409,
+      "Message": "The copy into clone 'reports-copy' failed: Error text. Delete the partial container 'reports-copy' and clone again."
+    },
+    {
+      "Error": "CaptureTimeout",
+      "StatusCode": 503,
+      "Message": "Writers to container 'reports' did not pause within Snapshots.MaxCaptureStallMs; try again, or raise Snapshots.MaxCaptureStallMs."
+    },
+    {
+      "Error": "ClusterUpgradeRequired",
+      "StatusCode": 409,
+      "Message": "Node 'nod_mz1k0a1b_We2Rt3Yu4Io' runs an older version that cannot take snapshots; upgrade every node first."
+    }
+  ]
+}

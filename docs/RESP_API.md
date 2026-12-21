@@ -1,6 +1,6 @@
 # PepperX RESP API
 
-PepperX 0.5.0 (alpha) speaks the Redis Serialization Protocol, RESP2 and RESP3, so Redis clients
+PepperX 0.6.0 (alpha) speaks the Redis Serialization Protocol, RESP2 and RESP3, so Redis clients
 (`redis-cli`, StackExchange.Redis, `redis-py`, `ioredis`, `go-redis`) work against it with no
 PepperX-specific code. It answers as Redis 8.12.1: `HELLO` and `INFO server` report that version,
 and the command table, error texts, and reply shapes are taken from it.
@@ -13,7 +13,9 @@ ordinary PepperX object, readable and writable over REST, S3, WebSockets, and MC
 
 The same commands run in both [modes](#modes), with the same replies. Where a mode changes behavior,
 the family's section says so, and [Differences from Redis](#differences-from-redis) collects every
-known difference in one place.
+known difference in one place. [`RESP_COMPATIBILITY.md`](RESP_COMPATIBILITY.md) summarizes the support of
+every Redis command family, lists every command that is not supported, and describes every `PEPPERX.*`
+command beyond Redis, `PEPPERX.SNAPSHOT.SELECT` included.
 
 Default port: 6379.
 
@@ -186,6 +188,38 @@ IDatabase db = redis.GetDatabase();
 await db.ExecuteAsync("PEPPERX.SELECT", "images");
 await db.StringSetAsync("thumb:1", "...");
 ```
+
+### Reading a snapshot (`PEPPERX.SNAPSHOT.SELECT`)
+
+A connection can read a [snapshot](SNAPSHOTS.md) of a container in place of its live data:
+
+```
+127.0.0.1:6379> PEPPERX.SNAPSHOT.SELECT reports before-migration
+OK
+127.0.0.1:6379> GET report:1
+"as it was"
+127.0.0.1:6379> SET report:1 "new"
+(error) READONLY You can't write against a read only snapshot. Use PEPPERX.SNAPSHOT.SELECT NONE to return to live data.
+127.0.0.1:6379> PEPPERX.SNAPSHOT.SELECT NONE
+OK
+```
+
+- `PEPPERX.SNAPSHOT.SELECT <container> <snapshot>` takes the container's name and the snapshot's name or `snp_`
+  identifier. The snapshot must be `Ready`. On any failure the reply is `ERR` followed by the server's message
+  (for example an unknown snapshot), and the connection keeps what it had selected.
+- Every read command answers as it would on live data, from the snapshot. `SCAN`, `KEYS`, `DBSIZE`, and
+  `RANDOMKEY` are answered from the snapshot's objects. Other container-wide commands answer
+  `ERR <command> is not available in a snapshot session`, and commands that reach other databases are refused.
+- Every write answers `READONLY You can't write against a read only snapshot. Use PEPPERX.SNAPSHOT.SELECT NONE to
+  return to live data.` Scripts, `MULTI`, and `WATCH` are refused with `ERR ... is not available in a snapshot
+  session`. Inside a transaction the command itself answers `ERR PEPPERX.SNAPSHOT.SELECT is not allowed in a
+  transaction`.
+- `PEPPERX.SNAPSHOT.SELECT NONE`, `SELECT`, `PEPPERX.SELECT`, and `RESET` return the connection to live data.
+  After `NONE` it is back on the container it had selected before.
+- Snapshots work in Memory and Durable mode; a Memory-mode snapshot is lost when the node restarts. Setting
+  `Snapshots.Enabled` to false stops new snapshots, not reads of existing ones.
+- `COMMAND INFO`, `COMMAND DOCS`, and `COMMAND LIST` list it as `pepperx.snapshot.select` (arity -2, flags
+  `loading`, `stale`, `noscript`, ACL categories `@connection` and `@read`). Redis does not have this command.
 
 ### Rules for the scripts of a connection (`PEPPERX.SCRIPTCONTEXT`)
 
@@ -538,7 +572,8 @@ front PepperX, leave it off.
 
 `AUTH`, `CLIENT` (`GETNAME`, `HELP`, `ID`, `INFO`, `LIST`, `NO-EVICT`, `NO-TOUCH`, `SETINFO`,
 `SETNAME`, `UNBLOCK`), `ECHO`, `HELLO`, `PING`, `QUIT`, `RESET`, `SELECT`, and PepperX's own
-`PEPPERX.SELECT` (see [Selecting a container by name](#selecting-a-container-by-name-pepperxselect))
+`PEPPERX.SELECT` (see [Selecting a container by name](#selecting-a-container-by-name-pepperxselect)) and
+`PEPPERX.SNAPSHOT.SELECT` (see [`RESP_COMPATIBILITY.md`](RESP_COMPATIBILITY.md#pepperxsnapshotselect))
 
 - `HELLO` reports `server redis`, `version 8.12.1`, `mode standalone`, `role master`, and no modules.
 - `CLIENT KILL`, `PAUSE`, `UNPAUSE`, `TRACKING`, and the other `CLIENT` subcommands not listed reply
@@ -634,9 +669,9 @@ inputs, and an HLL string copied between PepperX and Redis with `GET` and `SET` 
 
 - `TYPE` and `SCAN ... TYPE` use Redis's names, including `ReJSON-RL`, `MBbloom--`, `MBbloomCF`,
   `CMSk-TYPE`, `TopK-TYPE`, `TDIS-TYPE`, `TSDB-TYPE`, and `vectorset`.
-- `COPY` (with `DB` and `REPLACE`) and `MOVE` work between databases. `COPY` of a Bloom, Cuckoo,
-  Count-min, Top-K, t-digest, or vector set key fails with `ERR not supported for this module key`,
-  as in Redis.
+- `COPY` (with `DB` and `REPLACE`) and `MOVE` work between databases. `COPY` also copies Bloom, Cuckoo,
+  Count-min, Top-K, t-digest, and vector set keys, which Redis refuses with
+  `ERR not supported for this module key`. The copy is independent of its source.
 - `UNLINK` is the same as `DEL`.
 - `OBJECT ENCODING` reports the encoding Redis would use (`listpack`, `hashtable`, `intset`,
   `skiplist`, `quicklist`, and so on), including after a value shrinks.
@@ -872,7 +907,8 @@ the same distance may come back in a different order when `COUNT` cuts the resul
 - HNSW graphs and `Q8`, `BIN`, and `NOQUANT` quantization as in Redis. `NOQUANT` scores may differ
   from Redis by one unit in the last place, and `VSIM` results with equal scores may come back in a
   different order.
-- `COPY` of a vector set fails with `ERR not supported for this module key`, as in Redis.
+- `COPY` of a vector set copies it, where Redis answers `ERR not supported for this module key`. The copy's
+  graph is built on its first `VSIM`.
 - **Durable mode:** elements are rows, and each controller keeps an HNSW graph in a cache that is rebuilt
   when another controller changed the set. `VSIM` with `TRUTH`, or on a set smaller than
   `Storage.VectorExactScanThreshold` (1,000 by default), is an exact scan; ties then come back oldest
@@ -1407,6 +1443,7 @@ Without the reference Redis, the differential cases are skipped rather than fail
 
 ## See also
 
+- [`RESP_COMPATIBILITY.md`](RESP_COMPATIBILITY.md): Redis compatibility by command family, and every command beyond Redis
 - [`SCRIPTING.md`](SCRIPTING.md): Lua scripts for application developers
 - [`DATA_TYPES.md`](DATA_TYPES.md): every type, its JSON envelope, and the command interface
 - [`SEARCH.md`](SEARCH.md): the Query Engine

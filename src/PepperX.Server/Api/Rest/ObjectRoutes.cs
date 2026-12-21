@@ -29,14 +29,14 @@ namespace PepperX.Server.Api.Rest
 
         private const int _ChunkBytes = 65536;
         // M24.6: the key of an object route, in either form.
-        private const string KeyParameterText = "Object key, percent-decoded to octets (%FF is the byte 0xFF). Give key or keyBase64. The empty key is refused with 400 (\"The empty key is reachable only over RESP and the command interface.\")";
-        private const string VersionIdParameterText = "Version ID from a listing or a write, or null for the null version (the version an unversioned or suspended container writes). Omit for the current version";
+        internal const string KeyParameterText = "Object key, percent-decoded to octets (%FF is the byte 0xFF). Give key or keyBase64. The empty key is refused with 400 (\"The empty key is reachable only over RESP and the command interface.\")";
+        internal const string VersionIdParameterText = "Version ID from a listing or a write, or null for the null version (the version an unversioned or suspended container writes). Omit for the current version";
         // S12.5: the conditional read headers, as S3 GetObject and HeadObject evaluate them.
         private const string IfMatchText = "Entity tags (quoted or not, comma-separated, or *). When none matches the object's ETag, 412 PreconditionFailed. When present, If-Unmodified-Since is not evaluated";
         private const string IfNoneMatchText = "Entity tags (quoted, weak, comma-separated, or *). When one matches the object's ETag, 304 Not Modified. When present, If-Modified-Since is not evaluated";
         private const string IfModifiedSinceText = "HTTP date. When the object was not modified after it (whole seconds), 304 Not Modified. An invalid date is ignored";
         private const string IfUnmodifiedSinceText = "HTTP date. When the object was modified after it (whole seconds), 412 PreconditionFailed. An invalid date is ignored";
-        private const string KeyBase64ParameterText = "Object key bytes in base64 (standard or URL-safe alphabet, padding optional), for a key that is not valid UTF-8. With key as well, both must name the same bytes, otherwise 400. Invalid base64 and the empty value are 400";
+        internal const string KeyBase64ParameterText = "Object key bytes in base64 (standard or URL-safe alphabet, padding optional), for a key that is not valid UTF-8. With key as well, both must name the same bytes, otherwise 400. Invalid base64 and the empty value are 400";
 
         private readonly ObjectWriteService _Writes;
         private readonly ObjectReadService _Reads;
@@ -451,6 +451,13 @@ namespace PepperX.Server.Api.Rest
                         return await RestConditionalRead.SendNotModifiedAsync(request, etag, lastModified).ConfigureAwait(false);
                     }
                     RestConditionalRead.AddValidators(response, etag, lastModified);
+                    if (offset.HasValue && offset.Value >= handle.Extent.SizeBytes)
+                    {
+                        response.StatusCode = 416;
+                        response.Headers.Add("Content-Range", "bytes */" + handle.Extent.SizeBytes);
+                        await response.Send(request.CancellationToken).ConfigureAwait(false);
+                        return null!;
+                    }
                     response.Headers.Add(Constants.ValueTypeHeader, ValueTypeEnum.String.ToString());
                     response.Headers.Add(Constants.VersionHeader, handle.Extent.Version.ToString(CultureInfo.InvariantCulture));
                     response.StatusCode = offset.HasValue ? 206 : 200;
@@ -732,7 +739,7 @@ namespace PepperX.Server.Api.Rest
             return _DataTypes;
         }
 
-        private static long? MemberQuery(ApiRequest request, string name)
+        internal static long? MemberQuery(ApiRequest request, string name)
         {
             string? text = request.Query[name];
             if (String.IsNullOrEmpty(text)) return null;
@@ -741,7 +748,7 @@ namespace PepperX.Server.Api.Rest
             return value;
         }
 
-        private static async Task<object> SendEnvelopeAsync(ApiRequest request, StructuredValueRead value, long? rangeOffset, long? rangeCount, DateTime lastModifiedUtc, S3Preconditions conditions)
+        internal static async Task<object> SendEnvelopeAsync(ApiRequest request, StructuredValueRead value, long? rangeOffset, long? rangeCount, DateTime lastModifiedUtc, S3Preconditions conditions)
         {
             byte[] body = value.Body!;
             HttpResponseBase response = request.Http.Response;
@@ -787,7 +794,7 @@ namespace PepperX.Server.Api.Rest
             return null!;
         }
 
-        private static void ParseRange(ApiRequest request, out long? offset, out long? count)
+        internal static void ParseRange(ApiRequest request, out long? offset, out long? count)
         {
             offset = null;
             count = null;

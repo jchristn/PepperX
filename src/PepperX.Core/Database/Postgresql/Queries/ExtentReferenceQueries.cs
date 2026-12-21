@@ -3,20 +3,28 @@ namespace PepperX.Core.Database.Postgresql.Queries
     /// <summary>
     /// SQL for extent references (D37): intent rows written before a file, the reference check, reclaiming an
     /// extent under its row lock, retained extents, and one row per structured-value snapshot. An extent is
-    /// referenced when a backup lists it (<c>backup_extents</c>) or a restored row shares its file
-    /// (<c>extents.file_extent_id</c>); both checks are indexed <c>EXISTS</c> queries, never a stored count.
+    /// referenced when a backup lists it (<c>backup_extents</c>), a container snapshot holds it (<c>snapshot_entries</c>), a
+    /// restored row shares its file (<c>extents.file_extent_id</c>), or a capture of its container is running; every check
+    /// is an indexed <c>EXISTS</c> query, never a stored count.
     /// Column lists are appended by the caller from <see cref="Implementations.PostgresqlExtentMethods.Columns"/>.
     /// </summary>
     internal static class ExtentReferenceQueries
     {
         /// <summary>
-        /// The reference predicate for an extent id expression (an indexed lookup in each table).
+        /// The reference predicate for an extent id expression (an indexed lookup in each table). An extent is referenced when a
+        /// backup or a snapshot holds it, when a restored row shares its file, and while a capture of its container (a snapshot
+        /// being taken, or a backup being taken of it or of the whole node) is running: the capture's point in time can include
+        /// the extent before the capture has recorded its reference, so the extent is kept, and released by the janitor once the
+        /// capture is over and nothing holds it.
         /// </summary>
         /// <param name="idExpression">SQL expression naming the extent id.</param>
         /// <returns>The predicate.</returns>
         internal static string Referenced(string idExpression)
         {
-            return "(EXISTS (SELECT 1 FROM backup_extents br WHERE br.extent_id = " + idExpression + ") OR EXISTS (SELECT 1 FROM extents fr WHERE fr.file_extent_id = " + idExpression + "))";
+            return "(EXISTS (SELECT 1 FROM backup_extents br WHERE br.extent_id = " + idExpression + ") OR EXISTS (SELECT 1 FROM extents fr WHERE fr.file_extent_id = " + idExpression + ")" +
+                " OR EXISTS (SELECT 1 FROM snapshot_entries sr WHERE sr.extent_id = " + idExpression + ")" +
+                " OR EXISTS (SELECT 1 FROM extents cx WHERE cx.id = " + idExpression + " AND (EXISTS (SELECT 1 FROM snapshots cs WHERE cs.container_id = cx.container_id AND cs.state = 'Capturing')" +
+                " OR EXISTS (SELECT 1 FROM backups cb WHERE cb.state = 'Creating' AND (cb.container_id IS NULL OR cb.container_id = cx.container_id)))))";
         }
 
         /// <summary>
@@ -222,11 +230,12 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string LockLive = "SELECT state, version, file_extent_id FROM extents WHERE id = @live FOR UPDATE;";
 
         /// <summary>
-        /// Make a written snapshot the value's current snapshot. Parameters <c>@sid</c>, <c>@size</c>,
+        /// Make a written snapshot the value's current snapshot. A file whose intent outlived
+        /// <c>Storage.PendingExtentTimeoutSeconds</c> during a capture was kept as <c>Retained</c>, and is as good. Parameters <c>@sid</c>, <c>@size</c>,
         /// <c>@sha</c>, <c>@md5</c>.
         /// </summary>
         internal const string PromoteSnapshot =
-            "UPDATE extents SET state = 'Snapshot', size_bytes = @size, sha256 = @sha, md5 = @md5, last_update_utc = now() WHERE id = @sid AND state = 'Pending' RETURNING 1;";
+            "UPDATE extents SET state = 'Snapshot', size_bytes = @size, sha256 = @sha, md5 = @md5, last_update_utc = now() WHERE id = @sid AND state IN ('Pending', 'Retained') RETURNING 1;";
 
         /// <summary>
         /// Point the live value at its current snapshot. The value now has a file of its own, so it stops sharing
@@ -249,7 +258,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <c>@size</c>, <c>@sha</c>, <c>@md5</c>.
         /// </summary>
         internal const string SettleSnapshotReturning =
-            "UPDATE extents SET state = @state, size_bytes = @size, sha256 = @sha, md5 = @md5, last_update_utc = now() WHERE id = @sid AND state = 'Pending' RETURNING ";
+            "UPDATE extents SET state = @state, size_bytes = @size, sha256 = @sha, md5 = @md5, last_update_utc = now() WHERE id = @sid AND (state = 'Pending' OR (state = 'Retained' AND @state = 'Retained')) RETURNING ";
 
         /// <summary>
         /// Tombstone the live value at a key (a restore replacing it); the column list is appended by the caller.

@@ -77,6 +77,7 @@ namespace PepperX.Warden.Core.Database.Postgresql
             Containers = new PostgresqlFrontendContainerMethods(this);
             ContainerRespIndexes = new PostgresqlContainerRespIndexMethods(this);
             ProtectionPolicyPublications = new PostgresqlProtectionPolicyPublicationMethods(this);
+            Ownership = new PostgresqlOwnershipMethods(this);
         }
 
         /// <inheritdoc />

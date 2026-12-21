@@ -334,5 +334,17 @@ namespace PepperX.Core.DataTypes.Search
         /// <param name="token">Cancellation token.</param>
         /// <returns>Result.</returns>
         Task<CountResult> SearchSuggestionLengthAsync(DataTypeContext context, KeyRequest request, CancellationToken token = default);
+
+        /// <summary>
+        /// The container's catalog: every index as the <c>FT.CREATE</c> and <c>FT.ALTER</c> commands that made it, with its
+        /// aliases and synonym groups, and every dictionary. Not a Redis command: snapshots keep it so a clone gets the same
+        /// indexes (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN10).
+        /// </summary>
+        /// <remarks>Complexity: O(indexes + aliases + synonym terms + dictionary terms). Memory: from the container's state.
+        /// Durable: from the catalog in PostgreSQL, reloaded when its version changed.</remarks>
+        /// <param name="context">Execution context (container).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Catalog.</returns>
+        Task<PepperX.Core.Models.SearchCatalogExport> SearchCatalogExportAsync(DataTypeContext context, CancellationToken token = default);
     }
 }

@@ -8,6 +8,24 @@ import type {
   Backup,
   BackupRestoreResult,
   BackupStatistics,
+  CloneCreateRequest,
+  CloneRecord,
+  ContainerLineage,
+  ContainerSnapshotSpace,
+  ContainerSnapshotStatistics,
+  Snapshot,
+  SnapshotCreateRequest,
+  SnapshotListRequest,
+  SnapshotObjectListRequest,
+  SnapshotObjectRecord,
+  SnapshotRestoreRequest,
+  SnapshotRestoreResult,
+  SnapshotRollbackRequest,
+  SnapshotRollbackResult,
+  SnapshotSchedule,
+  SnapshotScheduleListRequest,
+  SnapshotSchedulePreview,
+  SnapshotScheduleRequest,
   ClusterSettings,
   Container,
   EnumerationQuery,
@@ -453,6 +471,8 @@ export function toObjectEvent(data: Record<string, any>): ObjectEvent {
     valueType: data.ValueType ?? null,
     command: data.Command ?? null,
     version: data.Version ?? null,
+    reason: data.Reason ?? null,
+    snapshotId: data.SnapshotId ?? null,
   };
 }
 
@@ -552,6 +572,20 @@ export function toStatistics(data: Record<string, any>): Statistics {
     backups: data.Backups ? toBackupStatistics(data.Backups) : null,
     keysByType: data.KeysByType ?? {},
     snapshots: data.Snapshots ? toSnapshotStatistics(data.Snapshots) : null,
+    containerSnapshots: data.ContainerSnapshots ? toContainerSnapshotStatistics(data.ContainerSnapshots) : null,
+  };
+}
+
+/** Map container snapshot statistics. */
+export function toContainerSnapshotStatistics(s: Record<string, any>): ContainerSnapshotStatistics {
+  return {
+    applicable: s.Applicable ?? true,
+    snapshotCount: s.SnapshotCount ?? 0,
+    readySnapshots: s.ReadySnapshots ?? 0,
+    exclusiveBytes: s.ExclusiveBytes ?? 0,
+    referencedExtents: s.ReferencedExtents ?? 0,
+    clonesCopying: s.ClonesCopying ?? 0,
+    enabledSchedules: s.EnabledSchedules ?? 0,
   };
 }
 
@@ -879,5 +913,261 @@ export function toWireQuery(query: EnumerationQuery = {}): Record<string, unknow
   if (query.tags && Object.keys(query.tags).length > 0) body.Tags = query.tags;
   if (query.containers?.length) body.Containers = query.containers;
   if (query.valueTypes?.length) body.ValueTypes = query.valueTypes;
+  return body;
+}
+
+// ---------------------------------------------------------------- snapshots
+
+/** Map a container snapshot. */
+export function toSnapshot(s: Record<string, any>): Snapshot {
+  return {
+    id: s.Id ?? '',
+    containerId: s.ContainerId ?? '',
+    containerName: s.ContainerName ?? '',
+    name: s.Name ?? '',
+    description: s.Description ?? null,
+    state: s.State ?? 'Capturing',
+    kind: s.Kind ?? 'Manual',
+    nodeId: s.NodeId ?? null,
+    asOfUtc: toOptionalDate(s.AsOfUtc),
+    completedUtc: toOptionalDate(s.CompletedUtc),
+    expiresUtc: toOptionalDate(s.ExpiresUtc),
+    objectCount: s.ObjectCount ?? 0,
+    versionCount: s.VersionCount ?? 0,
+    totalBytes: s.TotalBytes ?? 0,
+    exclusiveBytes: s.ExclusiveBytes ?? null,
+    exclusiveBytesUtc: toOptionalDate(s.ExclusiveBytesUtc),
+    scheduleId: s.ScheduleId ?? null,
+    captureStallMs: s.CaptureStallMs ?? 0,
+    error: s.Error ?? null,
+    createdUtc: toDate(s.CreatedUtc),
+    lastUpdateUtc: toDate(s.LastUpdateUtc),
+  };
+}
+
+/** Map the record of an object in a snapshot. */
+export function toSnapshotObjectRecord(r: Record<string, any>): SnapshotObjectRecord {
+  return {
+    containerId: r.ContainerId ?? '',
+    containerName: r.ContainerName ?? '',
+    key: readKey(r).key,
+    extentId: r.ExtentId ?? '',
+    valueType: r.ValueType ?? 'String',
+    sizeBytes: r.SizeBytes ?? 0,
+    sha256: r.Sha256 ?? '',
+    md5: r.Md5 ?? null,
+    etag: r.Etag ?? null,
+    contentType: r.ContentType ?? null,
+    labels: r.Labels ?? [],
+    tags: r.Tags ?? {},
+    createdUtc: toDate(r.CreatedUtc),
+    expiresUtc: toOptionalDate(r.ExpiresUtc),
+    version: r.Version ?? 0,
+    memberCount: r.MemberCount ?? 0,
+    versionId: r.VersionId ?? 'null',
+    state: r.State ?? 'Active',
+    isDeleteMarker: r.IsDeleteMarker ?? false,
+    noncurrentSinceUtc: toOptionalDate(r.NoncurrentSinceUtc),
+  };
+}
+
+/** Map a schedule preview. */
+export function toSnapshotSchedulePreview(r: Record<string, any>): SnapshotSchedulePreview {
+  return {
+    kept: r.Kept ?? 0,
+    deleted: r.Deleted ?? 0,
+    freedBytes: r.FreedBytes ?? 0,
+    snapshots: (r.Snapshots ?? []).map(toSnapshot),
+  };
+}
+
+/** Map a rollback result. */
+export function toSnapshotRollbackResult(r: Record<string, any>): SnapshotRollbackResult {
+  return {
+    containerName: r.ContainerName ?? '',
+    snapshotId: r.SnapshotId ?? '',
+    safetySnapshotId: r.SafetySnapshotId ?? null,
+    safetySnapshotName: r.SafetySnapshotName ?? null,
+    keysRestored: r.KeysRestored ?? 0,
+    keysDeleted: r.KeysDeleted ?? 0,
+    keysUnchanged: r.KeysUnchanged ?? 0,
+    expiredSkipped: r.ExpiredSkipped ?? 0,
+    failed: r.Failed ?? 0,
+    succeeded: r.Succeeded ?? (r.Failed ?? 0) === 0,
+    warnings: r.Warnings ?? [],
+    dryRun: r.DryRun ?? false,
+    changes:
+      r.Changes?.map((c: Record<string, any>) => ({
+        key: c.Key ?? null,
+        keyBase64: c.KeyBase64 ?? null,
+        change: c.Change,
+      })) ?? null,
+    changesTruncated: r.ChangesTruncated ?? false,
+    durationMs: r.DurationMs ?? 0,
+  };
+}
+
+/** Map a selective restore result. */
+export function toSnapshotRestoreResult(r: Record<string, any>): SnapshotRestoreResult {
+  return {
+    snapshotId: r.SnapshotId ?? '',
+    targetContainer: r.TargetContainer ?? '',
+    keysRestored: r.KeysRestored ?? 0,
+    bytesRestored: r.BytesRestored ?? 0,
+    notFound: r.NotFound ?? 0,
+    skipped: r.Skipped ?? 0,
+    expiredSkipped: r.ExpiredSkipped ?? 0,
+    failed: r.Failed ?? 0,
+    succeeded: r.Succeeded ?? (r.Failed ?? 0) === 0,
+    warnings: r.Warnings ?? [],
+    durationMs: r.DurationMs ?? 0,
+  };
+}
+
+/** Map a clone record. */
+export function toCloneRecord(c: Record<string, any>): CloneRecord {
+  return {
+    containerId: c.ContainerId ?? '',
+    containerName: c.ContainerName ?? '',
+    sourceContainerId: c.SourceContainerId ?? '',
+    sourceContainerName: c.SourceContainerName ?? '',
+    sourceSnapshotId: c.SourceSnapshotId ?? '',
+    sourceSnapshotName: c.SourceSnapshotName ?? '',
+    implicitSnapshot: c.ImplicitSnapshot ?? false,
+    keepSnapshot: c.KeepSnapshot ?? false,
+    state: c.State ?? 'Copying',
+    totalObjects: c.TotalObjects ?? 0,
+    copiedObjects: c.CopiedObjects ?? 0,
+    copiedBytes: c.CopiedBytes ?? 0,
+    failedObjects: c.FailedObjects ?? 0,
+    error: c.Error ?? null,
+    nodeId: c.NodeId ?? null,
+    createdUtc: toDate(c.CreatedUtc),
+    completedUtc: toOptionalDate(c.CompletedUtc),
+    lastUpdateUtc: toDate(c.LastUpdateUtc),
+    percentComplete: c.PercentComplete ?? 0,
+  };
+}
+
+/** Map a container's snapshot space. */
+export function toContainerSnapshotSpace(s: Record<string, any>): ContainerSnapshotSpace {
+  return {
+    containerName: s.ContainerName ?? '',
+    liveBytes: s.LiveBytes ?? 0,
+    snapshotExclusiveBytes: s.SnapshotExclusiveBytes ?? 0,
+    sharedBytes: s.SharedBytes ?? 0,
+    snapshotCount: s.SnapshotCount ?? 0,
+  };
+}
+
+/** Map a container's lineage. */
+export function toContainerLineage(l: Record<string, any>): ContainerLineage {
+  return {
+    containerName: l.ContainerName ?? '',
+    clonedFrom: l.ClonedFrom ? toCloneRecord(l.ClonedFrom) : null,
+    clones: (l.Clones ?? []).map(toCloneRecord),
+  };
+}
+
+/** Map a snapshot schedule. */
+export function toSnapshotSchedule(s: Record<string, any>): SnapshotSchedule {
+  return {
+    id: s.Id ?? '',
+    containerId: s.ContainerId ?? '',
+    containerName: s.ContainerName ?? '',
+    name: s.Name ?? '',
+    cron: s.Cron ?? '',
+    keepLast: s.KeepLast ?? null,
+    keepHourly: s.KeepHourly ?? null,
+    keepDaily: s.KeepDaily ?? null,
+    keepWeekly: s.KeepWeekly ?? null,
+    enabled: s.Enabled ?? true,
+    nextRunUtc: toOptionalDate(s.NextRunUtc),
+    lastRunUtc: toOptionalDate(s.LastRunUtc),
+    lastSnapshotId: s.LastSnapshotId ?? null,
+    lastError: s.LastError ?? null,
+    createdUtc: toDate(s.CreatedUtc),
+    lastUpdateUtc: toDate(s.LastUpdateUtc),
+  };
+}
+
+/** Wire form of a snapshot request; what is not set is left out. */
+export function snapshotCreateToWire(request: SnapshotCreateRequest = {}): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (request.name != null) body.Name = request.name;
+  if (request.description != null) body.Description = request.description;
+  if (request.retentionDays != null) body.RetentionDays = request.retentionDays;
+  if (request.expiresUtc != null) body.ExpiresUtc = toWireTime(request.expiresUtc);
+  return body;
+}
+
+/** WebSocket body of a snapshot listing. */
+export function snapshotListToWire(request: SnapshotListRequest = {}): Record<string, unknown> {
+  const body: Record<string, unknown> = { MaxResults: request.maxResults ?? 100 };
+  if (request.skip) body.Skip = request.skip;
+  if (request.continuationToken) body.ContinuationToken = request.continuationToken;
+  if (request.kind != null) body.Kind = request.kind;
+  return body;
+}
+
+/** WebSocket body of a snapshot object listing. */
+export function snapshotObjectListToWire(request: SnapshotObjectListRequest = {}): Record<string, unknown> {
+  const body: Record<string, unknown> = { MaxResults: request.maxResults ?? 100 };
+  if (request.skip) body.Skip = request.skip;
+  if (request.continuationToken) body.ContinuationToken = request.continuationToken;
+  if (request.prefix != null) body.Prefix = request.prefix;
+  if (request.includeVersions) body.IncludeVersions = true;
+  return body;
+}
+
+/**
+ * Query string of a snapshot, snapshot object, or schedule listing: `maxResults` always, then `skip` (when above 0),
+ * `continuationToken`, and the filters that are set, in that order.
+ */
+export function snapshotQueryToString(
+  request: SnapshotListRequest & SnapshotObjectListRequest & SnapshotScheduleListRequest = {},
+  containers?: string[],
+): string {
+  const parts = [`maxResults=${request.maxResults ?? 100}`];
+  if (request.skip) parts.push(`skip=${request.skip}`);
+  if (request.continuationToken) parts.push(`continuationToken=${encodeURIComponent(request.continuationToken)}`);
+  if (request.kind != null) parts.push(`kind=${encodeURIComponent(request.kind)}`);
+  if (request.prefix != null) parts.push(`prefix=${encodeURIComponent(request.prefix)}`);
+  if (request.includeVersions) parts.push('includeVersions=true');
+  if (containers?.length) parts.push(`containers=${encodeURIComponent(containers.join(','))}`);
+  return parts.join('&');
+}
+
+/** Wire form of a rollback request. */
+export function snapshotRollbackToWire(request: SnapshotRollbackRequest = {}): Record<string, unknown> {
+  const body: Record<string, unknown> = { PreserveCurrent: request.preserveCurrent ?? true };
+  if (request.safetySnapshotName != null) body.SafetySnapshotName = request.safetySnapshotName;
+  return body;
+}
+
+/** Wire form of a selective restore request. */
+export function snapshotRestoreToWire(request: SnapshotRestoreRequest = {}): Record<string, unknown> {
+  const body: Record<string, unknown> = { Overwrite: request.overwrite ?? true };
+  if (request.keys != null) body.Keys = request.keys;
+  if (request.keysBase64 != null) body.KeysBase64 = request.keysBase64;
+  if (request.prefix != null) body.Prefix = request.prefix;
+  if (request.all) body.All = true;
+  if (request.targetContainer != null) body.TargetContainer = request.targetContainer;
+  return body;
+}
+
+/** Wire form of a clone request. */
+export function cloneCreateToWire(request: CloneCreateRequest): Record<string, unknown> {
+  return { Name: request.name, KeepSnapshot: request.keepSnapshot ?? false, Wait: request.wait ?? false };
+}
+
+/** Wire form of a snapshot schedule. */
+export function snapshotScheduleToWire(request: SnapshotScheduleRequest): Record<string, unknown> {
+  const body: Record<string, unknown> = { Cron: request.cron, Enabled: request.enabled ?? true };
+  if (request.keepLast != null) body.KeepLast = request.keepLast;
+  if (request.keepHourly != null) body.KeepHourly = request.keepHourly;
+  if (request.keepDaily != null) body.KeepDaily = request.keepDaily;
+  if (request.keepWeekly != null) body.KeepWeekly = request.keepWeekly;
+  if (request.createOnly) body.CreateOnly = true;
   return body;
 }

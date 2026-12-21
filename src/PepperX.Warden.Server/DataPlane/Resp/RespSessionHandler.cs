@@ -76,6 +76,9 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private static readonly byte[] _NotInMulti = RespWire.Error("ERR Command not allowed inside a transaction through Warden");
         private static readonly byte[] _WrongPass = RespWire.Error("WRONGPASS invalid username-password pair or user is disabled.");
         private static readonly byte[] _NoContainer = RespWire.Error("NOPERM no container is selected on this connection; SELECT a database first");
+        private static readonly byte[] _SnapshotReadOnly = RespWire.Error("READONLY You can't write against a read only snapshot. Use PEPPERX.SNAPSHOT.SELECT NONE to return to live data.");
+        private static readonly byte[] _SnapshotNoScripts = RespWire.Error("ERR scripts are not available in a snapshot session");
+        private static readonly byte[] _SnapshotInMulti = RespWire.Error("ERR PEPPERX.SNAPSHOT.SELECT is not allowed in a transaction");
         private static readonly byte[] _HelloCommand = Encoding.ASCII.GetBytes("HELLO");
         private static readonly byte[] _SetNameOption = Encoding.ASCII.GetBytes("SETNAME");
         private static readonly byte[] _PubSubCommand = Encoding.ASCII.GetBytes("PUBSUB");
@@ -135,6 +138,9 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         private volatile bool _Draining = false;
         private RespChannelPrefix? _Prefix = null;
         private RespContainerTarget? _Target = null;
+
+        // The container whose snapshot the node connection reads (PEPPERX.SNAPSHOT.SELECT), or null outside a snapshot session.
+        private RespContainerTarget? _SnapshotTarget = null;
         private int _SelectedIndex = 0;
         private int _AuthzEpoch = 0;
         private int _PermitEpoch = 0;
@@ -429,6 +435,26 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 return true;
             }
 
+            if (_InMulti && _Prefix != null && RespAscii.Is(name, "pepperx.snapshot.select") && args.Count == 3)
+            {
+                _MultiDirty = true;
+                EnqueueLocal(_SnapshotInMulti);
+                return true;
+            }
+
+            if (_SnapshotTarget != null && (RespAscii.Is(name, "multi") || RespAscii.Is(name, "watch")))
+            {
+                // The node refuses them in a snapshot session too; answered here, Warden's view of MULTI does not run ahead.
+                EnqueueLocal(RespWire.Error("ERR " + RespAscii.Text(name).ToUpperInvariant() + " is not available in a snapshot session"));
+                return true;
+            }
+
+            if (_SnapshotTarget != null && RespCommandClassifier.IsScript(name))
+            {
+                EnqueueLocal(_SnapshotNoScripts);
+                return true;
+            }
+
             if (_InMulti && RefusedInMulti(args))
             {
                 _MultiDirty = true;
@@ -454,6 +480,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             {
                 if (RespAscii.Is(name, "select")) return await SelectIndexAsync(args, token).ConfigureAwait(false);
                 if (RespAscii.Is(name, "pepperx.select")) return await SelectNameAsync(args, token).ConfigureAwait(false);
+                if (RespAscii.Is(name, "pepperx.snapshot.select")) return await SelectSnapshotAsync(args, raw, token).ConfigureAwait(false);
                 if (RespAscii.Is(name, "publish") || RespAscii.Is(name, "spublish")) return await PublishAsync(args, raw, token).ConfigureAwait(false);
                 if (RespAscii.Is(name, "pubsub")) return await PubSubAsync(args, raw, token).ConfigureAwait(false);
                 if (!_IsSystemAdmin)
@@ -518,6 +545,21 @@ namespace PepperX.Warden.Server.DataPlane.Resp
                 }
 
                 resourceId = target.ResourceId;
+                RespContainerTarget? snapshot = _SnapshotTarget;
+                if (snapshot != null && scope.IsMapped && (scope.ResourceType == ResourceTypeEnum.Object || scope.ResourceType == ResourceTypeEnum.SearchIndex))
+                {
+                    // In a snapshot session (PEPPERX.SNAPSHOT.SELECT) reads come from the snapshot's container: Snapshot:Read
+                    // there. Writes are refused, as the node refuses them.
+                    if (scope.OperationType != OperationTypeEnum.Read)
+                    {
+                        await SettleAsync(token).ConfigureAwait(false);
+                        EnqueueLocal(_SnapshotReadOnly);
+                        return true;
+                    }
+
+                    scope = OperationScopeMap.RespSnapshotRead;
+                    resourceId = snapshot.ResourceId;
+                }
             }
 
             if (!await AuthorizeAsync(scope, resourceId, args[0], true, token).ConfigureAwait(false))
@@ -816,6 +858,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             _IsSystemAdmin = false;
             _Prefix = null;
             _Target = null;
+            _SnapshotTarget = null;
             _SelectedIndex = 0;
             _InMulti = false;
             _MultiDirty = false;
@@ -1042,10 +1085,94 @@ namespace PepperX.Warden.Server.DataPlane.Resp
         {
             WriteSelect(target.BackendName);
             string answer = await StateAsync(RespReplyActionEnum.State, 1, 0, token).ConfigureAwait(false);
+
+            // SELECT and PEPPERX.SELECT end a snapshot session on the node.
+            _SnapshotTarget = null;
+            _Permits.Clear();
             if (IsError(answer)) return true;
             if (answer != _Accepted) return Doubt("PEPPERX.SELECT", answer);
             SetTarget(target, index);
             return true;
+        }
+
+        private async ValueTask<bool> SelectSnapshotAsync(List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
+        {
+            // PEPPERX.SNAPSHOT.SELECT <container> <snapshot> | NONE (archive/SNAPSHOTS_AND_CLONES_PLAN.md S6, SN13).
+            OperationScope scope = OperationScopeMap.RespServerCommands["pepperx.snapshot.select"];
+            RespContainerTarget? target = null;
+            if (args.Count == 3)
+            {
+                RequestContext? context = _Context;
+                try
+                {
+                    if (context != null && context.TenantId != null) target = await _Owner.Resolver.FindSnapshotContainerAsync(context, RespAscii.Text(args[1]), token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception e)
+                {
+                    _Owner.Logging?.Warn(_Header + _ConnectionTag + " snapshot container resolution failed: " + e.Message);
+                }
+
+                if (target == null)
+                {
+                    DenyLocal(scope, args[0], "container not available", "NOPERM this principal cannot use that container");
+                    return true;
+                }
+
+                if (!await AuthorizeAsync(scope, target.ResourceId, args[0], false, token).ConfigureAwait(false))
+                {
+                    Denied(scope, args[0]);
+                    return true;
+                }
+
+                _BackendOut.Append("*3\r\n$23\r\nPEPPERX.SNAPSHOT.SELECT\r\n"u8);
+                _BackendOut.AppendBulk(target.BackendName);
+                _BackendOut.AppendBulk(args[2]);
+            }
+            else if (args.Count == 2)
+            {
+                // NONE (or a syntax error the node answers) names no container.
+                _BackendOut.Append(raw.Span);
+            }
+            else
+            {
+                EnqueueLocal(WrongArity("pepperx.snapshot.select"));
+                return true;
+            }
+
+            string answer = await StateAsync(RespReplyActionEnum.StateQuiet, 1, 0, token).ConfigureAwait(false);
+            if (IsError(answer))
+            {
+                // The node's message may name the backend container: the client sees its own name.
+                string text = answer.Substring(1);
+                if (target != null) text = HideBackend(text, target);
+                EnqueueLocal(RespWire.Error(text));
+                return true;
+            }
+
+            if (answer != _Accepted) return Doubt("PEPPERX.SNAPSHOT.SELECT", answer);
+            _SnapshotTarget = target;
+            _Permits.Clear();
+            EnqueueLocal(_Ok);
+            return true;
+        }
+
+        private static string HideBackend(string text, RespContainerTarget target)
+        {
+            // The answer Warden sees is cut at a length, which may cut a backend name too: the sentence holding it goes.
+            text = text.Replace(target.BackendName, target.FrontendName, StringComparison.Ordinal);
+            string name = target.BackendName;
+            for (int length = name.Length - 1; length >= 3; length--)
+            {
+                if (!text.EndsWith(name.Substring(0, length), StringComparison.Ordinal)) continue;
+                int sentence = text.LastIndexOf(". ", text.Length - length, StringComparison.Ordinal);
+                return sentence > 0 ? text.Substring(0, sentence + 1) : text.Substring(0, text.Length - length).TrimEnd();
+            }
+
+            return text;
         }
 
         private void WriteSelect(string backendName)

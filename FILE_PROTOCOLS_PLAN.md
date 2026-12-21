@@ -106,6 +106,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP22 | UX validation against the implementation | FP15, FP16 | M | Not started |
 | FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Not started |
 | FP24 | Architecture document and block diagrams | FP0 | M | Not started |
+| FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Not started |
 
 **Milestones.** M1: FP0, L1, L2, L3, FP1 to FP7, FP14 (NFSv4.1 on a node, Durable mode). M2: L4 to L7, FP8 (SMB on a
 node). M3: FP9, FP10 (Warden). M4: FP11 to FP13, FP15 to FP19. Each milestone ships alone behind its own enable flag,
@@ -1027,6 +1028,25 @@ Log:
 
 - (none yet)
 
+### FP25. Snapshots over NFS and SMB
+
+Status: Not started · Depends on: FP7, FP8, `archive/SNAPSHOTS_AND_CLONES_PLAN.md` SN4 · Size: M
+
+Moved from `archive/SNAPSHOTS_AND_CLONES_PLAN.md` SN15 on 2026-12-20. Snapshots themselves (capture, reading in place, clones,
+rollback) are built by that plan; this item exposes them to file clients.
+
+- [ ] FP25.1 Snapshots of filesystem containers capture inode, dirent, and chunk rows (chunks are extents, so
+      snapshot references apply).
+- [ ] FP25.2 NFS `.snapshot/{name}/` read-only directory (OpenNFS).
+- [ ] FP25.3 SMB Previous Versions (`FSCTL_SRV_ENUMERATE_SNAPSHOTS`, `@GMT-` tokens) (OpenCIFS; check library support first).
+- [ ] FP25.4 Tests with Linux and Windows clients.
+
+Acceptance: a Windows user restores a file from Previous Versions; a Linux user copies one out of `.snapshot`.
+
+Log:
+
+- (none yet)
+
 ## Rollout
 
 1. **M1**: NFS on nodes, off by default, documented as preview.
@@ -1053,9 +1073,9 @@ Log:
 ## Relationship to the other plans
 
 `archive/STORAGE_BACKEND_PLAN.md` stores chunk extents like any other extent, so filesystems inherit replication, erasure
-coding, and repair. `SNAPSHOTS_AND_CLONES_PLAN.md` snapshots a filesystem container as a set of inode, dirent, and chunk
-rows, and exposes snapshots as a read-only `.snapshot` directory over NFS and as Previous Versions over SMB; that item
-lives in the snapshots plan and depends on FP7 and FP8.
+coding, and repair. `archive/SNAPSHOTS_AND_CLONES_PLAN.md` snapshots a filesystem container as a set of inode, dirent, and chunk
+rows. ~~That item lives in the snapshots plan.~~ Exposing snapshots to file clients moved here as FP25 on 2026-12-20
+(it was the snapshots plan's SN15), because this plan builds the NFS and SMB frontends.
 
 ## Requirements compliance and divergences
 

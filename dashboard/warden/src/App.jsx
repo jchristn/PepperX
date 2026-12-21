@@ -40,6 +40,7 @@ import SettingsView from './warden/views/SettingsView.jsx';
 import SetupView from './warden/views/SetupView.jsx';
 import AnalyticsPage from './warden/views/dataPlane/AnalyticsPage.jsx';
 import BackupsPage from './warden/views/dataPlane/BackupsPage.jsx';
+import SnapshotsPage from './warden/views/dataPlane/SnapshotsPage.jsx';
 import CapacityPage from './warden/views/dataPlane/CapacityPage.jsx';
 import ClientsPage from './warden/views/dataPlane/ClientsPage.jsx';
 import { ClusterPage, StorageNodePage } from './warden/views/dataPlane/ClusterPages.jsx';
@@ -82,6 +83,7 @@ export const PAGES = {
   search: dataPlanePage(SearchView),
   query: dataPlanePage(QueryView),
   backups: BackupsPage,
+  snapshots: SnapshotsPage,
   connect: ConnectView,
   clients: ClientsPage,
   tenants: TenantsView,

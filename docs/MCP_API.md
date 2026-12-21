@@ -4,9 +4,9 @@ PepperX is an MCP server, so an LLM agent can store, search, and retrieve object
 data-type commands, as tool calls without anyone writing an integration. Built on
 [Voltaic](https://www.nuget.org/packages/Voltaic).
 
-This document describes PepperX 0.5.0, which is alpha software.
+This document describes PepperX 0.6.0, which is alpha software.
 
-Two transports, both serving the same 37 tools:
+Two transports, both serving the same 50 tools:
 
 | Transport | Default | Endpoint |
 |---|---|---|
@@ -23,6 +23,7 @@ Two transports, both serving the same 37 tools:
 - [Structured values](#structured-values)
 - [Commands and transactions](#commands-and-transactions)
 - [Backups](#backups)
+- [Snapshots](#snapshots-1)
 - [Versioning](#versioning)
 - [Memory mode](#memory-mode)
 - [Analytics](#analytics)
@@ -298,6 +299,24 @@ name, or a value with a control character, is a tool error with the message only
 | `pepperx_backup_delete` | `backupId` | Extents only this backup kept are reclaimed |
 | `pepperx_backup_restore` | `backupId` | `targetContainer`, `sourceContainer`, `clearTarget` |
 
+### Snapshots
+
+| Tool | Required | Notes |
+|---|---|---|
+| `pepperx_snapshot_create` | `container` | `name` (1 to 128 letters, digits, `.`, `_`, or `-`, unique in the container; default `snap-<time>`), `description`, `retentionDays`, `expiresUtc` (ISO 8601; not with `retentionDays`). Returns the ready snapshot |
+| `pepperx_snapshot_list` | | `container` (only that container's snapshots, including a deleted container's; omit for every container), `containers` (only these containers, at most 1000 names), `kind` (`Manual`, `Scheduled`, `Implicit`, `Safety`), `maxResults` (1 to 1000, default 100; outside that range is a tool error), `continuationToken`. Newest first |
+| `pepperx_snapshot_read` | `container`, `snapshot` | State, instant (`AsOfUtc`), object and version counts, expiry, and exclusive bytes |
+| `pepperx_snapshot_object_list` | `container`, `snapshot` | `prefix`, `includeVersions` (noncurrent versions and delete markers too; default `false`), `maxResults` (1 to 1000, default 100), `continuationToken`. Key order |
+| `pepperx_snapshot_object_read` | `container`, `snapshot` | `key` or `keyBase64` (one is needed), `versionId`, `offset` and `count` (structured values) |
+| `pepperx_snapshot_delete` | `container`, `snapshot` | Returns `{ Deleted: true }`. Payloads only this snapshot held are reclaimed |
+| `pepperx_snapshot_restore` | `container`, `snapshot` | What to restore: `keys` or `keysBase64` (together at most 1000), `prefix`, or `all: true`. `targetContainer` (created when missing; omit for the snapshot's own container), `overwrite` (default `true`). Returns the counts; check `Succeeded` |
+| `pepperx_snapshot_space` | `container` | `LiveBytes`, `SnapshotExclusiveBytes`, `SharedBytes`, `SnapshotCount` |
+| `pepperx_snapshot_schedule_list` | `container` | `maxResults` (1 to 1000, default 100; outside that range is a tool error), `continuationToken`. By name |
+| `pepperx_snapshot_schedule_read` | `container`, `schedule` | `schedule` is the schedule's name or `sch_` identifier |
+| `pepperx_clone_create` | `container`, `name` | `snapshot` (clone that snapshot; omit to clone the container as it is now), `keepSnapshot` (without `snapshot`: keep the implicit snapshot; default `false`), `wait` (return once the copy has finished; default `false`). Returns the clone record |
+| `pepperx_clone_read` | `container` | The clone record of a container made by a clone: `State` (`Copying`, `Ready`, `Failed`), progress, `Error`. A tool error (`NotFound`) for a container that is not a clone |
+| `pepperx_container_lineage` | `container` | `{ ContainerName, ClonedFrom, Clones }` |
+
 ### Memory mode
 
 | Tool | Required | Notes |
@@ -327,7 +346,7 @@ Objects carry `ExpiresUtc` in write results and metadata when they have an expir
 object is reported as not found by every tool at once, as on the other protocols. See
 [`REST_API.md`](REST_API.md#expiry) for the full expiry semantics.
 
-`tools/list` returns exactly these 37 tools. `ping` is an MCP protocol method, not a tool, and answers
+`tools/list` returns exactly these 50 tools. `ping` is an MCP protocol method, not a tool, and answers
 with an empty result (`{}`) on the handshake-era revisions; `2026-07-28` removed `ping`, so a stateless
 `ping` gets `-32601`. Tools are invoked only through `tools/call`; sending a tool name as the
 JSON-RPC method returns `-32601`.
@@ -484,6 +503,45 @@ backup holds and what restoring does.
   Registered, Containers, Warnings, DurationMs }`.
 
 A Memory-mode controller refuses every backup tool with a `NotSupportedInMode` error.
+
+---
+
+## Snapshots
+
+The snapshot tools take, list, read, and delete snapshots, read a snapshot's objects in place, and restore objects
+from one; the clone tools copy a snapshot or a container into a new container and read its progress and a container's
+lineage; and the space and schedule tools read what snapshots take and what takes them. They are the MCP form of the
+REST [snapshot routes](REST_API.md#snapshots-and-clones). `snapshot` is a snapshot's name or its `snp_` identifier,
+under the container it was taken of.
+
+Delete and restore are here because the backup tools have them (`pepperx_backup_delete`, `pepperx_backup_restore`).
+Rollback and the schedule changes (`PUT` and `DELETE .../snapshot-schedules/{s}`) have no backup equivalent and stay
+REST operations, so an agent cannot roll a container back or change what is kept through MCP.
+
+- `pepperx_snapshot_create` waits for the capture and returns the snapshot record: `Id`, `ContainerId`,
+  `ContainerName`, `Name`, `Description`, `State` (`Capturing`, `Ready`, `Failed`, `Deleting`), `Kind`,
+  `NodeId`, `AsOfUtc`, `CompletedUtc`, `ExpiresUtc`, `ObjectCount`, `VersionCount`, `TotalBytes`,
+  `ExclusiveBytes`, `ExclusiveBytesUtc`, `ScheduleId`, `CaptureStallMs`, `Error`, `CreatedUtc`, and
+  `LastUpdateUtc`. With neither `retentionDays` nor `expiresUtc` it is kept until deleted.
+- `pepperx_snapshot_object_list` returns a page of object records (`Key`, `SizeBytes`, `ValueType`, `Labels`,
+  `Tags`, `ExpiresUtc`, `Version`, `VersionId`, `State`, `IsDeleteMarker`, and the rest of the record the REST
+  listing returns). Objects whose expiry has passed are left out.
+- `pepperx_snapshot_object_read` returns, for a string, `{ Key, SnapshotId, SizeBytes, Sha256, ContentType,
+  ValueType, Version, VersionId, DataBase64 }`; a string larger than `Mcp.MaxInlineBytes` is a tool error (read
+  it over REST). A structured value comes back as its envelope, as for `pepperx_object_read`. A `versionId` that
+  names a delete marker is a tool error.
+
+- `pepperx_snapshot_restore` restores nothing unless told what: name `keys`, `keysBase64`, or `prefix`, or set
+  `all: true` to restore every object. It returns `{ SnapshotId, TargetContainer, KeysRestored, BytesRestored,
+  NotFound, Skipped, ExpiredSkipped, Failed, Succeeded, Warnings, DurationMs }`.
+- `pepperx_clone_create` returns the clone record (`ContainerName`, `SourceContainerName`, `SourceSnapshotId`,
+  `ImplicitSnapshot`, `State`, `TotalObjects`, `CopiedObjects`, `PercentComplete`, `Error`, ...). Without `wait` it
+  returns while `State` is `Copying`; poll `pepperx_clone_read` until it is `Ready` or `Failed`. With `wait`, a copy that
+  fails is a `CloneFailed` tool error. A `name` that exists is a `Conflict` tool error.
+
+An unknown snapshot fails with `SnapshotNotFound`, one that is not ready with `SnapshotNotReady`. Error messages are
+the REST ones without the REST route some of them end with. Snapshots work in Memory mode too; they are lost when the
+node restarts.
 
 ---
 
@@ -760,7 +818,10 @@ controller's empty answer rather than `-32041`. Naming only containers you canno
 [`containers`](ANALYTICS.md#restricting-to-a-set-of-containers) apply: `breakdown` needs `groupBy` of `protocol`,
 `container`, or `node` (its default, `operation`, is a `BadRequest` tool error). The controller-wide views (`gauges`,
 `live`, `catalog`) are for system administrators. `pepperx_backup_list` takes `container` and `containers` and shows
-only backups of containers you can read backups for, and the backup tools by ID check the backup's container.
+only backups of containers you can read backups for, and the backup tools by ID check the backup's container. The
+snapshot and clone tools follow the rules of their REST routes ([WARDEN.md](WARDEN.md#snapshots-and-clones)):
+`pepperx_clone_create` creates the new container in your tenant, and `pepperx_snapshot_restore` creates a
+`targetContainer` that does not exist there.
 
 **Unknown methods and tools are refused.** Warden forwards `initialize`, `ping`, `server/discover`, `tools/list`,
 `tools/call` for PepperX's tools, and the `notifications/initialized` and `notifications/cancelled` notifications.

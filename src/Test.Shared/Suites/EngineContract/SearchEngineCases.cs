@@ -1,6 +1,14 @@
 namespace Test.Shared.Suites.EngineContract
 {
+    using System;
     using System.Collections.Generic;
+    using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.Models;
+    using Touchstone.Core;
 
     /// <summary>
     /// T-ENG cases for <see cref="PepperX.Core.DataTypes.Search.ISearchEngine"/>, one per operation in interface order.
@@ -161,6 +169,34 @@ namespace Test.Shared.Suites.EngineContract
 
             c = Case(cases, 32, "SearchSuggestionLengthAsync", "FT.SUGLEN is refused (recorded deviation)");
             c.EnginePattern(NoSug, "FT.SUGLEN", P(c, "s"));
+
+            c = Case(cases, 33, "SearchCatalogExportAsync", "the catalog holds each index's FT.CREATE and FT.ALTER arguments, aliases, synonym groups, and the dictionaries");
+            c.TypedBody = CatalogExportAsync;
+        }
+
+        private static async Task CatalogExportAsync(IDataTypeEngine e, DataTypeContext c, CancellationToken t)
+        {
+            string p = "teng:fts33:";
+            await EngineScript.ExpectAsync(e, c, Ok, t, "FT.CREATE", p + "ix", "PREFIX", "1", p + "d:", "SCHEMA", "t", "TEXT").ConfigureAwait(false);
+            await EngineScript.ExpectAsync(e, c, Ok, t, "FT.ALTER", p + "ix", "SCHEMA", "ADD", "n", "NUMERIC").ConfigureAwait(false);
+            await EngineScript.ExpectAsync(e, c, Ok, t, "FT.ALIASADD", p + "al", p + "ix").ConfigureAwait(false);
+            await EngineScript.ExpectAsync(e, c, Ok, t, "FT.SYNUPDATE", p + "ix", "g1", "car", "auto").ConfigureAwait(false);
+            await EngineScript.ExpectAsync(e, c, ":2\r\n", t, "FT.DICTADD", p + "dict", "b", "a").ConfigureAwait(false);
+
+            SearchCatalogExport catalog = await e.SearchCatalogExportAsync(c, t).ConfigureAwait(false);
+            SearchCatalogIndex? index = catalog.Indexes.Find(i => i.Name == p + "ix");
+            Check.NotNull(index, "the index is exported");
+            Check.Equal("FT.CREATE", Encoding.UTF8.GetString(Convert.FromBase64String(index!.CreateArguments[0])), "FT.CREATE arguments, the command first");
+            Check.Equal(8, index.CreateArguments.Count, "every FT.CREATE argument");
+            Check.Equal(1, index.AlterArguments.Count, "one FT.ALTER");
+            Check.Equal("NUMERIC", Encoding.UTF8.GetString(Convert.FromBase64String(index.AlterArguments[0][index.AlterArguments[0].Count - 1])), "FT.ALTER arguments");
+            Check.Equal(p + "al", String.Join(",", index.Aliases), "the alias");
+            Check.Equal("car,auto", String.Join(",", index.SynonymGroups["g1"]), "the synonym group");
+            Check.Equal("a,b", String.Join(",", catalog.Dictionaries[p + "dict"]), "the dictionary, sorted");
+            await EngineScript.ExpectAsync(e, c, Ok, t, "FT.DROPINDEX", p + "ix").ConfigureAwait(false);
+            await EngineScript.ExpectAsync(e, c, ":2\r\n", t, "FT.DICTDEL", p + "dict", "a", "b").ConfigureAwait(false);
+            catalog = await e.SearchCatalogExportAsync(c, t).ConfigureAwait(false);
+            Check.True(catalog.Indexes.Find(i => i.Name == p + "ix") == null && !catalog.Dictionaries.ContainsKey(p + "dict"), "a dropped index and an emptied dictionary are gone");
         }
 
         private static EngineCase Case(List<EngineCase> cases, int n, string method, string check)

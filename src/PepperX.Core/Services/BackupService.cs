@@ -553,6 +553,69 @@ namespace PepperX.Core.Services
 
         #region Private-Methods
 
+        /// <summary>
+        /// Restore one record into a container: a delete marker, a string (sharing the kept file when the target is its own
+        /// container and key, otherwise copying it), or a structured value from its snapshot file. Snapshot rollback, selective
+        /// restore, and clones use the same paths (archive/SNAPSHOTS_AND_CLONES_PLAN.md). The caller skips expired records.
+        /// </summary>
+        /// <param name="obj">Record.</param>
+        /// <param name="target">Target container.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task RestoreRecordAsync(BackupObjectRecord obj, Container target, CancellationToken token)
+        {
+            IBackupMethods backups = Require();
+            if (obj.IsDeleteMarker) await RestoreMarkerAsync(obj, target, token).ConfigureAwait(false);
+            else if (obj.ValueType == ValueTypeEnum.String) await RestoreStringAsync(backups, obj, target, token).ConfigureAwait(false);
+            else await RestoreStructuredAsync(backups, obj, target, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Write the snapshot file of a structured value for a capture (the backup capture sink's own path).
+        /// </summary>
+        /// <param name="live">The value's live row.</param>
+        /// <param name="value">The value as the capture sees it.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The written file.</returns>
+        internal async Task<BackupSnapshotCapture> WriteCaptureSnapshotAsync(Extent live, ValueEnvelope value, CancellationToken token)
+        {
+            if (_Snapshots == null) throw new InvalidOperationException("Structured values cannot be snapshotted on this node.");
+            Container? container = await _Db.Containers.ReadByIdAsync(live.ContainerId, token).ConfigureAwait(false);
+            object? metadataObject = null;
+            if (live.HasMetadataObject && !String.IsNullOrEmpty(live.StorageLocation))
+            {
+                try
+                {
+                    ExtentHeader header = await _Storage.For(live).ReadHeaderAsync(live.StorageLocation, token).ConfigureAwait(false);
+                    metadataObject = header.Object;
+                }
+                catch (Exception)
+                {
+                    // The metadata object is best effort; the members are what matter.
+                }
+            }
+            return await _Snapshots.WriteSnapshotFileAsync(live, container?.Name ?? String.Empty, metadataObject, value, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Order records for replay: by version sequence when any is history (oldest first), otherwise as given.
+        /// </summary>
+        /// <param name="records">Records.</param>
+        /// <returns>Records in replay order.</returns>
+        internal static List<BackupObjectRecord> ReplayOrder(List<BackupObjectRecord> records)
+        {
+            if (!HasHistory(records)) return records;
+            List<BackupObjectRecord> ordered = new List<BackupObjectRecord>(records);
+            Dictionary<BackupObjectRecord, int> position = new Dictionary<BackupObjectRecord, int>(ReferenceEqualityComparer.Instance);
+            for (int i = 0; i < ordered.Count; i++) position[ordered[i]] = i;
+            ordered.Sort((a, b) =>
+            {
+                int bySequence = a.VersionSequence.CompareTo(b.VersionSequence);
+                return bySequence != 0 ? bySequence : position[a].CompareTo(position[b]);
+            });
+            return ordered;
+        }
+
         private IBackupMethods Require()
         {
             IBackupMethods? backups = _Db.Backups;
@@ -1180,24 +1243,9 @@ namespace PepperX.Core.Services
                 ContainerIds.Add(record.ContainerId);
             }
 
-            public async Task<BackupSnapshotCapture> WriteSnapshotAsync(Extent live, ValueEnvelope value, CancellationToken token)
+            public Task<BackupSnapshotCapture> WriteSnapshotAsync(Extent live, ValueEnvelope value, CancellationToken token)
             {
-                if (_Owner._Snapshots == null) throw new InvalidOperationException("Structured values cannot be snapshotted on this node.");
-                Container? container = await _Owner._Db.Containers.ReadByIdAsync(live.ContainerId, token).ConfigureAwait(false);
-                object? metadataObject = null;
-                if (live.HasMetadataObject && !String.IsNullOrEmpty(live.StorageLocation))
-                {
-                    try
-                    {
-                        ExtentHeader header = await _Owner._Storage.For(live).ReadHeaderAsync(live.StorageLocation, token).ConfigureAwait(false);
-                        metadataObject = header.Object;
-                    }
-                    catch (Exception)
-                    {
-                        // The metadata object is best effort; the members are what matter.
-                    }
-                }
-                return await _Owner._Snapshots.WriteSnapshotFileAsync(live, container?.Name ?? String.Empty, metadataObject, value, token).ConfigureAwait(false);
+                return _Owner.WriteCaptureSnapshotAsync(live, value, token);
             }
 
             public async Task OnProgressAsync(long planned, long processed, CancellationToken token)

@@ -12,6 +12,7 @@
 | [REDIS_PERFORMANCE_COMPARISON.md](REDIS_PERFORMANCE_COMPARISON.md) | PepperX in Memory mode benchmarked against Redis: the method, the results, and the gaps found and fixed |
 | [BACKUPS.md](BACKUPS.md) | Backups, restores, and extent references in Durable mode |
 | [VERSIONING.md](VERSIONING.md) | Object versioning: versions, delete markers, retention, and how each protocol sees them |
+| [SNAPSHOTS.md](SNAPSHOTS.md) | Container snapshots and clones: reading a snapshot in place, rollback, restore, clones, schedules, costs, and Memory mode |
 | [TELEMETRY.md](TELEMETRY.md) | Metrics, traces, logs, and the Grafana dashboards |
 | [ANALYTICS.md](ANALYTICS.md) | Built-in request, latency, and capacity analytics |
 | [WARDEN.md](WARDEN.md) | PepperX.Warden: authentication, tenants, and access control in front of the controllers |
@@ -19,7 +20,9 @@
 | **APIs** | |
 | [REST_API.md](REST_API.md) | The native REST surface; every capability is reachable here |
 | [S3_API.md](S3_API.md) | The S3-compatible surface |
+| [S3_COMPATIBILITY.md](S3_COMPATIBILITY.md) | Every S3 operation and how far PepperX supports it, the differences, and every extension beyond S3 (`x-pepperx-snapshot`, structured values, expiry metadata) |
 | [RESP_API.md](RESP_API.md) | Redis protocol (RESP2 and RESP3) |
+| [RESP_COMPATIBILITY.md](RESP_COMPATIBILITY.md) | Every Redis command family and how far PepperX supports it, what is not supported, and the `PEPPERX.*` commands beyond Redis |
 | [WEBSOCKETS_API.md](WEBSOCKETS_API.md) | Operations and change notifications over one WebSocket connection |
 | [MCP_API.md](MCP_API.md) | MCP tools for LLM agents, over HTTP and TCP |
 | [DATA_TYPES.md](DATA_TYPES.md) | Every data type, the JSON envelope, how each protocol reads and writes it |

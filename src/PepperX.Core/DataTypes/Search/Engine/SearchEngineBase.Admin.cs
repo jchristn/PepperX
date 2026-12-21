@@ -303,6 +303,35 @@ namespace PepperX.Core.DataTypes.Search.Engine
         }
 
         /// <inheritdoc/>
+        public async Task<PepperX.Core.Models.SearchCatalogExport> SearchCatalogExportAsync(DataTypeContext context, CancellationToken token = default)
+        {
+            if (context == null) throw new ArgumentNullException(nameof(context));
+            SearchContainerState state = await StateAsync(context, token).ConfigureAwait(false);
+            PepperX.Core.Models.SearchCatalogExport export = new PepperX.Core.Models.SearchCatalogExport();
+            lock (state.Sync)
+            {
+                foreach (string name in state.NamesLocked())
+                {
+                    SearchIndexHandle? handle = state.Get(name);
+                    if (handle == null) continue;
+                    PepperX.Core.Models.SearchCatalogIndex index = new PepperX.Core.Models.SearchCatalogIndex { Name = handle.Name };
+                    foreach (byte[] arg in handle.CreateArguments) index.CreateArguments.Add(Convert.ToBase64String(arg));
+                    foreach (List<byte[]> alter in handle.AlterArguments)
+                    {
+                        List<string> encoded = new List<string>(alter.Count);
+                        foreach (byte[] arg in alter) encoded.Add(Convert.ToBase64String(arg));
+                        index.AlterArguments.Add(encoded);
+                    }
+                    index.Aliases.AddRange(handle.Aliases);
+                    foreach (KeyValuePair<string, List<string>> group in handle.Synonyms.Groups()) index.SynonymGroups[group.Key] = group.Value;
+                    export.Indexes.Add(index);
+                }
+                export.Dictionaries = state.DictionariesLocked();
+            }
+            return export;
+        }
+
+        /// <inheritdoc/>
         public Task<SearchConfigResult> SearchConfigGetAsync(DataTypeContext context, SearchConfigRequest request, CancellationToken token = default)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));

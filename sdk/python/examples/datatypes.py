@@ -17,11 +17,13 @@ from pepperx import (
     AsyncPepperXWebsocketClient,
     BackupCreateRequest,
     BackupRestoreRequest,
+    CloneCreateRequest,
     CommandRequest,
     HashValue,
     PepperXClient,
     PepperXError,
     ServerMode,
+    SnapshotCreateRequest,
     SortedSetValue,
     TransactionRequest,
     TransactionWatch,
@@ -131,6 +133,26 @@ def walkthrough(client: PepperXClient, container: str, mode: ServerMode) -> None
     finally:
         client.delete_container(target, force=True)
         client.delete_backup(backup.id)
+
+    step("Snapshots and clones")
+    snapshot = client.create_snapshot(container, SnapshotCreateRequest(name="walkthrough"))
+    detail(f"snapshot {snapshot.id}: {snapshot.object_count} objects as of {snapshot.as_of_utc}, no payload copied")
+    client.sorted_set_add(container, "leaderboard", {"latecomer": 99})
+    held = client.read_snapshot_object_metadata(container, "walkthrough", "leaderboard")
+    if held is not None:
+        detail(f"the snapshot still holds leaderboard version {held.version}")
+    clone = container + "c"
+    try:
+        client.clone_snapshot(container, "walkthrough", CloneCreateRequest(name=clone))
+        made = client.wait_for_clone(clone, poll_seconds=0.5, timeout_seconds=300)
+        detail(f"cloned into '{clone}': {made.copied_objects} objects, {getattr(made.state, 'value', made.state)}")
+        rolled = client.rollback_snapshot(container, "walkthrough")
+        detail(f"rolled back: {rolled.keys_restored} restored, safety snapshot {rolled.safety_snapshot_name}")
+        if rolled.safety_snapshot_id:
+            client.delete_snapshot_by_id(rolled.safety_snapshot_id)
+    finally:
+        client.delete_container(clone, force=True)
+        client.delete_snapshot(container, "walkthrough")
 
 
 def binary_keys(client: PepperXClient, container: str) -> None:

@@ -177,7 +177,7 @@ namespace PepperX.Server.Api.Resp
 
         private static readonly HashSet<string> _ImmediateInMulti = new HashSet<string>(StringComparer.Ordinal)
         {
-            "exec", "discard", "multi", "watch", "quit", "reset", "pepperx.scriptcontext", "pepperx.scriptdenials"
+            "exec", "discard", "multi", "watch", "quit", "reset", "pepperx.scriptcontext", "pepperx.scriptdenials", "pepperx.snapshot.select"
         };
 
         private static readonly HashSet<string> _ScriptCommandNames = new HashSet<string>(StringComparer.Ordinal)
@@ -273,6 +273,12 @@ namespace PepperX.Server.Api.Resp
         /// Knows which settings <c>CONFIG SET</c> must leave alone, because they have one value for the whole cluster. Null: none.
         /// </summary>
         public SettingsUpdateService? SettingsUpdates { get; set; } = null;
+
+        /// <summary>
+        /// The snapshot service for <c>PEPPERX.SNAPSHOT.SELECT</c> (archive/SNAPSHOTS_AND_CLONES_PLAN.md S6), or null where
+        /// snapshots are not available.
+        /// </summary>
+        public SnapshotService? Snapshots { get; set; } = null;
 
         /// <summary>
         /// Attach analytics (M25.3): every command of the table gets its operation id, and connections record into
@@ -766,6 +772,10 @@ namespace PepperX.Server.Api.Resp
             {
                 switch (target.Name)
                 {
+                    case "multi" when state.Snapshot != null:
+                    case "watch" when state.Snapshot != null:
+                        reply = CommandReply.Error("ERR " + target.Name.ToUpperInvariant() + " is not available in a snapshot session");
+                        break;
                     case "multi":
                         reply = Multi(state);
                         break;
@@ -882,6 +892,15 @@ namespace PepperX.Server.Api.Resp
         private async ValueTask<CommandReply> RunDataTypeAsync(RespCommandSpec spec, IReadOnlyList<byte[]> args, RespConnectionState state, bool inExec, CancellationToken token)
         {
             DataTypeCommand command = Parse(spec, args);
+            if (state.Snapshot != null)
+            {
+                // PEPPERX.SNAPSHOT.SELECT (S6): reads come from the snapshot and writes answer READONLY.
+                if (command is ScriptCommand) return CommandReply.Error("ERR scripts are not available in a snapshot session");
+                DataTypeContext view = new DataTypeContext(new DataTypeContainer("snapshot-view", "snapshot-view"));
+                view.Source = CommandSourceEnum.Resp;
+                view.ReplyProtocol = state.Resp3 ? ReplyProtocolEnum.Resp3 : ReplyProtocolEnum.Resp2;
+                return await state.Snapshot.ExecuteAsync(command, view, token).ConfigureAwait(false);
+            }
             DataTypeContext context = await ContextAsync(state, token).ConfigureAwait(false);
             context.CanBlock = !inExec;
             if (command is ScriptCommand) return await RunScriptAsync(command, context, state, token).ConfigureAwait(false);
@@ -1467,6 +1486,7 @@ namespace PepperX.Server.Api.Resp
         {
             try { state.Closing.Cancel(); } catch (ObjectDisposedException) { }
             _PubSub.UnsubscribeAll(state);
+            state.LeaveSnapshot();
             state.Outbound?.Close();
             state.ScriptReplies?.Release();
         }

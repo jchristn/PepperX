@@ -29,7 +29,18 @@ export type ApiError =
   | 'MethodNotAllowed'
   | 'PreconditionFailed'
   | 'StorageUnavailable'
-  | 'PolicyUnsatisfiable';
+  | 'PolicyUnsatisfiable'
+  | 'SnapshotNotFound'
+  | 'SnapshotNotReady'
+  | 'SnapshotLimitReached'
+  | 'SnapshotsDisabled'
+  | 'CloneInProgress'
+  /** A clone with `wait` ended `Failed` (409); thrown as `CloneFailedError`, whose `clone` holds the record. */
+  | 'CloneFailed'
+  /** Writers did not pause within `Snapshots.MaxCaptureStallMs` (503, with `Retry-After`); retry. */
+  | 'CaptureTimeout'
+  /** An older node in the cluster refuses the operation (409); upgrade every node first. */
+  | 'ClusterUpgradeRequired';
 
 /** The node's mode: `Durable` (PostgreSQL and extent files) or `Memory` (in memory, not persisted). */
 export type ServerMode = 'Durable' | 'Memory';
@@ -609,6 +620,26 @@ export interface Statistics {
   keysByType: Record<string, number>;
   /** Structured-value snapshot counters; `applicable` is false in Memory mode. Null before v0.2.0. */
   snapshots: SnapshotStatistics | null;
+  /** Container snapshot and clone counters; `applicable` is false when snapshots are turned off. Null before v0.6.0. */
+  containerSnapshots: ContainerSnapshotStatistics | null;
+}
+
+/** Container snapshot and clone counters. */
+export interface ContainerSnapshotStatistics {
+  /** False when snapshots are turned off (`Snapshots.Enabled` false). Snapshots work in Durable and Memory modes. */
+  applicable: boolean;
+  /** Snapshots on the node. */
+  snapshotCount: number;
+  /** Snapshots that are ready. */
+  readySnapshots: number;
+  /** Bytes only snapshots hold. */
+  exclusiveBytes: number;
+  /** Extents snapshots reference. */
+  referencedExtents: number;
+  /** Clones still copying. */
+  clonesCopying: number;
+  /** Enabled snapshot schedules. */
+  enabledSchedules: number;
 }
 
 /** Structured-value snapshot counters. Durable mode only; a Memory node reports `applicable` false. */
@@ -921,14 +952,33 @@ export interface ObjectExpiryResult {
   expiresUtc: Date | null;
 }
 
-/** Kind of change an {@link ObjectEvent} describes. */
+/**
+ * Kind of change an {@link ObjectEvent} describes. The snapshot and clone events carry `snapshotId`, and `reason`
+ * holds the snapshot's name; on a clone event the container fields name the clone (the new container).
+ *
+ * - `SnapshotCreated`: A snapshot became ready; `sizeBytes` is its total bytes.
+ * - `SnapshotDeleted`: A snapshot was deleted.
+ * - `SnapshotRolledBack`: The container was rolled back to a snapshot.
+ * - `CloneCreated`: A clone was created and started copying.
+ * - `CloneReady`: A clone finished copying; `sizeBytes` is the bytes copied.
+ * - `CloneFailed`: A clone's copy failed, leaving a partial container to delete; `sizeBytes` is the bytes copied.
+ *
+ * An event type this SDK does not know arrives as its string, never dropped.
+ */
 export type ObjectEventType =
   | 'Written'
   | 'MetadataUpdated'
   | 'Deleted'
   | 'ExpiryChanged'
   | 'Expired'
-  | 'Modified';
+  | 'Modified'
+  | 'SnapshotCreated'
+  | 'SnapshotDeleted'
+  | 'SnapshotRolledBack'
+  | 'CloneCreated'
+  | 'CloneReady'
+  | 'CloneFailed'
+  | (string & {});
 
 /** A change to an object, delivered to WebSocket subscribers. */
 export interface ObjectEvent {
@@ -960,6 +1010,13 @@ export interface ObjectEvent {
   command: string | null;
   /** Value version after the change, when reported. */
   version: number | null;
+  /** Extra detail, or null: `Evicted` for a Memory-mode eviction, or the snapshot's name on a snapshot or clone event. */
+  reason: string | null;
+  /**
+   * The snapshot identifier (`snp_...`) on a snapshot or clone event, otherwise null. On a clone event it is the
+   * snapshot copied. `key` also holds it, for older clients.
+   */
+  snapshotId: string | null;
 }
 
 /** Selects which events a subscription receives. Every field is optional; omitted fields match all. */
@@ -1344,4 +1401,436 @@ export interface SettingsUpdateRequest extends AnalyticsSettingsUpdate {
   distributedScrubIntervalHours?: number;
   /** Bytes per second that the in-process storage node reads for that check, 1048576 to 10737418240. */
   distributedScrubBytesPerSecond?: number;
+}
+
+// ---------------------------------------------------------------- snapshots
+
+/**
+ * State of a container snapshot.
+ *
+ * - `Capturing`: The instant is being fixed.
+ * - `Ready`: It can be read, rolled back to, restored from, and cloned.
+ * - `Failed`: The capture failed; `error` says why.
+ * - `Deleting`: It is being deleted.
+ */
+export type SnapshotState = 'Capturing' | 'Ready' | 'Failed' | 'Deleting';
+
+/**
+ * Why a snapshot was taken.
+ *
+ * - `Manual`: A client asked for it.
+ * - `Scheduled`: A snapshot schedule took it.
+ * - `Implicit`: A clone from live data took it to fix the instant.
+ * - `Safety`: A rollback took it first, so the rollback can be undone.
+ */
+export type SnapshotKind = 'Manual' | 'Scheduled' | 'Implicit' | 'Safety';
+
+/**
+ * State of a clone.
+ *
+ * - `Copying`: Objects are still being copied into the new container.
+ * - `Ready`: The copy finished.
+ * - `Failed`: The copy failed; `error` says why.
+ */
+export type CloneState = 'Copying' | 'Ready' | 'Failed';
+
+/** A read-only view of a container at one instant. */
+export interface Snapshot {
+  /** Snapshot identifier (`snp_...`). */
+  id: string;
+  /** Identifier of the container it was taken of. */
+  containerId: string;
+  /** Name the container had. */
+  containerName: string;
+  /** Name, unique within the container. */
+  name: string;
+  /** Description, or null. */
+  description: string | null;
+  /** State. */
+  state: SnapshotState;
+  /** Why it was taken. */
+  kind: SnapshotKind;
+  /** Node that took it, or null. */
+  nodeId: string | null;
+  /** The instant it shows, or null while capturing. */
+  asOfUtc: Date | null;
+  /** When the capture finished, or null. */
+  completedUtc: Date | null;
+  /** When it expires and is deleted, or null to keep it. */
+  expiresUtc: Date | null;
+  /** Current objects it holds. */
+  objectCount: number;
+  /** Noncurrent versions and delete markers it holds. */
+  versionCount: number;
+  /** Bytes it holds. */
+  totalBytes: number;
+  /** Bytes deleting it would free, or null before it is first computed. */
+  exclusiveBytes: number | null;
+  /** When `exclusiveBytes` was computed, or null. */
+  exclusiveBytesUtc: Date | null;
+  /** Schedule that took it, or null. */
+  scheduleId: string | null;
+  /** Milliseconds writers waited while the instant was fixed. */
+  captureStallMs: number;
+  /** Failure text, or null. */
+  error: string | null;
+  /** Creation time. */
+  createdUtc: Date;
+  /** Last update time. */
+  lastUpdateUtc: Date;
+}
+
+/** The record of an object as a snapshot holds it (no payload). */
+export interface SnapshotObjectRecord {
+  /** Identifier of the container. */
+  containerId: string;
+  /** Name of the container. */
+  containerName: string;
+  /** Object key, or null when it is not valid UTF-8. */
+  key: string | null;
+  /** Extent the snapshot references. */
+  extentId: string;
+  /** Value type. */
+  valueType: string;
+  /** Size in bytes. */
+  sizeBytes: number;
+  /** Lowercase hex SHA-256. */
+  sha256: string;
+  /** Lowercase hex MD5, or null. */
+  md5: string | null;
+  /** ETag, or null. */
+  etag: string | null;
+  /** Content type, or null. */
+  contentType: string | null;
+  /** Labels. */
+  labels: string[];
+  /** Tags. */
+  tags: Record<string, string>;
+  /** When the object was written. */
+  createdUtc: Date;
+  /** Absolute expiry, or null. */
+  expiresUtc: Date | null;
+  /** Value version. */
+  version: number;
+  /** Members of a structured value. */
+  memberCount: number;
+  /** Version ID, or `"null"`. */
+  versionId: string;
+  /** `Active`, `Noncurrent`, or `DeleteMarker`. */
+  state: string;
+  /** Whether it is a delete marker. */
+  isDeleteMarker: boolean;
+  /** When it became noncurrent, or null. */
+  noncurrentSinceUtc: Date | null;
+}
+
+/** A key that a rollback would change. */
+export interface SnapshotRollbackChange {
+  /** Object key, or null when it is not valid UTF-8. */
+  key: string | null;
+  /** The key's bytes in base64 when it is not valid UTF-8, or null. */
+  keyBase64: string | null;
+  /**
+   * `Restore`: the snapshot's value is written over the live one, or a missing key comes back. `Delete`: the snapshot
+   * does not hold the key.
+   */
+  change: 'Restore' | 'Delete';
+}
+
+/** What a schedule's next run would keep and delete. */
+export interface SnapshotSchedulePreview {
+  /** Snapshots of the schedule that would be left, the one the run takes included. */
+  kept: number;
+  /** Snapshots the keep rules would delete. */
+  deleted: number;
+  /** The least that deleting them frees, by the last measurement. */
+  freedBytes: number;
+  /** The snapshots that would be deleted, newest first. */
+  snapshots: Snapshot[];
+}
+
+/** The outcome of a rollback. */
+export interface SnapshotRollbackResult {
+  /** Container rolled back. */
+  containerName: string;
+  /** Snapshot rolled back to. */
+  snapshotId: string;
+  /** Safety snapshot taken first, or null. */
+  safetySnapshotId: string | null;
+  /** Name of the safety snapshot, or null. */
+  safetySnapshotName: string | null;
+  /** Keys given the snapshot's value. */
+  keysRestored: number;
+  /** Keys deleted because the snapshot did not hold them. */
+  keysDeleted: number;
+  /** Keys left alone because they had not changed. */
+  keysUnchanged: number;
+  /** Keys skipped because their expiry had passed. */
+  expiredSkipped: number;
+  /** Keys that failed. */
+  failed: number;
+  /**
+   * True when every key was handled (`failed` is 0). A 200 response does not mean every key succeeded; check
+   * `succeeded` or `failed`.
+   */
+  succeeded: boolean;
+  /** Up to 100 warnings. */
+  warnings: string[];
+  /** True when nothing was changed: the counts are what a rollback at that moment would have done. */
+  dryRun: boolean;
+  /** For a dry run, up to 1000 of the keys a rollback would change; null otherwise. */
+  changes: SnapshotRollbackChange[] | null;
+  /** Whether a dry run found more changes than `changes` holds. */
+  changesTruncated: boolean;
+  /** Duration in milliseconds. */
+  durationMs: number;
+}
+
+/** The outcome of a selective restore. */
+export interface SnapshotRestoreResult {
+  /** Snapshot restored from. */
+  snapshotId: string;
+  /** Container restored into. */
+  targetContainer: string;
+  /** Keys restored. */
+  keysRestored: number;
+  /** Bytes restored. */
+  bytesRestored: number;
+  /** Keys named that the snapshot did not hold. */
+  notFound: number;
+  /** Keys skipped because they existed and `overwrite` was false. */
+  skipped: number;
+  /** Keys skipped because their expiry had passed. */
+  expiredSkipped: number;
+  /** Keys that failed. */
+  failed: number;
+  /**
+   * True when every key was handled (`failed` is 0). A 200 response does not mean every key succeeded; check
+   * `succeeded` or `failed`.
+   */
+  succeeded: boolean;
+  /** Up to 100 warnings. */
+  warnings: string[];
+  /** Duration in milliseconds. */
+  durationMs: number;
+}
+
+/** A container made by a clone: its source and copy progress. */
+export interface CloneRecord {
+  /** Identifier of the clone container. */
+  containerId: string;
+  /** Name of the clone container. */
+  containerName: string;
+  /** Identifier of the source container. */
+  sourceContainerId: string;
+  /** Name of the source container. */
+  sourceContainerName: string;
+  /** Snapshot copied from. */
+  sourceSnapshotId: string;
+  /** Name of the snapshot copied from. */
+  sourceSnapshotName: string;
+  /** Whether the snapshot was taken by the clone (a clone from live data). */
+  implicitSnapshot: boolean;
+  /** Whether that snapshot is kept when the copy finishes. */
+  keepSnapshot: boolean;
+  /** State. */
+  state: CloneState;
+  /** Objects to copy. */
+  totalObjects: number;
+  /** Objects copied. */
+  copiedObjects: number;
+  /** Bytes copied. */
+  copiedBytes: number;
+  /** Objects that failed. */
+  failedObjects: number;
+  /** Failure text, or null. */
+  error: string | null;
+  /** Node that copies, or null. */
+  nodeId: string | null;
+  /** Creation time. */
+  createdUtc: Date;
+  /** When the copy finished, or null. */
+  completedUtc: Date | null;
+  /** Last update time. */
+  lastUpdateUtc: Date;
+  /**
+   * Share of the copy done, 0 to 100, as the server computes it: 100 once `Ready`, otherwise copied plus failed
+   * objects over `totalObjects` (0 while the total is not known), rounded to one decimal.
+   */
+  percentComplete: number;
+}
+
+/** How a container's space divides between live data and its snapshots. */
+export interface ContainerSnapshotSpace {
+  /** Container name. */
+  containerName: string;
+  /** Bytes of live data. */
+  liveBytes: number;
+  /** Bytes only its snapshots hold; deleting every snapshot frees them. */
+  snapshotExclusiveBytes: number;
+  /** Bytes its snapshots share with live data. */
+  sharedBytes: number;
+  /** Snapshots of the container. */
+  snapshotCount: number;
+}
+
+/** What a container was cloned from, and the clones made from it. */
+export interface ContainerLineage {
+  /** Container name. */
+  containerName: string;
+  /** Where it was cloned from, or null when it is not a clone. */
+  clonedFrom: CloneRecord | null;
+  /** Clones made from it, newest first (at most 1000). */
+  clones: CloneRecord[];
+}
+
+/** A schedule that takes snapshots of a container and keeps some of them. */
+export interface SnapshotSchedule {
+  /** Schedule identifier (`sch_...`). */
+  id: string;
+  /** Identifier of the container. */
+  containerId: string;
+  /** Name of the container. */
+  containerName: string;
+  /** Name, unique within the container. */
+  name: string;
+  /** Five UTC cron fields, or `@hourly`, `@daily`, `@weekly`, `@monthly`. */
+  cron: string;
+  /** Keep the newest N, or null. */
+  keepLast: number | null;
+  /** Keep the newest of each of the last N hours, or null. */
+  keepHourly: number | null;
+  /** Keep the newest of each of the last N days, or null. */
+  keepDaily: number | null;
+  /** Keep the newest of each of the last N ISO weeks, or null. */
+  keepWeekly: number | null;
+  /** Whether it runs. */
+  enabled: boolean;
+  /** Next run, or null. */
+  nextRunUtc: Date | null;
+  /** Last run, or null. */
+  lastRunUtc: Date | null;
+  /** Snapshot the last run took, or null. */
+  lastSnapshotId: string | null;
+  /** Error of the last run, or null. */
+  lastError: string | null;
+  /** Creation time. */
+  createdUtc: Date;
+  /** Last update time. */
+  lastUpdateUtc: Date;
+}
+
+/** A snapshot request. Every field is optional. */
+export interface SnapshotCreateRequest {
+  /** Name: 1 to 128 letters, digits, `.`, `_`, `-`. Default `snap-<time>`. */
+  name?: string;
+  /** Description. */
+  description?: string;
+  /** Days to keep it. Give this or `expiresUtc`, not both. */
+  retentionDays?: number;
+  /** When it expires. */
+  expiresUtc?: Date | string;
+}
+
+/** Paging and filters for listing snapshots. */
+export interface SnapshotListRequest {
+  /** Maximum results, 1 to 1000. Default 100. */
+  maxResults?: number;
+  /** Records to skip. */
+  skip?: number;
+  /** Token from the previous page. */
+  continuationToken?: string | null;
+  /** Only this kind. */
+  kind?: SnapshotKind;
+}
+
+/** Paging and filters for listing a snapshot's objects. */
+export interface SnapshotObjectListRequest {
+  /** Maximum results, 1 to 1000. Default 100. */
+  maxResults?: number;
+  /** Records to skip. */
+  skip?: number;
+  /** Token from the previous page. */
+  continuationToken?: string | null;
+  /** Only keys with this prefix. */
+  prefix?: string;
+  /** List noncurrent versions and delete markers too. */
+  includeVersions?: boolean;
+}
+
+/** Paging for listing snapshot schedules. */
+export interface SnapshotScheduleListRequest {
+  /** Maximum results, 1 to 1000. Default 100. */
+  maxResults?: number;
+  /** Records to skip. */
+  skip?: number;
+  /** Token from the previous page. */
+  continuationToken?: string | null;
+}
+
+/** Options for rolling a container back to a snapshot. */
+export interface SnapshotRollbackRequest {
+  /** Take a safety snapshot of the container first. Default true. */
+  preserveCurrent?: boolean;
+  /** Name of the safety snapshot. */
+  safetySnapshotName?: string;
+}
+
+/**
+ * What to restore from a snapshot: `keys` (at most 1000), `keysBase64`, or `prefix`, or `all: true` for every object.
+ * The server refuses (400) a request that names none of them; to make the container match the snapshot, roll back
+ * instead.
+ */
+export interface SnapshotRestoreRequest {
+  /** Keys to restore. */
+  keys?: string[];
+  /** Keys to restore, as standard base64 (for keys that are not text). */
+  keysBase64?: string[];
+  /** Restore the keys with this prefix. */
+  prefix?: string;
+  /**
+   * Restore every current object of the snapshot. Needed when none of `keys`, `keysBase64`, and `prefix` is set.
+   * Unlike a rollback it takes no safety snapshot and deletes nothing. Default false.
+   */
+  all?: boolean;
+  /** Restore into this container (created when missing) instead of the snapshot's. */
+  targetContainer?: string;
+  /** Overwrite keys that exist. Default true. */
+  overwrite?: boolean;
+}
+
+/** How `PepperXClient.waitForClone` polls. */
+export interface WaitForCloneOptions {
+  /** Milliseconds between reads. Default 1000. */
+  pollMs?: number;
+  /** Milliseconds to wait before throwing `CloneWaitTimeoutError`. Default 1800000 (30 minutes); `Infinity` for no limit. */
+  timeoutMs?: number;
+}
+
+/** A clone request. */
+export interface CloneCreateRequest {
+  /** Name of the new container. Required. */
+  name: string;
+  /** For a clone from live data: keep the implicit snapshot when the copy finishes. Default false. */
+  keepSnapshot?: boolean;
+  /** Wait until the copy finishes. Default false. */
+  wait?: boolean;
+}
+
+/** A snapshot schedule. */
+export interface SnapshotScheduleRequest {
+  /** Five UTC cron fields, or `@hourly`, `@daily`, `@weekly`, `@monthly`. Required. */
+  cron: string;
+  /** Keep the newest N. */
+  keepLast?: number;
+  /** Keep the newest of each of the last N hours. */
+  keepHourly?: number;
+  /** Keep the newest of each of the last N days. */
+  keepDaily?: number;
+  /** Keep the newest of each of the last N ISO weeks. */
+  keepWeekly?: number;
+  /** Whether it runs. Default true. */
+  enabled?: boolean;
+  /** Refuse (409) when a schedule of this name exists, instead of replacing it. Default false. */
+  createOnly?: boolean;
 }

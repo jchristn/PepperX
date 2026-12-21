@@ -34,6 +34,7 @@ namespace PepperX.Core.Services
         private readonly ClusterSettings _Cluster;
         private readonly ServerModeEnum _Mode;
         private readonly MemoryStore? _MemoryStore;
+        private readonly bool _SnapshotsEnabled;
 
         #endregion
 
@@ -53,6 +54,7 @@ namespace PepperX.Core.Services
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
             _Cluster = settings.Cluster;
             _Mode = settings.GetMode();
+            _SnapshotsEnabled = settings.Snapshots.Enabled;
         }
 
         /// <summary>
@@ -130,6 +132,7 @@ namespace PepperX.Core.Services
             {
                 response.Backups = BackupStatisticsResponse.FromSummary(null);
             }
+            response.ContainerSnapshots = ContainerSnapshotStatisticsResponse.FromSummary(_Db.Snapshots != null && _SnapshotsEnabled ? await _Db.Snapshots.ReadSummaryAsync(token).ConfigureAwait(false) : null);
             return response;
         }
 

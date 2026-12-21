@@ -76,6 +76,7 @@ namespace PepperX.Warden.Core.Database.SqlServer
             Containers = new SqlServerFrontendContainerMethods(this);
             ContainerRespIndexes = new SqlServerContainerRespIndexMethods(this);
             ProtectionPolicyPublications = new SqlServerProtectionPolicyPublicationMethods(this);
+            Ownership = new SqlServerOwnershipMethods(this);
         }
 
         /// <inheritdoc />

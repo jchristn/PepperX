@@ -112,6 +112,50 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// The storage nodes that exist cannot hold a protection policy. Maps to HTTP 409; retrying does not help.
         /// </summary>
-        PolicyUnsatisfiable
+        PolicyUnsatisfiable,
+
+        /// <summary>
+        /// No snapshot of the container has that name or identifier (404).
+        /// </summary>
+        SnapshotNotFound,
+
+        /// <summary>
+        /// The snapshot is still being taken, failed, or is being deleted, so it cannot be read, cloned, or rolled back to (409).
+        /// </summary>
+        SnapshotNotReady,
+
+        /// <summary>
+        /// The container already keeps <c>Snapshots.MaxPerContainer</c> snapshots (409). Delete one, or raise the setting.
+        /// </summary>
+        SnapshotLimitReached,
+
+        /// <summary>
+        /// Snapshots are turned off on this node (<c>Snapshots.Enabled</c> false) (409).
+        /// </summary>
+        SnapshotsDisabled,
+
+        /// <summary>
+        /// A clone is still copying from the snapshot, so the snapshot cannot be deleted until the copy finishes (409).
+        /// </summary>
+        CloneInProgress,
+
+        /// <summary>
+        /// A clone asked to wait (<c>Wait</c> true) ended Failed (409). The error's context holds the clone record under
+        /// <c>Clone</c>; the partly filled container is left in place, so delete it and clone again.
+        /// </summary>
+        CloneFailed,
+
+        /// <summary>
+        /// Writers to the container did not pause within <c>Snapshots.MaxCaptureStallMs</c> in any of
+        /// <c>Snapshots.CaptureAttempts</c> attempts, so no snapshot was taken (503, with <c>Retry-After</c>). Retrying can
+        /// succeed; so can raising the setting.
+        /// </summary>
+        CaptureTimeout,
+
+        /// <summary>
+        /// A live node of the cluster runs an older PepperX that cannot take part in the operation (409). Upgrade every node,
+        /// then retry.
+        /// </summary>
+        ClusterUpgradeRequired
     }
 }

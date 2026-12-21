@@ -21,7 +21,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
     /// and backups. Each fills an empty container list with the containers the caller may use, intersects a given list
     /// with them, and sends backend names to the node (P5's container filters), so the node returns rows for the
     /// tenant's containers only; the response transform maps the names back. Backup ownership follows the backup's
-    /// container: a backup belongs to the tenant whose namespace maps its <c>ContainerName</c>. Thread-safe.
+    /// container: a backup belongs to the tenant whose namespace maps its <c>ContainerName</c>, or, once the container is
+    /// deleted, the tenant whose <c>backupownership</c> records name it (S10). Thread-safe.
     /// </summary>
     public sealed class RestCollectionRoutes
     {
@@ -193,14 +194,22 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
             if (names != null && names.Count > _MaxNames) return _Surface.Error(state, context, 400, "BadRequest", "Containers accepts at most 1000 names.");
             List<FrontendContainer> all = await _Surface.TenantContainersAsync(context.TenantId!, token).ConfigureAwait(false);
-            List<FrontendContainer> readable = await _Surface.PermittedAsync(context, decision.Bypass, all, ResourceTypeEnum.Backup, OperationTypeEnum.Read, true, token).ConfigureAwait(false);
+
+            // The backups of the tenant's deleted containers stay its own (S10).
+            List<FrontendContainer> candidates = new List<FrontendContainer>(all);
+            candidates.AddRange(await RestSnapshotRoutes.RetiredAsync(_Surface, context.TenantId!, all, token).ConfigureAwait(false));
+            List<FrontendContainer> readable = await _Surface.PermittedAsync(context, decision.Bypass, candidates, ResourceTypeEnum.Backup, OperationTypeEnum.Read, true, token).ConfigureAwait(false);
             List<FrontendContainer> selected = ContainerSelection.Select(readable, names);
             FrontendContainer? single = null;
             if (!String.IsNullOrEmpty(singleName))
             {
-                single = ContainerSelection.Find(readable, singleName);
                 List<FrontendContainer> narrowed = new List<FrontendContainer>();
-                if (single != null && selected.Contains(single)) narrowed.Add(single);
+                foreach (FrontendContainer candidate in selected)
+                {
+                    if (String.Equals(candidate.Name, singleName, StringComparison.Ordinal)) narrowed.Add(candidate);
+                }
+
+                single = narrowed.Count > 0 ? narrowed[0] : null;
                 selected = narrowed;
             }
 
@@ -258,6 +267,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             if (resolved.Container == null) return resolved.Refusal!;
             FrontendContainer container = resolved.Container;
             state.Touch(container);
+            state.AcceptedOwnership = PendingOwnership.Record(OwnershipKindEnum.Backup, container, "Id");
             RestPayload.Set(body!, "Container", container.BackendName);
             state.Mode = RestRewriteModeEnum.Json;
             GatewayDecision forward = _Surface.Forward(state, context, "/v1.0/backups", null, false);
@@ -310,7 +320,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
             if (backup == null) return _Surface.Error(state, context, 502, "BadGateway", "The node's backup record could not be read.");
             string? backendName = RestPayload.GetString(backup, "ContainerName");
-            FrontendContainer? container = String.IsNullOrEmpty(backendName) ? null : await _Surface.Namespace.ResolveBackendAsync(context.TenantId!, backendName, token).ConfigureAwait(false);
+            FrontendContainer? container = String.IsNullOrEmpty(backendName) ? null : await RestSnapshotRoutes.FindBackendAsync(_Surface, context.TenantId!, backendName, token).ConfigureAwait(false);
             if (container == null)
             {
                 if (!String.IsNullOrEmpty(backendName) || !context.IsAdmin) return NotFound(state, context, "The backup does not exist.");
@@ -324,8 +334,10 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             if (!decision.IsPermitted) return _Surface.Denied(state, context, scope, decision);
             state.Touch(container);
             state.Mode = RestRewriteModeEnum.Json;
+            if (scope.RequestType == "BackupDelete") state.AcceptedOwnership = PendingOwnership.Forget(OwnershipKindEnum.Backup, container, id);
 
             if (body == null) return _Surface.Forward(state, context, path, null, false);
+            bool retired = await _Surface.Namespace.ResolveBackendAsync(context.TenantId!, container.BackendName, token).ConfigureAwait(false) == null;
             string? source = RestPayload.GetString(body, "SourceContainer");
             if (!String.IsNullOrEmpty(source))
             {
@@ -334,6 +346,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
 
             string? target = RestPayload.GetString(body, "TargetContainer");
+
+            // Restoring a deleted container's backup under its old backend name would make a container no tenant owns.
+            if (String.IsNullOrEmpty(target) && retired) return _Surface.Error(state, context, 400, "BadRequest", "The container was deleted: name a TargetContainer to restore into.");
             if (!String.IsNullOrEmpty(target))
             {
                 FrontendContainer? into = await _Surface.Namespace.ResolveAsync(context.TenantId!, target, token).ConfigureAwait(false);

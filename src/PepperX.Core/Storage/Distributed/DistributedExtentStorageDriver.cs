@@ -406,6 +406,38 @@ namespace PepperX.Core.Storage.Distributed
         }
 
         /// <inheritdoc />
+        public Task<string> WriteSnapshotManifestAsync(string snapshotId, Stream content, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(content);
+            return MeasureAsync("write_snapshot_manifest", async () =>
+            {
+                await WriteSystemAsync(SystemExtentKindEnum.SnapshotManifest, snapshotId, String.Empty, content, false, token).ConfigureAwait(false);
+                return "snapshots/" + snapshotId;
+            });
+        }
+
+        /// <inheritdoc />
+        public async Task<Stream?> OpenSnapshotManifestAsync(string snapshotId, CancellationToken token = default)
+        {
+            return await OpenSystemAsync(SystemExtentKindEnum.SnapshotManifest, snapshotId, String.Empty, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public Task<bool> DeleteSnapshotManifestAsync(string snapshotId, CancellationToken token = default)
+        {
+            return DeleteSystemAsync(SystemExtentKindEnum.SnapshotManifest, snapshotId, null, token);
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<string>> ListSnapshotManifestsAsync(CancellationToken token = default)
+        {
+            List<SystemExtent> rows = await _Shards.ReadSystemAsync(SystemExtentKindEnum.SnapshotManifest, null, null, token).ConfigureAwait(false);
+            HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (SystemExtent row in rows) ids.Add(row.Scope);
+            return new List<string>(ids);
+        }
+
+        /// <inheritdoc />
         public Task<StorageCapacity> GetCapacityAsync(CancellationToken token = default)
         {
             return Task.FromResult(Cluster.Topology.ReadCapacity());
@@ -566,7 +598,7 @@ namespace PepperX.Core.Storage.Distributed
             bool isVolatile = isSystem ? Cluster.Topology.IsAllInRam : MayLiveInRam(head.ContainerId);
             ProtectionPolicy policy = isSystem ? Cluster.Topology.DefaultPolicy : Cluster.Topology.PolicyOf(head.ContainerId);
             bool isCopied = policy.Scheme == ProtectionSchemeEnum.ErasureCoding
-                && (extent.SizeBytes < Math.Min(policy.SmallObjectReplicationBelowBytes ?? 0, _MaxPeekBytes) || (isSystem && kind != SystemExtentKindEnum.Part && kind != SystemExtentKindEnum.BackupExport));
+                && (extent.SizeBytes < Math.Min(policy.SmallObjectReplicationBelowBytes ?? 0, _MaxPeekBytes) || (isSystem && kind != SystemExtentKindEnum.Part && kind != SystemExtentKindEnum.BackupExport && kind != SystemExtentKindEnum.SnapshotManifest));
             ShardLayout layout = LayoutOf(policy, isCopied);
             ShardLayout current = extent.Layout;
             if (layout.Scheme == current.Scheme && layout.ShardCount == current.ShardCount && layout.DataShards == current.DataShards && layout.ChunkBytes == current.ChunkBytes)

@@ -106,6 +106,17 @@ namespace PepperX.Core.Events
         public string? BackupId { get; set; } = null;
 
         /// <summary>
+        /// For a snapshot or clone event (<see cref="ObjectEventTypeEnum.SnapshotCreated"/>, <see cref="ObjectEventTypeEnum.SnapshotDeleted"/>,
+        /// <see cref="ObjectEventTypeEnum.SnapshotRolledBack"/>, <see cref="ObjectEventTypeEnum.CloneCreated"/>,
+        /// <see cref="ObjectEventTypeEnum.CloneReady"/>, <see cref="ObjectEventTypeEnum.CloneFailed"/>), the snapshot identifier;
+        /// otherwise null. A snapshot or clone event's <see cref="Key"/> is the snapshot identifier too and its <see cref="Reason"/>
+        /// the snapshot's name. For a clone event the container is the clone (the new container), and the snapshot is the one it
+        /// copies. <see cref="SizeBytes"/> is the snapshot's bytes on SnapshotCreated and the bytes copied on CloneReady and
+        /// CloneFailed.
+        /// </summary>
+        public string? SnapshotId { get; set; } = null;
+
+        /// <summary>
         /// The key's version after the change, when known. Null otherwise.
         /// </summary>
         public long? Version { get; set; } = null;

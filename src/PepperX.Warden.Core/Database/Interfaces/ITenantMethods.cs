@@ -90,7 +90,7 @@ namespace PepperX.Warden.Core.Database.Interfaces
 
         /// <summary>
         /// Delete a tenant's rows in the tables the identity cascade does not cover: RESP index mappings, backup
-        /// ownership, MCP sessions, and signed-request nonces, in one transaction. Used by the tenant nuke after the
+        /// and snapshot ownership, MCP sessions, signed-request nonces, and protection policy publications, in one transaction. Used by the tenant nuke after the
         /// tenant's containers are gone; frontend container records, audit records, and request history have their
         /// own methods. The tenant record itself is untouched.
         /// </summary>

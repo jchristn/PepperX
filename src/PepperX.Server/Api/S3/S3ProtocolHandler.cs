@@ -748,6 +748,8 @@ namespace PepperX.Server.Api.S3
 
         private async Task<bool> BucketExistsAsync(S3Context ctx)
         {
+            // HeadBucket naming a snapshot answers for the snapshot: 404 when the bucket has no such ready snapshot.
+            if (RequestedSnapshot(ctx) is string snapshotName) return await SnapshotExistsAsync(ctx, snapshotName).ConfigureAwait(false);
             return await _Containers.ExistsAsync(ctx.Request.Bucket, ctx.Http.Token).ConfigureAwait(false);
         }
 
@@ -799,6 +801,14 @@ namespace PepperX.Server.Api.S3
                     resume = String.IsNullOrEmpty(ctx.Request.Marker) ? null : ctx.Request.Marker;
                 }
 
+                // SN4.2: a listing that names a snapshot lists the snapshot's current objects.
+                Snapshot? snapshot = null;
+                if (RequestedSnapshot(ctx) is string snapshotName)
+                {
+                    snapshot = await RequireSnapshots().ReadReadyAsync(ctx.Request.Bucket, snapshotName, ctx.Http.Token).ConfigureAwait(false);
+                    ctx.Response.Headers.Add(SnapshotHeader, snapshot.Id);
+                }
+
                 ListBucketResult result = new ListBucketResult
                 {
                     Name = ctx.Request.Bucket,
@@ -817,7 +827,7 @@ namespace PepperX.Server.Api.S3
                 }
 
                 // Fail on a missing bucket even when max-keys is 0.
-                if (maxKeys == 0)
+                if (maxKeys == 0 && snapshot == null)
                 {
                     ContainerResponse? container = await _Containers.ReadAsync(ctx.Request.Bucket, ctx.Http.Token).ConfigureAwait(false);
                     if (container == null) throw new PepperX.Core.Exceptions.ContainerNotFoundException(ctx.Request.Bucket);
@@ -843,10 +853,10 @@ namespace PepperX.Server.Api.S3
                         KeyAtOrAfter = lowerInclusive
                     };
 
-                    EnumerationResult<PepperX.Core.Models.ObjectMetadata> page = await _Search.EnumerateContainerAsync(ctx.Request.Bucket, query, ctx.Http.Token).ConfigureAwait(false);
+                    (List<PepperX.Core.Models.ObjectMetadata> pageObjects, bool endOfResults) = await ListingPageAsync(ctx, snapshot, query).ConfigureAwait(false);
                     string? lastSeen = null;
 
-                    foreach (PepperX.Core.Models.ObjectMetadata meta in page.Objects)
+                    foreach (PepperX.Core.Models.ObjectMetadata meta in pageObjects)
                     {
                         string key = meta.Key;
                         lastSeen = key;
@@ -899,7 +909,7 @@ namespace PepperX.Server.Api.S3
                         lastEntry = key;
                     }
 
-                    if (done || page.EndOfResults || lastSeen == null) break;
+                    if (done || endOfResults || lastSeen == null) break;
 
                     // Next page: jump past the whole group being skipped when its upper bound can be formed,
                     // otherwise continue after the last key seen and keep skipping by prefix.
@@ -989,6 +999,7 @@ namespace PepperX.Server.Api.S3
             string? operation = RefuseUnsupported(ctx);
             try
             {
+                RefuseSnapshotWrite(ctx, operation);
                 S3HeaderCheck.Enforce(ctx, operation, _Settings, _Owner.ID);
                 CheckWriteHeaders(ctx, operation);
                 if (ctx.Request.RequestType == S3RequestType.ObjectPost) CheckPostForm(ctx);
@@ -1223,7 +1234,8 @@ namespace PepperX.Server.Api.S3
 
         private async Task<S3Object> ObjectReadAsync(S3Context ctx)
         {
-            // S14: a read by part number.
+            // A snapshot read first, so partNumber can never fall through to live data; then S14, a read by part number.
+            if (RequestedSnapshot(ctx) is string snapshotName) return await SnapshotObjectReadAsync(ctx, snapshotName, false).ConfigureAwait(false);
             if (ctx.Request.RequestedPartNumber is int partNumber) return await PartObjectAsync(ctx, partNumber, false).ConfigureAwait(false);
 
             try
@@ -1277,6 +1289,7 @@ namespace PepperX.Server.Api.S3
             // full object.
             long? suffix = ctx.Request.RangeSuffixLength;
             if (ctx.Request.RangeStart == null && suffix == null) return await ObjectReadAsync(ctx).ConfigureAwait(false);
+            if (RequestedSnapshot(ctx) is string snapshotName) return await SnapshotObjectReadAsync(ctx, snapshotName, true).ConfigureAwait(false);
 
             try
             {
@@ -1412,7 +1425,8 @@ namespace PepperX.Server.Api.S3
 
         private async Task<S3ServerLibrary.S3Objects.ObjectMetadata> ObjectExistsAsync(S3Context ctx)
         {
-            // S14: a HEAD by part number.
+            // A snapshot HEAD first, as for GetObject; then S14, a HEAD by part number.
+            if (RequestedSnapshot(ctx) is string snapshotName) return await SnapshotObjectExistsAsync(ctx, snapshotName).ConfigureAwait(false);
             if (ctx.Request.RequestedPartNumber is int partNumber) return await PartMetadataAsync(ctx, partNumber).ConfigureAwait(false);
 
             try
@@ -1719,8 +1733,6 @@ namespace PepperX.Server.Api.S3
             catch (Exception ex)
             {
                 if (ex is PepperX.Core.Exceptions.ObjectNotFoundException) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
-                if (ex is CommandException && String.Equals(ex.Message, RedisErrors.ModuleCopyNotSupported, StringComparison.Ordinal))
-                    throw new S3Exception(new Error(ErrorCode.NotImplemented, sourceKey));
                 throw S3ErrorMapper.Map(ex, key);
             }
         }

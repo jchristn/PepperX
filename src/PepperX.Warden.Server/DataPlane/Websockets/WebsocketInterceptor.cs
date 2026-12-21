@@ -413,6 +413,13 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             }
 
             if (success) _Owner.Operations.Surface.AuditAccepted(state, status);
+            if (success && state.AcceptedOwnership != null)
+            {
+                // Best effort and never throws; the reply does not wait for the database.
+                JsonNode? answer = RestPayload.Get(obj, "Result")?.DeepClone();
+                _ = _Owner.Operations.Surface.SettleOwnershipAsync(state, status, answer);
+            }
+
             if (state.Mode == RestRewriteModeEnum.Json || (state.Mode == RestRewriteModeEnum.ErrorsOnly && !success))
             {
                 obj["Result"] = _Owner.Operations.Rewrite(WebsocketEnvelope.Take(obj, "Result"), state.Containers, state.DropUnmapped);

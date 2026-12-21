@@ -50,6 +50,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
         private readonly RestContainerApi _Containers;
         private readonly RestCollectionRoutes _Collections;
+        private readonly RestSnapshotRoutes _Snapshots;
         private DataPlaneGate? _Gate = null;
 
         /// <summary>
@@ -62,6 +63,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             Surface = surface ?? throw new ArgumentNullException(nameof(surface));
             _Containers = new RestContainerApi(surface);
             _Collections = new RestCollectionRoutes(surface, _Containers);
+            _Snapshots = new RestSnapshotRoutes(surface, _Containers);
         }
 
         /// <summary>
@@ -111,13 +113,20 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// <param name="token">Cancellation token.</param>
         /// <returns>A task.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="response"/> is null.</exception>
-        public Task TransformAsync(GatewayResponseContext response, CancellationToken token)
+        public async Task TransformAsync(GatewayResponseContext response, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(response);
             RestRequestState? state = response.State as RestRequestState;
-            if (state == null) return Task.CompletedTask;
+            if (state == null) return;
             CorsPolicy.ReplaceForwarded(response.Headers, Surface.CorsOrigins(), state.Origin, _ExposedHeaders);
             Surface.AuditAccepted(state, response.OriginStatusCode);
+            if (state.AcceptedOwnership != null)
+            {
+                bool hasBody = response.Mode == GatewayResponseModeEnum.Buffered && response.Body != null && response.Body.Length > 0;
+                JsonObject? answer = hasBody ? RestPayload.ParseObject(response.Body!) : null;
+                await Surface.SettleOwnershipAsync(state, response.OriginStatusCode, answer, token).ConfigureAwait(false);
+            }
+
             string? denials = response.Headers.Get(RestScripts.DenialsHeader);
             response.Headers.Remove(RestScripts.DenialsHeader);
             RestScriptCall? script = state.TakeScript();
@@ -129,10 +138,10 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                     response.ReplaceBodyText(Surface.ErrorJson(script.Context.RequestId, AuthorizationFailure.DeniedCode, RestScripts.UnavailableMessage), PepperX.Warden.Core.Constants.JsonContentType);
                 }
 
-                return Task.CompletedTask;
+                return;
             }
 
-            if (state.Mode == RestRewriteModeEnum.None) return Task.CompletedTask;
+            if (state.Mode == RestRewriteModeEnum.None) return;
             Stopwatch watch = Stopwatch.StartNew();
             using (Activity? span = WardenTelemetry.StartStage(StageSpanEnum.RewriteOut))
             {
@@ -148,7 +157,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
 
             WardenTelemetry.RecordStage(ProtocolEnum.Rest, RequestStageEnum.Rewrite, watch.Elapsed.TotalSeconds);
-            return Task.CompletedTask;
+            return;
         }
 
         private void Transform(GatewayResponseContext response, RestRequestState state)
@@ -311,6 +320,17 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 case "BackupDelete":
                 case "BackupRestore":
                     return await _Collections.BackupByIdAsync(gateway, state, context, scope, parameters!["id"], CanonicalPath(route, gateway.Path, null), token).ConfigureAwait(false);
+                case "SnapshotListAll":
+                case "SnapshotEnumerateAll":
+                    return await _Snapshots.ListAllAsync(gateway, state, context, scope, token).ConfigureAwait(false);
+                case "SnapshotReadById":
+                case "SnapshotDeleteById":
+                    return await _Snapshots.ByIdAsync(gateway, state, context, scope, parameters!["id"], CanonicalPath(route, gateway.Path, null), token).ConfigureAwait(false);
+            }
+
+            if (parameters != null && parameters.ContainsKey("container") && RestSnapshotRoutes.Handles(scope.RequestType))
+            {
+                return await _Snapshots.ContainerRouteAsync(gateway, state, context, route, scope, parameters, token).ConfigureAwait(false);
             }
 
             string? name;

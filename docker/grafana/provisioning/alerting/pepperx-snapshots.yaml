@@ -1,0 +1,125 @@
+# Alert rules for container snapshots and clones (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN14). Grafana shows them under Alerting;
+# to be told, add a contact point and a notification policy there (labels: service=pepperx, severity=warning). Described
+# in docs/TELEMETRY.md. Counters are summed over controllers; the clone age is the oldest on any controller. No data is no
+# alert: a controller that has never taken a snapshot has none of these series yet.
+
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: pepperx-snapshots
+    folder: PepperX
+    interval: 1m
+    rules:
+      - uid: pepperx-snapshot-schedule-failed
+        title: Scheduled snapshot failed
+        condition: B
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: warning
+        annotations:
+          summary: '{{ $values.A.Value }} scheduled snapshot(s) failed in the last hour.'
+          description: 'GET /v1.0/containers/{container}/snapshot-schedules/{name} shows LastError; the node log has the reason.'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'sum(increase(pepperx_container_snapshot_operations{pepperx_operation="schedule_run",pepperx_status="error"}[1h])) + sum(increase(pepperx_container_snapshot_operations{pepperx_operation="capture",pepperx_kind="scheduled",pepperx_status="error"}[1h]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+      - uid: pepperx-snapshot-fence-timeout
+        title: Snapshot fence stall over the limit
+        condition: B
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: warning
+        annotations:
+          summary: '{{ $values.A.Value }} capture attempt(s) could not fence writers within Snapshots.MaxCaptureStallMs in 15 minutes.'
+          description: 'Captures retry up to Snapshots.CaptureAttempts times. A container under heavy writes may need a higher limit, or its schedule a quieter time.'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'sum(increase(pepperx_container_snapshot_fence_timeouts[15m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+      - uid: pepperx-clone-stuck
+        title: Clone stuck
+        condition: B
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: warning
+        annotations:
+          summary: 'A clone copy has run for {{ humanizeDuration $values.A.Value }}.'
+          description: 'GET /v1.0/containers/{container}/clone shows its progress; a copy whose node stopped is marked Failed after Snapshots.StaleJobSeconds.'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'max(pepperx_clone_oldest_copying_age)'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [3600] }
+      - uid: pepperx-snapshot-operation-failed
+        title: Clone, rollback, or restore failed
+        condition: B
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: warning
+        annotations:
+          summary: 'A {{ $labels.pepperx_operation }} failed, in whole or in part, in the last 15 minutes.'
+          description: 'A rollback or restore that failed for some keys names them in Warnings. For a clone, GET /v1.0/containers/{container}/clone shows Error; delete the partial container and clone again.'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'sum by (pepperx_operation) (increase(pepperx_container_snapshot_operations{pepperx_operation=~"clone|rollback|restore",pepperx_status="error"}[15m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }

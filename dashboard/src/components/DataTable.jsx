@@ -21,7 +21,7 @@
  * - `enabled`: false hides the checkboxes (a caller who may not delete).
  *
  * The older controlled form (`selectable`, `selected`, `onSelectedChange`) still works for a table that only needs
- * checkboxes.
+ * checkboxes. Give it `rowLabel(item)`, or its checkboxes are called by the row's ID.
  */
 
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -60,6 +60,7 @@ export default function DataTable({
   selectionKey = null,
   columnsControl = true,
   columnsKey = null,
+  rowLabel = null,
 }) {
   const { t } = useTranslation();
   const notify = useContext(AppContext)?.notify;
@@ -79,7 +80,7 @@ export default function DataTable({
 
   const keyOf = (item, index) => rowId(item) ?? index;
   const reasonOf = (item) => bulk?.disabledReason?.(item) || null;
-  const labelOf = (item, index) => bulk?.rowLabel?.(item) || String(keyOf(item, index));
+  const labelOf = (item, index) => (bulk?.rowLabel ?? rowLabel)?.(item) || String(keyOf(item, index));
 
   // A new page, page size, filter, or sort starts with nothing selected.
   const firstKey = useRef(true);
@@ -268,7 +269,7 @@ export default function DataTable({
                           disabled={Boolean(reason) || running}
                           onChange={() => toggleOne(id)}
                           title={reason || undefined}
-                          aria-label={reason ? t('table.selectRowDisabled', { name, reason }) : bulk ? t('table.selectRow', { name }) : name}
+                          aria-label={reason ? t('table.selectRowDisabled', { name, reason }) : bulk || rowLabel ? t('table.selectRow', { name }) : name}
                         />
                       </td>
                     ) : null}

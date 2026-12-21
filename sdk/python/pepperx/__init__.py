@@ -77,6 +77,8 @@ from .auth import (
 from .datatypes import DataTypeCommands, script_sha1
 from .errors import (
     WARDEN_ERROR_TYPES,
+    CloneFailedError,
+    CloneWaitTimeoutError,
     CommandError,
     CommandNotAllowedError,
     ConditionalWriteConflictError,
@@ -116,15 +118,21 @@ from .models import (
     BackupStatistics,
     ChecksumAlgorithm,
     ChecksumType,
+    CloneCreateRequest,
+    CloneRecord,
+    CloneState,
     ClusterControllerInfo,
     ClusterKeyMatch,
     ClusterMember,
     ClusterQuery,
     ClusterSettings,
     Container,
+    ContainerLineage,
     ContainerProtection,
     ContainerProtectionRequest,
     ContainerRetention,
+    ContainerSnapshotSpace,
+    ContainerSnapshotStatistics,
     ContainerStatistics,
     ControllerSettingsState,
     DistributedStorageSettings,
@@ -175,6 +183,22 @@ from .models import (
     ServerSettings,
     SettingsState,
     SettingsUpdateRequest,
+    Snapshot,
+    SnapshotCreateRequest,
+    SnapshotKind,
+    SnapshotListRequest,
+    SnapshotObjectListRequest,
+    SnapshotObjectRecord,
+    SnapshotRestoreRequest,
+    SnapshotRestoreResult,
+    SnapshotRollbackChange,
+    SnapshotRollbackRequest,
+    SnapshotRollbackResult,
+    SnapshotSchedule,
+    SnapshotScheduleListRequest,
+    SnapshotSchedulePreview,
+    SnapshotScheduleRequest,
+    SnapshotState,
     SnapshotStatistics,
     Statistics,
     StorageBackend,
@@ -338,7 +362,7 @@ from .warden_models import (
 )
 from .websocket import AsyncPepperXWebsocketClient
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 __all__ = [
     "EMPTY_KEY_MESSAGE",
@@ -352,6 +376,28 @@ __all__ = [
     "BackupRestoreResult",
     "BackupState",
     "BackupStatistics",
+    "CloneCreateRequest",
+    "CloneRecord",
+    "CloneState",
+    "ContainerLineage",
+    "ContainerSnapshotSpace",
+    "ContainerSnapshotStatistics",
+    "Snapshot",
+    "SnapshotCreateRequest",
+    "SnapshotKind",
+    "SnapshotListRequest",
+    "SnapshotObjectListRequest",
+    "SnapshotObjectRecord",
+    "SnapshotRestoreRequest",
+    "SnapshotRestoreResult",
+    "SnapshotRollbackChange",
+    "SnapshotRollbackRequest",
+    "SnapshotRollbackResult",
+    "SnapshotSchedule",
+    "SnapshotScheduleListRequest",
+    "SnapshotSchedulePreview",
+    "SnapshotScheduleRequest",
+    "SnapshotState",
     "BloomFilterValue",
     "CommandError",
     "CommandNotAllowedError",
@@ -486,6 +532,12 @@ __all__ = [
     "OrphanShardQuery",
     "StorageUnavailableError",
     "PolicyUnsatisfiableError",
+]
+
+# Snapshots and clones: waiting for a clone
+__all__ += [
+    "CloneFailedError",
+    "CloneWaitTimeoutError",
 ]
 
 # Analytics (M25)

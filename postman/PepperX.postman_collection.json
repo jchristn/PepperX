@@ -418,6 +418,36 @@
       "key": "clusterSettingToRelease",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "snapshot",
+      "value": "",
+      "description": "Captured automatically by Create snapshot (the snapshot's name)."
+    },
+    {
+      "key": "snapshotId",
+      "value": "",
+      "description": "Captured automatically by Create snapshot."
+    },
+    {
+      "key": "snapshotToken",
+      "value": "",
+      "description": "Captured automatically by List snapshots (first page)."
+    },
+    {
+      "key": "safetySnapshotId",
+      "value": "",
+      "description": "Captured automatically by Roll back to the snapshot."
+    },
+    {
+      "key": "snapshotObjectKey",
+      "value": "",
+      "description": "Captured automatically by List snapshot objects."
+    },
+    {
+      "key": "schedule",
+      "value": "postman-nightly",
+      "description": "Snapshot schedule name used by the Snapshots folder."
     }
   ],
   "item": [
@@ -15686,6 +15716,2412 @@
                 }
               ],
               "id": "4cfd1316-cc40-5a68-9e58-c1aa7cb5b070"
+            }
+          ]
+        },
+        {
+          "name": "Snapshots",
+          "description": "Container snapshots and clones (docs/REST_API.md, Snapshots and clones): take two snapshots of {{container}}, page through them by token and by skip, list every container's, read the snapshot's objects in place, roll back (taking a safety snapshot), restore a key into {{container}}-snaprestore, clone the snapshot and the live container, read clone status and lineage, put, list, read, and delete a schedule, and delete everything it made. It works in both modes. It uses {{container}} and its objects, so run the Containers and Objects folders first.",
+          "item": [
+            {
+              "name": "Create snapshot",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "const s = pm.response.json();",
+                      "pm.test(\"Ready\", function () { pm.expect(s.State).to.eql(\"Ready\"); });",
+                      "pm.test(\"Has an snp_ Id\", function () { pm.expect(s.Id).to.match(/^snp_/); });",
+                      "pm.test(\"Counts objects\", function () { pm.expect(s.ObjectCount).to.be.above(0); });",
+                      "pm.collectionVariables.set('snapshot', s.Name);",
+                      "pm.collectionVariables.set('snapshotId', s.Id);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots"
+                  ]
+                },
+                "description": "Take a snapshot of the container: every object, version, and delete marker at one instant, held by reference (no payload is copied). Returns 201 once it is Ready. The name carries a timestamp so reruns do not collide; the test stores the name in snapshot and the Id in snapshotId.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"pm-{{$timestamp}}\",\n  \"Description\": \"Taken by the Postman collection\",\n  \"RetentionDays\": 1\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "201 Created",
+                  "status": "Created",
+                  "code": 201,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Id\": \"snp_mz1m2b3c_Hq7Wn4KxR2d\",\n  \"ContainerId\": \"ctr_mz1m1a1b_Re1Po2Rt3Ss\",\n  \"ContainerName\": \"telemetry\",\n  \"Name\": \"pm-1796556353\",\n  \"Description\": \"Taken by the Postman collection\",\n  \"State\": \"Ready\",\n  \"Kind\": \"Manual\",\n  \"NodeId\": \"nod_mz1k0a1b_We2Rt3Yu4Io\",\n  \"AsOfUtc\": \"2026-12-20T11:10:00.123456Z\",\n  \"CompletedUtc\": \"2026-12-20T11:10:00.212000Z\",\n  \"ExpiresUtc\": \"2026-12-21T11:10:00.100000Z\",\n  \"ObjectCount\": 29,\n  \"VersionCount\": 0,\n  \"TotalBytes\": 29983,\n  \"CaptureStallMs\": 1.25,\n  \"CreatedUtc\": \"2026-12-20T11:10:00.100000Z\",\n  \"LastUpdateUtc\": \"2026-12-20T11:10:00.212000Z\"\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "snapshots"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Name\": \"pm-{{$timestamp}}\",\n  \"Description\": \"Taken by the Postman collection\",\n  \"RetentionDays\": 1\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "4a20c717-28d6-5c4e-8229-02cbc03d5df9"
+            },
+            {
+              "name": "Create a second snapshot",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots"
+                  ]
+                },
+                "description": "A second snapshot, so the list requests below have two pages of one.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{snapshot}}-2\",\n  \"RetentionDays\": 1\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "aee19690-88ce-5873-9f1b-8c94fb1bdd8c"
+            },
+            {
+              "name": "List snapshots (first page)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const p = pm.response.json();",
+                      "pm.test(\"One per page\", function () { pm.expect(p.Objects.length).to.eql(1); pm.expect(p.MaxResults).to.eql(1); });",
+                      "pm.test(\"Newest first\", function () { pm.expect(p.Objects[0].Name).to.eql(pm.variables.get(\"snapshot\") + \"-2\"); });",
+                      "pm.test(\"More to come\", function () { pm.expect(p.EndOfResults).to.eql(false); pm.expect(p.ContinuationToken).to.be.a(\"string\"); });",
+                      "pm.collectionVariables.set('snapshotToken', p.ContinuationToken);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots?maxResults=1",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots"
+                  ],
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "1",
+                      "description": "1 to 1000 (default 100); outside that range is 400"
+                    }
+                  ]
+                },
+                "description": "The container's snapshots, newest first, one per page. A page that is not the last carries ContinuationToken; the test stores it in snapshotToken."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Success\": true,\n  \"MaxResults\": 1,\n  \"EndOfResults\": false,\n  \"TotalRecords\": 2,\n  \"RecordsRemaining\": 1,\n  \"Objects\": [\n    {\n      \"Id\": \"snp_mz1m2b9z_Xq1Wn2KxR3e\",\n      \"ContainerId\": \"ctr_mz1m1a1b_Re1Po2Rt3Ss\",\n      \"ContainerName\": \"telemetry\",\n      \"Name\": \"pm-1796556353-2\",\n      \"Description\": null,\n      \"State\": \"Ready\",\n      \"Kind\": \"Manual\",\n      \"NodeId\": \"nod_mz1k0a1b_We2Rt3Yu4Io\",\n      \"AsOfUtc\": \"2026-12-20T11:10:00.123456Z\",\n      \"CompletedUtc\": \"2026-12-20T11:10:00.212000Z\",\n      \"ExpiresUtc\": \"2026-12-21T11:10:00.100000Z\",\n      \"ObjectCount\": 29,\n      \"VersionCount\": 0,\n      \"TotalBytes\": 29983,\n      \"CaptureStallMs\": 1.25,\n      \"CreatedUtc\": \"2026-12-20T11:10:00.100000Z\",\n      \"LastUpdateUtc\": \"2026-12-20T11:10:00.212000Z\"\n    }\n  ],\n  \"ContinuationToken\": \"snp_mz1m2b9z_Xq1Wn2KxR3e\"\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots?maxResults=1",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "snapshots"
+                      ],
+                      "query": [
+                        {
+                          "key": "maxResults",
+                          "value": "1",
+                          "description": "1 to 1000 (default 100); outside that range is 400"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "5c3e6d48-cd71-52ff-b19b-c133cbe01d4b"
+            },
+            {
+              "name": "List snapshots (next page by token)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const p = pm.response.json();",
+                      "pm.test(\"The older snapshot\", function () { pm.expect(p.Objects.map(function (s) { return s.Id; })).to.include(pm.variables.get(\"snapshotId\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots?maxResults=1&continuationToken={{snapshotToken}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots"
+                  ],
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "1"
+                    },
+                    {
+                      "key": "continuationToken",
+                      "value": "{{snapshotToken}}",
+                      "description": "ContinuationToken of the previous page"
+                    }
+                  ]
+                },
+                "description": "The page after the token."
+              },
+              "response": [],
+              "id": "ebf54d3b-c355-53ed-b6b1-ada4927ff6c0"
+            },
+            {
+              "name": "List snapshots (page by skip)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Skip lands on the older snapshot\", function () { pm.expect(pm.response.json().Objects[0].Id).to.eql(pm.variables.get(\"snapshotId\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots?maxResults=1&skip=1",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots"
+                  ],
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "1"
+                    },
+                    {
+                      "key": "skip",
+                      "value": "1",
+                      "description": "Records to skip"
+                    }
+                  ]
+                },
+                "description": "skip passes over records instead of a token."
+              },
+              "response": [],
+              "id": "b289c3d5-290e-54bc-83a7-0efa1ab045a3"
+            },
+            {
+              "name": "List snapshots of one kind",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Only manual snapshots\", function () { pm.response.json().Objects.forEach(function (s) { pm.expect(s.Kind).to.eql(\"Manual\"); }); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots?kind=Manual",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots"
+                  ],
+                  "query": [
+                    {
+                      "key": "kind",
+                      "value": "Manual",
+                      "description": "Manual, Scheduled, Implicit, or Safety"
+                    }
+                  ]
+                },
+                "description": "kind is Manual, Scheduled, Implicit (taken by a live clone), or Safety (taken before a rollback). Any other value is 400."
+              },
+              "response": [],
+              "id": "264100e2-3537-52a5-a227-929bcbdba11c"
+            },
+            {
+              "name": "List snapshots (maxResults 0, 400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots?maxResults=0",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots"
+                  ],
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "0",
+                      "description": "At least 1; 0 is 400"
+                    }
+                  ]
+                },
+                "description": "maxResults is at least 1; 0 is 400. More than 1000 is read as 1000 (next request)."
+              },
+              "response": [],
+              "id": "9180a828-e34e-5350-9ff3-7a79c49523ac"
+            },
+            {
+              "name": "List snapshots (maxResults over 1000 is read as 1000)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Read as 1000\", function () { pm.expect(pm.response.json().MaxResults).to.eql(1000); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots?maxResults=1001",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots"
+                  ],
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "1001",
+                      "description": "More than 1000 is read as 1000"
+                    }
+                  ]
+                },
+                "description": "A maxResults over 1000 is read as 1000: 200, not an error. (0 is refused with 400.)"
+              },
+              "response": [],
+              "id": "9180a828-e34e-5350-9ff3-7a79c49523ac",
+              "description": "maxResults above 1000 is read as 1000, as the other collections do."
+            },
+            {
+              "name": "Enumerate snapshots (POST body)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"One per page\", function () { pm.expect(pm.response.json().Objects.length).to.eql(1); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"MaxResults\": 1,\n  \"Kind\": \"Manual\"\n}"
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/enumerate",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots",
+                    "enumerate"
+                  ]
+                },
+                "description": "The container's snapshots with the query in a JSON body; the same pages as GET .../snapshots."
+              }
+            },
+            {
+              "name": "Enumerate every snapshot (POST body)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Only the container's\", function () { pm.response.json().Objects.forEach(function (s) { pm.expect(s.ContainerName).to.eql(pm.variables.get(\"container\")); }); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"MaxResults\": 10,\n  \"Containers\": [\n    \"{{container}}\"\n  ]\n}"
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/snapshots/enumerate",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "snapshots",
+                    "enumerate"
+                  ]
+                },
+                "description": "Every container's snapshots with the query in a JSON body; use it when the container list is too long for a URL."
+              }
+            },
+            {
+              "name": "Enumerate snapshot objects (POST body)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"A page\", function () { pm.expect(pm.response.json().Objects).to.be.an(\"array\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"MaxResults\": 100,\n  \"IncludeVersions\": false\n}"
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}/objects/enumerate",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots",
+                    "{{snapshot}}",
+                    "objects",
+                    "enumerate"
+                  ]
+                },
+                "description": "The snapshot's objects with the query in a JSON body; the same pages as GET .../objects."
+              }
+            },
+            {
+              "name": "Enumerate schedules (POST body)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"A page\", function () { pm.expect(pm.response.json().Objects).to.be.an(\"array\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"MaxResults\": 100\n}"
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshot-schedules/enumerate",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshot-schedules",
+                    "enumerate"
+                  ]
+                },
+                "description": "The container's schedules with the query in a JSON body; the same pages as GET .../snapshot-schedules."
+              }
+            },
+            {
+              "name": "Read snapshot",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Is the snapshot\", function () { pm.expect(pm.response.json().Id).to.eql(pm.variables.get(\"snapshotId\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots",
+                    "{{snapshot}}"
+                  ]
+                },
+                "description": "One snapshot by name or snp_ identifier: state, instant (AsOfUtc), counts, capture stall, expiry, and exclusive bytes."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Id\": \"snp_mz1m2b3c_Hq7Wn4KxR2d\",\n  \"ContainerId\": \"ctr_mz1m1a1b_Re1Po2Rt3Ss\",\n  \"ContainerName\": \"telemetry\",\n  \"Name\": \"pm-1796556353\",\n  \"Description\": \"Taken by the Postman collection\",\n  \"State\": \"Ready\",\n  \"Kind\": \"Manual\",\n  \"NodeId\": \"nod_mz1k0a1b_We2Rt3Yu4Io\",\n  \"AsOfUtc\": \"2026-12-20T11:10:00.123456Z\",\n  \"CompletedUtc\": \"2026-12-20T11:10:00.212000Z\",\n  \"ExpiresUtc\": \"2026-12-21T11:10:00.100000Z\",\n  \"ObjectCount\": 29,\n  \"VersionCount\": 0,\n  \"TotalBytes\": 29983,\n  \"CaptureStallMs\": 1.25,\n  \"CreatedUtc\": \"2026-12-20T11:10:00.100000Z\",\n  \"LastUpdateUtc\": \"2026-12-20T11:10:00.212000Z\"\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "snapshots",
+                        "{{snapshot}}"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "6663ee7b-3841-5f8f-a30c-a4da7372ac9a"
+            },
+            {
+              "name": "Read snapshot by id",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Is the snapshot\", function () { pm.expect(pm.response.json().Name).to.eql(pm.variables.get(\"snapshot\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/snapshots/{{snapshotId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "snapshots",
+                    "{{snapshotId}}"
+                  ]
+                },
+                "description": "A snapshot by identifier alone, without its container."
+              },
+              "response": [],
+              "id": "72f90675-f7ed-553e-a59a-b81a72784764"
+            },
+            {
+              "name": "List every container's snapshots (container filter)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Only this container\", function () { pm.response.json().Objects.forEach(function (s) { pm.expect(s.ContainerName).to.eql(pm.variables.get(\"container\")); }); });",
+                      "pm.test(\"Lists the snapshot\", function () { pm.expect(pm.response.json().Objects.map(function (s) { return s.Id; })).to.include(pm.variables.get(\"snapshotId\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/snapshots?maxResults=100&container={{container}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "snapshots"
+                  ],
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "100"
+                    },
+                    {
+                      "key": "container",
+                      "value": "{{container}}",
+                      "description": "Only snapshots of containers with this name"
+                    }
+                  ]
+                },
+                "description": "Node-wide list, newest first, including snapshots of deleted containers. container keeps those of containers with that name."
+              },
+              "response": [],
+              "id": "b1f3516b-3301-5ecb-bb6e-be78960647b9"
+            },
+            {
+              "name": "List every container's snapshots (containers filter)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Only the named containers\", function () { pm.response.json().Objects.forEach(function (s) { pm.expect([pm.variables.get(\"container\"), pm.variables.get(\"container\") + \"-versions\"]).to.include(s.ContainerName); }); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/snapshots?containers={{container}},{{container}}-versions",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "snapshots"
+                  ],
+                  "query": [
+                    {
+                      "key": "containers",
+                      "value": "{{container}},{{container}}-versions",
+                      "description": "Container names, comma-separated"
+                    }
+                  ]
+                },
+                "description": "containers takes names, comma-separated, at most 1000 (more is 400)."
+              },
+              "response": [],
+              "id": "4f95ca46-dabb-520e-97bf-3c8954ab0875"
+            },
+            {
+              "name": "List snapshot objects",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const p = pm.response.json();",
+                      "pm.test(\"Has objects\", function () { pm.expect(p.Objects.length).to.be.above(0); });",
+                      "pm.test(\"Key order\", function () { const keys = p.Objects.map(function (o) { return o.Key; }); pm.expect(keys).to.eql(keys.slice().sort()); });",
+                      "const s = p.Objects.find(function (o) { return o.ValueType === 'String' && /^[A-Za-z0-9._\\/-]+$/.test(o.Key || ''); });",
+                      "pm.test(\"Has a string object\", function () { pm.expect(s).to.be.an(\"object\"); });",
+                      "if (s) { pm.collectionVariables.set('snapshotObjectKey', s.Key); }"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}/objects?maxResults=1000&includeVersions=false",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots",
+                    "{{snapshot}}",
+                    "objects"
+                  ],
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "1000"
+                    },
+                    {
+                      "key": "includeVersions",
+                      "value": "false",
+                      "description": "true lists noncurrent versions and delete markers too"
+                    }
+                  ]
+                },
+                "description": "The snapshot's objects in key order, as records. includeVersions=true adds noncurrent versions and delete markers. The test stores a plain string key in snapshotObjectKey for the reads below."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Success\": true,\n  \"MaxResults\": 100,\n  \"EndOfResults\": true,\n  \"TotalRecords\": 1,\n  \"RecordsRemaining\": 0,\n  \"Objects\": [\n    {\n      \"ContainerId\": \"ctr_mz1m1a1b_Re1Po2Rt3Ss\",\n      \"ContainerName\": \"telemetry\",\n      \"Key\": \"metrics/cpu.json\",\n      \"ValueType\": \"String\",\n      \"SizeBytes\": 16,\n      \"Sha256\": \"4f0e6b1a7c8d9e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f\",\n      \"Md5\": \"0c9f4c2e1b7a8d6e5f4a3b2c1d0e9f8a\",\n      \"ContentType\": \"application/json\",\n      \"Labels\": [\n        \"metric\",\n        \"cpu\"\n      ],\n      \"Tags\": {\n        \"resolution\": \"1m\"\n      },\n      \"CreatedUtc\": \"2026-12-20T11:02:00.123456Z\",\n      \"Version\": 1,\n      \"VersionId\": \"null\",\n      \"State\": \"Active\",\n      \"IsDeleteMarker\": false\n    }\n  ]\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}/objects?maxResults=1000&includeVersions=false",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "snapshots",
+                        "{{snapshot}}",
+                        "objects"
+                      ],
+                      "query": [
+                        {
+                          "key": "maxResults",
+                          "value": "1000"
+                        },
+                        {
+                          "key": "includeVersions",
+                          "value": "false",
+                          "description": "true lists noncurrent versions and delete markers too"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "a5ac4cd5-006a-5c2e-8b7b-d182bfaa8bc4"
+            },
+            {
+              "name": "List snapshot objects by prefix, paged",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Only the prefix\", function () { pm.response.json().Objects.forEach(function (o) { pm.expect(o.Key.indexOf(\"dt/\")).to.eql(0); }); });",
+                      "pm.test(\"At most two\", function () { pm.expect(pm.response.json().Objects.length).to.be.at.most(2); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}/objects?prefix=dt/&maxResults=2&skip=0&includeVersions=true",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots",
+                    "{{snapshot}}",
+                    "objects"
+                  ],
+                  "query": [
+                    {
+                      "key": "prefix",
+                      "value": "dt/",
+                      "description": "Only keys with this prefix"
+                    },
+                    {
+                      "key": "maxResults",
+                      "value": "2"
+                    },
+                    {
+                      "key": "skip",
+                      "value": "0"
+                    },
+                    {
+                      "key": "includeVersions",
+                      "value": "true"
+                    }
+                  ]
+                },
+                "description": "prefix keeps keys that start with it; maxResults, continuationToken, and skip page as for the snapshot list."
+              },
+              "response": [],
+              "id": "2c8d8bc2-39e8-52f2-bf1b-5d09a6cc9b19"
+            },
+            {
+              "name": "Read snapshot object",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"x-pepperx-snapshot names the snapshot\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-snapshot\")).to.eql(pm.variables.get(\"snapshotId\")); });",
+                      "pm.test(\"String value\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-value-type\")).to.eql(\"String\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}/object?key={{snapshotObjectKey}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots",
+                    "{{snapshot}}",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "{{snapshotObjectKey}}",
+                      "description": "Object key, URL-encoded"
+                    }
+                  ]
+                },
+                "description": "An object as the snapshot holds it, with the headers of a live read plus x-pepperx-snapshot. A structured value returns its JSON envelope, paged by offset and count. versionId reads one version."
+              },
+              "response": [],
+              "id": "daf04693-709a-525e-84bd-4c666f9217d1"
+            },
+            {
+              "name": "Read snapshot object metadata",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Is the key\", function () { pm.expect(pm.response.json().Key).to.eql(pm.variables.get(\"snapshotObjectKey\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}/object/metadata?key={{snapshotObjectKey}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots",
+                    "{{snapshot}}",
+                    "object",
+                    "metadata"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "{{snapshotObjectKey}}"
+                    }
+                  ]
+                },
+                "description": "The object's record in the snapshot, without its payload."
+              },
+              "response": [],
+              "id": "52c6e5f8-4898-5c09-961c-adf65e8c2205"
+            },
+            {
+              "name": "Read a key the snapshot does not hold (404)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}/object?key=postman/not-in-the-snapshot",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots",
+                    "{{snapshot}}",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "postman/not-in-the-snapshot"
+                    }
+                  ]
+                },
+                "description": "A key the snapshot does not hold is 404 NotFound."
+              },
+              "response": [],
+              "id": "8bc77254-e804-574b-8146-c99f3edaf805"
+            },
+            {
+              "name": "Container snapshot space",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Counts the snapshots\", function () { pm.expect(pm.response.json().SnapshotCount).to.be.at.least(2); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshot-space",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshot-space"
+                  ]
+                },
+                "description": "Live bytes, bytes only the container's snapshots hold (deleting every snapshot frees them), and bytes they share with live data."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"ContainerName\": \"telemetry\",\n  \"LiveBytes\": 29983,\n  \"SnapshotExclusiveBytes\": 0,\n  \"SharedBytes\": 29983,\n  \"SnapshotCount\": 2\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshot-space",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "snapshot-space"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "52fb81dd-a72f-5771-82e5-c3bfd4e71b8d"
+            },
+            {
+              "name": "Preview a rollback",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}/rollback/preview",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots",
+                    "{{snapshot}}",
+                    "rollback",
+                    "preview"
+                  ]
+                },
+                "description": "What a rollback to the snapshot would do now: how many keys it would restore, delete, and leave alone, and up to 1000 of the keys it would change. Changes nothing, takes no safety snapshot, and needs no body."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"Marked as a dry run\", function () { pm.expect(r.DryRun).to.eql(true); });",
+                      "pm.test(\"No safety snapshot\", function () { pm.expect(r.SafetySnapshotId || null).to.eql(null); });",
+                      "pm.test(\"Lists changes\", function () { pm.expect(r.Changes).to.be.an(\"array\"); });"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Roll back to the snapshot",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"No failures\", function () { pm.expect(r.Failed).to.eql(0); pm.expect(r.SnapshotId).to.eql(pm.variables.get(\"snapshotId\")); });",
+                      "pm.test(\"Safety snapshot taken\", function () { pm.expect(r.SafetySnapshotId).to.match(/^snp_/); });",
+                      "pm.collectionVariables.set('safetySnapshotId', r.SafetySnapshotId);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}/rollback",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots",
+                    "{{snapshot}}",
+                    "rollback"
+                  ]
+                },
+                "description": "Make the container match the snapshot. With PreserveCurrent (default true) a Safety snapshot is taken first, so the rollback can be undone; the test stores its Id in safetySnapshotId. Nothing changed since the snapshot here, so the keys are left alone.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"PreserveCurrent\": true,\n  \"SafetySnapshotName\": \"{{snapshot}}-safety\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"ContainerName\": \"telemetry\",\n  \"SnapshotId\": \"snp_mz1m2b3c_Hq7Wn4KxR2d\",\n  \"SafetySnapshotId\": \"snp_mz1m2e6f_Sa1Fe2Ty3Zz\",\n  \"SafetySnapshotName\": \"pm-1796556353-safety\",\n  \"KeysRestored\": 0,\n  \"KeysDeleted\": 0,\n  \"KeysUnchanged\": 29,\n  \"ExpiredSkipped\": 0,\n  \"Failed\": 0,\n  \"Warnings\": [],\n  \"DurationMs\": 41.7\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}/rollback",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "snapshots",
+                        "{{snapshot}}",
+                        "rollback"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"PreserveCurrent\": true,\n  \"SafetySnapshotName\": \"{{snapshot}}-safety\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "f727de51-102d-50b5-b6fe-b19021842c0e"
+            },
+            {
+              "name": "Restore a key into another container",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"Restored one\", function () { pm.expect(r.KeysRestored).to.eql(1); pm.expect(r.TargetContainer).to.eql(pm.variables.get(\"container\") + \"-snaprestore\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}/restore",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots",
+                    "{{snapshot}}",
+                    "restore"
+                  ]
+                },
+                "description": "Restore Keys (at most 1000) or a Prefix, or everything, into the container or into TargetContainer (created when missing). Overwrite false skips keys that exist. Name Keys, KeysBase64, or a Prefix, or set All to true to restore everything.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Keys\": [\"{{snapshotObjectKey}}\"],\n  \"TargetContainer\": \"{{container}}-snaprestore\",\n  \"Overwrite\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"SnapshotId\": \"snp_mz1m2b3c_Hq7Wn4KxR2d\",\n  \"TargetContainer\": \"telemetry-snaprestore\",\n  \"KeysRestored\": 1,\n  \"BytesRestored\": 16,\n  \"NotFound\": 0,\n  \"Skipped\": 0,\n  \"ExpiredSkipped\": 0,\n  \"Failed\": 0,\n  \"Warnings\": [],\n  \"DurationMs\": 9.3\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}/restore",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "snapshots",
+                        "{{snapshot}}",
+                        "restore"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Keys\": [\"{{snapshotObjectKey}}\"],\n  \"TargetContainer\": \"{{container}}-snaprestore\",\n  \"Overwrite\": true\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "fd7676f8-de4e-55cc-bbd6-45a42d28d1ca"
+            },
+            {
+              "name": "Delete restore target",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is one of 200, 204\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 204]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-snaprestore?force=true",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-snaprestore"
+                  ],
+                  "query": [
+                    {
+                      "key": "force",
+                      "value": "true"
+                    }
+                  ]
+                },
+                "description": "DESTRUCTIVE. Remove the restore target."
+              },
+              "response": [],
+              "id": "33623e00-d0f7-5221-bb95-19c3148d74dd"
+            },
+            {
+              "name": "Clone the snapshot (wait)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "pm.test(\"Ready\", function () { pm.expect(pm.response.json().State).to.eql(\"Ready\"); });",
+                      "pm.test(\"From the snapshot\", function () { pm.expect(pm.response.json().SourceSnapshotId).to.eql(pm.variables.get(\"snapshotId\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}/clone",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots",
+                    "{{snapshot}}",
+                    "clone"
+                  ]
+                },
+                "description": "Create a new container as an independent full copy of the snapshot. With Wait true the call returns 201 once the copy finishes; without it, 202 at once with State Copying.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{container}}-snapclone\",\n  \"Wait\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "201 Created",
+                  "status": "Created",
+                  "code": 201,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"ContainerId\": \"ctr_mz1m3a1b_Cl1On2Ee3Rr\",\n  \"ContainerName\": \"telemetry-snapclone\",\n  \"SourceContainerId\": \"ctr_mz1m1a1b_Re1Po2Rt3Ss\",\n  \"SourceContainerName\": \"telemetry\",\n  \"SourceSnapshotId\": \"snp_mz1m2b3c_Hq7Wn4KxR2d\",\n  \"SourceSnapshotName\": \"pm-1796556353\",\n  \"ImplicitSnapshot\": false,\n  \"KeepSnapshot\": true,\n  \"State\": \"Ready\",\n  \"TotalObjects\": 29,\n  \"CopiedObjects\": 29,\n  \"CopiedBytes\": 29983,\n  \"FailedObjects\": 0,\n  \"NodeId\": \"nod_mz1k0a1b_We2Rt3Yu4Io\",\n  \"CreatedUtc\": \"2026-12-20T11:12:00.123456Z\",\n  \"CompletedUtc\": \"2026-12-20T11:12:00.412000Z\",\n  \"LastUpdateUtc\": \"2026-12-20T11:12:00.412000Z\"\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}/clone",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "snapshots",
+                        "{{snapshot}}",
+                        "clone"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Name\": \"{{container}}-snapclone\",\n  \"Wait\": true\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "b6e615b7-5c66-5e6e-8696-de728a602674"
+            },
+            {
+              "name": "Clone the container now",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 202\", function () { pm.expect(pm.response.code).to.eql(202); });",
+                      "pm.test(\"Implicit snapshot\", function () { pm.expect(pm.response.json().ImplicitSnapshot).to.eql(true); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/clone",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "clone"
+                  ]
+                },
+                "description": "Create a new container as a full copy of this container now. An implicit snapshot fixes the instant and is deleted when the copy finishes, unless KeepSnapshot. Returns 202 at once with State Copying.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{container}}-liveclone\",\n  \"KeepSnapshot\": false,\n  \"Wait\": false\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "202 Accepted",
+                  "status": "Accepted",
+                  "code": 202,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"ContainerId\": \"ctr_mz1m3a1b_Cl1On2Ee3Rr\",\n  \"ContainerName\": \"telemetry-liveclone\",\n  \"SourceContainerId\": \"ctr_mz1m1a1b_Re1Po2Rt3Ss\",\n  \"SourceContainerName\": \"telemetry\",\n  \"SourceSnapshotId\": \"snp_mz1m2b3c_Hq7Wn4KxR2d\",\n  \"SourceSnapshotName\": \"clone-telemetry-liveclone-20261220-111200-123\",\n  \"ImplicitSnapshot\": true,\n  \"KeepSnapshot\": false,\n  \"State\": \"Copying\",\n  \"TotalObjects\": 29,\n  \"CopiedObjects\": 0,\n  \"CopiedBytes\": 0,\n  \"FailedObjects\": 0,\n  \"NodeId\": \"nod_mz1k0a1b_We2Rt3Yu4Io\",\n  \"CreatedUtc\": \"2026-12-20T11:12:00.123456Z\",\n  \"CompletedUtc\": null,\n  \"LastUpdateUtc\": \"2026-12-20T11:12:00.412000Z\"\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/clone",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "clone"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Name\": \"{{container}}-liveclone\",\n  \"KeepSnapshot\": false,\n  \"Wait\": false\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "dddc30c6-e00f-575e-906b-0ff335683e59"
+            },
+            {
+              "name": "Read clone status",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "{",
+                      "  const url = pm.variables.replaceIn('{{baseUrl}}/v1.0/containers/{{container}}-liveclone/clone');",
+                      "  let tries = 0;",
+                      "  const poll = function () {",
+                      "    pm.sendRequest(url, function (err, res) {",
+                      "      tries++;",
+                      "      if (!err && res.code === 200 && res.json().State === 'Copying' && tries < 50) { setTimeout(poll, 200); }",
+                      "    });",
+                      "  };",
+                      "  poll();",
+                      "}"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Ready\", function () { pm.expect(pm.response.json().State).to.eql(\"Ready\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-liveclone/clone",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-liveclone",
+                    "clone"
+                  ]
+                },
+                "description": "The clone record of a container made by a clone: source, State (Copying, Ready, Failed), and progress. The pre-request script waits (up to about 10 s) for the copy to finish."
+              },
+              "response": [],
+              "id": "54426458-fde0-55eb-9248-b4c4e3560c04"
+            },
+            {
+              "name": "Read clone status of a container that is not a clone (404)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/clone",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "clone"
+                  ]
+                },
+                "description": "A container not made by a clone answers 404 NotFound."
+              },
+              "response": [],
+              "id": "9d9d8536-e5ad-56a5-8448-19cc037ea126"
+            },
+            {
+              "name": "Read lineage",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Lists both clones\", function () { const names = pm.response.json().Clones.map(function (c) { return c.ContainerName; }); pm.expect(names).to.include(pm.variables.get(\"container\") + \"-snapclone\"); pm.expect(names).to.include(pm.variables.get(\"container\") + \"-liveclone\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/lineage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "lineage"
+                  ]
+                },
+                "description": "What the container was cloned from (ClonedFrom, null here) and the clones made from it, newest first."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"ContainerName\": \"telemetry\",\n  \"ClonedFrom\": null,\n  \"Clones\": [\n    {\n      \"ContainerId\": \"ctr_mz1m3a1b_Cl1On2Ee3Rr\",\n      \"ContainerName\": \"telemetry-snapclone\",\n      \"SourceContainerId\": \"ctr_mz1m1a1b_Re1Po2Rt3Ss\",\n      \"SourceContainerName\": \"telemetry\",\n      \"SourceSnapshotId\": \"snp_mz1m2b3c_Hq7Wn4KxR2d\",\n      \"SourceSnapshotName\": \"pm-1796556353\",\n      \"ImplicitSnapshot\": false,\n      \"KeepSnapshot\": true,\n      \"State\": \"Ready\",\n      \"TotalObjects\": 29,\n      \"CopiedObjects\": 29,\n      \"CopiedBytes\": 29983,\n      \"FailedObjects\": 0,\n      \"NodeId\": \"nod_mz1k0a1b_We2Rt3Yu4Io\",\n      \"CreatedUtc\": \"2026-12-20T11:12:00.123456Z\",\n      \"CompletedUtc\": \"2026-12-20T11:12:00.412000Z\",\n      \"LastUpdateUtc\": \"2026-12-20T11:12:00.412000Z\"\n    }\n  ]\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/lineage",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "lineage"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "06968a19-f154-5286-ad55-25d698f2f132"
+            },
+            {
+              "name": "Delete snapclone container",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is one of 200, 204\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 204]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-snapclone?force=true",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-snapclone"
+                  ],
+                  "query": [
+                    {
+                      "key": "force",
+                      "value": "true"
+                    }
+                  ]
+                },
+                "description": "DESTRUCTIVE. Remove the clone. The source and its snapshots are not touched."
+              },
+              "response": [],
+              "id": "0114acfa-bd9b-5d9f-892d-ceeb930d2c68"
+            },
+            {
+              "name": "Delete liveclone container",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is one of 200, 204\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 204]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-liveclone?force=true",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-liveclone"
+                  ],
+                  "query": [
+                    {
+                      "key": "force",
+                      "value": "true"
+                    }
+                  ]
+                },
+                "description": "DESTRUCTIVE. Remove the clone. The source and its snapshots are not touched."
+              },
+              "response": [],
+              "id": "9b9d7399-501a-59ab-bc61-df50ada84bc2"
+            },
+            {
+              "name": "Put snapshot schedule",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201 (created) or 200 (replaced)\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 201]); });",
+                      "pm.test(\"Named by the path\", function () { pm.expect(pm.response.json().Name).to.eql(pm.variables.get(\"schedule\")); });",
+                      "pm.test(\"Next run set\", function () { pm.expect(pm.response.json().NextRunUtc).to.be.a(\"string\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshot-schedules/{{schedule}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshot-schedules",
+                    "{{schedule}}"
+                  ]
+                },
+                "description": "Create or replace a schedule. Cron is five UTC fields or @hourly, @daily, @weekly, @monthly. KeepLast keeps the newest N; KeepHourly, KeepDaily, and KeepWeekly keep the newest of each of the last N hours, days, and ISO weeks. The name comes from the path.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Cron\": \"0 2 * * *\",\n  \"KeepDaily\": 7,\n  \"KeepWeekly\": 4,\n  \"Enabled\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Id\": \"sch_mz1m2c4d_Lp8Vb3NzQ5e\",\n  \"ContainerId\": \"ctr_mz1m1a1b_Re1Po2Rt3Ss\",\n  \"ContainerName\": \"telemetry\",\n  \"Name\": \"postman-nightly\",\n  \"Cron\": \"0 2 * * *\",\n  \"KeepDaily\": 7,\n  \"KeepWeekly\": 4,\n  \"Enabled\": true,\n  \"NextRunUtc\": \"2026-12-21T02:00:00Z\",\n  \"CreatedUtc\": \"2026-12-20T11:20:00.123456Z\",\n  \"LastUpdateUtc\": \"2026-12-20T11:20:00.123456Z\"\n}",
+                  "originalRequest": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshot-schedules/{{schedule}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "snapshot-schedules",
+                        "{{schedule}}"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Cron\": \"0 2 * * *\",\n  \"KeepDaily\": 7,\n  \"KeepWeekly\": 4,\n  \"Enabled\": true\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "0bee7ae2-a120-5927-a13f-77ec30a9eb87"
+            },
+            {
+              "name": "Preview a schedule's keep rules",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshot-schedules/{{schedule}}/preview",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshot-schedules",
+                    "{{schedule}}",
+                    "preview"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Cron\": \"0 2 * * *\",\n  \"KeepDaily\": 7\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "Which of the schedule's snapshots its next run would keep and delete if it were saved with this body, and the least that deleting them frees. Saves nothing."
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"Counts what it would keep and delete\", function () { pm.expect(r.Kept).to.be.a(\"number\"); pm.expect(r.Deleted).to.be.a(\"number\"); });"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Put snapshot schedule (bad cron, 400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshot-schedules/{{schedule}}-bad",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshot-schedules",
+                    "{{schedule}}-bad"
+                  ]
+                },
+                "description": "An invalid cron expression or keep rule is 400 BadRequest.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Cron\": \"61 * * * *\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "5a0f48a8-510c-523d-818e-00401973bd11"
+            },
+            {
+              "name": "List snapshot schedules",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Lists the schedule\", function () { pm.expect(pm.response.json().Objects.map(function (s) { return s.Name; })).to.include(pm.variables.get(\"schedule\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshot-schedules?maxResults=100",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshot-schedules"
+                  ],
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "100"
+                    }
+                  ]
+                },
+                "description": "The container's schedules by name, paged by maxResults, continuationToken, and skip."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Success\": true,\n  \"MaxResults\": 100,\n  \"EndOfResults\": true,\n  \"TotalRecords\": 1,\n  \"RecordsRemaining\": 0,\n  \"Objects\": [\n    {\n      \"Id\": \"sch_mz1m2c4d_Lp8Vb3NzQ5e\",\n      \"ContainerId\": \"ctr_mz1m1a1b_Re1Po2Rt3Ss\",\n      \"ContainerName\": \"telemetry\",\n      \"Name\": \"postman-nightly\",\n      \"Cron\": \"0 2 * * *\",\n      \"KeepDaily\": 7,\n      \"KeepWeekly\": 4,\n      \"Enabled\": true,\n      \"NextRunUtc\": \"2026-12-21T02:00:00Z\",\n      \"CreatedUtc\": \"2026-12-20T11:20:00.123456Z\",\n      \"LastUpdateUtc\": \"2026-12-20T11:20:00.123456Z\"\n    }\n  ]\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshot-schedules?maxResults=100",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "snapshot-schedules"
+                      ],
+                      "query": [
+                        {
+                          "key": "maxResults",
+                          "value": "100"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "26a0e4dd-51b0-51ae-8a0a-9bc09b339baa"
+            },
+            {
+              "name": "Read snapshot schedule",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Is the schedule\", function () { pm.expect(pm.response.json().Cron).to.eql(\"0 2 * * *\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshot-schedules/{{schedule}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshot-schedules",
+                    "{{schedule}}"
+                  ]
+                },
+                "description": "A schedule by name or sch_ identifier, with its next and last run and last error."
+              },
+              "response": [],
+              "id": "217053da-1343-5f38-a9ba-c46f9574a9c8"
+            },
+            {
+              "name": "Delete snapshot schedule",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshot-schedules/{{schedule}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshot-schedules",
+                    "{{schedule}}"
+                  ]
+                },
+                "description": "DESTRUCTIVE. Delete a schedule. The snapshots it took stay until they expire or are deleted."
+              },
+              "response": [],
+              "id": "13a247a5-1645-5e3b-9efa-78f94f688508"
+            },
+            {
+              "name": "Delete safety snapshot by id",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/snapshots/{{safetySnapshotId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "snapshots",
+                    "{{safetySnapshotId}}"
+                  ]
+                },
+                "description": "DESTRUCTIVE. Delete a snapshot by identifier."
+              },
+              "response": [],
+              "id": "409b4bc6-48eb-5503-bd25-e5740022b61a"
+            },
+            {
+              "name": "Delete second snapshot",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}-2",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots",
+                    "{{snapshot}}-2"
+                  ]
+                },
+                "description": "DESTRUCTIVE. Delete a snapshot by name. Payloads only it held are reclaimed."
+              },
+              "response": [],
+              "id": "d54b852a-8695-59d1-8112-0b087c325aad"
+            },
+            {
+              "name": "Delete snapshot",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots",
+                    "{{snapshot}}"
+                  ]
+                },
+                "description": "DESTRUCTIVE. Delete the snapshot. While a clone is still copying from a snapshot, deleting it is 409 CloneInProgress."
+              },
+              "response": [
+                {
+                  "name": "204 No Content",
+                  "status": "No Content",
+                  "code": 204,
+                  "_postman_previewlanguage": "json",
+                  "header": [],
+                  "body": "",
+                  "originalRequest": {
+                    "method": "DELETE",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "snapshots",
+                        "{{snapshot}}"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "81f5645e-7d45-5cbd-86b4-3e3bdf1c3258"
+            },
+            {
+              "name": "Read deleted snapshot (404)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });",
+                      "pm.test(\"Error is SnapshotNotFound\", function () { pm.expect(pm.response.json().Error).to.eql(\"SnapshotNotFound\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots",
+                    "{{snapshot}}"
+                  ]
+                },
+                "description": "A deleted snapshot is gone: 404 SnapshotNotFound."
+              },
+              "response": [
+                {
+                  "name": "404 Not Found",
+                  "status": "Not Found",
+                  "code": 404,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"SnapshotNotFound\",\n  \"Message\": \"Container 'telemetry' has no snapshot named 'pm-1796556353'. List its snapshots with GET /v1.0/containers/telemetry/snapshots.\",\n  \"StatusCode\": 404\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "containers",
+                        "{{container}}",
+                        "snapshots",
+                        "{{snapshot}}"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "16f83c92-0514-5c4d-af08-7324da0b5284"
+            },
+            {
+              "name": "Snapshots work in Memory mode",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// memoryTarget: memoryBaseUrl when set, else baseUrl when baseUrl is itself a Memory node.",
+                      "const memUrl = pm.variables.get('memoryBaseUrl') || (pm.variables.get('serverMode') === 'Memory' ? pm.variables.get('baseUrl') : '');",
+                      "if (!memUrl) { pm.execution.skipRequest(); } else { pm.collectionVariables.set('memoryTarget', memUrl); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"A page\", function () { pm.expect(pm.response.json().Objects).to.be.an(\"array\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{memoryTarget}}/v1.0/snapshots",
+                  "host": [
+                    "{{memoryTarget}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "snapshots"
+                  ]
+                },
+                "description": "Memory mode keeps snapshots in process memory (lost on restart); the node-wide list answers as in Durable mode."
+              },
+              "response": [],
+              "id": "14e8b770-c348-5500-8559-e859caccb593"
             }
           ]
         },

@@ -19,6 +19,15 @@ namespace PepperX.Core.Exceptions
         {
         }
 
+        /// <summary>
+        /// Instantiate with a message of the caller's (for example, a key a snapshot does not hold).
+        /// </summary>
+        /// <param name="message">Message.</param>
+        protected ObjectNotFoundException(string message)
+            : base(ApiErrorEnum.NotFound, 404, message)
+        {
+        }
+
         #endregion
     }
 }

@@ -173,6 +173,12 @@ namespace PepperX.Server
         public BackupService? Backups { get; private set; }
 
         /// <summary>
+        /// Container snapshots and clones (archive/SNAPSHOTS_AND_CLONES_PLAN.md), available after start. Without a metadata database that
+        /// keeps them it refuses every operation.
+        /// </summary>
+        public SnapshotService? ContainerSnapshots { get; private set; }
+
+        /// <summary>
         /// Storage administration, available after start.
         /// </summary>
         public StorageAdminServices? StorageAdmin { get; private set; } = null;
@@ -402,6 +408,23 @@ namespace PepperX.Server
             BackupService backupsForJanitor = Backups;
             if (backupsForJanitor.Available) _Janitor.BackupMaintenance = async ct => { await backupsForJanitor.RunMaintenanceAsync(ct).ConfigureAwait(false); };
 
+            // Snapshots and clones reuse the backup service's per-record restore and snapshot-file writer.
+            ContainerSnapshots = new SnapshotService(_Db, _Storage, _Settings, containers, Backups, deletes, _Cache, _Events, _NodeId, _Logging);
+            // A snapshot keeps the container's search catalog and a clone recreates it (SN10), in both modes.
+            ContainerSnapshots.SearchEngine = _DataTypes;
+            if (_MemoryStore != null)
+            {
+                // Memory mode restores, rolls back, and clones through the ordinary write paths (SN9).
+                ContainerSnapshots.MemoryWrites = writes;
+                ContainerSnapshots.MemoryEngine = _DataTypes;
+            }
+            SnapshotService snapshotsForJanitor = ContainerSnapshots;
+            if (_Db.Snapshots != null)
+            {
+                _Janitor.SnapshotMaintenance = async ct => { await snapshotsForJanitor.RunMaintenanceAsync(ct).ConfigureAwait(false); };
+                containers.Deleted = (id, ct) => snapshotsForJanitor.OnContainerDeletedAsync(id, ct);
+            }
+
             _RestForwarded = new ForwardedClientResolver(_Settings.Rest.TrustedProxies);
             _Capture = new RequestHistoryCaptureService(_Db, _Settings.RequestHistory, _Logging, _RestForwarded);
 
@@ -440,6 +463,7 @@ namespace PepperX.Server
             {
                 _S3Handler = new S3ProtocolHandler(containers, writes, reads, deletes, search, multipart, _Db, _Settings.S3, _Logging, dataTypeService);
                 _S3Handler.MaxPutObjectBytes = _Settings.Storage.MaxObjectBytes;
+                _S3Handler.Snapshots = ContainerSnapshots;
                 _S3Handler.AttachAnalytics(analyticsHost);
                 _S3Handler.Start();
                 _Logging.Info(_Header + "S3 listener started on port " + _Settings.S3.Port);
@@ -462,6 +486,7 @@ namespace PepperX.Server
                 _RespHandler = new RespProtocolHandler(containers, _Db, _Settings, _DataTypes, _MemoryStore, _Logging, _NodeId, PubSub, Blocking, _Storage);
                 _RespHandler.AttachAnalytics(analyticsHost);
                 _RespHandler.SettingsUpdates = SettingsUpdates;
+                _RespHandler.Snapshots = ContainerSnapshots;
                 _AnalyticsGauges.Resp = _RespHandler;
                 await _RespHandler.LoadFunctionDirectoryAsync(token).ConfigureAwait(false);
                 _RespHandler.Start();
@@ -474,6 +499,7 @@ namespace PepperX.Server
             {
                 _WsHandler = new WebsocketProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Events, _Settings.Websocket, _Settings.Notifications, _Logging, dataTypeService);
                 _WsHandler.Backups = Backups;
+                _WsHandler.Snapshots = ContainerSnapshots;
                 _WsHandler.Storage = StorageAdmin;
                 _WsHandler.Memory = MemoryAdmin;
                 _WsHandler.Mode = _Mode;
@@ -487,6 +513,7 @@ namespace PepperX.Server
             {
                 _McpHandler = new McpProtocolHandler(containers, writes, reads, deletes, expiry, search, statistics, _Settings.Mcp, _Logging, dataTypeService);
                 _McpHandler.Backups = Backups;
+                _McpHandler.Snapshots = ContainerSnapshots;
                 _McpHandler.Storage = StorageAdmin;
                 _McpHandler.Memory = MemoryAdmin;
                 _McpHandler.AttachAnalytics(analyticsHost);
@@ -730,6 +757,7 @@ namespace PepperX.Server
                 DataTypeOpenApi.Register(api);
                 AdminOpenApi.Register(api);
                 AnalyticsOpenApi.Register(api);
+                SnapshotRoutes.RegisterOpenApi(api);
                 api.Tags.Add(new OpenApiTag { Name = "Backups", Description = "Backups and restore (Durable mode)" });
                 api.Tags.Add(new OpenApiTag { Name = "Versioning", Description = "Object versioning: container versioning state and version retention, version listings, version reads, permanent version deletes, and restore" });
             });
@@ -742,6 +770,7 @@ namespace PepperX.Server
             new IndexRoutes(dataTypes).Register(_RestServer);
             new AdminRoutes(statistics, rehydration, _Settings, _NodeId, _Logging, _MemoryStore, code => _ExitProcess(code)) { Backups = Backups, SettingsUpdates = SettingsUpdates, ClusterWideSettings = ClusterWideSettings, MemoryAdmin = MemoryAdmin, DataTypes = dataTypes }.Register(_RestServer);
             if (Backups != null) new BackupRoutes(Backups).Register(_RestServer);
+            if (ContainerSnapshots != null) new SnapshotRoutes(ContainerSnapshots).Register(_RestServer);
             if (StorageAdmin != null) new StorageRoutes(StorageAdmin).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
             if (Analytics != null) new AnalyticsRoutes(Analytics).Register(_RestServer);

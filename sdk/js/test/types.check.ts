@@ -44,6 +44,15 @@ import type {
   AnyValueEnvelope,
   ApiError,
   Backup,
+  CloneRecord,
+  CloneState,
+  ContainerLineage,
+  ContainerSnapshotStatistics,
+  Snapshot,
+  SnapshotKind,
+  SnapshotObjectRecord,
+  SnapshotSchedule,
+  SnapshotState,
   BackupCreateRequest,
   BackupRestoreRequest,
   BackupRestoreResult,
@@ -255,4 +264,21 @@ async function s24Surface(rest: PepperXClient, ws: PepperXWebsocketClient, warde
 
 void [apiErrors, eventType, errors, jsonPath, redisMessage, envelopes, sketches, sketchNumbers];
 void [algorithm, futureAlgorithm, checksumType, s24Errors, fieldErrors, auditList, auditQuery, s24Surface];
-void [entry, group, rule, sample, element, json, filter, query, tsCreate, surface];
+assertType<Equal<SnapshotState, 'Capturing' | 'Ready' | 'Failed' | 'Deleting'>>();
+assertType<Equal<SnapshotKind, 'Manual' | 'Scheduled' | 'Implicit' | 'Safety'>>();
+assertType<Equal<CloneState, 'Copying' | 'Ready' | 'Failed'>>();
+
+async function snapshotSurface(rest: PepperXClient, ws: PepperXWebsocketClient): Promise<void> {
+  const taken: Snapshot = await rest.createSnapshot('c', { name: 'n', retentionDays: 7 });
+  const wsTaken: Snapshot = await ws.createSnapshot('c', { expiresUtc: new Date() });
+  const page: EnumerationResult<Snapshot> = await rest.listAllSnapshots({ kind: 'Manual' }, ['c']);
+  const records: EnumerationResult<SnapshotObjectRecord> = await ws.listSnapshotObjects('c', 'n', { includeVersions: true });
+  const read: ObjectReadResult | null = await rest.readSnapshotObject('c', 'n', new Uint8Array([1]));
+  const clone: CloneRecord = await rest.cloneContainer('c', { name: 'c2', keepSnapshot: true });
+  const lineage: ContainerLineage | null = await rest.readLineage('c');
+  const schedule: SnapshotSchedule = await rest.putSnapshotSchedule('c', 's', { cron: '@daily', keepDaily: 7 });
+  const stats: ContainerSnapshotStatistics | null = (await rest.statistics()).containerSnapshots;
+  void [taken, wsTaken, page, records, read, clone, lineage, schedule, stats];
+}
+
+void [entry, group, rule, sample, element, json, filter, query, tsCreate, surface, snapshotSurface];

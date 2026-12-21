@@ -117,8 +117,8 @@ CLASSES = {
 
 
 def test_version() -> None:
-    """The package reports version 0.5.0."""
-    assert __version__ == "0.5.0"
+    """The package reports version 0.6.0."""
+    assert __version__ == "0.6.0"
 
 
 @pytest.mark.parametrize("type_name", sorted(FIXTURES))

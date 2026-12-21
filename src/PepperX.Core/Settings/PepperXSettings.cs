@@ -106,6 +106,21 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Container snapshots and clones. Never null.
+        /// </summary>
+        public SnapshotSettings Snapshots
+        {
+            get
+            {
+                return _Snapshots;
+            }
+            set
+            {
+                _Snapshots = value ?? new SnapshotSettings();
+            }
+        }
+
+        /// <summary>
         /// Object change notification settings. Never null.
         /// </summary>
         public NotificationSettings Notifications
@@ -252,6 +267,7 @@ namespace PepperX.Core.Settings
         private ClusterSettings _Cluster = new ClusterSettings();
         private ExpirySettings _Expiry = new ExpirySettings();
         private BackupSettings _Backups = new BackupSettings();
+        private SnapshotSettings _Snapshots = new SnapshotSettings();
         private NotificationSettings _Notifications = new NotificationSettings();
         private RestSettings _Rest = new RestSettings();
         private S3Settings _S3 = new S3Settings();
@@ -350,6 +366,7 @@ namespace PepperX.Core.Settings
             if (!_Resp.Validate(out error)) return false;
             if (!_Mcp.Validate(out error)) return false;
             if (!_Backups.Validate(out error)) return false;
+            if (!_Snapshots.Validate(out error)) return false;
             if (!_Analytics.Validate(out error)) return false;
             error = null;
             return true;

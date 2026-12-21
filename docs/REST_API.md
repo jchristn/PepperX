@@ -1,6 +1,6 @@
 # PepperX REST API
 
-The native REST surface of PepperX 0.5.0 (alpha). It is the most complete of the five protocols: every
+The native REST surface of PepperX 0.6.0 (alpha). It is the most complete of the five protocols: every
 capability PepperX has is reachable here, and the other four expose subsets shaped by their own
 conventions.
 
@@ -33,6 +33,7 @@ and so on) looks like when you read or write it is described once, in
 - [Command interface](#command-interface)
 - [Search indexes](#search-indexes)
 - [Backups](#backups)
+- [Snapshots and clones](#snapshots-and-clones)
 - [Admin](#admin)
 - [Storage](#storage)
 - [Memory (Memory mode)](#memory-memory-mode)
@@ -1744,6 +1745,470 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/backups/bkp_mxb0f1x2_Q8sLr2PzV1a/restor
 
 ---
 
+## Snapshots and clones
+
+A snapshot is a read-only view of one container at one instant: every current object, noncurrent version, and
+delete marker. In Durable mode it holds them by reference, so no payload is copied, and writers to the container
+wait at most `Snapshots.MaxCaptureStallMs` while the instant is fixed. In Memory mode the capture holds the
+container for its whole length, structured values are copied, and every copied byte counts against
+`MaxMemoryBytes`: a snapshot that does not fit is `507 InsufficientStorage` and nothing is evicted. A Memory-mode
+snapshot is lost when the node restarts. A snapshot can be read in place, rolled back to, restored from in part,
+or cloned into a new container. A clone is an independent full copy: writes to the clone never change the
+source, and the reverse. With `Snapshots.Enabled` false, taking a snapshot or a clone is `409 SnapshotsDisabled`
+(existing snapshots can still be read and deleted).
+
+A snapshot also keeps the container's search catalog: every Query Engine index definition (its `FT.CREATE` and
+each `FT.ALTER`), aliases, synonym groups, and dictionaries, read just before the objects are captured (an index
+created, altered, or dropped in that moment may be missed). A clone, and a restore into a container the restore
+creates, recreates them over the copied objects, so `FT.SEARCH` there answers as it did on the source at the
+snapshot's instant; vector sets are copied as objects and `VSIM` answers the same way. Rollback, and restore into a
+container that exists, leave that container's definitions as they are. See [Search](SEARCH.md#snapshots-clones-and-restores).
+
+A snapshot is addressed by its name or its `snp_` identifier under the container it was taken of. It outlives
+its container: after the container is deleted, the container-scoped routes still find the snapshot by the name
+the container had, and `GET /v1.0/snapshots` still lists it.
+
+| Route | Purpose |
+|---|---|
+| `POST /v1.0/containers/{container}/snapshots` | Take a snapshot. Body (all optional): `Name`, `Description`, and `RetentionDays` (0 to 36500; 0 keeps it until deleted) or `ExpiresUtc` (not both). `201` with the ready snapshot |
+| `GET /v1.0/containers/{container}/snapshots` | List the container's snapshots, newest first, including those of a deleted container that had this name. Query: `maxResults`, `continuationToken`, `skip`, `kind` |
+| `GET /v1.0/containers/{container}/snapshots/{snapshot}` | Read a snapshot by name or identifier |
+| `DELETE /v1.0/containers/{container}/snapshots/{snapshot}` | Delete a snapshot. Payloads only it held are reclaimed. `204`. A name means the live container's snapshot; one of an earlier container of that name is deleted by its identifier (`404` by name). When the container is deleted, a name that several containers of that name used is refused with `409 Conflict` |
+| `GET /v1.0/containers/{container}/snapshots/{snapshot}/objects` | List the snapshot's objects in key order. Query: `maxResults`, `continuationToken`, `skip`, `prefix`, `includeVersions` |
+| `GET /v1.0/containers/{container}/snapshots/{snapshot}/object?key={key}` | Read an object as the snapshot holds it |
+| `HEAD /v1.0/containers/{container}/snapshots/{snapshot}/object?key={key}` | The headers that GET would send, with no body; an error is its status with no body (`404` for a missing snapshot or key, `409` for a snapshot that is not ready) |
+| `GET /v1.0/containers/{container}/snapshots/{snapshot}/object/metadata?key={key}` | Read the record of an object in the snapshot, without its payload |
+| `POST /v1.0/containers/{container}/snapshots/{snapshot}/rollback` | Make the container match the snapshot |
+| `POST /v1.0/containers/{container}/snapshots/{snapshot}/rollback/preview` | What a rollback would restore and delete, changing nothing |
+| `POST /v1.0/containers/{container}/snapshots/{snapshot}/restore` | Restore some or all of the snapshot's current objects, into the container or another one |
+| `POST /v1.0/containers/{container}/snapshots/{snapshot}/clone` | Create a new container as a full copy of the snapshot |
+| `POST /v1.0/containers/{container}/clone` | Create a new container as a full copy of this container now |
+| `GET /v1.0/containers/{container}/clone` | Read the clone record of a container made by a clone |
+| `GET /v1.0/containers/{container}/lineage` | What the container was cloned from, and the clones made from it |
+| `GET /v1.0/containers/{container}/snapshot-space` | How the container's space divides between live data and its snapshots |
+| `GET /v1.0/containers/{container}/snapshot-schedules` | List the container's schedules by name. Query: `maxResults`, `continuationToken`, `skip` |
+| `PUT /v1.0/containers/{container}/snapshot-schedules/{schedule}` | Create (`201`) or replace (`200`) a schedule |
+| `GET /v1.0/containers/{container}/snapshot-schedules/{schedule}` | Read a schedule by name or `sch_` identifier |
+| `DELETE /v1.0/containers/{container}/snapshot-schedules/{schedule}` | Delete a schedule. `204` |
+| `POST /v1.0/containers/{container}/snapshot-schedules/{schedule}/preview` | What the next run would keep and delete if the schedule were saved with this body |
+| `GET /v1.0/snapshots` | List every container's snapshots, newest first. Query: `maxResults`, `continuationToken`, `skip`, `kind`, `container`, `containers` |
+| `GET /v1.0/snapshots/{id}` | Read a snapshot by identifier |
+| `DELETE /v1.0/snapshots/{id}` | Delete a snapshot by identifier. `204` |
+
+### Paging snapshot lists
+
+The four lists (snapshots of a container, every snapshot, a snapshot's objects, and schedules) return the
+usual page (`Success`, `MaxResults`, `TotalRecords`, `RecordsRemaining`, `EndOfResults`, `ContinuationToken`,
+`Objects`). `maxResults` defaults to 100; more than 1000 is read as 1000, and less than 1, or a value that is not
+an integer, is `400 BadRequest`. `skip` (0 or more) skips records, after the token when both are given. Pass the
+page's `ContinuationToken` back as `continuationToken` for the next page; a page with `EndOfResults: true` has no
+token, and a token the list did not return is `400`. Expired objects and snapshots are left out by the query itself,
+so a page is full unless it is the last; still, stop on `EndOfResults`, not on an empty page. Snapshots are listed newest first, objects in key order
+(newest version first within a key), and schedules by name; each list has that one order.
+
+Each list also has a `POST .../enumerate` form that takes the same query as a JSON body (`MaxResults`,
+`ContinuationToken`, `Skip`, and the list's filters) and returns the same pages:
+
+| Route | Body |
+|---|---|
+| `POST /v1.0/containers/{container}/snapshots/enumerate` | `MaxResults`, `ContinuationToken`, `Skip`, `Kind` |
+| `POST /v1.0/snapshots/enumerate` | As above, plus `Container` and `Containers` (at most 1000 names); the form to use when the list of names is too long for a URL |
+| `POST /v1.0/containers/{container}/snapshots/{snapshot}/objects/enumerate` | `MaxResults`, `ContinuationToken`, `Skip`, `Prefix`, `IncludeVersions` |
+| `POST /v1.0/containers/{container}/snapshot-schedules/enumerate` | `MaxResults`, `ContinuationToken`, `Skip` |
+
+`kind` is `Manual`, `Scheduled`, `Implicit` (taken by a clone of a live container), or `Safety` (taken before a
+rollback); any other value is `400`. On `GET /v1.0/snapshots`, `container` keeps the snapshots of containers
+with that name, and `containers` takes names, comma-separated, at most 1000 (more is a `400`).
+
+### The snapshot record
+
+```json
+{
+  "Id": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+  "ContainerId": "ctr_mz1m1a1b_Re1Po2Rt3Ss",
+  "ContainerName": "reports",
+  "Name": "before-migration",
+  "Description": "Before the schema migration",
+  "State": "Ready",
+  "Kind": "Manual",
+  "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
+  "AsOfUtc": "2026-12-01T11:10:00.123456Z",
+  "CompletedUtc": "2026-12-01T11:10:00.212000Z",
+  "ExpiresUtc": "2026-12-08T11:10:00.100000Z",
+  "ObjectCount": 201,
+  "VersionCount": 12,
+  "TotalBytes": 1048576,
+  "ExclusiveBytes": 4096,
+  "ExclusiveBytesUtc": "2026-12-01T11:15:00.000000Z",
+  "CaptureStallMs": 1.25,
+  "CreatedUtc": "2026-12-01T11:10:00.100000Z",
+  "LastUpdateUtc": "2026-12-01T11:15:00.000000Z"
+}
+```
+
+| Field | Notes |
+|---|---|
+| `State` | `Capturing`, `Ready`, `Failed`, or `Deleting`. Only a `Ready` snapshot can be read, rolled back to, restored, or cloned; any other state is `409 SnapshotNotReady` |
+| `Kind` | `Manual`, `Scheduled`, `Implicit`, or `Safety`. `Snapshots.MaxPerContainer` counts manual and scheduled snapshots only |
+| `AsOfUtc` | The instant the snapshot shows |
+| `ObjectCount`, `VersionCount`, `TotalBytes` | Current objects, noncurrent versions and delete markers, and the bytes they hold |
+| `ExclusiveBytes` | What deleting this snapshot would free, refreshed every `Snapshots.ExclusiveBytesIntervalSeconds`; `null` until first computed |
+| `CaptureStallMs` | How long writers waited while the instant was fixed |
+| `ScheduleId` | The schedule that took it, for a scheduled snapshot |
+| `ExpiresUtc` | When maintenance deletes it; `null` keeps it until deleted |
+
+### `POST /v1.0/containers/{container}/snapshots`
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots' \
+  -H 'Content-Type: application/json' \
+  -d '{"Name":"before-migration","Description":"Before the schema migration","RetentionDays":7}'
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `Name` | string | 1 to 128 letters, digits, `.`, `_`, or `-`, starting with a letter or digit; unique in the container and case-sensitive. Default `snap-<yyyyMMdd-HHmmss-fff>` |
+| `Description` | string | Free text |
+| `RetentionDays` | int | 1 to 36500 days from now; `0` (or leaving it out) keeps the snapshot until it is deleted, as for backups |
+| `ExpiresUtc` | timestamp | An absolute expiry in the future. Not with `RetentionDays` |
+
+Returns `201` with the snapshot record once it is `Ready`. A snapshot in state `Failed` (left by an earlier attempt)
+gives its name up: it is deleted and the new capture takes the name, so retrying with the same `Name` works.
+Errors: `400 BadRequest` (bad name, past expiry, or both expiry fields), `404 NotFound` (no such container),
+`409 Conflict` (a snapshot that is not `Failed` has the name; the message says whether it is still being taken),
+`409 SnapshotLimitReached`, `409 SnapshotsDisabled`, `409 ClusterUpgradeRequired` (a live node runs an older
+PepperX), and `503 CaptureTimeout` with `Retry-After` (writers did not pause within `Snapshots.MaxCaptureStallMs`
+in any of `Snapshots.CaptureAttempts` tries; retry, or raise the setting).
+
+### Reading a snapshot's objects
+
+`GET .../snapshots/{snapshot}/objects` returns object records:
+
+```json
+{
+  "Success": true,
+  "MaxResults": 100,
+  "TotalRecords": 2,
+  "RecordsRemaining": 0,
+  "EndOfResults": true,
+  "ContinuationToken": null,
+  "Objects": [
+    {
+      "ContainerId": "ctr_mz1m1a1b_Re1Po2Rt3Ss",
+      "ContainerName": "reports",
+      "Key": "2026/a.txt",
+      "ValueType": "String",
+      "SizeBytes": 5,
+      "Sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+      "Md5": "5d41402abc4b2a76b9719d911017c592",
+      "ContentType": "text/plain",
+      "Labels": [],
+      "Tags": {},
+      "CreatedUtc": "2026-12-01T11:02:00.123456Z",
+      "ExpiresUtc": null,
+      "Version": 3,
+      "VersionId": "null",
+      "State": "Active",
+      "IsDeleteMarker": false
+    }
+  ]
+}
+```
+
+The records have the same fields as the records of a [backup](BACKUPS.md) export, including internal ones such as
+`ExtentId` and `StorageLocation`. `includeVersions=true` lists noncurrent versions (`State: Noncurrent`) and delete
+markers (`IsDeleteMarker: true`) too. Objects whose absolute expiry has passed by now are left out, of the page and
+of `TotalRecords` and `RecordsRemaining` alike. A continuation token that this listing did not return is `400`.
+
+`GET .../snapshots/{snapshot}/object?key={key}` reads an object as the snapshot holds it. The key travels as
+`key` or `keyBase64`, as on the live [object routes](#objects). `versionId` reads one version the snapshot holds.
+A string returns its bytes with the headers of a live read (`Content-Type`, `ETag`, `Last-Modified`,
+`x-pepperx-sha256`, `x-pepperx-md5`, `x-pepperx-version`, `x-pepperx-version-id`, `x-pepperx-expires-utc`, and the
+object's attributes), plus `x-pepperx-snapshot` with the snapshot's identifier. `Range`, `If-Match`,
+`If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` work as on a live read. A structured value returns
+its JSON envelope (`application/vnd.pepperx.value+json`), paged by `offset` and `count` as in
+[Structured values on the object routes](#structured-values-on-the-object-routes). A key the snapshot does not
+hold is `404 NotFound`; a `versionId` that names a delete marker is `405 MethodNotAllowed` with
+`x-pepperx-delete-marker: true`.
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/before-migration/object?key=2026/a.txt'
+curl 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/before-migration/object/metadata?key=2026/a.txt'
+```
+
+`GET .../object/metadata` returns the one record, as in the listing.
+
+Snapshots can also be read over [S3](S3_API.md#snapshots), [RESP](RESP_API.md#reading-a-snapshot-pepperxsnapshotselect),
+[WebSockets](WEBSOCKETS_API.md#snapshots), and [MCP](MCP_API.md#snapshots-1).
+
+### `POST /v1.0/containers/{container}/snapshots/{snapshot}/rollback`
+
+Make the container match the snapshot: keys it holds get its value, keys it does not hold (or holds expired) are
+deleted, and unchanged keys are left alone. Writes made while it runs are not held back.
+
+| Field | Type | Notes |
+|---|---|---|
+| `PreserveCurrent` | bool | Default `true`: take a `Safety` snapshot of the container first, so the rollback can be undone by rolling back to it |
+| `SafetySnapshotName` | string | Name of the safety snapshot. Default `pre-rollback-<time>` |
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/before-migration/rollback' \
+  -H 'Content-Type: application/json' -d '{"SafetySnapshotName":"pre-rollback"}'
+```
+
+```json
+{
+  "ContainerName": "reports",
+  "SnapshotId": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+  "SafetySnapshotId": "snp_mz1m2e6f_Sa1Fe2Ty3Zz",
+  "SafetySnapshotName": "pre-rollback",
+  "KeysRestored": 12,
+  "KeysDeleted": 3,
+  "KeysUnchanged": 186,
+  "ExpiredSkipped": 0,
+  "Failed": 0,
+  "Succeeded": true,
+  "Warnings": [],
+  "DurationMs": 412.5
+}
+```
+
+A client that gives up does not stop a rollback that has started to change keys; the controller finishes it, logs the counts, and
+publishes `SnapshotRolledBack`. `404 NotFound` when the container is deleted meanwhile.
+
+The answer is `200` even when some keys failed: check `Succeeded` (true when `Failed` is 0). `Warnings` holds up
+to 100 messages about keys that failed. To undo a rollback, roll back to its safety snapshot without taking another:
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/pre-rollback/rollback' \
+  -H 'Content-Type: application/json' -d '{"PreserveCurrent":false}'
+```
+
+ A rollback changes objects only: the container's search
+index definitions, aliases, synonyms, and dictionaries stay as they are now, and its indexes follow the rolled-back
+objects. Errors: `400 BadRequest` when the snapshot was taken
+of an earlier container with this name (restore it instead), `404` for an unknown container or snapshot,
+`409 SnapshotNotReady`, `409 SnapshotsDisabled`, `409 Conflict` (the `SafetySnapshotName` is taken),
+`409 ClusterUpgradeRequired`, and `503 CaptureTimeout` (the safety snapshot could not pause writers; retry).
+
+### `POST /v1.0/containers/{container}/snapshots/{snapshot}/rollback/preview`
+
+What a rollback to the snapshot would do now. It ignores any body, changes nothing, takes no safety snapshot, and publishes no
+event. The answer has the fields of a rollback's, with `DryRun` true, and `Changes` lists up to 1000 of the keys that would
+change:
+
+```json
+{
+  "KeysRestored": 1, "KeysDeleted": 1, "KeysUnchanged": 186, "DryRun": true, "ChangesTruncated": false,
+  "Changes": [ { "Key": "2026/a.txt", "Change": "Restore" }, { "Key": "2026/new.txt", "Change": "Delete" } ]
+}
+```
+
+`Restore` writes the snapshot's value over a live one that differs, or brings a missing key back; `Delete` removes a key the
+snapshot does not hold. A key that is not valid UTF-8 has a null `Key` and its bytes in `KeyBase64`. `ChangesTruncated` is
+true when there were more. Writers go on, so a rollback made later can differ. Errors are the rollback's, but for those of
+its safety snapshot.
+
+### `POST /v1.0/containers/{container}/snapshots/{snapshot}/restore`
+
+Restore the snapshot's current objects without touching anything else.
+
+| Field | Type | Notes |
+|---|---|---|
+| `Keys` | array | Only these keys, at most 1000 per call (more is a `400`) |
+| `KeysBase64` | array | Only these keys, base64-encoded, for keys that are not UTF-8. Counted with `Keys` toward the 1000 |
+| `Prefix` | string | Only keys with this prefix (not empty). Ignored when `Keys` or `KeysBase64` is given |
+| `All` | bool | `true` restores every current object. Required when none of `Keys`, `KeysBase64`, and `Prefix` is given |
+| `TargetContainer` | string | Restore into this container, created when missing. Default: the container in the path |
+| `Overwrite` | bool | Default `true`. `false` skips keys that exist in the target |
+
+A restore must name `Keys`, `KeysBase64`, or `Prefix`, or set `All` to `true`; a body with none of them is
+`400 BadRequest` ("Name Keys, KeysBase64, or Prefix, or set All to restore every object; to make the container match
+the snapshot, roll back instead."), so an empty request never overwrites a whole container by accident. A restore
+leaves keys the snapshot does not hold alone; rollback deletes them. When restoring into the container the
+snapshot was taken of, a key that is unchanged since the snapshot is skipped.
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/before-migration/restore' \
+  -H 'Content-Type: application/json' \
+  -d '{"Keys":["2026/a.txt","2026/b.txt"],"TargetContainer":"reports-restored","Overwrite":false}'
+```
+
+```json
+{
+  "SnapshotId": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+  "TargetContainer": "reports-restored",
+  "KeysRestored": 2,
+  "BytesRestored": 10,
+  "NotFound": 0,
+  "Skipped": 0,
+  "ExpiredSkipped": 0,
+  "Failed": 0,
+  "Succeeded": true,
+  "Warnings": [],
+  "DurationMs": 18.2
+}
+```
+
+As with rollback, the answer is `200` even when some keys failed: check `Succeeded`. `NotFound` counts named keys
+the snapshot does not hold. When the restore creates `TargetContainer`, the snapshot's
+search index definitions, aliases, synonyms, and dictionaries are recreated in it after the objects are restored;
+a definition that cannot be recreated is listed in `Warnings` and the rest go on. A target that existed keeps its
+own definitions. Errors: `400 BadRequest` (no selector, more than 1000 keys, or `KeysBase64` that is not base64),
+`404 SnapshotNotFound`, `409 SnapshotNotReady`, `409 SnapshotsDisabled`.
+
+### Clones
+
+`POST /v1.0/containers/{container}/snapshots/{snapshot}/clone` copies a snapshot; `POST
+/v1.0/containers/{container}/clone` copies the container now, through an implicit snapshot that is deleted when
+the copy finishes unless `KeepSnapshot` is `true`. Either way the new container exists at once and fills while
+the copy runs; keys written to it meanwhile are kept, not overwritten. A clone of a versioned container replays
+each key's history. Once the objects are copied, the snapshot's search index definitions, aliases, synonyms, and
+dictionaries are recreated in the clone and its indexes built from the copied objects, before the clone is
+`Ready`; a definition that cannot be recreated is skipped and logged on the node. A snapshot taken before a node
+kept search catalogs (0.6.0 development builds) has none, and clones of it get no indexes.
+
+| Field | Type | Notes |
+|---|---|---|
+| `Name` | string | Required. The new container; a container with that name must not exist |
+| `KeepSnapshot` | bool | Live clones only: keep the implicit snapshot. Default `false`. Ignored for a clone of a named snapshot, which the clone never deletes |
+| `Wait` | bool | Default `false`: return `202` at once with the record in state `Copying`. `true`: return `201` once the copy is `Ready`, or `409 CloneFailed` when it failed |
+
+The main path is to answer at once and poll `GET /v1.0/containers/{name}/clone` until `State` is `Ready` or
+`Failed`; each SDK has a helper that does it (`WaitForCloneAsync`, `waitForClone`, `wait_for_clone`). `Wait: true`
+is bounded by the client's timeout: when the client gives up, the copy goes on, and retrying the clone answers
+`409 Conflict` because the container exists, so poll instead. With `Wait: true` a copy that ends `Failed` answers
+`409 CloneFailed`; the message says what failed and that the partly filled container should be deleted, and
+`Context.Clone` holds the clone record.
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/clone' \
+  -H 'Content-Type: application/json' -d '{"Name":"reports-dev"}'
+
+curl 'http://127.0.0.1:8000/v1.0/containers/reports-dev/clone'
+```
+
+```json
+{
+  "ContainerId": "ctr_mz1m3a1b_Cl1On2Ee3Rr",
+  "ContainerName": "reports-dev",
+  "SourceContainerId": "ctr_mz1m1a1b_Re1Po2Rt3Ss",
+  "SourceContainerName": "reports",
+  "SourceSnapshotId": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+  "SourceSnapshotName": "clone-20261201-111000-123-4f9c2e",
+  "ImplicitSnapshot": true,
+  "KeepSnapshot": false,
+  "State": "Copying",
+  "TotalObjects": 201,
+  "CopiedObjects": 80,
+  "CopiedBytes": 40960,
+  "FailedObjects": 0,
+  "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
+  "CreatedUtc": "2026-12-01T11:10:00.123456Z",
+  "LastUpdateUtc": "2026-12-01T11:10:01.000000Z",
+  "PercentComplete": 39.8
+}
+```
+
+`State` is `Copying`, `Ready`, or `Failed`. While a clone copies from a snapshot, deleting that snapshot is
+`409 CloneInProgress`. A failed clone's `Error` names up to five keys that could not be copied; delete the
+container and clone again. Errors: `400 BadRequest` (no `Name`, or an invalid container name, checked before
+any implicit snapshot is taken), `404 NotFound` (no source container), `404 SnapshotNotFound`, `409 Conflict` (the
+name is taken), `409 SnapshotNotReady`, `409 SnapshotsDisabled`, `409 CloneFailed` (with `Wait`),
+`409 ClusterUpgradeRequired` and `503 CaptureTimeout` (live clones, from the implicit snapshot).
+
+`GET /v1.0/containers/{container}/clone` returns the clone record of a container made by a clone, or
+`404 NotFound` when the container is not a clone. `GET /v1.0/containers/{container}/lineage` returns
+`{ ContainerName, ClonedFrom, Clones }`: the container's own clone record (or `null`) and the clones made from
+it, newest first, at most 1000.
+
+### `GET /v1.0/containers/{container}/snapshot-space`
+
+```json
+{
+  "ContainerName": "reports",
+  "LiveBytes": 1048576,
+  "SnapshotExclusiveBytes": 65536,
+  "SharedBytes": 983040,
+  "SnapshotCount": 4
+}
+```
+
+`SnapshotExclusiveBytes` is what deleting every snapshot of the container would free; `SharedBytes` is what its
+snapshots share with live data. `404` if the container does not exist.
+
+### Snapshot schedules
+
+`PUT /v1.0/containers/{container}/snapshot-schedules/{schedule}` creates (`201`) or replaces (`200`) a schedule. The name comes
+from the path; a `Name` in the body must match it or be left out. A schedule name is 1 to 64 letters, digits, `.`,
+`_`, or `-`, starting with a letter or digit.
+
+| Field | Type | Notes |
+|---|---|---|
+| `Cron` | string | Required. Five UTC fields (minute hour day-of-month month day-of-week) or `@hourly`, `@daily`, `@weekly`, `@monthly` |
+| `KeepLast` | int | Keep the newest N scheduled snapshots |
+| `KeepHourly`, `KeepDaily`, `KeepWeekly` | int | Keep the newest snapshot of each of the last N hours, days, and ISO weeks |
+| `Enabled` | bool | Default `true` |
+| `CreateOnly` | bool | Default `false`. `true` answers `409 Conflict` when the schedule exists, instead of replacing it |
+
+The keep rules take 1 to 10000 and combine: a snapshot any rule keeps is kept. With no keep rule, every snapshot
+the schedule takes stays until its own expiry; leave the rules out to keep everything (`0` is refused, because it
+would keep nothing). An invalid cron or keep rule is `400 BadRequest`. A scheduled snapshot is named
+`{schedule}-yyyyMMdd-HHmmss`.
+
+```bash
+curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/reports/snapshot-schedules/nightly' \
+  -H 'Content-Type: application/json' -d '{"Cron":"0 2 * * *","KeepDaily":7,"KeepWeekly":4}'
+```
+
+`POST .../snapshot-schedules/{schedule}/preview` takes the same body, saves nothing, and answers what the next run would do
+with those rules: `{"Kept":7,"Deleted":1,"FreedBytes":1048576,"Snapshots":[...]}`. `Kept` counts the snapshot that run
+takes, and `Snapshots` holds the ones it would delete, newest first. `FreedBytes` is the least that frees: it adds the
+`ExclusiveBytes` last measured, so bytes that several of the deleted snapshots share are left out. The schedule need not
+exist yet.
+
+```json
+{
+  "Id": "sch_mz1m2c4d_Lp8Vb3NzQ5e",
+  "ContainerId": "ctr_mz1m1a1b_Re1Po2Rt3Ss",
+  "ContainerName": "reports",
+  "Name": "nightly",
+  "Cron": "0 2 * * *",
+  "KeepLast": null,
+  "KeepHourly": null,
+  "KeepDaily": 7,
+  "KeepWeekly": 4,
+  "Enabled": true,
+  "NextRunUtc": "2026-12-02T02:00:00.000000Z",
+  "LastRunUtc": null,
+  "LastSnapshotId": null,
+  "LastError": null,
+  "CreatedUtc": "2026-12-01T11:20:00.123456Z",
+  "LastUpdateUtc": "2026-12-01T11:20:00.123456Z"
+}
+```
+
+`GET` reads a schedule by name or `sch_` identifier, with its next and last run and the last error; `DELETE`
+removes it (`204`). The snapshots a schedule took stay until they expire or are deleted. An unknown schedule is
+`404 NotFound`.
+
+### Snapshot errors
+
+| `Error` | HTTP | Meaning |
+|---|---|---|
+| `SnapshotNotFound` | 404 | The container has no snapshot with that name or identifier, or no snapshot has that identifier |
+| `SnapshotNotReady` | 409 | The snapshot is not `Ready`. The message says what to do: wait for a capture, or delete a `Failed` snapshot (its error is quoted) and take another |
+| `SnapshotLimitReached` | 409 | The container already keeps `Snapshots.MaxPerContainer` manual and scheduled snapshots. Delete one, or raise the setting |
+| `SnapshotsDisabled` | 409 | `Snapshots.Enabled` is false. Turn it on with `PUT /v1.0/admin/settings` and `SnapshotsEnabled: true` |
+| `CloneInProgress` | 409 | A clone is still copying from the snapshot being deleted |
+| `CloneFailed` | 409 | A clone with `Wait: true` ended `Failed`. `Context.Clone` holds the record; delete the partial container and clone again |
+| `ClusterUpgradeRequired` | 409 | A live node runs an older PepperX that cannot take part; upgrade every node, then retry |
+| `CaptureTimeout` | 503 | Writers did not pause within `Snapshots.MaxCaptureStallMs` in any of `Snapshots.CaptureAttempts` tries. Retryable: the answer carries `Retry-After`; raising the setting helps too |
+| `Conflict` | 409 | A snapshot name (or safety snapshot name) is taken by a snapshot that is not `Failed` |
+| `NotFound` | 404 | A key the snapshot does not hold (`Snapshot 'x' of container 'c' does not hold key 'k' (or it has expired).`), or a container that is not a clone |
+
+---
+
 ## Admin
 
 ### `GET /v1.0/admin/stats`
@@ -1801,8 +2266,9 @@ snapshot, and backup sections.
 | `Containers` | Per container: `ObjectCount` and `TotalBytes` (current objects), and the [versioning](#versioning) counters `NoncurrentVersionCount`, `NoncurrentBytes`, and `DeleteMarkerCount` |
 | `KeysByType` | Live keys by value type, both modes; types with no keys are absent |
 | `Memory` | Memory mode: the same report as [`GET /v1.0/admin/memory`](#get-v10adminmemory). `null` in Durable mode |
-| `Snapshots` | Durable mode: structured-value snapshot lag (D7). `DelaySeconds` is `Storage.StructuredSnapshotDelaySeconds`; `Dirty` values await a snapshot; `Stale` values have a snapshot older than their last change. `Applicable: false` in Memory mode |
+| `Snapshots` | Not container snapshots: this section is the structured-value snapshot writer's (the typed copy of each hash, list, set, and so on that Durable mode writes after a change). Durable mode: structured-value snapshot lag (D7). `DelaySeconds` is `Storage.StructuredSnapshotDelaySeconds`; `Dirty` values await a snapshot; `Stale` values have a snapshot older than their last change. `Applicable: false` in Memory mode |
 | `Backups` | Durable mode: backup count, referenced, `Retained`, `Pending`, and snapshot extents, and the unreferenced files the janitor has reported. `Applicable: false` in Memory mode. See [`BACKUPS.md`](BACKUPS.md) |
+| `ContainerSnapshots` | Container [snapshots](#snapshots-and-clones) (the feature whose settings are the `Snapshots` section of the settings file): `SnapshotCount`, `ReadySnapshots`, `ExclusiveBytes`, `ReferencedExtents`, `ClonesCopying`, and `EnabledSchedules`. `Applicable: false` when `Snapshots.Enabled` is false. In Memory mode `ExclusiveBytes` is every byte the snapshots hold, since each copy is charged against `MaxMemoryBytes` |
 
 ### `GET /v1.0/admin/nodes`
 
@@ -1912,6 +2378,15 @@ database location, controller identity, mode, request-history retention, and the
     "AttestEncryptionAtRest": false,
     "MaxUserMetadataBytes": 2048
   },
+  "Snapshots": {
+    "Enabled": true,
+    "MaxPerContainer": 256,
+    "MaxCaptureStallMs": 200,
+    "CaptureAttempts": 3,
+    "CloneCopyBatchSize": 500,
+    "ExclusiveBytesIntervalSeconds": 3600,
+    "StaleJobSeconds": 900
+  },
   "RequestHistoryMemoryMaxEntries": 10000,
   "AppliedLive": [],
   "RestartRequired": [],
@@ -2010,6 +2485,13 @@ curl -X PUT http://127.0.0.1:8000/v1.0/admin/settings \
 | `S3VerifyChunkSignatures` | `S3.VerifyChunkSignatures` | bool | Live |
 | `S3AttestEncryptionAtRest` | `S3.AttestEncryptionAtRest` | bool; set it only when the volume is encrypted | Live |
 | `MaxUserMetadataBytes` | `Storage.MaxUserMetadataBytes` | 0 to 8,192 | Live |
+| `SnapshotsEnabled` | `Snapshots.Enabled` | bool; `false` refuses new snapshots, clones, and rollbacks with `409 SnapshotsDisabled`, and existing snapshots stay readable | Live |
+| `SnapshotsMaxPerContainer` | `Snapshots.MaxPerContainer` | 1 to 10,000 | Live |
+| `SnapshotsMaxCaptureStallMs` | `Snapshots.MaxCaptureStallMs` | 10 to 10,000 | Live |
+| `SnapshotsCaptureAttempts` | `Snapshots.CaptureAttempts` | 1 to 10 | Live |
+| `SnapshotsCloneCopyBatchSize` | `Snapshots.CloneCopyBatchSize` | 10 to 10,000 | Live |
+| `SnapshotsExclusiveBytesIntervalSeconds` | `Snapshots.ExclusiveBytesIntervalSeconds` | 60 to 86,400 | Live |
+| `SnapshotsStaleJobSeconds` | `Snapshots.StaleJobSeconds` | 60 to 86,400; a capture or clone whose node stopped is marked failed after this long | Live |
 
 A value out of range is refused with `400` naming the field, for example
 `MemoryEvictionSampleSize: 99 is out of range; use 1 to 64.` An invalid keyspace-event flag gets the
@@ -2983,12 +3465,15 @@ Some errors also have `Context`, an object with the values behind the message.
 | `CommandNotAllowed` | 400 | The command does not run on the command interface (blocking, pub/sub, connection, server, or transaction control, or scripting that the controller does not allow) |
 | `InvalidVersioningTransition` | 400 | A container that has been versioned was asked to return to `Unversioned` |
 | `NotFound` | 404 | No such container, object, index, backup, or record, or no such route |
+| `SnapshotNotFound` | 404 | No such [snapshot](#snapshots-and-clones) of the container, or no snapshot with that identifier |
 | `NoSuchVersion` | 404 | The key has no version with the `versionId` given |
 | `MethodNotAllowed` | 405 | `versionId` names a delete marker, which has no content to read or restore (`x-pepperx-delete-marker: true`) |
 | `Conflict` | 409 | Already exists, or a concurrent modification conflict (including a [conditional write](#conditional-writes) whose key changed before it committed) |
 | `NotEmpty` | 409 | Container still holds objects and `force` was not set |
 | `NotSupportedInMode` | 409 | Not available in this server mode: rehydrate, backups, and every [storage](#storage) change in Memory mode, `PUT /v1.0/admin/memory` in Durable mode |
 | `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode controller, or retiring a storage node or volume whose shards are not rebuilt, without `?confirmDataLoss=true`; or purging [orphan shards](#orphan-shards) without `Confirm`. For storage, `Context` has the numbers |
+| `SnapshotNotReady`, `SnapshotLimitReached`, `SnapshotsDisabled`, `CloneInProgress`, `CloneFailed`, `ClusterUpgradeRequired` | 409 | See [Snapshot errors](#snapshot-errors) |
+| `CaptureTimeout` | 503 | See [Snapshot errors](#snapshot-errors); sent with `Retry-After` |
 | `PolicyUnsatisfiable` | 409 | A [protection policy](#protection-policies) needs more failure domains than there are. `Context` has `PolicyName`, `FailureDomainLevel`, `RequiredDomains`, and `AvailableDomains` |
 | `Deleting` | 410 | The extent is being deleted and is no longer readable |
 | `PreconditionFailed` | 412 | A read's `If-Match` or `If-Unmodified-Since` did not hold ([Conditional reads](#conditional-reads)), or a write's `If-None-Match: *` or `If-Match` did not hold for the key's current object, and nothing was written ([Conditional writes](#conditional-writes)) |

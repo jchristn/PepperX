@@ -225,6 +225,21 @@ namespace PepperX.Sdk.Models
         RebalancePlanRetry,
 
         /// <summary>List the moves of rebalance plan <c>Key</c>.</summary>
-        RebalanceMoveList
+        RebalanceMoveList,
+
+        /// <summary>Take a snapshot of container <c>Container</c>.</summary>
+        SnapshotCreate,
+
+        /// <summary>List the snapshots of container <c>Container</c>, or of every container when it is omitted.</summary>
+        SnapshotList,
+
+        /// <summary>Read snapshot <c>Snapshot</c> of container <c>Container</c>.</summary>
+        SnapshotRead,
+
+        /// <summary>List the objects of snapshot <c>Snapshot</c>.</summary>
+        SnapshotObjectList,
+
+        /// <summary>Read object <c>Key</c> as snapshot <c>Snapshot</c> holds it.</summary>
+        SnapshotObjectRead
     }
 }

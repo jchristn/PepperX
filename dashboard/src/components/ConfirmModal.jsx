@@ -72,6 +72,7 @@ export default function ConfirmModal({
       onClose={onCancel}
       title={title}
       size="small"
+      isBusy={busy}
       footer={
         <>
           <button ref={cancelRef} type="button" className="button-secondary" onClick={onCancel} disabled={busy}>

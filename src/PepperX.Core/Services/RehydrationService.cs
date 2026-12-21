@@ -248,6 +248,9 @@ namespace PepperX.Core.Services
                     await RehydrateStructuredVersionsAsync(files, report, targetCount, targetBytes, counted, restored, token).ConfigureAwait(false);
                 }
 
+                // SN8: snapshots come back once the live objects are, so a file a live object has is shared with them
+                // and a file only snapshots hold (marked as deleted when it stopped being live) gets a Retained row.
+                if (mutate) await RegisterSnapshotsAsync(report, token).ConfigureAwait(false);
                 await RemoveOrphansAsync(mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
                 await ReportStaleSnapshotsAsync(report, token).ConfigureAwait(false);
                 await ReconcileCountersAsync(targetCount, targetBytes, mutate, report, token).ConfigureAwait(false);
@@ -635,6 +638,24 @@ namespace PepperX.Core.Services
                 report.Drift.Add("Structured value " + extent.Id + " (" + extent.Key + ") has a stale snapshot (" + when + ", changed " + extent.LastUpdateUtc.ToString("o") + ").");
             }
             if (report.StaleSnapshots > stale.Count) report.Drift.Add((report.StaleSnapshots - stale.Count) + " more stale snapshot(s) not listed.");
+        }
+
+        private async Task RegisterSnapshotsAsync(RehydrationReport report, CancellationToken token)
+        {
+            SnapshotRegistration registration = await SnapshotService.RegisterFromManifestsAsync(_Db, _Storage, _Logging, token).ConfigureAwait(false);
+            report.SnapshotsRestored += registration.Snapshots;
+            if (registration.Failed > 0) report.Drift.Add(registration.Failed + " snapshot manifest(s) could not be registered; see the log.");
+            if (registration.Extents.Count == 0) return;
+
+            // Their files are referenced now.
+            for (int i = report.UnreferencedExtentIds.Count - 1; i >= 0; i--)
+            {
+                if (!registration.Extents.TryGetValue(report.UnreferencedExtentIds[i], out long bytes)) continue;
+                report.UnreferencedExtentIds.RemoveAt(i);
+                report.UnreferencedFiles = Math.Max(0, report.UnreferencedFiles - 1);
+                report.UnreferencedBytes = Math.Max(0, report.UnreferencedBytes - bytes);
+            }
+            report.UnreferencedLocations.RemoveAll(location => registration.Extents.ContainsKey(location.Substring(location.LastIndexOf('/') + 1)));
         }
 
         private static void AddUnreferenced(RehydrationReport report, string location, long bytes)
