@@ -51,6 +51,22 @@ namespace PepperX.Core.Responses
         }
 
         /// <summary>
+        /// The container snapshot section (SNAPSHOTS_AND_CLONES_PLAN.md SN7); <c>Applicable: false</c> where snapshots are
+        /// not available. (<see cref="Snapshots"/> is the structured value snapshot writer's section.)
+        /// </summary>
+        public ContainerSnapshotStatisticsResponse ContainerSnapshots
+        {
+            get
+            {
+                return _ContainerSnapshots;
+            }
+            set
+            {
+                _ContainerSnapshots = value ?? new ContainerSnapshotStatisticsResponse { Applicable = false };
+            }
+        }
+
+        /// <summary>
         /// The backup section (D37). On a Memory-mode node it reports <c>Applicable: false</c>.
         /// </summary>
         public BackupStatisticsResponse Backups
@@ -140,6 +156,7 @@ namespace PepperX.Core.Responses
         #region Private-Members
 
         private BackupStatisticsResponse _Backups = new BackupStatisticsResponse { Applicable = false };
+        private ContainerSnapshotStatisticsResponse _ContainerSnapshots = new ContainerSnapshotStatisticsResponse { Applicable = false };
         private SnapshotStatisticsResponse _Snapshots = new SnapshotStatisticsResponse { Applicable = false };
         private Dictionary<string, long> _KeysByType = new Dictionary<string, long>();
         private List<ContainerStatistics> _Containers = new List<ContainerStatistics>();

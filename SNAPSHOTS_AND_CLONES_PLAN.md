@@ -74,9 +74,9 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | SN2 | Snapshot model and schema | SN0, SN19 | M | Done on branch |
 | SN3 | Atomic capture | SN2 | XL | Done on branch |
 | SN4 | Reading snapshots (REST, S3, WebSockets, MCP, RESP) | SN3, SN19 | L | Done on branch |
-| SN5 | Clones | SN3 | XL | Not started |
-| SN6 | Restore and rollback | SN3, SN5 | L | Not started |
-| SN7 | Space accounting, retention, schedules | SN3 | M | Not started |
+| SN5 | Clones | SN3 | XL | Done on branch |
+| SN6 | Restore and rollback | SN3, SN5 | L | Done on branch |
+| SN7 | Space accounting, retention, schedules | SN3 | M | Done on branch |
 | SN8 | Surviving a rebuild | SN3 | M | Not started |
 | SN9 | Memory mode | SN0 (S4) | L | Not started |
 | SN10 | Search indexes and vector sets in clones and restores | SN5, SN6 | M | Not started |
@@ -534,47 +534,61 @@ Log:
 
 ### SN5. Clones
 
-Status: Not started · Depends on: SN3 · Size: XL
+Status: Done on branch · Depends on: SN3 · Size: XL
 
-- [ ] SN5.1 Clone creation: container, settings, lineage, copy job queued.
-- [ ] SN5.2 Clone job copying strings (new files through the driver) and structured values in pages; writes refused until `Ready`.
-- [ ] SN5.3 Implicit snapshots for live clones (S7).
-- [ ] SN5.4 `CloneSuite`.
+- [x] SN5.1 Clone creation: container, settings, lineage, copy job queued.
+- [x] SN5.2 Clone job copying strings (new files through the driver) and structured values in pages; ~~writes refused until `Ready`~~ a key written to the clone while it copies is kept (no overwrite).
+- [x] SN5.3 Implicit snapshots for live clones (S7).
+- [x] SN5.4 ~~`CloneSuite`~~ T-SNP-30, T-SNP-31, T-SNP-32, and T-SNP-61 in `SnapshotSuite`.
 
 Acceptance: a clone equals its snapshot; writes to a clone and its source are independent; deleting either never affects the other.
 
 Log:
 
-- (none yet)
+- 2026-12-20: `SnapshotService.CloneAsync` creates the container with the source's settings, records the clone, and
+  copies in the background in pages of `Snapshots.CloneCopyBatchSize` through `BackupService.RestoreRecordAsync`, which
+  writes new files for another container. A versioned source has each key's history replayed. Instead of refusing
+  writes until `Ready`, the copy skips a key the clone already holds, so the clone is usable at once; deleting a
+  snapshot a clone is copying from is refused (`CloneInProgress`). REST: `POST .../clone`, `POST .../snapshots/{s}/clone`
+  (202, or 201 with `Wait`), `GET .../clone`, `GET .../lineage`.
 
 ### SN6. Restore and rollback
 
-Status: Not started · Depends on: SN3, SN5 · Size: L
+Status: Done on branch · Depends on: SN3, SN5 · Size: L
 
-- [ ] SN6.1 Rollback job with safety snapshot and events.
-- [ ] SN6.2 Selective restore by key list or prefix.
-- [ ] SN6.3 `RollbackSuite`.
+- [x] SN6.1 Rollback ~~job~~ with safety snapshot and events.
+- [x] SN6.2 Selective restore by key list or prefix.
+- [x] SN6.3 ~~`RollbackSuite`~~ T-SNP-20, T-SNP-21, and T-SNP-60 in `SnapshotSuite`.
 
 Acceptance: rollback returns the container to the snapshot exactly, and the safety snapshot can undo it.
 
 Log:
 
-- (none yet)
+- 2026-12-20: Rollback runs in the request, not as a job: pass 1 deletes live keys the snapshot does not hold, pass 2
+  restores keys whose value differs (unchanged keys are left alone), after a `Safety` snapshot unless
+  `PreserveCurrent` is false; it publishes `SnapshotRolledBack`. A snapshot of an earlier container with the same name
+  is refused for rollback (use restore). Restore takes `Keys` (at most 1000), `Prefix`, `TargetContainer`, and
+  `Overwrite`.
 
 ### SN7. Space accounting, retention, schedules
 
-Status: Not started · Depends on: SN3 · Size: M
+Status: Done on branch · Depends on: SN3 · Size: M
 
-- [ ] SN7.1 Exclusive bytes job; container statistics split.
-- [ ] SN7.2 Schedules and keep rules in the maintenance loop.
-- [ ] SN7.3 Expiry and `MaxPerContainer`.
-- [ ] SN7.4 `SnapshotRetentionSuite`, `SnapshotReclaimSuite`.
+- [x] SN7.1 Exclusive bytes job; container statistics split.
+- [x] SN7.2 Schedules and keep rules in the maintenance loop.
+- [x] SN7.3 Expiry and `MaxPerContainer`.
+- [x] SN7.4 ~~`SnapshotRetentionSuite`, `SnapshotReclaimSuite`~~ T-SNP-04, T-SNP-10, T-SNP-13, T-SNP-40, T-SNP-41, T-SNP-50, and T-SNP-51 in `SnapshotSuite`.
 
 Acceptance: retention keeps exactly what the rules say, and released space is reclaimed.
 
 Log:
 
-- (none yet)
+- 2026-12-20: The janitor runs `SnapshotService.RunMaintenanceAsync` before it releases unreferenced extents: due
+  schedules (claimed per run, so one node takes each), keep rules, expired snapshots, stale captures and clones, and
+  exclusive bytes for snapshots not computed within `Snapshots.ExclusiveBytesIntervalSeconds`. The split is
+  `GET /v1.0/containers/{c}/snapshot-space` (live, snapshot-only, and shared bytes) rather than a field of every
+  container listing, which would cost a query per container; node statistics gain a `ContainerSnapshots` section
+  (`Snapshots` already names the structured snapshot writer's).
 
 ### SN8. Surviving a rebuild
 

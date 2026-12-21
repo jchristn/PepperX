@@ -173,6 +173,12 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(200, DataTypeOpenApi.Json("Clone record", "CloneRecord"))
                 .WithResponse(404, DataTypeOpenApi.Error("Container not found, or not a clone (NotFound)")));
 
+            server.Get("/v1.0/containers/{container}/snapshot-space", ReadSpaceAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("How the container's space divides: live bytes, bytes only its snapshots hold (deleting every snapshot frees them), and bytes its snapshots share with live data.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithResponse(200, DataTypeOpenApi.Json("Space", "ContainerSnapshotSpace"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)")));
+
             server.Get("/v1.0/containers/{container}/lineage", ReadLineageAsync, openApi => openApi
                 .WithTag(Tag).WithDescription("Read the container's lineage: what it was cloned from, and the clones made from it.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
@@ -439,6 +445,14 @@ namespace PepperX.Server.Api.Rest
                     return new ApiErrorResponse(ApiErrorEnum.NotFound, "Container '" + container + "' was not made by a clone.", 404);
                 }
                 return clone;
+            });
+        }
+
+        private Task<object> ReadSpaceAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                return await _Snapshots.ReadSpaceAsync(RouteHelpers.Container(request), request.CancellationToken).ConfigureAwait(false);
             });
         }
 

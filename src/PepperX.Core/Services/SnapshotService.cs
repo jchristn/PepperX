@@ -986,6 +986,27 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// How a container's space divides between live data and its snapshots.
+        /// </summary>
+        /// <param name="containerName">Container.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Space.</returns>
+        public async Task<ContainerSnapshotSpace> ReadSpaceAsync(string containerName, CancellationToken token = default)
+        {
+            ISnapshotMethods methods = RequireMethods();
+            Container container = await _Db.Containers.ReadByNameAsync(containerName, token).ConfigureAwait(false) ?? throw new ContainerNotFoundException(containerName);
+            (long snapshotOnly, long shared) = await methods.ReadContainerSpaceAsync(container.Id, token).ConfigureAwait(false);
+            return new ContainerSnapshotSpace
+            {
+                ContainerName = container.Name,
+                LiveBytes = container.TotalBytes,
+                SnapshotExclusiveBytes = snapshotOnly,
+                SharedBytes = shared,
+                SnapshotCount = await methods.CountLimitedAsync(container.Id, token).ConfigureAwait(false)
+            };
+        }
+
+        /// <summary>
         /// Counts for statistics and telemetry, or null when snapshots are not kept in the database.
         /// </summary>
         /// <param name="token">Cancellation token.</param>

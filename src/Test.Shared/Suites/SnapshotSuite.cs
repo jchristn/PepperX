@@ -248,6 +248,36 @@ namespace Test.Shared.Suites
                 Check.False(await rig.Stack.Storage.ExistsAsync(held.StorageLocation, ct), "file destroyed");
             });
 
+            yield return Fresh("T-SNP-13", "Space splits into live, snapshot-only, and shared bytes, and exclusive bytes say what deleting a snapshot frees", async (rig, ct) =>
+            {
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                await WriteAsync(rig, c.Name, "kept", "0123456789", ct);
+                await WriteAsync(rig, c.Name, "changed", "abcdefghijklmnopqrst", ct);
+                await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "first" }, ct);
+                await WriteAsync(rig, c.Name, "changed", "short", ct);
+                await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "second" }, ct);
+
+                ContainerSnapshotSpace space = await rig.Snapshots.ReadSpaceAsync(c.Name, ct);
+                Check.Equal(c.Name, space.ContainerName, "name");
+                Check.Equal(2L, space.SnapshotCount, "two snapshots");
+                Check.Equal(20L, space.SnapshotExclusiveBytes, "the overwritten value is held only by a snapshot");
+                Check.Equal(15L, space.SharedBytes, "the live values are shared");
+                Check.Equal(15L, space.LiveBytes, "live bytes");
+
+                await rig.Stack.Db.Snapshots!.ComputeExclusiveBytesAsync(TimeSpan.Zero, 100, ct);
+                Snapshot first = await rig.Snapshots.ReadAsync(c.Name, "first", ct);
+                Snapshot second = await rig.Snapshots.ReadAsync(c.Name, "second", ct);
+                Check.Equal(20L, first.ExclusiveBytes, "deleting the first frees the old value");
+                Check.Equal(0L, second.ExclusiveBytes, "the second holds only live values");
+                Check.NotNull(first.ExclusiveBytesUtc, "computed time");
+
+                SnapshotSummary summary = (await rig.Snapshots.ReadSummaryAsync(ct))!;
+                Check.True(summary.SnapshotCount >= 2 && summary.ExclusiveBytes >= 20, "node summary");
+                StatisticsResponse stats = await rig.Stack.Statistics.GetAsync(ct);
+                Check.True(stats.ContainerSnapshots.Applicable, "statistics section applies");
+                Check.True(stats.ContainerSnapshots.SnapshotCount >= 2, "statistics count");
+            });
+
             yield return Fresh("T-SNP-11", "A snapshot outlives its container and is found by the name the container had", async (rig, ct) =>
             {
                 ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
@@ -406,6 +436,31 @@ namespace Test.Shared.Suites
                 Check.Equal(409, exists.StatusCode, "409");
             });
 
+            yield return Fresh("T-SNP-32", "Deleting a clone's source leaves the clone whole, and deleting the clone leaves the source and its snapshot whole", async (rig, ct) =>
+            {
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                await WriteAsync(rig, c.Name, "a", "source value", ct);
+                await DurableTestHelper.SeedAsync(rig.Stack.Db, c.Id, "h", DurableTestHelper.Hash("f", "v"), ct);
+                await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "base" }, ct);
+
+                string first = DbTest.NewContainerName();
+                await rig.Snapshots.CloneAsync(c.Name, "base", new CloneCreateRequest { Name = first, Wait = true }, ct);
+                await rig.Stack.Containers.DeleteAsync(first, true, ct);
+                await rig.Stack.Janitor.ReclaimReferencesAsync(ct);
+                Check.Equal("source value", await ReadTextAsync(rig, c.Name, "a", ct), "source intact after the clone is deleted");
+                Check.Equal("source value", await SnapshotTextAsync(rig, c.Name, "base", "a", ct), "snapshot intact after the clone is deleted");
+
+                string second = DbTest.NewContainerName();
+                await rig.Snapshots.CloneAsync(c.Name, "base", new CloneCreateRequest { Name = second, Wait = true }, ct);
+                await rig.Stack.Containers.DeleteAsync(c.Name, true, ct);
+                await rig.Snapshots.DeleteAsync(c.Name, "base", ct);
+                await rig.Stack.Janitor.ReclaimReferencesAsync(ct);
+                Check.Equal("source value", await ReadTextAsync(rig, second, "a", ct), "clone intact after the source and snapshot are deleted");
+                ContainerResponse cloned = (await rig.Stack.Containers.ReadAsync(second, ct))!;
+                Extent h = (await rig.Stack.Db.Extents.ReadActiveAsync(cloned.Id, "h", ct))!;
+                Check.Equal(ValueTypeEnum.Hash, h.ValueType, "structured value intact");
+            });
+
             yield return Shared("T-SNP-31", "A clone of a versioned container replays each key's history", async (rig, ct) =>
             {
                 ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
@@ -545,6 +600,9 @@ namespace Test.Shared.Suites
                 Check.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/v1.0/containers/" + name + "/snapshots/v1/object?key=extra", ct)).StatusCode, "later key absent");
                 JsonNode meta = JsonNode.Parse(await client.GetStringAsync("/v1.0/containers/" + name + "/snapshots/v1/object/metadata?key=doc", ct))!;
                 Check.Equal(5L, (long)meta["SizeBytes"]!, "record");
+                JsonNode space = JsonNode.Parse(await client.GetStringAsync("/v1.0/containers/" + name + "/snapshot-space", ct))!;
+                Check.Equal(1L, (long)space["SnapshotCount"]!, "space route");
+                Check.True((long)space["SnapshotExclusiveBytes"]! >= 5, "the overwritten doc is snapshot-only");
 
                 HttpResponseMessage rolled = await client.PostAsync("/v1.0/containers/" + name + "/snapshots/v1/rollback", Json("{}"), ct);
                 Check.Equal(HttpStatusCode.OK, rolled.StatusCode, "rollback 200: " + await rolled.Content.ReadAsStringAsync(ct));
