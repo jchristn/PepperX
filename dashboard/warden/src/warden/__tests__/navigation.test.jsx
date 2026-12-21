@@ -102,11 +102,11 @@ afterEach(() => {
 });
 
 describe('navigation table', () => {
-  it('keeps the sidebar to twelve entries over thirty-seven pages', () => {
+  it('keeps the sidebar to twelve entries over thirty-eight pages', () => {
     expect(NAV_ENTRIES).toHaveLength(12);
-    expect(NAV_ITEMS).toHaveLength(37);
-    expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(37);
-    expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(37);
+    expect(NAV_ITEMS).toHaveLength(38);
+    expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(38);
+    expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(38);
   });
 
   it('maps every old page URL to its tab', () => {

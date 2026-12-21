@@ -257,7 +257,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                     break;
 
                 case "ContainerLineageRead":
-                    // Lineage names ancestors and descendants: the tenant's own are shown, any other is dropped by the rewriter.
+                case "CloneRead":
+                    // Lineage and clone records name other containers (sources, ancestors, descendants): the tenant's own
+                    // are shown by their frontend names, any other is hidden by the rewriter.
                     List<FrontendContainer> all = await _Surface.TenantContainersAsync(tenantId, token).ConfigureAwait(false);
                     foreach (FrontendContainer c in all) state.Touch(c);
                     foreach (FrontendContainer c in await RetiredAsync(_Surface, tenantId, all, token).ConfigureAwait(false)) state.Touch(c);

@@ -63,7 +63,7 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | Management API: accounts, administrators, tenants (with delete and nuke), users (with the admin flags and user nuke), credentials, sessions, roles, permissions, assignments, audit, request history, the container registry, settings, and restart (W15) | Built: see [`WARDEN_REST_API.md`](WARDEN_REST_API.md) |
 | Controller status and drain through the API (W14.5), `docker/warden/rolling-restart.sh` (W14.6) | Built: see [Proxy](WARDEN_REST_API.md#proxy) |
 | Failover drills under load (W14.7) | Run on 2026-12-16: see [Failover drills](#failover-drills) |
-| Warden dashboard (W16) | Built under `dashboard/warden`, every page wired: the data pages (Backups, Analytics, and Capacity included) through the REST data plane, and Clients and controller settings for system administrators |
+| Warden dashboard (W16) | Built under `dashboard/warden`, every page wired: the data pages (Backups, Snapshots, Analytics, and Capacity included) through the REST data plane, and Clients and controller settings for system administrators |
 | `docker/compose.warden.yaml`, images, factory reset, Grafana dashboards (W17) | Built ([`docker/README.md`](../docker/README.md#pepperxwarden)), with seed data (`factory/reset.sh --warden`, W17.6) and `smoke.py --warden` with breach checks (W17.8) |
 
 The data-plane listeners all open, and each one refuses anything it cannot classify. The REST, S3, WebSocket,
@@ -418,6 +418,7 @@ Warden uses the identity resource types from `AUTHENTICATION.md` (`Account`, `Te
 | `Channel` | Pub/sub publish and subscribe, WebSocket subscriptions | No, tenant-wide |
 | `Script` | Lua scripts and functions over RESP, REST, and WebSockets, when scripting is enabled ([Scripts and functions](#scripts-and-functions)) | No, tenant-wide |
 | `Backup` | Container backups and restores | Yes |
+| `Snapshot` | Container snapshots, their objects, rollback, restore, clones, and snapshot schedules ([Snapshots and clones](#snapshots-and-clones)) | Yes |
 | `Analytics` | Per-container analytics and top keys | Yes |
 | `RequestHistory` | Warden's request history | No |
 | `Node` | PepperX controller administration (system administrators only) | No |
@@ -437,7 +438,7 @@ plus the lowercase name, such as `rol_builtin_editor`), so every tenant can assi
 | `TenantAdmin` | Tenant scope | Every operation on every resource type in the tenant |
 | `SecurityAdmin` | Tenant scope | `Admin` on users, credentials, sessions, roles, permissions, assignments, audit, and the tenant; `Read` on those plus request history |
 | `Auditor` | Tenant scope | `Read` on users, credentials, sessions, roles, permissions, assignments, audit, the tenant, and request history |
-| `ContainerAdmin` | One container | Every operation on the container, its objects and object versions, search indexes, backups, and analytics |
+| `ContainerAdmin` | One container | Every operation on the container, its objects and object versions, search indexes, backups, snapshots, and analytics |
 | `Editor` | One container | `Read`, `Write`, and `Delete` on objects, search indexes, channels, and scripts; `Read` on the container |
 | `Viewer` | One container | `Read` on the container, its objects, search indexes, channels, and scripts |
 | `TenantMember` | Tenant scope | `Read` on the tenant record |
@@ -487,6 +488,89 @@ not being scopable is easy to miss. An `Editor` assigned to one container gets n
 grant only counts at tenant scope. Assign `Editor` at tenant scope, or add a tenant-scoped channel permission, if
 that user needs pub/sub. The same is true of `Script`: an `Editor` or `Viewer` of one container cannot run scripts
 until it also has `Script:Read` at tenant scope.
+
+### Snapshots and clones
+
+A snapshot is a read-only view of a container at one instant; a clone is a new container copied from a snapshot, or
+from a container as it is now through an implicit snapshot. Snapshots are kept in a Durable controller's PostgreSQL
+database: a Memory-mode controller answers every snapshot route `409 NotSupportedInMode`, and Warden forwards that
+answer. Warden serves the controller's snapshot routes on the REST data port with the same paths and bodies. Container
+names in paths, bodies, and responses are the tenant's frontend names, rewritten in both directions as on every other
+route. The resource type is `Snapshot`, scopable to one container like `Backup`; a clone also needs `Container:Create`.
+Of the built-in roles, `TenantAdmin` holds every snapshot operation through `All`, and `ContainerAdmin` holds every
+snapshot operation on its container. `Editor` and `Viewer` hold none.
+
+| Route | Request type | Needs |
+|---|---|---|
+| `POST /v1.0/containers/{c}/snapshots` | `SnapshotCreate` | `Snapshot:Create` |
+| `GET /v1.0/containers/{c}/snapshots` (`maxResults`, `continuationToken`, `kind`) | `SnapshotList` | `Snapshot:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}` | `SnapshotRead` | `Snapshot:Read` |
+| `DELETE /v1.0/containers/{c}/snapshots/{s}` | `SnapshotDelete` | `Snapshot:Delete` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/objects` | `SnapshotObjectList` | `Snapshot:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/object?key=` | `SnapshotObjectRead` | `Snapshot:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/object/metadata?key=` | `SnapshotObjectReadMetadata` | `Snapshot:Read` |
+| `POST /v1.0/containers/{c}/snapshots/{s}/rollback` | `SnapshotRollback` | `Snapshot:Admin` |
+| `POST /v1.0/containers/{c}/snapshots/{s}/restore` | `SnapshotRestore` | `Snapshot:Admin` on the container, and on `TargetContainer` when the body names one |
+| `POST /v1.0/containers/{c}/snapshots/{s}/clone` | `CloneFromSnapshot` | `Snapshot:Read` on the container and `Container:Create` |
+| `POST /v1.0/containers/{c}/clone` | `CloneFromContainer` | `Snapshot:Create` on the container and `Container:Create` |
+| `GET /v1.0/containers/{c}/clone` | `CloneRead` | `Container:Read` |
+| `GET /v1.0/containers/{c}/snapshot-space` | `SnapshotSpaceRead` | `Snapshot:Read` |
+| `GET /v1.0/containers/{c}/lineage` | `ContainerLineageRead` | `Container:Read` |
+| `GET /v1.0/containers/{c}/snapshot-schedules` | `SnapshotScheduleList` | `Snapshot:Read` |
+| `GET /v1.0/containers/{c}/snapshot-schedules/{name}` | `SnapshotScheduleRead` | `Snapshot:Read` |
+| `PUT /v1.0/containers/{c}/snapshot-schedules/{name}` | `SnapshotScheduleUpdate` | `Snapshot:Admin` |
+| `DELETE /v1.0/containers/{c}/snapshot-schedules/{name}` | `SnapshotScheduleDelete` | `Snapshot:Admin` |
+| `GET /v1.0/snapshots` (`container`, `containers=a,b`, `maxResults`, `continuationToken`, `kind`) | `SnapshotListAll` | Narrowed to the tenant's containers whose snapshots the caller may read, including containers deleted since |
+| `GET /v1.0/snapshots/{id}` | `SnapshotReadById` | `Snapshot:Read` on the snapshot's container |
+| `DELETE /v1.0/snapshots/{id}` | `SnapshotDeleteById` | `Snapshot:Delete` on the snapshot's container |
+
+A snapshot is named in a path by its identifier (`snp_...`) or its name. A container or snapshot of another tenant is
+`404`, as for any other container route. In `GET .../lineage`, containers of other tenants are hidden (their backend
+names never reach the caller), so a tenant never learns the names of clones it does not own.
+
+**Clones.** Both clone routes create a container in the caller's tenant: the body's `Name` is a frontend name, and
+Warden provisions it the way it provisions a container create (the same name rules, `Container:Create`, a
+`Provisioning` registry row with a fresh `wx-` backend name), then asks the controller to clone into that backend name
+and marks the row `Active` when it accepts. A clone the controller refuses (no such snapshot, or snapshots not kept in
+its mode) removes the row, is audited as `ContainerProvisionFailed`, and returns the controller's answer. `GET .../clone` reads the clone record of a container made by a clone, with the source
+container's frontend name. `POST .../restore` with a `TargetContainer` that does not exist creates it in the tenant
+the same way.
+
+**Ownership.** Warden records which tenant owns each snapshot (`snapshotownership`) and each backup
+(`backupownership`) in its database, in all four providers (schema version 4). It writes a row when it sees a snapshot
+or backup created over REST or WebSockets and, when it deletes a container, for every snapshot and backup the controller still holds for that container. So after a tenant
+deletes a container, its snapshots and backups stay the tenant's:
+
+- They are listed by the container's old name, in `GET /v1.0/containers/{old name}/snapshots` and in
+  `GET /v1.0/snapshots`, and can be read and deleted there and by ID.
+- Their objects can be listed and read.
+- Rollback, snapshot create, clone of the live container, and schedules answer `404`, because there is no container.
+- Restore needs a `TargetContainer`.
+- Clone works.
+
+**Audit.** A snapshot taken (`SnapshotCreated`), a snapshot deleted (`SnapshotDeleted`), a rollback
+(`SnapshotRolledBack`), a restore (`SnapshotRestored`), and a clone (`ContainerCloned`) are audited when the
+controller accepts them, with the frontend container name; denials are audited as `AuthorizationDenied` like every
+other data-plane denial. Reads are in request history only.
+
+**Other protocols.**
+
+| Surface | Operation | Needs |
+|---|---|---|
+| WebSockets | `SnapshotCreate` (envelope `Container`, body as the REST create) | `Snapshot:Create` |
+| WebSockets | `SnapshotList`: with `Container`, that container's snapshots; without, the tenant's snapshots, narrowed as `GET /v1.0/snapshots` is | `Snapshot:Read` |
+| WebSockets | `SnapshotRead`, `SnapshotObjectList`, `SnapshotObjectRead` (envelope field `Snapshot` names the snapshot) | `Snapshot:Read` |
+| MCP | `pepperx_snapshot_create` | `Snapshot:Create` |
+| MCP | `pepperx_snapshot_list`, `pepperx_snapshot_read`, `pepperx_snapshot_objects`, `pepperx_snapshot_object_read` | `Snapshot:Read` |
+| S3 | `GetObject`, `HeadObject`, `ListObjects`, `ListObjectsV2` with the header `x-pepperx-snapshot` or the query parameter `?snapshot=` | `Snapshot:Read` on the bucket (request types `SnapshotGetObject` and so on) |
+| S3 | Any other operation that names a snapshot | Authorized as without the snapshot; the controller refuses it with `405` |
+| RESP | `PEPPERX.SNAPSHOT.SELECT <container> <snapshot>` | `Snapshot:Read` on the container |
+
+A WebSocket `SnapshotCreate` is audited and recorded in `snapshotownership` like the REST create. Over RESP,
+`PEPPERX.SNAPSHOT.SELECT` names the tenant's container (or one it deleted whose snapshots it still owns; the select never
+creates a container); after it, reads on the connection come from the snapshot, and
+each needs `Snapshot:Read` on that container. Writes answer `READONLY`; `MULTI`, `WATCH`, and scripts are refused.
+`PEPPERX.SNAPSHOT.SELECT NONE`, `SELECT`, `PEPPERX.SELECT`, or `RESET` returns the connection to live data.
 
 ### Scripts and functions
 
@@ -811,8 +895,9 @@ release, reconciliation findings, and tenant and user nukes. On the data plane, 
 container create or delete or an S3 `CreateBucket` or `DeleteBucket`), and permanent version deletes
 (`ObjectVersionDeleted`) are audited, and so are changes to scripts and function libraries (`ScriptManaged`),
 to the protection of a container (`ContainerPolicyChanged`), to which tenants may choose a protection policy
-(`ProtectionPolicyPublished`), and to storage nodes and volumes (`StorageNodeStateChanged`: drained, undrained, or
-retired). Successful object reads and writes are not audited on any protocol, by design,
+(`ProtectionPolicyPublished`), to storage nodes and volumes (`StorageNodeStateChanged`: drained, undrained, or
+retired), and to snapshots (`SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `SnapshotRestored`, and
+`ContainerCloned`; see [Snapshots and clones](#snapshots-and-clones)). Successful object reads and writes are not audited on any protocol, by design,
 so audit volume does not grow with traffic: a REST, WebSocket, RESP, or MCP object write, and an S3 `PutObject`,
 `CopyObject`, `DeleteObject` or `DeleteObjects` that leaves a delete marker, `CompleteMultipartUpload`, or POST
 upload, each writes no audit record when it succeeds. Each such HTTP request is in request history (with its

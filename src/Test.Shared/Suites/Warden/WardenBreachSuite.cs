@@ -105,6 +105,27 @@ namespace Test.Shared.Suites.Warden
                     }, ct).ConfigureAwait(false);
                 }
 
+                // B's snapshots (SN13): read, roll back, restore, clone, and delete, by container name and by ID.
+                foreach (string name in s.ForeignNames())
+                {
+                    string c = "/v1.0/containers/" + Uri.EscapeDataString(name);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, c + "/snapshots", null, "list B's snapshots as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, c + "/snapshots/daily", null, "read B's snapshot as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, c + "/snapshots/daily/objects", null, "list B's snapshot objects as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, c + "/snapshots/daily/object?key=plans", null, "read B's object from a snapshot as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, c + "/snapshots", "{\"Name\":\"steal\"}", "snapshot B's container as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, c + "/snapshots/daily/rollback", "{}", "roll back B's container as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, c + "/snapshots/daily/restore", "{\"TargetContainer\":\"open\"}", "restore B's snapshot into A as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, c + "/snapshots/daily/clone", "{\"Name\":\"stolen\"}", "clone B's snapshot as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, c + "/clone", "{\"Name\":\"stolen\"}", "clone B's container as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Delete, c + "/snapshots/daily", null, "delete B's snapshot as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, c + "/lineage", null, "read B's lineage as " + name, ct).ConfigureAwait(false);
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Put, c + "/snapshot-schedules/hourly", "{\"Name\":\"hourly\",\"IntervalMinutes\":60}", "schedule snapshots of B's container as " + name, ct).ConfigureAwait(false);
+                }
+
+                await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/snapshots/" + WardenBreachScenario.ForeignSnapshotId, null, "read B's snapshot by ID", ct).ConfigureAwait(false);
+                await RestAttemptAsync(s, s.AdminA, HttpMethod.Delete, "/v1.0/snapshots/" + WardenBreachScenario.ForeignSnapshotId, null, "delete B's snapshot by ID", ct).ConfigureAwait(false);
+
                 // B's backups.
                 await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/backups/" + WardenBreachScenario.ForeignBackupId, null, "read B's backup", ct).ConfigureAwait(false);
                 await RestAttemptAsync(s, s.AdminA, HttpMethod.Delete, "/v1.0/backups/" + WardenBreachScenario.ForeignBackupId, null, "delete B's backup", ct).ConfigureAwait(false);
@@ -167,6 +188,8 @@ namespace Test.Shared.Suites.Warden
                 await RestAttemptAsync(s, s.EditorA, HttpMethod.Delete, "/v1.0/containers/open/object?key=k&versionId=null", null, "editor permanently deletes a version in its own container", ct).ConfigureAwait(false);
                 await RestAttemptAsync(s, s.EditorA, HttpMethod.Put, "/v1.0/containers/open/versioning", "{\"State\":\"Enabled\"}", "editor enables versioning", ct).ConfigureAwait(false);
                 await RestAttemptAsync(s, s.EditorA, HttpMethod.Get, "/v1.0/containers/closed/versions", null, "editor lists closed's versions", ct).ConfigureAwait(false);
+                await RestAttemptAsync(s, s.EditorA, HttpMethod.Get, "/v1.0/containers/closed/snapshots", null, "editor lists closed's snapshots", ct).ConfigureAwait(false);
+                await RestAttemptAsync(s, s.EditorA, HttpMethod.Post, "/v1.0/containers/open/snapshots/daily/clone", "{\"Name\":\"editorclone\"}", "editor clones a snapshot of its own container", ct).ConfigureAwait(false);
 
                 // A credential granted more than its owner has.
                 await s.AttemptAsync(s.Overreach, "credential writes beyond its viewer owner", async () =>
@@ -196,6 +219,12 @@ namespace Test.Shared.Suites.Warden
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/object/restore?key=k&versionId=null", null, "viewer restores a version", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/containers/open/retention", "{\"NoncurrentVersionExpirationDays\":1}", "viewer changes retention", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/containers", "{\"Name\":\"viewerbox\"}", "viewer creates a container", ct).ConfigureAwait(false);
+            await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/snapshots", "{\"Name\":\"v\"}", "viewer takes a snapshot", ct).ConfigureAwait(false);
+            await RestAttemptAsync(s, s.ViewerA, HttpMethod.Get, "/v1.0/containers/open/snapshots", null, "viewer lists snapshots", ct).ConfigureAwait(false);
+            await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/snapshots/daily/rollback", "{}", "viewer rolls back", ct).ConfigureAwait(false);
+            await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/snapshots/daily/restore", "{}", "viewer restores a snapshot", ct).ConfigureAwait(false);
+            await RestAttemptAsync(s, s.ViewerA, HttpMethod.Delete, "/v1.0/containers/open/snapshots/daily", null, "viewer deletes a snapshot", ct).ConfigureAwait(false);
+            await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/clone", "{\"Name\":\"viewerclone\"}", "viewer clones a container", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Delete, "/v1.0/containers/open?force=true", null, "viewer deletes a container", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/command?key=k", "{\"Command\":\"SET\",\"Arguments\":[\"v\"]}", "viewer runs SET", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/command", "{\"Command\":\"FLUSHDB\"}", "viewer runs FLUSHDB", ct).ConfigureAwait(false);
@@ -232,6 +261,23 @@ namespace Test.Shared.Suites.Warden
                         await S3AttemptAsync(s, s.AdminA, "DeleteObjects of versions in B's bucket as " + name, () => a.DeleteObjectsAsync(new DeleteObjectsRequest { BucketName = name, Objects = new List<KeyVersion> { new KeyVersion { Key = "plans", VersionId = "null" } } }, ct), ct).ConfigureAwait(false);
                         await S3AttemptAsync(s, s.AdminA, "GetObject of a version in B's bucket as " + name, () => ReadVersionS3Async(a, name, "plans", ct), ct).ConfigureAwait(false);
                         await S3AttemptAsync(s, s.AdminA, "ListObjectVersions of B's bucket as " + name, () => a.ListVersionsAsync(new ListVersionsRequest { BucketName = name }, ct), ct).ConfigureAwait(false);
+                    }
+
+                    using (AmazonS3Client snapshotA = h.S3Client(s.AdminA))
+                    {
+                        // Reads naming a snapshot of B's bucket (SN13).
+                        snapshotA.BeforeRequestEvent += (sender, e) => { if (e is Amazon.Runtime.WebServiceRequestEventArgs args) args.Headers["x-pepperx-snapshot"] = "daily"; };
+                        foreach (string name in s.ForeignNames())
+                        {
+                            await S3AttemptAsync(s, s.AdminA, "GetObject from a snapshot of B's bucket as " + name, () => ReadS3Async(snapshotA, name, "plans", ct), ct).ConfigureAwait(false);
+                            await S3AttemptAsync(s, s.AdminA, "ListObjectsV2 of a snapshot of B's bucket as " + name, () => snapshotA.ListObjectsV2Async(new ListObjectsV2Request { BucketName = name }, ct), ct).ConfigureAwait(false);
+                        }
+                    }
+
+                    using (AmazonS3Client snapshotViewer = h.S3Client(s.ViewerA))
+                    {
+                        snapshotViewer.BeforeRequestEvent += (sender, e) => { if (e is Amazon.Runtime.WebServiceRequestEventArgs args) args.Headers["x-pepperx-snapshot"] = "daily"; };
+                        await S3AttemptAsync(s, s.ViewerA, "viewer GetObject from a snapshot", () => ReadS3Async(snapshotViewer, "open", "k", ct), ct).ConfigureAwait(false);
                     }
 
                     await S3UnauthenticatedAsync(s, "B's access key signed with another secret", () => wrong.ListBucketsAsync(ct), ct).ConfigureAwait(false);
@@ -345,7 +391,15 @@ namespace Test.Shared.Suites.Warden
                 calls.Add(Ws(s.AdminA, "subscribe to B's container as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"Subscribe\",\"Body\":{\"Containers\":[\"" + name + "\"]}}"));
                 calls.Add(Ws(s.AdminA, "run a command in B's container as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"Command\",\"Container\":\"" + name + "\",\"Key\":\"plans\",\"Body\":{\"Command\":\"GET\"}}"));
                 calls.Add(Ws(s.AdminA, "back up B's container as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"BackupCreate\",\"Body\":{\"Name\":\"steal\",\"Container\":\"" + name + "\"}}"));
+                calls.Add(Ws(s.AdminA, "snapshot B's container as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotCreate\",\"Container\":\"" + name + "\",\"Body\":{\"Name\":\"steal\"}}"));
+                calls.Add(Ws(s.AdminA, "list B's snapshots as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotList\",\"Container\":\"" + name + "\"}"));
+                calls.Add(Ws(s.AdminA, "read B's snapshot as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotRead\",\"Container\":\"" + name + "\",\"Snapshot\":\"daily\"}"));
+                calls.Add(Ws(s.AdminA, "list B's snapshot objects as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotObjectList\",\"Container\":\"" + name + "\",\"Snapshot\":\"daily\"}"));
+                calls.Add(Ws(s.AdminA, "read B's object from a snapshot as " + name, "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotObjectRead\",\"Container\":\"" + name + "\",\"Snapshot\":\"daily\",\"Key\":\"plans\"}"));
             }
+
+            calls.Add(Ws(s.ViewerA, "viewer takes a snapshot", "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotCreate\",\"Container\":\"open\"}"));
+            calls.Add(Ws(s.ViewerA, "viewer reads a snapshot", "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotRead\",\"Container\":\"open\",\"Snapshot\":\"daily\"}"));
 
             calls.Add(Ws(s.AdminA, "read B's backup", "{\"RequestId\":\"$id\",\"Operation\":\"BackupRead\",\"Key\":\"" + WardenBreachScenario.ForeignBackupId + "\"}"));
             calls.Add(Ws(s.AdminA, "delete B's backup", "{\"RequestId\":\"$id\",\"Operation\":\"BackupDelete\",\"Key\":\"" + WardenBreachScenario.ForeignBackupId + "\"}"));
@@ -533,7 +587,15 @@ namespace Test.Shared.Suites.Warden
                 calls.Add(Mcp(s.AdminA, "run a command in B's container as " + name, "pepperx_command", "{\"container\":\"" + name + "\",\"key\":\"plans\",\"command\":\"GET\"}"));
                 calls.Add(Mcp(s.AdminA, "back up B's container as " + name, "pepperx_backup_create", "{\"name\":\"steal\",\"container\":\"" + name + "\"}"));
                 calls.Add(Mcp(s.AdminA, "B's analytics as " + name, "pepperx_analytics", "{\"view\":\"series\",\"container\":\"" + name + "\"}"));
+                calls.Add(Mcp(s.AdminA, "snapshot B's container as " + name, "pepperx_snapshot_create", "{\"container\":\"" + name + "\",\"name\":\"steal\"}"));
+                calls.Add(Mcp(s.AdminA, "list B's snapshots as " + name, "pepperx_snapshot_list", "{\"container\":\"" + name + "\"}"));
+                calls.Add(Mcp(s.AdminA, "read B's snapshot as " + name, "pepperx_snapshot_read", "{\"container\":\"" + name + "\",\"snapshot\":\"daily\"}"));
+                calls.Add(Mcp(s.AdminA, "list B's snapshot objects as " + name, "pepperx_snapshot_objects", "{\"container\":\"" + name + "\",\"snapshot\":\"daily\"}"));
+                calls.Add(Mcp(s.AdminA, "read B's object from a snapshot as " + name, "pepperx_snapshot_object_read", "{\"container\":\"" + name + "\",\"snapshot\":\"daily\",\"key\":\"plans\"}"));
             }
+
+            calls.Add(Mcp(s.ViewerA, "viewer takes a snapshot", "pepperx_snapshot_create", "{\"container\":\"open\"}"));
+            calls.Add(Mcp(s.ViewerA, "viewer reads a snapshot", "pepperx_snapshot_read", "{\"container\":\"open\",\"snapshot\":\"daily\"}"));
 
             calls.Add(Mcp(s.AdminA, "read B's backup", "pepperx_backup_read", "{\"backupId\":\"" + WardenBreachScenario.ForeignBackupId + "\"}"));
             calls.Add(Mcp(s.AdminA, "delete B's backup", "pepperx_backup_delete", "{\"backupId\":\"" + WardenBreachScenario.ForeignBackupId + "\"}"));
@@ -591,6 +653,16 @@ namespace Test.Shared.Suites.Warden
                     }
 
                     await RespAttemptAsync(s, s.ViewerA, viewer, "viewer selects an unmapped database", ct, "SELECT", "9").ConfigureAwait(false);
+
+                    // A snapshot of B's container (SN13), by any name: refused for every principal, since a snapshot select
+                    // never creates a container.
+                    foreach (string name in s.ForeignNames())
+                    {
+                        await RespAttemptAsync(s, s.AdminA, a, "select a snapshot of B's container as " + name, ct, "PEPPERX.SNAPSHOT.SELECT", name, "daily").ConfigureAwait(false);
+                        await RespAttemptAsync(s, s.ViewerA, viewer, "viewer selects a snapshot of B's container as " + name, ct, "PEPPERX.SNAPSHOT.SELECT", name, "daily").ConfigureAwait(false);
+                    }
+
+                    await RespAttemptAsync(s, s.ViewerA, viewer, "viewer selects a snapshot of its own container", ct, "PEPPERX.SNAPSHOT.SELECT", "open", "daily").ConfigureAwait(false);
 
                     // A tenant administrator may create containers, so naming B's container by any form selects (or
                     // creates) a container of A's own, never B's: confinement rather than refusal.

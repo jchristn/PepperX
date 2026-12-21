@@ -19,7 +19,7 @@
  * 4. `containerAdmin`: the built-in `ContainerAdmin` role, or a grant of every operation (`All` or `Admin`) on
  *    containers.
  * 5. `operator`: the built-in `Editor` role, or a grant that writes data (containers, objects, search indexes,
- *    channels, backups).
+ *    channels, backups, snapshots).
  * 6. `auditor`: the built-in `Auditor` role, or a grant that reads identity, audit, or request history.
  * 7. `viewer`: the built-in `Viewer` role, or a grant that reads data.
  * 8. `member`: the built-in `TenantMember` role, or nothing above (for example a custom role that only reads tenant
@@ -54,7 +54,7 @@ const CHANGE_OPERATIONS = ['All', 'Admin', 'Write', 'Create', 'Update', 'Delete'
 const WRITE_COVERS = new Set(['Create', 'Update', 'Delete']);
 
 /** PepperX resource types whose writes make a principal an operator. */
-const DATA_RESOURCES = new Set(['Container', 'Object', 'ObjectVersion', 'SearchIndex', 'Channel', 'Script', 'Backup']);
+const DATA_RESOURCES = new Set(['Container', 'Object', 'ObjectVersion', 'SearchIndex', 'Channel', 'Script', 'Backup', 'Snapshot']);
 
 /** Compare enum names whatever their case on the wire. */
 const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();

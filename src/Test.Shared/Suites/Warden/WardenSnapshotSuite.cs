@@ -1,0 +1,261 @@
+namespace Test.Shared.Suites.Warden
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Net.Http;
+    using System.Text;
+    using System.Text.Json;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Requests;
+    using PepperX.Warden.Core.Responses;
+    using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Core.Services;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// SNAPSHOTS_AND_CLONES_PLAN.md SN13 on a Durable node behind Warden: snapshots through the tenant's names, clones
+    /// created in the tenant's namespace, ownership that outlives the container (snapshots and backups of a deleted
+    /// container stay the tenant's, by its old name and by ID), refusals for another tenant, snapshot sessions over RESP,
+    /// and the audit records.
+    /// </summary>
+    public static class WardenSnapshotSuite
+    {
+        private const string _SuiteId = "WardenSnapshot";
+
+        /// <summary>
+        /// Build the suite.
+        /// </summary>
+        /// <returns>The suite.</returns>
+        public static TestSuiteDescriptor Build()
+        {
+            return new TestSuiteDescriptor(
+                suiteId: _SuiteId,
+                displayName: "Warden snapshots and clones: tenant names, clones in the namespace, ownership after delete, audit",
+                cases: new List<TestCaseDescriptor>
+                {
+                    new TestCaseDescriptor(_SuiteId, "Lifecycle", "Snapshots, rollback, clones, and deleting a container keep everything the tenant's and nothing another tenant's", ct => LifecycleAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "Resp", "A RESP snapshot session reads the snapshot of the tenant's container, refuses writes, and ends on NONE", ct => RespAsync(ct))
+                });
+        }
+
+        private static WardenHarnessOptions Options(bool resp)
+        {
+            return new WardenHarnessOptions { NodeCount = 1, NodeTarget = TestTargetEnum.Durable, S3 = false, McpHttp = false, McpTcp = false, Resp = resp };
+        }
+
+        private static async Task LifecycleAsync(CancellationToken ct)
+        {
+            await using (WardenHarness h = await WardenHarness.StartAsync(Options(false), ct).ConfigureAwait(false))
+            {
+                Tenant a = await h.TenantAsync("snap-a", ct).ConfigureAwait(false);
+                Tenant b = await h.TenantAsync("snap-b", ct).ConfigureAwait(false);
+                Dictionary<string, string> adminA = WardenHarness.Headers(await h.CredentialAsync(a.Id, "admin@snap-a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false));
+                Dictionary<string, string> adminB = WardenHarness.Headers(await h.CredentialAsync(b.Id, "admin@snap-b.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false));
+
+                await CallAsync(h, HttpMethod.Put, "/v1.0/containers", adminA, "{\"Name\":\"orders\"}", 201, ct).ConfigureAwait(false);
+                FrontendContainer orders = (await h.Server.Namespace!.ResolveAsync(a.Id, "orders", ct).ConfigureAwait(false))!;
+                await WriteAsync(h, adminA, "orders", "k", "v1", ct).ConfigureAwait(false);
+
+                // A snapshot, through the tenant's names only.
+                JsonElement first = await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots", adminA, "{\"Name\":\"first\"}", 201, ct).ConfigureAwait(false);
+                string firstId = Text(first, "Id");
+                Check.Equal("orders", Text(first, "ContainerName"), "the snapshot names the frontend container");
+                await WriteAsync(h, adminA, "orders", "k", "v2", ct).ConfigureAwait(false);
+                Check.Equal("v1", await ReadAsync(h, adminA, "/v1.0/containers/orders/snapshots/first/object?key=k", ct).ConfigureAwait(false), "the snapshot holds the old value");
+                string listed = (await RawAsync(h, HttpMethod.Get, "/v1.0/containers/orders/snapshots", adminA, null, ct).ConfigureAwait(false)).Body;
+                Check.True(listed.Contains(firstId, StringComparison.Ordinal) && !listed.Contains("wx-", StringComparison.Ordinal), "listed with frontend names: " + listed);
+                await ExpectOwnerAsync(h, OwnershipKindEnum.Snapshot, firstId, a.Id, ct).ConfigureAwait(false);
+
+                // Tenant B sees none of it.
+                await CallAsync(h, HttpMethod.Get, "/v1.0/snapshots/" + firstId, adminB, null, 404, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Delete, "/v1.0/snapshots/" + firstId, adminB, null, 404, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Get, "/v1.0/containers/orders/snapshots", adminB, null, 404, ct).ConfigureAwait(false);
+                string listedB = (await RawAsync(h, HttpMethod.Get, "/v1.0/snapshots", adminB, null, ct).ConfigureAwait(false)).Body;
+                Check.False(listedB.Contains(firstId, StringComparison.Ordinal), "B's list leaves out A's snapshot: " + listedB);
+                await using (WardenWsClient ws = await h.WebsocketAsync(adminB, ct).ConfigureAwait(false))
+                {
+                    string all = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"SnapshotList\"}", ct).ConfigureAwait(false);
+                    Check.False(all.Contains(firstId, StringComparison.Ordinal), "B's WebSocket list leaves out A's snapshot: " + all);
+                }
+
+                // A rollback; its safety snapshot is the tenant's too.
+                JsonElement rolled = await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/rollback", adminA, "{}", 200, ct).ConfigureAwait(false);
+                Check.Equal("v1", await ReadAsync(h, adminA, "/v1.0/containers/orders/object?key=k", ct).ConfigureAwait(false), "rolled back");
+                string safetyId = Text(rolled, "SafetySnapshotId");
+                Check.True(safetyId.StartsWith("snp_", StringComparison.Ordinal), "a safety snapshot: " + rolled);
+                await ExpectOwnerAsync(h, OwnershipKindEnum.Snapshot, safetyId, a.Id, ct).ConfigureAwait(false);
+
+                // Clones are containers in the tenant's namespace.
+                JsonElement clone = await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/clone", adminA, "{\"Name\":\"orders-copy\",\"Wait\":true}", 201, ct).ConfigureAwait(false);
+                Check.Equal("orders-copy", Text(clone, "ContainerName"), "the clone record names the new container by its frontend name: " + clone);
+                Check.Equal("orders", Text(clone, "SourceContainerName"), "and its source: " + clone);
+                FrontendContainer? copy = await h.Server.Namespace!.ResolveAsync(a.Id, "orders-copy", ct).ConfigureAwait(false);
+                Check.True(copy != null && copy.TenantId == a.Id, "the clone is in A's namespace");
+                Check.True(await h.Server.Namespace!.ResolveAsync(b.Id, "orders-copy", ct).ConfigureAwait(false) == null, "and not in B's");
+                Check.Equal("v1", await ReadAsync(h, adminA, "/v1.0/containers/orders-copy/object?key=k", ct).ConfigureAwait(false), "the clone holds the snapshot's objects");
+                Check.Equal("orders", Text(await CallAsync(h, HttpMethod.Get, "/v1.0/containers/orders-copy/clone", adminA, null, 200, ct).ConfigureAwait(false), "SourceContainerName"), "the clone record");
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/clone", adminA, "{\"Name\":\"orders-live\",\"Wait\":true}", 201, ct).ConfigureAwait(false);
+                Check.True(await h.Server.Namespace!.ResolveAsync(a.Id, "orders-live", ct).ConfigureAwait(false) != null, "a clone of the live container too");
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/clone", adminA, "{\"Name\":\"orders-copy\"}", 409, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/clone", adminA, "{}", 400, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/clone", adminB, "{\"Name\":\"stolen\"}", 404, ct).ConfigureAwait(false);
+                Check.True(await h.Server.Namespace!.ResolveAsync(b.Id, "stolen", ct).ConfigureAwait(false) == null, "no clone for B");
+
+                // A backup's owner is written when it is taken.
+                WardenRestReply backup = await RawAsync(h, HttpMethod.Post, "/v1.0/backups", adminA, "{\"Name\":\"b1\",\"Container\":\"orders\"}", ct).ConfigureAwait(false);
+                Check.True(backup.Status == 201 || backup.Status == 202, "backup: " + backup);
+                string backupId;
+                using (JsonDocument doc = backup.Json()) backupId = doc.RootElement.GetProperty("Id").GetString() ?? String.Empty;
+                await ExpectOwnerAsync(h, OwnershipKindEnum.Backup, backupId, a.Id, ct).ConfigureAwait(false);
+
+                // The container is deleted; its snapshots and backups stay A's, by the old name and by ID.
+                WardenRestReply deleted = await RawAsync(h, HttpMethod.Delete, "/v1.0/containers/orders?force=true", adminA, null, ct).ConfigureAwait(false);
+                Check.True(deleted.Status == 200 || deleted.Status == 204, "delete: " + deleted);
+                Check.True(await h.Server.Namespace!.ResolveAsync(a.Id, "orders", ct).ConfigureAwait(false) == null, "the container is gone");
+                OwnershipRecord? kept = await h.Server.Database!.Ownership.ReadAsync(OwnershipKindEnum.Snapshot, firstId, ct).ConfigureAwait(false);
+                Check.True(kept != null && kept.ContainerName == "orders" && kept.BackendName == orders.BackendName, "ownership names the old container");
+                string afterList = (await RawAsync(h, HttpMethod.Get, "/v1.0/containers/orders/snapshots", adminA, null, ct).ConfigureAwait(false)).Body;
+                Check.True(afterList.Contains(firstId, StringComparison.Ordinal) && !afterList.Contains("wx-", StringComparison.Ordinal), "listed by the old name: " + afterList);
+                Check.Equal("orders", Text(await CallAsync(h, HttpMethod.Get, "/v1.0/snapshots/" + firstId, adminA, null, 200, ct).ConfigureAwait(false), "ContainerName"), "read by ID with the old name");
+                string allA = (await RawAsync(h, HttpMethod.Get, "/v1.0/snapshots", adminA, null, ct).ConfigureAwait(false)).Body;
+                Check.True(allA.Contains(firstId, StringComparison.Ordinal) && !allA.Contains("wx-", StringComparison.Ordinal), "in the tenant's list: " + allA);
+                await using (WardenWsClient ws = await h.WebsocketAsync(adminA, ct).ConfigureAwait(false))
+                {
+                    string all = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"SnapshotList\"}", ct).ConfigureAwait(false);
+                    Check.True(all.Contains(firstId, StringComparison.Ordinal) && !all.Contains("wx-", StringComparison.Ordinal), "in the WebSocket list: " + all);
+                    string read = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"SnapshotRead\",\"Container\":\"orders\",\"Snapshot\":\"first\"}", ct).ConfigureAwait(false);
+                    Check.True(read.Contains(firstId, StringComparison.Ordinal) && read.Contains("\"StatusCode\":200", StringComparison.Ordinal), "read over WebSockets by the old name: " + read);
+                }
+
+                Check.Equal("v1", await ReadAsync(h, adminA, "/v1.0/containers/orders/snapshots/first/object?key=k", ct).ConfigureAwait(false), "objects are still read");
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/rollback", adminA, "{}", 404, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/restore", adminA, "{}", 400, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/restore", adminA, "{\"TargetContainer\":\"orders-restored\"}", 200, ct).ConfigureAwait(false);
+                Check.Equal("v1", await ReadAsync(h, adminA, "/v1.0/containers/orders-restored/object?key=k", ct).ConfigureAwait(false), "restored into a new container of the tenant");
+                Check.True(await h.Server.Namespace!.ResolveAsync(a.Id, "orders-restored", ct).ConfigureAwait(false) != null, "the restore target is in A's namespace");
+                string backups = (await RawAsync(h, HttpMethod.Get, "/v1.0/backups", adminA, null, ct).ConfigureAwait(false)).Body;
+                Check.True(backups.Contains(backupId, StringComparison.Ordinal), "the backup is still listed: " + backups);
+                await CallAsync(h, HttpMethod.Get, "/v1.0/snapshots/" + firstId, adminB, null, 404, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Get, "/v1.0/containers/orders/snapshots", adminB, null, 404, ct).ConfigureAwait(false);
+
+                // Deleting by ID forgets the owner.
+                await CallAsync(h, HttpMethod.Delete, "/v1.0/snapshots/" + safetyId, adminA, null, 204, ct).ConfigureAwait(false);
+                await ExpectOwnerAsync(h, OwnershipKindEnum.Snapshot, safetyId, null, ct).ConfigureAwait(false);
+
+                // Audit.
+                await ExpectAuditAsync(h, a.Id, AuditEventTypeEnum.SnapshotCreated, ct).ConfigureAwait(false);
+                await ExpectAuditAsync(h, a.Id, AuditEventTypeEnum.SnapshotRolledBack, ct).ConfigureAwait(false);
+                await ExpectAuditAsync(h, a.Id, AuditEventTypeEnum.SnapshotRestored, ct).ConfigureAwait(false);
+                await ExpectAuditAsync(h, a.Id, AuditEventTypeEnum.SnapshotDeleted, ct).ConfigureAwait(false);
+                await ExpectAuditAsync(h, a.Id, AuditEventTypeEnum.ContainerCloned, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task RespAsync(CancellationToken ct)
+        {
+            await using (WardenHarness h = await WardenHarness.StartAsync(Options(true), ct).ConfigureAwait(false))
+            {
+                Tenant a = await h.TenantAsync("snap-r", ct).ConfigureAwait(false);
+                CredentialSecret admin = await h.CredentialAsync(a.Id, "admin@snap-r.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                Dictionary<string, string> headers = WardenHarness.Headers(admin);
+                await CallAsync(h, HttpMethod.Put, "/v1.0/containers", headers, "{\"Name\":\"live\"}", 201, ct).ConfigureAwait(false);
+                await WriteAsync(h, headers, "live", "k", "a", ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/live/snapshots", headers, "{\"Name\":\"s\"}", 201, ct).ConfigureAwait(false);
+                await WriteAsync(h, headers, "live", "k", "b", ct).ConfigureAwait(false);
+
+                using (RespPushClient client = await h.RespAsync(ct).ConfigureAwait(false))
+                {
+                    Check.Equal("+OK\r\n", await client.CommandAsync("AUTH", admin.Credential.AccessKey, admin.SecretKey).ConfigureAwait(false), "AUTH");
+                    Check.Equal("+OK\r\n", await client.CommandAsync("PEPPERX.SELECT", "live").ConfigureAwait(false), "select live");
+                    Check.Equal("+OK\r\n", await client.CommandAsync("PEPPERX.SNAPSHOT.SELECT", "live", "s").ConfigureAwait(false), "select the snapshot");
+                    Check.Equal("$1\r\na\r\n", await client.CommandAsync("GET", "k").ConfigureAwait(false), "a read comes from the snapshot");
+                    Check.True((await client.CommandAsync("SET", "k", "z").ConfigureAwait(false)).StartsWith("-READONLY", StringComparison.Ordinal), "a write is refused");
+                    Check.True((await client.CommandAsync("MULTI").ConfigureAwait(false)).StartsWith("-ERR MULTI", StringComparison.Ordinal), "MULTI is refused");
+                    string missing = await client.CommandAsync("PEPPERX.SNAPSHOT.SELECT", "live", "nope").ConfigureAwait(false);
+                    Check.True(missing.StartsWith("-", StringComparison.Ordinal) && !missing.Contains("wx-", StringComparison.Ordinal), "a missing snapshot, without the backend name: " + missing);
+                    Check.True((await client.CommandAsync("PEPPERX.SNAPSHOT.SELECT", "other-tenant", "s").ConfigureAwait(false)).StartsWith("-NOPERM", StringComparison.Ordinal), "an unknown container is refused and not created");
+                    Check.True(await h.Server.Namespace!.ResolveAsync(a.Id, "other-tenant", ct).ConfigureAwait(false) == null, "no container was created");
+                    Check.Equal("+OK\r\n", await client.CommandAsync("PEPPERX.SNAPSHOT.SELECT", "NONE").ConfigureAwait(false), "leave the snapshot");
+                    Check.Equal("$1\r\nb\r\n", await client.CommandAsync("GET", "k").ConfigureAwait(false), "live data again");
+                    Check.Equal("+OK\r\n", await client.CommandAsync("SET", "k", "c").ConfigureAwait(false), "writes again");
+
+                    // The snapshot of a container the tenant deleted, by its old name.
+                    WardenRestReply deleted = await RawAsync(h, HttpMethod.Delete, "/v1.0/containers/live?force=true", headers, null, ct).ConfigureAwait(false);
+                    Check.True(deleted.Status == 200 || deleted.Status == 204, "delete: " + deleted);
+                    Check.Equal("+OK\r\n", await client.CommandAsync("PEPPERX.SNAPSHOT.SELECT", "live", "s").ConfigureAwait(false), "select the deleted container's snapshot");
+                    Check.Equal("$1\r\na\r\n", await client.CommandAsync("GET", "k").ConfigureAwait(false), "it still reads");
+                }
+            }
+        }
+
+        private static async Task ExpectOwnerAsync(WardenHarness h, OwnershipKindEnum kind, string id, string? tenantId, CancellationToken ct)
+        {
+            OwnershipRecord? record = null;
+            for (int i = 0; i < 50; i++)
+            {
+                record = await h.Server.Database!.Ownership.ReadAsync(kind, id, ct).ConfigureAwait(false);
+                if ((record?.TenantId) == tenantId) break;
+                await Task.Delay(100, ct).ConfigureAwait(false);
+            }
+
+            Check.Equal(tenantId, record?.TenantId, kind + " " + id + " owner");
+        }
+
+        private static async Task ExpectAuditAsync(WardenHarness h, string tenantId, AuditEventTypeEnum type, CancellationToken ct)
+        {
+            int found = 0;
+            for (int i = 0; i < 50 && found == 0; i++)
+            {
+                EnumerationResult<AuditRecord> page = await h.Server.Database!.AuditRecords.EnumerateAsync(null, new EnumerationQuery { MaxResults = 1000 }, ct).ConfigureAwait(false);
+                foreach (AuditRecord record in page.Objects)
+                {
+                    if (record.EventType == type && record.TenantId == tenantId) found++;
+                }
+
+                if (found == 0) await Task.Delay(100, ct).ConfigureAwait(false);
+            }
+
+            Check.True(found > 0, type + " audited for the tenant");
+        }
+
+        private static async Task WriteAsync(WardenHarness h, Dictionary<string, string> headers, string container, string key, string text, CancellationToken ct)
+        {
+            WardenRestReply reply = await h.HttpAsync(HttpMethod.Put, h.RestUrl + "/v1.0/containers/" + container + "/object?key=" + key, headers, new StringContent(text, Encoding.UTF8, "text/plain"), ct).ConfigureAwait(false);
+            Check.True(reply.Status == 200 || reply.Status == 201, "write " + container + "/" + key + ": " + reply);
+        }
+
+        private static async Task<string> ReadAsync(WardenHarness h, Dictionary<string, string> headers, string path, CancellationToken ct)
+        {
+            WardenRestReply reply = await RawAsync(h, HttpMethod.Get, path, headers, null, ct).ConfigureAwait(false);
+            Check.Equal(200, reply.Status, "GET " + path + ": " + reply);
+            return reply.Body;
+        }
+
+        private static async Task<WardenRestReply> RawAsync(WardenHarness h, HttpMethod method, string path, Dictionary<string, string> headers, string? json, CancellationToken ct)
+        {
+            HttpContent? content = json == null ? null : new StringContent(json, Encoding.UTF8, "application/json");
+            return await h.HttpAsync(method, h.RestUrl + path, headers, content, ct).ConfigureAwait(false);
+        }
+
+        private static async Task<JsonElement> CallAsync(WardenHarness h, HttpMethod method, string path, Dictionary<string, string> headers, string? json, int status, CancellationToken ct)
+        {
+            WardenRestReply reply = await RawAsync(h, method, path, headers, json, ct).ConfigureAwait(false);
+            Check.Equal(status, reply.Status, method + " " + path + ": " + reply);
+            using (JsonDocument document = JsonDocument.Parse(String.IsNullOrEmpty(reply.Body) ? "{}" : reply.Body)) return document.RootElement.Clone();
+        }
+
+        private static string Text(JsonElement element, string name)
+        {
+            if (element.ValueKind != JsonValueKind.Object) return String.Empty;
+            foreach (JsonProperty property in element.EnumerateObject())
+            {
+                if (String.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)) return property.Value.ToString();
+            }
+
+            return String.Empty;
+        }
+    }
+}

@@ -13,7 +13,7 @@ local PepperX node.
 | W16.3 Auth | Live: email and password (optional tenant) or access key and secret; session restore through `whoami`; refresh before expiry; logout revokes the token; a 401 from either server ends the session. |
 | W16.4 Shell | Live: grouped sidebar filtered by role; topbar with server and health, tenant switcher (system administrators), principal, role badge, language, theme, repository link, sign out. Fits 390 px. |
 | W16.5 Required pages | Live: Home, Request history, API Explorer, Server, Settings. |
-| W16.6 Data pages | Live through the data plane: Containers, Container detail (objects), Objects, Uploads, Search, Query, Backups, Analytics (tenant views, plus the node-wide ones for system administrators), Capacity (node and tenant views). Node pages for system administrators: Clients, Node settings. |
+| W16.6 Data pages | Live through the data plane: Containers, Container detail (objects), Objects, Uploads, Search, Query, Backups, Snapshots, Analytics (tenant views, plus the node-wide ones for system administrators), Capacity (node and tenant views). Node pages for system administrators: Clients, Node settings. |
 | W16.7 Administration pages | Live: Tenants (delete refused explained, nuke), Accounts, Administrators, Users (admin flag rules, nuke), Credentials (one-time secret, rotate), Container registry (adopt, release, RESP index, findings, reconcile), Roles (clone with a name), Permissions, Role permissions, Assignments, Effective permissions, Sessions, Audit (tenant and system scope, delete, prune), Proxy (nodes and replicas, drain and resume with confirmation, drain deadline, in-flight counts for the replica that answered). |
 | W16.8 Table rules | Done in `ResourcePage`: server paging with the pager above, search and per-page filters, sort through `ordering`, column selector (saved per table), row menu (View, Edit, View JSON, Duplicate, Delete, plus page actions), row click opens Edit or View, `+ Add` forms, custom confirm dialogs (no browser dialogs). Gating uses `whoami`; the server still decides. |
 | W16.9 i18n | Done: six locales (1965 keys), missing, orphan, drift, encoding, and hard-coded string checks; pseudo-locales in development. |
@@ -144,6 +144,14 @@ and otherwise renders the PepperX view with that client.
   backup is for system administrators without a tenant). On a Memory-mode node the page asks `GET /v1.0/backups`
   first and shows the node's answer: `409 NotSupportedInMode` and its message ("Backups are not available in Memory
   mode: a Memory-mode node keeps no extent files. Use a Durable-mode node."), with what it means.
+- Snapshots (SN13): Warden's own page (`src/warden/views/dataPlane/SnapshotsPage.jsx` and `SnapshotModals.jsx`; there
+  is no PepperX snapshots view to copy), laid out like Backups. "All snapshots" lists `GET /v1.0/snapshots`, which
+  Warden narrows to the tenant's containers and which keeps the snapshots of containers deleted since (shown with a
+  Deleted badge: they open, browse, restore into a named target, clone, and delete, but do not roll back). Choosing a
+  container lists its snapshots and adds take snapshot, clone the container now, the space card, and its schedules.
+  The calls are on `WardenDataClient`. On a Memory-mode node the page asks `GET /v1.0/snapshots` first and shows the
+  node's `409 NotSupportedInMode` answer, as Backups does. The tab is gated on `Snapshot:Read`, and actions the
+  caller's permissions do not allow are hidden. Tests: `src/warden/__tests__/snapshots.test.jsx`.
 - Analytics: the copied `AnalyticsView` at `/dashboard/analytics/:tab`. A tenant principal gets Protocols, Throughput,
   Latency, Errors, and Hotspots; its catalog is built by `WardenDataClient.analyticsCatalog` from its own containers
   (the node's catalog lists every tenant's containers and node-wide operation counts, so Warden keeps it for system

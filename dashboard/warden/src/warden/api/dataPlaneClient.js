@@ -8,10 +8,25 @@
  * session through the same `auth:unauthorized` event the management client raises.
  */
 
-import ApiClient, { ApiError, keyQuery, versionQuery } from '@utils/api.js';
+import ApiClient, { ApiError, buildQuery, keyQuery, versionQuery } from '@utils/api.js';
 import { downloadBlob } from '@utils/chartExport.js';
 import { resolveKey } from '@utils/keys.js';
 import { UNAUTHORIZED_EVENT } from './transport.js';
+
+/**
+ * The paging shape every table uses, from the node's enumeration envelope (`Objects`, `TotalRecords`,
+ * `RecordsRemaining`, `ContinuationToken`, `EndOfResults`).
+ * @param {object} payload
+ */
+export function toSnapshotPage(payload) {
+  return {
+    items: payload?.Objects ?? [],
+    totalCount: payload?.TotalRecords ?? 0,
+    remaining: payload?.RecordsRemaining ?? 0,
+    continuationToken: payload?.ContinuationToken ?? null,
+    endOfResults: payload?.EndOfResults ?? true,
+  };
+}
 
 /** Containers per page when listing them for the summary cards. */
 const STATS_PAGE_SIZE = 100;
@@ -219,6 +234,136 @@ export default class WardenDataClient extends ApiClient {
       Nodes: [],
       TenantScoped: true,
     };
+  }
+
+  // ------------------------------------------------------------- snapshots (SN13)
+  //
+  // Warden serves the node's snapshot routes on its data plane with the same paths; container names are the tenant's
+  // names. A snapshot is named in a path by its identifier (`snp_...`) or its name. Every list answers the
+  // enumeration envelope, normalized here into the paging shape the tables use.
+
+  _snapshotPath(container, snapshot = null) {
+    const base = `/v1.0/containers/${encodeURIComponent(container)}/snapshots`;
+    return snapshot ? `${base}/${encodeURIComponent(snapshot)}` : base;
+  }
+
+  /** One page of a container's snapshots, newest first (deleted containers' snapshots by the old name too). */
+  async listSnapshots(container, { maxResults = 100, continuationToken, skip, kind } = {}) {
+    return toSnapshotPage(await this._request('GET', `${this._snapshotPath(container)}${buildQuery({ maxResults, continuationToken, skip, kind })}`));
+  }
+
+  /**
+   * One page of every snapshot the caller may read in the tenant, deleted containers included. `container` keeps one
+   * container's; `containers` (an array) several.
+   */
+  async listAllSnapshots({ maxResults = 100, continuationToken, skip, kind, container, containers } = {}) {
+    const names = Array.isArray(containers) && containers.length ? containers.join(',') : undefined;
+    return toSnapshotPage(await this._request('GET', `/v1.0/snapshots${buildQuery({ maxResults, continuationToken, skip, kind, container, containers: names })}`));
+  }
+
+  /** Take a snapshot. `retentionDays` or `expiresUtc` (ISO 8601), never both; neither keeps it until deleted. */
+  createSnapshot(container, { name, description, retentionDays, expiresUtc } = {}) {
+    const body = {};
+    if (name) body.Name = name;
+    if (description) body.Description = description;
+    if (retentionDays !== undefined && retentionDays !== null && retentionDays !== '') body.RetentionDays = Number(retentionDays);
+    if (expiresUtc) body.ExpiresUtc = expiresUtc;
+    return this._request('POST', this._snapshotPath(container), { body });
+  }
+
+  readSnapshot(container, snapshot) {
+    return this._request('GET', this._snapshotPath(container, snapshot));
+  }
+
+  readSnapshotById(id) {
+    return this._request('GET', `/v1.0/snapshots/${encodeURIComponent(id)}`);
+  }
+
+  deleteSnapshot(container, snapshot) {
+    return this._request('DELETE', this._snapshotPath(container, snapshot));
+  }
+
+  deleteSnapshotById(id) {
+    return this._request('DELETE', `/v1.0/snapshots/${encodeURIComponent(id)}`);
+  }
+
+  /** One page of a snapshot's objects in key order; `includeVersions` adds noncurrent versions and delete markers. */
+  async listSnapshotObjects(container, snapshot, { maxResults = 100, continuationToken, prefix, includeVersions } = {}) {
+    const query = buildQuery({ maxResults, continuationToken, prefix, includeVersions: includeVersions ? 'true' : undefined });
+    return toSnapshotPage(await this._request('GET', `${this._snapshotPath(container, snapshot)}/objects${query}`));
+  }
+
+  /** The record of one object as the snapshot holds it (no payload). */
+  readSnapshotObjectMetadata(container, snapshot, key, { versionId } = {}) {
+    return this._request('GET', `${this._snapshotPath(container, snapshot)}/object/metadata?${keyQuery(key)}${versionQuery(versionId)}`);
+  }
+
+  /** Make the container match the snapshot; `preserveCurrent` (default true) takes a safety snapshot first. */
+  rollbackSnapshot(container, snapshot, { preserveCurrent = true, safetySnapshotName } = {}) {
+    const body = { PreserveCurrent: Boolean(preserveCurrent) };
+    if (safetySnapshotName) body.SafetySnapshotName = safetySnapshotName;
+    return this._request('POST', `${this._snapshotPath(container, snapshot)}/rollback`, { body });
+  }
+
+  /** Restore `keys` (at most 1000), a `prefix`, or everything, into the container or `targetContainer`. */
+  restoreSnapshot(container, snapshot, { keys, prefix, targetContainer, overwrite = true } = {}) {
+    const body = { Overwrite: Boolean(overwrite) };
+    if (keys?.length) body.Keys = keys;
+    if (prefix) body.Prefix = prefix;
+    if (targetContainer) body.TargetContainer = targetContainer;
+    return this._request('POST', `${this._snapshotPath(container, snapshot)}/restore`, { body });
+  }
+
+  /** Create container `name` as a full copy of the snapshot. Answers the clone record (`State` Copying unless `wait`). */
+  cloneSnapshot(container, snapshot, { name, wait = false } = {}) {
+    return this._request('POST', `${this._snapshotPath(container, snapshot)}/clone`, { body: { Name: name, Wait: Boolean(wait) } });
+  }
+
+  /** Create container `name` as a full copy of the container now, through an implicit snapshot. */
+  cloneContainer(container, { name, keepSnapshot = false, wait = false } = {}) {
+    return this._request('POST', `/v1.0/containers/${encodeURIComponent(container)}/clone`, {
+      body: { Name: name, KeepSnapshot: Boolean(keepSnapshot), Wait: Boolean(wait) },
+    });
+  }
+
+  /** The clone record of a container made by a clone. */
+  readClone(container) {
+    return this._request('GET', `/v1.0/containers/${encodeURIComponent(container)}/clone`);
+  }
+
+  /** Live bytes, bytes only the container's snapshots hold, and bytes they share with live data. */
+  readSnapshotSpace(container) {
+    return this._request('GET', `/v1.0/containers/${encodeURIComponent(container)}/snapshot-space`);
+  }
+
+  /** What the container was cloned from, and the clones made from it (Warden leaves out other tenants' rows). */
+  readLineage(container) {
+    return this._request('GET', `/v1.0/containers/${encodeURIComponent(container)}/lineage`);
+  }
+
+  _schedulePath(container, schedule = null) {
+    const base = `/v1.0/containers/${encodeURIComponent(container)}/snapshot-schedules`;
+    return schedule ? `${base}/${encodeURIComponent(schedule)}` : base;
+  }
+
+  async listSnapshotSchedules(container, { maxResults = 100, continuationToken } = {}) {
+    return toSnapshotPage(await this._request('GET', `${this._schedulePath(container)}${buildQuery({ maxResults, continuationToken })}`));
+  }
+
+  /** Create or replace a schedule: `cron`, the keep rules (null leaves one out), and `enabled`. */
+  putSnapshotSchedule(container, name, { cron, keepLast, keepHourly, keepDaily, keepWeekly, enabled = true } = {}) {
+    const count = (value) => (value === undefined || value === null || value === '' ? null : Number(value));
+    return this._request('PUT', this._schedulePath(container, name), {
+      body: { Cron: cron, KeepLast: count(keepLast), KeepHourly: count(keepHourly), KeepDaily: count(keepDaily), KeepWeekly: count(keepWeekly), Enabled: Boolean(enabled) },
+    });
+  }
+
+  readSnapshotSchedule(container, name) {
+    return this._request('GET', this._schedulePath(container, name));
+  }
+
+  deleteSnapshotSchedule(container, name) {
+    return this._request('DELETE', this._schedulePath(container, name));
   }
 
   /** The API Explorer's raw execution, with the same headers unless the caller set its own `Authorization`. */

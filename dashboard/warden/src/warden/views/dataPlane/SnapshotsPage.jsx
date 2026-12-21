@@ -1,0 +1,629 @@
+/**
+ * Snapshots through Warden's data plane (SN13): the tenant's snapshots, clones, and snapshot schedules, laid out like
+ * the Backups page.
+ *
+ * Choose a container to list its snapshots (paged by continuation token, filtered by kind), take one, clone the
+ * container now, see how its space divides, and manage its schedules; or choose "All snapshots" for
+ * `GET /v1.0/snapshots`, which Warden narrows to the tenant's containers whose snapshots the caller may read, including
+ * containers deleted since (Warden records which tenant owns each snapshot). A snapshot whose container is gone can
+ * still be opened, browsed, restored into another container, cloned, and deleted; it cannot be rolled back.
+ *
+ * Snapshots live in a Durable node's PostgreSQL database; a Memory-mode node answers every snapshot route
+ * `409 NotSupportedInMode`, and the page shows that answer, code and message, as the Backups page does. Actions the
+ * caller's effective permissions do not allow (`Snapshot:Create`, `Delete`, `Admin`; `Container:Create` for clones)
+ * are hidden; the server decides either way.
+ */
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router-dom';
+
+import ActionMenu from '@components/ActionMenu.jsx';
+import { Badge } from '@components/Badges.jsx';
+import ConfirmModal from '@components/ConfirmModal.jsx';
+import DataTable from '@components/DataTable.jsx';
+import EmptyState, { ErrorBanner, LoadingState } from '@components/EmptyState.jsx';
+import { BackupIcon, PlusIcon, RefreshIcon } from '@components/Icons.jsx';
+import PageHeader, { Card, Metric } from '@components/PageHeader.jsx';
+import { useApp } from '@context/AppContext.jsx';
+import useFormatters from '@hooks/useFormatters.js';
+import { MISSING_VALUE } from '../../../i18n/formatters.js';
+import { dataPlanePage } from '../../components/DataPlane.jsx';
+import {
+  CloneModal,
+  CreateSnapshotModal,
+  KindLabel,
+  RestoreModal,
+  RollbackModal,
+  ScheduleModal,
+  SnapshotDetailModal,
+  SnapshotStateBadge,
+  containerGone,
+  keepSummary,
+} from './SnapshotModals.jsx';
+
+/** The error code a node without a metadata database (Memory mode) answers on every snapshot route. */
+export const NOT_SUPPORTED_IN_MODE = 'NotSupportedInMode';
+
+/** Snapshot kinds the list can be narrowed to (`SnapshotKindEnum`). */
+export const SNAPSHOT_KINDS = ['Manual', 'Scheduled', 'Implicit', 'Safety'];
+
+/** Containers read for the picker and to tell which snapshots belong to containers deleted since. */
+const CONTAINER_LIMIT = 1000;
+
+/** How often the list is re-read while a snapshot is still being captured. */
+const POLL_MS = 2000;
+
+/** Whether an error is the node's `NotSupportedInMode` refusal. */
+export function isNotSupported(error) {
+  return error?.errorType === NOT_SUPPORTED_IN_MODE || (error?.status === 409 && /mode/i.test(error?.message || ''));
+}
+
+/**
+ * Ask the node for one snapshot and describe the refusal: `{ supported: false, status, code, message }` for a
+ * `NotSupportedInMode` answer, `{ supported: true }` when the list answers or fails for another reason (the page
+ * reports that itself).
+ * @param {object} client
+ */
+export async function probeSnapshots(client) {
+  try {
+    await client.listAllSnapshots({ maxResults: 1 });
+    return { supported: true };
+  } catch (error) {
+    if (isNotSupported(error)) return { supported: false, status: error.status ?? 409, code: error.errorType || NOT_SUPPORTED_IN_MODE, message: error.message || '' };
+    return { supported: true };
+  }
+}
+
+export function NotSupportedState({ answer }) {
+  const { t } = useTranslation();
+  return (
+    <div className="page">
+      <PageHeader title={t('warden.snapshots.title')} subtitle={t('warden.snapshots.subtitle')} />
+      <EmptyState
+        icon={<BackupIcon size={22} />}
+        title={t('warden.snapshots.notSupportedTitle')}
+        message={
+          <>
+            <span className="warden-node-answer">
+              <Badge tone="warning">{`${answer.status} ${answer.code}`}</Badge>
+              {answer.message ? <span>{answer.message}</span> : null}
+            </span>
+            <span className="warden-node-answer-hint">{t('warden.snapshots.notSupportedMessage')}</span>
+          </>
+        }
+      />
+    </div>
+  );
+}
+
+/** What the caller may do, from the data plane's `mayDo` (everything when the context has none). */
+function useSnapshotPermissions() {
+  const { mayDo } = useApp();
+  const allowed = (resource, operation) => (typeof mayDo === 'function' ? mayDo(resource, operation) : true);
+  return {
+    create: allowed('Snapshot', 'Create'),
+    delete: allowed('Snapshot', 'Delete'),
+    admin: allowed('Snapshot', 'Admin'),
+    clone: allowed('Snapshot', 'Read') && allowed('Container', 'Create'),
+    cloneLive: allowed('Snapshot', 'Create') && allowed('Container', 'Create'),
+  };
+}
+
+/** The container's space: live bytes, bytes only its snapshots hold, bytes they share with live data. */
+function SpaceCard({ container, refreshKey }) {
+  const { t } = useTranslation();
+  const { client } = useApp();
+  const formatters = useFormatters();
+  const [space, setSpace] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    setError(null);
+    client
+      .readSnapshotSpace(container)
+      .then((result) => alive && setSpace(result))
+      .catch((caught) => {
+        if (!alive) return;
+        setSpace(null);
+        setError(caught);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [client, container, refreshKey]);
+
+  if (error) return <ErrorBanner error={error} />;
+  if (!space) return null;
+  return (
+    <div className="metric-grid">
+      <Metric label={t('warden.snapshots.spaceCount')} value={formatters.number(space.SnapshotCount)} />
+      <Metric label={t('warden.snapshots.spaceLive')} value={formatters.bytes(space.LiveBytes)} />
+      <Metric label={t('warden.snapshots.spaceExclusive')} value={formatters.bytes(space.SnapshotExclusiveBytes)} note={t('warden.snapshots.spaceExclusiveNote')} />
+      <Metric label={t('warden.snapshots.spaceShared')} value={formatters.bytes(space.SharedBytes)} note={t('warden.snapshots.spaceSharedNote')} />
+    </div>
+  );
+}
+
+/** The container's schedules: list, add or replace, enable, delete with confirmation. */
+function SchedulesCard({ container, permissions }) {
+  const { t } = useTranslation();
+  const { client, notify } = useApp();
+  const formatters = useFormatters();
+  const [tokens, setTokens] = useState([null]);
+  const [page, setPage] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const currentToken = tokens[tokens.length - 1];
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setPage(await client.listSnapshotSchedules(container, { maxResults: 25, continuationToken: currentToken ?? undefined }));
+    } catch (caught) {
+      setError(caught);
+    } finally {
+      setLoading(false);
+    }
+  }, [client, container, currentToken]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const toggle = async (schedule) => {
+    try {
+      await client.putSnapshotSchedule(container, schedule.Name, {
+        cron: schedule.Cron,
+        keepLast: schedule.KeepLast,
+        keepHourly: schedule.KeepHourly,
+        keepDaily: schedule.KeepDaily,
+        keepWeekly: schedule.KeepWeekly,
+        enabled: !schedule.Enabled,
+      });
+      notify(t(schedule.Enabled ? 'warden.snapshots.scheduleDisabled' : 'warden.snapshots.scheduleEnabled', { name: schedule.Name }), 'success');
+      await load();
+    } catch (caught) {
+      notify(caught.message, 'danger');
+    }
+  };
+
+  const submitDelete = async () => {
+    try {
+      await client.deleteSnapshotSchedule(container, deleteTarget.Name);
+      notify(t('warden.snapshots.scheduleDeleted', { name: deleteTarget.Name }), 'success');
+      setDeleteTarget(null);
+      await load();
+    } catch (caught) {
+      notify(caught.message, 'danger');
+    }
+  };
+
+  return (
+    <Card
+      title={t('warden.snapshots.schedulesTitle')}
+      help={t('warden.snapshots.schedulesHelp')}
+      actions={
+        permissions.admin ? (
+          <button type="button" className="button-secondary" onClick={() => setEditing({ schedule: null })}>
+            <PlusIcon size={16} />
+            {t('warden.snapshots.scheduleAdd')}
+          </button>
+        ) : null
+      }
+    >
+      <ErrorBanner error={error} onRetry={() => void load()} />
+      <DataTable
+        columnsKey="warden-snapshot-schedules"
+        columns={[
+          { key: 'Name', label: t('common.name'), render: (item) => <strong>{item.Name}</strong> },
+          { key: 'Cron', label: t('warden.snapshots.cron'), render: (item) => <span className="mono">{item.Cron}</span> },
+          { key: 'Keep', label: t('warden.snapshots.keep'), render: (item) => keepSummary(t, item) },
+          {
+            key: 'Enabled',
+            label: t('common.status'),
+            render: (item) => <Badge tone={item.Enabled ? 'success' : 'neutral'}>{item.Enabled ? t('warden.snapshots.scheduleOn') : t('warden.snapshots.scheduleOff')}</Badge>,
+          },
+          { key: 'NextRunUtc', label: t('warden.snapshots.nextRun'), render: (item) => (item.NextRunUtc ? <span title={formatters.dateTime(item.NextRunUtc)}>{formatters.relative(item.NextRunUtc)}</span> : MISSING_VALUE) },
+          { key: 'LastRunUtc', label: t('warden.snapshots.lastRun'), render: (item) => (item.LastRunUtc ? <span title={formatters.dateTime(item.LastRunUtc)}>{formatters.relative(item.LastRunUtc)}</span> : MISSING_VALUE) },
+          { key: 'LastError', label: t('warden.snapshots.lastError'), defaultHidden: true, render: (item) => (item.LastError ? <span className="text-danger">{item.LastError}</span> : MISSING_VALUE) },
+          {
+            key: 'actions',
+            label: '',
+            style: { width: '48px' },
+            render: (item) =>
+              permissions.admin ? (
+                <ActionMenu
+                  items={[
+                    { key: 'edit', label: t('common.edit'), onClick: () => setEditing({ schedule: item }) },
+                    { key: 'toggle', label: item.Enabled ? t('warden.snapshots.scheduleDisable') : t('warden.snapshots.scheduleEnable'), onClick: () => void toggle(item) },
+                    { key: 'delete', label: t('common.delete'), variant: 'danger', onClick: () => setDeleteTarget(item) },
+                  ]}
+                />
+              ) : null,
+          },
+        ]}
+        items={page?.items ?? []}
+        loading={loading && !page}
+        emptyMessage={t('warden.snapshots.schedulesEmpty')}
+        rowId={(item) => item.Id ?? item.Name}
+      />
+      {page && (tokens.length > 1 || !page.endOfResults) ? (
+        <div className="table-pagination">
+          <span className="table-pagination-summary">{t('warden.snapshots.schedulesTotal', { count: page.totalCount ?? 0 })}</span>
+          <div className="table-pagination-controls">
+            <button type="button" className="button-secondary" disabled={loading || tokens.length <= 1} onClick={() => setTokens((previous) => previous.slice(0, -1))}>
+              {t('query.previous')}
+            </button>
+            <button type="button" className="button-secondary" disabled={loading || page.endOfResults || !page.continuationToken} onClick={() => setTokens((previous) => [...previous, page.continuationToken])}>
+              {t('query.next')}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <ScheduleModal open={Boolean(editing)} container={container} schedule={editing?.schedule ?? null} onClose={() => setEditing(null)} onSaved={() => load()} />
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        danger
+        title={t('warden.snapshots.scheduleDeleteTitle')}
+        message={deleteTarget ? t('warden.snapshots.scheduleDeleteConfirm', { name: deleteTarget.Name }) : ''}
+        detail={t('warden.snapshots.scheduleDeleteDetail')}
+        confirmLabel={t('common.delete')}
+        onConfirm={submitDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
+    </Card>
+  );
+}
+
+export function SnapshotsView() {
+  const { t } = useTranslation();
+  const { client, notify } = useApp();
+  const formatters = useFormatters();
+  const permissions = useSnapshotPermissions();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const container = searchParams.get('container') || '';
+
+  const [kind, setKind] = useState('');
+  const [pageSize, setPageSize] = useState(25);
+  const [tokens, setTokens] = useState([null]);
+  const [page, setPage] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [refused, setRefused] = useState(null);
+  const [containers, setContainers] = useState([]);
+  const [liveNames, setLiveNames] = useState(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [detail, setDetail] = useState(null);
+  const [rollbackTarget, setRollbackTarget] = useState(null);
+  const [restoreTarget, setRestoreTarget] = useState(null);
+  const [cloneSource, setCloneSource] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+
+  const currentToken = tokens[tokens.length - 1];
+  const resetPaging = () => setTokens([null]);
+
+  const load = useCallback(async () => {
+    if (!client) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const options = { maxResults: pageSize, continuationToken: currentToken ?? undefined, kind: kind || undefined };
+      setPage(container ? await client.listSnapshots(container, options) : await client.listAllSnapshots(options));
+      setRefreshKey((value) => value + 1);
+    } catch (caught) {
+      if (isNotSupported(caught)) setRefused({ status: caught.status ?? 409, code: caught.errorType || NOT_SUPPORTED_IN_MODE, message: caught.message || '' });
+      else setError(caught);
+    } finally {
+      setLoading(false);
+    }
+  }, [client, container, pageSize, currentToken, kind]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (!client) return;
+    client
+      .enumerateContainers({ pageSize: CONTAINER_LIMIT })
+      .then((result) => {
+        const items = result.items ?? [];
+        setContainers(items);
+        // Only a complete list can say a container is gone.
+        const complete = result.endOfResults !== false && (result.totalCount === undefined || items.length >= result.totalCount);
+        setLiveNames(complete ? new Set(items.map((entry) => entry.Name)) : null);
+      })
+      .catch(() => {
+        setContainers([]);
+        setLiveNames(null);
+      });
+  }, [client]);
+
+  // Keep a snapshot still being captured fresh in the list.
+  const capturing = (page?.items ?? []).some((snapshot) => snapshot.State === 'Capturing' || snapshot.State === 'Deleting');
+  useEffect(() => {
+    if (!capturing) return undefined;
+    const timer = window.setInterval(() => void load(), POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [capturing, load]);
+
+  const chooseContainer = (value) => {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set('container', value);
+    else next.delete('container');
+    setSearchParams(next, { replace: true });
+    resetPaging();
+  };
+
+  const containerNames = useMemo(() => containers.map((entry) => entry.Name), [containers]);
+  // A container chosen by URL that the tenant no longer has: its snapshots stay listed by the old name.
+  const chosenGone = Boolean(container && liveNames && !liveNames.has(container));
+
+  const submitDelete = async () => {
+    try {
+      await client.deleteSnapshotById(deleteTarget.Id);
+      notify(t('warden.snapshots.deleted', { name: deleteTarget.Name || deleteTarget.Id }), 'success');
+      setDeleteTarget(null);
+      setDetail(null);
+      await load();
+    } catch (caught) {
+      notify(caught.message, 'danger');
+    }
+  };
+
+  if (refused) return <NotSupportedState answer={refused} />;
+
+  const rowActions = (item) => {
+    const gone = containerGone(item, liveNames);
+    const ready = item.State === 'Ready';
+    return [
+      { key: 'view', label: t('common.view'), onClick: () => setDetail(item) },
+      { key: 'rollback', label: t('warden.snapshots.rollback'), onClick: () => setRollbackTarget(item), disabled: !ready || gone, hidden: !permissions.admin },
+      { key: 'restore', label: t('warden.snapshots.restore'), onClick: () => setRestoreTarget(item), disabled: !ready, hidden: !permissions.admin },
+      { key: 'clone', label: t('warden.snapshots.clone'), onClick: () => setCloneSource({ snapshot: item }), disabled: !ready, hidden: !permissions.clone },
+      { key: 'delete', label: t('common.delete'), variant: 'danger', onClick: () => setDeleteTarget(item), hidden: !permissions.delete },
+    ];
+  };
+
+  return (
+    <div className="page">
+      <PageHeader
+        title={t('warden.snapshots.title')}
+        subtitle={t('warden.snapshots.subtitle')}
+        actions={
+          <>
+            <button type="button" className="button-secondary" onClick={() => void load()} disabled={loading}>
+              <RefreshIcon size={16} />
+              {t('common.refresh')}
+            </button>
+            {container && !chosenGone && permissions.cloneLive ? (
+              <button type="button" className="button-secondary" onClick={() => setCloneSource({ container })}>
+                {t('warden.snapshots.cloneContainer')}
+              </button>
+            ) : null}
+            {container && !chosenGone && permissions.create ? (
+              <button type="button" className="button-primary" onClick={() => setCreateOpen(true)}>
+                <PlusIcon size={16} />
+                {t('warden.snapshots.create')}
+              </button>
+            ) : null}
+          </>
+        }
+      />
+
+      <p className="field-hint">{container ? t('warden.snapshots.containerHint') : t('warden.snapshots.allHint')}</p>
+      {chosenGone ? <p className="field-hint">{t('warden.snapshots.goneDetail', { container })}</p> : null}
+
+      <ErrorBanner error={error} onRetry={() => void load()} />
+
+      {container && !chosenGone ? <SpaceCard container={container} refreshKey={refreshKey} /> : null}
+
+      <Card
+        title={container ? t('warden.snapshots.listTitle', { container }) : t('warden.snapshots.allTitle')}
+        help={t('warden.snapshots.listHelp')}
+        actions={
+          <div className="inline-filters">
+            <label htmlFor="snapshot-container">
+              <span>{t('search.container')}</span>
+              <select id="snapshot-container" value={container} onChange={(event) => chooseContainer(event.target.value)}>
+                <option value="">{t('warden.snapshots.allSnapshots')}</option>
+                {containerNames.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+                {chosenGone ? <option value={container}>{t('warden.snapshots.deletedOption', { container })}</option> : null}
+              </select>
+            </label>
+            <label htmlFor="snapshot-kind">
+              <span>{t('warden.snapshots.kindLabel')}</span>
+              <select
+                id="snapshot-kind"
+                value={kind}
+                onChange={(event) => {
+                  setKind(event.target.value);
+                  resetPaging();
+                }}
+              >
+                <option value="">{t('warden.snapshots.anyKind')}</option>
+                {SNAPSHOT_KINDS.map((value) => (
+                  <option key={value} value={value}>
+                    {t(`warden.snapshots.kind.${value}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label htmlFor="snapshot-page-size">
+              <span>{t('query.pageSize')}</span>
+              <select
+                id="snapshot-page-size"
+                value={pageSize}
+                onChange={(event) => {
+                  setPageSize(Number(event.target.value));
+                  resetPaging();
+                }}
+              >
+                {[10, 25, 50, 100].map((size) => (
+                  <option key={size} value={size}>
+                    {size}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        }
+      >
+        <DataTable
+          columnsKey="warden-snapshots"
+          columns={[
+            { key: 'Name', label: t('common.name'), render: (item) => <strong>{item.Name || item.Id}</strong> },
+            {
+              key: 'ContainerName',
+              label: t('search.container'),
+              defaultHidden: Boolean(container),
+              render: (item) => (
+                <span>
+                  {item.ContainerName}
+                  {containerGone(item, liveNames) ? (
+                    <>
+                      {' '}
+                      <Badge tone="warning">{t('warden.snapshots.containerDeleted')}</Badge>
+                    </>
+                  ) : null}
+                </span>
+              ),
+            },
+            { key: 'Kind', label: t('warden.snapshots.kindLabel'), render: (item) => <KindLabel kind={item.Kind} /> },
+            { key: 'State', label: t('common.status'), render: (item) => <SnapshotStateBadge state={item.State} /> },
+            {
+              key: 'AsOfUtc',
+              label: t('warden.snapshots.asOf'),
+              render: (item) => (item.AsOfUtc ? <span title={formatters.dateTime(item.AsOfUtc)}>{formatters.relative(item.AsOfUtc)}</span> : MISSING_VALUE),
+            },
+            { key: 'ObjectCount', label: t('containers.objects'), align: 'right', render: (item) => formatters.number(item.ObjectCount) },
+            { key: 'TotalBytes', label: t('containers.size'), align: 'right', render: (item) => formatters.bytes(item.TotalBytes) },
+            {
+              key: 'ExclusiveBytes',
+              label: t('warden.snapshots.exclusiveBytes'),
+              tooltip: t('warden.snapshots.exclusiveHelp'),
+              align: 'right',
+              render: (item) => (item.ExclusiveBytes === null || item.ExclusiveBytes === undefined ? MISSING_VALUE : formatters.bytes(item.ExclusiveBytes)),
+            },
+            {
+              key: 'ExpiresUtc',
+              label: t('warden.snapshots.expires'),
+              render: (item) => (item.ExpiresUtc ? <span title={formatters.dateTime(item.ExpiresUtc)}>{formatters.relative(item.ExpiresUtc)}</span> : <span className="muted">{t('expiry.never')}</span>),
+            },
+            {
+              key: 'actions',
+              label: '',
+              style: { width: '48px' },
+              render: (item) => <ActionMenu items={rowActions(item)} />,
+            },
+          ]}
+          items={page?.items ?? []}
+          loading={loading && !page}
+          emptyMessage={container ? t('warden.snapshots.empty') : t('warden.snapshots.allEmpty')}
+          rowId={(item) => item.Id}
+          onRowClick={(item) => setDetail(item)}
+          selectionKey={`${currentToken ?? ''}|${container}|${kind}|${pageSize}`}
+          bulkDelete={{
+            enabled: permissions.delete,
+            deleteOne: (item) => client.deleteSnapshotById(item.Id),
+            rowLabel: (item) => item.Name || item.Id,
+            disabledReason: (item) => (item.State === 'Capturing' || item.State === 'Deleting' ? t('warden.snapshots.bulkBusy') : null),
+            confirmDetail: () => t('warden.snapshots.deleteDetail'),
+            onDone: () => load(),
+          }}
+        />
+        <div className="table-pagination">
+          <span className="table-pagination-summary">{t('warden.snapshots.total', { count: page?.totalCount ?? 0 })}</span>
+          <div className="table-pagination-controls">
+            <button type="button" className="button-secondary" disabled={loading || tokens.length <= 1} onClick={() => setTokens((previous) => previous.slice(0, -1))}>
+              {t('query.previous')}
+            </button>
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={loading || !page || page.endOfResults || !page.continuationToken}
+              onClick={() => setTokens((previous) => [...previous, page.continuationToken])}
+            >
+              {t('query.next')}
+            </button>
+          </div>
+        </div>
+      </Card>
+
+      {container && !chosenGone ? <SchedulesCard key={container} container={container} permissions={permissions} /> : null}
+
+      <CreateSnapshotModal
+        open={createOpen}
+        container={container}
+        onClose={() => setCreateOpen(false)}
+        onCreated={async () => {
+          resetPaging();
+          await load();
+        }}
+      />
+
+      <SnapshotDetailModal
+        snapshot={detail}
+        gone={containerGone(detail, liveNames)}
+        permissions={permissions}
+        onClose={() => setDetail(null)}
+        onRollback={(snapshot) => setRollbackTarget(snapshot)}
+        onRestore={(snapshot) => setRestoreTarget(snapshot)}
+        onClone={(snapshot) => setCloneSource({ snapshot })}
+        onDelete={(snapshot) => setDeleteTarget(snapshot)}
+      />
+
+      <RollbackModal snapshot={rollbackTarget} onClose={() => setRollbackTarget(null)} onDone={() => void load()} />
+
+      <RestoreModal snapshot={restoreTarget} gone={containerGone(restoreTarget, liveNames)} containers={containers} onClose={() => setRestoreTarget(null)} onRestored={() => void load()} />
+
+      <CloneModal source={cloneSource} onClose={() => setCloneSource(null)} onCloned={() => void load()} />
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        danger
+        title={t('warden.snapshots.deleteTitle')}
+        message={deleteTarget ? t('warden.snapshots.deleteConfirm', { name: deleteTarget.Name || deleteTarget.Id, container: deleteTarget.ContainerName }) : ''}
+        detail={t('warden.snapshots.deleteDetail')}
+        confirmLabel={t('common.delete')}
+        onConfirm={submitDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
+    </div>
+  );
+}
+
+/** The page: on a Memory-mode node, ask the node first and show its answer; otherwise the view. */
+export function WardenSnapshotsView() {
+  const { client, mode } = useApp();
+  const memory = mode === 'Memory';
+  const [answer, setAnswer] = useState(memory ? null : { supported: true });
+
+  useEffect(() => {
+    if (!memory || !client) return undefined;
+    let alive = true;
+    probeSnapshots(client).then((result) => alive && setAnswer(result));
+    return () => {
+      alive = false;
+    };
+  }, [client, memory]);
+
+  if (!answer) return <LoadingState />;
+  if (!answer.supported) return <NotSupportedState answer={answer} />;
+  return <SnapshotsView />;
+}
+
+export default dataPlanePage(WardenSnapshotsView);

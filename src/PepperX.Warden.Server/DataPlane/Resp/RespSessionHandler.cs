@@ -1148,7 +1148,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             {
                 // The node's message may name the backend container: the client sees its own name.
                 string text = answer.Substring(1);
-                if (target != null) text = text.Replace(target.BackendName, target.FrontendName, StringComparison.Ordinal);
+                if (target != null) text = HideBackend(text, target);
                 EnqueueLocal(RespWire.Error(text));
                 return true;
             }
@@ -1158,6 +1158,21 @@ namespace PepperX.Warden.Server.DataPlane.Resp
             _Permits.Clear();
             EnqueueLocal(_Ok);
             return true;
+        }
+
+        private static string HideBackend(string text, RespContainerTarget target)
+        {
+            // The answer Warden sees is cut at a length, which may cut a backend name too: the sentence holding it goes.
+            text = text.Replace(target.BackendName, target.FrontendName, StringComparison.Ordinal);
+            string name = target.BackendName;
+            for (int length = name.Length - 1; length >= 3; length--)
+            {
+                if (!text.EndsWith(name.Substring(0, length), StringComparison.Ordinal)) continue;
+                int sentence = text.LastIndexOf(". ", text.Length - length, StringComparison.Ordinal);
+                return sentence > 0 ? text.Substring(0, sentence + 1) : text.Substring(0, text.Length - length).TrimEnd();
+            }
+
+            return text;
         }
 
         private void WriteSelect(string backendName)

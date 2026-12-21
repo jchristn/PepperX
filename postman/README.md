@@ -252,7 +252,7 @@ Write query values URL-encoded: the script signs the query exactly as it is writ
 
 ## PepperX.Warden collection
 
-`PepperX.Warden.postman_collection.json` (249 requests in 22 folders) and
+`PepperX.Warden.postman_collection.json` (294 requests in 24 folders) and
 `PepperX.Warden.postman_environment.json` cover the
 Warden management API ([docs/WARDEN_REST_API.md](../docs/WARDEN_REST_API.md)), the token routes on
 both ports, controller status and drain refusals, and one container create through Warden's REST data
@@ -284,10 +284,20 @@ run creates, the tenant administrator's and user's tokens, and the S3 credential
 
 The folders run in this order: Health and OpenAPI, Tokens, Accounts, Administrators, Tenants, Users,
 Credentials, Sessions, Roles, Permissions, Role permission maps, User role assignments, User role
-maps, Credential scope assignments, Effective permissions, Containers, Audit, Request history,
+maps, Credential scope assignments, Effective permissions, Containers, Snapshots, Audit, Request history,
 Settings, S3 through Warden, Proxy, and Nuke and cleanup. A run creates an account, an administrator, and a tenant with two
 users, a credential, roles, permissions, grants, and one container, then deletes them; the tenant
 nuke at the end deletes the container's data on the controllers. Settings changes are put back.
+
+**Snapshots** works on the container **Containers** made, through Warden's REST data port as the tenant administrator:
+the tenant-wide list (`GET /v1.0/snapshots`), take two snapshots (`RetentionDays`, `ExpiresUtc`), the container's list paged
+one per page and filtered by kind, read, the snapshot's objects, one object's payload and record, the space split,
+rollback with a safety snapshot (the changed object reads back as the snapshot held it), restore of a prefix into a new
+container, clone of the snapshot (`Wait`) and of the container now, the clone record and lineage, a disabled schedule
+created, listed, read, and deleted, the tenant-wide list narrowed with `containers` and paged with `container`, read and
+delete by ID, and a deleted container's snapshot: still listed by the container's old name, its rollback refused, and
+then deleted. Its first request records in `snapshotsSupported` whether the controller keeps snapshots; a Memory-mode
+controller answers `409 NotSupportedInMode` and the rest of the folder is skipped.
 
 **Settings** also reads `dataPlane.s3Protocol`, changes `baseDomains`, `postObjectEnabled`, and
 `verifyChunkSignatures` live (`appliedLive`), shows a base domain that is not a domain name refused with the field
