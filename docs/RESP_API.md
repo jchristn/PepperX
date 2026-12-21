@@ -13,7 +13,9 @@ ordinary PepperX object, readable and writable over REST, S3, WebSockets, and MC
 
 The same commands run in both [modes](#modes), with the same replies. Where a mode changes behavior,
 the family's section says so, and [Differences from Redis](#differences-from-redis) collects every
-known difference in one place.
+known difference in one place. [`RESP_COMPATIBILITY.md`](RESP_COMPATIBILITY.md) summarizes the support of
+every Redis command family, lists every command that is not supported, and describes every `PEPPERX.*`
+command beyond Redis, `PEPPERX.SNAPSHOT.SELECT` included.
 
 Default port: 6379.
 
@@ -538,7 +540,8 @@ front PepperX, leave it off.
 
 `AUTH`, `CLIENT` (`GETNAME`, `HELP`, `ID`, `INFO`, `LIST`, `NO-EVICT`, `NO-TOUCH`, `SETINFO`,
 `SETNAME`, `UNBLOCK`), `ECHO`, `HELLO`, `PING`, `QUIT`, `RESET`, `SELECT`, and PepperX's own
-`PEPPERX.SELECT` (see [Selecting a container by name](#selecting-a-container-by-name-pepperxselect))
+`PEPPERX.SELECT` (see [Selecting a container by name](#selecting-a-container-by-name-pepperxselect)) and
+`PEPPERX.SNAPSHOT.SELECT` (see [`RESP_COMPATIBILITY.md`](RESP_COMPATIBILITY.md#pepperxsnapshotselect))
 
 - `HELLO` reports `server redis`, `version 8.12.1`, `mode standalone`, `role master`, and no modules.
 - `CLIENT KILL`, `PAUSE`, `UNPAUSE`, `TRACKING`, and the other `CLIENT` subcommands not listed reply
@@ -1407,6 +1410,7 @@ Without the reference Redis, the differential cases are skipped rather than fail
 
 ## See also
 
+- [`RESP_COMPATIBILITY.md`](RESP_COMPATIBILITY.md): Redis compatibility by command family, and every command beyond Redis
 - [`SCRIPTING.md`](SCRIPTING.md): Lua scripts for application developers
 - [`DATA_TYPES.md`](DATA_TYPES.md): every type, its JSON envelope, and the command interface
 - [`SEARCH.md`](SEARCH.md): the Query Engine

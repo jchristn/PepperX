@@ -360,7 +360,7 @@ access control and business logic. PepperX.Warden is that layer, built in this r
   Redis and is chosen for persistence and multiple controllers, not latency. Memory mode is the low-latency
   mode, but it is one controller with no persistence. Both run Lua scripts and functions
   ([SCRIPTING.md](docs/SCRIPTING.md)). Neither supports ACLs, loading third-party modules (`MODULE LOAD`), the Redis Cluster
-  protocol, replication, `MONITOR`, or `WAIT`. Memory-mode persistence is not available. [RESP_API.md](docs/RESP_API.md) lists every command and every known difference.
+  protocol, replication, `MONITOR`, or `WAIT`. Memory-mode persistence is not available. [RESP_API.md](docs/RESP_API.md) lists every command and every known difference, and [RESP_COMPATIBILITY.md](docs/RESP_COMPATIBILITY.md) summarizes support by command family and the `PEPPERX.*` commands beyond Redis.
 - **Not a full S3.** PepperX implements the parts of S3 that object clients use every day, and refuses the rest
   rather than pretend. There are no bucket policies, no real ACLs (every bucket reports Object Ownership
   `BucketOwnerEnforced`, and an ACL other than the owner's full control is `400 AccessControlListNotSupported`),
@@ -369,7 +369,7 @@ access control and business logic. PepperX.Warden is that layer, built in this r
   Lifecycle configuration covers only what PepperX enforces: expiring noncurrent versions, removing expired delete
   markers, and aborting incomplete multipart uploads. A header that asks for one of the missing guarantees is
   refused (`501 NotImplemented` or `400`), never silently ignored, so a client is not told its data is encrypted or
-  locked when it is not. [S3_API.md](docs/S3_API.md#what-is-not-implemented) lists every gap.
+  locked when it is not. [S3_API.md](docs/S3_API.md#what-is-not-implemented) lists every gap, and [S3_COMPATIBILITY.md](docs/S3_COMPATIBILITY.md) summarizes support by operation and every extension beyond S3.
 
 ---
 
@@ -830,6 +830,7 @@ See [WARDEN.md](docs/WARDEN.md#authentication) and [Operations: Security](docs/O
 |---|---|
 | [REST API](docs/REST_API.md) | The complete surface |
 | [S3](docs/S3_API.md), [RESP](docs/RESP_API.md), [WebSockets](docs/WEBSOCKETS_API.md), [MCP](docs/MCP_API.md) | Per-protocol references, each with a "Through Warden" section |
+| [S3 compatibility](docs/S3_COMPATIBILITY.md), [RESP compatibility](docs/RESP_COMPATIBILITY.md) | What PepperX supports of S3 and Redis, what differs, what is not supported, and every extension beyond them |
 | [Data types](docs/DATA_TYPES.md) | Every type, the JSON envelope, how each protocol reads and writes it, and the command interface |
 | [Scripting](docs/SCRIPTING.md) | Lua scripts and functions for application developers: examples, client libraries, job queues, limits, errors |
 | [Search](docs/SEARCH.md) | The Query Engine (`FT.*`) |

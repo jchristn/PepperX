@@ -9,6 +9,8 @@ The surface covers buckets, objects, tags, multipart uploads, versioning, user m
 conditional requests, presigned URLs, and browser POST uploads. Configuration S3 models that PepperX has no
 use for (bucket policies, replication, website hosting, and the like) is refused with `501`, never accepted
 and ignored; [What is not implemented](#what-is-not-implemented) lists it with the reasons.
+[`S3_COMPATIBILITY.md`](S3_COMPATIBILITY.md) summarizes the support of every S3 operation and lists every
+extension beyond S3, such as snapshot reads with `x-pepperx-snapshot` or `?snapshot=`.
 
 Default port: **8001**. The S3 surface works the same in Durable and Memory mode (see
 [`MEMORY_MODE.md`](MEMORY_MODE.md)).
@@ -2044,6 +2046,7 @@ needs no setting for it.
 
 ## See also
 
+- [`S3_COMPATIBILITY.md`](S3_COMPATIBILITY.md): S3 compatibility by operation, and every extension beyond S3
 - [`DATA_TYPES.md`](DATA_TYPES.md): envelopes for every type
 - [`REST_API.md`](REST_API.md): the complete surface, including labels, metadata objects, paging, and
   the command interface
