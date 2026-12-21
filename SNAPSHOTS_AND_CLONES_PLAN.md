@@ -86,12 +86,12 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | SN14 | Telemetry and Grafana | SN3 to SN7 | S | Done on branch |
 | SN15 | ~~File protocol exposure (`.snapshot`, Previous Versions)~~ | | M | Dropped (moved to `FILE_PROTOCOLS_PLAN.md`, which builds the NFS and SMB frontends) |
 | SN16 | ~~Benchmarks~~ | | M | Dropped (no long-running benchmarks; correctness is shown by targeted tests) |
-| SN17 | Documentation | all others | M | Not started |
+| SN17 | Documentation | all others | M | In progress |
 | SN18 | UX design pass | SN0 | M | Not started |
 | SN19 | DX design pass | SN0 | M | Not started |
 | SN20 | UX validation against the implementation | SN12, SN13 | M | Not started |
 | SN21 | DX validation against the implementation | SN4, SN11 | M | Not started |
-| SN22 | Architecture document and block diagrams | SN0 | M | Not started |
+| SN22 | Architecture document and block diagrams | SN0 | M | In progress |
 | SN23 | RESP and S3 compatibility documents | SN4 | S | Done on branch |
 
 ~~**Milestones.** M1: SN0 to SN4, SN7, SN11, SN14 (snapshots in Durable mode). M2: SN5, SN6, SN8, SN10 (clones and
@@ -797,10 +797,10 @@ Log:
 
 ### SN17. Documentation
 
-Status: Not started · Depends on: all others · Size: M
+Status: In progress · Depends on: all others · Size: M
 
-- [ ] SN17.1 `docs/SNAPSHOTS.md` (model, consistency, costs, retention, rebuild limits, Memory mode); updates to
-      `BACKUPS.md`, `VERSIONING.md`, `README.md`, both `DOCKERHUB_README.md` files, `WARDEN.md`.
+- [x] SN17.1 `docs/SNAPSHOTS.md` (model, consistency, costs, retention, rebuild limits, Memory mode); updates to
+      `BACKUPS.md`, `VERSIONING.md`, `README.md`, both `DOCKERHUB_README.md` files, `WARDEN.md`. (Claude, 2026-12-20)
 - [ ] SN17.2 CHANGELOG entry under 0.6.0; version numbers set to 0.6.0 (maintainer, 2026-12-20).
 - [ ] SN17.3 Simulated user session covering snapshot, clone, and rollback journeys.
 
@@ -808,7 +808,22 @@ Acceptance: a user can take, browse, clone, and roll back a snapshot from the do
 
 Log:
 
-- (none yet)
+- 2026-12-20: SN17.1. `docs/SNAPSHOTS.md` written from the code: when to use a snapshot, a backup, or versioning; a curl
+  walk-through (take, list and browse over REST, S3, and RESP, clone, roll back and undo, delete); the model; the capture
+  fence and what writers see; costs and `snapshot-space`; reading on every protocol; rollback, restore, clones (what
+  settings are copied), schedules and keep rules; limits and the settings table; rebuild from manifests; Memory mode;
+  Warden; events, telemetry, and alerts; the upgrade check; errors. A `Search indexes in clones` section holds the SN10
+  placeholder. Short Snapshots paragraphs in `BACKUPS.md`, `VERSIONING.md`, and `MEMORY_MODE.md`; rows in `README.md`
+  (two-mode table, capabilities, documentation) and `docs/README.md`; a bullet in both `DOCKERHUB_README.md` files;
+  `WARDEN.md` links it. Fixed while there: `WARDEN.md` said a Memory-mode controller answers the snapshot routes
+  `409 NotSupportedInMode`, and `RESP_API.md` and `S3_API.md` said snapshots were Durable-mode only; snapshot and clone
+  events added to `WEBSOCKETS_API.md`. Found in the code and documented as it behaves: the janitor runs snapshot
+  maintenance only inside its extent-reference pass, which needs `IBackupMethods`, so on a Memory controller schedules,
+  snapshot expiry, keep rules, and exclusive bytes never run; a clone copies tags, default TTL, multipart expiry,
+  protection policy, volatile flag, and versioning state, but not cache or version retention settings (the plan's Clones
+  section lists cache and retention); `Snapshots.StaleJobSeconds` exists (default 900) but has no environment variable
+  or `PUT /v1.0/admin/settings` field; the OpenAPI note on `POST .../snapshots` still says a node without PostgreSQL
+  answers `409 NotSupportedInMode`.
 
 ### SN18. UX design pass
 
@@ -869,7 +884,7 @@ Log:
 
 ### SN22. Architecture document and block diagrams
 
-Status: Not started · Depends on: SN0 · Size: M
+Status: In progress · Depends on: SN0 · Size: M
 
 `docs/ARCHITECTURE.md` is the one place that shows how PepperX fits together, with a block diagram for every deployment
 mode. Diagrams are Mermaid blocks in the document, so they render on GitHub and change in reviewable diffs. Whichever
@@ -878,18 +893,20 @@ target diagrams live in the design folder until the code they describe ships.
 
 Deployment modes this plan draws or changes: Memory (snapshots held in the controller's memory under the container gate); Durable single node and scale-out (snapshot entries in PostgreSQL holding extents on storage nodes by reference, manifests in the `_system` namespace); behind Warden (tenant scoping and ownership). `docs/ARCHITECTURE.md` already exists (created by an earlier plan), so SN22.1 is satisfied by updating it.
 
-- [ ] SN22.1 If `docs/ARCHITECTURE.md` does not exist, create it from the product as it is today: components
+- [x] SN22.1 If `docs/ARCHITECTURE.md` does not exist, create it from the product as it is today: components
       (controllers, PostgreSQL, extent storage, Switchboard, Warden, dashboards, telemetry), the protocols each exposes,
       where metadata and payloads live, the write and read paths, and one block diagram per deployment mode in use
-      today (Memory; Durable with the shared extent volume; either one behind Warden).
-- [ ] SN22.2 Draw the target block diagrams for every mode this plan changes in `design/snapshots/ARCHITECTURE.md`, before
-      the UX and DX design passes close, so both reviews work from them.
-- [ ] SN22.3 Add diagrams for the capture sequence (fence, REPEATABLE READ, entries, manifests), how a clone shares payloads with its source, rollback with its safety snapshot, and what a rebuild restores from storage nodes.
-- [ ] SN22.4 As items finish, move what shipped from the target diagrams into `docs/ARCHITECTURE.md`, redraw every
-      mode it changed, and remove what no longer exists. The document never describes something that is not built.
-- [ ] SN22.5 `README.md` has an Architecture section that explains the deployment modes in a few paragraphs, shows the
+      today (Memory; Durable with the shared extent volume; either one behind Warden). (Claude, 2026-12-20: it existed, so
+      it was updated)
+- ~~SN22.2 Draw the target block diagrams for every mode this plan changes in `design/snapshots/ARCHITECTURE.md`, before
+      the UX and DX design passes close, so both reviews work from them.~~ (2026-12-20: not needed; the code had shipped
+      before the diagrams were drawn, so they went straight into `docs/ARCHITECTURE.md`.)
+- [x] SN22.3 Add diagrams for the capture sequence (fence, REPEATABLE READ, entries, manifests), how a clone shares payloads with its source, rollback with its safety snapshot, and what a rebuild restores from storage nodes. (Claude, 2026-12-20)
+- [x] SN22.4 As items finish, move what shipped from the target diagrams into `docs/ARCHITECTURE.md`, redraw every
+      mode it changed, and remove what no longer exists. The document never describes something that is not built. (Claude, 2026-12-20)
+- [x] SN22.5 `README.md` has an Architecture section that explains the deployment modes in a few paragraphs, shows the
       default mode's diagram, and links to `docs/ARCHITECTURE.md`; `docs/README.md` lists it; both
-      `DOCKERHUB_README.md` files link to it by its GitHub URL. Updated whenever SN22.4 changes a mode.
+      `DOCKERHUB_README.md` files link to it by its GitHub URL. Updated whenever SN22.4 changes a mode. (Claude, 2026-12-20)
 - [ ] SN22.6 The DX validation reviewer checks each diagram against the shipped compose files and settings: every
       service, port, and volume in a compose file appears in its mode's diagram, and nothing appears that is not there.
 
@@ -898,7 +915,17 @@ introduced and linked from the README.
 
 Log:
 
-- (none yet)
+- 2026-12-20: `docs/ARCHITECTURE.md` gains a Snapshots and clones section: a table of where snapshot metadata and
+  payloads live in each mode (the `snapshots`, `snapshot_entries`, `snapshot_schedules`, and `clones` tables, entries
+  referencing extents, snapshot files for structured values, manifests as system extents in `_system`; in Memory mode the
+  Memory metadata driver under the container gate) and Mermaid diagrams of the capture (fence, `REPEATABLE READ`,
+  entries, manifest), a snapshot sharing extents against a clone copying them (S1: a clone shares nothing, so the
+  plan's "how a clone shares payloads" is drawn as the copy), rollback with its safety snapshot, and what a rebuild
+  restores (`RegisterFromManifestsAsync`; schedules and clone records are not rebuilt). The Where data lives table, the
+  component diagram, both Memory diagrams, and the background-work text mention snapshots; the Durable deployment
+  diagrams are unchanged, as snapshots add no service, port, or volume. The README's Architecture section and diagram
+  mention snapshots; `docs/README.md` and both `DOCKERHUB_README.md` files already link the document. The diagrams were
+  checked against the code by reading it, not rendered. SN22.6 is the DX reviewer's.
 
 ### SN23. RESP and S3 compatibility documents
 

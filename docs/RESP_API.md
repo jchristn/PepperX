@@ -191,8 +191,7 @@ await db.StringSetAsync("thumb:1", "...");
 
 ### Reading a snapshot (`PEPPERX.SNAPSHOT.SELECT`)
 
-In Durable mode a connection can read a [snapshot](REST_API.md#snapshots-and-clones) of a container in place of
-its live data:
+A connection can read a [snapshot](SNAPSHOTS.md) of a container in place of its live data:
 
 ```
 127.0.0.1:6379> PEPPERX.SNAPSHOT.SELECT reports before-migration

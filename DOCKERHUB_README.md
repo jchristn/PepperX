@@ -89,6 +89,10 @@ delete leaves a marker instead of destroying anything. Old versions can be read,
 the AWS CLI's usual version commands, or over REST, WebSockets, and MCP, and retention settings expire them on a
 schedule. See [VERSIONING.md](https://github.com/jchristn/PepperX/blob/main/docs/VERSIONING.md).
 
+**Snapshots and clones.** Take a read-only snapshot of a container at one instant, read it in place on every protocol,
+roll the container back to it, or clone it into an independent new container, by hand or on a schedule with keep
+rules. In Durable mode a snapshot copies no payloads. See [SNAPSHOTS.md](https://github.com/jchristn/PepperX/blob/main/docs/SNAPSHOTS.md).
+
 **A fast single-node cache.** Memory mode keeps everything in RAM on one controller, with Redis's eviction policies and a
 memory limit you can change without a restart.
 

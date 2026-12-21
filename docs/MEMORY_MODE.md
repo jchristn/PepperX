@@ -47,6 +47,7 @@ This document covers PepperX v0.5.0, which is alpha software.
 | Memory limit and eviction | None; capacity is disk and PostgreSQL | `Storage.Memory.MaxMemoryBytes` with Redis's eight policies |
 | Expiry clock | PostgreSQL's clock, swept by the expiry sweeper | The controller's UTC clock, lazy checks plus an active sampler |
 | Backups, rehydrate | Yes ([`BACKUPS.md`](BACKUPS.md)) | Refused |
+| Container snapshots and clones | Yes, sharing payloads with live data ([`SNAPSHOTS.md`](SNAPSHOTS.md)) | Yes, as copies counted against the memory limit, lost on restart |
 | Per-container read cache | Strings only | Not built |
 | Data types, transactions, pub/sub, notifications, blocking commands, search | Yes | Yes |
 
@@ -484,6 +485,14 @@ settings are accepted and stored but ignored, and `GET /v1.0/containers/{contain
 **Snapshots.** The structured-value snapshot writer does not run; the `Snapshots` section of
 `GET /v1.0/admin/stats` reports `"Applicable": false`.
 
+**Container snapshots and clones** work in Memory mode ([`SNAPSHOTS.md`](SNAPSHOTS.md#memory-mode)). A capture holds the
+container's gate for its whole length, shares string payloads, and deep-copies every structured value; every copied
+byte, shared payloads included, counts against `Storage.Memory.MaxMemoryBytes`, reserved all at once. A snapshot that does
+not fit is refused with `507 InsufficientStorage` and nothing is evicted to make room; deleting a snapshot gives its bytes
+back. Rollback, restore, and clones write through the ordinary write paths. Snapshot schedules and snapshot expiry do not
+run on a Memory controller, so delete snapshots you no longer need. Like everything else, snapshots are lost when the
+process stops.
+
 ---
 
 ## Observing a Memory controller
@@ -723,5 +732,6 @@ Durable mode has its own list of differences in [`RESP_API.md`](RESP_API.md) and
 - [`RESP_API.md`](RESP_API.md): RESP commands, modes, and deviations
 - [`REST_API.md`](REST_API.md): the memory, settings, and restart routes
 - [`BACKUPS.md`](BACKUPS.md): backups (Durable mode)
+- [`SNAPSHOTS.md`](SNAPSHOTS.md): container snapshots and clones, in both modes
 - [`TELEMETRY.md`](TELEMETRY.md): metrics, traces, and dashboards
 - [`docker/README.md`](../docker/README.md): the Memory-mode compose stack

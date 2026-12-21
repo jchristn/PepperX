@@ -40,6 +40,12 @@ update, a flushed database. It lives on the same storage nodes and in the same P
 data it protects. Losing a disk or a machine is the concern of the [protection policy](STORAGE.md#protection-policies), not of a
 backup. To survive the loss of everything, copy the volumes as described in [OPERATIONS.md](OPERATIONS.md#backups).
 
+**Backups or snapshots.** A [container snapshot](SNAPSHOTS.md) also holds payloads by reference at one instant, using the
+same capture fence and extent references. Unlike a backup, a snapshot covers one container, always includes its
+noncurrent versions, can be read in place over every protocol without a restore, can be rolled back to (after a safety
+snapshot) or cloned into a new container, can be kept on a schedule with keep rules, and works in Memory mode. A backup
+is the tool for the whole node at one instant, and for an export of every object's record in a file of its own.
+
 ---
 
 ## How it works
@@ -538,6 +544,7 @@ The WebSocket operations and MCP tools return the same error, `POST /v1.0/admin/
 - [`REST_API.md`](REST_API.md): the backup and rehydrate routes in the full API reference
 - [`DATA_TYPES.md`](DATA_TYPES.md): structured values and their snapshots
 - [`VERSIONING.md`](VERSIONING.md): object versioning, and its noncurrent versions and delete markers
+- [`SNAPSHOTS.md`](SNAPSHOTS.md): container snapshots, rollback, and clones
 - [`MEMORY_MODE.md`](MEMORY_MODE.md): why Memory mode refuses backups
 - [`TELEMETRY.md`](TELEMETRY.md): metrics and dashboards
 - [`STORAGE.md`](STORAGE.md): how extents are kept and protected

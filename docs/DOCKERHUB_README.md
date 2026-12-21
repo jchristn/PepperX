@@ -14,7 +14,9 @@ Query Engine (`FT.*`). RESP adds transactions, pub/sub, keyspace notifications, 
 [Lua scripts and functions](https://github.com/jchristn/PepperX/blob/main/docs/SCRIPTING.md);
 REST, WebSockets, and MCP read and write every type as JSON. A container can keep the history of its
 objects with versioning, which follows Amazon S3's model on S3 and works the same way on the other
-protocols ([VERSIONING.md](https://github.com/jchristn/PepperX/blob/main/docs/VERSIONING.md)).
+protocols ([VERSIONING.md](https://github.com/jchristn/PepperX/blob/main/docs/VERSIONING.md)), and from v0.6.0 a
+container can be snapshotted at one instant, read in place, rolled back, and cloned
+([SNAPSHOTS.md](https://github.com/jchristn/PepperX/blob/main/docs/SNAPSHOTS.md)).
 
 The S3 port is built for the AWS CLI and SDKs at their default settings: downloads stream at any size, `Content-MD5`
 and the flexible checksums are verified and returned, conditional reads and writes work, objects keep `x-amz-meta-*`
@@ -433,6 +435,7 @@ Neither image is published as native AOT; both are multi-architecture like the o
   [Search](https://github.com/jchristn/PepperX/blob/main/docs/SEARCH.md) ·
   [Memory mode](https://github.com/jchristn/PepperX/blob/main/docs/MEMORY_MODE.md) ·
   [Backups](https://github.com/jchristn/PepperX/blob/main/docs/BACKUPS.md) ·
+  [Snapshots](https://github.com/jchristn/PepperX/blob/main/docs/SNAPSHOTS.md) ·
   [Telemetry](https://github.com/jchristn/PepperX/blob/main/docs/TELEMETRY.md)
 - [REST API](https://github.com/jchristn/PepperX/blob/main/docs/REST_API.md) ·
   [S3](https://github.com/jchristn/PepperX/blob/main/docs/S3_API.md) ·

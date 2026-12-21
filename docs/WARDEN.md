@@ -492,9 +492,9 @@ until it also has `Script:Read` at tenant scope.
 ### Snapshots and clones
 
 A snapshot is a read-only view of a container at one instant; a clone is a new container copied from a snapshot, or
-from a container as it is now through an implicit snapshot. Snapshots are kept in a Durable controller's PostgreSQL
-database: a Memory-mode controller answers every snapshot route `409 NotSupportedInMode`, and Warden forwards that
-answer. Warden serves the controller's snapshot routes on the REST data port with the same paths and bodies. Container
+from a container as it is now through an implicit snapshot ([SNAPSHOTS.md](SNAPSHOTS.md) describes both). A Durable
+controller keeps snapshots in PostgreSQL; a Memory-mode controller keeps them in memory, where a restart loses them.
+Warden serves the controller's snapshot routes on the REST data port with the same paths and bodies. Container
 names in paths, bodies, and responses are the tenant's frontend names, rewritten in both directions as on every other
 route. The resource type is `Snapshot`, scopable to one container like `Backup`; a clone also needs `Container:Create`.
 Of the built-in roles, `TenantAdmin` holds every snapshot operation through `All`, and `ContainerAdmin` holds every

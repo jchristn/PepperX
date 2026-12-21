@@ -75,6 +75,7 @@ PepperX runs in one of two modes, chosen at startup. See [MEMORY_MODE.md](docs/M
 | Persistence | Full. Survives restarts; the database can be rebuilt from the stored files | **None. Data is lost when the process stops** |
 | Limits | Disk and PostgreSQL capacity | A memory limit with Redis's eight eviction policies |
 | Backups | Yes ([BACKUPS.md](docs/BACKUPS.md)) | Refused |
+| Snapshots and clones | Yes, sharing payloads with live data ([SNAPSHOTS.md](docs/SNAPSHOTS.md)) | Yes, as copies counted against the memory limit, lost on restart |
 | Use it for | Data you need to keep, at any size | A cache, session store, rate limiter, queue, or leaderboard on one controller, at lower latency |
 
 Both modes run the same data types, commands, and protocols with the same replies. A **controller** is a server process that answers clients; a **storage node** holds the bytes. The API calls a controller a
@@ -260,7 +261,7 @@ flowchart TB
     lb["Load balancer (Switchboard)"]
     c1["controller 1"]
     c2["controller N"]
-    pg[("PostgreSQL<br/>metadata, structured values")]
+    pg[("PostgreSQL<br/>metadata, structured values, snapshots")]
     s1["storage nodes<br/>zone a"]
     s2["storage nodes<br/>zone b"]
     s3["storage nodes<br/>zone c"]
@@ -281,8 +282,8 @@ flowchart TB
 - **Durable, single node** is one controller with a storage node inside its process, and PostgreSQL. It keeps one copy, and can grow into the first shape without copying data.
 - **Memory** is one controller that keeps everything in RAM, without PostgreSQL.
 
-PepperX.Warden can stand in front of each. [Architecture](docs/ARCHITECTURE.md) has a diagram of every shape with its ports and volumes, and
-[Storage](docs/STORAGE.md) explains copies, erasure coding, and repair.
+PepperX.Warden can stand in front of each. [Architecture](docs/ARCHITECTURE.md) has a diagram of every shape with its ports and volumes, and of how
+container snapshots are captured, cloned, rolled back, and rebuilt, and [Storage](docs/STORAGE.md) explains copies, erasure coding, and repair.
 
 ---
 
@@ -388,6 +389,7 @@ access control and business logic. PepperX.Warden is that layer, built in this r
 | **Object versioning** | Per container and off by default: an overwrite, or any command that changes a hash, list, or other structured value, keeps the previous value as a noncurrent version, and a delete leaves a delete marker, so anything can be read back or restored by version ID. It follows Amazon S3's model on S3 (the AWS CLI's version commands and `ListObjectVersions` work unchanged) and applies on every other protocol too, with retention rules, also settable as S3 lifecycle rules, to bound the history. See [VERSIONING.md](docs/VERSIONING.md). |
 | **Object metadata** | Beside labels, tags, and the JSON object, a string object keeps S3 user metadata (`x-amz-meta-*`, 2 KB by default) and the content headers `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`, and `Expires`, per version. They are set and returned over S3, REST, WebSockets, and MCP, and S3's `response-*` overrides rename a download. See [S3_API.md](docs/S3_API.md#user-metadata-and-content-headers). |
 | **Conditional requests** | `If-Match`, `If-None-Match`, `If-Modified-Since`, and `If-Unmodified-Since` on S3 and REST reads (`304`, `412`), and `If-None-Match: *` and `If-Match` on writes for create-only writes and compare-and-swap, checked again under the key lock as the write commits, across every controller. See [S3_API.md](docs/S3_API.md#conditional-writes). |
+| **Snapshots and clones** | A read-only view of a container at one instant, versions and delete markers included. In Durable mode writers to the container wait at most `Snapshots.MaxCaptureStallMs` (200 ms by default) while it is taken. Read it in place over REST, S3, RESP, WebSockets, and MCP, roll the container back to it (after a safety snapshot), restore single keys, or clone it into an independent new container. Schedules with keep rules and expiry keep restore points. A Durable snapshot copies no payloads and survives a rebuild from storage. See [SNAPSHOTS.md](docs/SNAPSHOTS.md). |
 | **Backups** | Durable mode: a backup of a container or of everything is a database record that references the extents of every object. Nothing a backup references is destroyed, and a restore copies no payloads. See [BACKUPS.md](docs/BACKUPS.md). |
 | **Protection policies** | Durable mode: two or more copies, or erasure coding such as 4+2, per container or as the default, across hosts or zones. Storage nodes check their data on their own, and controllers repair what is damaged or missing. Drain, rebalance, and replace disks while clients go on. See [STORAGE.md](docs/STORAGE.md). |
 | **Immutable string extents** | A string write never mutates: a replace writes a new extent and atomically repoints the key, so readers already streaming the old one finish safely. Structured values change in place under a per-key lock. |
@@ -837,6 +839,7 @@ See [WARDEN.md](docs/WARDEN.md#authentication) and [Operations: Security](docs/O
 | [Memory mode](docs/MEMORY_MODE.md) | Choosing a mode, memory limits and eviction, sizing, and moving from Redis |
 | [Versioning](docs/VERSIONING.md) | Object versioning: versions, delete markers, retention, and how each protocol reads them |
 | [Backups](docs/BACKUPS.md) | Backups, restores, and extent references in Durable mode |
+| [Snapshots and clones](docs/SNAPSHOTS.md) | Point-in-time container snapshots: reading them in place, rollback, restore, clones, schedules, and costs |
 | [Telemetry](docs/TELEMETRY.md) | Metrics, traces, logs, and the Grafana dashboards |
 | [Analytics](docs/ANALYTICS.md) | Built-in request, latency, and capacity analytics: what is measured, tiers, privacy, and the routes |
 | [Caching](docs/CACHING.md) | The per-container object cache: settings, coherence across controllers, tuning |

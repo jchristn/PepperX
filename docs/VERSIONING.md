@@ -33,6 +33,7 @@ both Durable and Memory mode.
 - [Retention](#retention)
 - [Capacity and Memory mode](#capacity-and-memory-mode)
 - [Backups, restore, and rehydrate](#backups-restore-and-rehydrate)
+- [Snapshots](#snapshots)
 - [Through Warden](#through-warden)
 - [Dashboards](#dashboards)
 - [Limits and what is not supported](#limits-and-what-is-not-supported)
@@ -604,6 +605,19 @@ Backups are a Durable-mode feature ([`BACKUPS.md`](BACKUPS.md)). For a versioned
 
 ---
 
+## Snapshots
+
+Versioning keeps each key's history as it is written; a [container snapshot](SNAPSHOTS.md) keeps the whole container
+as it was at one instant. A snapshot of a versioned container always includes every noncurrent version and delete
+marker, and its versions can be read by version ID in place (`versionId` on the REST snapshot object routes, on S3
+with `x-pepperx-snapshot`, and on WebSockets and MCP). Rolling a versioned container back to a snapshot writes new current
+versions and delete markers, so what the rollback replaced stays in the history. A clone of a versioned container is
+versioned too and replays each key's history. Snapshots work in both modes. In Durable mode a snapshot holds each
+noncurrent structured version in a snapshot file, and its manifest registers them again after a rebuild from storage,
+so a snapshot keeps structured history that a rebuild from files alone does not recover.
+
+---
+
 ## Through Warden
 
 Behind PepperX.Warden, permanently removing a version is its own permission, so that people who can
@@ -678,5 +692,6 @@ hides or disables each one when the signed-in user lacks its permission.
 - [`RESP_API.md`](RESP_API.md#versioned-containers): what Redis clients see
 - [`DATA_TYPES.md`](DATA_TYPES.md#versioned-containers): structured values in a versioned container
 - [`BACKUPS.md`](BACKUPS.md#versioned-containers): backups with versions
+- [`SNAPSHOTS.md`](SNAPSHOTS.md): container snapshots, rollback, and clones
 - [`MEMORY_MODE.md`](MEMORY_MODE.md#versioned-containers): accounting and eviction of versions
 - [`WARDEN.md`](WARDEN.md#object-versions): permissions

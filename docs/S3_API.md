@@ -1521,7 +1521,7 @@ aws --endpoint-url http://127.0.0.1:8001 s3api put-bucket-lifecycle-configuratio
 
 ## Snapshots
 
-In Durable mode a bucket's [snapshots](REST_API.md#snapshots-and-clones) can be read over S3. Name the snapshot
+A bucket's [snapshots](SNAPSHOTS.md) can be read over S3. Name the snapshot
 (its name or `snp_` identifier) in the `x-pepperx-snapshot` header, or in the `snapshot` query parameter for
 clients that cannot add headers; the header wins when both are given.
 

@@ -12,6 +12,7 @@
 | [REDIS_PERFORMANCE_COMPARISON.md](REDIS_PERFORMANCE_COMPARISON.md) | PepperX in Memory mode benchmarked against Redis: the method, the results, and the gaps found and fixed |
 | [BACKUPS.md](BACKUPS.md) | Backups, restores, and extent references in Durable mode |
 | [VERSIONING.md](VERSIONING.md) | Object versioning: versions, delete markers, retention, and how each protocol sees them |
+| [SNAPSHOTS.md](SNAPSHOTS.md) | Container snapshots and clones: reading a snapshot in place, rollback, restore, clones, schedules, costs, and Memory mode |
 | [TELEMETRY.md](TELEMETRY.md) | Metrics, traces, logs, and the Grafana dashboards |
 | [ANALYTICS.md](ANALYTICS.md) | Built-in request, latency, and capacity analytics |
 | [WARDEN.md](WARDEN.md) | PepperX.Warden: authentication, tenants, and access control in front of the controllers |

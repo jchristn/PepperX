@@ -699,6 +699,8 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 | `ExpiryChanged` | An expiry is set, changed, or cleared after the write (`ExpiresUtc` is the new value, absent when cleared). Not raised when a condition was not met |
 | `Expired` | An expired key was removed. The key became invisible at its expiry time; this event reports its removal |
 | `BackupCreated`, `BackupDeleted`, `BackupRestored` | A backup was taken, deleted, or restored. `BackupId` and `Key` are the backup id, `ContainerName` the container (empty for a backup of all containers), and `SizeBytes` the bytes captured or restored. Each restored object also raises `Written` |
+| `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack` | A [container snapshot](SNAPSHOTS.md) became ready, was deleted, or was rolled back to. `SnapshotId` and `Key` are the snapshot's identifier, `Reason` its name, `ContainerName` the container, and `SizeBytes` the snapshot's `TotalBytes` on `SnapshotCreated`. Each key a rollback changes also raises `Written` or `Deleted` |
+| `CloneCreated`, `CloneReady` | A clone was created, or finished copying. `ContainerName` is the clone, `SnapshotId` and `Key` the snapshot it copies, and `SizeBytes` the bytes copied on `CloneReady` |
 
 | Field | Notes |
 |---|---|
@@ -708,6 +710,7 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 | `Version` | The key's version after the change, when known |
 | `Created` | `true` on the first event of a new key |
 | `BackupId` | Set on backup events only |
+| `SnapshotId` | Set on snapshot and clone events only |
 | `NodeId` | The controller that made the change |
 
 For a key that is not valid UTF-8, `Key` is null and `KeyBase64` holds the key bytes; an event for
