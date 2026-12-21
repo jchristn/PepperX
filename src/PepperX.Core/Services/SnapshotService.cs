@@ -25,6 +25,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Responses;
     using PepperX.Core.Serialization;
     using PepperX.Core.Settings;
+    using PepperX.Core.Telemetry;
     using PepperX.Core.Storage;
     using PepperX.Core.Storage.Format;
     using SyslogLogging;
@@ -154,6 +155,29 @@ namespace PepperX.Core.Services
         /// <param name="token">Cancellation token.</param>
         /// <returns>The ready snapshot.</returns>
         public async Task<Snapshot> CreateAsync(string containerName, SnapshotCreateRequest? request, SnapshotKindEnum kind, string? scheduleId, CancellationToken token = default)
+        {
+            SnapshotTelemetry.SetStallLimit(_Settings.MaxCaptureStallMs);
+            long started = Stopwatch.GetTimestamp();
+            using (Activity? span = SnapshotTelemetry.Start("capture"))
+            {
+                span?.SetTag("pepperx.kind", kind.ToString());
+                try
+                {
+                    Snapshot ready = await CreateCoreAsync(containerName, request, kind, scheduleId, token).ConfigureAwait(false);
+                    SnapshotTelemetry.RecordCapture(kind, Stopwatch.GetElapsedTime(started).TotalSeconds, ready.CaptureStallMs, true);
+                    span?.SetTag("pepperx.snapshot.objects", ready.ObjectCount);
+                    return ready;
+                }
+                catch (Exception ex)
+                {
+                    SnapshotTelemetry.RecordCapture(kind, Stopwatch.GetElapsedTime(started).TotalSeconds, 0, false);
+                    span?.SetStatus(ActivityStatusCode.Error, ex.Message);
+                    throw;
+                }
+            }
+        }
+
+        private async Task<Snapshot> CreateCoreAsync(string containerName, SnapshotCreateRequest? request, SnapshotKindEnum kind, string? scheduleId, CancellationToken token)
         {
             ISnapshotMethods methods = Require();
             request ??= new SnapshotCreateRequest();
@@ -538,7 +562,12 @@ namespace PepperX.Core.Services
         /// <param name="request">Request, or null for defaults.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Result.</returns>
-        public async Task<SnapshotRollbackResult> RollbackAsync(string containerName, string nameOrId, SnapshotRollbackRequest? request, CancellationToken token = default)
+        public Task<SnapshotRollbackResult> RollbackAsync(string containerName, string nameOrId, SnapshotRollbackRequest? request, CancellationToken token = default)
+        {
+            return MeasureAsync("rollback", () => RollbackCoreAsync(containerName, nameOrId, request, token), r => r.Failed == 0);
+        }
+
+        private async Task<SnapshotRollbackResult> RollbackCoreAsync(string containerName, string nameOrId, SnapshotRollbackRequest? request, CancellationToken token)
         {
             ISnapshotMethods methods = Require();
             request ??= new SnapshotRollbackRequest();
@@ -653,7 +682,12 @@ namespace PepperX.Core.Services
         /// <param name="request">What to restore and where.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Result.</returns>
-        public async Task<SnapshotRestoreResult> RestoreAsync(string containerName, string nameOrId, SnapshotRestoreRequest? request, CancellationToken token = default)
+        public Task<SnapshotRestoreResult> RestoreAsync(string containerName, string nameOrId, SnapshotRestoreRequest? request, CancellationToken token = default)
+        {
+            return MeasureAsync("restore", () => RestoreCoreAsync(containerName, nameOrId, request, token), r => r.Failed == 0);
+        }
+
+        private async Task<SnapshotRestoreResult> RestoreCoreAsync(string containerName, string nameOrId, SnapshotRestoreRequest? request, CancellationToken token)
         {
             ISnapshotMethods methods = Require();
             request ??= new SnapshotRestoreRequest();
@@ -819,7 +853,7 @@ namespace PepperX.Core.Services
             Publish(ObjectEventTypeEnum.CloneCreated, target.Id, target.Name, snapshot.Id, snapshot.Name, null);
             _CopyingFrom[target.Id] = snapshot.Id;
 
-            Task job = Task.Run(() => CopyAsync(clone, snapshot, target, replayHistory));
+            Task job = Task.Run(() => CopyTrackedAsync(clone, snapshot, target, replayHistory));
             _Jobs[target.Id] = job;
             _ = job.ContinueWith(t => _Jobs.TryRemove(target.Id, out Task? _), TaskScheduler.Default);
             if (request.Wait)
@@ -1031,6 +1065,8 @@ namespace PepperX.Core.Services
             }
 
             await methods.ComputeExclusiveBytesAsync(TimeSpan.FromSeconds(_Settings.ExclusiveBytesIntervalSeconds), 10, token).ConfigureAwait(false);
+            SnapshotTelemetry.SetSummary(await methods.ReadSummaryAsync(token).ConfigureAwait(false));
+            SnapshotTelemetry.SetStallLimit(_Settings.MaxCaptureStallMs);
             return deleted;
         }
 
@@ -1374,6 +1410,7 @@ namespace PepperX.Core.Services
             }
             _Logging?.Info(_Header + (expired ? "expired" : "deleted") + " snapshot " + snapshot.Id + " (" + snapshot.Name + ") of container '" + snapshot.ContainerName + "'");
             Publish(ObjectEventTypeEnum.SnapshotDeleted, snapshot.ContainerId, snapshot.ContainerName, snapshot.Id, snapshot.Name, null);
+            SnapshotTelemetry.Count("delete", true);
         }
 
         private async Task DeleteQuietlyAsync(Snapshot snapshot)
@@ -1424,6 +1461,46 @@ namespace PepperX.Core.Services
                 target = await _Containers.RequireAsync(name, token).ConfigureAwait(false);
             }
             return target;
+        }
+
+        private async Task CopyTrackedAsync(CloneRecord clone, Snapshot snapshot, Container target, bool replayHistory)
+        {
+            SnapshotTelemetry.CopyStarted(clone);
+            using (Activity? span = SnapshotTelemetry.Start("clone"))
+            {
+                try
+                {
+                    await CopyAsync(clone, snapshot, target, replayHistory).ConfigureAwait(false);
+                    span?.SetTag("pepperx.clone.objects", clone.CopiedObjects);
+                    if (clone.State != CloneStateEnum.Ready) span?.SetStatus(ActivityStatusCode.Error, clone.Error);
+                }
+                finally
+                {
+                    SnapshotTelemetry.CopyEnded(clone);
+                }
+            }
+        }
+
+        private static async Task<T> MeasureAsync<T>(string operation, Func<Task<T>> run, Func<T, bool> succeeded)
+        {
+            long started = Stopwatch.GetTimestamp();
+            using (Activity? span = SnapshotTelemetry.Start(operation))
+            {
+                try
+                {
+                    T result = await run().ConfigureAwait(false);
+                    bool ok = succeeded(result);
+                    SnapshotTelemetry.RecordOperation(operation, Stopwatch.GetElapsedTime(started).TotalSeconds, ok);
+                    if (!ok) span?.SetStatus(ActivityStatusCode.Error, "some keys failed");
+                    return result;
+                }
+                catch (Exception ex)
+                {
+                    SnapshotTelemetry.RecordOperation(operation, Stopwatch.GetElapsedTime(started).TotalSeconds, false);
+                    span?.SetStatus(ActivityStatusCode.Error, ex.Message);
+                    throw;
+                }
+            }
         }
 
         private async Task CopyAsync(CloneRecord clone, Snapshot snapshot, Container target, bool replayHistory)
@@ -1541,6 +1618,7 @@ namespace PepperX.Core.Services
                 _Logging?.Warn(_Header + "schedule '" + schedule.Name + "' of container '" + container.Name + "' could not take a snapshot: " + ex.Message);
             }
             await methods.RecordScheduleRunAsync(schedule.Id, snapshotId, error, token).ConfigureAwait(false);
+            SnapshotTelemetry.Count("schedule_run", error == null);
             return await ApplyKeepRulesAsync(methods, schedule, token).ConfigureAwait(false);
         }
 

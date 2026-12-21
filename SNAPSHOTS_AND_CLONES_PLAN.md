@@ -83,7 +83,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | SN11 | REST API, OpenAPI, Postman, SDKs, MCP | SN4 to SN7, SN19 | L | Done on branch |
 | SN12 | Node dashboard | SN11, SN18 | M | Not started |
 | SN13 | Warden: RBAC, scoping, audit, ownership | SN11, SN18 | L | Done on branch |
-| SN14 | Telemetry and Grafana | SN3 to SN7 | S | Not started |
+| SN14 | Telemetry and Grafana | SN3 to SN7 | S | Done on branch |
 | SN15 | ~~File protocol exposure (`.snapshot`, Previous Versions)~~ | | M | Dropped (moved to `FILE_PROTOCOLS_PLAN.md`, which builds the NFS and SMB frontends) |
 | SN16 | ~~Benchmarks~~ | | M | Dropped (no long-running benchmarks; correctness is shown by targeted tests) |
 | SN17 | Documentation | all others | M | Not started |
@@ -728,16 +728,24 @@ Log:
 
 ### SN14. Telemetry and Grafana
 
-Status: Not started · Depends on: SN3 to SN7 · Size: S
+Status: Done on branch · Depends on: SN3 to SN7 · Size: S
 
-- [ ] SN14.1 Metrics and spans in [Telemetry](#telemetry); `docs/TELEMETRY.md` rows.
-- [ ] SN14.2 Grafana row and the alert rules listed in the [Product checklist](#product-checklist).
+- [x] SN14.1 Metrics and spans in [Telemetry](#telemetry); `docs/TELEMETRY.md` rows.
+- [x] SN14.2 Grafana row and the alert rules listed in the [Product checklist](#product-checklist).
 
 Acceptance: fence stalls and clone progress are visible.
 
 Log:
 
-- (none yet)
+- 2026-12-20: `SnapshotTelemetry` publishes captures by kind and outcome with duration and fence-stall histograms, the
+  stall limit as a gauge, fence timeouts (counted where the fence gives up, in both engines, so retried attempts show),
+  rollback, restore, and clone durations, clone progress from the live clone records (copies running, oldest age,
+  objects and bytes so far) and totals, and snapshot count and exclusive bytes from the maintenance pass. Spans
+  `pepperx.container_snapshot.capture`, `.rollback`, `.restore`, `.clone`. The prefix is `pepperx.container_snapshot`
+  and `pepperx.clone`, because `pepperx.snapshot.*` already names the structured-value snapshot instruments. A
+  Snapshots and clones row on `PepperX - Storage`; alert rules for failed scheduled captures, fence timeouts, and clones
+  copying for over an hour in `docker/grafana/provisioning/alerting/pepperx-snapshots.yaml`; `docs/TELEMETRY.md` rows.
+  T-TEL-38 checks the instruments and spans.
 
 ### SN15. File protocol exposure
 

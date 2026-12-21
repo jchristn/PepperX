@@ -980,6 +980,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     }
                     catch (PostgresException ex) when (ex.SqlState == _LockNotAvailable)
                     {
+                        PepperX.Core.Telemetry.SnapshotTelemetry.FenceTimedOut();
                         throw new CaptureFenceTimeoutException("Writers to container '" + (containerName ?? containerId) + "' did not finish within " + maxStallMs + " ms (Snapshots.MaxCaptureStallMs).");
                     }
                     finally

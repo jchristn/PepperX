@@ -184,6 +184,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             long started = Stopwatch.GetTimestamp();
             if (!await container.Gate.EnterWriteAsync(TimeSpan.FromMilliseconds(Math.Max(1, maxStallMs)), token).ConfigureAwait(false))
             {
+                PepperX.Core.Telemetry.SnapshotTelemetry.FenceTimedOut();
                 throw new CaptureFenceTimeoutException("A script held container '" + snapshot.ContainerName + "' for more than " + maxStallMs + " ms (Snapshots.MaxCaptureStallMs); try again.");
             }
             try

@@ -321,6 +321,46 @@ namespace Test.Shared.Suites
                         }
                     }
                 }),
+                Case("T-TEL-38", "Snapshot instruments: captures with kind and stall, rollback, clone progress and duration, gauges, and spans", durable, async ct =>
+                {
+                    RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct);
+                    using (TelemetryCapture capture = new TelemetryCapture())
+                    {
+                        string c = DbTest.NewContainerName();
+                        string copy = DbTest.NewContainerName();
+                        await server.Client.PutAsync("/v1.0/containers", new StringContent("{\"Name\":\"" + c + "\"}", Encoding.UTF8, "application/json"), ct);
+                        try
+                        {
+                            for (int i = 0; i < 3; i++) await server.Client.PutAsync("/v1.0/containers/" + c + "/object?key=k" + i, new StringContent("payload" + i), ct);
+                            await PostAsync(server, "/v1.0/containers/" + c + "/snapshots", "{\"Name\":\"tel\"}", ct);
+                            Check.True(capture.Sum("pepperx.container_snapshot.operations", "pepperx.operation", "capture", "pepperx.kind", "manual", "pepperx.status", "ok") >= 1, "a manual capture counted");
+                            Check.True(capture.Of("pepperx.container_snapshot.capture.duration").Any(m => m.Matches(new string[] { "pepperx.kind", "manual" })), "capture duration recorded");
+                            Check.True(capture.Of("pepperx.container_snapshot.capture.stall").Any(m => m.Matches(new string[] { "pepperx.kind", "manual" })), "fence stall recorded");
+                            Check.Equal("s", capture.Instrument("pepperx.container_snapshot.capture.stall")!.Unit, "stall unit");
+                            Check.True((capture.Observe("pepperx.container_snapshot.capture.stall_limit") ?? 0) > 0, "stall limit published");
+                            Check.True(await capture.WaitForSpanAsync("pepperx.container_snapshot.capture", _Wait, ct) != null, "capture span");
+
+                            await PostAsync(server, "/v1.0/containers/" + c + "/snapshots/tel/rollback", "{}", ct);
+                            Check.True(capture.Sum("pepperx.container_snapshot.operations", "pepperx.operation", "rollback", "pepperx.status", "ok") >= 1, "rollback counted");
+                            Check.True(capture.Sum("pepperx.container_snapshot.operations", "pepperx.operation", "capture", "pepperx.kind", "safety") >= 1, "the safety snapshot counted as a capture of its kind");
+                            Check.True(capture.Of("pepperx.container_snapshot.operation.duration").Any(m => m.Matches(new string[] { "pepperx.operation", "rollback" })), "rollback duration");
+
+                            await PostAsync(server, "/v1.0/containers/" + c + "/snapshots/tel/clone", "{\"Name\":\"" + copy + "\",\"Wait\":true}", ct);
+                            Check.True(capture.Sum("pepperx.container_snapshot.operations", "pepperx.operation", "clone", "pepperx.status", "ok") >= 1, "clone counted");
+                            Check.True(capture.Sum("pepperx.clone.copied_objects") >= 3, "copied objects counted");
+                            Check.True(capture.Sum("pepperx.clone.copied_bytes") > 0, "copied bytes counted");
+                            Check.True(capture.Observe("pepperx.clone.copying").HasValue, "copying gauge published");
+                            Check.True(capture.Observe("pepperx.clone.oldest_copying_age").HasValue, "oldest copy gauge published");
+                            Check.True(await capture.WaitForSpanAsync("pepperx.container_snapshot.clone", _Wait, ct) != null, "clone span");
+                            Check.True(capture.Observe("pepperx.container_snapshot.count").HasValue, "count gauge registered");
+                        }
+                        finally
+                        {
+                            await server.Client.DeleteAsync("/v1.0/containers/" + copy + "?force=true", ct);
+                            await server.Client.DeleteAsync("/v1.0/containers/" + c + "?force=true", ct);
+                        }
+                    }
+                }),
                 Case("T-TEL-21", "pepperx.mode reaches an OTLP export for a Durable node", null, async ct =>
                 {
                     using (OtlpHttpLogReceiver receiver = new OtlpHttpLogReceiver())
