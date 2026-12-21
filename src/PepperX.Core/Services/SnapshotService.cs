@@ -132,6 +132,12 @@ namespace PepperX.Core.Services
         /// </summary>
         public PepperX.Core.DataTypes.Engine.IValueEngine? MemoryEngine { get; set; } = null;
 
+        /// <summary>
+        /// The data-type engine whose Query Engine catalog a snapshot keeps and a clone recreates (SN10); set by the server in
+        /// both modes. When null, snapshots keep no catalog and clones get no indexes.
+        /// </summary>
+        public IDataTypeEngine? SearchEngine { get; set; } = null;
+
         #endregion
 
         #region Public-Methods-Snapshots
@@ -220,6 +226,11 @@ namespace PepperX.Core.Services
             }
 
             long ts = Stopwatch.GetTimestamp();
+
+            // The catalog is read just before the objects are captured: an index created, altered, or dropped between the two
+            // is the one gap (definitions change rarely; the objects themselves are captured at one instant).
+            SearchCatalogExport? catalog = await ExportSearchCatalogAsync(container, token).ConfigureAwait(false);
+
             SnapshotCaptureResult captured;
             try
             {
@@ -249,8 +260,22 @@ namespace PepperX.Core.Services
             snapshot.TotalBytes = captured.TotalBytes;
             snapshot.CaptureStallMs = Math.Round(captured.StallMs, 3);
 
+            string? catalogJson = catalog == null ? null : _Serializer.SerializeJson(catalog);
+            if (catalogJson != null)
+            {
+                try
+                {
+                    await methods.WriteSearchCatalogAsync(snapshot.Id, catalogJson, token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _Logging?.Warn(_Header + "snapshot " + snapshot.Id + ": its search catalog could not be kept, so clones of it get no indexes: " + ex.Message);
+                    catalogJson = null;
+                }
+            }
+
             // A Memory-mode snapshot does not outlive the process, so it has no manifest to rebuild from.
-            string? manifest = _IsMemory ? null : await WriteManifestAsync(snapshot, token).ConfigureAwait(false);
+            string? manifest = _IsMemory ? null : await WriteManifestAsync(snapshot, catalogJson, token).ConfigureAwait(false);
             Snapshot? ready = await methods.CompleteAsync(snapshot, manifest, token).ConfigureAwait(false);
             if (captured.Released.Count > 0) await _Deletes.Reclaimer.ReclaimManyAsync(captured.Released, token).ConfigureAwait(false);
             if (ready == null)
@@ -698,6 +723,7 @@ namespace PepperX.Core.Services
             long ts = Stopwatch.GetTimestamp();
             Snapshot snapshot = RequireReady(await ReadAsync(containerName, nameOrId, token).ConfigureAwait(false));
             string targetName = String.IsNullOrWhiteSpace(request.TargetContainer) ? containerName : request.TargetContainer!;
+            bool created = await _Db.Containers.ReadByNameAsync(targetName, token).ConfigureAwait(false) == null;
             Container target = await EnsureContainerAsync(targetName, token).ConfigureAwait(false);
             SnapshotRestoreResult result = new SnapshotRestoreResult { SnapshotId = snapshot.Id, TargetContainer = target.Name };
             DateTime now = DateTime.UtcNow;
@@ -782,6 +808,12 @@ namespace PepperX.Core.Services
                     afterSeq = last.VersionSequence;
                     if (batch.Count < _Settings.CloneCopyBatchSize) break;
                 }
+            }
+
+            // A container the restore made gets the snapshot's indexes; one that existed keeps its own definitions.
+            if (created)
+            {
+                foreach (string warning in await ImportSearchCatalogAsync(snapshot, target, token).ConfigureAwait(false)) Warn(result.Warnings, warning);
             }
 
             result.DurationMs = Stopwatch.GetElapsedTime(ts).TotalMilliseconds;
@@ -1205,6 +1237,8 @@ namespace PepperX.Core.Services
                     Snapshot snapshot = manifest.Snapshot;
                     snapshot.State = SnapshotStateEnum.Ready;
                     await methods.RegisterAsync(snapshot, new List<Extent>(extents.Values), entries, token).ConfigureAwait(false);
+                    if (manifest.SearchCatalog != null && !manifest.SearchCatalog.IsEmpty)
+                        await methods.WriteSearchCatalogAsync(snapshot.Id, serializer.SerializeJson(manifest.SearchCatalog), token).ConfigureAwait(false);
                     result.Snapshots++;
                     foreach (Extent extent in extents.Values) result.Extents[extent.Id] = extent.SizeBytes;
                     logging?.Info(_Header + "registered snapshot " + id + " (" + snapshot.Name + ") of container '" + snapshot.ContainerName + "' from its manifest");
@@ -1292,6 +1326,56 @@ namespace PepperX.Core.Services
                 NoDefaultTtl = true
             };
             await engine.ValueReplaceAsync(context, replace, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Read a container's Query Engine catalog for a snapshot, or null when it has none or it cannot be read (logged: the
+        /// snapshot is taken without it, and clones of it get no indexes).
+        /// </summary>
+        private async Task<SearchCatalogExport?> ExportSearchCatalogAsync(Container container, CancellationToken token)
+        {
+            IDataTypeEngine? engine = SearchEngine;
+            if (engine == null) return null;
+            try
+            {
+                SearchCatalogExport catalog = await PepperX.Core.DataTypes.Search.SearchCatalogTransfer.ExportAsync(engine, container.Id, container.Name, token).ConfigureAwait(false);
+                return catalog.IsEmpty ? null : catalog;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _Logging?.Warn(_Header + "the search catalog of container '" + container.Name + "' could not be read for a snapshot; clones of it get no indexes: " + ex.Message);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Recreate a snapshot's Query Engine catalog in a container (a clone, or a container a restore made). Returns one
+        /// warning per definition that could not be recreated; never throws for those.
+        /// </summary>
+        private async Task<List<string>> ImportSearchCatalogAsync(Snapshot snapshot, Container target, CancellationToken token)
+        {
+            List<string> warnings = new List<string>();
+            IDataTypeEngine? engine = SearchEngine;
+            ISnapshotMethods? methods = _Methods;
+            if (engine == null || methods == null) return warnings;
+            string? json;
+            SearchCatalogExport? catalog;
+            try
+            {
+                json = await methods.ReadSearchCatalogAsync(snapshot.Id, token).ConfigureAwait(false);
+                if (String.IsNullOrEmpty(json)) return warnings;
+                catalog = _Serializer.DeserializeJson<SearchCatalogExport>(json);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                warnings.Add("The search catalog of snapshot '" + snapshot.Name + "' could not be read, so no indexes were recreated: " + ex.Message);
+                return warnings;
+            }
+            if (catalog == null || catalog.IsEmpty) return warnings;
+            warnings.AddRange(await PepperX.Core.DataTypes.Search.SearchCatalogTransfer.ImportAsync(engine, target.Id, target.Name, catalog, token).ConfigureAwait(false));
+            _Logging?.Info(_Header + "recreated " + (catalog.Indexes.Count) + " index definition(s) and " + catalog.Dictionaries.Count + " dictionary(ies) of snapshot "
+                + snapshot.Id + " in '" + target.Name + "'" + (warnings.Count > 0 ? ", " + warnings.Count + " failed" : String.Empty));
+            return warnings;
         }
 
         private static Snapshot RequireReady(Snapshot snapshot)
@@ -1605,6 +1689,10 @@ namespace PepperX.Core.Services
                     if (batch.Count < _Settings.CloneCopyBatchSize) break;
                 }
 
+                // The indexes are made once the objects are there, so each builds from what the clone holds.
+                List<string> searchWarnings = await ImportSearchCatalogAsync(snapshot, target, token).ConfigureAwait(false);
+                foreach (string warning in searchWarnings) _Logging?.Warn(_Header + "clone '" + target.Name + "': " + warning);
+
                 clone.State = clone.FailedObjects > 0 ? CloneStateEnum.Failed : CloneStateEnum.Ready;
                 if (clone.FailedObjects > 0) clone.Error = clone.FailedObjects + " object(s) could not be copied; see the node log.";
                 clone.CompletedUtc = DateTime.UtcNow;
@@ -1726,7 +1814,7 @@ namespace PepperX.Core.Services
             }
         }
 
-        private async Task<string?> WriteManifestAsync(Snapshot snapshot, CancellationToken token)
+        private async Task<string?> WriteManifestAsync(Snapshot snapshot, string? catalogJson, CancellationToken token)
         {
             ISnapshotMethods methods = RequireMethods();
             string temp = Path.Combine(Path.GetTempPath(), "pepperx-" + snapshot.Id + "-" + Guid.NewGuid().ToString("N") + ".manifest");
@@ -1739,6 +1827,11 @@ namespace PepperX.Core.Services
                         Snapshot copy = CloneForManifest(snapshot);
                         await writer.WriteAsync("{\"FormatVersion\":1,\"Snapshot\":").ConfigureAwait(false);
                         await writer.WriteAsync(_Serializer.SerializeJson(copy) ?? "{}").ConfigureAwait(false);
+                        if (catalogJson != null)
+                        {
+                            await writer.WriteAsync(",\"SearchCatalog\":").ConfigureAwait(false);
+                            await writer.WriteAsync(catalogJson).ConfigureAwait(false);
+                        }
                         await writer.WriteAsync(",\"Objects\":[").ConfigureAwait(false);
                         bool first = true;
                         string? afterKey = null;
@@ -1892,5 +1985,11 @@ namespace PepperX.Core.Services
         /// Its entries.
         /// </summary>
         public List<BackupObjectRecord> Objects { get; set; } = new List<BackupObjectRecord>();
+
+        /// <summary>
+        /// The container's Query Engine catalog when the snapshot was taken (SN10), or null (none, or a manifest written
+        /// before SN10).
+        /// </summary>
+        public SearchCatalogExport? SearchCatalog { get; set; } = null;
     }
 }

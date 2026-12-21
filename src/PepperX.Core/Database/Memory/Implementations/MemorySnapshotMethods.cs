@@ -308,6 +308,27 @@ namespace PepperX.Core.Database.Memory.Implementations
         }
 
         /// <inheritdoc />
+        public Task WriteSearchCatalogAsync(string id, string? catalogJson, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+            lock (_Sync)
+            {
+                if (_Snapshots.TryGetValue(id, out Held? held)) held.SearchCatalog = catalogJson;
+            }
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
+        public Task<string?> ReadSearchCatalogAsync(string id, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+            lock (_Sync)
+            {
+                return Task.FromResult(_Snapshots.TryGetValue(id, out Held? held) ? held.SearchCatalog : null);
+            }
+        }
+
+        /// <inheritdoc />
         public Task<IReadOnlyList<Extent>> FailAsync(string id, string error, CancellationToken token = default)
         {
             List<string> drop;
@@ -1028,6 +1049,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             internal IReadOnlyList<BackupObjectRecord> Listing = Array.Empty<BackupObjectRecord>();
             internal List<string> Locations = new List<string>();
             internal long ChargedBytes = 0;
+            internal string? SearchCatalog = null;
 
             internal Held(Snapshot model)
             {

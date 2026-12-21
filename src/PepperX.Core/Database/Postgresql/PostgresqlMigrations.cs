@@ -223,7 +223,13 @@ namespace PepperX.Core.Database.Postgresql
                 }),
 
                 // SNAPSHOTS_AND_CLONES_PLAN.md SN2. A pure addition: nothing an earlier version wrote changes.
-                new SchemaMigration(20, "Container snapshots, schedules, and clones", SnapshotsAndClones())
+                new SchemaMigration(20, "Container snapshots, schedules, and clones", SnapshotsAndClones()),
+
+                // SNAPSHOTS_AND_CLONES_PLAN.md SN10. A pure addition: a snapshot without a catalog is one taken before it.
+                new SchemaMigration(21, "Search catalog of a snapshot", new List<string>
+                {
+                    "ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS search_catalog jsonb NULL;"
+                })
             };
         }
 

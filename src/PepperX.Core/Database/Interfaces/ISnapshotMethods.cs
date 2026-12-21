@@ -95,6 +95,25 @@ namespace PepperX.Core.Database.Interfaces
         Task<Snapshot?> CompleteAsync(Snapshot snapshot, string? manifestLocation, CancellationToken token = default);
 
         /// <summary>
+        /// Keep a snapshot's Query Engine catalog (a serialized <see cref="SearchCatalogExport"/>), taken when it was
+        /// captured, so a clone or a restore into a new container can recreate the indexes (SN10).
+        /// </summary>
+        /// <param name="id">Snapshot identifier.</param>
+        /// <param name="catalogJson">The catalog as JSON, or null for none.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task WriteSearchCatalogAsync(string id, string? catalogJson, CancellationToken token = default);
+
+        /// <summary>
+        /// Read a snapshot's Query Engine catalog, or null when it has none (taken before SN10, or of a container with
+        /// no indexes or dictionaries).
+        /// </summary>
+        /// <param name="id">Snapshot identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The catalog as JSON, or null.</returns>
+        Task<string?> ReadSearchCatalogAsync(string id, CancellationToken token = default);
+
+        /// <summary>
         /// Mark a snapshot failed and drop its entries.
         /// </summary>
         /// <param name="id">Identifier.</param>

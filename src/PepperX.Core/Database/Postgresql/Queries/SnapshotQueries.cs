@@ -141,6 +141,18 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string DeleteEntries = "DELETE FROM snapshot_entries WHERE snapshot_id = @id RETURNING extent_id;";
 
         /// <summary>
+        /// Keep a snapshot's search catalog (SN10).
+        /// </summary>
+        internal const string WriteSearchCatalog =
+            "UPDATE snapshots SET search_catalog = CAST(@cat AS jsonb) WHERE id = @id;";
+
+        /// <summary>
+        /// Read a snapshot's search catalog (SN10).
+        /// </summary>
+        internal const string ReadSearchCatalog =
+            "SELECT search_catalog::text FROM snapshots WHERE id = @id;";
+
+        /// <summary>
         /// Mark ready with counts.
         /// </summary>
         internal const string Complete =

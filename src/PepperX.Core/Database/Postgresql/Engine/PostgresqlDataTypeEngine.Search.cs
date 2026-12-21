@@ -277,6 +277,13 @@ namespace PepperX.Core.Database.Postgresql
             return SearchOps.SearchSuggestionLengthAsync(context, request, token);
         }
 
+        /// <inheritdoc/>
+        public Task<PepperX.Core.Models.SearchCatalogExport> SearchCatalogExportAsync(DataTypeContext context, CancellationToken token = default)
+        {
+            if (context == null) throw new ArgumentNullException(nameof(context));
+            return SearchOps.SearchCatalogExportAsync(context, token);
+        }
+
         #region Private-Methods-Search
 
         // These change the catalog of the indexes in a transaction of their own, or the settings of this node, and change the indexes

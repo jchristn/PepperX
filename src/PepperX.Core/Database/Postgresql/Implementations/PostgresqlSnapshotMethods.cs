@@ -247,6 +247,30 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task WriteSearchCatalogAsync(string id, string? catalogJson, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(SnapshotQueries.WriteSearchCatalog))
+            {
+                cmd.Parameters.AddWithValue("id", id);
+                cmd.Parameters.Add(Text("cat", catalogJson));
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<string?> ReadSearchCatalogAsync(string id, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(SnapshotQueries.ReadSearchCatalog))
+            {
+                cmd.Parameters.AddWithValue("id", id);
+                object? value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                return value is string text ? text : null;
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<IReadOnlyList<Extent>> FailAsync(string id, string error, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));

@@ -240,6 +240,12 @@ namespace PepperX.Core.Memory
             return SearchOps.SearchSuggestionLengthAsync(Checked(context), request, token);
         }
 
+        /// <inheritdoc/>
+        public Task<PepperX.Core.Models.SearchCatalogExport> SearchCatalogExportAsync(DataTypeContext context, CancellationToken token = default)
+        {
+            return OnIndexesAsync(context, (ops, checkedContext) => ops.SearchCatalogExportAsync(checkedContext, token), token);
+        }
+
         #endregion
     }
 }

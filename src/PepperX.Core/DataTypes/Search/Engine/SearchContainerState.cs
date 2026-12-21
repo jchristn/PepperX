@@ -205,6 +205,17 @@ namespace PepperX.Core.DataTypes.Search.Engine
         }
 
         /// <summary>
+        /// Every dictionary with a copy of its terms, by name (a snapshot's catalog, SN10). Caller holds <see cref="Sync"/>.
+        /// </summary>
+        /// <returns>Dictionaries.</returns>
+        internal Dictionary<string, List<string>> DictionariesLocked()
+        {
+            Dictionary<string, List<string>> copy = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, SortedSet<string>> kv in _Dictionaries) copy[kv.Key] = new List<string>(kv.Value);
+            return copy;
+        }
+
+        /// <summary>
         /// Drop a dictionary. Caller holds <see cref="Sync"/>.
         /// </summary>
         /// <param name="name">Dictionary name.</param>
