@@ -51,6 +51,46 @@
   font-family: var(--font-mono);
 }
 
+/* The tenant and the principal are two chips of one size. The tenant's select or input is the chip itself, not a
+   bordered field inside a box: it has no frame of its own, and the chip shows the focus. The tenant chip is a
+   <label> for administrators, so the form label's margin, capitals, and weight are taken off. */
+.warden-topbar .warden-chip {
+  height: 28px;
+  margin: 0;
+  padding-block: 0;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.warden-topbar [data-tour='tenant'] select,
+.warden-topbar [data-tour='tenant'] input {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: 180px;
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+  box-shadow: none;
+  text-overflow: ellipsis;
+}
+
+.warden-topbar [data-tour='tenant'] select {
+  cursor: pointer;
+}
+
+/* The open list is drawn by the browser in the select's colours. */
+.warden-topbar [data-tour='tenant'] option {
+  color: var(--color-text);
+  background-color: var(--color-surface);
+}
+
+.warden-topbar [data-tour='tenant']:focus-within {
+  border-color: var(--color-focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-focus) 22%, transparent);
+}
+
 .warden-topbar-context > * {
   flex-shrink: 0;
 }
@@ -409,8 +449,8 @@
 
   .warden-topbar [data-tour='tenant'] select,
   .warden-topbar [data-tour='tenant'] input {
-    width: 130px;
-    min-width: 0;
+    width: auto;
+    max-width: 130px;
   }
 
   .warden-topbar .topbar-locale select {
