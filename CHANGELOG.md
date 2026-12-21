@@ -119,6 +119,8 @@ files in one directory that every server shares. A disk or a machine can fail wi
   - Browser tabs read "PepperX | Home" and "PepperX Warden | Home", and so on for every page.
   - API Explorer: path and query parameters in a compact grid, several to a row, with the description on one line and in full on hover.
   - Grafana folders are named PepperX, PepperX Warden, Switchboard, Switchboard HTTP, Switchboard TCP, and Switchboard Shared.
+    Grafana does not rename a folder it already has: on an existing `grafana-data` volume, rename the four folders in Grafana
+    (or with `PUT /api/folders/<uid>`), or start Grafana with a new volume.
 - An object whose data cannot be read at the moment is `503 StorageUnavailable`, never `404`. Over S3 it is `503 ServiceUnavailable`.
 - Every read checks the CRC32C of what it returns. Large reads of a single node from the page cache were 17 to 19% slower than before in a short check. 1 MiB writes were
   faster. `docs/STORAGE.md`, "Performance checks", has the results, including the targets that were missed.
