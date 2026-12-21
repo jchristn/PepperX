@@ -8,25 +8,37 @@
  * restore asks for a target container.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
+import ActionMenu from '@components/ActionMenu.jsx';
 import { Badge } from '@components/Badges.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import { CopyableId } from '@components/CopyButton.jsx';
 import DataTable from '@components/DataTable.jsx';
 import { Field } from '@components/FilterBar.jsx';
 import KeepFocusButton from '@components/KeepFocusButton.jsx';
+import KeyLabel from '@components/KeyLabel.jsx';
 import Modal from '@components/Modal.jsx';
 import { formatKeyRef, keyId, objectKeyOf } from '@utils/keys.js';
 import { MISSING_VALUE } from '../../../i18n/formatters.js';
 import { pathFor } from '../../navigation.js';
-
-/** How often a clone still copying is re-read. */
-export const CLONE_POLL_MS = 2000;
+import SnapshotObjectModal, { isReadable, versionOf } from './SnapshotObjectModal.jsx';
+import {
+  CLONE_POLL_MS,
+  CloneName,
+  CloneProgress,
+  FormError,
+  ResultHeading,
+  RollbackChanges,
+  WarningList,
+  isPartial,
+  useFormError,
+  useRollbackPreview,
+} from './SnapshotParts.jsx';
 
 /** Objects per page in a snapshot's object browser. */
 export const OBJECT_PAGE_SIZE = 50;
@@ -34,21 +46,26 @@ export const OBJECT_PAGE_SIZE = 50;
 /** Keys one restore call accepts (the node's limit). */
 export const RESTORE_KEY_LIMIT = 1000;
 
-/** Snapshot and schedule names: 1 to 128 letters, digits, `.`, `_`, `-` (the node's rule). */
-export const NAME_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+/** Snapshot names: 1 to 128 letters, digits, `.`, `_`, `-`, starting with a letter or digit (the node's rule). */
+export const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** Schedule names: as snapshot names, but at most 64, because a run adds its time to the name. */
+export const SCHEDULE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/** Container names: 3 to 63 lowercase letters, digits, and hyphens, with a letter or digit at both ends. */
+export const CONTAINER_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
+
+/** The largest keep rule the node accepts; the smallest is 1. */
+export const KEEP_MAX = 10000;
+
+/** How long a schedule form rests before its preview is asked for. */
+export const PREVIEW_DELAY_MS = 500;
 
 /** Badge tone for a snapshot state (`Capturing`, `Ready`, `Failed`, `Deleting`). */
 export function snapshotTone(state) {
   if (state === 'Ready') return 'success';
   if (state === 'Failed') return 'danger';
   if (state === 'Deleting') return 'warning';
-  return 'info';
-}
-
-/** Badge tone for a clone state (`Copying`, `Ready`, `Failed`). */
-export function cloneTone(state) {
-  if (state === 'Ready') return 'success';
-  if (state === 'Failed') return 'danger';
   return 'info';
 }
 
@@ -92,7 +109,8 @@ export function CreateSnapshotModal({ open, container, onClose, onCreated }) {
   const [days, setDays] = useState('');
   const [at, setAt] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const errors = useFormError();
+  const { fail, clear } = errors;
 
   useEffect(() => {
     if (!open) return;
@@ -101,39 +119,39 @@ export function CreateSnapshotModal({ open, container, onClose, onCreated }) {
     setExpiry('never');
     setDays('');
     setAt('');
-    setError(null);
-  }, [open]);
+    clear();
+  }, [open, clear]);
 
   const submit = async () => {
     const trimmed = name.trim();
     if (trimmed && !NAME_PATTERN.test(trimmed)) {
-      setError(t('warden.snapshots.nameInvalid'));
+      fail('snapshot-name', t('warden.snapshots.nameInvalid'));
       return;
     }
     const options = { name: trimmed || undefined, description: description.trim() || undefined };
     if (expiry === 'days') {
       if (!Number.isInteger(Number(days)) || Number(days) < 1 || days === '') {
-        setError(t('warden.snapshots.retentionInvalid'));
+        fail('snapshot-retention', t('warden.snapshots.retentionInvalid'));
         return;
       }
       options.retentionDays = Number(days);
     } else if (expiry === 'at') {
       const iso = localToIso(at);
       if (!iso || new Date(iso).getTime() <= Date.now()) {
-        setError(t('warden.snapshots.expiresInvalid'));
+        fail('snapshot-expires', t('warden.snapshots.expiresInvalid'));
         return;
       }
       options.expiresUtc = iso;
     }
     setBusy(true);
-    setError(null);
+    clear();
     try {
       const snapshot = await client.createSnapshot(container, options);
       notify(t('warden.snapshots.created', { name: snapshot?.Name || snapshot?.Id || '' }), 'success');
       await onCreated?.(snapshot);
       onClose();
     } catch (caught) {
-      setError(caught.message);
+      fail(null, caught.message);
     } finally {
       setBusy(false);
     }
@@ -146,6 +164,7 @@ export function CreateSnapshotModal({ open, container, onClose, onCreated }) {
       title={t('warden.snapshots.createTitle', { container })}
       subtitle={t('warden.snapshots.createHint')}
       size="medium"
+      closable={!busy}
       footer={
         <>
           <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
@@ -157,8 +176,8 @@ export function CreateSnapshotModal({ open, container, onClose, onCreated }) {
         </>
       }
     >
-      <Field id="snapshot-name" label={t('common.name')} hint={t('warden.snapshots.nameHint')}>
-        <input id="snapshot-name" type="text" value={name} onChange={(event) => setName(event.target.value)} />
+      <Field id="snapshot-name" label={t('common.name')} hint={t('warden.snapshots.nameHint')} error={errors.of('snapshot-name')}>
+        <input id="snapshot-name" type="text" maxLength={128} spellCheck={false} {...errors.aria('snapshot-name')} value={name} onChange={(event) => setName(event.target.value)} />
       </Field>
       <Field id="snapshot-description" label={t('warden.snapshots.description')}>
         <input id="snapshot-description" type="text" value={description} onChange={(event) => setDescription(event.target.value)} />
@@ -171,29 +190,25 @@ export function CreateSnapshotModal({ open, container, onClose, onCreated }) {
         </select>
       </Field>
       {expiry === 'days' ? (
-        <Field id="snapshot-retention" label={t('warden.snapshots.retentionDays')}>
-          <input id="snapshot-retention" type="number" min="1" step="1" value={days} onChange={(event) => setDays(event.target.value)} />
+        <Field id="snapshot-retention" label={t('warden.snapshots.retentionDays')} error={errors.of('snapshot-retention')}>
+          <input id="snapshot-retention" type="number" {...errors.aria('snapshot-retention')} min="1" step="1" value={days} onChange={(event) => setDays(event.target.value)} />
         </Field>
       ) : null}
       {expiry === 'at' ? (
-        <Field id="snapshot-expires" label={t('warden.snapshots.expiresAt')}>
-          <input id="snapshot-expires" type="datetime-local" value={at} onChange={(event) => setAt(event.target.value)} />
+        <Field id="snapshot-expires" label={t('warden.snapshots.expiresAt')} error={errors.of('snapshot-expires')}>
+          <input id="snapshot-expires" type="datetime-local" {...errors.aria('snapshot-expires')} value={at} onChange={(event) => setAt(event.target.value)} />
         </Field>
       ) : null}
-      {error ? (
-        <p className="field-error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      <FormError message={errors.form} />
     </Modal>
   );
 }
 
-/** One snapshot: its record, and its objects by prefix and page, with an object's record on click. */
-export function SnapshotDetailModal({ snapshot, gone, permissions, onClose, onRollback, onRestore, onClone, onDelete }) {
+/** One snapshot: its record, and its objects by prefix and page; an object opens in `SnapshotObjectModal`. */
+export function SnapshotDetailModal({ snapshot, gone, permissions, onClose, onCompare, onRollback, onRestore, onClone, onDelete }) {
   const { t } = useTranslation();
   const formatters = useFormatters();
-  const { client } = useApp();
+  const { client, notify } = useApp();
   const [record, setRecord] = useState(snapshot);
   const [prefix, setPrefix] = useState('');
   const [appliedPrefix, setAppliedPrefix] = useState('');
@@ -203,8 +218,6 @@ export function SnapshotDetailModal({ snapshot, gone, permissions, onClose, onRo
   const [objectsLoading, setObjectsLoading] = useState(false);
   const [objectsError, setObjectsError] = useState(null);
   const [selected, setSelected] = useState(null);
-  const [metadata, setMetadata] = useState(null);
-  const [metadataError, setMetadataError] = useState(null);
 
   const id = snapshot?.Id;
   const containerName = snapshot?.ContainerName;
@@ -218,7 +231,6 @@ export function SnapshotDetailModal({ snapshot, gone, permissions, onClose, onRo
     setTokens([null]);
     setObjects(null);
     setSelected(null);
-    setMetadata(null);
     if (!snapshot) return undefined;
     let alive = true;
     client
@@ -245,19 +257,32 @@ export function SnapshotDetailModal({ snapshot, gone, permissions, onClose, onRo
     };
   }, [client, id, containerName, record?.State, currentToken, appliedPrefix, includeVersions]);
 
-  const openObject = async (item) => {
-    setSelected(item);
-    setMetadata(null);
-    setMetadataError(null);
+  const download = async (item) => {
     try {
-      setMetadata(await client.readSnapshotObjectMetadata(containerName, id, objectKeyOf(item), { versionId: includeVersions ? item.VersionId : undefined }));
+      await client.downloadSnapshotObject(containerName, id, objectKeyOf(item), { versionId: versionOf(item) });
     } catch (caught) {
-      setMetadataError(caught.message);
+      notify(caught.message, 'danger');
     }
   };
 
   if (!snapshot || !record) return null;
   const ready = record.State === 'Ready';
+  // A button, so the keyboard can open the object too.
+  const keyCell = (item) =>
+    isReadable(item) ? (
+      <button
+        type="button"
+        className="link-button mono break-all"
+        onClick={(event) => {
+          event.stopPropagation();
+          setSelected(item);
+        }}
+      >
+        {formatKeyRef(item).text}
+      </button>
+    ) : (
+      <KeyLabel item={objectKeyOf(item)} className="mono break-all" />
+    );
 
   return (
     <Modal
@@ -271,6 +296,11 @@ export function SnapshotDetailModal({ snapshot, gone, permissions, onClose, onRo
           {permissions.delete ? (
             <button type="button" className="button-danger" onClick={() => onDelete(record)}>
               {t('common.delete')}
+            </button>
+          ) : null}
+          {permissions.admin ? (
+            <button type="button" className="button-secondary" onClick={() => onCompare(record)} disabled={!ready || gone} title={gone ? t('warden.snapshots.goneReason') : undefined}>
+              {t('warden.snapshots.compare')}
             </button>
           ) : null}
           {permissions.admin ? (
@@ -387,22 +417,54 @@ export function SnapshotDetailModal({ snapshot, gone, permissions, onClose, onRo
           <DataTable
             columnsKey="warden-snapshot-objects"
             columns={[
-              { key: 'Key', label: t('warden.snapshots.key'), render: (item) => <span className="mono break-all">{formatKeyRef(item).text}</span> },
+              { key: 'Key', label: t('warden.snapshots.key'), required: true, render: (item) => keyCell(item) },
               { key: 'ValueType', label: t('warden.snapshots.valueType'), render: (item) => item.ValueType ?? MISSING_VALUE },
               { key: 'SizeBytes', label: t('containers.size'), align: 'right', render: (item) => formatters.bytes(item.SizeBytes) },
               {
                 key: 'VersionId',
                 label: t('warden.snapshots.version'),
                 defaultHidden: !includeVersions,
-                render: (item) => (item.IsDeleteMarker ? <Badge tone="warning">{t('warden.snapshots.deleteMarker')}</Badge> : <span className="mono">{item.VersionId ?? MISSING_VALUE}</span>),
+                render: (item) =>
+                  item.IsDeleteMarker ? (
+                    <Badge tone="warning">{t('warden.snapshots.deleteMarker')}</Badge>
+                  ) : (
+                    <>
+                      <span className="mono">{item.VersionId ?? MISSING_VALUE}</span>
+                      {item.NoncurrentSinceUtc ? (
+                        <>
+                          {' '}
+                          <Badge tone="neutral">{t('warden.snapshots.noncurrent')}</Badge>
+                        </>
+                      ) : null}
+                    </>
+                  ),
               },
               { key: 'CreatedUtc', label: t('objects.created'), render: (item) => <span title={formatters.dateTime(item.CreatedUtc)}>{formatters.relative(item.CreatedUtc)}</span> },
+              {
+                key: 'actions',
+                label: '',
+                style: { width: '48px' },
+                render: (item) => (
+                  <ActionMenu
+                    label={t('warden.table.actionsFor', { name: formatKeyRef(item).text })}
+                    items={[
+                      { key: 'view', label: t('common.view'), onClick: () => setSelected(item), disabled: !isReadable(item) },
+                      {
+                        key: 'download',
+                        label: item.ValueType && item.ValueType !== 'String' ? t('viewer.downloadEnvelope') : t('objects.downloadPayload'),
+                        onClick: () => void download(item),
+                        disabled: !isReadable(item),
+                      },
+                    ]}
+                  />
+                ),
+              },
             ]}
             items={objects?.items ?? []}
             loading={objectsLoading && !objects}
             emptyMessage={t('warden.snapshots.objectsEmpty')}
             rowId={(item) => `${keyId(objectKeyOf(item))}|${item.VersionId ?? ''}`}
-            onRowClick={(item) => void openObject(item)}
+            onRowClick={(item) => (isReadable(item) ? setSelected(item) : null)}
           />
           <div className="table-pagination">
             <span className="table-pagination-summary">{t('warden.snapshots.objectsTotal', { count: objects?.totalCount ?? 0 })}</span>
@@ -420,124 +482,178 @@ export function SnapshotDetailModal({ snapshot, gone, permissions, onClose, onRo
               </button>
             </div>
           </div>
-          {selected ? (
-            <div className="snapshot-object-metadata">
-              <h3 className="detail-heading">{t('warden.snapshots.metadataTitle', { key: formatKeyRef(selected).text })}</h3>
-              {metadataError ? <p className="field-error">{metadataError}</p> : null}
-              {metadata ? (
-                <dl className="detail-grid">
-                  <dt>{t('warden.snapshots.valueType')}</dt>
-                  <dd>{metadata.ValueType ?? MISSING_VALUE}</dd>
-                  <dt>{t('containers.size')}</dt>
-                  <dd>{formatters.bytes(metadata.SizeBytes)}</dd>
-                  <dt>{t('warden.snapshots.contentType')}</dt>
-                  <dd>{metadata.ContentType || MISSING_VALUE}</dd>
-                  <dt>{t('warden.snapshots.etag')}</dt>
-                  <dd className="mono break-all">{metadata.Etag || MISSING_VALUE}</dd>
-                  <dt>{t('warden.snapshots.sha256')}</dt>
-                  <dd className="mono break-all">{metadata.Sha256 || MISSING_VALUE}</dd>
-                  <dt>{t('warden.snapshots.version')}</dt>
-                  <dd className="mono">{metadata.VersionId ?? MISSING_VALUE}</dd>
-                  <dt>{t('warden.snapshots.labels')}</dt>
-                  <dd>{metadata.Labels?.length ? metadata.Labels.join(', ') : MISSING_VALUE}</dd>
-                  <dt>{t('warden.snapshots.tags')}</dt>
-                  <dd className="break-all">
-                    {metadata.Tags && Object.keys(metadata.Tags).length
-                      ? Object.entries(metadata.Tags)
-                          .map(([name, value]) => `${name}=${value}`)
-                          .join(', ')
-                      : MISSING_VALUE}
-                  </dd>
-                  <dt>{t('objects.created')}</dt>
-                  <dd>{formatters.dateTime(metadata.CreatedUtc)}</dd>
-                  <dt>{t('warden.snapshots.expires')}</dt>
-                  <dd>{metadata.ExpiresUtc ? formatters.dateTime(metadata.ExpiresUtc) : t('expiry.never')}</dd>
-                </dl>
-              ) : metadataError ? null : (
-                <p className="muted">{t('common.loading')}</p>
-              )}
-            </div>
-          ) : null}
         </>
       )}
+      <SnapshotObjectModal item={selected} snapshot={record} onClose={() => setSelected(null)} />
     </Modal>
   );
 }
 
 /**
- * Roll a container back to a snapshot: typed confirmation (the container's name), and a safety snapshot of the
- * container first (on by default) so the rollback can itself be undone.
+ * Roll a container back to a snapshot. The dialog first shows what that would change now (a dry run). A safety snapshot
+ * of the container is taken first (on by default) so the rollback can itself be undone; without one the rollback is
+ * final, so the container's name must be typed. The result stays in the dialog, with the failed keys and a way back.
+ * Key it by the snapshot, so that each opening starts afresh.
  */
-export function RollbackModal({ snapshot, onClose, onDone }) {
+export function RollbackModal({ snapshot, onClose, onDone, onOpenSnapshot, onUndo }) {
   const { t } = useTranslation();
   const { client, notify } = useApp();
+  const formatters = useFormatters();
+  const preview = useRollbackPreview(snapshot);
   const [preserve, setPreserve] = useState(true);
   const [safetyName, setSafetyName] = useState('');
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    setPreserve(true);
-    setSafetyName('');
-    setError(null);
-  }, [snapshot]);
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  const errors = useFormError();
+  const { fail, clear } = errors;
 
   if (!snapshot) return null;
+  const container = snapshot.ContainerName;
+  const name = snapshot.Name || snapshot.Id;
 
-  const confirm = async () => {
+  const submit = async () => {
     const trimmed = safetyName.trim();
     if (preserve && trimmed && !NAME_PATTERN.test(trimmed)) {
-      setError(t('warden.snapshots.nameInvalid'));
+      fail('rollback-safety-name', t('warden.snapshots.nameInvalid'));
       return;
     }
-    setError(null);
+    setBusy(true);
+    clear();
     try {
-      const result = await client.rollbackSnapshot(snapshot.ContainerName, snapshot.Id, { preserveCurrent: preserve, safetySnapshotName: preserve ? trimmed || undefined : undefined });
-      notify(
-        t('warden.snapshots.rolledBack', {
-          container: snapshot.ContainerName,
-          restored: result?.KeysRestored ?? 0,
-          deleted: result?.KeysDeleted ?? 0,
-          unchanged: result?.KeysUnchanged ?? 0,
-        }) + (result?.SafetySnapshotName ? ` ${t('warden.snapshots.safetyTaken', { name: result.SafetySnapshotName })}` : ''),
-        result?.Failed > 0 ? 'warning' : 'success',
-      );
-      onDone?.(result);
-      onClose();
+      const outcome = await client.rollbackSnapshot(container, snapshot.Id, { preserveCurrent: preserve, safetySnapshotName: preserve ? trimmed || undefined : undefined });
+      const partial = isPartial(outcome);
+      const counts = {
+        container,
+        restored: outcome?.KeysRestored ?? 0,
+        deleted: outcome?.KeysDeleted ?? 0,
+        unchanged: outcome?.KeysUnchanged ?? 0,
+        failed: outcome?.Failed ?? 0,
+      };
+      notify(partial ? t('warden.snapshots.rolledBackFailed', counts) : t('warden.snapshots.rolledBack', counts), partial ? 'warning' : 'success');
+      setResult(outcome ?? {});
+      onDone?.(outcome);
     } catch (caught) {
-      setError(caught.message);
+      fail(null, caught.message);
+    } finally {
+      setBusy(false);
     }
   };
 
+  const partial = isPartial(result);
+  const safety = result?.SafetySnapshotName || result?.SafetySnapshotId;
+
   return (
-    <ConfirmModal
-      open={Boolean(snapshot)}
-      danger
-      title={t('warden.snapshots.rollbackTitle', { name: snapshot.Name || snapshot.Id })}
-      message={t('warden.snapshots.rollbackConfirm', { container: snapshot.ContainerName, name: snapshot.Name || snapshot.Id })}
-      detail={t('warden.snapshots.rollbackDetail')}
-      confirmLabel={t('warden.snapshots.rollback')}
-      requireText={snapshot.ContainerName}
-      requireTextLabel={t('warden.snapshots.rollbackType', { container: snapshot.ContainerName })}
-      onConfirm={confirm}
-      onCancel={onClose}
+    <Modal
+      open
+      onClose={onClose}
+      title={t('warden.snapshots.rollbackTitle', { name })}
+      size="medium"
+      closable={!busy}
+      footer={
+        result ? (
+          <>
+            {result.SafetySnapshotId ? (
+              <button type="button" className="button-secondary" onClick={() => onUndo?.({ Id: result.SafetySnapshotId, Name: result.SafetySnapshotName, ContainerName: container })}>
+                {t('warden.snapshots.undo')}
+              </button>
+            ) : null}
+            <button type="button" className="button-primary" onClick={onClose}>
+              {t('common.close')}
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
+              {t('common.cancel')}
+            </button>
+            <KeepFocusButton className="button-danger" onClick={() => void submit()} disabled={busy || (!preserve && typed !== container)}>
+              {busy ? t('warden.snapshots.rollingBack') : t('warden.snapshots.rollback')}
+            </KeepFocusButton>
+          </>
+        )
+      }
     >
-      <Field id="rollback-preserve" label={t('warden.snapshots.preserve')} hint={t('warden.snapshots.preserveHint')}>
-        <label className="checkbox-row" htmlFor="rollback-preserve-input">
-          <input id="rollback-preserve-input" type="checkbox" checked={preserve} onChange={(event) => setPreserve(event.target.checked)} />
-          <span>{t('warden.snapshots.preserveLabel')}</span>
-        </label>
-      </Field>
-      {preserve ? (
-        <Field id="rollback-safety-name" label={t('warden.snapshots.safetyName')} hint={t('warden.snapshots.safetyNameHint')}>
-          <input id="rollback-safety-name" type="text" value={safetyName} onChange={(event) => setSafetyName(event.target.value)} />
-        </Field>
-      ) : null}
-      {error ? (
-        <p className="field-error" role="alert">
-          {error}
-        </p>
-      ) : null}
-    </ConfirmModal>
+      {result ? (
+        <>
+          <ResultHeading>{partial ? t('warden.snapshots.rollbackResultPart') : t('warden.snapshots.rollbackResult')}</ResultHeading>
+          {partial ? (
+            <div className="banner banner-warning" role="alert">
+              <span>
+                {safety
+                  ? t('warden.snapshots.rolledBackPart', { container, failed: result.Failed ?? 0, safety })
+                  : t('warden.snapshots.rolledBackPartNoSafety', { container, failed: result.Failed ?? 0 })}
+              </span>
+            </div>
+          ) : null}
+          <dl className="detail-grid">
+            <dt>{t('warden.snapshots.keysRestored')}</dt>
+            <dd>{formatters.number(result.KeysRestored ?? 0)}</dd>
+            <dt>{t('warden.snapshots.keysDeleted')}</dt>
+            <dd>{formatters.number(result.KeysDeleted ?? 0)}</dd>
+            <dt>{t('warden.snapshots.keysUnchanged')}</dt>
+            <dd>{formatters.number(result.KeysUnchanged ?? 0)}</dd>
+            <dt>{t('warden.snapshots.expiredSkipped')}</dt>
+            <dd>{formatters.number(result.ExpiredSkipped ?? 0)}</dd>
+            <dt>{t('warden.snapshots.failedKeys')}</dt>
+            <dd className={result.Failed > 0 ? 'text-danger' : ''}>{formatters.number(result.Failed ?? 0)}</dd>
+            <dt>{t('warden.snapshots.preserve')}</dt>
+            <dd>
+              {result.SafetySnapshotId ? (
+                <button type="button" className="link-button break-all" onClick={() => onOpenSnapshot?.(result.SafetySnapshotId)}>
+                  {safety}
+                </button>
+              ) : (
+                safety || t('warden.snapshots.noSafetySnapshot')
+              )}
+            </dd>
+            <dt>{t('requests.duration')}</dt>
+            <dd>{formatters.duration(result.DurationMs)}</dd>
+          </dl>
+          {safety ? <p className="field-hint">{t('warden.snapshots.undoHint')}</p> : null}
+          <WarningList warnings={result.Warnings} />
+        </>
+      ) : (
+        <>
+          <p>{t('warden.snapshots.rollbackConfirm', { container, name })}</p>
+          <p className="field-hint">{t('warden.snapshots.rollbackDetail')}</p>
+          <h3 className="detail-heading">{t('warden.snapshots.changesTitle')}</h3>
+          <RollbackChanges snapshot={snapshot} preview={preview} />
+          <Field id="rollback-preserve-input" label={t('warden.snapshots.preserve')} hint={preserve ? t('warden.snapshots.preserveHint') : null}>
+            <label className="checkbox-row" htmlFor="rollback-preserve-input">
+              <input id="rollback-preserve-input" type="checkbox" checked={preserve} disabled={busy} onChange={(event) => setPreserve(event.target.checked)} />
+              <span>{t('warden.snapshots.preserveLabel')}</span>
+            </label>
+          </Field>
+          {preserve ? (
+            <Field id="rollback-safety-name" label={t('warden.snapshots.safetyName')} hint={t('warden.snapshots.safetyNameHint')} error={errors.of('rollback-safety-name')}>
+              <input
+                id="rollback-safety-name"
+                type="text"
+                maxLength={128}
+                spellCheck={false}
+                {...errors.aria('rollback-safety-name')}
+                value={safetyName}
+                onChange={(event) => setSafetyName(event.target.value)}
+              />
+            </Field>
+          ) : (
+            <>
+              <div className="banner banner-warning" role="alert">
+                <span>{t('warden.snapshots.safetyOffWarning')}</span>
+              </div>
+              <div className="form-field">
+                <label htmlFor="rollback-confirm" className="as-typed">
+                  {t('warden.snapshots.rollbackType', { container })}
+                </label>
+                <input id="rollback-confirm" type="text" autoComplete="off" spellCheck={false} value={typed} onChange={(event) => setTyped(event.target.value)} />
+              </div>
+            </>
+          )}
+          <FormError message={errors.form} />
+        </>
+      )}
+    </Modal>
   );
 }
 
@@ -556,7 +672,8 @@ export function RestoreModal({ snapshot, gone, containers, onClose, onRestored }
   const [target, setTarget] = useState('');
   const [overwrite, setOverwrite] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const errors = useFormError();
+  const { fail, clear } = errors;
   const [result, setResult] = useState(null);
 
   useEffect(() => {
@@ -565,9 +682,9 @@ export function RestoreModal({ snapshot, gone, containers, onClose, onRestored }
     setPrefix('');
     setTarget('');
     setOverwrite(true);
-    setError(null);
+    clear();
     setResult(null);
-  }, [snapshot]);
+  }, [snapshot, clear]);
 
   if (!snapshot) return null;
 
@@ -577,23 +694,25 @@ export function RestoreModal({ snapshot, gone, containers, onClose, onRestored }
 
   const submit = async () => {
     if (scope === 'keys' && keys.length > RESTORE_KEY_LIMIT) {
-      setError(t('warden.snapshots.tooManyKeys', { limit: RESTORE_KEY_LIMIT }));
+      fail('restore-keys', t('warden.snapshots.tooManyKeys', { limit: RESTORE_KEY_LIMIT }));
       return;
     }
     setBusy(true);
-    setError(null);
+    clear();
     try {
       const summary = await client.restoreSnapshot(snapshot.ContainerName, snapshot.Id, {
         keys: scope === 'keys' ? keys : undefined,
         prefix: scope === 'prefix' ? prefix : undefined,
+        // Everything must be asked for outright: the node refuses a restore that names nothing.
+        all: scope === 'all',
         targetContainer: targetName || undefined,
         overwrite,
       });
       setResult(summary);
-      notify(t('warden.snapshots.restored', { count: summary?.KeysRestored ?? 0, container: summary?.TargetContainer || targetName || snapshot.ContainerName }), summary?.Failed > 0 ? 'warning' : 'success');
+      notify(t('warden.snapshots.restored', { count: summary?.KeysRestored ?? 0, container: summary?.TargetContainer || targetName || snapshot.ContainerName }), isPartial(summary) ? 'warning' : 'success');
       onRestored?.(summary);
     } catch (caught) {
-      setError(caught.message);
+      fail(null, caught.message);
     } finally {
       setBusy(false);
     }
@@ -606,6 +725,7 @@ export function RestoreModal({ snapshot, gone, containers, onClose, onRestored }
       title={t('warden.snapshots.restoreTitle', { name: snapshot.Name || snapshot.Id })}
       subtitle={t('warden.snapshots.restoreHint')}
       size="medium"
+      closable={!busy}
       footer={
         result ? (
           <button type="button" className="button-primary" onClick={onClose}>
@@ -625,7 +745,7 @@ export function RestoreModal({ snapshot, gone, containers, onClose, onRestored }
     >
       {result ? (
         <>
-          <h3 className="detail-heading">{t('warden.snapshots.resultTitle')}</h3>
+          <ResultHeading>{isPartial(result) ? t('warden.snapshots.resultTitlePart') : t('warden.snapshots.resultTitle')}</ResultHeading>
           <dl className="detail-grid">
             <dt>{t('warden.snapshots.target')}</dt>
             <dd>{result.TargetContainer || MISSING_VALUE}</dd>
@@ -644,13 +764,7 @@ export function RestoreModal({ snapshot, gone, containers, onClose, onRestored }
             <dt>{t('requests.duration')}</dt>
             <dd>{formatters.duration(result.DurationMs)}</dd>
           </dl>
-          {result.Warnings?.length ? (
-            <ul className="issue-list">
-              {result.Warnings.map((warning) => (
-                <li key={warning}>{warning}</li>
-              ))}
-            </ul>
-          ) : null}
+          <WarningList warnings={result.Warnings} />
         </>
       ) : (
         <>
@@ -663,8 +777,8 @@ export function RestoreModal({ snapshot, gone, containers, onClose, onRestored }
             </select>
           </Field>
           {scope === 'keys' ? (
-            <Field id="restore-keys" label={t('warden.snapshots.keys')} hint={t('warden.snapshots.keysHint', { limit: RESTORE_KEY_LIMIT })}>
-              <textarea id="restore-keys" rows={5} value={keysText} onChange={(event) => setKeysText(event.target.value)} />
+            <Field id="restore-keys" label={t('warden.snapshots.keys')} hint={t('warden.snapshots.keysHint', { limit: RESTORE_KEY_LIMIT })} error={errors.of('restore-keys')}>
+              <textarea id="restore-keys" {...errors.aria('restore-keys')} rows={5} value={keysText} onChange={(event) => setKeysText(event.target.value)} />
             </Field>
           ) : null}
           {scope === 'prefix' ? (
@@ -686,11 +800,7 @@ export function RestoreModal({ snapshot, gone, containers, onClose, onRestored }
               <span>{t('warden.snapshots.overwriteLabel')}</span>
             </label>
           </Field>
-          {error ? (
-            <p className="field-error" role="alert">
-              {error}
-            </p>
-          ) : null}
+          <FormError message={errors.form} />
         </>
       )}
     </Modal>
@@ -702,7 +812,7 @@ export function RestoreModal({ snapshot, gone, containers, onClose, onRestored }
  * implicit snapshot fixes the instant). The answer is the clone record; while it is copying the dialog follows it,
  * and it links to the new container.
  */
-export function CloneModal({ source, onClose, onCloned }) {
+export function CloneModal({ source, mayDelete = false, onClose, onCloned }) {
   const { t } = useTranslation();
   const { client, notify } = useApp();
   const formatters = useFormatters();
@@ -710,18 +820,42 @@ export function CloneModal({ source, onClose, onCloned }) {
   const [keepSnapshot, setKeepSnapshot] = useState(false);
   const [wait, setWait] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
   const [record, setRecord] = useState(null);
+  const [cost, setCost] = useState(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const timer = useRef(null);
+  const errors = useFormError();
+  const { fail, clear } = errors;
 
   useEffect(() => {
     setName('');
     setKeepSnapshot(false);
     setWait(false);
-    setError(null);
+    clear();
     setRecord(null);
+    setDeleteOpen(false);
     window.clearInterval(timer.current);
-  }, [source]);
+  }, [source, clear]);
+
+  // What the copy will take: the snapshot's size, or the container's live bytes.
+  useEffect(() => {
+    setCost(source?.snapshot ? source.snapshot.TotalBytes ?? null : null);
+    if (!source?.container) return undefined;
+    let alive = true;
+    client
+      .readSnapshotSpace(source.container)
+      .then((space) => alive && setCost(space?.LiveBytes ?? null))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [source, client]);
+
+  // Back on the form after a partial copy was deleted: the button that did it is gone.
+  useEffect(() => {
+    if (attempt > 0) document.getElementById('clone-name')?.focus();
+  }, [attempt]);
 
   useEffect(() => () => window.clearInterval(timer.current), []);
 
@@ -742,16 +876,19 @@ export function CloneModal({ source, onClose, onCloned }) {
         }
       } catch (caught) {
         window.clearInterval(timer.current);
-        setError(caught.message);
+        fail(null, caught.message);
       }
     }, CLONE_POLL_MS);
   };
 
   const submit = async () => {
     const trimmed = name.trim();
-    if (!trimmed) return;
+    if (!CONTAINER_NAME_PATTERN.test(trimmed)) {
+      fail('clone-name', t('warden.snapshots.cloneNameInvalid'));
+      return;
+    }
     setBusy(true);
-    setError(null);
+    clear();
     try {
       const clone = fromSnapshot
         ? await client.cloneSnapshot(sourceContainer, source.snapshot.Id, { name: trimmed, wait })
@@ -760,14 +897,46 @@ export function CloneModal({ source, onClose, onCloned }) {
       if (clone?.State === 'Copying') {
         notify(t('warden.snapshots.cloneStarted', { name: clone.ContainerName || trimmed }), 'info');
         follow(clone);
+        // The new container exists now, and the lineage shows its progress.
+        onCloned?.(clone);
       } else {
         notify(clone?.State === 'Failed' ? t('warden.snapshots.cloneFailed', { error: clone.Error ?? '' }) : t('warden.snapshots.cloneReady', { name: clone?.ContainerName || trimmed }), clone?.State === 'Failed' ? 'danger' : 'success');
         onCloned?.(clone);
       }
     } catch (caught) {
-      setError(caught.message);
+      const partial = caught.errorType === 'CloneFailed' ? await failedClone(trimmed, caught) : null;
+      if (partial) {
+        setRecord(partial);
+        notify(t('warden.snapshots.cloneFailed', { error: partial.Error ?? '' }), 'danger');
+        onCloned?.(partial);
+      } else {
+        fail(null, caught.message);
+      }
     } finally {
       setBusy(false);
+    }
+  };
+
+  // A copy that was waited for and failed answers 409 CloneFailed, but the container is there with what was copied.
+  // Its record is read by the tenant's name for it; the error's own copy of the record is the fallback.
+  const failedClone = async (cloneName, refusal) => {
+    try {
+      return await client.readClone(cloneName);
+    } catch {
+      return { ...(refusal.context?.Clone ?? {}), ContainerName: cloneName, State: 'Failed', Error: refusal.context?.Clone?.Error || refusal.message };
+    }
+  };
+
+  const deletePartial = async () => {
+    try {
+      await client.deleteContainer(record.ContainerName, true);
+      notify(t('warden.snapshots.partialDeleted', { name: record.ContainerName }), 'success');
+      setDeleteOpen(false);
+      setRecord(null);
+      setAttempt((value) => value + 1);
+      onCloned?.(null);
+    } catch (caught) {
+      notify(caught.message, 'danger');
     }
   };
 
@@ -782,6 +951,7 @@ export function CloneModal({ source, onClose, onCloned }) {
       title={title}
       subtitle={fromSnapshot ? t('warden.snapshots.cloneSnapshotHint') : t('warden.snapshots.cloneContainerHint')}
       size="medium"
+      closable={!busy}
       footer={
         record ? (
           <button type="button" className="button-primary" onClick={onClose}>
@@ -801,27 +971,49 @@ export function CloneModal({ source, onClose, onCloned }) {
     >
       {record ? (
         <>
-          <p>
-            <Link to={`${pathFor('containers')}/${encodeURIComponent(record.ContainerName)}`}>{record.ContainerName}</Link>{' '}
-            <Badge tone={cloneTone(record.State)}>{t(`warden.snapshots.cloneState.${record.State}`, { defaultValue: record.State })}</Badge>
-          </p>
+          <ResultHeading>
+            <CloneName clone={record} />
+          </ResultHeading>
           <dl className="detail-grid">
             <dt>{t('warden.snapshots.cloneSource')}</dt>
             <dd>{t('warden.snapshots.cloneSourceValue', { container: record.SourceContainerName || sourceContainer, snapshot: record.SourceSnapshotName || record.SourceSnapshotId || MISSING_VALUE })}</dd>
             <dt>{t('warden.snapshots.copied')}</dt>
-            <dd>{t('warden.snapshots.copiedValue', { copied: formatters.number(record.CopiedObjects), total: formatters.number(record.TotalObjects) })}</dd>
-            <dt>{t('warden.snapshots.copiedBytes')}</dt>
-            <dd>{formatters.bytes(record.CopiedBytes)}</dd>
-            <dt>{t('warden.snapshots.failedKeys')}</dt>
-            <dd className={record.FailedObjects > 0 ? 'text-danger' : ''}>{formatters.number(record.FailedObjects)}</dd>
+            <dd>
+              <CloneProgress clone={record} />
+            </dd>
           </dl>
-          {record.Error ? <p className="field-error">{record.Error}</p> : null}
+          {record.State === 'Copying' ? <p className="field-hint">{t('warden.snapshots.copyingHint', { container: sourceContainer })}</p> : null}
+          {record.State === 'Failed' ? (
+            <>
+              <p>{t('warden.snapshots.clonePartial')}</p>
+              <div className="row">
+                <Link className="button-secondary" to={`${pathFor('containers')}/${encodeURIComponent(record.ContainerName)}`}>
+                  {t('warden.snapshots.openContainer')}
+                </Link>
+                {mayDelete ? (
+                  <button type="button" className="button-danger" onClick={() => setDeleteOpen(true)}>
+                    {t('warden.snapshots.deletePartial')}
+                  </button>
+                ) : null}
+              </div>
+              <ConfirmModal
+                open={deleteOpen}
+                danger
+                title={t('warden.snapshots.deletePartial')}
+                message={t('warden.snapshots.deletePartialConfirm', { name: record.ContainerName })}
+                confirmLabel={t('common.delete')}
+                onConfirm={deletePartial}
+                onCancel={() => setDeleteOpen(false)}
+              />
+            </>
+          ) : null}
         </>
       ) : (
         <>
-          <Field id="clone-name" label={t('warden.snapshots.cloneName')} hint={t('warden.snapshots.cloneNameHint')}>
-            <input id="clone-name" type="text" value={name} onChange={(event) => setName(event.target.value)} />
+          <Field id="clone-name" label={t('warden.snapshots.cloneName')} hint={t('warden.snapshots.cloneNameHint')} error={errors.of('clone-name')}>
+            <input id="clone-name" type="text" maxLength={63} spellCheck={false} {...errors.aria('clone-name')} value={name} onChange={(event) => setName(event.target.value)} />
           </Field>
+          {cost !== null ? <p className="field-hint">{t('warden.snapshots.cloneCost', { size: formatters.bytes(cost) })}</p> : null}
           {!fromSnapshot ? (
             <Field id="clone-keep" label={t('warden.snapshots.keepSnapshot')} hint={t('warden.snapshots.keepSnapshotHint')}>
               <label className="checkbox-row" htmlFor="clone-keep-input">
@@ -838,11 +1030,7 @@ export function CloneModal({ source, onClose, onCloned }) {
           </Field>
         </>
       )}
-      {error ? (
-        <p className="field-error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      <FormError message={errors.form} />
     </Modal>
   );
 }
@@ -857,55 +1045,147 @@ export function keepSummary(t, schedule) {
   return parts.length ? parts.join(' · ') : t('warden.snapshots.keepAll');
 }
 
-/** Create or replace a schedule: name (fixed when editing), cron, keep rules, enabled. */
-export function ScheduleModal({ open, container, schedule, onClose, onSaved }) {
+const KEEP_FIELDS = ['keepLast', 'keepHourly', 'keepDaily', 'keepWeekly'];
+
+/** The form of a schedule, or of a new one. */
+function formOf(schedule) {
+  return {
+    name: schedule?.Name ?? '',
+    cron: schedule?.Cron ?? '@daily',
+    keepLast: schedule?.KeepLast ?? '',
+    keepHourly: schedule?.KeepHourly ?? '',
+    keepDaily: schedule?.KeepDaily ?? '',
+    keepWeekly: schedule?.KeepWeekly ?? '',
+    enabled: schedule?.Enabled ?? true,
+  };
+}
+
+/** Whether a keep rule is empty (not set) or one the node accepts. */
+export function validKeep(value) {
+  if (value === '' || value === null || value === undefined) return true;
+  const number = Number(value);
+  return Number.isInteger(number) && number >= 1 && number <= KEEP_MAX;
+}
+
+/** What is wrong with a schedule's form, as `{ field, key }` (the input's ID and a translation key), or null. */
+export function scheduleProblem(form) {
+  if (!SCHEDULE_NAME_PATTERN.test(String(form.name ?? '').trim())) return { field: 'schedule-name', key: 'warden.snapshots.scheduleNameInvalid' };
+  if (!String(form.cron ?? '').trim()) return { field: 'schedule-cron', key: 'warden.snapshots.cronRequired' };
+  const keep = KEEP_FIELDS.find((field) => !validKeep(form[field]));
+  return keep ? { field: `schedule-${keep}`, key: 'warden.snapshots.keepInvalid' } : null;
+}
+
+/** The schedule as the node takes it, from the form. */
+function scheduleOf(form) {
+  const { name: _name, ...schedule } = form;
+  return { ...schedule, cron: form.cron.trim() };
+}
+
+/** What the next run of the schedule in the form would keep and delete, asked for when the form rests. */
+function SchedulePreview({ container, form }) {
+  const { t } = useTranslation();
+  const { client } = useApp();
+  const formatters = useFormatters();
+  const [state, setState] = useState(null);
+  const request = scheduleProblem(form) ? null : JSON.stringify({ name: form.name.trim(), schedule: scheduleOf(form) });
+
+  useEffect(() => {
+    setState(request ? { loading: true } : null);
+    if (!request) return undefined;
+    const { name, schedule } = JSON.parse(request);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      client
+        .previewSnapshotSchedule(container, name, schedule, { signal: controller.signal })
+        .then((result) => !controller.signal.aborted && setState({ result }))
+        .catch((error) => !controller.signal.aborted && setState({ error }));
+    }, PREVIEW_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [client, container, request]);
+
+  const result = state?.result;
+  let text = '';
+  if (state?.loading) text = t('warden.snapshots.schedulePreviewLoading');
+  else if (state?.error) text = t('warden.snapshots.schedulePreviewFailed', { error: state.error.message });
+  else if (result?.Deleted > 0) text = t('warden.snapshots.schedulePreviewResult', { kept: result.Kept ?? 0, deleted: result.Deleted, bytes: formatters.bytes(result.FreedBytes ?? 0) });
+  else if (result) text = t('warden.snapshots.schedulePreviewNone', { kept: result.Kept ?? 0 });
+
+  return (
+    <section className="snapshot-schedule-preview" aria-label={t('warden.snapshots.schedulePreviewTitle')}>
+      {/* Always in the page, so a screen reader hears each change of its text. */}
+      <p className={state?.error ? 'field-error' : 'field-hint'} role="status">
+        {text}
+      </p>
+      {result?.Snapshots?.length ? (
+        <ul className="issue-list">
+          {result.Snapshots.map((snapshot) => (
+            <li key={snapshot.Id}>
+              {snapshot.Name || snapshot.Id} <span className="muted">{formatters.dateTime(snapshot.AsOfUtc ?? snapshot.CreatedUtc)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * Add a schedule, or edit `schedule` (its name is fixed): cron, keep rules, enabled, and what the next run would
+ * delete. Adding never replaces: a name among `takenNames`, or one the node says is taken, is refused with an offer to
+ * edit that schedule (`onEditExisting(name)`). Key it by the schedule, so that each opening starts afresh.
+ */
+export function ScheduleModal({ open, container, schedule, takenNames = [], onClose, onSaved, onEditExisting }) {
   const { t } = useTranslation();
   const { client, notify } = useApp();
   const editing = Boolean(schedule);
-  const [form, setForm] = useState({});
+  const [form, setForm] = useState(() => formOf(schedule));
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const errors = useFormError();
+  const { fail, clear } = errors;
 
-  useEffect(() => {
-    if (!open) return;
-    setForm({
-      name: schedule?.Name ?? '',
-      cron: schedule?.Cron ?? '@daily',
-      keepLast: schedule?.KeepLast ?? '',
-      keepHourly: schedule?.KeepHourly ?? '',
-      keepDaily: schedule?.KeepDaily ?? '',
-      keepWeekly: schedule?.KeepWeekly ?? '',
-      enabled: schedule?.Enabled ?? true,
-    });
-    setError(null);
-  }, [open, schedule]);
+  const set = (field) => (event) => {
+    const value = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
+    setForm((previous) => ({ ...previous, [field]: value }));
+  };
 
-  const set = (field) => (event) => setForm((previous) => ({ ...previous, [field]: event.target.type === 'checkbox' ? event.target.checked : event.target.value }));
+  const refuseTaken = useCallback(
+    (name) =>
+      fail(
+        'schedule-name',
+        <>
+          {t('warden.snapshots.scheduleTaken', { name })}{' '}
+          <button type="button" className="link-button" onClick={() => onEditExisting?.(name)}>
+            {t('warden.snapshots.scheduleEditExisting', { name })}
+          </button>
+        </>,
+      ),
+    [fail, onEditExisting, t],
+  );
 
   const submit = async () => {
-    const name = String(form.name || '').trim();
-    if (!NAME_PATTERN.test(name)) {
-      setError(t('warden.snapshots.nameInvalid'));
+    const problem = scheduleProblem(form);
+    if (problem) {
+      fail(problem.field, t(problem.key));
       return;
     }
-    if (!String(form.cron || '').trim()) {
-      setError(t('warden.snapshots.cronRequired'));
-      return;
-    }
-    const counts = ['keepLast', 'keepHourly', 'keepDaily', 'keepWeekly'];
-    if (counts.some((field) => form[field] !== '' && (!Number.isInteger(Number(form[field])) || Number(form[field]) < 1))) {
-      setError(t('warden.snapshots.keepInvalid'));
+    const name = form.name.trim();
+    if (!editing && takenNames.includes(name)) {
+      refuseTaken(name);
       return;
     }
     setBusy(true);
-    setError(null);
+    clear();
     try {
-      const saved = await client.putSnapshotSchedule(container, name, { ...form, cron: form.cron.trim() });
+      const saved = await client.putSnapshotSchedule(container, name, { ...scheduleOf(form), createOnly: !editing });
       notify(t('warden.snapshots.scheduleSaved', { name }), 'success');
       await onSaved?.(saved);
       onClose();
     } catch (caught) {
-      setError(caught.message);
+      if (!editing && caught.status === 409 && caught.errorType === 'Conflict') refuseTaken(name);
+      else fail(null, caught.message);
     } finally {
       setBusy(false);
     }
@@ -916,8 +1196,9 @@ export function ScheduleModal({ open, container, schedule, onClose, onSaved }) {
       open={open}
       onClose={onClose}
       title={editing ? t('warden.snapshots.scheduleEditTitle', { name: schedule.Name }) : t('warden.snapshots.scheduleAddTitle', { container })}
-      subtitle={t('warden.snapshots.scheduleHint')}
+      subtitle={t('warden.snapshots.scheduleHint', { container })}
       size="medium"
+      closable={!busy}
       footer={
         <>
           <button type="button" className="button-secondary" onClick={onClose} disabled={busy}>
@@ -929,35 +1210,31 @@ export function ScheduleModal({ open, container, schedule, onClose, onSaved }) {
         </>
       }
     >
-      <Field id="schedule-name" label={t('common.name')}>
-        <input id="schedule-name" type="text" value={form.name ?? ''} onChange={set('name')} disabled={editing} />
+      <Field id="schedule-name" label={t('common.name')} hint={editing ? null : t('warden.snapshots.scheduleNameHint')} error={errors.of('schedule-name')}>
+        <input id="schedule-name" type="text" maxLength={64} spellCheck={false} {...errors.aria('schedule-name')} value={form.name} onChange={set('name')} disabled={editing} />
       </Field>
-      <Field id="schedule-cron" label={t('warden.snapshots.cron')} hint={t('warden.snapshots.cronHint')}>
-        <input id="schedule-cron" type="text" className="mono" value={form.cron ?? ''} onChange={set('cron')} />
+      <Field id="schedule-cron" label={t('warden.snapshots.cron')} hint={t('warden.snapshots.cronHint')} error={errors.of('schedule-cron')}>
+        <input id="schedule-cron" type="text" className="mono" spellCheck={false} {...errors.aria('schedule-cron')} value={form.cron} onChange={set('cron')} />
       </Field>
-      <Field id="schedule-keep-last" label={t('warden.snapshots.keepLast')} hint={t('warden.snapshots.keepHint')}>
-        <input id="schedule-keep-last" type="number" min="1" step="1" value={form.keepLast ?? ''} onChange={set('keepLast')} />
-      </Field>
-      <Field id="schedule-keep-hourly" label={t('warden.snapshots.keepHourly')}>
-        <input id="schedule-keep-hourly" type="number" min="1" step="1" value={form.keepHourly ?? ''} onChange={set('keepHourly')} />
-      </Field>
-      <Field id="schedule-keep-daily" label={t('warden.snapshots.keepDaily')}>
-        <input id="schedule-keep-daily" type="number" min="1" step="1" value={form.keepDaily ?? ''} onChange={set('keepDaily')} />
-      </Field>
-      <Field id="schedule-keep-weekly" label={t('warden.snapshots.keepWeekly')}>
-        <input id="schedule-keep-weekly" type="number" min="1" step="1" value={form.keepWeekly ?? ''} onChange={set('keepWeekly')} />
-      </Field>
-      <Field id="schedule-enabled" label={t('warden.snapshots.enabled')}>
+      <fieldset className="form-field plain-fieldset">
+        <legend>{t('warden.snapshots.keep')}</legend>
+        <p className="field-hint">{t('warden.snapshots.keepHint')}</p>
+        <div className="form-columns">
+          {KEEP_FIELDS.map((field) => (
+            <Field key={field} id={`schedule-${field}`} label={t(`warden.snapshots.${field}`)} error={errors.of(`schedule-${field}`)}>
+              <input id={`schedule-${field}`} type="number" min="1" max={KEEP_MAX} step="1" {...errors.aria(`schedule-${field}`)} value={form[field]} onChange={set(field)} />
+            </Field>
+          ))}
+        </div>
+      </fieldset>
+      {open ? <SchedulePreview container={container} form={form} /> : null}
+      <Field id="schedule-enabled-input" label={t('warden.snapshots.enabled')}>
         <label className="checkbox-row" htmlFor="schedule-enabled-input">
           <input id="schedule-enabled-input" type="checkbox" checked={Boolean(form.enabled)} onChange={set('enabled')} />
           <span>{t('warden.snapshots.enabledLabel')}</span>
         </label>
       </Field>
-      {error ? (
-        <p className="field-error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      <FormError message={errors.form} />
     </Modal>
   );
 }
