@@ -1757,6 +1757,13 @@ or cloned into a new container. A clone is an independent full copy: writes to t
 source, and the reverse. With `Snapshots.Enabled` false, taking a snapshot or a clone is `409 SnapshotsDisabled`
 (existing snapshots can still be read and deleted).
 
+A snapshot also keeps the container's search catalog: every Query Engine index definition (its `FT.CREATE` and
+each `FT.ALTER`), aliases, synonym groups, and dictionaries, read just before the objects are captured (an index
+created, altered, or dropped in that moment may be missed). A clone, and a restore into a container the restore
+creates, recreates them over the copied objects, so `FT.SEARCH` there answers as it did on the source at the
+snapshot's instant; vector sets are copied as objects and `VSIM` answers the same way. Rollback, and restore into a
+container that exists, leave that container's definitions as they are. See [Search](SEARCH.md#snapshots-clones-and-restores).
+
 A snapshot is addressed by its name or its `snp_` identifier under the container it was taken of. It outlives
 its container: after the container is deleted, the container-scoped routes still find the snapshot by the name
 the container had, and `GET /v1.0/snapshots` still lists it.
@@ -1961,7 +1968,9 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/before-mig
 }
 ```
 
-`Warnings` holds up to 100 messages about keys that failed. Errors: `400 BadRequest` when the snapshot was taken
+`Warnings` holds up to 100 messages about keys that failed. A rollback changes objects only: the container's search
+index definitions, aliases, synonyms, and dictionaries stay as they are now, and its indexes follow the rolled-back
+objects. Errors: `400 BadRequest` when the snapshot was taken
 of an earlier container with this name (restore it instead), `404` for an unknown container or snapshot,
 `409 SnapshotNotReady`, `409 SnapshotsDisabled`.
 
@@ -2001,7 +2010,10 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/before-mig
 }
 ```
 
-`NotFound` counts named keys the snapshot does not hold. Errors: `404 SnapshotNotFound`, `409 SnapshotNotReady`,
+`NotFound` counts named keys the snapshot does not hold. When the restore creates `TargetContainer`, the snapshot's
+search index definitions, aliases, synonyms, and dictionaries are recreated in it after the objects are restored;
+a definition that cannot be recreated is listed in `Warnings` and the rest go on. A target that existed keeps its
+own definitions. Errors: `404 SnapshotNotFound`, `409 SnapshotNotReady`,
 `409 SnapshotsDisabled`.
 
 ### Clones
@@ -2010,7 +2022,10 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/before-mig
 /v1.0/containers/{container}/clone` copies the container now, through an implicit snapshot that is deleted when
 the copy finishes unless `KeepSnapshot` is `true`. Either way the new container exists at once and fills while
 the copy runs; keys written to it meanwhile are kept, not overwritten. A clone of a versioned container replays
-each key's history.
+each key's history. Once the objects are copied, the snapshot's search index definitions, aliases, synonyms, and
+dictionaries are recreated in the clone and its indexes built from the copied objects, before the clone is
+`Ready`; a definition that cannot be recreated is skipped and logged on the node. A snapshot taken before a node
+kept search catalogs (0.6.0 development builds) has none, and clones of it get no indexes.
 
 | Field | Type | Notes |
 |---|---|---|

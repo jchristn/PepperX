@@ -79,7 +79,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | SN7 | Space accounting, retention, schedules | SN3 | M | Done on branch |
 | SN8 | Surviving a rebuild | SN3 | M | Done on branch |
 | SN9 | Memory mode | SN0 (S4) | L | Done on branch |
-| SN10 | Search indexes and vector sets in clones and restores | SN5, SN6 | M | Not started |
+| SN10 | Search indexes and vector sets in clones and restores | SN5, SN6 | M | Done on branch |
 | SN11 | REST API, OpenAPI, Postman, SDKs, MCP | SN4 to SN7, SN19 | L | Done on branch |
 | SN12 | Node dashboard | SN11, SN18 | M | Not started |
 | SN13 | Warden: RBAC, scoping, audit, ownership | SN11, SN18 | L | Done on branch |
@@ -642,18 +642,36 @@ Log:
 
 ### SN10. Search indexes and vector sets in clones and restores
 
-Status: Not started · Depends on: SN5, SN6 · Size: M
+Status: Done on branch · Depends on: SN5, SN6 · Size: M
 
-- [ ] SN10.1 Copy search definitions, aliases, synonyms, dictionaries; bump the catalog; rebuild indexes.
-- [ ] SN10.2 Confirm vector-set graph rebuild by new extent IDs.
-- [ ] SN10.3 Remove the `COPY` refusal for vector sets and sketches using the versioning copy SQL (a side benefit).
-- [ ] SN10.4 `CloneSearchSuite`.
+- [x] SN10.1 Copy search definitions, aliases, synonyms, dictionaries; bump the catalog; rebuild indexes.
+- [x] SN10.2 Confirm vector-set graph rebuild by new extent IDs.
+- [x] SN10.3 Remove the `COPY` refusal for vector sets and sketches using the versioning copy SQL (a side benefit).
+- [x] SN10.4 `CloneSearchSuite`.
 
 Acceptance: `FT.SEARCH` and `VSIM` on a clone return what they return on the source at the snapshot's instant.
 
 Log:
 
-- (none yet)
+- 2026-12-20: SN10.3 landed separately (`1c3ed03b`).
+- 2026-12-20: A snapshot keeps the container's search catalog, read through the new `ISearchEngine.SearchCatalogExportAsync`
+  just before the objects are captured: each index's `FT.CREATE` arguments and every `FT.ALTER` since (base64), its aliases
+  and synonym groups, and the dictionaries (`SearchCatalogExport`). It is stored in `snapshots.search_catalog` (migration 21;
+  migration 20 is left as applied), in the Memory held record, and in the Durable manifest, which
+  `RegisterFromManifestsAsync` writes back, so a rebuild keeps it. A clone (of a snapshot, or of live data through its
+  implicit snapshot) and a restore into a `TargetContainer` the restore creates replay the catalog through the engine
+  (`SearchCatalogTransfer`: `FT.CREATE`, each `FT.ALTER`, `FT.SYNUPDATE` per group, `FT.ALIASADD`, `FT.DICTADD`) after the
+  objects are copied and before the clone is `Ready`, so each index builds from the target's objects and the catalog
+  version is bumped by the ordinary commands. `SKIPINITIALSCAN` is left out on replay, since every object is already in
+  the target. A definition that cannot be recreated is skipped: logged for a clone (`CloneRecord` has no warnings field,
+  and adding one would need a schema change), listed in `Warnings` for a restore. Rollback and restore into an existing
+  container leave its definitions alone; their writes reach the indexes through the ordinary paths (Durable change-log
+  triggers on `extents`, Memory `ObjectWriteService` and `ValueReplaceAsync`), which T-CSR-04 confirms. The one gap is an
+  index created, altered, or dropped between the catalog read and the capture instant. Snapshots taken before this change
+  have no catalog; clones of them get no indexes. SN10.2 needed no code: a Durable clone's vector sets have new extent IDs,
+  so `VectorSetGraphCache` builds their graphs from rows on first `VSIM` (T-CSR-05). `CloneSearchSuite` (T-CSR-01 to 07,
+  Durable and Memory) and T-ENG-FTS-33 added; CloneSearch, CloneSearchMemory, Snapshot, MemorySnapshot,
+  SnapshotEnumeration, DurableSchema, and both DataTypeEngineContract suites pass.
 
 ### SN11. REST API, OpenAPI, Postman, SDKs, MCP
 
