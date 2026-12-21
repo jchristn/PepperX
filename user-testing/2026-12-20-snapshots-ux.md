@@ -170,3 +170,82 @@ row. Clone, restore, and schedule were **not** run by keyboard from start to end
 - Memory mode through Warden, and Memory mode in all languages.
 - The close button (x) while a rollback runs, and the Settings page's snapshot fields by hand.
 - Whether a message appears when a clone finishes after its dialog was closed.
+
+## Re-run, 2026-12-20
+
+Item SN20.2, commit `3d6aa14e`, done by the same reviewer on 2026-12-21 (UTC). Same setup, rebuilt, plus a second Warden in front of the
+Memory node and a second tenant. No product code was changed.
+
+- **The Blocker and both Majors are fixed.** Of the 24 Minors, 20 are fixed, 2 are fixed in part (UXV-12, UXV-19), and 2 are deferred.
+- **New: 1 Major, 5 Minor** (UXV-28 to UXV-33).
+- Journeys 2, 3, and 5 pass again in both dashboards, and through Warden on the Memory node. Contents were compared key by key.
+
+| ID | Result |
+|---|---|
+| UXV-01 | **Fixed**, by screen and by API; see below |
+| UXV-02 | **Fixed.** Another operator's cron and keep rules survive both Enable and Disable. A schedule deleted meanwhile is not created again |
+| UXV-03 | **Fixed.** Warning and red button when an existing container is overwritten; neither with overwrite off or for a new target |
+| UXV-04 | Fixed in all six languages |
+| UXV-05 | Fixed for new snapshots, lineage, and read errors. Clone snapshots kept from before the fix still show `clone-wx-0m...`. See UXV-31 |
+| UXV-06, UXV-07, UXV-08 | Fixed; the first two with a real unreadable object |
+| UXV-09 | Fixed. The figure leaves out snapshots of earlier containers, which the list shows (2 above a list of 5) |
+| UXV-10, UXV-11 | Fixed: `user_1.json`; Enter submits Take, Clone, and Schedule |
+| UXV-12 | **Partly.** Fixed for a bad cron and a taken snapshot name. **A taken clone name is still a message for the whole form**: focus stays on Clone, and the field is not marked. `isNameTaken` (`warden/views/dataPlane/SnapshotParts.jsx:67-69`) expects `Conflict`, but Warden answers `ContainerExists` (`src/PepperX.Warden.Core/Services/ContainerProvisioningService.cs:572`). The unit test mocks `Conflict` (`snapshots.test.jsx:689`), so it passes |
+| UXV-13 to UXV-17 | Fixed |
+| UXV-18 | Fixed: the picker is filled. See UXV-30 |
+| UXV-19 | **Partly.** Fixed for Compare. The loss after deleting a partial copy is real: it needs a second clone in the same visit to the page. Cause and wider effect in UXV-29 |
+| UXV-20 | Fixed in both, also on the pages of all snapshots |
+| UXV-21 | Fixed: the ID wraps and its copy button is on screen |
+| UXV-22 | Fixed. Measured in both dashboards, light: hints and labels 5.3:1, warnings 5.0:1; dark 4.9:1 and 6.7:1 |
+| UXV-23 | Fixed: the figure moves about every second, and the bar is animated |
+| UXV-24, UXV-26 | Deferred, not tested |
+| UXV-25, UXV-27 | Fixed |
+
+### UXV-01 in detail
+
+Container `phx` was made three times, with a snapshot `same` in each life and one of its own.
+
+- **List:** all six, with the earlier ones marked, on the page of `phx` and among all snapshots. By API they differ in `ContainerId`.
+- **Browse and download:** each gives the value of its own life. The name `same` finds the live container's, as documented.
+- **Rollback and compare:** off with a reason on screen; 404 by API, by ID and by name.
+- **Restore:** without a target the button is off, and the API answers 400. Into another container and into the new `phx`: right.
+- **Clone, delete by ID:** right; the other snapshots stayed. Lineage names the source and marks it.
+- **The new container** was unchanged after every refused call, and after everything not aimed at it.
+- **Snapshot:Read only:** can list, open, and download from all; restore, clone, and delete are refused (403).
+- **Second tenant:** sees nothing, with and without a `phx` of its own; read, restore, clone, and delete answer 404 by ID and by name.
+
+### New findings
+
+| ID | Severity | Surface | Finding and cause | Recommendation | Decision | Item |
+|---|---|---|---|---|---|---|
+| UXV-28 | Major | API, node and Warden | **A repeated `DELETE .../snapshots/same` deletes a second snapshot.** The first call removes the live container's; the second answers 204 again and removes the earlier container's snapshot of that name, for good. A client that retries after a lost answer does this. The dashboards delete by ID and are not affected. The name falls through to earlier containers in `src/PepperX.Core/Services/SnapshotService.cs:391` and, since the fix of UXV-01, in Warden's `RestSnapshotRoutes.FindAsync`. It was so on the node before | For deletes, let a name mean the live container only while there is one, and ask for the ID otherwise | | |
+| UXV-29 | Minor | Node, focus | **From the second use on, Clone and Restore lose the focus.** After one has shown a result, opening it again in the same visit starts on Cancel instead of the first field, so the next Tab is the red Restore button; closing it drops the focus to the page. For one frame the old result is drawn, its heading takes the focus (`node/components/snapshots/SnapshotDialogs.jsx:76-79`), and the dialog takes that heading for its opener; the reset comes later (`:528`, `:726`). Roll back resets the same way (`:309`) and was not tried. Warden does not have it | Key the dialogs by opening, or clear the result on close | | |
+| UXV-30 | Minor | Warden, Snapshot:Read only | Two snapshots named `same` of different containers look the same: no mark, and the dialog says only `phx`. The IDs of their containers differ in the answer | Say that they are of different containers, even if not which one is live | | |
+| UXV-31 | Minor | Warden, clone snapshot | Its description reads "Taken to clone 'docs' into '(hidden)'.", though the clone is the tenant's own. The node writes the backend name into it, and Warden blanks it (`RestJsonRewriter.cs:26`) | Leave the target out of the text, or translate it | | |
+| UXV-32 | Minor | Both, focus | After a schedule is deleted, the focus falls to the page. UXV-20 was fixed for snapshots only (`node/views/ContainerSnapshotsView.jsx:170-179`, `SnapshotsPage.jsx:234-243`) | Focus the heading of the schedules | | |
+| UXV-33 | Minor | Both, delete | "Delete snapshot same of phx?" is the same question for the live container's snapshot and an earlier one's (`SnapshotsPage.jsx:758`, `node/views/ContainerSnapshotsView.jsx:418`) | Add the time and "Earlier container" | | |
+
+### Languages and layout
+
+The changed pages and dialogs, 3 in the node dashboard and 11 in Warden, in six languages at 390 px (light) and 1440 px (dark): 168 screenshots.
+The script found no raw keys, placeholders, overflow, or cut-off text; 23 were looked at by eye. On a name nobody used, the message in the
+empty table is cut off at 390 px until the table is scrolled sideways; the script does not look inside tables. Partial results, "snapshots
+off", and the failed load were mocked for these screenshots only; each was also seen unmocked in English, except the failed load.
+
+### Keyboard, start to end
+
+Clone (with a refused name first), restore of listed keys, and a schedule (add, edit, turn off, delete) were done without a mouse in both
+dashboards, and checked by API. All can be completed. Focus starts in the first field, errors return it to their field, results take it,
+and Escape gives it back, except for UXV-29 and UXV-32.
+
+### Memory mode through Warden
+
+Take, browse, download, compare, preview, rollback, undo, rollback without a safety snapshot, both kinds of clone, lineage, a schedule that ran,
+and restore, clone, and delete from a deleted container whose name was then used again: all pass.
+
+### Not checked in the re-run
+
+- UXV-01 over MCP, WebSockets, RESP, and S3, and with rights limited to a single container.
+- More than 1,000 containers in Warden, where the page cannot tell an earlier container.
+- Warden with PostgreSQL, SQL Server, or MySQL; several controllers; a full Memory node.
+- A screen reader, Firefox, Safari, and touch. The translations were not judged by native speakers.
